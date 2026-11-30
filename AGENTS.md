@@ -36,9 +36,11 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 
 ## How to work (every change)
 - **Smallest change that meets the issue's acceptance criteria.** Subtract
-  before you add: delete what your change makes dead, migrate every caller and
-  drop the old path in the same PR. No speculative guards, options, wrappers or
-  abstractions.
+  before you add: first remove or rewrite the existing faulty or duplicate
+  path, and only then write new code. Do not add a guard, option or fallback
+  on top of a path that should not exist. Delete what your change makes dead,
+  migrate every caller and drop the old path in the same PR. No speculative
+  wrappers or abstractions.
 - **Fix root causes.** Reproduce first, then fix where the system first went
   wrong. A guard, retry, fallback or swallowed error is a fix only if the state
   it handles is legitimate; otherwise find what produced it. `rg` for every

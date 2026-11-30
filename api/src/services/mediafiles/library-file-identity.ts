@@ -868,8 +868,15 @@ export function resolveLibraryFileIdentities(
       // TrackFiles.track_id. Prefer the job edition when it is monitored,
       // otherwise the unique monitored edition that carries this recording.
       const storedRelease = entry.prepared.input.editionContext === "stored-file"
-        ? nullableText(entry.prepared.input.canonicalReleaseMbid) ?? entry.inputTrack?.releaseMbid
+        ? nullableText(entry.prepared.input.canonicalReleaseMbid) ?? entry.inputTrack?.releaseMbid ?? null
         : null;
+      // A stored, already-imported file keeps the edition it is linked to.
+      // Rename and scan must not re-resolve it onto a selected or uniquely
+      // monitored sibling.
+      if (entry.prepared.input.editionContext === "stored-file") {
+        entry.releaseMbid = storedRelease;
+        continue;
+      }
       const monitoredProviderRelease = [mediaMatch?.releaseMbid, albumMatch?.releaseMbid]
         .find((releaseMbid) => Boolean(
           releaseMbid
@@ -879,8 +886,7 @@ export function resolveLibraryFileIdentities(
       // outranks a different monitored sibling, including one chosen because it
       // has an extra track.
       entry.releaseMbid =
-        storedRelease
-        ?? monitoredProviderRelease
+        monitoredProviderRelease
         ?? (explicitReleaseIsMonitored ? explicitRelease?.mbid : null)
         ?? uniqueMonitoredRelease
         ?? selectedForResolvedGroup?.releaseMbid

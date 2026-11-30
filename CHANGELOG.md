@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.28.1] - 2026-11-30
+
+### Fixed
+
+- A library scan no longer re-points already-imported files onto a different album edition. Rename now plans paths from the file's current linkage (the edition already in its folder), so a track such as Walk of Life stays on its 1987 edition instead of being moved and renumbered onto a 1985 sibling. Files that were already rebound this way are restored from the folder MBID before a library rename starts.
+- Asking for a retag status of a whole artist no longer freezes the app for minutes. Use the background library retag preview instead.
+- Unmapped-file records that only duplicate a path already linked to a track or extra are removed from the list without deleting the real file, and a later scan does not add them again.
+- Leftover lyric and artwork sidecars that cannot be linked to an owner (orphaned `.lrc` files, leftover artist `backdrop.jpg`/`logo.png`) can be cleaned after a library inventory, instead of being blocked with "Settle applicable sidecar ownership before cleanup" (#170).
+
+### Changed
+
+- The contributor guide now says to remove or rewrite a faulty path before adding new code.
+
 ## [2.28.0] - 2026-11-30
 
 ### Added

@@ -30,10 +30,15 @@ router.get("/", async (req, res) => {
 
 router.get("/status", async (req, res) => {
   try {
-    const artistId = req.query.artistId as string | undefined;
     const albumId = req.query.albumId as string | undefined;
     const editionId = req.query.editionId as string | undefined;
     const releaseMbid = req.query.releaseMbid as string | undefined;
+    if (![albumId, editionId, releaseMbid].some((value) => String(value ?? "").trim().length > 0)) {
+      return res.status(400).json({
+        detail: "An artist or library retag preview runs in the background. POST /api/v1/retag/library/preview",
+      });
+    }
+    const artistId = req.query.artistId as string | undefined;
     const sampleLimit = parseBoundedQueryInteger(req.query.sampleLimit, 10, { min: 1, max: 100 });
     const scanLimit = parseBoundedQueryInteger(req.query.scanLimit, 25, { min: 1, max: 500 });
 

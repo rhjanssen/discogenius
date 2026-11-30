@@ -43,12 +43,19 @@ export async function persistRootReviewCandidates(candidates: ImportCandidate[])
             updated_at = CURRENT_TIMESTAMP
     `);
 
-    const alreadyOwned = db.prepare(`SELECT 1 FROM TrackFiles WHERE file_path = ?
-        UNION ALL SELECT 1 FROM MetadataFiles WHERE file_path = ?
-        UNION ALL SELECT 1 FROM LyricFiles WHERE file_path = ?
-        UNION ALL SELECT 1 FROM ExtraFiles WHERE file_path = ? LIMIT 1`);
-    const owned = (file: string) => alreadyOwned.get(file, file, file, file)
-        || alreadyOwned.get(path.resolve(file), path.resolve(file), path.resolve(file), path.resolve(file));
+    const alreadyOwned = db.prepare(`SELECT 1 FROM TrackFiles
+            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        UNION ALL SELECT 1 FROM MetadataFiles
+            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        UNION ALL SELECT 1 FROM LyricFiles
+            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        UNION ALL SELECT 1 FROM ExtraFiles
+            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        LIMIT 1`);
+    const owned = (file: string) => {
+        const exact = path.resolve(file);
+        return Boolean(alreadyOwned.get(exact, exact, exact, exact, exact, exact, exact, exact));
+    };
 
     for (const candidate of candidates) {
         for (const file of candidate.group.files) {

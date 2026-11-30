@@ -345,6 +345,25 @@ function usesNestedArtistFolders(): boolean {
 // Disk Scan Service
 // ============================================================================
 
+/** A linked track or extra at the same path, including a case-only
+ * difference, must not also occupy UnmappedFiles. The row is the
+ * duplicate; the file on disk stays. */
+export function linkedLibraryPathExists(filePath: string): boolean {
+    const exact = path.resolve(filePath);
+    const folded = exact.replace(/\\/g, "/").toLowerCase();
+    return Boolean(db.prepare(`
+        SELECT 1 FROM TrackFiles
+        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
+        UNION ALL SELECT 1 FROM ExtraFiles
+        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
+        UNION ALL SELECT 1 FROM MetadataFiles
+        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
+        UNION ALL SELECT 1 FROM LyricFiles
+        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
+        LIMIT 1
+    `).get(exact, folded, exact, folded, exact, folded, exact, folded));
+}
+
 /**
  * DiskScanService — Reconciles the track_files DB with actual disk state
  * and handles metadata file backfill.
@@ -503,25 +522,14 @@ export class DiskScanService {
     // ==========================================================================
 
     /**
-     * Delete any unmapped_files records where the file no longer exists on disk.
+     * Delete UnmappedFiles rows whose file is gone, or that duplicate a linked
+     * track or extra path. Never deletes the file on disk.
      */
     static async pruneUnmappedFiles(): Promise<number> {
         let unmappedOrphans = 0;
         let cursor = 0;
         const read = db.prepare("SELECT id, file_path, relative_path, library_root FROM UnmappedFiles WHERE id > ? ORDER BY id LIMIT 100");
         const remove = db.prepare("DELETE FROM UnmappedFiles WHERE id = ? AND file_path = ?");
-        const checkTrack = db.prepare(`
-            SELECT id FROM TrackFiles
-            WHERE file_path = ?
-               OR (LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/')) AND ? = 1)
-            LIMIT 1
-        `);
-        const checkExtra = db.prepare(`
-            SELECT id FROM ExtraFiles
-            WHERE file_path = ?
-               OR (LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/')) AND ? = 1)
-            LIMIT 1
-        `);
         while (true) {
             const rows = read.all(cursor) as Array<{ id: number; file_path: string; relative_path: string | null; library_root: string }>;
             if (!rows.length) break;
@@ -531,13 +539,7 @@ export class DiskScanService {
                 })) {
                     return true;
                 }
-                const isInsensitive = isCaseInsensitivePath(row.file_path);
-                const hasLinkedTrack = Boolean(checkTrack.get(row.file_path, row.file_path, isInsensitive ? 1 : 0));
-                if (hasLinkedTrack) {
-                    return true;
-                }
-                const hasLinkedExtra = Boolean(checkExtra.get(row.file_path, row.file_path, isInsensitive ? 1 : 0));
-                return hasLinkedExtra;
+                return linkedLibraryPathExists(row.file_path);
             });
             for (let start = 0; start < pruneRows.length; start += 25) {
                 const batch = pruneRows.slice(start, start + 25);
@@ -549,10 +551,7 @@ export class DiskScanService {
                             relativePath: row.relative_path,
                             libraryRoot: row.library_root,
                         });
-                        const isInsensitive = isCaseInsensitivePath(row.file_path);
-                        const hasLinkedTrack = Boolean(checkTrack.get(row.file_path, row.file_path, isInsensitive ? 1 : 0));
-                        const hasLinkedExtra = Boolean(checkExtra.get(row.file_path, row.file_path, isInsensitive ? 1 : 0));
-                        if (isMissing || hasLinkedTrack || hasLinkedExtra) {
+                        if (isMissing || linkedLibraryPathExists(row.file_path)) {
                             removed += remove.run(row.id, row.file_path).changes;
                         }
                     }
@@ -1708,7 +1707,8 @@ export class DiskScanService {
                         WHERE file_path = ?
                            OR (LOWER(file_path) = LOWER(?) AND ? = 1)
                     `).run(resolved, resolved, isInsensitive ? 1 : 0), "scan:clear-unmapped");
-                } else if (options?.trackUnmappedFiles !== false && parsedForUnmapped && unmappedReason) {
+                } else if (options?.trackUnmappedFiles !== false && parsedForUnmapped && unmappedReason
+                    && !linkedLibraryPathExists(resolved)) {
                     try {
                         const {
                             detectedArtist,
