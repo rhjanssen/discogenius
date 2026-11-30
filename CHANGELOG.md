@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.28.0] - 2026-11-30
+
+### Added
+
+- You can preview and then rename or retag the whole library from the dashboard. The work runs in the background, one artist at a time, so the app stays responsive and downloads keep going. A rename preview of the entire library no longer freezes the app.
+- Unmapped files can be previewed and then deleted in one step, including spatial and Atmos files.
+- Local track previews start playing as soon as the first part of the file arrives, instead of waiting for the whole file.
+
+### Changed
+
+- Edition selection on the album page sits behind an Edit button, and the manage-editions dialog shows the source choice only when you ask to change it.
+- A rename preview now compares the stored file path with the expected path, so already-correct files are not listed as needing a rename.
+- Orphan lyric and metadata sidecars found by a library scan can be deleted with the other cleanup candidates.
+- Recanonicalizing a recording or track no longer marks the file as needing a rename when its path has not changed.
+- An edition whose acquisition plan is in use is left unchanged for that refresh, instead of failing the whole artist.
+- Artwork recovery skips a busy database and tries again later, and waits longer for a write lock (#188).
+- Apple wrapper restart requests wait at least five minutes between attempts.
+
 ## [2.27.6] - 2026-11-28
 
 ### Fixed

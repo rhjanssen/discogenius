@@ -8,7 +8,6 @@ import {
   DialogSurface,
   DialogTitle,
   Input,
-  Link,
   Switch,
   Tab,
   TabList,
@@ -303,6 +302,7 @@ export function ManageEditionsDialog({
   const [searchQuery, setSearchQuery] = useState("");
   const [showAllEditions, setShowAllEditions] = useState(false);
   const [keepOtherEditions, setKeepOtherEditions] = useState(false);
+  const [sourceEditionId, setSourceEditionId] = useState<number | null>(null);
 
   const audioLibraries = useMemo(
     () => (availability ? audioLibrariesForAvailability(availability) : []),
@@ -378,7 +378,7 @@ export function ManageEditionsDialog({
               />
             }
           >
-            Manage editions &amp; sources
+            Edit edition
           </DialogTitle>
 
           <DialogContent className={styles.content}>
@@ -387,7 +387,10 @@ export function ManageEditionsDialog({
                 {audioLibraries.length > 1 ? (
                   <TabList
                     selectedValue={activeLibrary.id}
-                    onTabSelect={(_, data) => setSelectedLibraryId(Number(data.value))}
+                    onTabSelect={(_, data) => {
+                      setSelectedLibraryId(Number(data.value));
+                      setSourceEditionId(null);
+                    }}
                     aria-label="Audio libraries"
                   >
                     {audioLibraries.map((library) => (
@@ -517,17 +520,6 @@ export function ManageEditionsDialog({
                               {meta}
                             </Text>
                           ) : null}
-
-                          {release.mbid ? (
-                            <Link
-                              href={`https://musicbrainz.org/release/${release.mbid}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={styles.mbidLink}
-                            >
-                              {release.mbid}
-                            </Link>
-                          ) : null}
                         </div>
 
                         <div className={styles.editionActions}>
@@ -561,7 +553,7 @@ export function ManageEditionsDialog({
                         </div>
                       </div>
 
-                      {plans.length > 0 ? (
+                      {sourceEditionId === release.id && plans.length > 0 ? (
                         <div className={styles.plansSection}>
                           <Text size={200} className={styles.plansHeader}>
                             Acquisition source
@@ -637,7 +629,7 @@ export function ManageEditionsDialog({
                             })}
                           </div>
                         </div>
-                      ) : fallbackOffers.length > 0 ? (
+                      ) : sourceEditionId === release.id && fallbackOffers.length > 0 ? (
                         <div className={styles.plansSection}>
                           <Text size={200} className={styles.plansHeader}>
                             Provider offers
@@ -655,6 +647,16 @@ export function ManageEditionsDialog({
                                   }
                                 }}
                           />
+                        </div>
+                      ) : (plans.length > 0 || fallbackOffers.length > 0) ? (
+                        <div className={styles.plansSection}>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            onClick={() => setSourceEditionId(release.id)}
+                          >
+                            {`Change source for ${release.title}`}
+                          </Button>
                         </div>
                       ) : isMonitored ? (
                         <div className={styles.plansSection}>

@@ -1244,11 +1244,25 @@ export function stopAppleWrapperHoldProbeLoop(): void {
  * the wrapper can hang with its process still alive. Returns false when the
  * shared data directory is not writable (no supervisor to ask).
  */
-export function requestWrapperServerRestart(): boolean {
+let lastWrapperRestartRequestAt = 0;
+
+export function requestWrapperServerRestart(now = Date.now()): boolean {
+  const marker = path.join(WRAPPER_ROOTFS_DATA_DIR, "restart_server.txt");
+  if (now - lastWrapperRestartRequestAt < APPLE_WRAPPER_RESTART_BACKOFF_MIN_MS) return false;
+  try {
+    const stat = fs.statSync(marker);
+    if (now - stat.mtimeMs < APPLE_WRAPPER_RESTART_BACKOFF_MIN_MS) {
+      lastWrapperRestartRequestAt = stat.mtimeMs;
+      return false;
+    }
+  } catch {
+    // No pending restart file.
+  }
   try {
     ensureWrapperEntrypointScript();
     fs.mkdirSync(WRAPPER_ROOTFS_DATA_DIR, { recursive: true });
-    fs.writeFileSync(path.join(WRAPPER_ROOTFS_DATA_DIR, "restart_server.txt"), new Date().toISOString(), "utf-8");
+    fs.writeFileSync(marker, new Date(now).toISOString(), "utf-8");
+    lastWrapperRestartRequestAt = now;
     return true;
   } catch {
     return false;

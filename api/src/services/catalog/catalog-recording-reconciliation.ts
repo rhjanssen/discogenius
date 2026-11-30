@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import type {LidarrTrack} from "../metadata/servarr-metadata.js";
 import {collectCatalogRedirects} from "./catalog-track-reconciliation.js";
-import {prepareAcquisitionPlanMutation} from "../music/acquisition-plan-ownership.js";
+import {AcquisitionPlanInUseError, prepareAcquisitionPlanMutation} from "../music/acquisition-plan-ownership.js";
 
 /** Every active-schema integer recording owner. Keep this list audited against
  * actual runtime foreign keys; no cascade may silently discard an owner. */
@@ -19,6 +19,11 @@ export const RECORDING_OWNERS = [
 export function isPreservedCatalogIdentityConflict(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error ?? "");
     return /^(?:UNIQUE constraint failed: (?:RecordingArtistCredits|RecordingRelations|ProviderVideoMatches|ProviderTrackMatches|LibraryVideos|ArtistTopTracks|TrackLibraryIndex|RecordingWorks)\b|Conflicting recording presentation identity\b)/.test(message);
+}
+
+/** One owned plan or identity collision defers that edition group. It must not fail the artist. */
+export function isDeferredEditionWrite(error: unknown): boolean {
+    return error instanceof AcquisitionPlanInUseError || isPreservedCatalogIdentityConflict(error);
 }
 
 /** Rebuild a journal snapshot the same way ArtworkMutationJournal recovery does,
@@ -124,8 +129,8 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
             db.prepare(`UPDATE Tracks SET recording_mbid=?,recording_id=?,
                 foreign_recording_id=CASE WHEN foreign_recording_id=? THEN ? ELSE foreign_recording_id END,
                 updated_at=CURRENT_TIMESTAMP WHERE recording_id=? OR recording_mbid=?`).run(newMbid,target.id,oldMbid,newMbid,old.id,oldMbid);
-            db.prepare("UPDATE TrackFiles SET canonical_recording_mbid=?,needs_rename=1 WHERE recording_id=?").run(newMbid,old.id);
-            db.prepare("UPDATE TrackFiles SET recording_id=?,canonical_recording_mbid=?,needs_rename=1 WHERE canonical_recording_mbid=?")
+            db.prepare("UPDATE TrackFiles SET canonical_recording_mbid=? WHERE recording_id=?").run(newMbid,old.id);
+            db.prepare("UPDATE TrackFiles SET recording_id=?,canonical_recording_mbid=? WHERE canonical_recording_mbid=?")
                 .run(target.id,newMbid,oldMbid);
             // Recording credits are derived catalogue facts (MusicBrainz or the
             // release-group fallback), never user decisions, and are rebuilt on
@@ -180,7 +185,7 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
                 db.prepare(`UPDATE "${table}" SET "${column}"=? WHERE "${column}"=?`).run(target.id,old.id);
             }
             for(const table of ['TrackFiles','MetadataFiles','LyricFiles','ExtraFiles']){
-                db.prepare(`UPDATE "${table}" SET canonical_recording_mbid=?,needs_rename=1 WHERE canonical_recording_mbid=?`).run(newMbid,oldMbid);
+                db.prepare(`UPDATE "${table}" SET canonical_recording_mbid=? WHERE canonical_recording_mbid=?`).run(newMbid,oldMbid);
             }
             db.prepare('UPDATE RecordingRelations SET source_foreign_recording_id=? WHERE source_foreign_recording_id=?').run(newMbid,oldMbid);
             db.prepare('UPDATE RecordingRelations SET target_foreign_recording_id=? WHERE target_foreign_recording_id=?').run(newMbid,oldMbid);

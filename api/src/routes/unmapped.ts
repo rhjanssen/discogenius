@@ -336,6 +336,46 @@ router.post("/bulk-map", (_req, res) => {
     });
 });
 
+router.post("/delete/preview", (req, res) => {
+    try {
+        const body = getObjectBody(req.body ?? {});
+        rejectUnknownKeys(body, ["limit", "offset"]);
+        const limit = body.limit === undefined ? 100 : getRequiredInteger(body, "limit");
+        const offset = body.offset === undefined ? 0 : getRequiredInteger(body, "offset");
+        if (limit < 1 || limit > 200 || offset < 0) {
+            return res.status(400).json({ error: "limit must be 1 to 200 and offset must be at least 0" });
+        }
+        res.json(unmappedFilesService.previewDeletion(limit, offset));
+    } catch (error: any) {
+        res.status(isRequestValidationError(error) ? 400 : 500).json({ error: error.message || "Failed to preview unmapped deletion" });
+    }
+});
+
+router.post("/delete/apply", async (req, res) => {
+    try {
+        const body = getObjectBody(req.body);
+        rejectUnknownKeys(body, ["confirm", "all", "ids"]);
+        if (body.confirm !== true) {
+            return res.status(400).json({ error: "confirm: true is required" });
+        }
+        if (body.all === true && body.ids !== undefined) {
+            return res.status(400).json({ error: "Pass all or ids, not both" });
+        }
+        const ids = body.all === true
+            ? unmappedFilesService.listDeletionIds()
+            : getRequiredIntegerArray(body, "ids");
+        let deleted = 0;
+        for (let index = 0; index < ids.length; index += 25) {
+            const chunk = ids.slice(index, index + 25);
+            deleted += await withDbWrite(() => unmappedFilesService.deleteFiles(chunk));
+            await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        res.json({ deleted });
+    } catch (error: any) {
+        res.status(isRequestValidationError(error) ? 400 : 500).json({ error: error.message || "Failed to delete unmapped files" });
+    }
+});
+
 router.post("/bulk-action", async (req, res) => {
     let actionLabel = "unknown";
 

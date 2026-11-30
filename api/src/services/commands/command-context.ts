@@ -175,7 +175,7 @@ export async function persistCommandOutcome(
                 id: job.id,
                 workerId: job.worker_id as string,
                 reason: `sqlite busy: ${message}`,
-                maxAttempts: resolveInfrastructureMaxAttempts(job.name, COMMAND_MAX_ATTEMPTS),
+                maxAttempts: 8,
                 retryDelayMs: retryDelayForAttempt(job.attempt),
             }),
         );

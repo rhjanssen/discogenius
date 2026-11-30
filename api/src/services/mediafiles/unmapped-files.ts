@@ -340,6 +340,29 @@ export class UnmappedFilesService {
         }
     }
 
+    /** Every unmapped file, including spatial audio. Nothing is held back. */
+    previewDeletion(limit = 100, offset = 0): {
+        total: number;
+        limit: number;
+        offset: number;
+        files: Array<{ id: number; filePath: string; reason: string | null; extension: string; libraryRoot: string }>;
+    } {
+        const boundedLimit = Math.max(1, Math.min(200, limit));
+        const boundedOffset = Math.max(0, offset);
+        const total = Number((db.prepare("SELECT COUNT(*) AS count FROM UnmappedFiles").get() as { count: number }).count);
+        const files = db.prepare(`
+            SELECT id, file_path AS filePath, reason, extension, library_root AS libraryRoot
+            FROM UnmappedFiles
+            ORDER BY file_path
+            LIMIT ? OFFSET ?
+        `).all(boundedLimit, boundedOffset) as Array<{ id: number; filePath: string; reason: string | null; extension: string; libraryRoot: string }>;
+        return { total, limit: boundedLimit, offset: boundedOffset, files };
+    }
+
+    listDeletionIds(): number[] {
+        return (db.prepare("SELECT id FROM UnmappedFiles ORDER BY id").all() as Array<{ id: number }>).map((row) => row.id);
+    }
+
     deleteFile(id: number): void {
         const file = this.repository.findById(id);
         if (!file) {

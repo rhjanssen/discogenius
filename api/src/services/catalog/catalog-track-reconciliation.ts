@@ -117,10 +117,10 @@ export function reconcileEditionTrackIdentities(db: Database.Database, releaseMb
       }
       db.prepare(`UPDATE Tracks SET mbid=?,recording_id=?,foreign_track_id=CASE WHEN foreign_track_id=? THEN ? ELSE foreign_track_id END,
         updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(target.Id,old.recording_id,old.mbid,target.Id,old.id);
-      db.prepare('UPDATE TrackFiles SET canonical_track_mbid=?,needs_rename=1 WHERE track_id=?').run(target.Id,old.id);
-      db.prepare('UPDATE TrackFiles SET track_id=?,canonical_track_mbid=?,needs_rename=1 WHERE canonical_track_mbid=?').run(old.id,target.Id,old.mbid);
+      db.prepare('UPDATE TrackFiles SET canonical_track_mbid=? WHERE track_id=?').run(target.Id,old.id);
+      db.prepare('UPDATE TrackFiles SET track_id=?,canonical_track_mbid=? WHERE canonical_track_mbid=?').run(old.id,target.Id,old.mbid);
       for (const table of ['MetadataFiles','LyricFiles','ExtraFiles']) {
-        db.prepare(`UPDATE "${table}" SET canonical_track_mbid=?,needs_rename=1 WHERE canonical_track_mbid=?`).run(target.Id,old.mbid);
+        db.prepare(`UPDATE "${table}" SET canonical_track_mbid=? WHERE canonical_track_mbid=?`).run(target.Id,old.mbid);
       }
       prepareAcquisitionPlanMutation(db,plans);
       for (const id of plans) db.prepare("UPDATE AcquisitionPlans SET state='stale',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(id);

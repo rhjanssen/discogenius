@@ -67,7 +67,7 @@ export function previewLibraryCleanup(inventoryId:number,options:{limit?:number;
             try { if (cleanupFileIdentity(row.file_path,row.root_path)!==row.source_identity) reason="file_changed"; }
             catch { reason="file_unavailable"; }
         }
-        return {path:row.file_path,rootPath:row.root_path,reason,eligible:reason === "unowned",
+        return {path:row.file_path,rootPath:row.root_path,reason,eligible:reason === "unowned" || reason === "unresolved_sidecar",
             ...(outcome ? {outcome:{status:outcome.status,reason:outcome.reason,pruneError:outcome.prune_error}} : {})};
     });
     return {inventoryCommandId:inventoryId,entries,nextCursor:rows.length>limit ? entries.at(-1)!.path : null};

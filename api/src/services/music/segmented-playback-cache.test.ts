@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { materializeSegmentedPlayback, parsePlaybackRange } from "./segmented-playback-cache.js";
+import { libraryByteStreamPlan, materializeSegmentedPlayback, parsePlaybackRange } from "./segmented-playback-cache.js";
 
 test("materializeSegmentedPlayback fetches a DASH preview once and reuses the cached buffer", async () => {
   const previousFetch = global.fetch;
@@ -35,4 +35,37 @@ test("parsePlaybackRange rejects malformed Range grammar", () => {
   assert.throws(() => parsePlaybackRange("bytes=-", 100), /Invalid byte range/);
   assert.throws(() => parsePlaybackRange("bytes=10-3", 100), /Invalid byte range/);
   assert.throws(() => parsePlaybackRange("items=0-10", 100), /Invalid byte range/);
+});
+
+test("libraryByteStreamPlan serves the whole file or a Range without buffering", () => {
+  const full = libraryByteStreamPlan(1000, undefined, "audio/flac");
+  assert.equal(full.status, 200);
+  assert.equal(full.start, 0);
+  assert.equal(full.end, 999);
+  assert.equal(full.headers["Accept-Ranges"], "bytes");
+  assert.equal(full.headers["Content-Length"], 1000);
+
+  const ranged = libraryByteStreamPlan(1000, "bytes=0-1023", "audio/flac");
+  assert.equal(ranged.status, 206);
+  assert.equal(ranged.start, 0);
+  assert.equal(ranged.end, 999);
+  assert.equal(ranged.headers["Content-Range"], "bytes 0-999/1000");
+  assert.equal(ranged.headers["Content-Length"], 1000);
+
+  const mid = libraryByteStreamPlan(1000, "bytes=100-199", "audio/mp4");
+  assert.equal(mid.status, 206);
+  assert.equal(mid.start, 100);
+  assert.equal(mid.end, 199);
+  assert.equal(mid.headers["Content-Length"], 100);
+});
+
+test("libraryByteStreamPlan rejects a range past the end of the file", () => {
+  const empty = libraryByteStreamPlan(0, "bytes=0-10", "audio/flac");
+  assert.equal(empty.status, 416);
+  assert.equal(empty.headers["Content-Range"], "bytes */0");
+  assert.equal(empty.start, undefined);
+
+  const invalid = libraryByteStreamPlan(100, "bytes=100-199", "audio/flac");
+  assert.equal(invalid.status, 416);
+  assert.equal(invalid.headers["Content-Range"], "bytes */100");
 });

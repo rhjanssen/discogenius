@@ -415,15 +415,9 @@ export function requiresBrowserCompatibleAudioStream(source: BrowserCompatibleAu
         return true;
     }
 
-    // Chromium can fail a ranged FLAC/ALAC play (MEDIA_ERR_SRC_NOT_SUPPORTED)
-    // and the UI then falls back to a provider preview. Transcode those to a
-    // progressive AAC stream the same way spatial files already do.
-    if (extension === 'flac' || extension === 'wav' || extension === 'aiff' || extension === 'aif') {
-        return true;
-    }
-    if (codec === 'flac' || codec === 'alac' || codec === 'pcm') {
-        return true;
-    }
+    // FLAC, ALAC, WAV and ordinary M4A are served as the file with HTTP Range
+    // so playback can start and seek. Only spatial codecs that browsers cannot
+    // decode are transcoded.
     return false;
 }
 

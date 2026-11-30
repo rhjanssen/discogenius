@@ -63,6 +63,7 @@ import ManualImportTab from "./ManualImportTab";
 import { useStatusOverview } from "@/hooks/useStatusOverview";
 import { formatCompactNumber } from "@/utils/format";
 import { useSystemTasks } from "@/hooks/useSystemTasks";
+import { LibraryMaintenancePanel } from "@/pages/dashboard/LibraryMaintenancePanel";
 import { useProviderConnection } from "@/hooks/useProviderConnection";
 import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import {
@@ -648,6 +649,8 @@ const Dashboard = () => {
                     </Card>
                 ))}
             </div>
+
+            <LibraryMaintenancePanel />
 
             {showProviderNotice ? (
                 <MessageBar intent="warning" layout="multiline" className={styles.surfaceNotice}>

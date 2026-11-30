@@ -13,11 +13,12 @@ import { queueArtistWorkflow } from "../services/music/artist-workflow.js";
 import {CommandNames} from "../services/commands/command-names.js";
 import {CommandQueueManager} from "../services/commands/command-queue-manager.js";
 import { RenameTrackFileService } from "../services/mediafiles/rename-track-file-service.js";
+import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { requiresBrowserCompatibleAudioStream, spawnBrowserCompatibleAudioTranscode } from "../services/mediafiles/audioUtils.js";
 import { rootScanRouteService } from "../services/mediafiles/root-scan-route-service.js";
 import { isRequestValidationError, parseBoundedQueryInteger, RequestValidationError, getObjectBody, getRequiredInteger, getOptionalBoolean, rejectUnknownKeys } from "../utils/request-validation.js";
 import { previewLibraryCleanup } from "../services/mediafiles/library-cleanup-plan.js";
-import { parsePlaybackRange } from "../services/music/segmented-playback-cache.js";
+import { libraryByteStreamPlan } from "../services/music/segmented-playback-cache.js";
 
 import { parseFileSelectionIds } from "../services/mediafiles/file-selection.js";
 
@@ -50,6 +51,27 @@ router.get("/", (req, res) => {
       fileType: req.query.fileType as string | undefined,
     });
     res.json(response);
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.get("/cleanup/latest", (_req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT id, payload FROM commands
+      WHERE name = 'RescanFolders' AND status = 'completed'
+      ORDER BY id DESC
+      LIMIT 30
+    `).all() as Array<{ id: number; payload: string }>;
+    for (const row of rows) {
+      let body: { rootInventory?: { cleanupPlanVersion?: number } } = {};
+      try { body = JSON.parse(row.payload) as typeof body; } catch { continue; }
+      if (body.rootInventory?.cleanupPlanVersion === 1) {
+        return res.json({ inventoryCommandId: row.id });
+      }
+    }
+    res.status(404).json({ detail: "No completed library scan with a cleanup inventory. Run Scan Library Files first." });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -111,8 +133,18 @@ router.get("/rename/preview", (req, res) => {
   }
 });
 
+function hasRenameScope(query: Record<string, unknown>): boolean {
+  return [query.artistId, query.albumId, query.editionId, query.releaseMbid]
+    .some((value) => String(value ?? "").trim().length > 0);
+}
+
 router.get("/rename/dry-run", (req, res) => {
   try {
+    if (!hasRenameScope(req.query as Record<string, unknown>)) {
+      return res.status(400).json({
+        detail: "A library-wide rename preview runs in the background. POST /api/v1/mediaFile/rename/library/preview",
+      });
+    }
     const artistId = req.query.artistId as string | undefined;
     const albumId = req.query.albumId as string | undefined;
     const editionId = req.query.editionId as string | undefined;
@@ -125,6 +157,60 @@ router.get("/rename/dry-run", (req, res) => {
     res.json(report);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
+  }
+});
+
+router.post("/rename/library/preview", async (_req, res) => {
+  try {
+    const commandId = await withDbWrite(() => CommandQueueManager.push(
+      CommandNames.RenameFiles,
+      { library: true, dryRun: true, title: "Rename library preview" },
+      "library-rename-preview",
+      CommandPriority.Low,
+      CommandTrigger.Manual,
+    ));
+    res.status(202).json({ commandId });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.get("/rename/library/preview", (req, res) => {
+  try {
+    const raw = req.query.commandId;
+    if (typeof raw !== "string" || !/^\d+$/.test(raw)) {
+      return res.status(400).json({ detail: "commandId is required" });
+    }
+    const commandId = Number(raw);
+    const report = readLibraryMaintenanceCommand(commandId, CommandNames.RenameFiles);
+    if (!report) {
+      return res.status(404).json({ detail: "Rename library command was not found" });
+    }
+    res.json(report);
+  } catch (error: any) {
+    res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: error.message });
+  }
+});
+
+router.post("/rename/library/apply", async (req, res) => {
+  try {
+    const body = getObjectBody(req.body);
+    rejectUnknownKeys(body, ["previewCommandId"]);
+    const previewCommandId = getRequiredInteger(body, "previewCommandId");
+    const preview = readLibraryMaintenanceCommand(previewCommandId, CommandNames.RenameFiles);
+    if (!preview || preview.mode !== "preview" || preview.status !== "completed") {
+      return res.status(400).json({ detail: "A completed library rename preview is required" });
+    }
+    const commandId = await withDbWrite(() => CommandQueueManager.push(
+      CommandNames.RenameFiles,
+      { library: true, dryRun: false, previewCommandId, title: "Rename library" },
+      "library-rename-apply",
+      CommandPriority.Low,
+      CommandTrigger.Manual,
+    ));
+    res.status(202).json({ commandId, previewCommandId });
+  } catch (error: any) {
+    res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: error.message });
   }
 });
 
@@ -384,47 +470,14 @@ router.get("/stream/:id", async (req, res) => {
       }
     }
 
-    // Handle range requests for audio/video seeking
     const rangeHeader = Array.isArray(req.headers.range) ? req.headers.range[0] : req.headers.range;
-    if (rangeHeader) {
-      let parsed: { start: number; end: number } | null;
-      try {
-        parsed = parsePlaybackRange(rangeHeader, fileSize);
-      } catch {
-        res.status(416);
-        res.setHeader("Content-Range", `bytes */${fileSize}`);
-        res.end();
-        return;
-      }
-
-      if (!parsed) {
-        res.writeHead(200, {
-          "Content-Length": fileSize,
-          "Content-Type": contentType,
-          "Accept-Ranges": "bytes",
-        });
-        await streamPipeline(fs.createReadStream(filePath), res);
-        return;
-      }
-
-      const { start, end } = parsed;
-      const chunkSize = end - start + 1;
-      res.writeHead(206, {
-        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
-        "Accept-Ranges": "bytes",
-        "Content-Length": chunkSize,
-        "Content-Type": contentType,
-      });
-      await streamPipeline(fs.createReadStream(filePath, { start, end }), res);
+    const plan = libraryByteStreamPlan(fileSize, rangeHeader, contentType);
+    res.writeHead(plan.status, plan.headers);
+    if (plan.status === 416 || plan.start == null || plan.end == null) {
+      res.end();
       return;
     }
-
-    res.writeHead(200, {
-      "Content-Length": fileSize,
-      "Content-Type": contentType,
-      "Accept-Ranges": "bytes",
-    });
-    await streamPipeline(fs.createReadStream(filePath), res);
+    await streamPipeline(fs.createReadStream(filePath, { start: plan.start, end: plan.end }), res);
   } catch (error: any) {
     if (error?.code === "ERR_STREAM_PREMATURE_CLOSE") {
       return;

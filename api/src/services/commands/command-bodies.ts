@@ -154,6 +154,18 @@ export interface CommandBodyCommon {
   restartResume?: FileWorkRestartResume;
   scanWork?: ScanWorkCheckpoint;
   rootInventory?: RootInventoryCheckpoint;
+  /** Library-wide rename or retag, one artist per queue turn. */
+  libraryMaintenance?: {
+    version: 1;
+    kind: "rename" | "retag";
+    mode: "preview" | "apply";
+    artistIds: string[];
+    cursor: number;
+    checked: number;
+    actionable: number;
+    collisions: number;
+    sample: Array<{ artistId: string; from: string; to: string }>;
+  };
   id?: string;
   ids?: number[];
   providerId?: string;
@@ -380,6 +392,10 @@ export interface RenameFilesCommand extends CommandBodyCommon {
   libraryRoot?: string;
   fileTypes?: string[];
   applyAll?: boolean;
+  /** Whole library, one artist per queue turn. */
+  library?: boolean;
+  dryRun?: boolean;
+  previewCommandId?: number;
 }
 
 export interface RenameArtistCommand extends CommandBodyCommon {
@@ -470,6 +486,10 @@ export interface RetagFilesCommand extends CommandBodyCommon {
   applyAll?: boolean;
   /** When true, remove embedded tags without rewriting catalog metadata. */
   stripOnly?: boolean;
+  /** Whole library, one artist per queue turn. */
+  library?: boolean;
+  dryRun?: boolean;
+  previewCommandId?: number;
 }
 
 export interface RetagArtistCommand extends CommandBodyCommon {
