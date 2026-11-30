@@ -40,7 +40,7 @@ after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("rebind moves a scan-imported file from an unmonitored sibling onto the selected edition", () => {
+test("rebind leaves a linked file on its edition instead of remapping it onto the selected sibling", () => {
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "Bastille");
   db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
@@ -82,8 +82,6 @@ test("rebind moves a scan-imported file from an unmonitored sibling onto the sel
     .get() as { id: number };
   const siblingEdition = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'rel-bbx-sibling'")
     .get() as { id: number };
-  const selectedTrack = db.prepare("SELECT id FROM Tracks WHERE mbid = 't-mmxxiii-selected'")
-    .get() as { id: number };
   const siblingTrack = db.prepare("SELECT id FROM Tracks WHERE mbid = 't-mmxxiii-sibling'")
     .get() as { id: number };
   const library = db.prepare("SELECT id FROM Libraries WHERE name = 'Rebind Stereo'").get() as { id: number };
@@ -113,7 +111,7 @@ test("rebind moves a scan-imported file from an unmonitored sibling onto the sel
   `).run(library.id, siblingEdition.id, siblingTrack.id, path.join(tempDir, "stereo"), filePath);
 
   const result = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
-  assert.equal(result.rebound, 1);
+  assert.equal(result.rebound, 0);
 
   const rebound = db.prepare(`
     SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid
@@ -124,13 +122,13 @@ test("rebind moves a scan-imported file from an unmonitored sibling onto the sel
     canonical_release_mbid: string;
     canonical_track_mbid: string;
   };
-  assert.equal(rebound.album_edition_id, selectedEdition.id);
-  assert.equal(rebound.track_id, selectedTrack.id);
-  assert.equal(rebound.canonical_release_mbid, "rel-bbx-selected");
-  assert.equal(rebound.canonical_track_mbid, "t-mmxxiii-selected");
+  assert.equal(rebound.album_edition_id, siblingEdition.id);
+  assert.equal(rebound.track_id, siblingTrack.id);
+  assert.equal(rebound.canonical_release_mbid, "rel-bbx-sibling");
+  assert.equal(rebound.canonical_track_mbid, "t-mmxxiii-sibling");
 });
 
-test("rebind prefers a monitored provider edition over a different monitored sibling", () => {
+test("rebind does not move a linked file onto a monitored provider edition named only by identity", () => {
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "Billie Eilish");
   db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
@@ -167,7 +165,6 @@ test("rebind prefers a monitored provider edition over a different monitored sib
 
   const englishEdition = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'rel-english'").get() as { id: number };
   const japaneseEdition = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'rel-japanese'").get() as { id: number };
-  const englishTrack = db.prepare("SELECT id FROM Tracks WHERE mbid = 't-skinny-english'").get() as { id: number };
   const japaneseTrack = db.prepare("SELECT id FROM Tracks WHERE mbid = 't-skinny-japanese'").get() as { id: number };
   const group = db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-hmhas'").get() as { id: number };
   const library = db.prepare("SELECT id FROM Libraries WHERE name = 'Rebind Stereo'").get() as { id: number };
@@ -207,7 +204,7 @@ test("rebind prefers a monitored provider edition over a different monitored sib
   `).run(library.id, japaneseEdition.id, japaneseTrack.id, path.join(tempDir, "stereo"), filePath);
 
   const result = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
-  assert.equal(result.rebound, 1);
+  assert.equal(result.rebound, 0);
   const rebound = db.prepare(`
     SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid
     FROM TrackFiles WHERE file_path = ?
@@ -217,10 +214,10 @@ test("rebind prefers a monitored provider edition over a different monitored sib
     canonical_release_mbid: string;
     canonical_track_mbid: string;
   };
-  assert.equal(rebound.album_edition_id, englishEdition.id);
-  assert.equal(rebound.track_id, englishTrack.id);
-  assert.equal(rebound.canonical_release_mbid, "rel-english");
-  assert.equal(rebound.canonical_track_mbid, "t-skinny-english");
+  assert.equal(rebound.album_edition_id, japaneseEdition.id);
+  assert.equal(rebound.track_id, japaneseTrack.id);
+  assert.equal(rebound.canonical_release_mbid, "rel-japanese");
+  assert.equal(rebound.canonical_track_mbid, "t-skinny-japanese");
 });
 
 test("rebind keeps a file on the monitored edition named in its folder", () => {
@@ -488,4 +485,117 @@ test("rebind uses the filename position when one monitored edition lists the rec
   assert.equal(moved.canonical_track_mbid, "t-try-single");
   assert.equal(stayed.track_id, stereo.id);
   assert.equal(stayed.canonical_track_mbid, "t-try-stereo");
+});
+
+test("restore and rename preview keep a 1987 edition file off a selected 1985 sibling", () => {
+  const { db } = dbModule;
+  const album1987 = "79301bcf-518b-4467-81c4-85673d400dbb";
+  const single1985 = "e7db3916-0b57-40cd-9f64-cebab85987d2";
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "Dire Straits");
+  db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
+    .run("rg-wol", "artist-mbid", "Walk of Life");
+  db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title, date, media_count, track_count)
+    VALUES (?, ?, ?, ?, '1987', 1, 3)
+  `).run(album1987, "rg-wol", "artist-mbid", "Walk of Life");
+  db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title, date, media_count, track_count)
+    VALUES (?, ?, ?, ?, '1985', 2, 4)
+  `).run(single1985, "rg-wol", "artist-mbid", "Walk of Life");
+  db.prepare("INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES (?, ?, ?, 0)")
+    .run("rec-wol", "Walk of Life", "artist-mbid");
+  db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, recording_mbid, title, medium_position, position, number)
+    VALUES (?, ?, ?, ?, 1, 1, '1')
+  `).run("t-wol-1987", album1987, "rec-wol", "Walk of Life");
+  db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, recording_mbid, title, medium_position, position, number)
+    VALUES (?, ?, ?, ?, 1, 1, '101')
+  `).run("t-wol-1985", single1985, "rec-wol", "Walk of Life");
+  db.prepare(`UPDATE Albums SET artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid')`).run();
+  db.prepare(`
+    UPDATE AlbumEditions SET
+      release_group_id = (SELECT id FROM Albums WHERE mbid = AlbumEditions.release_group_mbid),
+      artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid')
+  `).run();
+  db.prepare(`
+    UPDATE Tracks SET
+      album_edition_id = (SELECT id FROM AlbumEditions WHERE mbid = Tracks.release_mbid),
+      recording_id = (SELECT id FROM Recordings WHERE mbid = Tracks.recording_mbid)
+  `).run();
+
+  const edition1987 = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get(album1987) as { id: number };
+  const edition1985 = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get(single1985) as { id: number };
+  const track1987 = db.prepare("SELECT id FROM Tracks WHERE mbid = 't-wol-1987'").get() as { id: number };
+  const track1985 = db.prepare("SELECT id FROM Tracks WHERE mbid = 't-wol-1985'").get() as { id: number };
+  const group = db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-wol'").get() as { id: number };
+  const library = db.prepare("SELECT id FROM Libraries WHERE name = 'Rebind Stereo'").get() as { id: number };
+  db.prepare(`
+    INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, locked, reason, curation_version)
+    VALUES (?, ?, 'auto', 0, 'test', 1)
+  `).run(library.id, group.id);
+  db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, reason, curation_version)
+    VALUES (?, ?, 'auto', 1, 'curation_primary', 1)
+  `).run(library.id, edition1985.id);
+
+  const filePath = path.join(
+    tempDir, "stereo", "Dire Straits {mbid-artist-mbid}",
+    `Walk of Life (1987) {mbid-${album1987}}`,
+    "01 - Walk of Life.flac",
+  );
+  const insert = db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, album_edition_id, track_id, file_type, library_slot,
+      library_root, file_path, relative_path, filename, extension,
+      canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid,
+      canonical_track_mbid, canonical_recording_mbid
+    ) VALUES (
+      (SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'), ?, ?, ?, 'track', 'stereo',
+      ?, ?, 'dire-straits/01.flac', '01 - Walk of Life.flac', 'flac',
+      'artist-mbid', 'rg-wol', ?, ?, 'rec-wol'
+    )
+  `);
+  insert.run(library.id, edition1985.id, track1985.id, path.join(tempDir, "stereo"), filePath, single1985, "t-wol-1985");
+
+  const restored = libraryFilesModule.LibraryFilesService.restoreMismatchedEditionLinkageFromPath();
+  assert.equal(restored.restored, 1);
+  const row = db.prepare(`
+    SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid
+    FROM TrackFiles WHERE file_path = ?
+  `).get(filePath) as {
+    album_edition_id: number;
+    track_id: number;
+    canonical_release_mbid: string;
+    canonical_track_mbid: string;
+  };
+  assert.equal(row.album_edition_id, edition1987.id);
+  assert.equal(row.track_id, track1987.id);
+  assert.equal(row.canonical_release_mbid, album1987);
+  assert.equal(row.canonical_track_mbid, "t-wol-1987");
+
+  const planned = libraryFilesModule.LibraryFilesService.computeExpectedPath({
+    id: 63821,
+    artist_metadata_id: (db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'").get() as { id: number }).id,
+    album_id: group.id,
+    media_id: null,
+    canonical_artist_mbid: "artist-mbid",
+    canonical_release_group_mbid: "rg-wol",
+    canonical_release_mbid: row.canonical_release_mbid,
+    canonical_track_mbid: row.canonical_track_mbid,
+    canonical_recording_mbid: "rec-wol",
+    library_slot: "stereo",
+    file_path: filePath,
+    relative_path: "dire-straits/01.flac",
+    library_root: path.join(tempDir, "stereo"),
+    file_type: "track",
+    extension: "flac",
+  });
+  assert.ok(planned.expectedPath);
+  assert.match(planned.expectedPath!, new RegExp(`\\{mbid-${album1987}\\}`));
+  assert.doesNotMatch(planned.expectedPath!, new RegExp(`\\{mbid-${single1985}\\}`));
+  assert.doesNotMatch(planned.expectedPath!, /101/);
+
+  const again = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  assert.equal(again.rebound, 0);
 });

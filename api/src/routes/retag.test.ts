@@ -166,6 +166,13 @@ test("an unscoped rename dry-run is rejected instead of walking the whole librar
   assert.match(String(res.body.detail), /library-wide rename preview/i);
 });
 
+test("an artist-scoped retag status is rejected instead of blocking the event loop", async () => {
+  const res = createMockResponse();
+  await getGetHandler("/status", retagRouter)({ query: { artistId: "6123" } }, res);
+  assert.equal(res.statusCode, 400);
+  assert.match(String(res.body.detail), /library retag preview/i);
+});
+
 test("library rename command status is returned for preview and apply", async () => {
   const queue = await import("../services/commands/command-queue-manager.js");
   const previewId = queue.CommandQueueManager.push(

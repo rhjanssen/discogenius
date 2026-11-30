@@ -4,6 +4,7 @@ import { DiskScanService } from "../../mediafiles/library-scan.js";
 import { parseScanFileFilter } from "../../mediafiles/scan-file-filter.js";
 import { MoveArtistService } from "../../mediafiles/move-artist-service.js";
 import { RenameTrackFileService } from "../../mediafiles/rename-track-file-service.js";
+import { LibraryFilesService } from "../../mediafiles/library-files.js";
 import { AudioTagService } from "../../mediafiles/audio-tag-service.js";
 import { parseFileSelectionIds } from "../../mediafiles/file-selection.js";
 import { UnmappedFilesService } from "../../mediafiles/unmapped-files.js";
@@ -247,7 +248,10 @@ export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx)
             kind: "rename",
             mode: preview ? "preview" : "apply",
             listArtists: listLibraryArtistIds,
-            onStart: preview ? () => { RenameTrackFileService.clearStaleRenameFlags(); } : undefined,
+            onStart: () => {
+                if (preview) RenameTrackFileService.clearStaleRenameFlags();
+                LibraryFilesService.restoreMismatchedEditionLinkageFromPath();
+            },
             step: async (artistId) => {
                 if (preview) return previewRenameArtist(artistId, () => ctx.yieldToEventLoop());
                 const result = await RenameTrackFileService.executeRenameFilesByQuery({ artistId });

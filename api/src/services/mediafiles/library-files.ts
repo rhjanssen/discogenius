@@ -927,15 +927,15 @@ function chooseTrackForFilename<T extends {
   return hits.length === 1 ? hits[0] : null;
 }
 
-/** The monitored edition named in the file's folder. Several tracks for one
- * recording stay unresolved unless the filename's disc and position pick one.
- * A later mbid that is not an edition is ignored. */
-function monitoredEditionTrackForPath(
+/** The edition already named in the file's folder, whether or not it is
+ * monitored. Several tracks for one recording stay unresolved unless the
+ * filename's disc and position pick one. A later mbid that is not an edition
+ * is ignored. */
+function pathEditionTrackForPath(
   filePath: string,
   recordingMbid: string | null,
-  libraryId: number | null,
 ): { releaseMbid: string; releaseGroupMbid: string; trackMbid: string } | null {
-  if (!recordingMbid || libraryId == null) return null;
+  if (!recordingMbid) return null;
   const mbids = [...filePath.matchAll(/\{mbid-([0-9a-f-]{36})\}/gi)].map((match) => match[1]);
   for (let index = mbids.length - 1; index >= 0; index -= 1) {
     const rows = db.prepare(`
@@ -943,11 +943,10 @@ function monitoredEditionTrackForPath(
              t.medium_position AS medium_position, t.position AS position
       FROM AlbumEditions ae
       JOIN Albums al ON al.id = ae.release_group_id
-      JOIN LibraryEditions le ON le.edition_id = ae.id AND le.library_id = ?
       JOIN Tracks t ON t.album_edition_id = ae.id
       JOIN Recordings r ON r.id = t.recording_id AND r.mbid = ?
       WHERE ae.mbid = ?
-    `).all(libraryId, recordingMbid, mbids[index]) as Array<{
+    `).all(recordingMbid, mbids[index]) as Array<{
       release_mbid: string;
       release_group_mbid: string;
       track_mbid: string;
@@ -3208,27 +3207,44 @@ export class LibraryFilesService {
   }
 
   /**
-   * Disk scan runs before CurateArtist, so a file can land on an unmonitored
-   * sibling edition of the same album (101 Pompeii MMXXIII on Bad Blood X Oct 13
-   * while curation later selects the Jan 1 edition). Re-resolve identity now
-   * that LibraryEditions exist: the unique monitored edition that carries this
-   * recording wins, matching download-import remap.
-   *
-   * A file that already sits in a monitored edition folder keeps that edition
-   * when the folder has exactly one track for its recording. Several monitored
-   * editions often share a recording (remix albums, reissues). Pulling every
-   * copy onto the representative makes rename try to stack different audio
-   * onto one path. Unmonitor the folder edition before a scan when the file
-   * should move, the same way a foreign edition is dropped before rebind.
+   * Restore an already-imported file's edition from the release MBID in its
+   * path. Scan used to re-resolve those files onto the selected or uniquely
+   * monitored sibling that carried the same recording, which made a later
+   * rename move correctly linked audio onto a different edition. This no
+   * longer consults LibraryEditions or provider identity for that purpose.
+   * Track identity may still be corrected within the path's edition from the
+   * filename. Files whose path does not name an edition are left alone.
    */
   static rebindFilesToMonitoredEditions(artistId: string): { rebound: number } {
+    return this.restoreEditionLinkageFromPath(artistId);
+  }
+
+  static restoreMismatchedEditionLinkageFromPath(): { restored: number } {
+    const artists = db.prepare(`
+      SELECT DISTINCT artist.mbid AS artist_id
+      FROM TrackFiles f
+      JOIN ArtistMetadata artist ON artist.id = f.artist_metadata_id
+      WHERE f.file_type IN ('track', 'video')
+        AND f.canonical_recording_mbid IS NOT NULL
+        AND f.file_path LIKE '%{mbid-%'
+        AND (
+          f.canonical_release_mbid IS NULL
+          OR INSTR(LOWER(f.file_path), '{mbid-' || LOWER(f.canonical_release_mbid) || '}') = 0
+        )
+    `).all() as Array<{ artist_id: string }>;
+    let restored = 0;
+    for (const artist of artists) {
+      restored += this.restoreEditionLinkageFromPath(artist.artist_id).rebound;
+    }
+    return { restored };
+  }
+
+  static restoreEditionLinkageFromPath(artistId: string): { rebound: number } {
     const artistMetadataId = resolveArtistMetadataId(artistId);
     if (artistMetadataId == null) return { rebound: 0 };
     const rows = db.prepare(`
       SELECT
-        id, artist_metadata_id, library_id, file_path, library_root, file_type, quality, library_slot,
-        provider, provider_entity_type, provider_id,
-        canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid,
+        id, file_path, canonical_release_group_mbid, canonical_release_mbid,
         canonical_track_mbid, canonical_recording_mbid
       FROM TrackFiles
       WHERE artist_metadata_id = ?
@@ -3236,39 +3252,13 @@ export class LibraryFilesService {
         AND canonical_recording_mbid IS NOT NULL
     `).all(artistMetadataId) as Array<{
       id: number;
-      artist_metadata_id: string | number;
-      library_id: number | null;
       file_path: string;
-      library_root: string | null;
-      file_type: string;
-      quality: string | null;
-      library_slot: string | null;
-      provider: string | null;
-      provider_entity_type: string | null;
-      provider_id: string | null;
-      canonical_artist_mbid: string | null;
       canonical_release_group_mbid: string | null;
       canonical_release_mbid: string | null;
       canonical_track_mbid: string | null;
       canonical_recording_mbid: string | null;
     }>;
     if (rows.length === 0) return { rebound: 0 };
-
-    const identities = resolveLibraryFileIdentities(rows.map((row) => ({
-      artistId: row.artist_metadata_id,
-      fileType: row.file_type,
-      quality: row.quality,
-      libraryRoot: row.library_root,
-      provider: row.provider,
-      providerEntityType: row.provider_entity_type,
-      providerId: row.provider_id,
-      librarySlot: row.library_slot,
-      canonicalArtistMbid: row.canonical_artist_mbid,
-      canonicalReleaseGroupMbid: row.canonical_release_group_mbid,
-      canonicalReleaseMbid: row.canonical_release_mbid,
-      canonicalTrackMbid: row.canonical_track_mbid,
-      canonicalRecordingMbid: row.canonical_recording_mbid,
-    })));
 
     let rebound = 0;
     const update = db.prepare(`
@@ -3282,22 +3272,23 @@ export class LibraryFilesService {
           canonical_release_group_mbid = COALESCE(?, canonical_release_group_mbid)
       WHERE id = ?
     `);
-    for (let index = 0; index < rows.length; index += 1) {
-      const row = rows[index];
-      const identity = identities[index];
-      const folderTrack = monitoredEditionTrackForPath(
+    for (const row of rows) {
+      const folderTrack = pathEditionTrackForPath(row.file_path, row.canonical_recording_mbid);
+      // A path that names a real edition is authoritative. Otherwise keep the
+      // stored edition and only correct the track within it from the filename.
+      const releaseMbid = folderTrack?.releaseMbid ?? row.canonical_release_mbid;
+      if (!releaseMbid || !row.canonical_recording_mbid) continue;
+      const namedTrack = filenameTrackOnRelease(
         row.file_path,
+        releaseMbid,
         row.canonical_recording_mbid,
-        row.library_id,
       );
-      const releaseMbid = folderTrack?.releaseMbid ?? identity?.canonicalReleaseMbid ?? null;
-      const namedTrack = releaseMbid && row.canonical_recording_mbid
-        ? filenameTrackOnRelease(row.file_path, releaseMbid, row.canonical_recording_mbid)
-        : null;
-      const trackMbid = namedTrack ?? folderTrack?.trackMbid ?? identity?.canonicalTrackMbid ?? null;
-      const releaseGroupMbid = folderTrack?.releaseGroupMbid ?? identity?.canonicalReleaseGroupMbid ?? null;
-      const recordingMbid = identity?.canonicalRecordingMbid ?? row.canonical_recording_mbid;
-      if (!releaseMbid || !trackMbid) continue;
+      const trackMbid = namedTrack ?? folderTrack?.trackMbid ?? (
+        releaseMbid === row.canonical_release_mbid ? row.canonical_track_mbid : null
+      );
+      const releaseGroupMbid = folderTrack?.releaseGroupMbid ?? row.canonical_release_group_mbid;
+      const recordingMbid = row.canonical_recording_mbid;
+      if (!trackMbid) continue;
       if (
         releaseMbid === row.canonical_release_mbid
         && trackMbid === row.canonical_track_mbid
@@ -3332,7 +3323,7 @@ export class LibraryFilesService {
       rebound += 1;
     }
     if (rebound > 0) {
-      console.log(`[TrackFiles] Rebound ${rebound} file(s) onto monitored editions for artist ${artistId}`);
+      console.log(`[TrackFiles] Restored ${rebound} file(s) onto the edition named in their path for artist ${artistId}`);
     }
     return { rebound };
   }

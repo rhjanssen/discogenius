@@ -284,6 +284,48 @@ test("pruneUnmappedFiles prunes false unmapped records pointing to a linked trac
   }
 });
 
+test("pruneUnmappedFiles drops a linked-path unmapped row on a case-sensitive root without deleting the file", async () => {
+  const testRoot = fs.mkdtempSync(path.join(tempDir, "prune-unmapped-cs-"));
+  try {
+    const { artistId } = seedArtistCatalog("artist-prune-cs", "Prune Artist CS", "prune-cs");
+    const storedTrackPath = path.join(testRoot, "Charli xcx {mbid-260b6184}", "01 - In the City.flac");
+    const onDiskPath = path.join(testRoot, "Charli XCX {mbid-260b6184}", "01 - In the City.flac");
+    writePcmWav(onDiskPath);
+    db.prepare(`
+      INSERT INTO TrackFiles (
+        file_path, relative_path, library_root, filename, extension, file_type,
+        imported_quality, quality, artist_metadata_id
+      ) VALUES (?, '01 - In the City.flac', ?, '01 - In the City.flac', 'flac', 'track', 'LOSSLESS', 'LOSSLESS', ?)
+    `).run(storedTrackPath, testRoot, artistId);
+    const id = Number(
+      db.prepare(`
+        INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, file_size)
+        VALUES (?, '01 - In the City.flac', ?, '01 - In the City.flac', 'flac', 1000)
+      `).run(onDiskPath, testRoot).lastInsertRowid,
+    );
+    const extraPath = path.join(testRoot, "Whitney Houston", "The Collection", "01.flac");
+    writePcmWav(extraPath);
+    db.prepare(`
+      INSERT INTO ExtraFiles (file_path, relative_path, library_root, extension, file_type, artist_id)
+      VALUES (?, '01.flac', ?, 'flac', 'other', 'other-artist')
+    `).run(extraPath, testRoot);
+    const extraUnmapped = Number(
+      db.prepare(`
+        INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, file_size)
+        VALUES (?, '01.flac', ?, '01.flac', 'flac', 1000)
+      `).run(extraPath, testRoot).lastInsertRowid,
+    );
+    const pruned = await DiskScanService.pruneUnmappedFiles();
+    assert.equal(pruned, 2);
+    assert.equal(db.prepare("SELECT 1 FROM UnmappedFiles WHERE id = ?").get(id), undefined);
+    assert.equal(db.prepare("SELECT 1 FROM UnmappedFiles WHERE id = ?").get(extraUnmapped), undefined);
+    assert.equal(fs.existsSync(onDiskPath), true);
+    assert.equal(fs.existsSync(extraPath), true);
+  } finally {
+    fs.rmSync(testRoot, { recursive: true, force: true });
+  }
+});
+
 test("rescan on a case-insensitive root treats paths differing in case as same track file (no unmapped, no duplicate)", async () => {
   const testRoot = fs.mkdtempSync(path.join(tempDir, "rescan-ci-root-"));
   setCaseSensitivityOverride(testRoot, true);

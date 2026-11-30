@@ -85,11 +85,14 @@ test("cleanup protects existing review media unless its exact disposition is exp
     assert.deepEqual(await journal.recoverPending(),[]);assert.equal(fs.existsSync(staged),false);assert.equal(fs.existsSync(file),false);
 });
 
-test("cleanup cannot remove a cover or lyric awaiting sidecar reconciliation",async()=>{
-    for(const name of ["cover.jpg","Unknown.lrc"]){
+test("cleanup can remove an unresolved leftover sidecar after ownership cannot be settled",async()=>{
+    for(const name of ["cover.jpg","Unknown.lrc","backdrop.jpg","logo.png"]){
         const sidecar=path.join(root,name);fs.writeFileSync(sidecar,"original sidecar");
-        await assert.rejects(journal.prepare({inventoryCommandId:inventoryId,filePath:sidecar,rootPath:root}),/sidecar ownership/);
-        assert.equal(fs.readFileSync(sidecar,"utf8"),"original sidecar");
+        const intent=await journal.prepare({inventoryCommandId:inventoryId,filePath:sidecar,rootPath:root});
+        const staged=journal.stage(intent);await journal.commit(intent);
+        await journal.recoverOne(intent);
+        assert.equal(fs.existsSync(staged),false);
+        assert.equal(fs.existsSync(sidecar),false);
     }
     assert.equal(journal.hasPending(),false);
 });

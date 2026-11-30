@@ -47,8 +47,8 @@ function review(file: string): Record<string, unknown> | undefined {
 }
 
 /** Operational intents survive history removal. They do not manufacture a
- * managed-file claim for junk. A future cleanup planner must settle applicable
- * sidecar ownership before asking this journal to remove remaining paths. */
+ * managed-file claim for junk. Identified sidecars must be owned first;
+ * unresolved leftovers after settlement are eligible for removal. */
 export class LibraryCleanupJournal {
     static hasPending(): boolean { return Boolean(db.prepare("SELECT 1 FROM LibraryCleanupJournal LIMIT 1").get()); }
     private static get(id: string): Intent {
@@ -66,7 +66,8 @@ export class LibraryCleanupJournal {
             throw new Error("Cleanup ownership changed; preserving the file");
         }
         const siblings = fs.readdirSync(path.dirname(intent.source_path)).map(name => path.join(path.dirname(intent.source_path),name));
-        if (inspectInventorySidecar(intent.source_path,intent.root_path,siblings).status !== "not_sidecar") {
+        const decision = inspectInventorySidecar(intent.source_path,intent.root_path,siblings);
+        if (decision.status === "owned" || decision.status === "identified" || decision.status === "review_sidecar") {
             throw new Error("Settle applicable sidecar ownership before cleanup");
         }
     }
