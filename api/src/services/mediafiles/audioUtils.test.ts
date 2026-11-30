@@ -98,14 +98,21 @@ test("requiresBrowserCompatibleAudioStream flags spatial tracks for browser-safe
         quality: "LOSSLESS",
         codec: "flac",
         extension: ".flac",
-    }), true);
+    }), false);
+
+    assert.equal(requiresBrowserCompatibleAudioStream({
+        fileType: "track",
+        quality: "HI_RES_LOSSLESS",
+        codec: "flac",
+        extension: ".flac",
+    }), false);
 
     assert.equal(requiresBrowserCompatibleAudioStream({
         fileType: "track",
         quality: "LOSSLESS",
         codec: "alac",
         extension: ".m4a",
-    }), true);
+    }), false);
 
     assert.equal(requiresBrowserCompatibleAudioStream({
         fileType: "video",

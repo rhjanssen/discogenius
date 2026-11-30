@@ -1,18 +1,15 @@
 import {
-  Badge,
   Button,
   Spinner,
   Text,
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { Settings20Regular } from "@fluentui/react-icons";
+import { Edit20Regular } from "@fluentui/react-icons";
 import type { ReleaseGroupAvailability } from "@/hooks/useAlbumPage";
 import {
   audioLibrariesForAvailability,
   librarySlot,
-  releaseMeta,
-  selectedPlanSummary,
 } from "@/pages/album/editionAvailability";
 
 export interface EditionsSummaryBarProps {
@@ -84,9 +81,7 @@ const useStyles = makeStyles({
 export function EditionsSummaryBar({
   availability,
   isLoading = false,
-  decisionLabel,
   decisionAction,
-  fileSourceSummary,
   onBackToAutomatic,
   onOpenDialog,
 }: EditionsSummaryBarProps) {
@@ -98,7 +93,7 @@ export function EditionsSummaryBar({
         <div className={styles.libraryRow}>
           <Spinner size="tiny" />
           <Text size={200} className={styles.mutedText}>
-            Loading editions &amp; sources…
+            Loading edition…
           </Text>
         </div>
       </div>
@@ -112,74 +107,19 @@ export function EditionsSummaryBar({
   const audioLibraries = audioLibrariesForAvailability(availability);
   const releaseById = new Map(availability.releases.map((release) => [release.id, release]));
 
+  const summary = audioLibraries.map((library) => {
+    const monitored = library.selections.filter((selection) => selection.monitored);
+    const slotLabel = library.name || (librarySlot(library) === "spatial" ? "Spatial" : "Stereo");
+    const primary = monitored.find((selection) => selection.representative) ?? monitored[0];
+    const release = primary ? releaseById.get(primary.editionId) : undefined;
+    return `${slotLabel}: ${release?.title ?? "none"}`;
+  }).join(" · ");
+
   return (
     <div className={styles.bar} data-testid="editions-summary-bar">
-      <div className={styles.summaryList}>
-        {audioLibraries.map((library) => {
-          const monitored = library.selections.filter((selection) => selection.monitored);
-          const slotLabel = library.name || (librarySlot(library) === "spatial" ? "Spatial" : "Stereo");
-          return (
-            <div key={library.id} className={styles.libraryRow}>
-              <Text size={200} className={styles.libraryLabel}>
-                {slotLabel}
-              </Text>
-              {monitored.length === 0 ? (
-                <Text size={200} className={styles.mutedText}>
-                  No editions monitored
-                </Text>
-              ) : (
-                monitored.map((selection, index) => {
-                  const release = releaseById.get(selection.editionId);
-                  if (!release) return null;
-                  const meta = releaseMeta(release);
-                  const planSummary = selection.plan
-                    ? selectedPlanSummary(selection.plan, release)
-                    : null;
-                  return (
-                    <span key={selection.libraryEditionId} className={styles.selectionItem}>
-                      {index > 0 ? <Text size={200} className={styles.mutedText}>·</Text> : null}
-                      <Text size={200} className={styles.editionTitle}>
-                        {release.title}
-                        {release.disambiguation ? ` (${release.disambiguation})` : ""}
-                      </Text>
-                      {selection.representative && monitored.length > 1 ? (
-                        <Badge size="small" appearance="tint" color="brand">
-                          Primary
-                        </Badge>
-                      ) : null}
-                      {meta ? (
-                        <Text size={200} className={styles.mutedText}>
-                          {meta}
-                        </Text>
-                      ) : null}
-                      {planSummary ? (
-                        <Badge size="small" appearance="outline" color="subtle">
-                          {planSummary.headline}
-                          {selection.planSelectionMode === "manual" ? " · Manual" : " · Auto"}
-                        </Badge>
-                      ) : (
-                        <Badge size="small" appearance="outline" color="warning">
-                          No current plan
-                        </Badge>
-                      )}
-                    </span>
-                  );
-                })
-              )}
-            </div>
-          );
-        })}
-        {decisionLabel ? (
-          <Text size={200} className={styles.mutedText}>
-            {decisionLabel}
-          </Text>
-        ) : null}
-        {fileSourceSummary ? (
-          <Text size={200} className={styles.mutedText}>
-            File sources: {fileSourceSummary}
-          </Text>
-        ) : null}
-      </div>
+      <Text size={200} className={styles.mutedText}>
+        {summary || "No edition monitored"}
+      </Text>
 
       <div className={styles.actions}>
         {decisionAction === "back_to_automatic" && onBackToAutomatic ? (
@@ -190,10 +130,10 @@ export function EditionsSummaryBar({
         <Button
           size="small"
           appearance="secondary"
-          icon={<Settings20Regular />}
+          icon={<Edit20Regular />}
           onClick={onOpenDialog}
         >
-          Manage editions &amp; sources
+          Edit
         </Button>
       </div>
     </div>

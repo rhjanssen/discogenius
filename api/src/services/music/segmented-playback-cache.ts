@@ -106,3 +106,53 @@ export function parsePlaybackRange(value: string | undefined, size: number): { s
 
   return { start, end };
 }
+
+export type LibraryByteStreamPlan = {
+  status: 200 | 206 | 416;
+  headers: Record<string, string | number>;
+  start?: number;
+  end?: number;
+};
+
+/** Byte range for a local file the browser can play directly. Never buffers the file. */
+export function libraryByteStreamPlan(
+  fileSize: number,
+  rangeHeader: string | undefined,
+  contentType: string,
+): LibraryByteStreamPlan {
+  const common = { "Accept-Ranges": "bytes", "Content-Type": contentType };
+  if (!Number.isSafeInteger(fileSize) || fileSize < 0) {
+    throw new Error("Invalid file size");
+  }
+  if (fileSize === 0) {
+    if (rangeHeader) return { status: 416, headers: { ...common, "Content-Range": "bytes */0" } };
+    return { status: 200, headers: { ...common, "Content-Length": 0 } };
+  }
+  if (!rangeHeader) {
+    return {
+      status: 200,
+      headers: { ...common, "Content-Length": fileSize },
+      start: 0,
+      end: fileSize - 1,
+    };
+  }
+  let parsed: { start: number; end: number };
+  try {
+    const range = parsePlaybackRange(rangeHeader, fileSize);
+    if (!range) throw new Error("Invalid byte range");
+    parsed = range;
+  } catch {
+    return { status: 416, headers: { ...common, "Content-Range": `bytes */${fileSize}` } };
+  }
+  const chunkSize = parsed.end - parsed.start + 1;
+  return {
+    status: 206,
+    headers: {
+      ...common,
+      "Content-Range": `bytes ${parsed.start}-${parsed.end}/${fileSize}`,
+      "Content-Length": chunkSize,
+    },
+    start: parsed.start,
+    end: parsed.end,
+  };
+}

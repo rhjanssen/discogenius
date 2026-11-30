@@ -5,7 +5,7 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { withAlbumFolders, withHddIoPermit } from "../commands/disk-admission.js";
 import { Config } from "../config/config.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
-import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
+import { currentRenamePath, renamePathsMatch, resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import {
   LibraryFilesService,
   createExpectedPathCache,
@@ -266,11 +266,7 @@ export class RenameTrackFileService {
     // candidate set first, then one indexed DB probe — not N prepares + FS stats.
     const expectedOccupants = new Map<string, number>();
     for (const row of rows) {
-      const resolvedFilePath = resolveStoredLibraryPath({
-        filePath: row.file_path,
-        libraryRoot: row.library_root,
-        relativePath: row.relative_path,
-      });
+      const resolvedFilePath = currentRenamePath(row.file_path);
       expectedOccupants.set(normalizeResolvedPath(resolvedFilePath), row.id);
     }
 
@@ -281,11 +277,7 @@ export class RenameTrackFileService {
     const pathCache = createExpectedPathCache({ deferTrackCollisionLookup: true });
     preloadExpectedPathIdentities(rows, pathCache);
     const preliminary = rows.map((row) => {
-      const resolvedFilePath = resolveStoredLibraryPath({
-        filePath: row.file_path,
-        libraryRoot: row.library_root,
-        relativePath: row.relative_path,
-      });
+      const resolvedFilePath = currentRenamePath(row.file_path);
       // Preview is DB/path computation only (Lidarr). Disk existence is checked on Apply.
       const { expectedPath, reason } = LibraryFilesService.computeExpectedPath(row, pathCache);
       return { row, resolvedFilePath, expectedPath, reason };
@@ -350,7 +342,7 @@ export class RenameTrackFileService {
 
     const results: RenamePreviewItem[] = evaluated.map(({ row, resolvedFilePath, expectedPath, reason }) => {
       const missing = false;
-      const needsRename = Boolean(expectedPath && path.resolve(expectedPath) !== path.resolve(resolvedFilePath));
+      const needsRename = Boolean(expectedPath) && !renamePathsMatch(resolvedFilePath, expectedPath);
 
       let conflict = false;
       let verifyDuplicate = false;
@@ -449,6 +441,22 @@ export class RenameTrackFileService {
     }
 
     return results;
+  }
+
+  /** The stored flag means the absolute paths differ. A relative_path never equals an absolute expected_path. */
+  static clearStaleRenameFlags(): number {
+    let cleared = 0;
+    for (const table of ["TrackFiles", "MetadataFiles", "ExtraFiles", "LyricFiles"] as const) {
+      const result = db.prepare(`
+        UPDATE ${table}
+        SET needs_rename = 0
+        WHERE needs_rename = 1
+          AND expected_path IS NOT NULL
+          AND file_path = expected_path
+      `).run();
+      cleared += result.changes;
+    }
+    return cleared;
   }
 
   static getRenamePreviews(options: RenameScopeOptions): RenamePreviewItem[] {

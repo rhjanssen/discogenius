@@ -18,6 +18,7 @@ import { runRetagWorkUnit } from "../retag-work.js";
 import { runRenameWorkUnit } from "../rename-work.js";
 import { fileCheckpointResumePrefix } from "../command-file-checkpoint.js";
 import { runScanWorkUnit } from "../scan-work.js";
+import { listLibraryArtistIds, runLibraryFileMaintenance, type LibraryMaintenanceStep } from "../library-maintenance-work.js";
 import { runRootInventoryWorkUnit } from "../root-inventory-work.js";
 import { notifyMediaServersForPaths } from "../../media-servers/media-server-notifier.js";
 import { jsonList, SQL_JSON_LIST } from "../../../utils/sql-id-list.js";
@@ -215,7 +216,52 @@ export const handleRenameArtist: CommandHandler<"RenameArtist"> = async (job, ct
     throwOnFileErrors("Rename", result.errors, result.renamed + result.skipped + result.missing);
 };
 
+async function previewRenameArtist(artistId: string, yieldToEventLoop: () => Promise<void>): Promise<LibraryMaintenanceStep> {
+    let offset = 0;
+    let checked = 0;
+    let actionable = 0;
+    let collisions = 0;
+    const sample: LibraryMaintenanceStep["sample"] = [];
+    while (true) {
+        const page = RenameTrackFileService.getRenamePreviews({ artistId, limit: 200, offset });
+        checked += page.length;
+        for (const item of page) {
+            if (!item.needs_rename) continue;
+            actionable += 1;
+            if (item.conflict) collisions += 1;
+            if (sample.length < 8 && item.expected_path) {
+                sample.push({ artistId, from: item.file_path, to: item.expected_path });
+            }
+        }
+        if (page.length < 200) break;
+        offset += 200;
+        await yieldToEventLoop();
+    }
+    return { checked, actionable, collisions, sample };
+}
+
 export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx) => {
+    if (job.payload.library === true) {
+        const preview = job.payload.dryRun === true;
+        await runLibraryFileMaintenance(job, ctx, {
+            kind: "rename",
+            mode: preview ? "preview" : "apply",
+            listArtists: listLibraryArtistIds,
+            onStart: preview ? () => { RenameTrackFileService.clearStaleRenameFlags(); } : undefined,
+            step: async (artistId) => {
+                if (preview) return previewRenameArtist(artistId, () => ctx.yieldToEventLoop());
+                const result = await RenameTrackFileService.executeRenameFilesByQuery({ artistId });
+                if (result.renamed > 0) notifyMediaServersForArtists([artistId], "rename");
+                return {
+                    checked: result.renamed + result.skipped + result.conflicts + result.missing,
+                    actionable: result.renamed,
+                    collisions: result.conflicts,
+                    sample: [],
+                };
+            },
+        });
+        return;
+    }
     const ids = parseFileSelectionIds(job.payload.ids);
     if (!ids && (job.payload.applyAll !== true || ![
         job.payload.artistId, job.payload.albumId, job.payload.editionId, job.payload.releaseMbid, job.payload.libraryRoot,
@@ -300,6 +346,33 @@ export const handleRetagArtist: CommandHandler<"RetagArtist"> = async (job, ctx)
 };
 
 export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) => {
+    if (job.payload.library === true && job.payload.stripOnly !== true) {
+        const preview = job.payload.dryRun === true;
+        await runLibraryFileMaintenance(job, ctx, {
+            kind: "retag",
+            mode: preview ? "preview" : "apply",
+            listArtists: listLibraryArtistIds,
+            step: async (artistId) => {
+                if (preview) {
+                    const actionable = AudioTagService.getRetagWorkIds({ artistId }).length;
+                    const total = db.prepare(`
+                        SELECT COUNT(*) AS count FROM TrackFiles
+                        WHERE CAST(artist_metadata_id AS TEXT) = ? AND file_type IN ('track', 'video')
+                    `).get(artistId) as { count: number } | undefined;
+                    return { checked: Number(total?.count ?? 0), actionable, collisions: 0, sample: [] };
+                }
+                const result = await AudioTagService.applyByQuery({ artistId });
+                if (result.retagged > 0) notifyMediaServersForArtists([artistId], "retag");
+                return {
+                    checked: result.retagged + result.skipped + result.missing,
+                    actionable: result.retagged,
+                    collisions: 0,
+                    sample: [],
+                };
+            },
+        });
+        return;
+    }
     const ids = parseFileSelectionIds(job.payload.ids);
     if (!ids && (job.payload.applyAll !== true || ![
         job.payload.artistId, job.payload.albumId, job.payload.editionId, job.payload.releaseMbid,

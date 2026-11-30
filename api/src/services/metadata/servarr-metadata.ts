@@ -10,7 +10,7 @@ import { MediaCoverService } from "./media-cover-service.js";
 import { MusicBrainzArtistCreditService } from "./musicbrainz-artist-credit-service.js";
 import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 import pLimit from "p-limit";
-import {isPreservedCatalogIdentityConflict, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
+import {isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
 import { collectCatalogRedirects, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
 
@@ -1148,7 +1148,7 @@ export class ServarrMetadataService {
           })();
         }, "servarr:edition-tracks");
       } catch (error) {
-        if (!isPreservedCatalogIdentityConflict(error)) throw error;
+        if (!isDeferredEditionWrite(error)) throw error;
         preservedIdentityConflict = true;
         const editionIds = editions.map(release => release.Id).join(",");
         console.warn(`[Catalog] Left ${releaseGroupMbid} editions ${editionIds} unchanged: ${error instanceof Error ? error.message : error}`);

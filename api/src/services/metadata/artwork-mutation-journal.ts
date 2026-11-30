@@ -271,6 +271,9 @@ export class ArtworkMutationJournal {
       // only for its own write.
       try { this.recoverOneSync(id); }
       catch (error) {
+        // A busy delete is not a broken library. The files are consistent and
+        // the next recovery pass drops the row.
+        if (isSqliteBusyError(error)) continue;
         errors.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
         // A set-aside entry that fails again will not settle by retrying:
         // retire it and fetch replacement artwork instead.

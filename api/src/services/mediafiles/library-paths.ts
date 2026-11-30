@@ -146,6 +146,20 @@ export function isMissingLibraryFile(options: {
   throw new Error(`Library root unavailable or empty; inventory was preserved: ${root || options.libraryRoot}`);
 }
 
+/**
+ * Where a library row says the file is. Rename preview compares this absolute
+ * path with the computed expected path and does not stat the disk.
+ * `relative_path` is root-relative, so it never equals an absolute expected path.
+ */
+export function currentRenamePath(filePath: string): string {
+  return path.resolve(filePath);
+}
+
+export function renamePathsMatch(current: string, expected: string | null | undefined): boolean {
+  if (!expected) return false;
+  return path.resolve(current).normalize("NFC") === path.resolve(expected).normalize("NFC");
+}
+
 export function resolveStoredLibraryPath(options: {
   filePath: string;
   libraryRoot?: string | null;

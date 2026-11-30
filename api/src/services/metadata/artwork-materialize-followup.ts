@@ -6,7 +6,8 @@ import { isSqliteBusyError } from "../../database.js";
 import { tryAcquireSqliteWriteMutex, releaseSqliteWriteMutex } from "../../database/sqlite-write-mutex.js";
 
 /** Retries while another writer holds the process mutex. The last wait is the bound. */
-const WRITE_RETRY_WAITS_MS = [0, 25, 50, 100, 200, 400];
+/** Covers a multi-second write-gate hold on a large library. Sum is about 6s. */
+const WRITE_RETRY_WAITS_MS = [0, 100, 250, 500, 1000, 2000, 2500];
 
 export type ArtworkMaterializeFollowUp = {
   entityId: string;

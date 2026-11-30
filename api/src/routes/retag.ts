@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { db, withDbWrite } from "../database.js";
-import { AudioTagService } from "../services/mediafiles/audio-tag-service.js";
+import { AudioTagService, isAudioTagMaintenanceEnabled } from "../services/mediafiles/audio-tag-service.js";
+import { getConfigSection } from "../services/config/config.js";
+import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { parseFileSelectionIds } from "../services/mediafiles/file-selection.js";
 import { listDerivativeSourceFiles } from "../services/metadata/derivative-release.js";
 import { CommandNames } from "../services/commands/command-names.js";
@@ -37,6 +39,64 @@ router.get("/status", async (req, res) => {
 
     const summary = await AudioTagService.getStatus({ artistId, albumId, editionId, releaseMbid, limit: scanLimit }, sampleLimit);
     res.json(summary);
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.post("/library/preview", async (_req, res) => {
+  try {
+    const commandId = await withDbWrite(() => CommandQueueManager.push(
+      CommandNames.RetagFiles,
+      { library: true, dryRun: true, title: "Retag library preview" },
+      "library-retag-preview",
+      CommandPriority.Low,
+      CommandTrigger.Manual,
+    ));
+    res.status(202).json({ commandId });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.get("/library/preview", (req, res) => {
+  try {
+    const raw = req.query.commandId;
+    if (typeof raw !== "string" || !/^\d+$/.test(raw)) {
+      return res.status(400).json({ detail: "commandId is required" });
+    }
+    const report = readLibraryMaintenanceCommand(Number(raw), CommandNames.RetagFiles);
+    if (!report) {
+      return res.status(404).json({ detail: "Retag library command was not found" });
+    }
+    res.json(report);
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.post("/library/apply", async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const previewCommandId = Number(body.previewCommandId);
+    if (!Number.isSafeInteger(previewCommandId) || previewCommandId < 1) {
+      return res.status(400).json({ detail: "previewCommandId is required" });
+    }
+    const preview = readLibraryMaintenanceCommand(previewCommandId, CommandNames.RetagFiles);
+    if (!preview || preview.mode !== "preview" || preview.status !== "completed") {
+      return res.status(400).json({ detail: "A completed library retag preview is required" });
+    }
+    if (!isAudioTagMaintenanceEnabled(getConfigSection("metadata"))) {
+      return res.status(400).json({ detail: "Enable fingerprinting, imported audio tag correction, or ReplayGain tagging before applying retag operations." });
+    }
+    const commandId = await withDbWrite(() => CommandQueueManager.push(
+      CommandNames.RetagFiles,
+      { library: true, dryRun: false, previewCommandId, title: "Retag library" },
+      "library-retag-apply",
+      CommandPriority.Low,
+      CommandTrigger.Manual,
+    ));
+    res.status(202).json({ commandId, previewCommandId });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

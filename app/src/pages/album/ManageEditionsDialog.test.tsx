@@ -232,11 +232,11 @@ describe("EditionsSummaryBar & ManageEditionsDialog", () => {
       </FluentProvider>,
     );
 
-    expect(screen.getByText("Stereo")).toBeTruthy();
-    expect(screen.getByText("Spatial")).toBeTruthy();
-    expect(screen.getByText(/TIDAL · Hi-Res · Explicit · Auto/)).toBeTruthy();
+    expect(screen.getByText(/Stereo: Standard Edition/)).toBeTruthy();
+    expect(screen.getByText(/Spatial: Standard Edition/)).toBeTruthy();
+    expect(screen.queryByText(/TIDAL · Hi-Res · Explicit · Auto/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /Manage editions & sources/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(onOpenDialog).toHaveBeenCalledTimes(1);
   });
 
@@ -272,6 +272,7 @@ describe("EditionsSummaryBar & ManageEditionsDialog", () => {
     expect(onSelectPlan).toHaveBeenLastCalledWith(10, 12, "tidal:lossless:explicit:201", "additive");
 
     // Switch plan on monitored Standard Edition to Deezer
+    fireEvent.click(screen.getByRole("button", { name: "Change source for Standard Edition" }));
     fireEvent.click(screen.getByRole("button", { name: /Deezer · Lossless · Clean/i }));
     expect(onSelectPlan).toHaveBeenLastCalledWith(10, 11, "deezer:lossless:clean:102", "additive");
 
@@ -341,6 +342,7 @@ describe("EditionsSummaryBar & ManageEditionsDialog", () => {
       target: { value: "" },
     });
     fireEvent.click(screen.getByRole("tab", { name: "Spatial" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change source for Standard Edition" }));
     expect(screen.getByText(/Apple Music · Spatial · Explicit/i)).toBeTruthy();
   });
 
