@@ -586,8 +586,7 @@ export function parseRecordingCreditParts(data?: string | null): TrackArtistCred
 }
 
 /** The published MusicBrainz credit of one track (TrackArtistCredits), in credit order. */
-export function readTrackArtistCreditNames(trackMbid: string): TrackArtistCreditPart[] {
-  const rows = db.prepare(`
+export const TRACK_ARTIST_CREDIT_LOOKUP_SQL = `
     SELECT
       lower(artist.mbid) AS artist_mbid,
       artist.name AS artist_name,
@@ -597,9 +596,12 @@ export function readTrackArtistCreditNames(trackMbid: string): TrackArtistCredit
     FROM TrackArtistCredits credit
     JOIN Tracks track ON track.id = credit.track_id
     JOIN ArtistMetadata artist ON artist.id = credit.artist_id
-    WHERE lower(track.mbid) = ?
+    WHERE track.mbid = ?
     ORDER BY credit.ordinal
-  `).all(String(trackMbid || "").trim().toLowerCase()) as Array<{
+`;
+
+export function readTrackArtistCreditNames(trackMbid: string): TrackArtistCreditPart[] {
+  const rows = db.prepare(TRACK_ARTIST_CREDIT_LOOKUP_SQL).all(String(trackMbid || "").trim().toLowerCase()) as Array<{
     artist_mbid: string; artist_name: string; artist_sort_name: string | null; credited_name: string; join_phrase: string;
   }>;
   return rows.map((row) => ({
@@ -612,8 +614,7 @@ export function readTrackArtistCreditNames(trackMbid: string): TrackArtistCredit
 }
 
 /** The MusicBrainz credit of one recording (RecordingArtistCredits), in credit order. */
-export function readRecordingArtistCreditNames(recordingMbid: string): TrackArtistCreditPart[] {
-  const rows = db.prepare(`
+export const RECORDING_ARTIST_CREDIT_LOOKUP_SQL = `
     SELECT
       lower(artist.mbid) AS artist_mbid,
       artist.name AS artist_name,
@@ -623,9 +624,12 @@ export function readRecordingArtistCreditNames(recordingMbid: string): TrackArti
     FROM RecordingArtistCredits credit
     JOIN Recordings recording ON recording.id = credit.recording_id
     JOIN ArtistMetadata artist ON artist.id = credit.artist_id
-    WHERE lower(recording.mbid) = ?
+    WHERE recording.mbid = ?
     ORDER BY credit.ordinal
-  `).all(String(recordingMbid || "").trim().toLowerCase()) as Array<{
+`;
+
+export function readRecordingArtistCreditNames(recordingMbid: string): TrackArtistCreditPart[] {
+  const rows = db.prepare(RECORDING_ARTIST_CREDIT_LOOKUP_SQL).all(String(recordingMbid || "").trim().toLowerCase()) as Array<{
     artist_mbid: string; artist_name: string; artist_sort_name: string | null; credited_name: string; join_phrase: string;
   }>;
   return rows.map((row) => ({
@@ -1788,10 +1792,12 @@ export class AudioTagService {
     return ids.length > 0 ? { folder, ids } : null;
   }
 
+  private static managedStampEquals(row: RetagTrackRow, fingerprint: string): boolean {
+    return row.managed_tag_fingerprint === fingerprint || row.file_hash === fingerprint;
+  }
+
   private static retagStampMatches(row: RetagTrackRow, config: MetadataConfig, quality: QualityConfig): boolean {
-    const fingerprint = this.retagFingerprint(config, quality, this.buildDesiredTags(row, config));
-    if (row.managed_tag_fingerprint === fingerprint) return true;
-    return row.file_hash === fingerprint;
+    return this.managedStampEquals(row, this.retagFingerprint(config, quality, this.buildDesiredTags(row, config)));
   }
 
   static getAffectedArtistIds(options: RetagScopeOptions & { ids?: number[] }): string[] {
@@ -3759,7 +3765,11 @@ export class AudioTagService {
       // server (one file at a time against MusicBrainz while 5k refresh
       // commands fought for the writer).
       // A matching fingerprint is decided from the row. Do not stat or open.
-      if (options.includeExternalLyrics !== true && this.retagStampMatches(row, config, quality)) {
+      // Build the catalogue projection once: the skip check and a later write
+      // both need the same desired tags and fingerprint.
+      const desiredTagsArr = this.buildDesiredTags(row, config);
+      const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
+      if (options.includeExternalLyrics !== true && this.managedStampEquals(row, fingerprint)) {
         result.skipped++;
         options.onProgress?.(processedCount, ids.length);
         continue;
@@ -3779,11 +3789,6 @@ export class AudioTagService {
             return;
           }
 
-          const desiredTagsArr = this.buildDesiredTags(row, config);
-          // The stored fingerprint is the catalogue projection only. Lyric text
-          // is written when present, but it is not part of the skip hash, so a
-          // later pass does not reopen the file to re-read a sidecar.
-          const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
 
           if (quality.embed_lyrics) {
             const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.includeExternalLyrics === true, lyricsByProviderMedia);

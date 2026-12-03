@@ -356,7 +356,7 @@ export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) =
             kind: "retag",
             mode: preview ? "preview" : "apply",
             listArtists: listLibraryArtistIds,
-            step: async (artistId) => {
+            step: async (artistId, progress) => {
                 if (preview) {
                     const actionable = AudioTagService.getRetagWorkIds({ artistId }).length;
                     const total = db.prepare(`
@@ -365,7 +365,15 @@ export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) =
                     `).get(artistId) as { count: number } | undefined;
                     return { checked: Number(total?.count ?? 0), actionable, collisions: 0, sample: [] };
                 }
-                const result = await AudioTagService.applyByQuery({ artistId });
+                const result = await AudioTagService.applyByQuery({
+                    artistId,
+                    onProgress: (completed, total) => {
+                        ctx.updateCommandDescription(job, {
+                            progress: Math.max(1, Math.min(99, Math.round(((progress.cursor + completed / Math.max(total, 1)) / Math.max(progress.total, 1)) * 100))),
+                            description: `Retag library apply ${progress.cursor + 1}/${progress.total} · ${completed}/${total} files`,
+                        });
+                    },
+                });
                 if (result.retagged > 0) notifyMediaServersForArtists([artistId], "retag");
                 return {
                     checked: result.retagged + result.skipped + result.missing,

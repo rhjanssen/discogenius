@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.28.2] - 2026-12-03
+
+### Fixed
+
+- Library retagging no longer scans the whole track and recording catalogues for every file when it looks up artist credits. Those lookups now use the MusicBrainz id index, so a library-wide retag can keep moving at a practical pace.
+- A file that already has the right catalogue tags is planned only once during apply, instead of building the same tag list a second time before writing.
+- The library retag progress text now includes the file count inside the current artist, so a large artist no longer looks frozen for a long stretch.
+- A library scan no longer takes a database write lock for every already-known file just to drop a stale unmapped-file row. Those clears happen in batches of 200.
+
 ## [2.28.1] - 2026-11-30
 
 ### Fixed
