@@ -5,8 +5,7 @@
  * Priority policy:
  *   1. Claude (claude-cloud / claude-gh / label 'agent:claude' / '@claude')
  *   2. Gemini / Antigravity (gemini / antigravity / label 'agent:gemini' / '@gemini')
- *   3. Cursor Cloud (cursor-cloud / label 'agent:cursor' / '@cursor') — LAST RESORT
- *      because Cursor shares subscription usage with Grok Bot (Product Owner).
+ * Cursor cloud agents are not used for Discogenius.
  *
  * Examples:
  *   node scripts/agent-env/dispatch.mjs status
@@ -14,7 +13,6 @@
  *   node scripts/agent-env/dispatch.mjs --to claude-cloud --issue 42
  *   node scripts/agent-env/dispatch.mjs --to gemini       --issue 42
  *   node scripts/agent-env/dispatch.mjs --to antigravity  --issue 42
- *   node scripts/agent-env/dispatch.mjs --to cursor-cloud --issue 42
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -25,7 +23,6 @@ import {
 } from './usage-status.mjs';
 
 const REPO = process.env.DISCOGENIUS_REPO || 'rhjanssen/discogenius';
-const REPO_URL = `https://github.com/${REPO}`;
 
 const QUOTA_ERROR_PATTERNS = [
   /5-hour limit/i,
@@ -81,7 +78,7 @@ function fetchIssueOrPrDetails(number, isPr = false) {
 function setAgentLabelOnGitHub(number, agentName, dryRun = false) {
   if (!number || dryRun) return;
   const targetLabel = `agent:${agentName}`;
-  const removeLabels = ['agent:claude', 'agent:gemini', 'agent:cursor', 'agent:auto'].filter(
+  const removeLabels = ['agent:claude', 'agent:gemini', 'agent:auto'].filter(
     (l) => l !== targetLabel,
   );
   try {
@@ -240,63 +237,9 @@ async function dispatchToTarget(target, item, fullPrompt, args) {
       return { ok: res.status === 0 };
     }
 
-    case 'cursor':
-    case 'cursor-cloud': {
-      setAgentLabelOnGitHub(number, 'cursor', args.dryRun);
-      const apiKey = process.env.CURSOR_API_KEY;
-      if (!apiKey) {
-        if (number && !args.dryRun) {
-          console.log(`[dispatch] CURSOR_API_KEY not set locally; posting @cursor + label 'agent:cursor' on #${number} for GitHub Action dispatch.`);
-          execFileSync(
-            'gh',
-            [
-              'issue',
-              'comment',
-              String(number),
-              '--repo',
-              REPO,
-              '--body',
-              `@cursor Please pick up this task following \`AGENTS.md\` and \`HANDOFF.md\`. If branch \`agent/issue-${number}\` exists, continue where the previous agent left off.\n\n${args.prompt || ''}`.trim(),
-            ],
-            { stdio: 'inherit' },
-          );
-          return { ok: true };
-        }
-        console.error('[dispatch] CURSOR_API_KEY is required for direct cursor-cloud API call.');
-        return { ok: false };
-      }
-      console.log(`[dispatch] Triggering Cursor Cloud Agent VM on ${REPO_URL}...`);
-      const payload = {
-        repository: REPO_URL,
-        prompt: { text: fullPrompt },
-      };
-      if (args.dryRun) {
-        console.log('POST https://api.cursor.com/v1/agents', JSON.stringify(payload, null, 2));
-        return { ok: true };
-      }
-      const resp = await fetch('https://api.cursor.com/v1/agents', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-      const text = await resp.text();
-      if (!resp.ok) {
-        if (resp.status === 429 || isQuotaExhaustedOutput(text)) {
-          return { ok: false, quotaExhausted: true, agent: 'cursor', reason: text };
-        }
-        console.error(`[dispatch] Cursor API error (${resp.status}): ${text}`);
-        return { ok: false };
-      }
-      console.log(`[dispatch] Cursor Cloud Agent started: ${text}`);
-      return { ok: true };
-    }
-
     default:
       console.error(
-        `[dispatch] Unknown target '${target}'. Use: status | auto | claude | claude-cloud | claude-gh | gemini | gemini-gh | antigravity | cursor | cursor-cloud`,
+        `[dispatch] Unknown target '${target}'. Use: status | auto | claude | claude-cloud | claude-gh | gemini | gemini-gh | antigravity`,
       );
       return { ok: false };
   }
@@ -320,7 +263,7 @@ async function main() {
       [
         'Usage:',
         '  node scripts/agent-env/dispatch.mjs status [--json]',
-        '  node scripts/agent-env/dispatch.mjs --to <auto|claude|claude-cloud|claude-gh|gemini|gemini-gh|antigravity|cursor> [--issue <num>] [--pr <num>] [--prompt "<text>"] [--dry-run]',
+        '  node scripts/agent-env/dispatch.mjs --to <auto|claude|claude-cloud|claude-gh|gemini|gemini-gh|antigravity> [--issue <num>] [--pr <num>] [--prompt "<text>"] [--dry-run]',
       ].join('\n'),
     );
     process.exit(1);
@@ -334,7 +277,7 @@ async function main() {
 
   const fullPrompt = buildTaskPrompt(item, args.prompt, args.branch);
 
-  // Resolve 'auto' using usage-status (Claude & Gemini first, Cursor last)
+  // Resolve 'auto' using usage-status
   let target = args.to;
   if (target === 'auto') {
     const status = getAgentUsageStatus();

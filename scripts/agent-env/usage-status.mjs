@@ -5,13 +5,13 @@
  * Inspects real-time usage limits and cooldown states across:
  *   1. Claude Code (reads ~/.claude & %APPDATA%/Claude/plan-usage-history.json + GitHub cooldowns)
  *   2. Gemini CLI / Antigravity (checks local/GitHub quota state & rate-limit cooldowns)
- *   3. Cursor Cloud (marked as shared-with-grokbot -> reserve quota, lowest priority)
+ * Cursor cloud agents are not used for Discogenius.
  *
  * Usage:
  *   node scripts/agent-env/usage-status.mjs            # Human/bot-readable summary table
  *   node scripts/agent-env/usage-status.mjs --json     # Structured JSON for Grok Bot automation
- *   node scripts/agent-env/usage-status.mjs --record-exhausted <claude|gemini|cursor> [--minutes 60]
- *   node scripts/agent-env/usage-status.mjs --clear <claude|gemini|cursor>
+ *   node scripts/agent-env/usage-status.mjs --record-exhausted <claude|gemini> [--minutes 60]
+ *   node scripts/agent-env/usage-status.mjs --clear <claude|gemini>
  */
 
 import fs from 'node:fs';
@@ -142,7 +142,7 @@ export function findClaudeExecutable() {
  * within the last 2 hours.
  */
 function checkGitHubExhaustedLabels() {
-  const exhausted = { claude: false, gemini: false, cursor: false };
+  const exhausted = { claude: false, gemini: false };
   try {
     const out = execFileSync(
       'gh',
@@ -156,7 +156,6 @@ function checkGitHubExhaustedLabels() {
       for (const lbl of issue.labels || []) {
         if (lbl.name === 'quota-exhausted:claude') exhausted.claude = true;
         if (lbl.name === 'quota-exhausted:gemini') exhausted.gemini = true;
-        if (lbl.name === 'quota-exhausted:cursor') exhausted.cursor = true;
       }
     }
   } catch {
@@ -165,13 +164,21 @@ function checkGitHubExhaustedLabels() {
   return exhausted;
 }
 
+// A 5-hour usage sample older than five hours describes a window that has already rolled over.
+const QUOTA_VAR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
+
+function freshQuotaVar(payload, now = Date.now()) {
+  const updatedAt = Date.parse(payload?.updatedAt ?? '');
+  return Number.isFinite(updatedAt) && now - updatedAt < QUOTA_VAR_MAX_AGE_MS ? payload : null;
+}
+
 function readGitHubQuotaVar() {
   try {
     const raw = execFileSync('gh', ['variable', 'get', 'AGENT_QUOTA_STATUS', '--repo', REPO], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
-    return JSON.parse(raw);
+    return freshQuotaVar(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -208,43 +215,34 @@ export function getAgentUsageStatus({ syncToGitHub = true } = {}) {
   const geminiCooldown = isCooldownActive(state.cooldowns?.gemini) ? state.cooldowns.gemini : null;
   const geminiAvailable = !geminiCooldown && !ghExhausted.gemini;
 
-  // 3. Evaluate Cursor status (shared quota with Grok Bot -> always deprioritized)
-  const cursorCooldown = isCooldownActive(state.cooldowns?.cursor) ? state.cooldowns.cursor : null;
-  const cursorAvailable = !cursorCooldown && !ghExhausted.cursor;
-
-  // Compute recommended next agent:
-  // Rule: Prefer Claude & Gemini first (never pick Cursor unless both Claude and Gemini are out of usage).
-  // Between Claude and Gemini, if Claude's 5-hour usage is > 75%, prefer Gemini to balance load; otherwise prefer Claude or Gemini.
+  // Between Claude and Gemini, if Claude's 5-hour usage is >= 75%, prefer Gemini to balance load.
   let recommended = null;
   let recommendationReason = '';
 
   if (claudeAvailable && geminiAvailable) {
     if (claude5h !== null && claude5h >= 75) {
       recommended = 'gemini';
-      recommendationReason = `Both available; Claude 5h window is at ${claude5h}%, routing to Gemini to preserve Claude headroom (Cursor reserved for Grok Bot).`;
+      recommendationReason = `Both available; Claude 5h window is at ${claude5h}%, routing to Gemini to preserve Claude headroom.`;
     } else {
       recommended = 'claude';
-      recommendationReason = `Claude has plenty of quota (5h: ${claude5h ?? 'OK'}%, 7d: ${claude7d ?? 'OK'}%) and Gemini is ready as failover (Cursor reserved for Grok Bot).`;
+      recommendationReason = `Claude has plenty of quota (5h: ${claude5h ?? 'OK'}%, 7d: ${claude7d ?? 'OK'}%) and Gemini is ready as failover.`;
     }
   } else if (claudeAvailable) {
     recommended = 'claude';
-    recommendationReason = 'Gemini is in cooldown; Claude has available quota (Cursor reserved for Grok Bot).';
+    recommendationReason = 'Gemini is in cooldown; Claude has available quota.';
   } else if (geminiAvailable) {
     recommended = 'gemini';
-    recommendationReason = 'Claude reached its usage limit; failing over to Gemini (Cursor reserved for Grok Bot).';
-  } else if (cursorAvailable) {
-    recommended = 'cursor';
-    recommendationReason = 'WARNING: Both Claude and Gemini are out of usage; falling back to Cursor (shares usage with Grok Bot).';
+    recommendationReason = 'Claude reached its usage limit; failing over to Gemini.';
   } else {
     recommended = 'none';
-    recommendationReason = 'All agents (Claude, Gemini, Cursor) are currently in quota cooldown.';
+    recommendationReason = 'Claude and Gemini are both out of quota.';
   }
 
   const result = {
     checkedAt: new Date().toISOString(),
     recommendedAgent: recommended,
     recommendationReason,
-    priorityOrder: ['claude', 'gemini', 'cursor (last resort - shares quota with Grok Bot)'],
+    priorityOrder: ['claude', 'gemini'],
     agents: {
       claude: {
         available: claudeAvailable,
@@ -277,19 +275,6 @@ export function getAgentUsageStatus({ syncToGitHub = true } = {}) {
           cliLocalAntigravity: 'node scripts/agent-env/dispatch.mjs --to antigravity --issue <N>',
         },
       },
-      cursor: {
-        available: cursorAvailable,
-        priority: 3,
-        sharesQuotaWithGrokBot: true,
-        note: 'Shares subscription usage with Grok Bot. Only use when both Claude and Gemini are exhausted.',
-        cooldown: cursorCooldown,
-        githubExhaustedFlag: ghExhausted.cursor,
-        triggers: {
-          label: 'agent:cursor',
-          mention: '@cursor',
-          cliCloud: 'node scripts/agent-env/dispatch.mjs --to cursor-cloud --issue <N>',
-        },
-      },
     },
   };
 
@@ -304,7 +289,6 @@ export function getAgentUsageStatus({ syncToGitHub = true } = {}) {
         sampledAt: claudeSampledAt,
       },
       gemini: { available: geminiAvailable },
-      cursor: { available: cursorAvailable, sharesQuotaWithGrokBot: true },
     });
   }
 
@@ -345,10 +329,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     const g = status.agents.gemini;
     console.log(
       `[2] GEMINI       | Available: ${g.available ? 'YES' : 'NO '} | Quota: ${g.available ? 'OK' : 'COOLDOWN'}                            | Trigger: label 'agent:gemini' or '@gemini'`,
-    );
-    const cu = status.agents.cursor;
-    console.log(
-      `[3] CURSOR (LOW) | Available: ${cu.available ? 'YES' : 'NO '} | Note: Shares usage with Grok Bot (fallback only) | Trigger: label 'agent:cursor' or '@cursor'`,
     );
   }
 }

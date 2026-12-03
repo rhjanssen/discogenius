@@ -158,16 +158,19 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   PO. A short note, never a growing log.
 - **Quota-aware routing** (`scripts/agent-env/usage-status.mjs`, `dispatch.mjs`,
   `.github/workflows/agent-dispatch.yml`):
-  - Route dev work to Claude or Gemini first. Cursor shares quota with Grok Bot
-    (PO), so use it only when both are out.
+  - Route dev work to Claude or Gemini. Cursor cloud agents are not used for
+    Discogenius; when both are out of quota the workflow stops and comments.
   - `node scripts/agent-env/usage-status.mjs [--json]` prints live usage
-    (Claude 5h/7d, local cooldowns, `quota-exhausted:*` labels) and `recommendedAgent`.
-  - Triggers: label `agent:auto|claude|gemini|cursor` (assigning a labelled or
-    `ready` issue also fires), comment `@agent-auto|@claude|@gemini|@cursor`, or
-    `node scripts/agent-env/dispatch.mjs --to <auto|claude-cloud|gemini|antigravity|cursor-cloud> --issue <N>`.
+    (Claude 5h/7d, local cooldowns, `quota-exhausted:*` labels) and
+    `recommendedAgent`. Run on a machine with Claude Desktop telemetry, it also
+    writes the `AGENT_QUOTA_STATUS` repo variable (the workflow token cannot);
+    readers ignore a value older than 5 hours.
+  - Triggers: label `agent:auto|claude|gemini` (assigning a labelled or
+    `ready` issue also fires), comment `@agent-auto|@claude|@gemini`, or
+    `node scripts/agent-env/dispatch.mjs --to <auto|claude-cloud|gemini|antigravity> --issue <N>`.
   - Failover: agents work on `agent/issue-<N>`. On quota exhaustion the workflow
     pushes WIP, labels `quota-exhausted:<agent>`, and the other agent resumes
-    from that branch and `HANDOFF.md`.
+    from that branch and `HANDOFF.md`. Agent jobs time out after 120 minutes.
 
 ## Cloud & local agent environment (Cursor, Claude Code, Google Antigravity / Gemini)
 - All agents share `scripts/agent-env/install.sh` (`ffmpeg`/`fpcalc` check,
