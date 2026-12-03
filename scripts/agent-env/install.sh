@@ -52,6 +52,7 @@ clone_ref() {
 if [ "${SKIP_REFS:-0}" != "1" ]; then
   clone_ref .ref_apple-music-downloader https://github.com/zhaarey/apple-music-downloader.git
   clone_ref .ref_arr_scripts https://github.com/RandomNinjaAtk/arr-scripts.git
+  clone_ref .ref_aurral https://github.com/lklynet/aurral.git
   clone_ref .ref_fluentui https://github.com/microsoft/fluentui.git
   clone_ref .ref_immich https://github.com/immich-app/immich.git
   clone_ref .ref_jellyfin https://github.com/jellyfin/jellyfin.git
