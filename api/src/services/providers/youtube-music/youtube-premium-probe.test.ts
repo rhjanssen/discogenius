@@ -10,8 +10,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { expectedFactsForProviderTier } from "../audio-facts.js";
 import {
+  getProviderSessionCapabilities,
+  publishProviderSessionCapabilities,
+} from "../provider-session-capabilities.js";
+import {
   getYouTubeSessionCapabilities,
   invalidateYouTubeSessionCapabilities,
+  YOUTUBE_PREMIUM_PROBE_TTL_MS,
   youtubePremiumForExpectations,
 } from "./youtube-premium-probe.js";
 
@@ -37,22 +42,56 @@ test("a probe that cannot run reports unknown rather than throwing", async () =>
   assert.equal(capabilities.premium, null, "unknown, not false");
 });
 
-test("the result is cached until credentials change", async () => {
+test("the result is cached for the TTL and invalidated when credentials change", async () => {
   invalidateYouTubeSessionCapabilities();
   const first = await getYouTubeSessionCapabilities({
     authenticated: false, binary: "x", now: at,
   });
-  // A second call with different inputs must not re-probe.
-  const second = await getYouTubeSessionCapabilities({
-    authenticated: true, binary: "x", now: () => new Date("2030-01-01T00:00:00.000Z"),
+  // Within the TTL, a second call returns the cached object without re-probing.
+  const withinTtl = await getYouTubeSessionCapabilities({
+    authenticated: false,
+    binary: "x",
+    now: () => new Date(at().getTime() + YOUTUBE_PREMIUM_PROBE_TTL_MS - 1_000),
   });
-  assert.equal(second, first, "same object, so no second probe ran");
+  assert.equal(withinTtl, first, "same object within TTL, so no second probe ran");
 
+  // Once the TTL expires, the next call re-probes.
+  const expired = await getYouTubeSessionCapabilities({
+    authenticated: false,
+    binary: "x",
+    now: () => new Date(at().getTime() + YOUTUBE_PREMIUM_PROBE_TTL_MS + 1_000),
+  });
+  assert.notEqual(expired, first, "expired TTL forces a fresh probe");
+
+  publishProviderSessionCapabilities("youtube-music", { youtubePremium: true });
   invalidateYouTubeSessionCapabilities();
+  assert.equal(getProviderSessionCapabilities("youtube-music").youtubePremium, false);
   const third = await getYouTubeSessionCapabilities({
     authenticated: false, binary: "x", now: at,
   });
-  assert.notEqual(third, first, "invalidation forces a fresh probe");
+  assert.notEqual(third, expired, "invalidation forces a fresh probe");
+});
+
+test("probe detects YouTube Premium vs Free from yt-dlp output", async () => {
+  invalidateYouTubeSessionCapabilities();
+  const premium = await getYouTubeSessionCapabilities({
+    authenticated: true,
+    binary: process.execPath,
+    extraArgs: ["-e", "console.error('[youtube] Detected YouTube Premium subscription'); process.exit(0);", "--"],
+    now: at,
+  });
+  assert.equal(premium.authenticated, true);
+  assert.equal(premium.premium, true);
+
+  invalidateYouTubeSessionCapabilities();
+  const free = await getYouTubeSessionCapabilities({
+    authenticated: true,
+    binary: process.execPath,
+    extraArgs: ["-e", "console.error('[youtube] Extracting URL'); process.exit(0);", "--"],
+    now: at,
+  });
+  assert.equal(free.authenticated, true);
+  assert.equal(free.premium, false);
 });
 
 test("an unknown entitlement under-promises rather than over-promises", () => {

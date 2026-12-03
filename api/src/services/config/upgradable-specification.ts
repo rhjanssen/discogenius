@@ -133,6 +133,8 @@ export class UpgradableSpecification {
         extension?: string | null | undefined;
         bitDepth?: number | null | undefined;
         sampleRate?: number | null | undefined;
+        bitrate?: number | null | undefined;
+        minLossyBitrate?: number | null | undefined;
     }): QualityChangeEvaluation {
         const profile = params.profile ?? this.buildEffectiveProfile();
         const normalizedCurrentQuality = normalizeAudioTier(params.currentQuality);
@@ -262,6 +264,27 @@ export class UpgradableSpecification {
                     reason: `Existing ${bitDepth}-bit / ${sampleRate}Hz exceeds LOSSLESS target; keeping better file`,
                 };
             }
+        }
+
+        if (
+            targetQuality === "HIGH"
+            && !alreadyLossless
+            && params.minLossyBitrate != null
+            && params.minLossyBitrate > 0
+            && params.bitrate != null
+            && params.bitrate > 0
+            && params.bitrate < params.minLossyBitrate
+        ) {
+            const currentKbps = Math.round(params.bitrate / 1000);
+            const cutoffKbps = Math.round(params.minLossyBitrate / 1000);
+            return {
+                needsChange: profile.allowRedownloads,
+                direction: "upgrade",
+                currentQuality,
+                targetQuality,
+                qualityCutoffNotMet: true,
+                reason: `Quality cutoff not met: ${currentKbps} kbps is below ${cutoffKbps} kbps cutoff (${targetQuality})`,
+            };
         }
 
         return {

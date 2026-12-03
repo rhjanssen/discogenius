@@ -60,11 +60,15 @@ export async function serializeProvider(provider: StreamingProvider, isDefault: 
   const locallyAuthenticated = provider.isAuthenticated ? provider.isAuthenticated() : false;
   let authenticated = locallyAuthenticated;
   let remoteCatalogAvailable = locallyAuthenticated;
+  let premium: boolean | undefined;
 
   try {
     const authStatus = await provider.getAuthStatus();
     authenticated = authStatus.connected;
     remoteCatalogAvailable = authStatus.remoteCatalogAvailable;
+    if (typeof authStatus.premium === "boolean") {
+      premium = authStatus.premium;
+    }
   } catch {
     // A provider status probe should not make the complete registry unavailable.
     // Keep the synchronous local state as a conservative fallback.
@@ -76,6 +80,7 @@ export async function serializeProvider(provider: StreamingProvider, isDefault: 
     isDefault,
     authenticated,
     remoteCatalogAvailable,
+    ...(premium !== undefined ? { premium } : {}),
     manifest: provider.manifest,
     capabilities: provider.capabilities,
     management: {

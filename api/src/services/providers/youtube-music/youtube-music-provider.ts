@@ -361,6 +361,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
 
   async getAuthStatus(): Promise<ProviderAuthStatus> {
     const connected = this.isAuthenticated();
+    let premium = false;
     // Premium is what decides whether a YouTube offer is expected at ~128 or
     // ~256 kbps. It is probed once per session and published for the variant
     // writers, which hold only a provider id.
@@ -374,12 +375,14 @@ export class YouTubeMusicProvider implements StreamingProvider {
         binary: getYtDlpBinary(),
         extraArgs,
       });
+      premium = youtubePremiumForExpectations(capabilities);
       publishProviderSessionCapabilities(this.id, {
-        youtubePremium: youtubePremiumForExpectations(capabilities),
+        youtubePremium: premium,
       });
     } catch {
       // A failed probe must never fail an auth check; the base expectation
       // stands, which under-promises rather than over-promises.
+      publishProviderSessionCapabilities(this.id, { youtubePremium: false });
     }
     return {
       connected,
@@ -391,6 +394,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
       // ytmusicapi supports public catalog browsing without browser auth.
       remoteCatalogAvailable: true,
       canAuthenticate: true,
+      premium,
       user: null,
       message: connected
         ? undefined

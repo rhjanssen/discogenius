@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { selectVideoInVideoLibraries, resetActiveSchemaRows } from "../../test-support/active-schema-fixture.js";
 import { seedSelectedAcquisitionPlan } from "../../test-support/acquisition-plan-fixture.js";
+import { publishProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-upgrader-canonical-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
@@ -27,6 +28,7 @@ before(async () => {
 
 afterEach(() => {
   resetActiveSchemaRows(db, ["DownloadQueue", "commands", "TrackFiles"]);
+  publishProviderSessionCapabilities("youtube-music", { youtubePremium: false });
 });
 
 after(() => {
@@ -228,6 +230,7 @@ function insertTrackFile(overrides: Record<string, unknown>) {
     codec: "AAC",
     bit_depth: 16,
     sample_rate: 44100,
+    bitrate: null,
     ...overrides,
     artist_metadata_id: overrides.artist_metadata_id ?? artistMetadataId,
   };
@@ -241,14 +244,14 @@ function insertTrackFile(overrides: Record<string, unknown>) {
       track_id,
       provider, provider_entity_type, provider_id, library_slot,
       file_path, relative_path, library_root, filename, extension, file_type,
-      quality, codec, bit_depth, sample_rate
+      quality, codec, bit_depth, sample_rate, bitrate
     ) VALUES (
       @artist_metadata_id, @canonical_artist_mbid, @canonical_release_group_mbid,
       @canonical_release_mbid, @canonical_track_mbid, @canonical_recording_mbid,
       @track_id,
       @provider, @provider_entity_type, @provider_id, @library_slot,
       @file_path, @relative_path, @library_root, @filename, @extension, @file_type,
-      @quality, @codec, @bit_depth, @sample_rate
+      @quality, @codec, @bit_depth, @sample_rate, @bitrate
     )
   `).run(row);
 }
@@ -2506,5 +2509,102 @@ test("checkUpgrades album upgrade enqueued from new winning plan carries that wi
     assert.equal(payload.trackOffers[i].provider, "apple-music");
     assert.equal(payload.trackOffers[i].providerTrackId, `track-apple-winner-${i + 1}`);
   }
+});
+
+test("YouTube Premium upgrades YouTube-sourced files below 192 kbps and skips free sessions or >=192 kbps files", async () => {
+  const artist = db.prepare(`
+    INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)
+    RETURNING id
+  `).get("artist-yt-premium", "YouTube Artist") as { id: number };
+  db.prepare(`INSERT INTO Albums (mbid, artist_mbid, title, primary_type, first_release_date)
+    VALUES (?, ?, ?, ?, ?)`).run("rg-yt-premium", "artist-yt-premium", "YouTube Album", "album", "2024-01-01");
+  db.prepare(`INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title, track_count, media_count)
+    VALUES (?, ?, ?, ?, ?, ?)`).run("rel-yt-premium", "rg-yt-premium", "artist-yt-premium", "YouTube Album", 1, 1);
+  db.prepare(`INSERT INTO Recordings (mbid, title, artist_mbid, is_video)
+    VALUES (?, ?, ?, ?)`).run("rec-yt-premium-1", "YouTube Track", "artist-yt-premium", 0);
+  db.prepare(`INSERT INTO Tracks (mbid, release_mbid, recording_mbid, title, medium_position, position)
+    VALUES (?, ?, ?, ?, ?, ?)`).run("trk-yt-premium-1", "rel-yt-premium", "rec-yt-premium-1", "YouTube Track", 1, 1);
+
+  const ytRelease = providerItem("youtube-music", "release", "MPREb_yt_premium", "YouTube Album");
+  const ytTrack = providerItem("youtube-music", "track", "yt-track-premium-1", "YouTube Track");
+  addReleaseMember(ytRelease, ytTrack, 1);
+  seedAcceptedTrackEdge({
+    releaseItemId: ytRelease,
+    memberItemId: ytTrack,
+    canonicalReleaseMbid: "rel-yt-premium",
+    canonicalTrackMbid: "trk-yt-premium-1",
+  });
+  db.prepare(`
+    INSERT INTO ProviderItemAudioVariants (
+      provider_item_id, variant_key, quality_class, provider_quality_label, delivered_quality_class, availability
+    ) VALUES (?, 'stereo:lossy', 'lossy', 'YOUTUBE_LOSSY', 'lossy', 'available')
+  `).run(ytTrack);
+  seedWinningPlan({ editionMbid: "rel-yt-premium", provider: "youtube-music", providerReleaseId: "MPREb_yt_premium" });
+
+  // 1. Free session: <192 kbps YouTube Opus file must NOT be queued
+  insertTrackFile({
+    canonical_artist_mbid: "artist-yt-premium",
+    canonical_release_group_mbid: "rg-yt-premium",
+    canonical_release_mbid: "rel-yt-premium",
+    canonical_track_mbid: "trk-yt-premium-1",
+    canonical_recording_mbid: "rec-yt-premium-1",
+    track_id: canonicalTrackId("trk-yt-premium-1"),
+    provider: "youtube-music",
+    provider_entity_type: "track",
+    provider_id: "yt-track-premium-1",
+    quality: "HIGH",
+    codec: "opus",
+    extension: "opus",
+    bit_depth: null,
+    sample_rate: 48000,
+    bitrate: 128_000,
+    library_slot: "stereo",
+    file_path: "C:/Music/yt-128.opus",
+    relative_path: "yt-128.opus",
+  });
+
+  publishProviderSessionCapabilities("youtube-music", { youtubePremium: false });
+  const freeResult = await UpgraderService.checkUpgrades(true, String(artist.id));
+  assert.equal(freeResult.albums, 0);
+  assert.equal(freeResult.tracks, 0);
+  assert.equal(listDownloadJobs().length, 0);
+
+  // 2. Premium session: <192 kbps YouTube Opus file IS queued for album upgrade
+  publishProviderSessionCapabilities("youtube-music", { youtubePremium: true });
+  const premiumResult = await UpgraderService.checkUpgrades(true, String(artist.id));
+  assert.equal(premiumResult.albums, 1);
+  assert.equal(premiumResult.tracks, 1);
+  const jobs = listDownloadJobs();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].name, CommandNames.DownloadAlbum);
+  assert.equal(jobs[0].ref_id, "MPREb_yt_premium");
+  assert.equal(JSON.parse(jobs[0].payload).provider, "youtube-music");
+
+  // 3. Premium session, already >=192 kbps (256 kbps Opus): must NOT be queued
+  db.exec("DELETE FROM DownloadQueue; DELETE FROM commands; DELETE FROM TrackFiles;");
+  insertTrackFile({
+    canonical_artist_mbid: "artist-yt-premium",
+    canonical_release_group_mbid: "rg-yt-premium",
+    canonical_release_mbid: "rel-yt-premium",
+    canonical_track_mbid: "trk-yt-premium-1",
+    canonical_recording_mbid: "rec-yt-premium-1",
+    track_id: canonicalTrackId("trk-yt-premium-1"),
+    provider: "youtube-music",
+    provider_entity_type: "track",
+    provider_id: "yt-track-premium-1",
+    quality: "HIGH",
+    codec: "opus",
+    extension: "opus",
+    bit_depth: null,
+    sample_rate: 48000,
+    bitrate: 256_000,
+    library_slot: "stereo",
+    file_path: "C:/Music/yt-256.opus",
+    relative_path: "yt-256.opus",
+  });
+  const alreadyPremiumResult = await UpgraderService.checkUpgrades(true, String(artist.id));
+  assert.equal(alreadyPremiumResult.albums, 0);
+  assert.equal(alreadyPremiumResult.tracks, 0);
+  assert.equal(listDownloadJobs().length, 0);
 });
 

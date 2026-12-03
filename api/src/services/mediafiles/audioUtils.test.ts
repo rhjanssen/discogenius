@@ -430,3 +430,34 @@ test("native ordinary E-AC-3 surround is not verified as Atmos", async (t) => {
         assert.equal(deriveQuality(".ec3",rawMetrics),"UNKNOWN");
     } finally { fs.rmSync(folder,{recursive:true,force:true}); }
 });
+
+test("parseAudioFile probes ffprobe format bitrate for Opus files", async (t) => {
+    if (spawnSync("ffmpeg", ["-version"]).status !== 0) { t.skip("ffmpeg not installed"); return; }
+    assert.equal(
+        shouldProbeAudioMetrics("album/track.opus", { codec: "opus", channels: 2, sampleRate: 48_000, duration: 120 }),
+        true,
+        "missing bitrate triggers ffprobe",
+    );
+    assert.equal(
+        shouldProbeAudioMetrics("album/track.opus", { codec: "opus", channels: 2, sampleRate: 48_000, duration: 120, bitrate: 128_000 }),
+        false,
+        "present bitrate skips redundant ffprobe",
+    );
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "opus-bitrate-"));
+    try {
+        const file = path.join(folder, "track.opus");
+        const encoded = spawnSync("ffmpeg", [
+            "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-c:a", "libopus", "-b:a", "128k", file,
+        ]);
+        assert.equal(encoded.status, 0, encoded.stderr.toString());
+        const metrics = await parseAudioFile(file);
+        assert.equal(metrics.codec?.toLowerCase(), "opus");
+        assert.ok(
+            typeof metrics.bitrate === "number" && metrics.bitrate > 50_000 && metrics.bitrate < 192_000,
+            `expected ~128 kbps Opus bitrate, got ${metrics.bitrate}`,
+        );
+    } finally {
+        fs.rmSync(folder, { recursive: true, force: true });
+    }
+});

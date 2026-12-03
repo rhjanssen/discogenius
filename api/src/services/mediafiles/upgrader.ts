@@ -13,6 +13,7 @@ import { conformExistingTrackFile } from "./library-quality-conform.js";
 import { readIntEnv } from "../../utils/env.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { acquisitionProfileSlot, buildAcquisitionDownloadCommand, type AcquisitionDownloadCommand } from "../music/acquisition-download-command.js";
+import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 
 export type UpgradeDetail = {
     mediaId: string;
@@ -227,6 +228,7 @@ function resolveUpgradeDestination(
 
 const UPGRADE_HISTORY_COOLDOWN_HOURS = 24;
 const UPGRADE_SCAN_PAGE_SIZE = 2000;
+const YOUTUBE_PREMIUM_BITRATE_CUTOFF_BPS = 192_000;
 
 export type CheckUpgradesOptions = {
     /** Cap on queue units (album downloads, track/video downloads, in-place
@@ -242,6 +244,14 @@ export type CheckUpgradesOptions = {
  */
 const EFFECTIVE_SOURCE_TAG_SQL = `COALESCE(
                       CASE variant.delivered_quality_class
+                        WHEN 'hires-lossless' THEN 'HIRES_LOSSLESS'
+                        WHEN 'lossless' THEN 'LOSSLESS'
+                        WHEN 'lossy' THEN 'HIGH'
+                      END,
+                      CASE WHEN variant.provider_quality_label IN ('LOW', 'HIGH', 'LOSSLESS', 'HIRES_LOSSLESS')
+                        THEN variant.provider_quality_label
+                      END,
+                      CASE variant.quality_class
                         WHEN 'hires-lossless' THEN 'HIRES_LOSSLESS'
                         WHEN 'lossless' THEN 'LOSSLESS'
                         WHEN 'lossy' THEN 'HIGH'
@@ -453,6 +463,7 @@ export class UpgraderService {
         const qualityProfile = UpgradableSpecification.buildEffectiveProfile(
             force ? { ...qualityConfig, upgrade_existing_files: true } : qualityConfig
         );
+        const youtubePremium = getProviderSessionCapabilities("youtube-music").youtubePremium === true;
 
         // Apply quality settings to actual downloaded library files. Resolve the
         // provider resource to re-download from TrackFiles provider identity and
@@ -1035,6 +1046,16 @@ export class UpgraderService {
 
             const normalizedCurrentQuality = normalizeAudioQualityTag(row.current_quality);
             const isCurrentSpatial = isSpatialAudioQuality(normalizedCurrentQuality);
+            const isYouTubeWinning = winningAlbum.provider === "youtube-music";
+            const isYouTubeSourceFile = row.file_provider === "youtube-music";
+            const effectiveStereoSourceQuality = stereoOffer
+                ? (isYouTubeWinning && stereoOffer.quality_class === "lossy"
+                    ? (youtubePremium ? "HIGH" : "LOW")
+                    : stereoOffer.effective_quality)
+                : (isYouTubeWinning ? (youtubePremium ? "HIGH" : "LOW") : null);
+            const minLossyBitrate = isYouTubeWinning && isYouTubeSourceFile && youtubePremium
+                ? YOUTUBE_PREMIUM_BITRATE_CUTOFF_BPS
+                : undefined;
             let evaluation: QualityChangeEvaluation;
 
             if (destination.slot === "spatial") {
@@ -1059,21 +1080,25 @@ export class UpgraderService {
                     evaluation = UpgradableSpecification.evaluateAudioChange({
                         profile: qualityProfile,
                         currentQuality: row.current_quality,
-                        sourceQuality: stereoOffer.effective_quality,
+                        sourceQuality: effectiveStereoSourceQuality,
                         codec: row.current_codec,
                         extension: row.current_extension,
                         bitDepth: row.current_bit_depth,
                         sampleRate: row.current_sample_rate,
+                        bitrate: row.current_bitrate,
+                        minLossyBitrate,
                     });
                 } else {
                     evaluation = UpgradableSpecification.evaluateAudioChange({
                         profile: qualityProfile,
                         currentQuality: row.current_quality,
-                        sourceQuality: null,
+                        sourceQuality: effectiveStereoSourceQuality,
                         codec: row.current_codec,
                         extension: row.current_extension,
                         bitDepth: row.current_bit_depth,
                         sampleRate: row.current_sample_rate,
+                        bitrate: row.current_bitrate,
+                        minLossyBitrate,
                     });
                 }
             } else {
@@ -1100,11 +1125,13 @@ export class UpgraderService {
                         evaluation = UpgradableSpecification.evaluateAudioChange({
                             profile: qualityProfile,
                             currentQuality: row.current_quality,
-                            sourceQuality: stereoOffer.effective_quality,
+                            sourceQuality: effectiveStereoSourceQuality,
                             codec: row.current_codec,
                             extension: row.current_extension,
                             bitDepth: row.current_bit_depth,
                             sampleRate: row.current_sample_rate,
+                            bitrate: row.current_bitrate,
+                            minLossyBitrate,
                         });
                     } else if (spatialOffer) {
                         // Guard #123: Stereo library file cannot be upgraded with spatial offer
@@ -1115,11 +1142,13 @@ export class UpgraderService {
                         evaluation = UpgradableSpecification.evaluateAudioChange({
                             profile: qualityProfile,
                             currentQuality: row.current_quality,
-                            sourceQuality: null,
+                            sourceQuality: effectiveStereoSourceQuality,
                             codec: row.current_codec,
                             extension: row.current_extension,
                             bitDepth: row.current_bit_depth,
                             sampleRate: row.current_sample_rate,
+                            bitrate: row.current_bitrate,
+                            minLossyBitrate,
                         });
                     }
                 }

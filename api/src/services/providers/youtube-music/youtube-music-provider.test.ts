@@ -564,6 +564,7 @@ test("diagnostics distinguish public catalog access from authenticated library a
   assert.equal(auth.connected, false);
   assert.equal(auth.remoteCatalogAvailable, true);
   assert.equal(auth.canAccessLocalLibrary, false);
+  assert.equal(auth.premium, false);
 
   const diagnostics = await provider.getDiagnostics();
   assert.deepEqual(diagnostics.map((item) => item.status), ["warning", "ok", "ok"]);

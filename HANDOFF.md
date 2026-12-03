@@ -1,11 +1,13 @@
 # Session Handoff
 
-- **Branch**: `cursor/apple-hold-clear-7af7`, from `main` (`dd0d98b1`, release 2.27.5).
+- **Branch**: `agent/issue-198`, from `main` (`0111ca35`).
 - **Done**:
-  - A persisted Apple `needs_reauth` hold (including "decryption server is stuck") is cleared as soon as ports 10020 and 20020 accept, including on the first probe at startup and again when the startup grace ends. A real sign-in / CKC session error is not cleared just because the ports are open.
-  - No wrapper restart is requested during the first 20s after process start, and the supervisor (entrypoint v14) deletes a restart file left by the previous process before it starts the server.
-  - If Docker DNS returns only IPv6, the port check also tries the hostname as IPv4.
-- **Half-done**: none. Merged as #191 (`c3d283d0`). Release 2.27.6 follows on `main`.
-- **Verification**: Apple hold, preflight, port-check, and wrapper-script tests pass locally (23 + 14). `bash -n` on the generated entrypoint passes. Full `yarn ci` is the GitHub check.
-- **Live-verified**: not live-verified (cloud runner has no LAN access). Production report for 2.27.5: 1197 unconfirmed marks cleared; Apple stayed held on the pre-upgrade stuck error and one startup restart was logged.
-- **Open questions for PO**: none. After 2.27.6, pull the image and recreate the stack. The stuck hold clears on its own once the wrapper ports answer.
+  - Added 1-hour TTL caching to `getYouTubeSessionCapabilities` and reset the published `youtubePremium` session capability on `invalidateYouTubeSessionCapabilities()` (already called on YouTube credential save/clear).
+  - Surfaced `premium` on `ProviderAuthStatus`, `AuthStatusContract`, `/api/v1/providers` serialization, and the Settings → Providers UI (`YouTube Music: Premium` / `YouTube Music: Free`). Failed or unauthenticated probes remain non-blocking and report `premium: false`.
+  - Updated `shouldProbeAudioMetrics` to trigger `ffprobe` when `bitrate` is missing and updated `probeAudioStreamMetrics` to request `format=duration,bit_rate` with fallback from `stream.bit_rate` to `format.bit_rate`, so Opus and other YouTube-sourced audio files persist `TrackFiles.bitrate` at import/scan.
+  - Updated `UpgradableSpecification.evaluateAudioChange` (`minLossyBitrate` cutoff) and `UpgraderService.checkUpgrades` so YouTube-sourced stereo files below 192 kbps on a YouTube winning plan are treated as below cutoff and queued for album upgrade when `youtubePremium === true`, reusing `upgrade_existing_files` and `maxUnits` without altering provider priority.
+  - Added tests for Premium vs Free probe detection + TTL/invalidation, provider serialization, real `ffprobe` Opus bitrate parsing, and upgrader gating (Premium `<192 kbps` queues; Free session or `>=192 kbps` does not).
+- **Half-done**: none.
+- **Verification**: Full `yarn ci` passed (`yarn lint` 0 errors, `yarn typecheck` passed, `yarn test:api` 2869 tests / 2866 passed / 0 failed / 3 skipped, `yarn test:app` 56 files / 213 passed, `yarn build` passed).
+- **Live-verified**: not live-verified (cloud runner has no LAN access or live YouTube Premium cookies).
+- **Open questions for PO**: none.
