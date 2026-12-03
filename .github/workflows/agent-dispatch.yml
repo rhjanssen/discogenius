@@ -372,6 +372,8 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+      CLAUDE_EFFORT: ${{ vars.CLAUDE_EFFORT }}
       CLAUDE_CREDENTIALS_JSON: ${{ secrets.CLAUDE_CREDENTIALS_JSON }}
       ISSUE_NUMBER: ${{ needs.route.outputs.issue_number }}
       TARGET_BRANCH: ${{ needs.route.outputs.target_branch }}
@@ -448,7 +450,7 @@ jobs:
           ${EXTRA_PROMPT}"
 
           set +e
-          claude -p "$PROMPT" --dangerously-skip-permissions 2>&1 | tee /tmp/claude-agent.log
+          claude -p "$PROMPT" --model "${CLAUDE_MODEL:-opus}" --effort "${CLAUDE_EFFORT:-xhigh}" --dangerously-skip-permissions 2>&1 | tee /tmp/claude-agent.log
           EXIT_CODE=${PIPESTATUS[0]}
           set -e
 
