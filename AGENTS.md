@@ -29,7 +29,7 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 - `.ref_*` — read-only reference checkouts (from `install.sh`, not this repo).
   Check them first when copying an approach; never import from them:
   `.ref_apple-music-downloader`,
-  `.ref_arr_scripts`, `.ref_fluentui`, `.ref_immich`, `.ref_jellyfin`,
+  `.ref_arr_scripts`, `.ref_aurral`, `.ref_fluentui`, `.ref_immich`, `.ref_jellyfin`,
   `.ref_kodi`, `.ref_lidarr`, `.ref_musicbrainz-docker`, `.ref_picard`,
   `.ref_qbittorrent`, `.ref_tidarr`, `.ref_tiddl`, `.ref_yt-dlp`.
 - `docs/LIDARR_STRUCTURE_ALIGNMENT.md` is a historical folder-mapping reference.
