@@ -1,11 +1,11 @@
 # Session Handoff
 
-- **Branch**: `cursor/apple-hold-clear-7af7`, from `main` (`dd0d98b1`, release 2.27.5).
+- **Branch**: `agent/issue-204`, from `main` (`0111ca35`, v2.28.1).
 - **Done**:
-  - A persisted Apple `needs_reauth` hold (including "decryption server is stuck") is cleared as soon as ports 10020 and 20020 accept, including on the first probe at startup and again when the startup grace ends. A real sign-in / CKC session error is not cleared just because the ports are open.
-  - No wrapper restart is requested during the first 20s after process start, and the supervisor (entrypoint v14) deletes a restart file left by the previous process before it starts the server.
-  - If Docker DNS returns only IPv6, the port check also tries the hostname as IPv4.
-- **Half-done**: none. Merged as #191 (`c3d283d0`). Release 2.27.6 follows on `main`.
-- **Verification**: Apple hold, preflight, port-check, and wrapper-script tests pass locally (23 + 14). `bash -n` on the generated entrypoint passes. Full `yarn ci` is the GitHub check.
-- **Live-verified**: not live-verified (cloud runner has no LAN access). Production report for 2.27.5: 1197 unconfirmed marks cleared; Apple stayed held on the pre-upgrade stuck error and one startup restart was logged.
-- **Open questions for PO**: none. After 2.27.6, pull the image and recreate the stack. The stuck hold clears on its own once the wrapper ports answer.
+  - Added `docs/design-review/2026-12-ux-architecture-comparison.md` (docs-only UX + architecture comparison across `.ref_lidarr`, `.ref_aurral`, `.ref_picard`, `.ref_jellyfin`, `.ref_tidarr`, `.ref_tiddl`, `.ref_apple-music-downloader`, and `.ref_fluentui`, building on PR #196, PR #199 + PO corrections, and PR #200).
+  - Covers: per-page deletion-first inventory (removing `LibraryMaintenancePanel`, not moving it), best reference example per all 12 UI areas, pure Fluent UI v9 target IA & per-page blueprints, search/add-artist loading-speed root-cause trace + fast SWR/progressive design, Aurral discovery deep-dive + optional ListenBrainz/MB proposal, Aurral followable playlists deep-dive + 2-phase lean Discogenius proposal, entity/responsibility DB comparison (respecting PO correction #2), effort/risk adoption matrix, and open questions for Robert.
+  - No application code, schema, config, or tests changed.
+- **Half-done**: none.
+- **Verification**: All 40 explicit file-path citations verified against disk (`0` missing). Full `yarn ci` passed (`lint`, `typecheck`, `test:api`: 2866 tests / 2863 pass / 0 fail / 3 skipped, `build` in 7.35s; total 380.81s).
+- **Live-verified**: not live-verified (cloud runner, no LAN; docs-only PR).
+- **Open questions for PO**: See Section 9 of `docs/design-review/2026-12-ux-architecture-comparison.md` (UltraBlur scope, `ArtistTopTracks` removal timing, `standard`/`expanded` default edition mode, 1-click `+` vs AddArtistDialog, 2-step followable playlists scope, `discovery.enabled` default).
