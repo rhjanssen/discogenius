@@ -1299,3 +1299,23 @@ export function isUnmappedFileCheckCurrent(params: {
     });
 }
 
+
+/** Known library files that reappear on disk should not stay in the unmapped list. */
+export const UNMAPPED_CLEAR_BATCH_SIZE = 200;
+
+export type KnownLibraryPath = { filePath: string; caseInsensitive: boolean };
+
+/** One statement for exact paths, and one for case-insensitive roots. The caller holds the write gate. */
+export function clearUnmappedFilesForKnownPaths(paths: KnownLibraryPath[]): number {
+    if (paths.length === 0) return 0;
+    const exact = [...new Set(paths.map((item) => item.filePath))];
+    const exactResult = db.prepare(`
+        DELETE FROM UnmappedFiles WHERE file_path IN (SELECT value FROM json_each(?))
+    `).run(JSON.stringify(exact));
+    const insensitive = [...new Set(paths.filter((item) => item.caseInsensitive).map((item) => item.filePath))];
+    if (insensitive.length === 0) return exactResult.changes;
+    const foldedResult = db.prepare(`
+        DELETE FROM UnmappedFiles WHERE LOWER(file_path) IN (SELECT LOWER(value) FROM json_each(?))
+    `).run(JSON.stringify(insensitive));
+    return exactResult.changes + foldedResult.changes;
+}

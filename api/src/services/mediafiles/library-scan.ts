@@ -7,7 +7,7 @@ import { resolveArtistFolderFromRecord } from "../config/naming.js";
 import { ensureEmptyArtistFoldersIfEnabled } from "../music/artist-paths.js";
 import { ImportService } from "./import-service.js";
 import { recordDeliveredQuality } from "./downloaded-tracks-import-service.js";
-import { isUnmappedFileCheckCurrent } from "./unmapped-files.js";
+import { clearUnmappedFilesForKnownPaths, isUnmappedFileCheckCurrent, UNMAPPED_CLEAR_BATCH_SIZE, type KnownLibraryPath } from "./unmapped-files.js";
 import { getUnmappedMediaMetrics } from "../music/library-media-metrics.js";
 import { persistRootReviewCandidates } from "./library-scan-root-review.js";
 import { relinkUnresolvedLibraryFiles } from "./library-scan-relink.js";
@@ -1314,6 +1314,13 @@ export class DiskScanService {
 
         reportIndexProgress();
 
+        const pendingUnmappedClears: KnownLibraryPath[] = [];
+        const flushUnmappedClears = async () => {
+            if (pendingUnmappedClears.length === 0) return;
+            const batch = pendingUnmappedClears.splice(0, pendingUnmappedClears.length);
+            await withSqliteWriteGate(() => clearUnmappedFilesForKnownPaths(batch), "scan:clear-unmapped");
+        };
+
         for (const { key, dir, rootPath, allFiles } of scanTargets) {
             if (!rootPath) continue;
 
@@ -1326,11 +1333,13 @@ export class DiskScanService {
 
                 const resolved = path.resolve(filePath);
                 if (existingPaths.has(resolved)) {
-                    await withSqliteWriteGate(() => db.prepare(`
-                        DELETE FROM UnmappedFiles
-                        WHERE file_path = ?
-                           OR (LOWER(file_path) = LOWER(?) AND ? = 1)
-                    `).run(resolved, resolved, isCaseInsensitivePath(resolved) ? 1 : 0), "scan:clear-unmapped");
+                    pendingUnmappedClears.push({
+                        filePath: resolved,
+                        caseInsensitive: isCaseInsensitivePath(resolved),
+                    });
+                    if (pendingUnmappedClears.length >= UNMAPPED_CLEAR_BATCH_SIZE) {
+                        await flushUnmappedClears();
+                    }
                     continue;
                 }
 
@@ -1768,6 +1777,8 @@ export class DiskScanService {
                 }
             }
         }
+
+        await flushUnmappedClears();
 
         if (shouldPromoteArtist && options?.promoteOnMatch !== false) {
             await withSqliteWriteGate(() => syncLibraryArtistMonitoring(artistId, true), "scan:promote-artist");

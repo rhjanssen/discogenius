@@ -18,6 +18,11 @@ export type LibraryMaintenanceStep = {
   sample: Array<{ artistId: string; from: string; to: string }>;
 };
 
+export type LibraryMaintenanceStepProgress = {
+  cursor: number;
+  total: number;
+};
+
 const SAMPLE_LIMIT = 8;
 
 /** Artists that own at least one library file. Order is stable across resumes. */
@@ -73,7 +78,7 @@ export async function runLibraryFileMaintenance(
     kind: LibraryMaintenanceKind;
     mode: LibraryMaintenanceMode;
     listArtists: () => string[];
-    step: (artistId: string) => Promise<LibraryMaintenanceStep>;
+    step: (artistId: string, progress: LibraryMaintenanceStepProgress) => Promise<LibraryMaintenanceStep>;
     onStart?: () => void;
   },
 ): Promise<void> {
@@ -120,7 +125,7 @@ export async function runLibraryFileMaintenance(
       progress: Math.max(1, Math.min(99, Math.round((plan.cursor / total) * 100))),
       description: `${verb} library ${phase} ${plan.cursor + 1}/${total}`,
     });
-    const step = await options.step(artistId);
+    const step = await options.step(artistId, { cursor: plan.cursor, total });
     assertCount(step.checked, "checked");
     assertCount(step.actionable, "actionable");
     assertCount(step.collisions, "collisions");
