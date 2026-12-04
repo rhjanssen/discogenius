@@ -186,7 +186,6 @@ export async function executeCommand(job: CommandModel): Promise<void> {
         }
     } catch (error) {
         handlerError = error;
-        if (!(error instanceof CommandContinuation)) console.error(`[Queue] Command #${job.id} failed:`, error);
     }
 
     // Persist the outcome with an async busy-retry that yields this thread's
@@ -201,6 +200,11 @@ export async function executeCommand(job: CommandModel): Promise<void> {
         outcome = await persistCommandOutcome(job, handlerError);
     } catch (persistError) {
         console.error(`[Queue] Could not persist outcome for command #${job.id} (${job.name}):`, persistError);
+    }
+    if (handlerError instanceof AcquisitionPlanInUseError && outcome === "requeued") {
+        console.warn(`[Queue] Deferred command #${job.id}: ${handlerError.message}`);
+    } else if (handlerError && !(handlerError instanceof CommandContinuation)) {
+        console.error(`[Queue] Command #${job.id} failed:`, handlerError);
     }
 
     if (outcome === "completed" || outcome === "failed") {

@@ -1013,7 +1013,8 @@ ${orderBy}
             // A completed work unit releases its turn as well as its worker.
             // Keeping the original rank lets a root scan reclaim every slice
             // ahead of operator work. Priority and manual-trigger rank remain
-            // authoritative; this only rotates FIFO within those groups.
+            // authoritative; this only rotates FIFO within those groups. A
+            // download keeps its place in the user's durable download order.
             const tail = db.prepare(`
                 SELECT MAX(queue_order) AS rank FROM commands
                 WHERE status IN ('queued', 'started')
@@ -1024,13 +1025,13 @@ ${orderBy}
                     heartbeat_at = NULL, lease_expires_at = NULL,
                     attempt = MAX(attempt - 1, 0), blocked_reason = ?,
                     progress_phase = ?, retry_after = ?,
-                    queue_order = ?,
+                    queue_order = CASE WHEN name IN (${buildTypeInClause(DOWNLOAD_COMMAND_NAMES)}) THEN queue_order ELSE ? END,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND status = 'started' AND worker_id = ?
             `).run(options.blockedReason ?? null,
                 options.progressPhase ?? "checkpoint ready",
                 options.retryDelayMs ? leaseExpiry(new Date(), options.retryDelayMs) : null,
-                (tail.rank ?? 0) + QUEUE_RANK_STEP, id, workerId);
+                ...DOWNLOAD_COMMAND_NAMES, (tail.rank ?? 0) + QUEUE_RANK_STEP, id, workerId);
             if (result.changes !== 1) return false;
             clearCommandOverlay(id);
             clearCommandUpdateThrottle(id);

@@ -67,6 +67,32 @@ test("owned-plan deferral preserves the no-replay rule for file mutations", asyn
     assert.equal(await contextModule.persistCommandOutcome(job, new AcquisitionPlanInUseError(7)), "failed");
 });
 
+test("a RefreshArtist blocked by an owned plan is deferred through the executor and not logged as failed", async () => {
+    const { commandExecutors } = await import("./executors/registry.js");
+    const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshArtist, { artistName: "Bastille" } as never);
+    const job = queueModule.CommandQueueManager.claimForExecution(id, "refresh-owner", 60_000);
+    assert.ok(job);
+    const executor = commandExecutors[job.name];
+    const consoleError = console.error;
+    const errors: unknown[][] = [];
+    commandExecutors[job.name] = { execute: async () => { throw new AcquisitionPlanInUseError(11); } };
+    console.error = (...args: unknown[]) => { errors.push(args); };
+    try {
+        await contextModule.executeCommand(job);
+    } finally {
+        commandExecutors[job.name] = executor;
+        console.error = consoleError;
+    }
+    const row = dbModule.db.prepare("SELECT status,attempt,error,blocked_reason FROM commands WHERE id=?").get(id) as {
+        status: string; attempt: number; error: string | null; blocked_reason: string | null;
+    };
+    assert.equal(row.status, "queued");
+    assert.equal(row.attempt, 0);
+    assert.equal(row.error, null);
+    assert.match(row.blocked_reason ?? "", /Acquisition plan 11/);
+    assert.deepEqual(errors, []);
+});
+
 test("a scheduled DownloadMissing pass waits out SQLITE_BUSY without spending attempts, then completes", async () => {
     const { mapJob } = await import("./command-history.js");
     const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.DownloadMissing, {} as never);
