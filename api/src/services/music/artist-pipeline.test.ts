@@ -108,6 +108,13 @@ test("ArtistPipelineService executes all 5 stages in order for monitoring-intake
   };
 
   const progressSteps: Array<{ progress: number; desc: string }> = [];
+  const { appEvents, AppEvent } = eventsModule;
+  const phaseEvents = [AppEvent.ARTIST_METADATA_READY, AppEvent.ARTIST_REFRESH_COMPLETE, AppEvent.ARTIST_CURATED];
+  const recordPhaseEvent = new Map(phaseEvents.map((event) => [
+    event,
+    (payload: { artistId?: string } | undefined) => executionOrder.push(`event:${event}:${payload?.artistId}`),
+  ]));
+  for (const [event, listener] of recordPhaseEvent) appEvents.on(event as any, listener);
 
   try {
     const result = await pipelineModule.ArtistPipelineService.executePipeline({
@@ -123,6 +130,7 @@ test("ArtistPipelineService executes all 5 stages in order for monitoring-intake
     assert.equal(result.downloadsQueued?.albums, 3);
     assert.equal(result.scanResult?.filesIndexed, 2);
   } finally {
+    for (const [event, listener] of recordPhaseEvent) appEvents.off(event as any, listener);
     (refreshServiceModule.RefreshArtistService as any).refreshArtist = originalRefresh;
     (refreshServiceModule.RefreshArtistService as any).matchArtistProviders = originalMatch;
     (diskScanModule.DiskScanService as any).scan = originalScan;
@@ -131,13 +139,17 @@ test("ArtistPipelineService executes all 5 stages in order for monitoring-intake
     (downloadMissingModule.DownloadMissingService as any).queueMonitoredItems = originalQueueDownloads;
   }
 
-  // 1. Strict sequence verification
+  // 1. Strict sequence verification, with the SSE phase events the UI
+  // follows: discography ready before provider matching, curated after curation.
   assert.deepEqual(executionOrder, [
     "1:refresh:pipeline-artist-mbid",
+    "event:artist.metadata.ready:pipeline-artist-mbid",
     "2:match:pipeline-artist-mbid",
+    "event:artist.refresh.complete:pipeline-artist-mbid",
     "3:scan:pipeline-artist-mbid",
     "3b:fillSidecars:pipeline-artist-mbid",
     "4:curate:pipeline-artist-mbid",
+    "event:artist.curated:pipeline-artist-mbid",
     "5:downloadMissing:pipeline-artist-mbid",
   ]);
 

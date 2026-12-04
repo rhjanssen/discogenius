@@ -77,28 +77,10 @@ function formatSearchResult(item: any, type: 'artist' | 'album' | 'track' | 'vid
     return result;
 }
 
-async function getSupplementalArtistImageUrl(
-    artistMbid: string | null | undefined,
-    cache: Map<string, string | null>,
-): Promise<string | null> {
-    const mbid = String(artistMbid || "").trim();
-    if (!mbid) {
-        return null;
-    }
-    if (cache.has(mbid)) {
-        return cache.get(mbid) ?? null;
-    }
-
-    try {
-        const supplemental = await servarrMetadata.getArtistInfo(mbid);
-        const imageUrl = servarrMetadata.getArtistImageUrl(supplemental);
-        const proxied = registerMediaCoverProxyUrl(imageUrl) || imageUrl || null;
-        cache.set(mbid, proxied);
-        return proxied;
-    } catch {
-        cache.set(mbid, null);
-        return null;
-    }
+function loadRowsByMbid<T>(selectPrefix: string, mbids: Array<string | null | undefined>): T[] {
+    const unique = [...new Set(mbids.filter((mbid): mbid is string => Boolean(mbid)))];
+    if (unique.length === 0) return [];
+    return db.prepare(`${selectPrefix} (${unique.map(() => "?").join(", ")})`).all(...unique) as T[];
 }
 
 router.get("/", async (req, res) => {
@@ -134,7 +116,6 @@ router.get("/", async (req, res) => {
         const addedArtistMbids = new Set<string>();
         const addedArtistIds = new Set<string>();
         const addedAlbumMbids = new Set<string>();
-        const supplementalArtistImageCache = new Map<string, string | null>();
         // Start the remote catalog request before synchronous SQLite work. The
         // network round trip then overlaps local matching instead of making
         // global search pay both costs serially.
@@ -614,118 +595,102 @@ router.get("/", async (req, res) => {
             }
         }
 
-        // 2. Remote catalog search (Servarr Metadata Server or local MusicBrainz)
+        // 2. Remote catalog search (Servarr Metadata Server or local MusicBrainz).
+        // Results render with whatever artwork the search payload carries; the
+        // response never waits on per-artist artwork lookups.
         if (remoteSearchPromise) {
-            const remoteItems = await remoteSearchPromise!;
-            for (const artist of remoteItems.artists || []) {
-                if (requestedTypeSet.has("artists")) {
-                    const mbid = artist.id;
-                    if (mbid && !addedArtistMbids.has(mbid)) {
-                        // Check if exists in local library
-                        const localArtist = db.prepare("SELECT id, picture, cover_image_url FROM ArtistMetadata WHERE mbid = ? LIMIT 1").get(mbid) as any;
-                        if (localArtist) {
-                            if (addedArtistIds.has(localArtist.id.toString())) {
-                                continue;
-                            }
-                            const inLibrary = isArtistLibraryMonitored(String(localArtist.id));
-                            const imageId = [
-                                localArtist.picture,
-                                localArtist.cover_image_url,
-                                servarrMetadata.getArtistImageUrl(artist),
-                            ].map((val) => {
-                                const text = val == null ? "" : String(val).trim();
-                                if (!text) return null;
-                                const resolved = resolveMediaCoverProxyUrl(text);
-                                if (resolved) return resolved;
-                                return /^\/media-cover-proxy\//i.test(text) ? null : text;
-                            }).find(Boolean);
+            const remoteItems = await remoteSearchPromise;
+            const remoteArtists = requestedTypeSet.has("artists") ? (remoteItems.artists || []) : [];
+            const remoteReleaseGroups = requestedTypeSet.has("albums") ? (remoteItems.releaseGroups || []) : [];
+            const localArtistsByMbid = new Map(loadRowsByMbid<{ id: number; mbid: string; picture: string | null; cover_image_url: string | null }>(
+                "SELECT id, mbid, picture, cover_image_url FROM ArtistMetadata WHERE mbid IN",
+                remoteArtists.map((artist) => artist.id),
+            ).map((row) => [row.mbid, row]));
+            const localAlbumsByMbid = new Map(loadRowsByMbid<{ mbid: string; monitored: number }>(
+                `SELECT rg.mbid, CASE WHEN EXISTS (
+                   SELECT 1
+                   FROM LibraryAlbums library_group
+                   JOIN Libraries library
+                     ON library.id = library_group.library_id
+                    AND library.enabled = 1
+                   WHERE library_group.release_group_id = rg.id
+                 ) THEN 1 ELSE 0 END AS monitored
+                 FROM Albums rg
+                 WHERE rg.mbid IN`,
+                remoteReleaseGroups.map((releaseGroup) => releaseGroup.mbid),
+            ).map((row) => [row.mbid, row]));
 
-                            const supplementalImage = imageId
-                                ? null
-                                : await getSupplementalArtistImageUrl(mbid, supplementalArtistImageCache);
-
-                            results.artists.push(formatSearchResult({
-                                id: localArtist.id,
-                                name: artist.artistname,
-                                picture: registerMediaCoverProxyUrl(imageId) || imageId || supplementalImage || null,
-                                monitored: inLibrary,
-                                in_library: inLibrary,
-                            }, 'artist'));
-                            addedArtistIds.add(localArtist.id.toString());
-                        } else {
-                            const imageId = servarrMetadata.getArtistImageUrl(artist)
-                                || await getSupplementalArtistImageUrl(mbid, supplementalArtistImageCache);
-                            const releaseGroupCount = Array.isArray(artist.Albums) ? artist.Albums.length : 0;
-                            const disambiguation = String(artist.disambiguation || "").trim();
-                            const details = [
-                                disambiguation || String(artist.type || "").trim(),
-                                releaseGroupCount > 0 ? `${releaseGroupCount} release groups` : null,
-                            ].filter(Boolean).join(" · ");
-
-                            results.artists.push(formatSearchResult({
-                                id: mbid,
-                                name: artist.artistname,
-                                picture: registerMediaCoverProxyUrl(imageId) || imageId || null,
-                                monitored: false,
-                                in_library: false,
-                                subtitle: details || null,
-                            }, 'artist'));
-                        }
-                        addedArtistMbids.add(mbid);
+            for (const artist of remoteArtists) {
+                const mbid = artist.id;
+                if (!mbid || addedArtistMbids.has(mbid)) continue;
+                const localArtist = localArtistsByMbid.get(mbid);
+                if (localArtist) {
+                    if (addedArtistIds.has(localArtist.id.toString())) {
+                        continue;
                     }
+                    const inLibrary = isArtistLibraryMonitored(String(localArtist.id));
+                    const imageId = [
+                        localArtist.picture,
+                        localArtist.cover_image_url,
+                        servarrMetadata.getArtistImageUrl(artist),
+                    ].map((val) => {
+                        const text = val == null ? "" : String(val).trim();
+                        if (!text) return null;
+                        const resolved = resolveMediaCoverProxyUrl(text);
+                        if (resolved) return resolved;
+                        return /^\/media-cover-proxy\//i.test(text) ? null : text;
+                    }).find(Boolean);
+
+                    results.artists.push(formatSearchResult({
+                        id: localArtist.id,
+                        name: artist.artistname,
+                        picture: registerMediaCoverProxyUrl(imageId) || imageId || null,
+                        monitored: inLibrary,
+                        in_library: inLibrary,
+                    }, 'artist'));
+                    addedArtistIds.add(localArtist.id.toString());
+                } else {
+                    const imageId = servarrMetadata.getArtistImageUrl(artist);
+                    const releaseGroupCount = Array.isArray(artist.Albums) ? artist.Albums.length : 0;
+                    const disambiguation = String(artist.disambiguation || "").trim();
+                    const details = [
+                        disambiguation || String(artist.type || "").trim(),
+                        releaseGroupCount > 0 ? `${releaseGroupCount} release groups` : null,
+                    ].filter(Boolean).join(" · ");
+
+                    results.artists.push(formatSearchResult({
+                        id: mbid,
+                        name: artist.artistname,
+                        picture: registerMediaCoverProxyUrl(imageId) || imageId || null,
+                        monitored: false,
+                        in_library: false,
+                        subtitle: details || null,
+                    }, 'artist'));
                 }
+                addedArtistMbids.add(mbid);
             }
-            for (const releaseGroup of remoteItems.releaseGroups || []) {
-                if (requestedTypeSet.has("albums")) {
-                    const mbid = releaseGroup.mbid;
-                    if (mbid && !addedAlbumMbids.has(mbid)) {
-                        const localAlbum = db.prepare(`
-                            SELECT rg.mbid, CASE WHEN EXISTS (
-                              SELECT 1
-                              FROM LibraryAlbums library_group
-                              JOIN Libraries library
-                                ON library.id = library_group.library_id
-                               AND library.enabled = 1
-                              WHERE library_group.release_group_id = rg.id
-                            ) THEN 1 ELSE 0 END AS monitored
-                            FROM Albums rg
-                            WHERE rg.mbid = ?
-                            LIMIT 1
-                        `).get(mbid) as any;
+            for (const releaseGroup of remoteReleaseGroups) {
+                const mbid = releaseGroup.mbid;
+                if (!mbid || addedAlbumMbids.has(mbid)) continue;
+                const localAlbum = localAlbumsByMbid.get(mbid);
+                const imageId = servarrMetadata.getAlbumImageUrl({
+                    Id: releaseGroup.mbid,
+                    Title: releaseGroup.title,
+                    ReleaseDate: releaseGroup.releaseDate || undefined,
+                    Disambiguation: releaseGroup.disambiguation || undefined,
+                    Images: releaseGroup.images || [],
+                });
 
-                        const artistName = releaseGroup.artistName || null;
-                        const imageId = servarrMetadata.getAlbumImageUrl({
-                            Id: releaseGroup.mbid,
-                            Title: releaseGroup.title,
-                            ReleaseDate: releaseGroup.releaseDate || undefined,
-                            Disambiguation: releaseGroup.disambiguation || undefined,
-                            Images: releaseGroup.images || [],
-                        });
-
-                        if (localAlbum) {
-                            results.albums.push(formatSearchResult({
-                                id: mbid,
-                                name: releaseGroup.title,
-                                cover_id: registerMediaCoverProxyUrl(imageId) || imageId || null,
-                                artist_name: artistName,
-                                release_date: releaseGroup.releaseDate || null,
-                                monitored: !!localAlbum.monitored,
-                                in_library: true,
-                            }, 'album'));
-                        } else {
-                            results.albums.push(formatSearchResult({
-                                id: mbid,
-                                name: releaseGroup.title,
-                                cover_id: registerMediaCoverProxyUrl(imageId) || imageId || null,
-                                artist_name: artistName,
-                                release_date: releaseGroup.releaseDate || null,
-                                monitored: false,
-                                in_library: false,
-                            }, 'album'));
-                        }
-                        addedAlbumMbids.add(mbid);
-                    }
-                }
+                results.albums.push(formatSearchResult({
+                    id: mbid,
+                    name: releaseGroup.title,
+                    cover_id: registerMediaCoverProxyUrl(imageId) || imageId || null,
+                    artist_name: releaseGroup.artistName || null,
+                    release_date: releaseGroup.releaseDate || null,
+                    monitored: Boolean(localAlbum?.monitored),
+                    in_library: Boolean(localAlbum),
+                }, 'album'));
+                addedAlbumMbids.add(mbid);
             }
         }
 

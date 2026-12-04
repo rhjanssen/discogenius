@@ -1849,7 +1849,7 @@ class ApiClient {
     const knownEvents = [
       'command.added', 'command.updated', 'command.deleted', 'queue.cleared',
       'history.added',
-      'artist.scanned', 'artist.refresh.complete', 'artist.curated', 'config.updated',
+      'artist.metadata.ready', 'artist.scanned', 'artist.refresh.complete', 'artist.curated', 'config.updated',
       'library.updated',
       'file.added', 'file.deleted', 'file.upgraded',
       'import.artists.progress',

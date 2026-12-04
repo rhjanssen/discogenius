@@ -11,18 +11,20 @@ import {
 } from "./managed-artists.js";
 import { loadArtistWithEffectiveMonitor, type ArtistMonitorRow } from "./artist-monitoring.js";
 import { LibraryFilesService } from "../mediafiles/library-files.js";
-import { RefreshArtistService } from "./refresh-artist-service.js";
-import { shouldRefreshArtist } from "../config/refresh-policy.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import type { ArtistContract, ArtistsListResponseContract } from "../../contracts/catalog.js";
 import {
     albumCoverLocalUrl,
     albumProviderArtworkCandidatesFromRow,
     providerArtworkIdFromCandidates,
+    getCoverArtArchiveReleaseGroupUrl,
     imageContainerFromImagesColumn,
     mapArtistArtworkToLocalUrl,
+    registerMediaCoverProxyUrl,
     videoCoverLocalUrl,
 } from "../metadata/media-cover-service.js";
+import { servarrMetadata, type LidarrArtist } from "../metadata/servarr-metadata.js";
+import { getCachedCatalogArtist } from "../catalog/catalog-artist-cache.js";
 import { getConfigSection } from "../config/config.js";
 import { resolveArtistDisplayName } from "../metadata/artist-locale-names.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
@@ -218,53 +220,101 @@ function artistMusicBrainzId(artist: ArtistMonitorRow | undefined, fallbackArtis
 
 const MUSICBRAINZ_MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function hasArtistArtworkGap(artist: ArtistMonitorRow): boolean {
-    return !artistArtworkUrl(artist.mbid, artist.picture);
-}
+type CatalogArtistDisplay = {
+    name: string;
+    overview: string | null;
+    picture: string | null;
+    fanart: string | null;
+};
 
-function shouldHydrateArtistDisplayMetadata(artist: ArtistMonitorRow | undefined, artistId: string): boolean {
-    if (!artist || !artistMusicBrainzId(artist, artistId)) {
-        return false;
-    }
-
-    if (hasArtistIdentityGap(artist)) {
-        return true;
-    }
-
-    if (!hasArtistArtworkGap(artist)) {
-        return false;
-    }
-
-    return shouldRefreshArtist({
-        artistId,
-        lastScanned: typeof artist.musicbrainz_last_checked === "string"
-            ? artist.musicbrainz_last_checked
-            : null,
-    });
-}
-
-async function hydrateArtistDisplayMetadataIfNeeded(
-    artistId: string,
-    artist: ArtistMonitorRow | undefined,
-): Promise<ArtistMonitorRow | undefined> {
-    if (!shouldHydrateArtistDisplayMetadata(artist, artistId)) {
-        return artist;
-    }
-
-    const mbid = artistMusicBrainzId(artist, artistId);
-    if (!mbid) {
-        return artist;
-    }
-
+async function loadCatalogArtistDisplay(artistMbid: string): Promise<{ artist: LidarrArtist; display: CatalogArtistDisplay } | null> {
     try {
-        await RefreshArtistService.upsertMusicBrainzArtist(mbid, {
-            monitorArtist: Boolean(artist?.effective_monitor),
-        });
-        return loadArtistWithEffectiveMonitor(artistId) || loadArtistWithEffectiveMonitor(mbid) || artist;
+        const artist = await getCachedCatalogArtist(artistMbid);
+        const poster = servarrMetadata.getArtistImageUrl(artist, "Poster");
+        const fanart = servarrMetadata.getArtistImageUrl(artist, "Fanart");
+        return {
+            artist,
+            display: {
+                name: artist.artistname,
+                overview: artist.overview || null,
+                picture: registerMediaCoverProxyUrl(poster),
+                fanart: registerMediaCoverProxyUrl(fanart) || registerMediaCoverProxyUrl(poster),
+            },
+        };
     } catch (error) {
-        console.warn(`[ArtistQueryService] Failed to hydrate display metadata for ${artistId}:`, error);
-        return artist;
+        console.warn(`[ArtistQueryService] Catalog lookup failed for ${artistMbid}:`, error);
+        return null;
     }
+}
+
+/**
+ * A stub row (credited artist, never refreshed) is shown with catalog
+ * identity read from the response cache. Reads never write it back.
+ */
+async function catalogDisplayForIdentityGap(
+    artist: ArtistMonitorRow,
+    artistId: string,
+): Promise<CatalogArtistDisplay | null> {
+    const mbid = artistMusicBrainzId(artist, artistId);
+    if (!mbid || !hasArtistIdentityGap(artist)) {
+        return null;
+    }
+    return (await loadCatalogArtistDisplay(mbid))?.display ?? null;
+}
+
+function buildCatalogArtistPreviewPage(
+    artistMbid: string,
+    artist: LidarrArtist,
+    display: CatalogArtistDisplay,
+    includeReleaseGroups: boolean,
+): any {
+    const includeSpatial = getConfigSection("filtering").include_spatial === true;
+    const releaseGroupCards = includeReleaseGroups
+        ? (artist.Albums || [])
+            .filter((album) => album.Id)
+            .sort((left, right) => String(right.ReleaseDate || "").localeCompare(String(left.ReleaseDate || "")))
+            .map((album) => {
+                const card = mapReleaseGroupCardForArtistPage({
+                    mbid: album.Id,
+                    title: album.Title,
+                    primary_type: album.Type || null,
+                    secondary_types: JSON.stringify(album.SecondaryTypes || []),
+                    first_release_date: album.ReleaseDate || null,
+                }, {
+                    artistId: artistMbid,
+                    artistName: display.name,
+                    includeSpatial,
+                });
+                const cover = registerMediaCoverProxyUrl(
+                    servarrMetadata.getAlbumImageUrl(album) || getCoverArtArchiveReleaseGroupUrl(album.Id),
+                );
+                return { ...card, cover, cover_id: cover, cover_art_url: cover };
+            })
+        : [];
+
+    return {
+        artist: {
+            id: artistMbid,
+            mbid: artistMbid,
+            name: display.name,
+            type: artist.type || null,
+            picture: display.picture,
+            cover_image_url: display.fanart,
+            bio: display.overview,
+            overview: display.overview,
+            files: [],
+            downloaded: 0,
+            is_monitored: false,
+            policy: null,
+            memberships: [],
+            is_downloaded: false,
+            last_scanned: null,
+        },
+        rows: releaseGroupModuleRows(releaseGroupCards),
+        needs_scan: true,
+        album_count: releaseGroupCards.length,
+        monitored_album_count: 0,
+    };
 }
 
 function parseJsonStringArray(value: unknown): string[] {
@@ -563,6 +613,48 @@ const RELEASE_GROUP_BUCKETS = {
     OTHER: "ARTIST_OTHER_RELEASES",
 } as const;
 
+function releaseGroupModuleRows(releaseGroupCards: any[]): any[] {
+    const modules: Record<string, any[]> = {
+        ARTIST_ALBUMS: [],
+        ARTIST_EPS: [],
+        ARTIST_SINGLES: [],
+        ARTIST_COMPILATIONS: [],
+        ARTIST_APPEARS_ON: [],
+        ARTIST_LIVE_ALBUMS: [],
+        ARTIST_REMIXES: [],
+        ARTIST_SOUNDTRACKS: [],
+        ARTIST_DEMOS: [],
+        ARTIST_DJ_MIXES: [],
+        ARTIST_MIXTAPES: [],
+        ARTIST_BROADCASTS: [],
+        ARTIST_OTHER_RELEASES: [],
+    };
+    for (const releaseGroup of releaseGroupCards) {
+        const bucket = RELEASE_GROUP_BUCKETS[releaseGroup.module as keyof typeof RELEASE_GROUP_BUCKETS] || "ARTIST_ALBUMS";
+        modules[bucket].push(releaseGroup);
+    }
+
+    const rows: any[] = [];
+    const pushAlbumModule = (title: string, items: any[], type = "ALBUM") => {
+        if (items.length === 0) return;
+        rows.push({ modules: [{ type, title, items }] });
+    };
+    pushAlbumModule("Albums", modules.ARTIST_ALBUMS, "ALBUM");
+    pushAlbumModule("EPs", modules.ARTIST_EPS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "EP");
+    pushAlbumModule("Singles", modules.ARTIST_SINGLES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "SINGLE");
+    pushAlbumModule("Live Albums", modules.ARTIST_LIVE_ALBUMS, "LIVE");
+    pushAlbumModule("Compilations", modules.ARTIST_COMPILATIONS, "COMPILATION");
+    pushAlbumModule("Soundtracks", modules.ARTIST_SOUNDTRACKS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "SOUNDTRACK");
+    pushAlbumModule("Remixes", modules.ARTIST_REMIXES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "REMIX");
+    pushAlbumModule("DJ Mixes", modules.ARTIST_DJ_MIXES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "DJ_MIX");
+    pushAlbumModule("Mixtapes", modules.ARTIST_MIXTAPES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "MIXTAPE");
+    pushAlbumModule("Demos", modules.ARTIST_DEMOS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "DEMO");
+    pushAlbumModule("Broadcasts", modules.ARTIST_BROADCASTS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "BROADCAST");
+    pushAlbumModule("Other Releases", modules.ARTIST_OTHER_RELEASES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "OTHER");
+    pushAlbumModule("Appears On", modules.ARTIST_APPEARS_ON, "APPEARS_ON");
+    return rows;
+}
+
 const duplicateProviderArtistPredicate = `NOT (
     a.mbid IS NOT NULL
     AND TRIM(CAST(a.mbid AS TEXT)) != ''
@@ -733,36 +825,44 @@ export class ArtistQueryService {
     }
 
     static async getArtistById(artistId: string): Promise<ArtistContract | null> {
-        let artist = loadArtistWithEffectiveMonitor(artistId);
-
-        // Cold-load: seed basic canonical metadata for artists not yet in the DB
-        // (e.g. navigating from search results). Skip re-scanning existing artists
-        // — staleness refresh is the scheduler's job.
+        const artist = loadArtistWithEffectiveMonitor(artistId);
         if (!artist) {
-            try {
-                await RefreshArtistService.refreshArtistMetadata(artistId, {});
-                artist = loadArtistWithEffectiveMonitor(artistId);
-            } catch { /* TIDAL lookup failed — fall through to 404 */ }
+            if (!MUSICBRAINZ_MBID_RE.test(artistId)) {
+                return null;
+            }
+            const catalog = await loadCatalogArtistDisplay(artistId);
+            if (!catalog) {
+                return null;
+            }
+            return {
+                id: artistId,
+                name: catalog.display.name,
+                picture: catalog.display.picture,
+                cover_image_url: catalog.display.fanart,
+                last_scanned: null,
+                bio: catalog.display.overview,
+                biography: catalog.display.overview,
+                album_count: (catalog.artist.Albums || []).length,
+                downloaded: 0,
+                is_monitored: false,
+                policy: null,
+                memberships: [],
+                is_downloaded: false,
+            };
         }
-
-        if (!artist) {
-            return null;
-        }
-        artist = await hydrateArtistDisplayMetadataIfNeeded(artistId, artist);
-        if (!artist) {
-            return null;
-        }
+        const catalogDisplay = await catalogDisplayForIdentityGap(artist, artistId);
 
         const artistDownloadStats = getArtistDownloadStats(artistId);
         const biography = artist.overview == null
-            ? (artist.biography == null ? null : String(artist.biography))
+            ? (artist.biography == null ? catalogDisplay?.overview ?? null : String(artist.biography))
             : String(artist.overview);
 
         return {
             id: String(artist.id),
-            name: resolveArtistDisplayName(artist.mbid, artist.name ?? "Unknown Artist"),
-            picture: artistArtworkUrl(artist.mbid, artist.picture),
-            cover_image_url: artistFanartUrl(artist.mbid, artist.cover_image_url),
+            name: resolveArtistDisplayName(artist.mbid, String(catalogDisplay?.name || artist.name || "Unknown Artist")),
+            picture: (artist.picture ? null : catalogDisplay?.picture) || artistArtworkUrl(artist.mbid, artist.picture),
+            cover_image_url: (artist.cover_image_url ? null : catalogDisplay?.fanart)
+                || artistFanartUrl(artist.mbid, artist.cover_image_url),
             last_scanned: artist.last_scanned == null ? null : String(artist.last_scanned),
             bio: biography,
             biography,
@@ -900,25 +1000,17 @@ export class ArtistQueryService {
         const includeTracks = options.includeTracks !== false;
         const includeVideos = options.includeVideos !== false;
         const includeStatistics = options.includeStatistics !== false;
-        let artist = loadArtistWithEffectiveMonitor(artistId);
-
-        // Cold-load: seed basic canonical metadata for not-yet-added artists so
-        // search-result navigation works.  Existing artists are returned as-is;
-        // staleness refresh is the scheduler's job.
+        const artist = loadArtistWithEffectiveMonitor(artistId);
         if (!artist) {
-            try {
-                await RefreshArtistService.refreshArtistMetadata(artistId, {});
-                artist = loadArtistWithEffectiveMonitor(artistId);
-            } catch { /* TIDAL lookup failed */ }
+            if (!MUSICBRAINZ_MBID_RE.test(artistId)) {
+                return null;
+            }
+            const catalog = await loadCatalogArtistDisplay(artistId);
+            return catalog
+                ? buildCatalogArtistPreviewPage(artistId, catalog.artist, catalog.display, includeReleaseGroups)
+                : null;
         }
-
-        if (!artist) {
-            return null;
-        }
-        artist = await hydrateArtistDisplayMetadataIfNeeded(artistId, artist);
-        if (!artist) {
-            return null;
-        }
+        const catalogDisplay = await catalogDisplayForIdentityGap(artist, artistId);
 
         // Scope to this artist's video recordings via a UNION of the two
         // artist-link columns — each branch uses a covering index
@@ -1355,22 +1447,6 @@ export class ArtistQueryService {
             ? getArtistDownloadStats(artistId)
             : { downloadedPercent: 0, isDownloaded: false };
 
-        const modules: Record<string, any[]> = {
-            ARTIST_ALBUMS: [],
-            ARTIST_EPS: [],
-            ARTIST_SINGLES: [],
-            ARTIST_COMPILATIONS: [],
-            ARTIST_APPEARS_ON: [],
-            ARTIST_LIVE_ALBUMS: [],
-            ARTIST_REMIXES: [],
-            ARTIST_SOUNDTRACKS: [],
-            ARTIST_DEMOS: [],
-            ARTIST_DJ_MIXES: [],
-            ARTIST_MIXTAPES: [],
-            ARTIST_BROADCASTS: [],
-            ARTIST_OTHER_RELEASES: [],
-        };
-
         // Exclude raw provider albums from modules to restrict discography entirely to MusicBrainz release groups.
 
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
@@ -1380,11 +1456,6 @@ export class ArtistQueryService {
             includeSpatial,
             downloadStats: releaseGroupDownloadStats.get(String(row.mbid)),
         }));
-
-        for (const releaseGroup of releaseGroupCards) {
-            const bucket = RELEASE_GROUP_BUCKETS[releaseGroup.module as keyof typeof RELEASE_GROUP_BUCKETS] || "ARTIST_ALBUMS";
-            modules[bucket].push(releaseGroup);
-        }
 
         const hydratedTopTracks = mergeTopTrackRows(hydrateTrackRows(topTracks).map((track, index) => {
             const sourceTrack = topTracks[index];
@@ -1404,11 +1475,6 @@ export class ArtistQueryService {
 
         const rows: any[] = [];
 
-        const pushAlbumModule = (title: string, items: any[], type = "ALBUM") => {
-            if (items.length === 0) return;
-            rows.push({ modules: [{ type, title, items }] });
-        };
-
         if (topTracks.length > 0) {
             rows.push({
                 modules: [{
@@ -1419,19 +1485,7 @@ export class ArtistQueryService {
             });
         }
 
-        pushAlbumModule("Albums", modules.ARTIST_ALBUMS, "ALBUM");
-        pushAlbumModule("EPs", modules.ARTIST_EPS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "EP");
-        pushAlbumModule("Singles", modules.ARTIST_SINGLES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "SINGLE");
-        pushAlbumModule("Live Albums", modules.ARTIST_LIVE_ALBUMS, "LIVE");
-        pushAlbumModule("Compilations", modules.ARTIST_COMPILATIONS, "COMPILATION");
-        pushAlbumModule("Soundtracks", modules.ARTIST_SOUNDTRACKS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "SOUNDTRACK");
-        pushAlbumModule("Remixes", modules.ARTIST_REMIXES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "REMIX");
-        pushAlbumModule("DJ Mixes", modules.ARTIST_DJ_MIXES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "DJ_MIX");
-        pushAlbumModule("Mixtapes", modules.ARTIST_MIXTAPES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "MIXTAPE");
-        pushAlbumModule("Demos", modules.ARTIST_DEMOS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "DEMO");
-        pushAlbumModule("Broadcasts", modules.ARTIST_BROADCASTS.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "BROADCAST");
-        pushAlbumModule("Other Releases", modules.ARTIST_OTHER_RELEASES.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "")), "OTHER");
-        pushAlbumModule("Appears On", modules.ARTIST_APPEARS_ON, "APPEARS_ON");
+        rows.push(...releaseGroupModuleRows(releaseGroupCards));
 
         if (videos.length > 0) {
             rows.push({
@@ -1456,7 +1510,7 @@ export class ArtistQueryService {
             });
         }
 
-        const bio = artist.overview || null;
+        const bio = artist.overview || catalogDisplay?.overview || null;
         const artistFiles = LibraryFilesService.resolveExistingFiles(db.prepare(`
       SELECT id AS id,
         COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
@@ -1511,8 +1565,10 @@ export class ArtistQueryService {
         return {
             artist: {
                 ...artist,
-                picture: artistArtworkUrl(artist.mbid, artist.picture),
-                cover_image_url: artistFanartUrl(artist.mbid, artist.cover_image_url),
+                name: catalogDisplay?.name || artist.name,
+                picture: (artist.picture ? null : catalogDisplay?.picture) || artistArtworkUrl(artist.mbid, artist.picture),
+                cover_image_url: (artist.cover_image_url ? null : catalogDisplay?.fanart)
+                    || artistFanartUrl(artist.mbid, artist.cover_image_url),
                 bio,
                 files: artistFiles,
                 downloaded: artistDownloadStats.downloadedPercent,

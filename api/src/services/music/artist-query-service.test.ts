@@ -815,3 +815,98 @@ test("artist activity keeps Refresh & Scan busy through provider matching and it
     ["MatchArtistProviders", "RescanFolders"],
   );
 });
+
+function browseWriteFootprint() {
+  const { db } = dbModule;
+  return {
+    artists: (db.prepare("SELECT COUNT(*) AS n FROM ArtistMetadata").get() as { n: number }).n,
+    albums: (db.prepare("SELECT COUNT(*) AS n FROM Albums").get() as { n: number }).n,
+    editions: (db.prepare("SELECT COUNT(*) AS n FROM AlbumEditions").get() as { n: number }).n,
+    tracks: (db.prepare("SELECT COUNT(*) AS n FROM Tracks").get() as { n: number }).n,
+    commands: (db.prepare("SELECT COUNT(*) AS n FROM commands").get() as { n: number }).n,
+  };
+}
+
+test("browsing an artist that is not in the library reads the catalog once and writes nothing", async () => {
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const provider = catalogProviderRegistry.getActive();
+  const originalGetArtist = provider.getArtist;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  let catalogFetches = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  provider.getArtist = (async (mbid: string) => {
+    catalogFetches += 1;
+    await gate;
+    return {
+      id: mbid,
+      artistname: "Bastille",
+      sortname: "Bastille",
+      type: "Group",
+      overview: "British band.",
+      images: [{ CoverType: "Poster", Url: "https://images.example/bastille.jpg" }],
+      Albums: [
+        { Id: "a0000000-0000-4000-8000-000000000001", Title: "Bad Blood", Type: "Album", SecondaryTypes: [], ReleaseDate: "2013-03-04" },
+        { Id: "a0000000-0000-4000-8000-000000000002", Title: "Pompeii", Type: "Single", SecondaryTypes: [], ReleaseDate: "2013-02-24" },
+      ],
+    } as any;
+  }) as typeof provider.getArtist;
+  const before = browseWriteFootprint();
+
+  try {
+    const identity = artistQueryModule.ArtistQueryService.getArtistPage(artistMbid, {
+      includeReleaseGroups: false, includeTracks: false, includeVideos: false, includeStatistics: false,
+    });
+    const albums = artistQueryModule.ArtistQueryService.getArtistPage(artistMbid, {
+      includeReleaseGroups: true, includeTracks: false, includeVideos: false, includeStatistics: true,
+    });
+    release();
+    const [identityPage, albumsPage] = await Promise.all([identity, albums]);
+    const header = await artistQueryModule.ArtistQueryService.getArtistById(artistMbid);
+
+    assert.equal(catalogFetches, 1);
+    assert.deepEqual(browseWriteFootprint(), before);
+    assert.equal(identityPage.artist.name, "Bastille");
+    assert.equal(identityPage.artist.is_monitored, false);
+    assert.equal(identityPage.needs_scan, true);
+    assert.match(identityPage.artist.picture, /^\/media-cover-proxy\/[a-f0-9]{64}\//);
+    assert.deepEqual(
+      albumsPage.rows.map((row: any) => [row.modules[0].title, row.modules[0].items.map((item: any) => [item.title, item.is_monitored])]),
+      [["Albums", [["Bad Blood", false]]], ["Singles", [["Pompeii", false]]]],
+    );
+    assert.equal(header?.name, "Bastille");
+    assert.equal(header?.is_monitored, false);
+  } finally {
+    provider.getArtist = originalGetArtist;
+  }
+});
+
+test("a credited stub artist is shown with catalog identity without writing it back", async () => {
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const provider = catalogProviderRegistry.getActive();
+  const originalGetArtist = provider.getArtist;
+  const artistMbid = "3a0c0d1a-c1d2-4e5f-8a9b-0c1d2e3f4a5b";
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(artistMbid, "Bakermat");
+  provider.getArtist = (async (mbid: string) => ({
+    id: mbid,
+    artistname: "Bakermat",
+    sortname: "Bakermat",
+    type: "Person",
+    overview: "Dutch DJ.",
+    images: [{ CoverType: "Poster", Url: "https://images.example/bakermat.jpg" }],
+    Albums: [],
+  }) as any) as typeof provider.getArtist;
+  const stored = () => dbModule.db.prepare("SELECT name, overview, picture, type, updated_at FROM ArtistMetadata WHERE mbid = ?").get(artistMbid);
+  const before = stored();
+
+  try {
+    const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistMbid, {
+      includeReleaseGroups: false, includeTracks: false, includeVideos: false, includeStatistics: false,
+    });
+    assert.equal(page.artist.bio, "Dutch DJ.");
+    assert.match(page.artist.picture, /^\/media-cover-proxy\/[a-f0-9]{64}\//);
+    assert.deepEqual(stored(), before);
+  } finally {
+    provider.getArtist = originalGetArtist;
+  }
+});

@@ -93,6 +93,14 @@ export class ArtistPipelineService {
             };
         }
 
+        appEvents.emit(AppEvent.ARTIST_METADATA_READY, {
+            commandId: options.commandId,
+            workerId: options.workerId,
+            artistId,
+            artistName,
+            workflow,
+        });
+
         const isMonitored = isArtistLibraryMonitored(artistId);
         if (!isMonitored) {
             await withSqliteWriteGate(() => RefreshArtistService.markArtistRefreshComplete(artistId), "artist-pipeline:refresh-complete");
