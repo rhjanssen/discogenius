@@ -4,8 +4,10 @@ import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalida
 import { LIBRARY_UPDATED_EVENT } from "@/utils/appEvents";
 
 const ARTIST_PAGE_GLOBAL_EVENTS = [
+    "artist.metadata.ready",
     "artist.scanned",
     "artist.refresh.complete",
+    "artist.curated",
     "file.added",
     "file.deleted",
     "file.upgraded",
