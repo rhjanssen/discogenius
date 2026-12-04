@@ -277,9 +277,11 @@ export class ArtworkMutationJournal {
         errors.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
         // A set-aside entry that fails again will not settle by retrying:
         // retire it and fetch replacement artwork instead.
-        if (wasSetAside && !isSqliteBusyError(error)) {
+        if (wasSetAside) {
           try { this.replaceSetAside(id); }
-          catch (replaceError) { errors.push(`${id}: replacement: ${replaceError instanceof Error ? replaceError.message : String(replaceError)}`); }
+          catch (replaceError) {
+            if (!isSqliteBusyError(replaceError)) errors.push(`${id}: replacement: ${replaceError instanceof Error ? replaceError.message : String(replaceError)}`);
+          }
         }
       }
       // Recovery may inspect a full-size image; let requests run between intents.
