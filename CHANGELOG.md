@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.28.3] - 2026-12-04
+
+### Added
+
+- The main navigation is now a Lidarr-style sidebar: Library, Wanted, Activity, Discover, Playlists, Settings and System. The old dashboard is no longer the home page; `/dashboard` opens the activity queue.
+- Searching for an artist queries the local library and the online catalogue at the same time, so the first results appear without waiting for both sides. Adding or following an artist is confirmed immediately; the rest of the discography is filled in in the background.
+- Scan, refresh and download commands now record how long each phase took, and system status shows how long the database write lock was held. This is measurement only, to guide later performance work.
+
+### Changed
+
+- The dashboard "Library maintenance" buttons are gone. They are not moved to another menu. Rename and retag that already exist on library pages are unchanged.
+- A dead, unused album release switcher and several unused UI helpers have been removed.
+- Agent workflow runs now stop after two hours instead of hanging for up to six, and they no longer fall through to a Cursor cloud agent.
+
 ## [2.28.2] - 2026-12-03
 
 ### Fixed
