@@ -674,6 +674,7 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
         queuePosition: options.queuePosition,
         outcome,
         warningMessage,
+        phaseTimings: job.payload?.phaseTimings,
         payload,
     };
 };

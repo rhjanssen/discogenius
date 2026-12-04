@@ -4,6 +4,7 @@ import type { DiscoveryResult, ScanResult } from "../mediafiles/library-scan.js"
 import type { CommandModelOf } from "./command-model.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { CommandContinuation } from "./command-continuation.js";
+import { addPhaseTimings, PhaseTimer } from "./phase-timer.js";
 
 const counters = ["artists", "orphansRemoved", "filesIndexed", "filesUpdated", "downloadFlagsReset", "unmappedOrphans"] as const;
 
@@ -14,7 +15,7 @@ export async function runScanWorkUnit(
     job: CommandModelOf<"RescanFolders">,
     resolveIds: () => string[],
     scanArtist: (id: string, cursor: number, total: number) => Promise<ScanResult>,
-    cleanup: (() => Promise<number>) | null,
+    cleanup: ((timer: PhaseTimer) => Promise<number>) | null,
     discover?: () => Promise<DiscoveryResult>,
 ): Promise<ScanResult> {
     const owner = job.worker_id;
@@ -29,7 +30,7 @@ export async function runScanWorkUnit(
     if (!plan) {
         plan = { version: 1, configRevision, artistIds: [...new Set(resolveIds())], cursor: 0,
             result: { artists: 0, orphansRemoved: 0, filesIndexed: 0, filesUpdated: 0, downloadFlagsReset: 0, unmappedOrphans: 0 },
-            cleanupDone: false };
+            cleanupDone: false, phaseTimings: {} };
         await persist();
     }
     if (plan.version !== 1 || !Array.isArray(plan.artistIds) || plan.artistIds.some(id => typeof id !== "string" || !id.trim())
@@ -48,19 +49,35 @@ export async function runScanWorkUnit(
             throw new Error("Invalid artist scan result");
         }
         for (const key of counters) plan.result[key] += result[key];
+        plan.phaseTimings = addPhaseTimings(plan.phaseTimings ?? {}, result.phaseTimings);
         plan.cursor++;
         await persist();
         if (plan.cursor < plan.artistIds.length || cleanup) throw new CommandContinuation({});
     }
     if (discover && !plan.discovery) {
-        plan.discovery = await discover();
+        const timer = new PhaseTimer();
+        plan.discovery = await timer.time("discoveryMs", discover);
+        plan.phaseTimings = addPhaseTimings(plan.phaseTimings ?? {}, timer.finish());
         await persist();
         throw new CommandContinuation({});
     }
     if (!plan.cleanupDone) {
-        if (cleanup) plan.result.unmappedOrphans += await cleanup();
+        if (cleanup) {
+            const timer = new PhaseTimer();
+            try {
+                plan.result.unmappedOrphans += await cleanup(timer);
+            } catch (error) {
+                // Root inventory continues in bounded slices; keep each slice's time.
+                if (error instanceof CommandContinuation) {
+                    plan.phaseTimings = addPhaseTimings(plan.phaseTimings ?? {}, timer.finish());
+                    await persist();
+                }
+                throw error;
+            }
+            plan.phaseTimings = addPhaseTimings(plan.phaseTimings ?? {}, timer.finish());
+        }
         plan.cleanupDone = true;
         await persist();
     }
-    return plan.discovery ? { ...plan.result, discovery: plan.discovery } : plan.result;
+    return { ...plan.result, phaseTimings: plan.phaseTimings, ...(plan.discovery ? { discovery: plan.discovery } : {}) };
 }

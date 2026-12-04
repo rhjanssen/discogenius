@@ -116,6 +116,8 @@ export interface ScanWorkCheckpoint {
     downloadFlagsReset: number; unmappedOrphans: number };
   cleanupDone: boolean;
   discovery?: import("../mediafiles/library-scan.js").DiscoveryResult;
+  /** Phases summed over every settled work unit (excludes continuation waits). */
+  phaseTimings?: import("./phase-timer.js").PhaseTimings;
 }
 
 export interface RootInventoryCheckpoint {
@@ -154,6 +156,8 @@ export interface CommandBodyCommon {
   restartResume?: FileWorkRestartResume;
   scanWork?: ScanWorkCheckpoint;
   rootInventory?: RootInventoryCheckpoint;
+  /** Where the command's work time went, written when the command finishes its work. */
+  phaseTimings?: import("./phase-timer.js").PhaseTimings;
   /** Library-wide rename or retag, one artist per queue turn. */
   libraryMaintenance?: {
     version: 1;

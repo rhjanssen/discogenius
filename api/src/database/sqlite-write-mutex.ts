@@ -36,12 +36,29 @@ const ACQUIRED_AT_MILLISECOND_INDEX = 11;
 const LAST_RELEASED_AT_SECONDS_INDEX = 12;
 const LAST_RELEASED_AT_MILLISECOND_INDEX = 13;
 const LAST_HOLD_MS_INDEX = 14;
+const TOTAL_HOLD_MS_INDEX = 15;
+const CURRENT_WAIT_MS_INDEX = 16;
 const LABEL_CELLS = 48;
-const LONGEST_LABEL_INDEX = 15;
+const LONGEST_LABEL_INDEX = 17;
 const QUEUE_START = LONGEST_LABEL_INDEX + LABEL_CELLS;
 const QUEUE_CAPACITY = 256;
 const SLOT_CELLS = 2 + LABEL_CELLS;
-const MUTEX_BYTE_LENGTH = (QUEUE_START + QUEUE_CAPACITY * SLOT_CELLS) * Int32Array.BYTES_PER_ELEMENT;
+const LABEL_STATS_START = QUEUE_START + QUEUE_CAPACITY * SLOT_CELLS;
+const LABEL_STATS_CAPACITY = 512;
+const LABEL_STAT_LABEL_CELLS = 24;
+const LABEL_STAT_CELLS = 6 + LABEL_STAT_LABEL_CELLS;
+const MUTEX_BYTE_LENGTH = (LABEL_STATS_START + LABEL_STATS_CAPACITY * LABEL_STAT_CELLS) * Int32Array.BYTES_PER_ELEMENT;
+
+export interface SqliteWriteLabelStats {
+  label: string;
+  grants: number;
+  totalHoldMs: number;
+  maxHoldMs: number;
+  averageHoldMs: number;
+  totalWaitMs: number;
+  maxWaitMs: number;
+  averageWaitMs: number;
+}
 
 type MutexTls = { holds: number; context: symbol | null };
 
@@ -172,6 +189,28 @@ export function resetSqliteWriteGateContentionForTests(): void {
   Atomics.store(view, LAST_HOLD_MS_INDEX, 0);
 }
 
+/** Reset cumulative write-lock hold/wait counters and per-label breakdown for benchmarks/tests. */
+export function resetSqliteWriteMutexStatsForTests(): void {
+  const view = mutexView();
+  Atomics.store(view, GRANTS_INDEX, 0);
+  Atomics.store(view, TOTAL_WAIT_MS_INDEX, 0);
+  Atomics.store(view, MAX_WAIT_MS_INDEX, 0);
+  Atomics.store(view, MAX_QUEUE_DEPTH_INDEX, 0);
+  Atomics.store(view, MAX_HOLD_MS_INDEX, 0);
+  Atomics.store(view, TOTAL_HOLD_MS_INDEX, 0);
+  Atomics.store(view, CURRENT_WAIT_MS_INDEX, 0);
+  writeLabel(view, LONGEST_LABEL_INDEX, "");
+  for (let i = 0; i < LABEL_STATS_CAPACITY; i++) {
+    const base = LABEL_STATS_START + i * LABEL_STAT_CELLS;
+    Atomics.store(view, base, 0);
+    Atomics.store(view, base + 1, 0);
+    Atomics.store(view, base + 2, 0);
+    Atomics.store(view, base + 3, 0);
+    Atomics.store(view, base + 4, 0);
+    Atomics.store(view, base + 5, 0);
+  }
+}
+
 export function recordSqliteWriteGateHoldForTests(releasedAt: number, holdDurationMs: number): void {
   const view = mutexView();
   Atomics.store(view, LAST_RELEASED_AT_SECONDS_INDEX, Math.floor(releasedAt / 1000));
@@ -188,16 +227,74 @@ function atomicMax(view: Int32Array, index: number, value: number): void {
   }
 }
 
-function writeLabel(view: Int32Array, offset: number, label: string): void {
-  const bytes = new Uint8Array(view.buffer, offset * 4, LABEL_CELLS * 4);
+function writeLabel(view: Int32Array, offset: number, label: string, cells = LABEL_CELLS): void {
+  const bytes = new Uint8Array(view.buffer, offset * 4, cells * 4);
   bytes.fill(0);
   new TextEncoder().encodeInto(label, bytes.subarray(0, bytes.length - 1));
 }
 
-function readLabel(view: Int32Array, offset: number): string | null {
-  const bytes = new Uint8Array(view.buffer, offset * 4, LABEL_CELLS * 4);
+function readLabel(view: Int32Array, offset: number, cells = LABEL_CELLS): string | null {
+  const bytes = new Uint8Array(view.buffer, offset * 4, cells * 4);
   const end = bytes.indexOf(0);
   return new TextDecoder().decode(bytes.subarray(0, end < 0 ? bytes.length : end)) || null;
+}
+
+function saturatedAdd(view: Int32Array, index: number, delta: number): void {
+  if (delta <= 0) return;
+  const current = Atomics.load(view, index);
+  const next = Math.min(0x7fffffff, current + delta);
+  Atomics.store(view, index, next);
+}
+
+const SQL_LABEL = /^\s*(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM|WITH|CREATE|DROP|ALTER|PRAGMA|SELECT)\s+([\w."]+)?/i;
+
+/** Ungated `stmt.run()` passes its SQL as the label; fold it to verb + table so the set stays bounded. */
+function statsLabel(label: string | null): string {
+  if (!label) return "unlabelled";
+  const sql = SQL_LABEL.exec(label);
+  const verb = sql?.[1].toUpperCase().replace(/\s+/g, " ");
+  const name = sql ? `sql:${verb}${sql[2] && verb !== "WITH" ? ` ${sql[2].replace(/"/g, "")}` : ""}` : label;
+  // Keep only whole characters that fit the slot, so the stored label reads back equal to this key.
+  const bytes = new Uint8Array(LABEL_STAT_LABEL_CELLS * 4 - 1);
+  return new TextDecoder().decode(bytes.subarray(0, new TextEncoder().encodeInto(name, bytes).written));
+}
+
+/** Per-thread label -> slot cache. Slots never move until a test reset, which the label check catches. */
+const labelSlotCache = new Map<string, number>();
+
+/** Runs inside the release critical section (OWNER_INDEX is -ownerToken), so slot allocation cannot race. */
+function recordLabelHoldStats(view: Int32Array, label: string, heldMs: number, waitedMs: number): void {
+  let base = labelSlotCache.get(label);
+  if (base === undefined || Atomics.load(view, base) === 0 || readLabel(view, base + 6, LABEL_STAT_LABEL_CELLS) !== label) {
+    base = undefined;
+    const overflow = LABEL_STATS_START + (LABEL_STATS_CAPACITY - 1) * LABEL_STAT_CELLS;
+    for (let candidate = LABEL_STATS_START; candidate < overflow; candidate += LABEL_STAT_CELLS) {
+      if (Atomics.load(view, candidate) === 0) {
+        writeLabel(view, candidate + 6, label, LABEL_STAT_LABEL_CELLS);
+        Atomics.store(view, candidate, 1);
+        base = candidate;
+        break;
+      }
+      if (readLabel(view, candidate + 6, LABEL_STAT_LABEL_CELLS) === label) {
+        base = candidate;
+        break;
+      }
+    }
+    if (base === undefined) {
+      base = overflow;
+      if (Atomics.load(view, base) === 0) {
+        writeLabel(view, base + 6, "<other>", LABEL_STAT_LABEL_CELLS);
+        Atomics.store(view, base, 1);
+      }
+    } else {
+      labelSlotCache.set(label, base);
+    }
+  }
+  saturatedAdd(view, base + 1, 1);
+  saturatedAdd(view, base + 2, heldMs);
+  atomicMax(view, base + 3, heldMs);
+  saturatedAdd(view, base + 4, waitedMs);
+  atomicMax(view, base + 5, waitedMs);
 }
 
 function busyError(): Error & { code: string } {
@@ -263,21 +360,26 @@ function recordMutexAcquired(view: Int32Array, waitingSince: number | null): voi
   Atomics.store(view, ACQUIRED_AT_SECONDS_INDEX, Math.floor(acquiredAt / 1000));
   Atomics.add(view, GRANTS_INDEX, 1);
   Atomics.add(view, TOTAL_WAIT_MS_INDEX, Math.min(waitedMs, 0x7fffffff));
+  Atomics.store(view, CURRENT_WAIT_MS_INDEX, Math.min(waitedMs, 0x7fffffff));
   atomicMax(view, MAX_WAIT_MS_INDEX, waitedMs);
 }
 
 function recordMutexReleased(view: Int32Array): void {
   const acquiredAt = Atomics.exchange(view, ACQUIRED_AT_SECONDS_INDEX, 0);
   const millisecond = Atomics.exchange(view, ACQUIRED_AT_MILLISECOND_INDEX, 0);
+  const waitedMs = Math.max(0, Atomics.exchange(view, CURRENT_WAIT_MS_INDEX, 0));
   if (acquiredAt > 0) {
     const releasedAt = Date.now();
     const heldMs = Math.max(0, releasedAt - (acquiredAt * 1000 + millisecond));
+    const slot = Atomics.load(view, HELD_SLOT_INDEX);
+    const label = slot ? readLabel(view, slot + 2) : null;
     Atomics.store(view, LAST_RELEASED_AT_SECONDS_INDEX, Math.floor(releasedAt / 1000));
     Atomics.store(view, LAST_RELEASED_AT_MILLISECOND_INDEX, releasedAt % 1000);
     Atomics.store(view, LAST_HOLD_MS_INDEX, Math.min(heldMs, 0x7fffffff));
+    saturatedAdd(view, TOTAL_HOLD_MS_INDEX, heldMs);
+    recordLabelHoldStats(view, statsLabel(label), Math.min(heldMs, 0x7fffffff), waitedMs);
     if (heldMs >= Atomics.load(view, MAX_HOLD_MS_INDEX)) {
-      const slot = Atomics.load(view, HELD_SLOT_INDEX);
-      writeLabel(view, LONGEST_LABEL_INDEX, slot ? readLabel(view, slot + 2) || "" : "");
+      writeLabel(view, LONGEST_LABEL_INDEX, label ?? "");
       atomicMax(view, MAX_HOLD_MS_INDEX, heldMs);
     }
   }
@@ -311,10 +413,13 @@ export function sqliteWriteMutexDiagnostics(): {
   averageWaitMs: number;
   maxWaitMs: number;
   maxQueueDepth: number;
+  totalHoldMs: number;
+  averageHoldMs: number;
   longestHoldMs: number;
   heldByLabel: string | null;
   longestHoldLabel: string | null;
   waitingLabels: string[];
+  byLabel: SqliteWriteLabelStats[];
 } {
   const view = mutexView();
   const rawOwnerToken = Atomics.load(view, OWNER_INDEX);
@@ -323,6 +428,7 @@ export function sqliteWriteMutexDiagnostics(): {
   const millisecond = Atomics.load(view, ACQUIRED_AT_MILLISECOND_INDEX);
   const grants = Math.max(0, Atomics.load(view, GRANTS_INDEX));
   const totalWaitMs = Math.max(0, Atomics.load(view, TOTAL_WAIT_MS_INDEX));
+  const totalHoldMs = Math.max(0, Atomics.load(view, TOTAL_HOLD_MS_INDEX));
   const heldSlot = Atomics.load(view, HELD_SLOT_INDEX);
   const waitingLabels: string[] = [];
   for (let index = 0; index < QUEUE_CAPACITY; index++) {
@@ -331,6 +437,34 @@ export function sqliteWriteMutexDiagnostics(): {
       waitingLabels.push(readLabel(view, slot + 2) || "unlabelled");
     }
   }
+  const byLabel: SqliteWriteLabelStats[] = [];
+  for (let i = 0; i < LABEL_STATS_CAPACITY; i++) {
+    const base = LABEL_STATS_START + i * LABEL_STAT_CELLS;
+    if (Atomics.load(view, base) === 0) continue;
+    const labelGrants = Math.max(0, Atomics.load(view, base + 1));
+    if (labelGrants === 0) continue;
+    const labelTotalHoldMs = Math.max(0, Atomics.load(view, base + 2));
+    const labelMaxHoldMs = Math.max(0, Atomics.load(view, base + 3));
+    const labelTotalWaitMs = Math.max(0, Atomics.load(view, base + 4));
+    const labelMaxWaitMs = Math.max(0, Atomics.load(view, base + 5));
+    const label = readLabel(view, base + 6, LABEL_STAT_LABEL_CELLS) || "unlabelled";
+    byLabel.push({
+      label,
+      grants: labelGrants,
+      totalHoldMs: labelTotalHoldMs,
+      maxHoldMs: labelMaxHoldMs,
+      averageHoldMs: Number((labelTotalHoldMs / labelGrants).toFixed(2)),
+      totalWaitMs: labelTotalWaitMs,
+      maxWaitMs: labelMaxWaitMs,
+      averageWaitMs: Number((labelTotalWaitMs / labelGrants).toFixed(2)),
+    });
+  }
+  byLabel.sort((left, right) =>
+    right.totalHoldMs - left.totalHoldMs
+    || right.maxHoldMs - left.maxHoldMs
+    || right.grants - left.grants
+    || left.label.localeCompare(right.label),
+  );
   return {
     held: rawOwnerToken !== 0,
     ownerToken: ownerToken || null,
@@ -342,10 +476,13 @@ export function sqliteWriteMutexDiagnostics(): {
     averageWaitMs: grants === 0 ? 0 : Math.round(totalWaitMs / grants),
     maxWaitMs: Math.max(0, Atomics.load(view, MAX_WAIT_MS_INDEX)),
     maxQueueDepth: Math.max(0, Atomics.load(view, MAX_QUEUE_DEPTH_INDEX)),
+    totalHoldMs,
+    averageHoldMs: grants === 0 ? 0 : Number((totalHoldMs / grants).toFixed(2)),
     longestHoldMs: Math.max(0, Atomics.load(view, MAX_HOLD_MS_INDEX)),
     heldByLabel: heldSlot ? readLabel(view, heldSlot + 2) : null,
     longestHoldLabel: readLabel(view, LONGEST_LABEL_INDEX),
     waitingLabels,
+    byLabel,
   };
 }
 

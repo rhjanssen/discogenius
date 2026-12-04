@@ -20,6 +20,7 @@ import {
   isSqliteWriteGateContended,
   isSqliteWriteMutexHeld,
   resetSqliteWriteGateContentionForTests,
+  resetSqliteWriteMutexStatsForTests,
   sqliteWriteMutexDiagnostics,
   sqliteWriteMutexWorkerData,
   withSqliteWriteMutexAsync,
@@ -320,5 +321,67 @@ test("write gate shield expires when hold duration exceeds shield cap", () => {
   } finally {
     Date.now = actualNow;
     resetSqliteWriteGateContentionForTests();
+  }
+});
+
+test("per-label write-lock hold stats track grants, hold durations, and sort worst offenders first", () => {
+  resetSqliteWriteMutexStatsForTests();
+  const actualNow = Date.now;
+  let now = 1_800_000_010_000;
+  Date.now = () => now;
+  try {
+    withSqliteWriteMutexSync(() => { now += 12; }, "scan:clear-unmapped");
+    withSqliteWriteMutexSync(() => { now += 18; }, "scan:clear-unmapped");
+    withSqliteWriteMutexSync(() => { now += 45; }, "curation:library");
+    withSqliteWriteMutexSync(() => { now += 5; }, "stats:refresh");
+
+    const diag = sqliteWriteMutexDiagnostics();
+    assert.equal(diag.grants, 4);
+    assert.equal(diag.totalHoldMs, 80);
+    assert.equal(diag.averageHoldMs, 20);
+    assert.equal(diag.longestHoldMs, 45);
+    assert.equal(diag.longestHoldLabel, "curation:library");
+    assert.deepEqual(
+      diag.byLabel.map((entry) => ({
+        label: entry.label,
+        grants: entry.grants,
+        totalHoldMs: entry.totalHoldMs,
+        maxHoldMs: entry.maxHoldMs,
+        averageHoldMs: entry.averageHoldMs,
+      })),
+      [
+        { label: "curation:library", grants: 1, totalHoldMs: 45, maxHoldMs: 45, averageHoldMs: 45 },
+        { label: "scan:clear-unmapped", grants: 2, totalHoldMs: 30, maxHoldMs: 18, averageHoldMs: 15 },
+        { label: "stats:refresh", grants: 1, totalHoldMs: 5, maxHoldMs: 5, averageHoldMs: 5 },
+      ],
+    );
+
+    resetSqliteWriteMutexStatsForTests();
+    const afterReset = sqliteWriteMutexDiagnostics();
+    assert.equal(afterReset.grants, 0);
+    assert.equal(afterReset.totalHoldMs, 0);
+    assert.deepEqual(afterReset.byLabel, []);
+  } finally {
+    Date.now = actualNow;
+  }
+});
+
+test("ungated SQL labels fold to verb + table and long labels keep one slot", () => {
+  resetSqliteWriteMutexStatsForTests();
+  const longLabel = `artwork:${"é".repeat(120)}`;
+  try {
+    withSqliteWriteMutexSync(() => {}, "UPDATE TrackFiles SET quality = ? WHERE id = ?");
+    withSqliteWriteMutexSync(() => {}, "\n  update   TrackFiles\n SET modified_at = ? WHERE id = ?");
+    withSqliteWriteMutexSync(() => {}, 'INSERT OR IGNORE INTO "UnmappedFiles" (file_path) VALUES (?)');
+    withSqliteWriteMutexSync(() => {}, longLabel);
+    withSqliteWriteMutexSync(() => {}, longLabel);
+
+    const grantsByLabel = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+    assert.equal(grantsByLabel["sql:UPDATE TrackFiles"], 2);
+    assert.equal(grantsByLabel["sql:INSERT OR IGNORE INTO UnmappedFiles"], 1);
+    const longEntries = Object.entries(grantsByLabel).filter(([label]) => label.startsWith("artwork:"));
+    assert.deepEqual(longEntries.map(([, grants]) => grants), [2]);
+  } finally {
+    resetSqliteWriteMutexStatsForTests();
   }
 });

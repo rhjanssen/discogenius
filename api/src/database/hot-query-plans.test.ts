@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
+import Database from "better-sqlite3";
+import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../test-support/active-schema-fixture.js";
+import { seedCanonicalAlbum } from "../test-support/normalized-provider-fixtures.js";
+
+// Plans are read without sqlite_stat1, so they show what the indexes allow
+// before housekeeping's ANALYZE. A hot path must not depend on statistics to
+// avoid a full scan.
+const { tempDir } = prepareActiveSchemaEnv("hot-query-plans");
+const musicRoot = path.join(tempDir, "music");
+fs.mkdirSync(musicRoot, { recursive: true });
+process.env.DISCOGENIUS_MUSIC_PATH = musicRoot;
+const { db, dbModule } = await openActiveSchemaDb();
+after(() => closeActiveSchemaDb(dbModule, tempDir));
+
+const { DiskScanService } = await import("../services/mediafiles/library-scan.js");
+const { ArtistStatisticsService } = await import("../services/music/artist-statistics-service.js");
+const { CurationService } = await import("../services/music/curation-service.js");
+const { DownloadMissingService } = await import("../services/music/download-missing-service.js");
+const { AudioTagService, readTrackArtistCreditNames, readRecordingArtistCreditNames } = await import("../services/mediafiles/audio-tag-service.js");
+const { CommandQueueManager } = await import("../services/commands/command-queue-manager.js");
+const { CommandNames } = await import("../services/commands/command-names.js");
+const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");
+const { catalogProviderRegistry } = await import("../services/catalog/index.js");
+
+seedCanonicalAlbum(db, {
+  artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
+  tracks: [{ trackMbid: "plan-track", recordingMbid: "plan-recording", position: 1 }],
+});
+const artistId = String((db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'plan-artist'").get() as { id: number }).id);
+const libraryId = (db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number }).id;
+const edition = db.prepare("SELECT id, release_group_id FROM AlbumEditions WHERE mbid = 'plan-release'").get() as { id: number; release_group_id: number };
+db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, path) VALUES (?, ?, 'all', 'Plan Artist')").run(libraryId, artistId);
+db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.release_group_id);
+db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.id);
+
+/** Per-library configuration rows; scanning them is cheaper than an index. */
+const SMALL_TABLES = new Set(["Libraries", "config", "quality_profiles"]);
+
+/**
+ * Full scans these hot paths do today, measured for issue #208. Each is a
+ * finding for the Phase 1 fixes. A fix must delete its entry: the test fails
+ * when a listed scan no longer happens, and when an unlisted one appears.
+ */
+const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: string }> = [
+  ...([
+    ["TrackFiles", "ArtistMetadata"],
+    ["ArtistReleaseGroupCuration", "Albums"],
+    ["LibraryCurationOutcomes", "Albums"],
+    ["LibraryUserExclusions", "AlbumEditions"],
+  ] as const).map(([table, parent]) => ({
+    path: "refresh", table, sql: new RegExp(`^INSERT INTO ${parent} \\(`),
+    why: `The ${parent} upsert compiles the ${table} foreign-key child check, and that child column has no leading index. `
+      + "SQLite runs a parent-insert child check only while deferred FK violations are outstanding, so this one is in the plan but not run today.",
+  })),
+  { path: "scan", table: "TrackFiles", sql: /FROM TrackFiles WHERE artist_metadata_id = \?/,
+    why: "The active schema has no TrackFiles(artist_metadata_id) index. Each per-artist scan reads every file row three times." },
+  { path: "artist statistics", table: "LibraryAlbums", sql: /library_state AS \( SELECT library_group\.release_group_id/,
+    why: "library_state groups every LibraryAlbums row before it joins the one artist's scope." },
+  { path: "tags and credits", table: "ArtistMetadata", sql: /CAST\(artist\.id AS TEXT\) IN/,
+    why: "Matching the id as TEXT stops SQLite from using the primary key." },
+  { path: "download missing", table: "LibraryEditions", sql: /FROM LibraryEditions le .*\(\? IS NULL OR am\.mbid = \?\)/,
+    why: "The optional artist filter `(? IS NULL OR am.mbid = ?)` cannot drive an index." },
+  { path: "download missing", table: "SelectedAcquisitionPlans", sql: /FROM SelectedAcquisitionPlans plan .*\? IS NULL OR primary_artist\.mbid/,
+    why: "The same optional artist filter, on every current plan." },
+  { path: "queue", table: "commands", sql: /GROUP BY name, status/,
+    why: "Queue stats count every command row, history included." },
+];
+
+/** Refresh writes the catalogue it fetched; the stub stands in for the network fetch only. */
+async function refreshCatalog(): Promise<void> {
+  const original = catalogProviderRegistry.getActive;
+  catalogProviderRegistry.getActive = () => ({
+    getArtist: async (mbid: string) => ({
+      id: mbid, artistname: "Plan Artist", sortname: "Artist, Plan", type: "Group",
+      images: [{ CoverType: "Poster", Url: "https://example.invalid/a.jpg" }],
+      Albums: [{ Id: "plan-rg-2", Title: "Second", Type: "Album", SecondaryTypes: [], ReleaseDate: "2020-01-01" }],
+    }),
+    getReleaseGroupDetails: async (batch: string[]) => batch.map((id) => ({ releaseGroupMbid: id, detail: {
+      id, title: "Second", artistid: "plan-artist", type: "Album", secondarytypes: [], releasedate: "2020-01-01", images: [],
+      Releases: [{ Id: `${id}-release`, Title: "Second", Status: "Official", Country: ["GB"], ReleaseDate: "2020-01-01", TrackCount: 1,
+        Media: [{ Position: 1, Format: "Digital", Name: "" }],
+        Tracks: [{ Id: `${id}-track`, RecordingId: `${id}-recording`, TrackName: "One", TrackNumber: "1", TrackPosition: 1,
+          MediumNumber: 1, DurationMs: 200_000 }] }],
+    } })),
+  }) as unknown as ReturnType<typeof original>;
+  try {
+    await servarrMetadata.syncArtist("plan-artist");
+    await servarrMetadata.syncArtistReleaseGroups("plan-artist", ["plan-rg", "plan-rg-2"]);
+  } finally {
+    catalogProviderRegistry.getActive = original;
+  }
+}
+
+const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
+  { path: "refresh", run: refreshCatalog },
+  { path: "scan", run: () => DiskScanService.scan({ artistIds: [artistId], filter: "matched" }) },
+  { path: "artist statistics", run: () => ArtistStatisticsService.refreshAsync([artistId]) },
+  { path: "tags and credits", run: () => {
+    readTrackArtistCreditNames("plan-track");
+    readRecordingArtistCreditNames("plan-recording");
+    AudioTagService.desiredManagedFingerprints([1]);
+    AudioTagService.getRetagWorkIds({ artistId });
+  } },
+  { path: "curation", run: () => CurationService.processAll(artistId) },
+  { path: "download missing", run: () => DownloadMissingService.queueMonitoredItems(artistId) },
+  { path: "queue", run: () => {
+    const id = CommandQueueManager.push(CommandNames.RescanFolders, {});
+    CommandQueueManager.getNextJobByTypes([CommandNames.RescanFolders]);
+    CommandQueueManager.getTopPendingJobsByTypes([CommandNames.RescanFolders], 5);
+    CommandQueueManager.claimForExecution(id, "plan-worker", 60_000);
+    CommandQueueManager.listLive();
+    CommandQueueManager.getStats();
+    CommandQueueManager.complete(id, "plan-worker");
+  } },
+];
+
+async function captureStatements(run: () => unknown): Promise<Set<string>> {
+  const statements = new Set<string>();
+  const prepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: Database.Database, source: string) {
+    statements.add(source);
+    return prepare.call(this, source);
+  } as typeof prepare;
+  try {
+    await run();
+  } finally {
+    Database.prototype.prepare = prepare;
+  }
+  return statements;
+}
+
+function explain(sql: string): string[] {
+  const named = [...new Set([...sql.matchAll(/[@:$](\w+)/g)].map((match) => match[1]))];
+  const statement = db.prepare(`EXPLAIN QUERY PLAN ${sql}`);
+  for (let positional = 0; positional <= 400; positional += 1) {
+    try {
+      const args = named.length > 0 ? [Object.fromEntries(named.map((name) => [name, null]))] : Array(positional).fill(null);
+      return (statement.all(...args) as Array<{ detail: string }>).map((row) => row.detail);
+    } catch (error) {
+      if (!(error instanceof RangeError) || named.length > 0) throw error;
+    }
+  }
+  throw new Error(`Could not bind parameters for: ${sql}`);
+}
+
+/** Real tables (by name, through aliases) that a plan reads in full. CTEs and virtual tables are planned separately. */
+function fullScans(sql: string, plan: string[]): string[] {
+  const tables: string[] = [];
+  for (const detail of plan) {
+    const target = /^SCAN (\w+)/.exec(detail)?.[1];
+    if (!target || /VIRTUAL TABLE/.test(detail) || target === "CONSTANT") continue;
+    const table = new RegExp(`(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${target}\\b`, "i").exec(sql)?.[1] ?? target;
+    const isCte = new RegExp(`\\b${table}\\s*(\\([^)]*\\))?\\s+AS\\s+(NOT\\s+)?(MATERIALIZED\\s+)?\\(`, "i").test(sql);
+    if (!isCte && !SMALL_TABLES.has(table)) tables.push(table);
+  }
+  return tables;
+}
+
+for (const { path: hotPath, run } of HOT_PATHS) {
+  test(`${hotPath} hot queries read only through indexes, apart from the measured full scans`, async () => {
+    const statements = await captureStatements(run);
+    assert.ok(statements.size > 0, `${hotPath} prepared no SQL`);
+    const known = KNOWN_FULL_SCANS.filter((entry) => entry.path === hotPath);
+    const seen = new Set<(typeof known)[number]>();
+    for (const sql of statements) {
+      if (/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA)\b/i.test(sql)) continue;
+      const flat = sql.replace(/\s+/g, " ").trim();
+      const plan = explain(sql);
+      for (const table of fullScans(sql, plan)) {
+        const entry = known.find((candidate) => candidate.table === table && candidate.sql.test(flat));
+        assert.ok(entry, `${hotPath}: new full scan of ${table}\n${plan.join("\n")}\n${flat}`);
+        seen.add(entry);
+      }
+    }
+    for (const entry of known) {
+      assert.ok(seen.has(entry), `${hotPath}: ${entry.table} is no longer fully scanned. Delete its KNOWN_FULL_SCANS entry.`);
+    }
+  });
+}

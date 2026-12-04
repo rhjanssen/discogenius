@@ -16,6 +16,7 @@ import { CommandQueueManager } from "../command-queue-manager.js";
 import type { ScanResult } from "../../mediafiles/library-scan.js";
 import type { CommandHandler } from "./handler-context.js";
 import { runRetagWorkUnit } from "../retag-work.js";
+import { addPhaseTimings, PhaseTimer } from "../phase-timer.js";
 import { runRenameWorkUnit } from "../rename-work.js";
 import { fileCheckpointResumePrefix } from "../command-file-checkpoint.js";
 import { runScanWorkUnit } from "../scan-work.js";
@@ -79,31 +80,33 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
     const scanResult = await runScanWorkUnit(job,
         () => perArtist ? artistIds : DiskScanService.getScanArtistIds(),
         async (artistId, cursor, total) => {
+            const timer = new PhaseTimer();
             const progress = (fraction: number) => Math.floor(5 + ((cursor + fraction) / Math.max(total, 1)) * 85);
-            const result = await DiskScanService.scan({
+            const result = await timer.time("folderScanMs", () => DiskScanService.scan({
                 artistIds: [artistId], filter,
                 trackUnmappedFiles: job.payload.trackUnmappedFiles ?? true,
                 onProgress: event => ctx.updateCommandDescription(job, {
                     progress: progress(Math.max(0, Math.min(1, event.progress / 100)) * 0.8),
                     description: `${baseLabel} - ${event.message} (${cursor + 1}/${total})`,
                 }),
-            });
-            await fillSidecarMetadata([artistId], job.payload.skipMetadataBackfill,
-                description => ctx.updateCommandDescription(job, { progress: progress(0.85), description }), baseLabel);
+            }));
+            timer.merge(result.phaseTimings);
+            await timer.time("sidecarBackfillMs", () => fillSidecarMetadata([artistId], job.payload.skipMetadataBackfill,
+                description => ctx.updateCommandDescription(job, { progress: progress(0.85), description }), baseLabel));
             ctx.updateCommandDescription(job, {
                 progress: progress(0.95), description: `${baseLabel} - updating artist statistics (${cursor + 1}/${total})`,
             });
-            await ArtistStatisticsService.refreshAsync([artistId]);
+            await timer.time("artistStatsMs", () => ArtistStatisticsService.refreshAsync([artistId]));
             ctx.updateCommandDescription(job, { progress: progress(1), description: `${baseLabel} - processed ${cursor + 1}/${total} artists` });
-            return result;
+            return { ...result, phaseTimings: timer.finish() };
         },
-        perArtist ? null : async () => {
+        perArtist ? null : async (timer) => {
             if (job.payload.trackUnmappedFiles !== false) {
-                await runRootInventoryWorkUnit(job, ctx);
+                await timer.time("rootInventoryMs", () => runRootInventoryWorkUnit(job, ctx));
             }
-            const pruned = await DiskScanService.pruneUnmappedFiles();
+            const pruned = await timer.time("pruneUnmappedMs", () => DiskScanService.pruneUnmappedFiles());
             if (job.payload.trackUnmappedFiles !== false) {
-                await new UnmappedFilesService().recheckExistingUnmappedFiles();
+                await timer.time("recheckUnmappedMs", () => new UnmappedFilesService().recheckExistingUnmappedFiles());
             }
             return pruned;
         },
@@ -118,9 +121,14 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
         ) : undefined,
     );
 
+    const tailTimer = new PhaseTimer();
     if (perArtist && job.payload.trackUnmappedFiles !== false) {
-        await new UnmappedFilesService().recheckExistingUnmappedFiles({ artistIds });
+        await tailTimer.time("recheckUnmappedMs", () => new UnmappedFilesService().recheckExistingUnmappedFiles({ artistIds }));
     }
+    await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
+        workerId: job.worker_id ?? undefined,
+        payloadPatch: { phaseTimings: addPhaseTimings({ ...scanResult.phaseTimings }, tailTimer.finish()) },
+    }), "scan:phase-timings");
 
     const reviewFiles = (CommandQueueManager.get(job.id)?.payload.rootInventory?.reviewFiles ?? 0)
         + (scanResult.discovery?.reviewFilesAdded ?? 0);

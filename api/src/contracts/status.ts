@@ -209,6 +209,8 @@ export interface ActivityJobContract {
   /** Soft-success warning (e.g. provider fallback) — completed, not failed. */
   outcome?: DownloadOutcomeContract;
   warningMessage?: string | null;
+  /** Milliseconds per work phase (scan, refresh, download); `totalMs` is the whole command's work. */
+  phaseTimings?: Record<string, number>;
 }
 
 export interface ActivityListResponseContract {
@@ -416,6 +418,10 @@ function parseActivityJobContract(value: unknown, index: number, label: string):
       return outcome as DownloadOutcomeContract;
     })(),
     warningMessage: expectNullableString(record.warningMessage, `${itemLabel}.warningMessage`),
+    phaseTimings: record.phaseTimings === undefined
+      ? undefined
+      : Object.fromEntries(Object.entries(expectRecord(record.phaseTimings, `${itemLabel}.phaseTimings`))
+        .map(([phase, ms]) => [phase, expectNumber(ms, `${itemLabel}.phaseTimings.${phase}`)])),
   };
 }
 

@@ -21,6 +21,7 @@ import { startExecutionHeartbeat } from '../commands/worker/execution-heartbeat.
 import {CommandModel, CommandModelOf} from "../commands/command-model.js";
 import { DOWNLOAD_COMMAND_NAMES, DOWNLOAD_OR_IMPORT_COMMAND_NAMES, CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
+import { addPhaseTimings, PhaseTimer } from "../commands/phase-timer.js";
 import { parseSqliteDate } from "../commands/command-ordering.js";
 import {
     listImportPendingHandoffs,
@@ -473,6 +474,8 @@ type ActiveDownload = {
     abortController: AbortController;
     downloadPath?: string;
     cancelRequested: boolean;
+    /** Download-slot phases of this attempt; the import adds its own on completion. */
+    timer: PhaseTimer;
 };
 
 const MAX_RETRY_ATTEMPTS = readIntEnv('DISCOGENIUS_DOWNLOAD_MAX_RETRY_ATTEMPTS', 3, 1);
@@ -996,6 +999,8 @@ export class DownloadProcessor {
             return this.explicitlyCancelledDownloads.has(commandId);
         };
 
+        const readyAt = Date.parse((command.payload as { downloadImportHandoff?: DurableImportHandoff }).downloadImportHandoff?.readyAt ?? "");
+        const importWaitMs = Number.isFinite(readyAt) ? Math.max(0, Date.now() - readyAt) : 0;
         const importPromise = (async () => {
             try {
                 const handoff: DurableImportHandoff = {
@@ -1020,6 +1025,7 @@ export class DownloadProcessor {
                     }, workerId);
                 }, 'download:import-start');
 
+                const importStartedAt = performance.now();
                 if (CommandWorkerPool.isActive()) {
                     // Run the heavy import (metadata parse + matching + tagging +
                     // sync DB writes) on a worker thread so it never blocks the
@@ -1036,6 +1042,12 @@ export class DownloadProcessor {
                         isCancelled,
                     });
                 }
+                const importMs = performance.now() - importStartedAt;
+                await withSqliteWriteGate(() => CommandQueueManager.updateState(commandId, {
+                    workerId,
+                    payloadPatch: { phaseTimings: addPhaseTimings({ ...CommandQueueManager.get(commandId)?.payload.phaseTimings },
+                        { importWaitMs, importMs, totalMs: importWaitMs + importMs }) },
+                }), 'download:phase-timings');
 
                 const completed = await this.completeAttempt(commandId, workerId);
                 if (!completed) {
@@ -2203,6 +2215,7 @@ export class DownloadProcessor {
             abortController: new AbortController(),
             downloadPath: undefined,
             cancelRequested: false,
+            timer: new PhaseTimer(),
         };
         this.activeDownloads.set(job.id, entry);
         console.log(`[DOWNLOAD-PROCESSOR] Download slot ${this.activeDownloads.size}/${MAX_CONCURRENT_DOWNLOADS} for command #${job.id} (${entry.provider})`);
@@ -2442,13 +2455,13 @@ export class DownloadProcessor {
             // and an import row appearing.
             // Network work (tag supplements, lyrics) happens here, in the download
             // slot, so the disk-exclusive import slot only moves/tags files.
-            const prefetchedNetwork = await prefetchImportNetworkData({
+            const prefetchedNetwork = await entry.timer.time("networkPrefetchMs", () => prefetchImportNetworkData({
                 type,
                 provider: entry.provider || payload.provider,
                 providerId: entry.providerId || payload.providerId || providerId,
                 trackOffers: resolvedTrackOffers as any,
                 downloadPath: entry.downloadPath,
-            });
+            }));
             const warningMsg = completedDownloadState.warningMessage?.trim();
             const downloadOutcome = completedDownloadState.outcome || (warningMsg ? "completedWithWarning" : undefined);
             const importPayload: ImportDownloadCommand = {
@@ -2508,7 +2521,7 @@ export class DownloadProcessor {
             await withSqliteWriteGate(() => {
                 if (!CommandQueueManager.updateState(job.id, {
                     workerId,
-                    payloadPatch: { downloadImportHandoff: handoff } as any,
+                    payloadPatch: { downloadImportHandoff: handoff, phaseTimings: entry.timer.finish() } as any,
                     progressPhase: 'waiting to import',
                     blockedReason: 'waiting on import slot',
                 })) {
@@ -2792,11 +2805,11 @@ export class DownloadProcessor {
                             },
                         },
                         async () => {
-                            await this.prepareProviderForDownload(activeProvider, downloadPath);
+                            await entry.timer.time("providerPrepMs", () => this.prepareProviderForDownload(activeProvider, downloadPath));
                             if (providerNeedsReauth(activeProvider)) {
                                 throw new ProviderAuthError(activeProvider, queueHoldMessage(activeProvider));
                             }
-                            await backend.download({
+                            await entry.timer.time("transferMs", () => backend.download({
                                 provider: activeProvider,
                                 entityType: type as "album" | "track" | "video",
                                 providerId: activeProviderItemId,
@@ -2817,7 +2830,7 @@ export class DownloadProcessor {
                             }, {
                                 signal,
                                 onProgress,
-                            });
+                            }));
                         },
                     );
 
@@ -3170,8 +3183,8 @@ export class DownloadProcessor {
                         await executeWithSameOfferRetries(
                             { signal },
                             async () => {
-                                await backend.preflight?.({ provider, entityType: "track", providerId: offer.providerTrackId,
-                                    downloadPath, quality: offer.quality, slot }, { signal });
+                                await entry.timer.time("preflightMs", async () => backend.preflight?.({ provider, entityType: "track",
+                                    providerId: offer.providerTrackId, downloadPath, quality: offer.quality, slot }, { signal }));
                             }
                         );
                         break;
@@ -3325,10 +3338,8 @@ export class DownloadProcessor {
                                 },
                             },
                             async () => {
-                                const attemptStartedAt = Date.now();
-                                await this.prepareProviderForDownload(providerId, trackDownloadPath);
-                                const preparedAt = Date.now();
-                                await backend.download({
+                                await entry.timer.time("providerPrepMs", () => this.prepareProviderForDownload(providerId, trackDownloadPath));
+                                await entry.timer.time("transferMs", () => backend.download({
                                     provider: providerId,
                                     entityType: "track",
                                     providerId: offer.providerTrackId,
@@ -3361,8 +3372,7 @@ export class DownloadProcessor {
                                             tracks,
                                         });
                                     },
-                                });
-                                console.log(`[DOWNLOAD-TIMING] command=${commandId} provider=${providerId} track=${offer.providerTrackId} prepareMs=${preparedAt - attemptStartedAt} transferMs=${Date.now() - preparedAt}`);
+                                }));
                             },
                         );
 

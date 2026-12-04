@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, test } from "node:test";
+import { PhaseTimer } from "../commands/phase-timer.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -266,6 +267,7 @@ test("cancelling the active item aborts its provider signal without pausing the 
     providerId: "cancel-active",
     abortController: controller,
     cancelRequested: false,
+    timer: new PhaseTimer(),
   });
 
   await processor.cancelJob(commandId);
