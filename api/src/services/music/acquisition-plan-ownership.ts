@@ -25,6 +25,15 @@ export function assertAcquisitionPlansQuiescent(db: Database.Database, planIds: 
   }
 }
 
+/** A command blocked by its own plan cannot be unblocked by waiting. */
+export function isAcquisitionPlanOwnedByCommand(db: Database.Database, planId: number, commandId: number): boolean {
+  return Boolean(db.prepare(`
+    SELECT 1 FROM commands WHERE id=? AND CAST(json_extract(payload,'$.acquisitionPlanId') AS INTEGER)=?
+    UNION ALL SELECT 1 FROM DownloadQueue WHERE command_id=? AND plan_id=?
+    LIMIT 1
+  `).get(commandId, planId, commandId, planId));
+}
+
 /** Preserve the exact waiting request before derived plan rows can disappear. */
 export function prepareAcquisitionPlanMutation(db: Database.Database, planIds: readonly number[]): void {
   assertAcquisitionPlansQuiescent(db, planIds);

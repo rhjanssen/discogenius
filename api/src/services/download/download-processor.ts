@@ -1,4 +1,5 @@
 import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
+import { AcquisitionPlanInUseError, isAcquisitionPlanOwnedByCommand } from "../music/acquisition-plan-ownership.js";
 import { prefetchImportNetworkData, resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-import-service.js";
 import { ProviderUnavailableError } from "./provider-unavailable-error.js";
 import {
@@ -2588,6 +2589,12 @@ export class DownloadProcessor {
                     DownloadWaitQueue.releaseForAuthHold(job.id, authError.provider);
                 }, "download:auth-hold");
                 await this.cleanupDownloadSourcePath(entry.downloadPath);
+            } else if (error instanceof AcquisitionPlanInUseError
+                && !isAcquisitionPlanOwnedByCommand(db, error.planId, job.id)) {
+                console.warn(`[DOWNLOAD-PROCESSOR] Deferring job #${job.id}: ${error.message}`);
+                await withSqliteWriteGate(() => CommandQueueManager.continueOwnedCommand(job.id, workerId, {},
+                    { blockedReason: error.message, retryDelayMs: 60_000 }), 'download:plan-deferral');
+                this.clearAttempt(job.id, workerId);
             } else if (entry.cancelRequested && this.isPaused) {
                 const current = CommandQueueManager.get(job.id);
                 if (current?.status === 'started' && current.worker_id === workerId) {
