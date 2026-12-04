@@ -2,7 +2,7 @@ import { lazyWithRetry } from "@/utils/lazyWithRetry";
 import { Toaster } from "@/components/ui/toaster";
 import { Suspense, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import { FluentThemeProvider } from "@/providers/FluentThemeProvider";
 import { AppAuthProvider } from "@/providers/AppAuthProvider";
 import { UltraBlurProvider } from "@/providers/UltraBlurProvider";
@@ -23,6 +23,7 @@ const Dashboard = lazyWithRetry(() => import("@/pages/dashboard"));
 const VideoPage = lazyWithRetry(() => import("@/pages/VideoPage"));
 const SettingsPage = lazyWithRetry(() => import("@/pages/SettingsPage"));
 const StatusPage = lazyWithRetry(() => import("@/pages/StatusPage"));
+const PlaceholderPage = lazyWithRetry(() => import("@/pages/PlaceholderPage"));
 const NotFound = lazyWithRetry(() => import("@/pages/NotFound"));
 
 const queryClient = new QueryClient({
@@ -94,9 +95,13 @@ const App = () => {
                         />
                         <Route
                           path="/library"
+                          element={<Navigate to="/" replace />}
+                        />
+                        <Route
+                          path="/unmapped"
                           element={
-                            <SuspendedPage pageName="Library">
-                              <Library />
+                            <SuspendedPage pageName="Unmapped Files">
+                              <Dashboard initialTab="manualImport" />
                             </SuspendedPage>
                           }
                         />
@@ -126,13 +131,80 @@ const App = () => {
                         />
 
                         <Route
-                          path="/dashboard"
+                          path="/wanted/missing"
                           element={
-                            <SuspendedPage pageName="Dashboard">
-                              <Dashboard />
+                            <SuspendedPage pageName="Wanted Missing">
+                              <PlaceholderPage
+                                title="Wanted: Missing"
+                                description="Monitored albums, tracks, and videos that are not yet in your library will appear here."
+                              />
                             </SuspendedPage>
                           }
                         />
+                        <Route
+                          path="/wanted/upgrades"
+                          element={
+                            <SuspendedPage pageName="Wanted Upgrades">
+                              <PlaceholderPage
+                                title="Wanted: Upgrades"
+                                description="Owned media below your quality cutoff will appear here."
+                              />
+                            </SuspendedPage>
+                          }
+                        />
+
+                        <Route
+                          path="/dashboard"
+                          element={<Navigate to="/activity/queue" replace />}
+                        />
+                        <Route
+                          path="/activity/queue"
+                          element={
+                            <SuspendedPage pageName="Activity Queue">
+                              <Dashboard initialTab="queue" />
+                            </SuspendedPage>
+                          }
+                        />
+                        <Route
+                          path="/activity/history"
+                          element={
+                            <SuspendedPage pageName="Activity History">
+                              <Dashboard initialTab="queue" />
+                            </SuspendedPage>
+                          }
+                        />
+                        <Route
+                          path="/activity/tasks"
+                          element={
+                            <SuspendedPage pageName="Activity Tasks">
+                              <Dashboard initialTab="activity" />
+                            </SuspendedPage>
+                          }
+                        />
+
+                        <Route
+                          path="/discover"
+                          element={
+                            <SuspendedPage pageName="Discover">
+                              <PlaceholderPage
+                                title="Discover"
+                                description="Fresh releases, genres, and followable lists will appear here."
+                              />
+                            </SuspendedPage>
+                          }
+                        />
+                        <Route
+                          path="/playlists"
+                          element={
+                            <SuspendedPage pageName="Playlists">
+                              <PlaceholderPage
+                                title="Playlists"
+                                description="Followable playlists and sync status will appear here."
+                              />
+                            </SuspendedPage>
+                          }
+                        />
+
                         <Route
                           path="/settings"
                           element={
@@ -146,6 +218,17 @@ const App = () => {
                           element={
                             <SuspendedPage pageName="Status">
                               <StatusPage />
+                            </SuspendedPage>
+                          }
+                        />
+                        <Route
+                          path="/system/tasks"
+                          element={
+                            <SuspendedPage pageName="Scheduled Tasks">
+                              <PlaceholderPage
+                                title="Scheduled Tasks"
+                                description="Recurring background tasks and manual triggers will appear here."
+                              />
                             </SuspendedPage>
                           }
                         />
