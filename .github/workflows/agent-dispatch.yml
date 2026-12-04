@@ -1,4 +1,4 @@
-name: Multi-Agent Dispatch (Gemini, Claude, Cursor)
+name: Multi-Agent Dispatch (Gemini, Claude)
 
 on:
   issues:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       agent:
-        description: "Target agent (auto prefers Claude/Gemini and reserves Cursor for Grok Bot)"
+        description: "Target agent (auto picks Claude or Gemini)"
         required: true
         default: "auto"
         type: choice
@@ -20,7 +20,6 @@ on:
           - auto
           - gemini
           - claude
-          - cursor
       issue_number:
         description: "GitHub Issue or PR number"
         required: true
@@ -46,6 +45,7 @@ jobs:
   route:
     name: Route & Check Agent Quota
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (
@@ -53,7 +53,7 @@ jobs:
         (
           github.event.action == 'assigned' ||
           startsWith(github.event.label.name, 'agent:') ||
-          contains(fromJSON('["gemini","claude","cursor"]'), github.event.label.name)
+          contains(fromJSON('["gemini","claude"]'), github.event.label.name)
         )
       ) ||
       (
@@ -61,7 +61,6 @@ jobs:
         (
           contains(github.event.comment.body, '@gemini') ||
           contains(github.event.comment.body, '@claude') ||
-          contains(github.event.comment.body, '@cursor') ||
           contains(github.event.comment.body, '@agent-auto')
         ) &&
         !contains(github.event.comment.body, '<!-- agent-loop-guard -->')
@@ -121,36 +120,37 @@ jobs:
             fi
             if echo "$CURRENT" | grep -qxE 'agent:gemini|gemini'; then REQUESTED="gemini";
             elif echo "$CURRENT" | grep -qxE 'agent:claude|claude'; then REQUESTED="claude";
-            elif echo "$CURRENT" | grep -qxE 'agent:cursor|cursor'; then REQUESTED="cursor";
             elif echo "$CURRENT" | grep -qxE 'agent:auto'; then REQUESTED="auto";
             elif [ "${{ github.event.action }}" = "assigned" ] && echo "$CURRENT" | grep -qx 'ready'; then REQUESTED="auto";
             fi
           else
             if echo "$COMMENT_BODY" | grep -qiE '@gemini'; then REQUESTED="gemini";
             elif echo "$COMMENT_BODY" | grep -qiE '@claude'; then REQUESTED="claude";
-            elif echo "$COMMENT_BODY" | grep -qiE '@cursor'; then REQUESTED="cursor";
             elif echo "$COMMENT_BODY" | grep -qiE '@agent-auto'; then REQUESTED="auto";
             fi
           fi
 
-          # Resolve 'auto': prefer Claude & Gemini first (Claude when 5h < 75%); reserve Cursor (shared with Grok Bot) as last resort
+          # Resolve 'auto': Claude when its 5h window is below 75%, else Gemini. Cursor cloud agents
+          # are not used for Discogenius.
           if [ "$REQUESTED" = "auto" ]; then
             LABELS=""
             if [ -n "$NUM" ]; then
               LABELS=$(gh issue view "$NUM" --repo "${{ github.repository }}" --json labels -q '.labels[].name' || true)
             fi
-            NOW_EPOCH=$(date +%s)
-            CLAUDE_COOL_UNTIL=$(echo "${QUOTA_VAR:-{}}" | jq -r '.claudeCooldownUntil // 0' 2>/dev/null || echo 0)
-            GEMINI_COOL_UNTIL=$(echo "${QUOTA_VAR:-{}}" | jq -r '.geminiCooldownUntil // 0' 2>/dev/null || echo 0)
-            CLAUDE_5H=$(echo "${QUOTA_VAR:-{}}" | jq -r '.claude.fiveHourUsagePercent // 0' 2>/dev/null || echo 0)
+            # AGENT_QUOTA_STATUS is written only by usage-status.mjs on a machine with Claude
+            # Desktop telemetry (GITHUB_TOKEN cannot write repo variables). A 5h usage figure
+            # older than 5h describes a window that has already rolled over, so ignore it.
+            CLAUDE_5H=$(printf '%s' "$QUOTA_VAR" | jq -r '
+              if ((.updatedAt // "") | sub("\\.[0-9]+Z$"; "Z") | (try fromdateiso8601 catch 0)) > (now - 5*3600)
+              then (.claude.fiveHourUsagePercent // 0) else 0 end' 2>/dev/null) || CLAUDE_5H=0
             CLAUDE_5H_INT=${CLAUDE_5H%.*}
+            CLAUDE_5H_INT=${CLAUDE_5H_INT:-0}
+            echo "Claude 5h usage used for routing: ${CLAUDE_5H_INT}%"
 
             CLAUDE_EXHAUSTED=0
             GEMINI_EXHAUSTED=0
             echo "$LABELS" | grep -qx 'quota-exhausted:claude' && CLAUDE_EXHAUSTED=1 || true
             echo "$LABELS" | grep -qx 'quota-exhausted:gemini' && GEMINI_EXHAUSTED=1 || true
-            [ "$CLAUDE_COOL_UNTIL" -gt "$NOW_EPOCH" ] 2>/dev/null && CLAUDE_EXHAUSTED=1 || true
-            [ "$GEMINI_COOL_UNTIL" -gt "$NOW_EPOCH" ] 2>/dev/null && GEMINI_EXHAUSTED=1 || true
 
             if [ "$CLAUDE_EXHAUSTED" -eq 0 ] && [ "$HAS_CLAUDE_AUTH" = "true" ] && [ "${CLAUDE_5H_INT:-0}" -lt 75 ] 2>/dev/null; then
               REQUESTED="claude"
@@ -163,7 +163,9 @@ jobs:
             elif [ "$CLAUDE_EXHAUSTED" -eq 0 ]; then
               REQUESTED="claude"
             else
-              REQUESTED="cursor"
+              REQUESTED=""
+              gh issue comment "$NUM" --repo "${{ github.repository }}" \
+                --body "<!-- agent-loop-guard -->⏸️ Claude and Gemini are both labelled \`quota-exhausted\`. No agent was started; remove the label and re-add \`agent:auto\` once one of them has quota." || true
             fi
           fi
 
@@ -184,6 +186,7 @@ jobs:
       group: agent-run-${{ needs.route.outputs.issue_number }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -316,12 +319,15 @@ jobs:
 
           LABELS=$(gh issue view "$ISSUE_NUMBER" --repo "${{ github.repository }}" --json labels -q '.labels[].name' || true)
           if echo "$LABELS" | grep -qx 'quota-exhausted:claude'; then
-            NEXT_LABEL="agent:cursor"
-            NEXT_MENTION="@cursor"
-          else
-            NEXT_LABEL="agent:claude"
-            NEXT_MENTION="@claude"
+            # Cursor cloud agents are not used for Discogenius: stop instead of handing over.
+            gh issue edit "$ISSUE_NUMBER" --repo "${{ github.repository }}" \
+              --add-label "quota-exhausted:gemini" --remove-label "agent:gemini" || true
+            gh issue comment "$ISSUE_NUMBER" --repo "${{ github.repository }}" \
+              --body "<!-- agent-loop-guard -->⚠️ **Gemini reached its subscription usage limit** and Claude is also labelled \`quota-exhausted:claude\`. Work-in-progress is saved on branch \`${BRANCH}\`. No agent was started; re-dispatch once quota is back." || true
+            exit 0
           fi
+          NEXT_LABEL="agent:claude"
+          NEXT_MENTION="@claude"
 
           gh issue edit "$ISSUE_NUMBER" --repo "${{ github.repository }}" \
             --add-label "quota-exhausted:gemini,${NEXT_LABEL}" \
@@ -367,6 +373,7 @@ jobs:
       group: agent-run-${{ needs.route.outputs.issue_number }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -450,7 +457,7 @@ jobs:
           ${EXTRA_PROMPT}"
 
           set +e
-          claude -p "$PROMPT" --model "${CLAUDE_MODEL:-opus}" --effort "${CLAUDE_EFFORT:-xhigh}" --dangerously-skip-permissions 2>&1 | tee /tmp/claude-agent.log
+          claude -p "$PROMPT" --model "${CLAUDE_MODEL:-opus}" --effort "${CLAUDE_EFFORT:-medium}" --dangerously-skip-permissions 2>&1 | tee /tmp/claude-agent.log
           EXIT_CODE=${PIPESTATUS[0]}
           set -e
 
@@ -473,12 +480,15 @@ jobs:
 
           LABELS=$(gh issue view "$ISSUE_NUMBER" --repo "${{ github.repository }}" --json labels -q '.labels[].name' || true)
           if echo "$LABELS" | grep -qx 'quota-exhausted:gemini'; then
-            NEXT_LABEL="agent:cursor"
-            NEXT_MENTION="@cursor"
-          else
-            NEXT_LABEL="agent:gemini"
-            NEXT_MENTION="@gemini"
+            # Cursor cloud agents are not used for Discogenius: stop instead of handing over.
+            gh issue edit "$ISSUE_NUMBER" --repo "${{ github.repository }}" \
+              --add-label "quota-exhausted:claude" --remove-label "agent:claude" || true
+            gh issue comment "$ISSUE_NUMBER" --repo "${{ github.repository }}" \
+              --body "<!-- agent-loop-guard -->⚠️ **Claude reached its subscription usage limit** and Gemini is also labelled \`quota-exhausted:gemini\`. Work-in-progress is saved on branch \`${BRANCH}\`. No agent was started; re-dispatch once quota is back." || true
+            exit 0
           fi
+          NEXT_LABEL="agent:gemini"
+          NEXT_MENTION="@gemini"
 
           gh issue edit "$ISSUE_NUMBER" --repo "${{ github.repository }}" \
             --add-label "quota-exhausted:claude,${NEXT_LABEL}" \
@@ -515,47 +525,3 @@ jobs:
             echo "::error::$REASON"
             exit 1
           fi
-
-  cursor-agent:
-    name: Cursor Cloud Agent Dispatch (Fallback / Explicit)
-    needs: route
-    if: needs.route.outputs.target_agent == 'cursor'
-    concurrency:
-      group: agent-run-${{ needs.route.outputs.issue_number }}
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
-      ISSUE_NUMBER: ${{ needs.route.outputs.issue_number }}
-      EXTRA_PROMPT: ${{ needs.route.outputs.extra_prompt }}
-    steps:
-      - name: Trigger Cursor Cloud Agent API
-        run: |
-          if [ -z "$CURSOR_API_KEY" ]; then
-            gh issue comment "$ISSUE_NUMBER" --repo "${{ github.repository }}" \
-              --body "<!-- agent-loop-guard -->⚠️ \`CURSOR_API_KEY\` secret is not configured in GitHub repository secrets. Please add it or assign \`agent:claude\` / \`agent:gemini\`."
-            exit 1
-          fi
-          ISSUE_JSON=$(gh issue view "$ISSUE_NUMBER" --repo "${{ github.repository }}" --json title,body,url)
-          TITLE=$(echo "$ISSUE_JSON" | jq -r .title)
-          BODY=$(echo "$ISSUE_JSON" | jq -r .body)
-          URL=$(echo "$ISSUE_JSON" | jq -r .url)
-
-          PROMPT_TEXT="Read AGENTS.md and HANDOFF.md first. Pick up GitHub Issue #${ISSUE_NUMBER}: ${TITLE} (${URL}). If branch agent/issue-${ISSUE_NUMBER} exists on origin, check it out and continue where the previous agent left off. Verify with yarn ci, update HANDOFF.md, and open/update a PR.
-
-          Issue description:
-          ${BODY}
-
-          Additional context:
-          ${EXTRA_PROMPT}"
-
-          PAYLOAD=$(jq -n \
-            --arg repo "https://github.com/${{ github.repository }}" \
-            --arg text "$PROMPT_TEXT" \
-            '{repository: $repo, prompt: {text: $text}}')
-
-          curl -sf -X POST "https://api.cursor.com/v1/agents" \
-            -H "Authorization: Bearer $CURSOR_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d "$PAYLOAD"
