@@ -615,10 +615,6 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
             ? downloadState.statusMessage
             : null);
 
-    const phaseTimings = job.payload?.phaseTimings && typeof job.payload.phaseTimings === "object"
-        ? job.payload.phaseTimings as Record<string, unknown>
-        : undefined;
-
     const payload = job.payload && typeof job.payload === "object"
         ? {
             providerId: job.ref_id || job.payload.providerId,
@@ -652,7 +648,6 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
                     cover: job.payload.resolved.cover,
                 }
                 : undefined,
-            phaseTimings,
         }
         : undefined;
 
@@ -679,7 +674,7 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
         queuePosition: options.queuePosition,
         outcome,
         warningMessage,
-        phaseTimings,
+        phaseTimings: job.payload?.phaseTimings,
         payload,
     };
 };

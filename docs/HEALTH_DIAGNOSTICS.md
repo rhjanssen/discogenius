@@ -52,3 +52,48 @@ markers are informational rather than a health warning.
 `ArtistStatistics.updated_at` is reported as evidence, while the dashboard's
 in-memory stale-while-revalidate cache age is not currently externally
 observable. Health reports that limitation rather than claiming cache freshness.
+
+## Performance measurements
+
+Scan (`RescanFolders`), artist refresh (`RefreshArtist`) and download
+(`DownloadAlbum` / `DownloadTrack` / `DownloadVideo`) commands store
+`payload.phaseTimings` when their work finishes. `GET /api/v1/command`
+returns it as `phaseTimings` on each command. Every value is wall-clock
+milliseconds. `totalMs` is the command's own work time:
+
+- Scan: per-artist phases (`cleanOrphansMs`, `indexNewFilesMs`,
+  `updateChangedFilesMs`, `backfillAudioFactsMs`, `relinkUnresolvedMs`,
+  `backfillCanonicalLinksMs`, `pruneDuplicatesMs`,
+  `rebindMonitoredEditionsMs`), summed over artists, plus `folderScanMs`,
+  `sidecarBackfillMs`, `artistStatsMs`. A full-library scan adds
+  `rootInventoryMs`, `pruneUnmappedMs`, `recheckUnmappedMs` and, with new
+  artists, `discoveryMs`. Waits between continuations are not counted.
+- Refresh: `metadataRefreshMs`, `providerMatchingMs`, `folderScanMs` (and the
+  scan phases), `sidecarBackfillMs`, `curationMs`, `queueDownloadsMs`, and
+  `artistStatsMs` (the sum of every statistics refresh in the pipeline).
+- Download: `preflightMs`, `providerPrepMs`, `transferMs`, `networkPrefetchMs`
+  for the download slot, then `importWaitMs` (ready until an import slot took
+  it) and `importMs`. Same-offer retries inside one attempt are included. An
+  attempt that fails and is retried later does not keep its time.
+
+Write-lock holds are under `runtime.commands.sqliteWriteLock` in
+`GET /api/v1/system/status`. `byLabel` lists each lock label with grants,
+total/max/average hold, and wait, sorted by total hold time, since the process
+started. Writes outside a labelled gate appear as `sql:<VERB> <Table>`.
+`$TOKEN` is the login JWT; drop the header when `ADMIN_PASSWORD` is unset.
+
+    curl -s -H "Authorization: Bearer $TOKEN" http://<host>:3737/api/v1/command?limit=50 \
+      | jq '[.[] | select(.phaseTimings) | {id, type, description, phaseTimings}]'
+    curl -s -H "Authorization: Bearer $TOKEN" http://<host>:3737/api/v1/system/status \
+      | jq '.runtime.commands.sqliteWriteLock | {longestHoldMs, longestHoldLabel, byLabel: .byLabel[:15]}'
+
+Table sizes, read-only inside the container (never on the host database):
+
+    docker exec discogenius node -e "const D=require('/app/node_modules/better-sqlite3');
+      const d=new D(process.env.DB_PATH||'/config/discogenius.db',{readonly:true,fileMustExist:true});
+      console.table(d.prepare('SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 20').all())"
+
+`api/src/database/hot-query-plans.test.ts` records the SQL that the scan,
+statistics, tag/credit, curation, download-missing and queue paths prepare,
+and fails when one of them starts reading a whole table. The full scans that
+exist today are listed there with the reason for each.

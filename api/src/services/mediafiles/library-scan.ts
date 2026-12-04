@@ -49,6 +49,7 @@ import { isCaseInsensitivePath, parseProviderFilenameToken } from "./path-utils.
 import { resolveVideoLibraryIds, selectLibraryVideo } from "../music/library-video-monitoring.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
+import { PhaseTimer, type PhaseTimings } from "../commands/phase-timer.js";
 
 // ============================================================================
 // Types
@@ -240,6 +241,8 @@ export interface DiskScanResult {
     filesUpdated: number;
     /** Media/album downloaded flags that were reset due to missing files */
     downloadFlagsReset: number;
+    /** Per-artist scan phases; set by per-artist scans. */
+    phaseTimings?: PhaseTimings;
 }
 export type { MetadataFillResult } from "./library-metadata-backfill.js";
 
@@ -296,73 +299,6 @@ export type ScanProgress = {
     totalFiles?: number;
 };
 
-export interface ScanPhaseTimings {
-    totalMs: number;
-    rootIndexMs: number;
-    cleanOrphansMs: number;
-    indexNewFilesMs: number;
-    updateChangedFilesMs: number;
-    backfillAudioFactsMs: number;
-    relinkUnresolvedMs: number;
-    backfillCanonicalLinksMs: number;
-    pruneDuplicatesMs: number;
-    rebindMonitoredEditionsMs: number;
-    pruneUnmappedMs: number;
-    discoveryMs: number;
-    sidecarBackfillMs?: number;
-    artistStatsMs?: number;
-    rootInventoryMs?: number;
-    recheckUnmappedMs?: number;
-}
-
-const roundMs = (ms: number): number => Math.round(Math.max(0, ms) * 100) / 100;
-
-export function emptyScanPhaseTimings(): ScanPhaseTimings {
-    return {
-        totalMs: 0,
-        rootIndexMs: 0,
-        cleanOrphansMs: 0,
-        indexNewFilesMs: 0,
-        updateChangedFilesMs: 0,
-        backfillAudioFactsMs: 0,
-        relinkUnresolvedMs: 0,
-        backfillCanonicalLinksMs: 0,
-        pruneDuplicatesMs: 0,
-        rebindMonitoredEditionsMs: 0,
-        pruneUnmappedMs: 0,
-        discoveryMs: 0,
-    };
-}
-
-export function mergeScanPhaseTimings(target: ScanPhaseTimings, delta?: Partial<ScanPhaseTimings>): ScanPhaseTimings {
-    if (!delta) return target;
-    target.totalMs = roundMs(target.totalMs + (delta.totalMs ?? 0));
-    target.rootIndexMs = roundMs(target.rootIndexMs + (delta.rootIndexMs ?? 0));
-    target.cleanOrphansMs = roundMs(target.cleanOrphansMs + (delta.cleanOrphansMs ?? 0));
-    target.indexNewFilesMs = roundMs(target.indexNewFilesMs + (delta.indexNewFilesMs ?? 0));
-    target.updateChangedFilesMs = roundMs(target.updateChangedFilesMs + (delta.updateChangedFilesMs ?? 0));
-    target.backfillAudioFactsMs = roundMs(target.backfillAudioFactsMs + (delta.backfillAudioFactsMs ?? 0));
-    target.relinkUnresolvedMs = roundMs(target.relinkUnresolvedMs + (delta.relinkUnresolvedMs ?? 0));
-    target.backfillCanonicalLinksMs = roundMs(target.backfillCanonicalLinksMs + (delta.backfillCanonicalLinksMs ?? 0));
-    target.pruneDuplicatesMs = roundMs(target.pruneDuplicatesMs + (delta.pruneDuplicatesMs ?? 0));
-    target.rebindMonitoredEditionsMs = roundMs(target.rebindMonitoredEditionsMs + (delta.rebindMonitoredEditionsMs ?? 0));
-    target.pruneUnmappedMs = roundMs(target.pruneUnmappedMs + (delta.pruneUnmappedMs ?? 0));
-    target.discoveryMs = roundMs(target.discoveryMs + (delta.discoveryMs ?? 0));
-    if (delta.sidecarBackfillMs !== undefined) {
-        target.sidecarBackfillMs = roundMs((target.sidecarBackfillMs ?? 0) + delta.sidecarBackfillMs);
-    }
-    if (delta.artistStatsMs !== undefined) {
-        target.artistStatsMs = roundMs((target.artistStatsMs ?? 0) + delta.artistStatsMs);
-    }
-    if (delta.rootInventoryMs !== undefined) {
-        target.rootInventoryMs = roundMs((target.rootInventoryMs ?? 0) + delta.rootInventoryMs);
-    }
-    if (delta.recheckUnmappedMs !== undefined) {
-        target.recheckUnmappedMs = roundMs((target.recheckUnmappedMs ?? 0) + delta.recheckUnmappedMs);
-    }
-    return target;
-}
-
 export interface ScanResult extends DiskScanResult {
     /** Number of artists whose files were reconciled */
     artists: number;
@@ -370,8 +306,6 @@ export interface ScanResult extends DiskScanResult {
     unmappedOrphans: number;
     /** Discovery results (only populated when addNewArtists is true) */
     discovery?: DiscoveryResult;
-    /** Per-phase wall-clock breakdown for this scan */
-    phaseTimings?: ScanPhaseTimings;
 }
 
 type ArtistScanProgress = {
@@ -482,9 +416,8 @@ export class DiskScanService {
      * built so that individual artist scans avoid redundant filesystem walks.
      */
     static async scan(options: ScanOptions = {}): Promise<ScanResult> {
-        const scanStartedAt = performance.now();
         const { artistIds, addNewArtists = false, onProgress } = options;
-        const phaseTimings = emptyScanPhaseTimings();
+        const timer = new PhaseTimer();
 
         const result: ScanResult = {
             artists: 0,
@@ -493,7 +426,6 @@ export class DiskScanService {
             filesUpdated: 0,
             downloadFlagsReset: 0,
             unmappedOrphans: 0,
-            phaseTimings,
         };
 
         const isPerArtist = Array.isArray(artistIds) && artistIds.length > 0;
@@ -527,8 +459,9 @@ export class DiskScanService {
                 result.filesIndexed += artistResult.filesIndexed;
                 result.filesUpdated += artistResult.filesUpdated;
                 result.downloadFlagsReset += artistResult.downloadFlagsReset;
-                mergeScanPhaseTimings(phaseTimings, artistResult.phaseTimings);
+                timer.merge(artistResult.phaseTimings);
             }
+            result.phaseTimings = timer.finish();
         } else {
             // Batch scan: reconcile all managed artists with single-pass file index
             const reconcileResult = await this.reconcileAllArtists((event) => {
@@ -554,7 +487,6 @@ export class DiskScanService {
             result.filesUpdated = reconcileResult.filesUpdated;
             result.downloadFlagsReset = reconcileResult.totalFlagsReset;
             result.unmappedOrphans = reconcileResult.unmappedOrphans;
-            mergeScanPhaseTimings(phaseTimings, reconcileResult.phaseTimings);
         }
 
         // Discovery phase: find unknown folders and import new artists
@@ -564,7 +496,6 @@ export class DiskScanService {
                 message: "Discovering new artist folders",
                 progress: 70,
             });
-            const discoveryStartedAt = performance.now();
             result.discovery = await this.discoverNewArtists(
                 (event) => {
                     onProgress?.({
@@ -581,10 +512,8 @@ export class DiskScanService {
                     trigger: options.trigger ?? CommandTrigger.Manual,
                 },
             );
-            phaseTimings.discoveryMs = roundMs(phaseTimings.discoveryMs + (performance.now() - discoveryStartedAt));
         }
 
-        phaseTimings.totalMs = roundMs(performance.now() - scanStartedAt);
         onProgress?.({
             phase: "complete",
             message: "Scan complete",
@@ -661,15 +590,14 @@ export class DiskScanService {
             /** When false, matching files do not insert LibraryArtists. */
             promoteOnMatch?: boolean;
         },
-    ): Promise<DiskScanResult & { phaseTimings: ScanPhaseTimings }> {
-        const artistStartedAt = performance.now();
-        const phaseTimings = emptyScanPhaseTimings();
-        const result: DiskScanResult & { phaseTimings: ScanPhaseTimings } = {
+    ): Promise<DiskScanResult> {
+        const timer = new PhaseTimer();
+        const result: DiskScanResult = {
             orphansRemoved: 0,
             filesIndexed: 0,
             filesUpdated: 0,
             downloadFlagsReset: 0,
-            phaseTimings,
+            phaseTimings: timer.timings,
         };
 
         // Public callers use the canonical MBID while TrackFiles stores the
@@ -680,7 +608,6 @@ export class DiskScanService {
         // full-library scans.
         const artistMetadataId = resolveArtistMetadataId(artistId);
         if (artistMetadataId == null) {
-            phaseTimings.totalMs = roundMs(performance.now() - artistStartedAt);
             return result;
         }
         const scanArtistId = String(artistMetadataId);
@@ -693,9 +620,7 @@ export class DiskScanService {
             message: "Checking tracked files against disk",
             progress: 10,
         });
-        let phaseStart = performance.now();
-        const phaseA = await this.cleanOrphanedRecords(scanArtistId);
-        phaseTimings.cleanOrphansMs = roundMs(performance.now() - phaseStart);
+        const phaseA = await timer.time("cleanOrphansMs", () => this.cleanOrphanedRecords(scanArtistId));
         result.orphansRemoved = phaseA.removed;
         result.downloadFlagsReset = phaseA.flagsReset;
 
@@ -705,16 +630,14 @@ export class DiskScanService {
             message: "Importing new files from disk",
             progress: 45,
         });
-        phaseStart = performance.now();
-        const phaseB = await this.indexNewFiles(scanArtistId, {
+        const phaseB = await timer.time("indexNewFilesMs", () => this.indexNewFiles(scanArtistId, {
             onProgress: (event) => {
                 options?.onProgress?.(event);
             },
             fileIndex: options?.fileIndex,
             trackUnmappedFiles: options?.trackUnmappedFiles,
             promoteOnMatch,
-        });
-        phaseTimings.indexNewFilesMs = roundMs(performance.now() - phaseStart);
+        }));
         result.filesIndexed = phaseB.indexed;
 
         // Phase C: Update changed files
@@ -723,25 +646,20 @@ export class DiskScanService {
             message: "Verifying tracked file changes",
             progress: 80,
         });
-        phaseStart = performance.now();
-        const phaseC = await this.updateChangedFiles(scanArtistId);
-        phaseTimings.updateChangedFilesMs = roundMs(performance.now() - phaseStart);
+        const phaseC = await timer.time("updateChangedFilesMs", () => this.updateChangedFiles(scanArtistId));
         result.filesUpdated = phaseC.updated;
 
         // A clean database can rediscover an existing library from tags, but
         // those files have no prior TrackFiles row from which quality can be
         // reused. Persist facts measured from the file itself so a relinked
         // FLAC does not show a file-info action with an empty quality badge.
-        phaseStart = performance.now();
-        const phaseQuality = await this.backfillMissingAudioFacts(scanArtistId);
-        phaseTimings.backfillAudioFactsMs = roundMs(performance.now() - phaseStart);
+        const phaseQuality = await timer.time("backfillAudioFactsMs", () => this.backfillMissingAudioFacts(scanArtistId));
         result.filesUpdated += phaseQuality.updated;
 
         // Phase D/E rematch unmatched existing files. Lidarr FilterFilesType.Known
         // skips this: only new files and size/mtime changes. Matched/None rematch.
         if (shouldRematchUnmatchedFiles(options?.filter ?? "matched")) {
-            phaseStart = performance.now();
-            const phaseD = await relinkUnresolvedLibraryFiles({
+            const phaseD = await timer.time("relinkUnresolvedMs", () => relinkUnresolvedLibraryFiles({
                 artistId: scanArtistId,
                 fileExists: (filePath) => fs.existsSync(filePath),
                 resolveStoredLibraryPath,
@@ -750,25 +668,16 @@ export class DiskScanService {
                 getDefaultLibraryRootPath: () => Config.getMusicPath(),
                 matchFileToMedia: (filePath, targetArtistId, libraryRoot) => this.matchFileToMedia(filePath, targetArtistId, libraryRoot),
                 upsertLibraryFile: (params) => this.upsertLibraryFile(params),
-            });
-            phaseTimings.relinkUnresolvedMs = roundMs(performance.now() - phaseStart);
+            }));
             result.filesUpdated += phaseD.relinked;
 
-            phaseStart = performance.now();
-            const phaseE = await this.backfillCanonicalLinksFromTags(scanArtistId);
-            phaseTimings.backfillCanonicalLinksMs = roundMs(performance.now() - phaseStart);
+            const phaseE = await timer.time("backfillCanonicalLinksMs", () => this.backfillCanonicalLinksFromTags(scanArtistId));
             result.filesUpdated += phaseE.healed;
         }
 
-        phaseStart = performance.now();
-        LibraryFilesService.pruneDuplicateTrackedAssets(scanArtistId);
-        phaseTimings.pruneDuplicatesMs = roundMs(performance.now() - phaseStart);
-
-        phaseStart = performance.now();
-        LibraryFilesService.rebindFilesToMonitoredEditions(scanArtistId);
-        phaseTimings.rebindMonitoredEditionsMs = roundMs(performance.now() - phaseStart);
-
-        phaseTimings.totalMs = roundMs(performance.now() - artistStartedAt);
+        timer.timeSync("pruneDuplicatesMs", () => LibraryFilesService.pruneDuplicateTrackedAssets(scanArtistId));
+        timer.timeSync("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditions(scanArtistId));
+        timer.finish();
 
         if (result.orphansRemoved > 0 || result.filesIndexed > 0 || result.filesUpdated > 0) {
             console.log(
@@ -981,9 +890,7 @@ export class DiskScanService {
     private static async reconcileAllArtists(
         onProgress?: (event: FullLibraryScanProgress) => void,
         options?: { trackUnmappedFiles?: boolean; filter?: ScanFileFilter },
-    ): Promise<{ artists: number; totalOrphans: number; totalFlagsReset: number; filesIndexed: number; filesUpdated: number; unmappedOrphans: number; phaseTimings: ScanPhaseTimings }> {
-        const startedAt = performance.now();
-        const phaseTimings = emptyScanPhaseTimings();
+    ): Promise<{ artists: number; totalOrphans: number; totalFlagsReset: number; filesIndexed: number; filesUpdated: number; unmappedOrphans: number }> {
         const artists = this.collectScanArtists();
         let totalOrphans = 0;
         let totalFlagsReset = 0;
@@ -1001,7 +908,6 @@ export class DiskScanService {
         const spatialPath = filtering.include_spatial === true ? Config.getSpatialPath() : null;
 
         if (usePrebuiltRootIndex) {
-            const rootIndexStart = performance.now();
             fileIndex.set(musicPath, await this.buildRootFileIndex(musicPath));
             if (videoPath) {
                 fileIndex.set(videoPath, await this.buildRootFileIndex(videoPath));
@@ -1009,7 +915,6 @@ export class DiskScanService {
             if (spatialPath) {
                 fileIndex.set(spatialPath, await this.buildRootFileIndex(spatialPath));
             }
-            phaseTimings.rootIndexMs = roundMs(performance.now() - rootIndexStart);
         }
 
         for (let index = 0; index < artists.length; index += 1) {
@@ -1048,7 +953,6 @@ export class DiskScanService {
             totalFlagsReset += result.downloadFlagsReset;
             filesIndexed += result.filesIndexed;
             filesUpdated += result.filesUpdated;
-            mergeScanPhaseTimings(phaseTimings, result.phaseTimings);
             await yieldToEventLoop();
         }
 
@@ -1060,10 +964,7 @@ export class DiskScanService {
             progress: 68,
             message: "Cleaning stale manual import entries",
         });
-        const pruneStart = performance.now();
         unmappedOrphans = await this.pruneUnmappedFiles();
-        phaseTimings.pruneUnmappedMs = roundMs(performance.now() - pruneStart);
-        phaseTimings.totalMs = roundMs(performance.now() - startedAt);
 
         if (totalOrphans > 0 || totalFlagsReset > 0 || filesIndexed > 0 || filesUpdated > 0 || unmappedOrphans > 0) {
             console.log(
@@ -1077,7 +978,7 @@ export class DiskScanService {
             );
         }
 
-        return { artists: artists.length, totalOrphans, totalFlagsReset, filesIndexed, filesUpdated, unmappedOrphans, phaseTimings };
+        return { artists: artists.length, totalOrphans, totalFlagsReset, filesIndexed, filesUpdated, unmappedOrphans };
     }
 
     /**

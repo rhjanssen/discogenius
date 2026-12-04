@@ -1,295 +1,145 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, test } from "node:test";
-import {
-  closeActiveSchemaDb,
-  openActiveSchemaDb,
-  prepareActiveSchemaEnv,
-} from "../test-support/active-schema-fixture.js";
+import Database from "better-sqlite3";
+import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../test-support/active-schema-fixture.js";
+import { seedCanonicalAlbum } from "../test-support/normalized-provider-fixtures.js";
 
+// Plans are read without sqlite_stat1, so they show what the indexes allow
+// before housekeeping's ANALYZE. A hot path must not depend on statistics to
+// avoid a full scan.
 const { tempDir } = prepareActiveSchemaEnv("hot-query-plans");
+const musicRoot = path.join(tempDir, "music");
+fs.mkdirSync(musicRoot, { recursive: true });
+process.env.DISCOGENIUS_MUSIC_PATH = musicRoot;
 const { db, dbModule } = await openActiveSchemaDb();
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
-interface HotQueryCase {
-  name: string;
-  sql: string;
-  params: unknown[];
-  /** Optional index/primary-key substring expected in the EXPLAIN plan. */
-  expectIndex?: RegExp;
+const { DiskScanService } = await import("../services/mediafiles/library-scan.js");
+const { ArtistStatisticsService } = await import("../services/music/artist-statistics-service.js");
+const { CurationService } = await import("../services/music/curation-service.js");
+const { DownloadMissingService } = await import("../services/music/download-missing-service.js");
+const { AudioTagService, readTrackArtistCreditNames, readRecordingArtistCreditNames } = await import("../services/mediafiles/audio-tag-service.js");
+const { CommandQueueManager } = await import("../services/commands/command-queue-manager.js");
+const { CommandNames } = await import("../services/commands/command-names.js");
+
+seedCanonicalAlbum(db, {
+  artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
+  tracks: [{ trackMbid: "plan-track", recordingMbid: "plan-recording", position: 1 }],
+});
+const artistId = String((db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'plan-artist'").get() as { id: number }).id);
+const libraryId = (db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number }).id;
+const edition = db.prepare("SELECT id, release_group_id FROM AlbumEditions WHERE mbid = 'plan-release'").get() as { id: number; release_group_id: number };
+db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, path) VALUES (?, ?, 'all', 'Plan Artist')").run(libraryId, artistId);
+db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.release_group_id);
+db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.id);
+
+/** Per-library configuration rows; scanning them is cheaper than an index. */
+const SMALL_TABLES = new Set(["Libraries", "config", "quality_profiles"]);
+
+/**
+ * Full scans these hot paths do today, measured for issue #208. Each is a
+ * finding for the Phase 1 fixes. A fix must delete its entry: the test fails
+ * when a listed scan no longer happens, and when an unlisted one appears.
+ */
+const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: string }> = [
+  { path: "scan", table: "TrackFiles", sql: /FROM TrackFiles WHERE artist_metadata_id = \?/,
+    why: "The active schema has no TrackFiles(artist_metadata_id) index. Each per-artist scan reads every file row three times." },
+  { path: "artist statistics", table: "LibraryAlbums", sql: /library_state AS \( SELECT library_group\.release_group_id/,
+    why: "library_state groups every LibraryAlbums row before it joins the one artist's scope." },
+  { path: "tags and credits", table: "ArtistMetadata", sql: /CAST\(artist\.id AS TEXT\) IN/,
+    why: "Matching the id as TEXT stops SQLite from using the primary key." },
+  { path: "download missing", table: "LibraryEditions", sql: /FROM LibraryEditions le .*\(\? IS NULL OR am\.mbid = \?\)/,
+    why: "The optional artist filter `(? IS NULL OR am.mbid = ?)` cannot drive an index." },
+  { path: "download missing", table: "SelectedAcquisitionPlans", sql: /FROM SelectedAcquisitionPlans plan .*\? IS NULL OR primary_artist\.mbid/,
+    why: "The same optional artist filter, on every current plan." },
+  { path: "queue", table: "commands", sql: /GROUP BY name, status/,
+    why: "Queue stats count every command row, history included." },
+];
+
+const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
+  { path: "scan", run: () => DiskScanService.scan({ artistIds: [artistId], filter: "matched" }) },
+  { path: "artist statistics", run: () => ArtistStatisticsService.refreshAsync([artistId]) },
+  { path: "tags and credits", run: () => {
+    readTrackArtistCreditNames("plan-track");
+    readRecordingArtistCreditNames("plan-recording");
+    AudioTagService.desiredManagedFingerprints([1]);
+    AudioTagService.getRetagWorkIds({ artistId });
+  } },
+  { path: "curation", run: () => CurationService.processAll(artistId) },
+  { path: "download missing", run: () => DownloadMissingService.queueMonitoredItems(artistId) },
+  { path: "queue", run: () => {
+    const id = CommandQueueManager.push(CommandNames.RescanFolders, {});
+    CommandQueueManager.getNextJobByTypes([CommandNames.RescanFolders]);
+    CommandQueueManager.getTopPendingJobsByTypes([CommandNames.RescanFolders], 5);
+    CommandQueueManager.claimForExecution(id, "plan-worker", 60_000);
+    CommandQueueManager.listLive();
+    CommandQueueManager.getStats();
+    CommandQueueManager.complete(id, "plan-worker");
+  } },
+];
+
+async function captureStatements(run: () => unknown): Promise<Set<string>> {
+  const statements = new Set<string>();
+  const prepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: Database.Database, source: string) {
+    statements.add(source);
+    return prepare.call(this, source);
+  } as typeof prepare;
+  try {
+    await run();
+  } finally {
+    Database.prototype.prepare = prepare;
+  }
+  return statements;
 }
 
-function explainQueryPlan(sql: string, params: unknown[]): string {
-  const rows = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>;
-  return rows.map((row) => row.detail).join("\n");
+function explain(sql: string): string[] {
+  const named = [...new Set([...sql.matchAll(/[@:$](\w+)/g)].map((match) => match[1]))];
+  const statement = db.prepare(`EXPLAIN QUERY PLAN ${sql}`);
+  for (let positional = 0; positional <= 400; positional += 1) {
+    try {
+      const args = named.length > 0 ? [Object.fromEntries(named.map((name) => [name, null]))] : Array(positional).fill(null);
+      return (statement.all(...args) as Array<{ detail: string }>).map((row) => row.detail);
+    } catch (error) {
+      if (!(error instanceof RangeError) || named.length > 0) throw error;
+    }
+  }
+  throw new Error(`Could not bind parameters for: ${sql}`);
 }
 
-function assertNoFullTableScan(plan: string, label: string, expectIndex?: RegExp): void {
-  assert.doesNotMatch(
-    plan,
-    /\bSCAN\b/i,
-    `${label} regressed to a full table scan:\n${plan}`,
-  );
-  assert.match(
-    plan,
-    /\bSEARCH\b/i,
-    `${label} did not use an indexed SEARCH:\n${plan}`,
-  );
-  if (expectIndex) {
-    assert.match(
-      plan,
-      expectIndex,
-      `${label} did not use expected index ${expectIndex}:\n${plan}`,
-    );
+/** Real tables (by name, through aliases) that a plan reads in full. CTEs and virtual tables are planned separately. */
+function fullScans(sql: string, plan: string[]): string[] {
+  const tables: string[] = [];
+  for (const detail of plan) {
+    const target = /^SCAN (\w+)/.exec(detail)?.[1];
+    if (!target || /VIRTUAL TABLE/.test(detail) || target === "CONSTANT") continue;
+    const table = new RegExp(`(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${target}\\b`, "i").exec(sql)?.[1] ?? target;
+    const isCte = new RegExp(`\\b${table}\\s*(\\([^)]*\\))?\\s+AS\\s+(NOT\\s+)?(MATERIALIZED\\s+)?\\(`, "i").test(sql);
+    if (!isCte && !SMALL_TABLES.has(table)) tables.push(table);
   }
+  return tables;
 }
 
-test("EXPLAIN-plan guard rejects a full table scan (negative control)", () => {
-  // Querying an unindexed column forces a SCAN; verify the assertion catches it.
-  const scanPlan = explainQueryPlan("SELECT id FROM TrackFiles WHERE bitrate = ?", [320]);
-  assert.throws(
-    () => assertNoFullTableScan(scanPlan, "unindexed bitrate scan"),
-    /full table scan/i,
-  );
-});
-
-const SCAN_HOT_QUERIES: HotQueryCase[] = [
-  {
-    name: "TrackFiles by file_path (linkedLibraryPathExists / indexNewFiles)",
-    sql: "SELECT id FROM TrackFiles WHERE file_path = ? LIMIT 1",
-    params: ["/music/Artist/Album/01.flac"],
-    expectIndex: /idx_track_files_path/i,
-  },
-  {
-    name: "TrackFiles by canonical_artist_mbid",
-    sql: "SELECT id, file_path, file_size FROM TrackFiles WHERE canonical_artist_mbid = ?",
-    params: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
-    expectIndex: /idx_track_files_canonical_artist/i,
-  },
-  {
-    name: "TrackFiles by recording_id",
-    sql: "SELECT id, file_path FROM TrackFiles WHERE recording_id = ?",
-    params: [1],
-    expectIndex: /idx_track_files_recording_id/i,
-  },
-  {
-    name: "TrackFiles by track_id",
-    sql: "SELECT id, file_path FROM TrackFiles WHERE track_id = ?",
-    params: [1],
-    expectIndex: /idx_track_files_track_id/i,
-  },
-  {
-    name: "UnmappedFiles by file_path (scan:clear-unmapped)",
-    sql: "SELECT id FROM UnmappedFiles WHERE file_path = ?",
-    params: ["/music/Artist/Album/01.flac"],
-  },
-  {
-    name: "UnmappedFiles paginated cursor scan (pruneUnmappedFiles)",
-    sql: "SELECT id, file_path, relative_path, library_root FROM UnmappedFiles WHERE id > ? ORDER BY id LIMIT 100",
-    params: [0],
-  },
-  {
-    name: "ExtraFiles by artist_id",
-    sql: "SELECT id, file_path FROM ExtraFiles WHERE artist_id = ?",
-    params: ["1"],
-    expectIndex: /idx_extra_files_artist/i,
-  },
-  {
-    name: "ExtraFiles by file_path",
-    sql: "SELECT id FROM ExtraFiles WHERE file_path = ? LIMIT 1",
-    params: ["/music/Artist/Album/cover.jpg"],
-  },
-  {
-    name: "LibraryArtists by artist_metadata_id",
-    sql: "SELECT id, library_id, path FROM LibraryArtists WHERE artist_metadata_id = ?",
-    params: [1],
-  },
-  {
-    name: "LibraryArtists by path (root inventory / artist lookup)",
-    sql: "SELECT library_id FROM LibraryArtists WHERE path = ?",
-    params: ["Artist"],
-  },
-];
-
-const CREDIT_AND_TAG_HOT_QUERIES: HotQueryCase[] = [
-  {
-    name: "TrackArtistCredits by track_id",
-    sql: "SELECT artist_id, credited_name, join_phrase FROM TrackArtistCredits WHERE track_id = ? ORDER BY ordinal",
-    params: [1],
-  },
-  {
-    name: "RecordingArtistCredits by recording_id",
-    sql: "SELECT artist_id, credited_name, join_phrase FROM RecordingArtistCredits WHERE recording_id = ? ORDER BY ordinal",
-    params: [1],
-  },
-  {
-    name: "Tracks by album_edition_id",
-    sql: "SELECT id, recording_id, medium_position, position, title FROM Tracks WHERE album_edition_id = ?",
-    params: [1],
-  },
-  {
-    name: "Tracks by recording_id",
-    sql: "SELECT id, album_edition_id FROM Tracks WHERE recording_id = ?",
-    params: [1],
-    expectIndex: /idx_tracks_recording_release/i,
-  },
-  {
-    name: "Tracks by mbid",
-    sql: "SELECT id, album_edition_id, recording_id FROM Tracks WHERE mbid = ?",
-    params: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
-  },
-  {
-    name: "Recordings by mbid",
-    sql: "SELECT id, title FROM Recordings WHERE mbid = ?",
-    params: ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"],
-  },
-  {
-    name: "AlbumEditions by release_group_id",
-    sql: "SELECT id, mbid, title FROM AlbumEditions WHERE release_group_id = ?",
-    params: [1],
-    expectIndex: /idx_album_releases_release_group_id/i,
-  },
-  {
-    name: "AlbumEditions by mbid",
-    sql: "SELECT id, release_group_id FROM AlbumEditions WHERE mbid = ?",
-    params: ["cccccccc-cccc-4ccc-8ccc-cccccccccccc"],
-  },
-  {
-    name: "Albums by artist_metadata_id",
-    sql: "SELECT id, mbid, title FROM Albums WHERE artist_metadata_id = ?",
-    params: [1],
-    expectIndex: /idx_albums_artist_metadata_id/i,
-  },
-  {
-    name: "Albums by mbid",
-    sql: "SELECT id, artist_metadata_id, title FROM Albums WHERE mbid = ?",
-    params: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"],
-  },
-];
-
-const REFRESH_HOT_QUERIES: HotQueryCase[] = [
-  {
-    name: "ProviderItems by (provider, entity_type, provider_id)",
-    sql: "SELECT id, title FROM ProviderItems WHERE provider = ? AND entity_type = ? AND provider_id = ?",
-    params: ["tidal", "album", "123456"],
-    expectIndex: /idx_provider_items_type|sqlite_autoindex_ProviderItems/i,
-  },
-  {
-    name: "ProviderItems by (provider_id, entity_type)",
-    sql: "SELECT id, provider FROM ProviderItems WHERE provider_id = ? AND entity_type = ?",
-    params: ["123456", "album"],
-    expectIndex: /idx_provider_items_provider_id/i,
-  },
-  {
-    name: "ProviderEditionMatches by edition_id",
-    sql: "SELECT id, provider_edition_item_id, match_state FROM ProviderEditionMatches WHERE edition_id = ?",
-    params: [1],
-  },
-  {
-    name: "ProviderEditionMatches by provider_edition_item_id",
-    sql: "SELECT id, edition_id, match_state FROM ProviderEditionMatches WHERE provider_edition_item_id = ?",
-    params: [1],
-  },
-  {
-    name: "ProviderTrackMatches by recording_id",
-    sql: "SELECT id, provider_track_item_id, match_state FROM ProviderTrackMatches WHERE recording_id = ?",
-    params: [1],
-  },
-  {
-    name: "ProviderTrackMatches by provider_track_item_id",
-    sql: "SELECT id, recording_id, match_state FROM ProviderTrackMatches WHERE provider_track_item_id = ?",
-    params: [1],
-  },
-  {
-    name: "ProviderEditionMembers by provider_edition_item_id",
-    sql: "SELECT member_item_id, medium_position, position FROM ProviderEditionMembers WHERE provider_edition_item_id = ?",
-    params: [1],
-  },
-  {
-    name: "ProviderEditionMembers by member_item_id",
-    sql: "SELECT provider_edition_item_id FROM ProviderEditionMembers WHERE member_item_id = ?",
-    params: [1],
-  },
-  {
-    name: "LibraryAlbums by (library_id, release_group_id)",
-    sql: "SELECT library_id, release_group_id FROM LibraryAlbums WHERE library_id = ? AND release_group_id = ?",
-    params: [1, 1],
-  },
-  {
-    name: "LibraryEditions by (library_id, edition_id)",
-    sql: "SELECT library_id, edition_id FROM LibraryEditions WHERE library_id = ? AND edition_id = ?",
-    params: [1, 1],
-  },
-  {
-    name: "ArtistStatistics by artist_metadata_id",
-    sql: "SELECT artist_metadata_id, library_id FROM ArtistStatistics WHERE artist_metadata_id = ?",
-    params: [1],
-    expectIndex: /idx_artist_statistics_metadata/i,
-  },
-];
-
-const QUEUE_HOT_QUERIES: HotQueryCase[] = [
-  {
-    name: "commands live status lookup (queued/started)",
-    sql: "SELECT id, name, status FROM commands WHERE status IN ('queued', 'started')",
-    params: [],
-  },
-  {
-    name: "commands by (name, status)",
-    sql: "SELECT id, status FROM commands WHERE name = ? AND status = ?",
-    params: ["RefreshArtist", "queued"],
-  },
-  {
-    name: "DownloadQueue by command_id",
-    sql: "SELECT id, plan_id FROM DownloadQueue WHERE command_id = ?",
-    params: [1],
-  },
-  {
-    name: "DownloadQueue by plan_id",
-    sql: "SELECT id, command_id FROM DownloadQueue WHERE plan_id = ?",
-    params: [1],
-  },
-  {
-    name: "DownloadQueue unclaimed order",
-    sql: "SELECT id FROM DownloadQueue INDEXED BY idx_download_queue_unclaimed_order WHERE command_id IS NULL AND (queue_order, id) > (?, ?) ORDER BY queue_order, id LIMIT 40",
-    params: [0, 0],
-    expectIndex: /idx_download_queue_unclaimed_order/i,
-  },
-  {
-    name: "AcquisitionPlans by (library_id, edition_id)",
-    sql: "SELECT id, provider FROM AcquisitionPlans WHERE library_id = ? AND edition_id = ?",
-    params: [1, 1],
-  },
-  {
-    name: "AcquisitionPlanTracks by plan_id",
-    sql: "SELECT id, track_id, provider_track_match_id FROM AcquisitionPlanTracks WHERE plan_id = ?",
-    params: [1],
-  },
-];
-
-test("scan hot queries use indexes and avoid full table scans", () => {
-  for (const query of SCAN_HOT_QUERIES) {
-    const plan = explainQueryPlan(query.sql, query.params);
-    assertNoFullTableScan(plan, query.name, query.expectIndex);
-  }
-});
-
-test("credit and tag lookup hot queries use indexes and avoid full table scans", () => {
-  for (const query of CREDIT_AND_TAG_HOT_QUERIES) {
-    const plan = explainQueryPlan(query.sql, query.params);
-    assertNoFullTableScan(plan, query.name, query.expectIndex);
-  }
-});
-
-test("refresh hot queries use indexes and avoid full table scans", () => {
-  for (const query of REFRESH_HOT_QUERIES) {
-    const plan = explainQueryPlan(query.sql, query.params);
-    assertNoFullTableScan(plan, query.name, query.expectIndex);
-  }
-});
-
-test("queue hot queries use indexes and avoid full table scans", () => {
-  for (const query of QUEUE_HOT_QUERIES) {
-    const plan = explainQueryPlan(query.sql, query.params);
-    assertNoFullTableScan(plan, query.name, query.expectIndex);
-  }
-});
+for (const { path: hotPath, run } of HOT_PATHS) {
+  test(`${hotPath} hot queries read only through indexes, apart from the measured full scans`, async () => {
+    const statements = await captureStatements(run);
+    assert.ok(statements.size > 0, `${hotPath} prepared no SQL`);
+    const known = KNOWN_FULL_SCANS.filter((entry) => entry.path === hotPath);
+    const seen = new Set<(typeof known)[number]>();
+    for (const sql of statements) {
+      if (/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA)\b/i.test(sql)) continue;
+      const flat = sql.replace(/\s+/g, " ").trim();
+      const plan = explain(sql);
+      for (const table of fullScans(sql, plan)) {
+        const entry = known.find((candidate) => candidate.table === table && candidate.sql.test(flat));
+        assert.ok(entry, `${hotPath}: new full scan of ${table}\n${plan.join("\n")}\n${flat}`);
+        seen.add(entry);
+      }
+    }
+    for (const entry of known) {
+      assert.ok(seen.has(entry), `${hotPath}: ${entry.table} is no longer fully scanned. Delete its KNOWN_FULL_SCANS entry.`);
+    }
+  });
+}

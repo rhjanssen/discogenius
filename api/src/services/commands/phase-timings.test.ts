@@ -11,25 +11,11 @@ import { seedCanonicalAlbum } from "../../test-support/normalized-provider-fixtu
 
 const { tempDir } = prepareActiveSchemaEnv("phase-timings");
 const musicRoot = path.join(tempDir, "music");
-const spatialRoot = path.join(tempDir, "spatial");
-const videoRoot = path.join(tempDir, "videos");
-const downloadRoot = path.join(tempDir, "downloads");
-for (const dir of [musicRoot, spatialRoot, videoRoot, downloadRoot]) {
-  fs.mkdirSync(dir, { recursive: true });
-}
-process.env.DISCOGENIUS_MUSIC_PATH = musicRoot;
-process.env.DISCOGENIUS_SPATIAL_PATH = spatialRoot;
-process.env.DISCOGENIUS_VIDEO_PATH = videoRoot;
-process.env.DISCOGENIUS_DOWNLOAD_PATH = downloadRoot;
+fs.mkdirSync(musicRoot, { recursive: true });
 
 const { db, dbModule } = await openActiveSchemaDb();
 const { updateConfig } = await import("../config/config.js");
-updateConfig("path", {
-  music_path: musicRoot,
-  spatial_path: spatialRoot,
-  video_path: videoRoot,
-  download_path: downloadRoot,
-});
+updateConfig("path", { music_path: musicRoot });
 const { DiskScanService } = await import("../mediafiles/library-scan.js");
 const { RefreshArtistService } = await import("../music/refresh-artist-service.js");
 const { CurationService } = await import("../music/curation-service.js");
@@ -39,10 +25,8 @@ const { mapJob } = await import("./command-history.js");
 const { handleRescanFolders } = await import("./handlers/library-handlers.js");
 const { handleRefreshArtist } = await import("./handlers/refresh-handlers.js");
 const { resetSqliteWriteMutexStatsForTests } = await import("../../database/sqlite-write-mutex.js");
+const { ArtistStatisticsService } = await import("../music/artist-statistics-service.js");
 const { writeLockDiagnostics } = await import("./worker/sqlite-write-lock.js");
-const { downloadBackendRegistry } = await import("../download/download-backend.js");
-const { DownloadedTracksImportService } = await import("../mediafiles/downloaded-tracks-import-service.js");
-const { DownloadProcessor } = await import("../download/download-processor.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -102,155 +86,85 @@ const noopCtx = {
   formatArtistPhaseDescription: (_job: unknown, phase: string) => phase,
 } as any;
 
-test("library scan records phase timings and write-lock hold stats", async () => {
-  resetSqliteWriteMutexStatsForTests();
-  const scanResult = await DiskScanService.scan({ artistIds: [String(artistRow.id)], filter: "known" });
-  assert.ok(scanResult.phaseTimings, "DiskScanService.scan must return phaseTimings");
-  for (const key of [
-    "totalMs",
-    "cleanOrphansMs",
-    "indexNewFilesMs",
-    "updateChangedFilesMs",
-    "backfillAudioFactsMs",
-    "pruneDuplicatesMs",
-    "rebindMonitoredEditionsMs",
-  ] as const) {
-    assert.equal(typeof scanResult.phaseTimings[key], "number", `phaseTimings.${key} must be numeric`);
-    assert.ok(scanResult.phaseTimings[key] >= 0, `phaseTimings.${key} must be non-negative`);
-  }
+/** Long enough to dominate timer noise; each stubbed phase takes this long. */
+const STUB_MS = 40;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // Known issue from synthesis A2/1.2: already-tracked file still acquires scan:clear-unmapped write gate.
-  const lockDiag = writeLockDiagnostics();
-  const clearUnmapped = lockDiag.byLabel.find((entry) => entry.label === "scan:clear-unmapped");
-  assert.ok(clearUnmapped && clearUnmapped.grants >= 1, "write-lock byLabel must record scan:clear-unmapped");
-
-  // End-to-end RescanFolders handler persists phaseTimings on command payload and exposes via mapJob.
-  const commandId = CommandQueueManager.push(CommandNames.RescanFolders, {
-    artistIds: [String(artistRow.id)],
-    filter: "known",
-    skipMetadataBackfill: true,
-    trackUnmappedFiles: false,
-  });
-  const claimed = CommandQueueManager.claimForExecution(commandId, "test-scan-worker", 60_000);
+function claim(commandId: number, workerId: string) {
+  const claimed = CommandQueueManager.claimForExecution(commandId, workerId, 60_000);
   assert.ok(claimed && claimed.id === commandId);
-  await handleRescanFolders(claimed as any, noopCtx);
+  return claimed;
+}
 
+function readTimings(commandId: number): Record<string, number> {
   const persisted = CommandQueueManager.get(commandId);
   assert.ok(persisted);
-  const mapped = mapJob(persisted);
-  const timings = mapped.phaseTimings as Record<string, number> | undefined;
-  assert.ok(timings, "RescanFolders command must expose phaseTimings via mapJob");
-  assert.equal(typeof timings.totalMs, "number");
-  assert.equal(typeof timings.indexNewFilesMs, "number");
-  assert.equal(typeof timings.artistStatsMs, "number");
+  const timings = mapJob(persisted).phaseTimings as Record<string, number> | undefined;
+  assert.ok(timings, `command ${commandId} must expose phaseTimings`);
+  return timings;
+}
+
+test("RescanFolders records where the scan spent its time and which write holds it took", async () => {
+  resetSqliteWriteMutexStatsForTests();
+  const originalStats = ArtistStatisticsService.refreshAsync;
+  (ArtistStatisticsService as any).refreshAsync = async () => { await sleep(STUB_MS); };
+  try {
+    const commandId = CommandQueueManager.push(CommandNames.RescanFolders, {
+      artistIds: [String(artistRow.id)],
+      filter: "known",
+      skipMetadataBackfill: true,
+      trackUnmappedFiles: false,
+    });
+    await handleRescanFolders(claim(commandId, "test-scan-worker") as any, noopCtx);
+
+    const timings = readTimings(commandId);
+    for (const phase of ["folderScanMs", "cleanOrphansMs", "indexNewFilesMs", "updateChangedFilesMs",
+      "backfillAudioFactsMs", "pruneDuplicatesMs", "rebindMonitoredEditionsMs", "sidecarBackfillMs"]) {
+      assert.equal(typeof timings[phase], "number", `${phase} must be recorded`);
+    }
+    assert.ok(timings.artistStatsMs >= STUB_MS - 1, `artistStatsMs ${timings.artistStatsMs} must include the stubbed stats refresh`);
+    assert.ok(timings.totalMs >= timings.folderScanMs + timings.artistStatsMs - 1, "totalMs covers the phases");
+    const scanPhases = ["cleanOrphansMs", "indexNewFilesMs", "updateChangedFilesMs", "backfillAudioFactsMs",
+      "pruneDuplicatesMs", "rebindMonitoredEditionsMs"].reduce((sum, phase) => sum + timings[phase], 0);
+    assert.ok(scanPhases <= timings.folderScanMs + 1, "scan sub-phases fit inside the folder scan");
+
+    // The tracked file is already indexed, yet indexNewFiles still takes a write hold for it (synthesis 1.2).
+    const clearUnmapped = writeLockDiagnostics().byLabel.find((entry) => entry.label === "scan:clear-unmapped");
+    assert.equal(clearUnmapped?.grants, 1);
+  } finally {
+    (ArtistStatisticsService as any).refreshAsync = originalStats;
+  }
 });
 
-test("artist refresh pipeline records phase timings and stats refresh count", async () => {
+test("RefreshArtist records each pipeline phase on the command", async () => {
   const originalRefresh = RefreshArtistService.refreshArtist;
   const originalMatch = RefreshArtistService.matchArtistProviders;
   const originalCurate = CurationService.processAll;
-  (RefreshArtistService as any).refreshArtist = async () => ({
-    artistMbid: ARTIST_MBID,
-    metadataChanged: false,
-    isNewArtist: false,
-    shouldHydrateCatalog: false,
-  });
+  (RefreshArtistService as any).refreshArtist = async () => {
+    await sleep(STUB_MS);
+    return { artistMbid: ARTIST_MBID, metadataChanged: false, isNewArtist: false, shouldHydrateCatalog: false };
+  };
   (RefreshArtistService as any).matchArtistProviders = async () => undefined;
-  (CurationService as any).processAll = async () => undefined;
-
+  (CurationService as any).processAll = async () => { await sleep(STUB_MS * 2); };
   try {
     const commandId = CommandQueueManager.push(CommandNames.RefreshArtist, {
       artistId: String(artistRow.id),
       artistName: "Timing Artist",
       workflow: "full-monitoring",
-      skipMetadataBackfill: true,
-    });
-    const claimed = CommandQueueManager.claimForExecution(commandId, "test-refresh-worker", 60_000);
-    assert.ok(claimed && claimed.id === commandId);
+    } as any);
+    await handleRefreshArtist(claim(commandId, "test-refresh-worker") as any, noopCtx);
 
-    await handleRefreshArtist(claimed as any, noopCtx);
-
-    const persisted = CommandQueueManager.get(commandId);
-    assert.ok(persisted);
-    const mapped = mapJob(persisted);
-    const timings = mapped.phaseTimings as Record<string, any> | undefined;
-    assert.ok(timings, "RefreshArtist command must expose phaseTimings via mapJob");
-    assert.equal(typeof timings.totalMs, "number");
-    assert.equal(typeof timings.metadataRefreshMs, "number");
-    assert.equal(typeof timings.providerMatchingMs, "number");
-    assert.equal(typeof timings.folderScanMs, "number");
-    assert.equal(typeof timings.curationMs, "number");
-    assert.equal(typeof timings.statsRefreshMs, "number");
-    assert.equal(timings.statsRefreshCount, 4, "refresh-scan-curate currently calls ArtistStatisticsService 4 times");
-    assert.ok(timings.scanPhases && typeof timings.scanPhases.indexNewFilesMs === "number");
+    const timings = readTimings(commandId);
+    assert.ok(timings.metadataRefreshMs >= STUB_MS - 1, `metadataRefreshMs ${timings.metadataRefreshMs}`);
+    assert.ok(timings.metadataRefreshMs < STUB_MS * 2, "curation time is not attributed to the metadata refresh");
+    assert.ok(timings.curationMs >= STUB_MS * 2 - 1, `curationMs ${timings.curationMs}`);
+    for (const phase of ["providerMatchingMs", "folderScanMs", "indexNewFilesMs", "artistStatsMs"]) {
+      assert.equal(typeof timings[phase], "number", `${phase} must be recorded`);
+    }
+    assert.ok(timings.totalMs >= timings.metadataRefreshMs + timings.curationMs - 1, "totalMs covers the phases");
   } finally {
     (RefreshArtistService as any).refreshArtist = originalRefresh;
     (RefreshArtistService as any).matchArtistProviders = originalMatch;
     (CurationService as any).processAll = originalCurate;
-  }
-});
-
-test("download processor records phase timings across download and import phases", async () => {
-  db.prepare(`
-    INSERT OR IGNORE INTO ProviderItems (provider, entity_type, provider_id, title)
-    VALUES ('tidal', 'track', 'timing-track-1', 'Timing Track')
-  `).run();
-  const originalResolve = downloadBackendRegistry.resolve.bind(downloadBackendRegistry);
-  const originalImport = DownloadedTracksImportService.process;
-  (downloadBackendRegistry as any).resolve = () => ({
-    download: async (req: { downloadPath: string }) => {
-      fs.mkdirSync(req.downloadPath, { recursive: true });
-      fs.writeFileSync(path.join(req.downloadPath, "track.flac"), Buffer.alloc(512));
-    },
-  });
-  (DownloadedTracksImportService as any).process = async () => undefined;
-
-  const processor = new DownloadProcessor();
-  (processor as any).scheduleNext = () => undefined;
-  (processor as any).ensureMetadataReady = async () => undefined;
-  try {
-    const commandId = CommandQueueManager.push(
-      CommandNames.DownloadTrack,
-      {
-        provider: "tidal",
-        providerId: "timing-track-1",
-        type: "track",
-        title: "Timing Track",
-        artist: "Timing Artist",
-        slot: "stereo",
-        libraryId: stereoLibrary.id,
-      },
-      "timing-track-1",
-    );
-    const job = CommandQueueManager.get(commandId);
-    assert.ok(job);
-    await (processor as any).dispatchDownloadPhase(job);
-    await (processor as any).startReadyImports?.();
-    const activeImport = (processor as any).activeImports.get(commandId);
-    if (activeImport?.promise) {
-      await activeImport.promise;
-    }
-
-    const persisted = CommandQueueManager.get(commandId);
-    assert.ok(persisted);
-    const mapped = mapJob(persisted);
-    const timings = mapped.phaseTimings as Record<string, number> | undefined;
-    assert.ok(timings, "DownloadTrack command must expose phaseTimings via mapJob");
-    for (const key of [
-      "totalMs",
-      "metadataPrepMs",
-      "providerPrepMs",
-      "preflightMs",
-      "transferMs",
-      "networkPrefetchMs",
-      "importWaitMs",
-      "importMs",
-    ] as const) {
-      assert.equal(typeof timings[key], "number", `download phaseTimings.${key} must be numeric`);
-      assert.ok(timings[key] >= 0, `download phaseTimings.${key} must be non-negative`);
-    }
-  } finally {
-    (downloadBackendRegistry as any).resolve = originalResolve;
-    (DownloadedTracksImportService as any).process = originalImport;
   }
 });

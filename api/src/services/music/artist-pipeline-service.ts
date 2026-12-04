@@ -1,6 +1,7 @@
 import { retrySqliteBusyAsync, withSqliteWriteGate } from "../../database.js";
 import { RefreshArtistService } from "./refresh-artist-service.js";
-import { DiskScanService, type ScanPhaseTimings, type ScanResult } from "../mediafiles/library-scan.js";
+import { DiskScanService, type ScanResult } from "../mediafiles/library-scan.js";
+import { PhaseTimer, type PhaseTimings } from "../commands/phase-timer.js";
 import { parseScanFileFilter } from "../mediafiles/scan-file-filter.js";
 import { CurationService } from "./curation-service.js";
 import { DownloadMissingService, type DownloadMissingResult } from "./download-missing-service.js";
@@ -31,19 +32,6 @@ export interface ExecuteArtistPipelineOptions {
     isCancelled?: () => boolean;
 }
 
-export interface ArtistPipelinePhaseTimings {
-    totalMs: number;
-    metadataRefreshMs: number;
-    providerMatchingMs: number;
-    folderScanMs: number;
-    metadataBackfillMs: number;
-    curationMs: number;
-    queueDownloadsMs: number;
-    statsRefreshMs: number;
-    statsRefreshCount: number;
-    scanPhases?: ScanPhaseTimings;
-}
-
 export interface ArtistPipelineResult {
     artistId: string;
     artistMbid: string | null;
@@ -51,7 +39,7 @@ export interface ArtistPipelineResult {
     isNewArtist: boolean;
     scanResult?: ScanResult;
     downloadsQueued?: DownloadMissingResult;
-    phaseTimings?: ArtistPipelinePhaseTimings;
+    phaseTimings?: PhaseTimings;
 }
 
 export class ArtistPipelineService {
@@ -67,30 +55,12 @@ export class ArtistPipelineService {
     }
 
     static async executePipeline(options: ExecuteArtistPipelineOptions): Promise<ArtistPipelineResult> {
-        const pipelineStart = performance.now();
-        const roundMs = (ms: number) => Math.round(Math.max(0, ms) * 100) / 100;
-        const phaseTimings: ArtistPipelinePhaseTimings = {
-            totalMs: 0,
-            metadataRefreshMs: 0,
-            providerMatchingMs: 0,
-            folderScanMs: 0,
-            metadataBackfillMs: 0,
-            curationMs: 0,
-            queueDownloadsMs: 0,
-            statsRefreshMs: 0,
-            statsRefreshCount: 0,
-        };
-        const refreshStatsTimed = async (id: string) => {
-            const start = performance.now();
-            await ArtistStatisticsService.refreshAsync([id]);
-            phaseTimings.statsRefreshMs = roundMs(phaseTimings.statsRefreshMs + (performance.now() - start));
-            phaseTimings.statsRefreshCount += 1;
-        };
-        const finalizeTimings = () => {
-            phaseTimings.totalMs = roundMs(performance.now() - pipelineStart);
-            return phaseTimings;
-        };
+        const timer = new PhaseTimer();
+        const result = await this.runPipeline(options, timer);
+        return { ...result, phaseTimings: timer.finish() };
+    }
 
+    private static async runPipeline(options: ExecuteArtistPipelineOptions, timer: PhaseTimer): Promise<ArtistPipelineResult> {
         const { artistId, workflow } = options;
         const artistName = options.artistName || artistId;
         const phases = getArtistWorkflowPhases(workflow);
@@ -101,8 +71,7 @@ export class ArtistPipelineService {
         // ---------------------------------------------------------------------
         // Phase 1: Metadata Refresh
         // ---------------------------------------------------------------------
-        let phaseStart = performance.now();
-        const refreshResult = await RefreshArtistService.refreshArtist(artistId, {
+        const refreshResult = await timer.time("metadataRefreshMs", () => RefreshArtistService.refreshArtist(artistId, {
             monitorArtist: options.monitorArtist ?? phases.monitorArtist,
             monitorAlbums: options.monitorAlbums ?? (phases.curate || phases.backfillMetadata || phases.queueDownloads),
             hydrateCatalog: options.hydrateCatalog ?? phases.refreshMetadata,
@@ -119,10 +88,9 @@ export class ArtistPipelineService {
                     options.onProgress?.(progress, `refreshing metadata (${index}/${total})`);
                 }
             },
-        });
-        phaseTimings.metadataRefreshMs = roundMs(performance.now() - phaseStart);
+        }));
 
-        await refreshStatsTimed(artistId);
+        await timer.time("artistStatsMs", () => ArtistStatisticsService.refreshAsync([artistId]));
 
         if (isCancelled()) {
             return {
@@ -130,7 +98,6 @@ export class ArtistPipelineService {
                 artistMbid: refreshResult.artistMbid,
                 metadataChanged: refreshResult.metadataChanged,
                 isNewArtist: refreshResult.isNewArtist,
-                phaseTimings: finalizeTimings(),
             };
         }
 
@@ -143,7 +110,6 @@ export class ArtistPipelineService {
                 artistMbid: refreshResult.artistMbid,
                 metadataChanged: refreshResult.metadataChanged,
                 isNewArtist: refreshResult.isNewArtist,
-                phaseTimings: finalizeTimings(),
             };
         }
 
@@ -152,8 +118,7 @@ export class ArtistPipelineService {
         // ---------------------------------------------------------------------
         options.onProgress?.(25, "matching provider availability");
 
-        phaseStart = performance.now();
-        await RefreshArtistService.matchArtistProviders(
+        await timer.time("providerMatchingMs", () => RefreshArtistService.matchArtistProviders(
             artistId,
             refreshResult.artistMbid ?? null,
             {
@@ -198,14 +163,13 @@ export class ArtistPipelineService {
                 },
             },
             refreshResult.shouldHydrateCatalog,
-        );
+        ));
 
         if (refreshResult.shouldHydrateCatalog) {
             await withSqliteWriteGate(() => RefreshArtistService.markArtistRefreshComplete(artistId), "artist-pipeline:refresh-complete");
         }
-        phaseTimings.providerMatchingMs = roundMs(performance.now() - phaseStart);
 
-        await refreshStatsTimed(artistId);
+        await timer.time("artistStatsMs", () => ArtistStatisticsService.refreshAsync([artistId]));
 
         if (isCancelled()) {
             return {
@@ -213,7 +177,6 @@ export class ArtistPipelineService {
                 artistMbid: refreshResult.artistMbid,
                 metadataChanged: refreshResult.metadataChanged,
                 isNewArtist: refreshResult.isNewArtist,
-                phaseTimings: finalizeTimings(),
             };
         }
 
@@ -244,8 +207,7 @@ export class ArtistPipelineService {
                 "matched",
             );
 
-            phaseStart = performance.now();
-            scanResult = await DiskScanService.scan({
+            scanResult = await timer.time("folderScanMs", () => DiskScanService.scan({
                 artistIds: [artistId],
                 filter,
                 trackUnmappedFiles: true,
@@ -253,27 +215,22 @@ export class ArtistPipelineService {
                     const p = Math.min(72, 55 + Math.round((event.progress / 100) * 17));
                     options.onProgress?.(p, `scanning files - ${event.message}`);
                 },
-            });
-            phaseTimings.folderScanMs = roundMs(performance.now() - phaseStart);
-            if (scanResult.phaseTimings) {
-                phaseTimings.scanPhases = scanResult.phaseTimings;
-            }
+            }));
+            timer.merge(scanResult.phaseTimings);
 
             if (!options.skipMetadataBackfill) {
                 options.onProgress?.(72, "backfilling metadata files");
-                phaseStart = performance.now();
                 try {
-                    await DiskScanService.fillMissingMetadataFiles(
+                    await timer.time("sidecarBackfillMs", () => DiskScanService.fillMissingMetadataFiles(
                         artistId,
                         (message) => options.onProgress?.(72, `backfilling metadata files - ${message}`),
-                    );
+                    ));
                 } catch (error) {
                     console.warn(`[ArtistPipelineService] Failed to backfill metadata files for artist ${artistId}:`, error);
                 }
-                phaseTimings.metadataBackfillMs = roundMs(performance.now() - phaseStart);
             }
 
-            await refreshStatsTimed(artistId);
+            await timer.time("artistStatsMs", () => ArtistStatisticsService.refreshAsync([artistId]));
 
             if (isCancelled()) {
                 return {
@@ -282,7 +239,6 @@ export class ArtistPipelineService {
                     metadataChanged: refreshResult.metadataChanged,
                     isNewArtist: refreshResult.isNewArtist,
                     scanResult,
-                    phaseTimings: finalizeTimings(),
                 };
             }
 
@@ -307,10 +263,8 @@ export class ArtistPipelineService {
         if (phases.curate) {
             options.onProgress?.(75, "applying release monitoring rules");
 
-            phaseStart = performance.now();
-            await CurationService.processAll(artistId);
-            phaseTimings.curationMs = roundMs(performance.now() - phaseStart);
-            await refreshStatsTimed(artistId);
+            await timer.time("curationMs", () => CurationService.processAll(artistId));
+            await timer.time("artistStatsMs", () => ArtistStatisticsService.refreshAsync([artistId]));
 
             if (isCancelled()) {
                 return {
@@ -319,7 +273,6 @@ export class ArtistPipelineService {
                     metadataChanged: refreshResult.metadataChanged,
                     isNewArtist: refreshResult.isNewArtist,
                     scanResult,
-                    phaseTimings: finalizeTimings(),
                 };
             }
 
@@ -342,12 +295,10 @@ export class ArtistPipelineService {
         let downloadsQueued: DownloadMissingResult | undefined;
         if (phases.queueDownloads && workflow === "monitoring-intake") {
             options.onProgress?.(90, "checking and queueing missing downloads");
-            phaseStart = performance.now();
-            downloadsQueued = await retrySqliteBusyAsync(
+            downloadsQueued = await timer.time("queueDownloadsMs", () => retrySqliteBusyAsync(
                 () => DownloadMissingService.queueMonitoredItems(artistId),
-            );
-            phaseTimings.queueDownloadsMs = roundMs(performance.now() - phaseStart);
-            await refreshStatsTimed(artistId);
+            ));
+            await timer.time("artistStatsMs", () => ArtistStatisticsService.refreshAsync([artistId]));
             const total = (downloadsQueued?.albums ?? 0) + (downloadsQueued?.tracks ?? 0) + (downloadsQueued?.videos ?? 0);
             options.onProgress?.(
                 100,
@@ -368,7 +319,6 @@ export class ArtistPipelineService {
             isNewArtist: refreshResult.isNewArtist,
             scanResult,
             downloadsQueued,
-            phaseTimings: finalizeTimings(),
         };
     }
 }

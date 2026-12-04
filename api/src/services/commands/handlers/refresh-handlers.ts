@@ -18,7 +18,7 @@ import type { CommandHandler } from "./handler-context.js";
 import { ArtistPipelineService } from "../../music/artist-pipeline-service.js";
 
 export const handleRefreshArtist: CommandHandler<"RefreshArtist"> = async (job, ctx) => {
-    const result = await ArtistPipelineService.executePipeline({
+    const { phaseTimings } = await ArtistPipelineService.executePipeline({
         artistId: job.payload.artistId,
         artistName: job.payload.artistName,
         workflow: job.payload.workflow,
@@ -42,14 +42,10 @@ export const handleRefreshArtist: CommandHandler<"RefreshArtist"> = async (job, 
             });
         },
     });
-    if (job.id > 0 && result.phaseTimings) {
-        await withSqliteWriteGate(() => {
-            CommandQueueManager.updateState(job.id, {
-                workerId: job.worker_id ?? undefined,
-                payloadPatch: { phaseTimings: result.phaseTimings as unknown as Record<string, unknown> },
-            });
-        }, "refresh:phase-timings");
-    }
+    await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
+        workerId: job.worker_id ?? undefined,
+        payloadPatch: { phaseTimings },
+    }), "refresh:phase-timings");
 };
 
 export const handleMatchArtistProviders: CommandHandler<"MatchArtistProviders"> = async (job, ctx) => {

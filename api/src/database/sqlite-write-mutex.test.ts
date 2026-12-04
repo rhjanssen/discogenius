@@ -365,3 +365,23 @@ test("per-label write-lock hold stats track grants, hold durations, and sort wor
     Date.now = actualNow;
   }
 });
+
+test("ungated SQL labels fold to verb + table and long labels keep one slot", () => {
+  resetSqliteWriteMutexStatsForTests();
+  const longLabel = `artwork:${"é".repeat(120)}`;
+  try {
+    withSqliteWriteMutexSync(() => {}, "UPDATE TrackFiles SET quality = ? WHERE id = ?");
+    withSqliteWriteMutexSync(() => {}, "\n  update   TrackFiles\n SET modified_at = ? WHERE id = ?");
+    withSqliteWriteMutexSync(() => {}, 'INSERT OR IGNORE INTO "UnmappedFiles" (file_path) VALUES (?)');
+    withSqliteWriteMutexSync(() => {}, longLabel);
+    withSqliteWriteMutexSync(() => {}, longLabel);
+
+    const grantsByLabel = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+    assert.equal(grantsByLabel["sql:UPDATE TrackFiles"], 2);
+    assert.equal(grantsByLabel["sql:INSERT OR IGNORE INTO UnmappedFiles"], 1);
+    const longEntries = Object.entries(grantsByLabel).filter(([label]) => label.startsWith("artwork:"));
+    assert.deepEqual(longEntries.map(([, grants]) => grants), [2]);
+  } finally {
+    resetSqliteWriteMutexStatsForTests();
+  }
+});

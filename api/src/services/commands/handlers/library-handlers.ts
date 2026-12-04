@@ -1,6 +1,6 @@
 import { db, withSqliteWriteGate } from "../../../database.js";
 import { getConfigSection } from "../../config/config.js";
-import { DiskScanService, emptyScanPhaseTimings, mergeScanPhaseTimings, type ScanResult } from "../../mediafiles/library-scan.js";
+import { DiskScanService } from "../../mediafiles/library-scan.js";
 import { parseScanFileFilter } from "../../mediafiles/scan-file-filter.js";
 import { MoveArtistService } from "../../mediafiles/move-artist-service.js";
 import { RenameTrackFileService } from "../../mediafiles/rename-track-file-service.js";
@@ -13,8 +13,10 @@ import { resolveArtistMetadataId } from "../../music/managed-artists.js";
 import { appEvents, AppEvent } from "../app-events.js";
 import { CommandTrigger } from "../command-trigger.js";
 import { CommandQueueManager } from "../command-queue-manager.js";
+import type { ScanResult } from "../../mediafiles/library-scan.js";
 import type { CommandHandler } from "./handler-context.js";
 import { runRetagWorkUnit } from "../retag-work.js";
+import { addPhaseTimings, PhaseTimer } from "../phase-timer.js";
 import { runRenameWorkUnit } from "../rename-work.js";
 import { fileCheckpointResumePrefix } from "../command-file-checkpoint.js";
 import { runScanWorkUnit } from "../scan-work.js";
@@ -74,53 +76,37 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
         perArtist ? "matched" : "known",
     );
 
-    const roundMs = (ms: number) => Math.round(Math.max(0, ms) * 100) / 100;
-    const extraCleanupTimings = emptyScanPhaseTimings();
     const baseLabel = perArtist ? ctx.formatWorkflowCommandLabel(job, "Rescan folders") : "Scanning library root folders";
     const scanResult = await runScanWorkUnit(job,
         () => perArtist ? artistIds : DiskScanService.getScanArtistIds(),
         async (artistId, cursor, total) => {
-            const artistUnitStart = performance.now();
+            const timer = new PhaseTimer();
             const progress = (fraction: number) => Math.floor(5 + ((cursor + fraction) / Math.max(total, 1)) * 85);
-            const result = await DiskScanService.scan({
+            const result = await timer.time("folderScanMs", () => DiskScanService.scan({
                 artistIds: [artistId], filter,
                 trackUnmappedFiles: job.payload.trackUnmappedFiles ?? true,
                 onProgress: event => ctx.updateCommandDescription(job, {
                     progress: progress(Math.max(0, Math.min(1, event.progress / 100)) * 0.8),
                     description: `${baseLabel} - ${event.message} (${cursor + 1}/${total})`,
                 }),
-            });
-            const sidecarStart = performance.now();
-            await fillSidecarMetadata([artistId], job.payload.skipMetadataBackfill,
-                description => ctx.updateCommandDescription(job, { progress: progress(0.85), description }), baseLabel);
-            const sidecarBackfillMs = roundMs(performance.now() - sidecarStart);
+            }));
+            timer.merge(result.phaseTimings);
+            await timer.time("sidecarBackfillMs", () => fillSidecarMetadata([artistId], job.payload.skipMetadataBackfill,
+                description => ctx.updateCommandDescription(job, { progress: progress(0.85), description }), baseLabel));
             ctx.updateCommandDescription(job, {
                 progress: progress(0.95), description: `${baseLabel} - updating artist statistics (${cursor + 1}/${total})`,
             });
-            const statsStart = performance.now();
-            await ArtistStatisticsService.refreshAsync([artistId]);
-            const artistStatsMs = roundMs(performance.now() - statsStart);
-            const timings = result.phaseTimings ?? emptyScanPhaseTimings();
-            timings.sidecarBackfillMs = sidecarBackfillMs;
-            timings.artistStatsMs = artistStatsMs;
-            timings.totalMs = roundMs(performance.now() - artistUnitStart);
-            result.phaseTimings = timings;
+            await timer.time("artistStatsMs", () => ArtistStatisticsService.refreshAsync([artistId]));
             ctx.updateCommandDescription(job, { progress: progress(1), description: `${baseLabel} - processed ${cursor + 1}/${total} artists` });
-            return result;
+            return { ...result, phaseTimings: timer.finish() };
         },
-        perArtist ? null : async () => {
+        perArtist ? null : async (timer) => {
             if (job.payload.trackUnmappedFiles !== false) {
-                const invStart = performance.now();
-                await runRootInventoryWorkUnit(job, ctx);
-                extraCleanupTimings.rootInventoryMs = roundMs((extraCleanupTimings.rootInventoryMs ?? 0) + (performance.now() - invStart));
+                await timer.time("rootInventoryMs", () => runRootInventoryWorkUnit(job, ctx));
             }
-            const pruneStart = performance.now();
-            const pruned = await DiskScanService.pruneUnmappedFiles();
-            extraCleanupTimings.pruneUnmappedMs = roundMs(extraCleanupTimings.pruneUnmappedMs + (performance.now() - pruneStart));
+            const pruned = await timer.time("pruneUnmappedMs", () => DiskScanService.pruneUnmappedFiles());
             if (job.payload.trackUnmappedFiles !== false) {
-                const recheckStart = performance.now();
-                await new UnmappedFilesService().recheckExistingUnmappedFiles();
-                extraCleanupTimings.recheckUnmappedMs = roundMs((extraCleanupTimings.recheckUnmappedMs ?? 0) + (performance.now() - recheckStart));
+                await timer.time("recheckUnmappedMs", () => new UnmappedFilesService().recheckExistingUnmappedFiles());
             }
             return pruned;
         },
@@ -135,28 +121,14 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
         ) : undefined,
     );
 
+    const tailTimer = new PhaseTimer();
     if (perArtist && job.payload.trackUnmappedFiles !== false) {
-        const recheckStart = performance.now();
-        await new UnmappedFilesService().recheckExistingUnmappedFiles({ artistIds });
-        extraCleanupTimings.recheckUnmappedMs = roundMs((extraCleanupTimings.recheckUnmappedMs ?? 0) + (performance.now() - recheckStart));
+        await tailTimer.time("recheckUnmappedMs", () => new UnmappedFilesService().recheckExistingUnmappedFiles({ artistIds }));
     }
-
-    const finalPhaseTimings = mergeScanPhaseTimings(
-        scanResult.phaseTimings ? { ...scanResult.phaseTimings } : emptyScanPhaseTimings(),
-        {
-            pruneUnmappedMs: extraCleanupTimings.pruneUnmappedMs,
-            rootInventoryMs: extraCleanupTimings.rootInventoryMs,
-            recheckUnmappedMs: extraCleanupTimings.recheckUnmappedMs,
-        },
-    );
-    if (job.id > 0) {
-        await withSqliteWriteGate(() => {
-            CommandQueueManager.updateState(job.id, {
-                workerId: job.worker_id ?? undefined,
-                payloadPatch: { phaseTimings: finalPhaseTimings as unknown as Record<string, unknown> },
-            });
-        }, "scan:phase-timings");
-    }
+    await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
+        workerId: job.worker_id ?? undefined,
+        payloadPatch: { phaseTimings: addPhaseTimings({ ...scanResult.phaseTimings }, tailTimer.finish()) },
+    }), "scan:phase-timings");
 
     const reviewFiles = (CommandQueueManager.get(job.id)?.payload.rootInventory?.reviewFiles ?? 0)
         + (scanResult.discovery?.reviewFilesAdded ?? 0);

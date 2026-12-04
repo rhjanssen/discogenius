@@ -43,7 +43,7 @@ async function checkpoint(job: ReturnType<typeof claim>, callback: () => Promise
 test("scan checkpoints release disk admission and retain exact scope and counts after reopen", async () => {
     const job = claim("scan-one");
     const visited: string[] = [];
-    const scan = async (id: string) => { visited.push(id); return result(); };
+    const scan = async (id: string) => { visited.push(id); return { ...result(), phaseTimings: { indexNewFilesMs: 7, totalMs: 10 } }; };
     let cleanups = 0;
     const cleanup = async () => { cleanups++; return 5; };
     await checkpoint(job, () => work.runScanWorkUnit(job, () => ["Bastille", "Bakermat", "Bastille"], scan, cleanup));
@@ -55,8 +55,10 @@ test("scan checkpoints release disk admission and retain exact scope and counts 
     const noReselect = () => { throw new Error("Scope must not change between units"); };
     await checkpoint(second, () => work.runScanWorkUnit(second, noReselect, scan, cleanup));
     const third = claimExisting(job.id, "scan-cleanup");
-    assert.deepEqual(await work.runScanWorkUnit(third, noReselect, scan, cleanup),
-        { artists: 2, orphansRemoved: 2, filesIndexed: 4, filesUpdated: 6, downloadFlagsReset: 8, unmappedOrphans: 5 });
+    const { phaseTimings, ...counts } = await work.runScanWorkUnit(third, noReselect, scan, cleanup);
+    assert.deepEqual(counts, { artists: 2, orphansRemoved: 2, filesIndexed: 4, filesUpdated: 6, downloadFlagsReset: 8, unmappedOrphans: 5 });
+    assert.equal(phaseTimings?.indexNewFilesMs, 14, "each artist's phases are summed across continuations");
+    assert.ok(phaseTimings!.totalMs >= 20);
     assert.deepEqual(visited, ["Bastille", "Bakermat"]);
     assert.equal(cleanups, 1);
     assert.equal(await context.persistCommandOutcome(third, null), "completed");
@@ -78,8 +80,9 @@ test("new-artist discovery settles once before resumable inventory across databa
     const discovery = { knownFolders: 0, totalFolders: 1, artistsAdded: [], unmatchedFolders: ["Unknown"], reviewFilesAdded: 1 };
     const discover = async () => { discoveries++; return discovery; };
     const scan = async () => { throw new Error("No known artists should be scanned"); };
-    const cleanup = async () => {
+    const cleanup = async (timer: import("./phase-timer.js").PhaseTimer) => {
         inventories++;
+        await timer.time("rootInventoryMs", () => new Promise((resolve) => setTimeout(resolve, 20)));
         if (inventories === 1) {
             const { CommandContinuation } = await import("./command-continuation.js");
             throw new CommandContinuation({});
@@ -94,6 +97,8 @@ test("new-artist discovery settles once before resumable inventory across databa
     const third = claimExisting(job.id, "inventory-last");
     const result = await work.runScanWorkUnit(third, () => [], scan, cleanup, discover);
     assert.deepEqual(result.discovery, discovery);
+    assert.ok(result.phaseTimings!.rootInventoryMs >= 39, "a continued inventory slice keeps its time");
+    assert.equal(typeof result.phaseTimings!.discoveryMs, "number");
     assert.equal(discoveries, 1, "continuations must not repeat artist discovery or imports");
     assert.equal(inventories, 2);
     assert.equal(queue.CommandQueueManager.get(job.id)!.payload.scanWork!.cleanupDone, true);

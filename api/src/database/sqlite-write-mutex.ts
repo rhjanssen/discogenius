@@ -44,7 +44,7 @@ const QUEUE_START = LONGEST_LABEL_INDEX + LABEL_CELLS;
 const QUEUE_CAPACITY = 256;
 const SLOT_CELLS = 2 + LABEL_CELLS;
 const LABEL_STATS_START = QUEUE_START + QUEUE_CAPACITY * SLOT_CELLS;
-const LABEL_STATS_CAPACITY = 128;
+const LABEL_STATS_CAPACITY = 512;
 const LABEL_STAT_LABEL_CELLS = 24;
 const LABEL_STAT_CELLS = 6 + LABEL_STAT_LABEL_CELLS;
 const MUTEX_BYTE_LENGTH = (LABEL_STATS_START + LABEL_STATS_CAPACITY * LABEL_STAT_CELLS) * Int32Array.BYTES_PER_ELEMENT;
@@ -246,43 +246,55 @@ function saturatedAdd(view: Int32Array, index: number, delta: number): void {
   Atomics.store(view, index, next);
 }
 
-/**
- * Record per-label hold/wait stats in the SharedArrayBuffer.
- * Called exclusively while OWNER_INDEX === -ownerToken, so no other writer can race here.
- */
-function recordLabelHoldStats(view: Int32Array, rawLabel: string, heldMs: number, waitedMs: number): void {
-  const label = (rawLabel || "unlabelled").slice(0, LABEL_STAT_LABEL_CELLS * 4 - 1);
-  let targetBase = -1;
-  const overflowSlot = LABEL_STATS_CAPACITY - 1;
+const SQL_LABEL = /^\s*(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM|WITH|CREATE|DROP|ALTER|PRAGMA|SELECT)\s+([\w."]+)?/i;
 
-  for (let i = 0; i < overflowSlot; i++) {
-    const base = LABEL_STATS_START + i * LABEL_STAT_CELLS;
-    const state = Atomics.load(view, base);
-    if (state === 0) {
-      writeLabel(view, base + 6, label, LABEL_STAT_LABEL_CELLS);
-      Atomics.store(view, base, 1);
-      targetBase = base;
-      break;
+/** Ungated `stmt.run()` passes its SQL as the label; fold it to verb + table so the set stays bounded. */
+function statsLabel(label: string | null): string {
+  if (!label) return "unlabelled";
+  const sql = SQL_LABEL.exec(label);
+  const verb = sql?.[1].toUpperCase().replace(/\s+/g, " ");
+  const name = sql ? `sql:${verb}${sql[2] && verb !== "WITH" ? ` ${sql[2].replace(/"/g, "")}` : ""}` : label;
+  // Keep only whole characters that fit the slot, so the stored label reads back equal to this key.
+  const bytes = new Uint8Array(LABEL_STAT_LABEL_CELLS * 4 - 1);
+  return new TextDecoder().decode(bytes.subarray(0, new TextEncoder().encodeInto(name, bytes).written));
+}
+
+/** Per-thread label -> slot cache. Slots never move until a test reset, which the label check catches. */
+const labelSlotCache = new Map<string, number>();
+
+/** Runs inside the release critical section (OWNER_INDEX is -ownerToken), so slot allocation cannot race. */
+function recordLabelHoldStats(view: Int32Array, label: string, heldMs: number, waitedMs: number): void {
+  let base = labelSlotCache.get(label);
+  if (base === undefined || Atomics.load(view, base) === 0 || readLabel(view, base + 6, LABEL_STAT_LABEL_CELLS) !== label) {
+    base = undefined;
+    const overflow = LABEL_STATS_START + (LABEL_STATS_CAPACITY - 1) * LABEL_STAT_CELLS;
+    for (let candidate = LABEL_STATS_START; candidate < overflow; candidate += LABEL_STAT_CELLS) {
+      if (Atomics.load(view, candidate) === 0) {
+        writeLabel(view, candidate + 6, label, LABEL_STAT_LABEL_CELLS);
+        Atomics.store(view, candidate, 1);
+        base = candidate;
+        break;
+      }
+      if (readLabel(view, candidate + 6, LABEL_STAT_LABEL_CELLS) === label) {
+        base = candidate;
+        break;
+      }
     }
-    if (readLabel(view, base + 6, LABEL_STAT_LABEL_CELLS) === label) {
-      targetBase = base;
-      break;
+    if (base === undefined) {
+      base = overflow;
+      if (Atomics.load(view, base) === 0) {
+        writeLabel(view, base + 6, "<other>", LABEL_STAT_LABEL_CELLS);
+        Atomics.store(view, base, 1);
+      }
+    } else {
+      labelSlotCache.set(label, base);
     }
   }
-
-  if (targetBase < 0) {
-    targetBase = LABEL_STATS_START + overflowSlot * LABEL_STAT_CELLS;
-    if (Atomics.load(view, targetBase) === 0) {
-      writeLabel(view, targetBase + 6, "<other>", LABEL_STAT_LABEL_CELLS);
-      Atomics.store(view, targetBase, 1);
-    }
-  }
-
-  saturatedAdd(view, targetBase + 1, 1);
-  saturatedAdd(view, targetBase + 2, heldMs);
-  atomicMax(view, targetBase + 3, heldMs);
-  saturatedAdd(view, targetBase + 4, waitedMs);
-  atomicMax(view, targetBase + 5, waitedMs);
+  saturatedAdd(view, base + 1, 1);
+  saturatedAdd(view, base + 2, heldMs);
+  atomicMax(view, base + 3, heldMs);
+  saturatedAdd(view, base + 4, waitedMs);
+  atomicMax(view, base + 5, waitedMs);
 }
 
 function busyError(): Error & { code: string } {
@@ -360,14 +372,14 @@ function recordMutexReleased(view: Int32Array): void {
     const releasedAt = Date.now();
     const heldMs = Math.max(0, releasedAt - (acquiredAt * 1000 + millisecond));
     const slot = Atomics.load(view, HELD_SLOT_INDEX);
-    const label = (slot ? readLabel(view, slot + 2) : null) || "unlabelled";
+    const label = slot ? readLabel(view, slot + 2) : null;
     Atomics.store(view, LAST_RELEASED_AT_SECONDS_INDEX, Math.floor(releasedAt / 1000));
     Atomics.store(view, LAST_RELEASED_AT_MILLISECOND_INDEX, releasedAt % 1000);
     Atomics.store(view, LAST_HOLD_MS_INDEX, Math.min(heldMs, 0x7fffffff));
     saturatedAdd(view, TOTAL_HOLD_MS_INDEX, heldMs);
-    recordLabelHoldStats(view, label, Math.min(heldMs, 0x7fffffff), waitedMs);
+    recordLabelHoldStats(view, statsLabel(label), Math.min(heldMs, 0x7fffffff), waitedMs);
     if (heldMs >= Atomics.load(view, MAX_HOLD_MS_INDEX)) {
-      writeLabel(view, LONGEST_LABEL_INDEX, label);
+      writeLabel(view, LONGEST_LABEL_INDEX, label ?? "");
       atomicMax(view, MAX_HOLD_MS_INDEX, heldMs);
     }
   }

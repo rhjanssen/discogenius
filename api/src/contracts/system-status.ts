@@ -99,12 +99,12 @@ export interface RuntimeDiagnosticsContract {
       heldForMs: number;
       queueDepth: number;
       maxWaitMs: number;
-      totalHoldMs?: number;
-      averageHoldMs?: number;
+      totalHoldMs: number;
+      averageHoldMs: number;
       longestHoldMs: number;
       heldByLabel: string | null;
       longestHoldLabel: string | null;
-      byLabel?: Array<{
+      byLabel: Array<{
         label: string;
         grants: number;
         totalHoldMs: number;

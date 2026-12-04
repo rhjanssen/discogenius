@@ -1,11 +1,11 @@
 # Session Handoff
 
-- **Branch**: `cursor/apple-hold-clear-7af7`, from `main` (`dd0d98b1`, release 2.27.5).
+- **Branch**: `agent/issue-208` (issue #208, Phase 1.1 measurements), from `main` `ea72181a`. Gemini's WIP commit `9c13c3e4` was reworked by Claude Code.
 - **Done**:
-  - A persisted Apple `needs_reauth` hold (including "decryption server is stuck") is cleared as soon as ports 10020 and 20020 accept, including on the first probe at startup and again when the startup grace ends. A real sign-in / CKC session error is not cleared just because the ports are open.
-  - No wrapper restart is requested during the first 20s after process start, and the supervisor (entrypoint v14) deletes a restart file left by the previous process before it starts the server.
-  - If Docker DNS returns only IPv6, the port check also tries the hostname as IPv4.
-- **Half-done**: none. Merged as #191 (`c3d283d0`). Release 2.27.6 follows on `main`.
-- **Verification**: Apple hold, preflight, port-check, and wrapper-script tests pass locally (23 + 14). `bash -n` on the generated entrypoint passes. Full `yarn ci` is the GitHub check.
-- **Live-verified**: not live-verified (cloud runner has no LAN access). Production report for 2.27.5: 1197 unconfirmed marks cleared; Apple stayed held on the pre-upgrade stuck error and one startup restart was logged.
-- **Open questions for PO**: none. After 2.27.6, pull the image and recreate the stack. The stuck hold clears on its own once the wrapper ports answer.
+  - One `PhaseTimer` (`api/src/services/commands/phase-timer.ts`) times scan, refresh and download phases. Commands store `payload.phaseTimings`, and `GET /api/v1/command` returns it as `phaseTimings`. Scan timings survive continuations, including root-inventory slices. The old `[DOWNLOAD-TIMING]` log line is gone.
+  - The write mutex records per-label grants, hold and wait (`runtime.commands.sqliteWriteLock.byLabel` in `/api/v1/system/status`). Raw-SQL labels collapse to `sql:<VERB> <Table>`. There are 512 slots, the last one is `<other>`.
+  - `hot-query-plans.test.ts` captures the SQL that 6 hot paths really prepare (scan, stats, tags/credits, curation, download-missing, queue; 83 statements) and EXPLAINs it. It lists 6 full scans that exist today in `KNOWN_FULL_SCANS`.
+  - Gemini's `api/scripts/measure-phase1.ts` was deleted. The read-back commands are in `docs/HEALTH_DIAGNOSTICS.md` ("Performance measurements").
+- **Half-done**: none.
+- **Live-verified**: not live-verified (cloud runner, no LAN). A LAN agent should run a Bastille + Bakermat refresh, a full scan and one download, then collect the numbers with the curl/jq and `docker exec` commands in `docs/HEALTH_DIAGNOSTICS.md`.
+- **Open questions for PO**: the full scans found here belong to 1.2, not this issue. The top one is that the active schema has no `TrackFiles(artist_metadata_id)` index, so a per-artist scan reads every file row three times. Which of them go into 1.2?
