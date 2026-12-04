@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.28.4] - 2026-12-04
+
+### Fixed
+
+- A busy database no longer fails scheduled work. Commands that can safely be retried (such as the scheduled download pass) now wait for the database and try again, without using up their retry attempts, instead of being marked as failed after a few busy moments. The queue shows "Waiting for the database to be free".
+- Imports now wait for the database before removing unmonitored files that a new download replaces, instead of silently skipping that clean-up when the database is busy. A busy database while retiring set-aside artwork is no longer reported as a problem; the next pass finishes it.
+- A download or artist refresh that touches an album while another download or import owns the same plan is now put back in the queue for a minute and retried, instead of ending as failed. A deferred download keeps its place in the download order. Deferrals are logged as a single line instead of a failure with a stack trace.
+
 ## [2.28.3] - 2026-12-04
 
 ### Added
