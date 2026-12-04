@@ -277,7 +277,7 @@ export class ArtworkMutationJournal {
         errors.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
         // A set-aside entry that fails again will not settle by retrying:
         // retire it and fetch replacement artwork instead.
-        if (wasSetAside) {
+        if (wasSetAside && !isSqliteBusyError(error)) {
           try { this.replaceSetAside(id); }
           catch (replaceError) {
             if (!isSqliteBusyError(replaceError)) errors.push(`${id}: replacement: ${replaceError instanceof Error ? replaceError.message : String(replaceError)}`);

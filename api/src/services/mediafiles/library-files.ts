@@ -3845,7 +3845,7 @@ export class LibraryFilesService {
    * After a successful import, delete unmonitored files whose recordings this
    * import covered. Does not scan the artist folder.
    */
-  static settleImportedRecordings(recordingIds: readonly number[]): void {
+  static async settleImportedRecordings(recordingIds: readonly number[]): Promise<void> {
     if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) return;
     const ids = [...new Set(recordingIds.filter((id) => Number.isInteger(id) && id > 0))];
     if (ids.length === 0) return;
@@ -3862,11 +3862,12 @@ export class LibraryFilesService {
     `).all(jsonList(ids), jsonList(ids)) as Array<{ mbid: string }>;
     for (const artist of artists) {
       if (!artist.mbid) continue;
-      this.pruneUnmonitoredFiles(artist.mbid, {
+      // Ungated deletes fail at once while a worker holds the shared writer.
+      await withSqliteWriteGate(() => this.pruneUnmonitoredFiles(artist.mbid, {
         mode: "coverage",
         recordingIds: ids,
         filesOnly: true,
-      });
+      }), "import:unmonitored-settlement");
     }
   }
 
