@@ -1,11 +1,21 @@
 # Session Handoff
 
-- **Branch**: `cursor/apple-hold-clear-7af7`, from `main` (`dd0d98b1`, release 2.27.5).
-- **Done**:
-  - A persisted Apple `needs_reauth` hold (including "decryption server is stuck") is cleared as soon as ports 10020 and 20020 accept, including on the first probe at startup and again when the startup grace ends. A real sign-in / CKC session error is not cleared just because the ports are open.
-  - No wrapper restart is requested during the first 20s after process start, and the supervisor (entrypoint v14) deletes a restart file left by the previous process before it starts the server.
-  - If Docker DNS returns only IPv6, the port check also tries the hostname as IPv4.
-- **Half-done**: none. Merged as #191 (`c3d283d0`). Release 2.27.6 follows on `main`.
-- **Verification**: Apple hold, preflight, port-check, and wrapper-script tests pass locally (23 + 14). `bash -n` on the generated entrypoint passes. Full `yarn ci` is the GitHub check.
-- **Live-verified**: not live-verified (cloud runner has no LAN access). Production report for 2.27.5: 1197 unconfirmed marks cleared; Apple stayed held on the pre-upgrade stuck error and one startup restart was logged.
-- **Open questions for PO**: none. After 2.27.6, pull the image and recreate the stack. The stuck hold clears on its own once the wrapper ports answer.
+- **Branch**: `agent/issue-218`, from `main` (`e2568e86`). Issue #218: product vision and target architecture.
+- **Done**: `docs/design-review/2026-12-product-vision.md` (docs only). It covers:
+  - Garrett's five planes (strategy, scope inventory, structure and flows, ASCII/Mermaid wireframes per page, Fluent v9 + UltraBlur surface).
+  - The backend diagnosis of lock-ups, inefficient reads and writes, and missing caching, with `file:line` from our code, `.ref_lidarr` and `.ref_aurral`, and the #217 numbers.
+  - The target data-access and job architecture, and a per-module remove / rewrite / keep table.
+  - A 30-slice roadmap with acceptance criteria and measurements, and the fit of PRs #211, #212, #213, #217 and #201.
+  - It supersedes the synthesis §4 phase list. The decisions file stays binding.
+- **Half-done**: none.
+- **Verification**:
+  - One new measurement: preparing a statement per call (our pattern) against reusing it, through the real `db` proxy on the active schema, 20,000 iterations each. Simple lookup 8.6 µs vs 2.7 µs; 4-table join 32.2 µs vs 3.2 µs. The script was `/tmp/dgbench/prep.ts` and is not committed.
+  - `yarn ci`: see the PR body.
+- **Live-verified**: not live-verified (cloud runner, no LAN, no provider tokens).
+- **Open questions for PO** (doc §12):
+  1. Running and queued commands under System → Tasks (Lidarr) instead of Activity?
+  2. Route `/lists` instead of `/playlists`?
+  3. UltraBlur on heroes and Now Playing only, or also as a shell tint?
+  4. Accept the §1.3 success targets?
+  5. Writer thread decided only by the measurements (gate G1)?
+  - #212 needs its placeholder routes removed (doc §11, open PRs table).
