@@ -1,11 +1,16 @@
 # Session Handoff
 
-- **Branch**: `agent/issue-208` (issue #208, Phase 1.1 measurements), from `main` `ea72181a`. Gemini's WIP commit `9c13c3e4` was reworked by Claude Code.
+- **Branch**: `agent/issue-208` (issue #208, Phase 1.1 measurements), rebased on `main` `b5a0918b`. Gemini's and Claude's WIP commits are kept. Claude Code finished the work in `02c512f8` and this note.
 - **Done**:
-  - One `PhaseTimer` (`api/src/services/commands/phase-timer.ts`) times scan, refresh and download phases. Commands store `payload.phaseTimings`, and `GET /api/v1/command` returns it as `phaseTimings`. Scan timings survive continuations, including root-inventory slices. The old `[DOWNLOAD-TIMING]` log line is gone.
-  - The write mutex records per-label grants, hold and wait (`runtime.commands.sqliteWriteLock.byLabel` in `/api/v1/system/status`). Raw-SQL labels collapse to `sql:<VERB> <Table>`. There are 512 slots, the last one is `<other>`.
-  - `hot-query-plans.test.ts` captures the SQL that 6 hot paths really prepare (scan, stats, tags/credits, curation, download-missing, queue; 83 statements) and EXPLAINs it. It lists 6 full scans that exist today in `KNOWN_FULL_SCANS`.
-  - Gemini's `api/scripts/measure-phase1.ts` was deleted. The read-back commands are in `docs/HEALTH_DIAGNOSTICS.md` ("Performance measurements").
+  - `PhaseTimer` records phase timings for scan, refresh and download in `payload.phaseTimings`, and `GET /api/v1/command` returns them as `phaseTimings`.
+  - The write mutex keeps per-label hold and wait stats, readable at `runtime.commands.sqliteWriteLock.byLabel` in `/api/v1/system/status`.
+  - `hot-query-plans.test.ts` EXPLAINs the SQL that 7 hot paths prepare: refresh catalogue writes (new this session), scan, stats, tags/credits, curation, download-missing and queue. `KNOWN_FULL_SCANS` lists today's full scans.
+  - This session also fixed 17 download tests whose hand-built `ActiveDownload` had no `timer`, and an app typecheck fixture.
+  - Full `yarn ci` is green: 2884 tests, 2881 pass, 3 skipped, 0 fail, no retry pass.
+- **Live-verified (cloud runner, public catalogue, repo-local throwaway DB)**:
+  - Bastille and Bakermat intake refreshes, then one full `RescanFolders`, with timings and lock stats read back over the API. The numbers are in the PR.
+  - The library had no media files, so the scan numbers only prove the plumbing.
+  - Download was not live-verified: no provider tokens and no `tiddl`. It is covered by `download-phase-timings.test.ts`.
 - **Half-done**: none.
-- **Live-verified**: not live-verified (cloud runner, no LAN). A LAN agent should run a Bastille + Bakermat refresh, a full scan and one download, then collect the numbers with the curl/jq and `docker exec` commands in `docs/HEALTH_DIAGNOSTICS.md`.
-- **Open questions for PO**: the full scans found here belong to 1.2, not this issue. The top one is that the active schema has no `TrackFiles(artist_metadata_id)` index, so a per-artist scan reads every file row three times. Which of them go into 1.2?
+- **For a LAN agent**: run a Bastille and Bakermat refresh, a full scan and one download on the container, then collect the numbers with the commands in `docs/HEALTH_DIAGNOSTICS.md` ("Performance measurements").
+- **Open questions for PO**: which `KNOWN_FULL_SCANS` entries go into 1.2? The top one is the missing `TrackFiles(artist_metadata_id)` index, which the per-artist scan reads in full three times. The four refresh entries are FK child checks that exist only in the plan.
