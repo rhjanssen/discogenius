@@ -20,6 +20,7 @@ import {
   isSqliteWriteGateContended,
   isSqliteWriteMutexHeld,
   resetSqliteWriteGateContentionForTests,
+  resetSqliteWriteMutexStatsForTests,
   sqliteWriteMutexDiagnostics,
   sqliteWriteMutexWorkerData,
   withSqliteWriteMutexAsync,
@@ -320,5 +321,47 @@ test("write gate shield expires when hold duration exceeds shield cap", () => {
   } finally {
     Date.now = actualNow;
     resetSqliteWriteGateContentionForTests();
+  }
+});
+
+test("per-label write-lock hold stats track grants, hold durations, and sort worst offenders first", () => {
+  resetSqliteWriteMutexStatsForTests();
+  const actualNow = Date.now;
+  let now = 1_800_000_010_000;
+  Date.now = () => now;
+  try {
+    withSqliteWriteMutexSync(() => { now += 12; }, "scan:clear-unmapped");
+    withSqliteWriteMutexSync(() => { now += 18; }, "scan:clear-unmapped");
+    withSqliteWriteMutexSync(() => { now += 45; }, "curation:library");
+    withSqliteWriteMutexSync(() => { now += 5; }, "stats:refresh");
+
+    const diag = sqliteWriteMutexDiagnostics();
+    assert.equal(diag.grants, 4);
+    assert.equal(diag.totalHoldMs, 80);
+    assert.equal(diag.averageHoldMs, 20);
+    assert.equal(diag.longestHoldMs, 45);
+    assert.equal(diag.longestHoldLabel, "curation:library");
+    assert.deepEqual(
+      diag.byLabel.map((entry) => ({
+        label: entry.label,
+        grants: entry.grants,
+        totalHoldMs: entry.totalHoldMs,
+        maxHoldMs: entry.maxHoldMs,
+        averageHoldMs: entry.averageHoldMs,
+      })),
+      [
+        { label: "curation:library", grants: 1, totalHoldMs: 45, maxHoldMs: 45, averageHoldMs: 45 },
+        { label: "scan:clear-unmapped", grants: 2, totalHoldMs: 30, maxHoldMs: 18, averageHoldMs: 15 },
+        { label: "stats:refresh", grants: 1, totalHoldMs: 5, maxHoldMs: 5, averageHoldMs: 5 },
+      ],
+    );
+
+    resetSqliteWriteMutexStatsForTests();
+    const afterReset = sqliteWriteMutexDiagnostics();
+    assert.equal(afterReset.grants, 0);
+    assert.equal(afterReset.totalHoldMs, 0);
+    assert.deepEqual(afterReset.byLabel, []);
+  } finally {
+    Date.now = actualNow;
   }
 });

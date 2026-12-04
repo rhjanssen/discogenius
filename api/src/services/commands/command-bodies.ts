@@ -116,6 +116,7 @@ export interface ScanWorkCheckpoint {
     downloadFlagsReset: number; unmappedOrphans: number };
   cleanupDone: boolean;
   discovery?: import("../mediafiles/library-scan.js").DiscoveryResult;
+  phaseTimings?: import("../mediafiles/library-scan.js").ScanPhaseTimings;
 }
 
 export interface RootInventoryCheckpoint {
@@ -154,6 +155,7 @@ export interface CommandBodyCommon {
   restartResume?: FileWorkRestartResume;
   scanWork?: ScanWorkCheckpoint;
   rootInventory?: RootInventoryCheckpoint;
+  phaseTimings?: Record<string, unknown>;
   /** Library-wide rename or retag, one artist per queue turn. */
   libraryMaintenance?: {
     version: 1;

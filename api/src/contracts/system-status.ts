@@ -99,9 +99,21 @@ export interface RuntimeDiagnosticsContract {
       heldForMs: number;
       queueDepth: number;
       maxWaitMs: number;
+      totalHoldMs?: number;
+      averageHoldMs?: number;
       longestHoldMs: number;
       heldByLabel: string | null;
       longestHoldLabel: string | null;
+      byLabel?: Array<{
+        label: string;
+        grants: number;
+        totalHoldMs: number;
+        maxHoldMs: number;
+        averageHoldMs: number;
+        totalWaitMs: number;
+        maxWaitMs: number;
+        averageWaitMs: number;
+      }>;
     };
   } | null;
 }

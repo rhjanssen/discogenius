@@ -1,6 +1,6 @@
 import { withSqliteWriteGate } from "../../database.js";
 import { scanConfigRevision } from "./scan-config-revision.js";
-import type { DiscoveryResult, ScanResult } from "../mediafiles/library-scan.js";
+import { emptyScanPhaseTimings, mergeScanPhaseTimings, type DiscoveryResult, type ScanResult } from "../mediafiles/library-scan.js";
 import type { CommandModelOf } from "./command-model.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { CommandContinuation } from "./command-continuation.js";
@@ -29,7 +29,8 @@ export async function runScanWorkUnit(
     if (!plan) {
         plan = { version: 1, configRevision, artistIds: [...new Set(resolveIds())], cursor: 0,
             result: { artists: 0, orphansRemoved: 0, filesIndexed: 0, filesUpdated: 0, downloadFlagsReset: 0, unmappedOrphans: 0 },
-            cleanupDone: false };
+            cleanupDone: false,
+            phaseTimings: emptyScanPhaseTimings() };
         await persist();
     }
     if (plan.version !== 1 || !Array.isArray(plan.artistIds) || plan.artistIds.some(id => typeof id !== "string" || !id.trim())
@@ -48,19 +49,31 @@ export async function runScanWorkUnit(
             throw new Error("Invalid artist scan result");
         }
         for (const key of counters) plan.result[key] += result[key];
+        plan.phaseTimings = mergeScanPhaseTimings(plan.phaseTimings ?? emptyScanPhaseTimings(), result.phaseTimings);
         plan.cursor++;
         await persist();
         if (plan.cursor < plan.artistIds.length || cleanup) throw new CommandContinuation({});
     }
     if (discover && !plan.discovery) {
+        const discoverStart = performance.now();
         plan.discovery = await discover();
+        plan.phaseTimings = mergeScanPhaseTimings(plan.phaseTimings ?? emptyScanPhaseTimings(), {
+            discoveryMs: Math.round((performance.now() - discoverStart) * 100) / 100,
+        });
         await persist();
         throw new CommandContinuation({});
     }
     if (!plan.cleanupDone) {
-        if (cleanup) plan.result.unmappedOrphans += await cleanup();
+        if (cleanup) {
+            const cleanupStart = performance.now();
+            plan.result.unmappedOrphans += await cleanup();
+            plan.phaseTimings = mergeScanPhaseTimings(plan.phaseTimings ?? emptyScanPhaseTimings(), {
+                totalMs: Math.round((performance.now() - cleanupStart) * 100) / 100,
+            });
+        }
         plan.cleanupDone = true;
         await persist();
     }
-    return plan.discovery ? { ...plan.result, discovery: plan.discovery } : plan.result;
+    const baseResult: ScanResult = plan.phaseTimings ? { ...plan.result, phaseTimings: plan.phaseTimings } : plan.result;
+    return plan.discovery ? { ...baseResult, discovery: plan.discovery } : baseResult;
 }
