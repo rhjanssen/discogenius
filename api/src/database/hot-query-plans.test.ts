@@ -23,6 +23,8 @@ const { DownloadMissingService } = await import("../services/music/download-miss
 const { AudioTagService, readTrackArtistCreditNames, readRecordingArtistCreditNames } = await import("../services/mediafiles/audio-tag-service.js");
 const { CommandQueueManager } = await import("../services/commands/command-queue-manager.js");
 const { CommandNames } = await import("../services/commands/command-names.js");
+const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");
+const { catalogProviderRegistry } = await import("../services/catalog/index.js");
 
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
@@ -44,6 +46,16 @@ const SMALL_TABLES = new Set(["Libraries", "config", "quality_profiles"]);
  * when a listed scan no longer happens, and when an unlisted one appears.
  */
 const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: string }> = [
+  ...([
+    ["TrackFiles", "ArtistMetadata"],
+    ["ArtistReleaseGroupCuration", "Albums"],
+    ["LibraryCurationOutcomes", "Albums"],
+    ["LibraryUserExclusions", "AlbumEditions"],
+  ] as const).map(([table, parent]) => ({
+    path: "refresh", table, sql: new RegExp(`^INSERT INTO ${parent} \\(`),
+    why: `The ${parent} upsert compiles the ${table} foreign-key child check, and that child column has no leading index. `
+      + "SQLite runs a parent-insert child check only while deferred FK violations are outstanding, so this one is in the plan but not run today.",
+  })),
   { path: "scan", table: "TrackFiles", sql: /FROM TrackFiles WHERE artist_metadata_id = \?/,
     why: "The active schema has no TrackFiles(artist_metadata_id) index. Each per-artist scan reads every file row three times." },
   { path: "artist statistics", table: "LibraryAlbums", sql: /library_state AS \( SELECT library_group\.release_group_id/,
@@ -58,7 +70,33 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Queue stats count every command row, history included." },
 ];
 
+/** Refresh writes the catalogue it fetched; the stub stands in for the network fetch only. */
+async function refreshCatalog(): Promise<void> {
+  const original = catalogProviderRegistry.getActive;
+  catalogProviderRegistry.getActive = () => ({
+    getArtist: async (mbid: string) => ({
+      id: mbid, artistname: "Plan Artist", sortname: "Artist, Plan", type: "Group",
+      images: [{ CoverType: "Poster", Url: "https://example.invalid/a.jpg" }],
+      Albums: [{ Id: "plan-rg-2", Title: "Second", Type: "Album", SecondaryTypes: [], ReleaseDate: "2020-01-01" }],
+    }),
+    getReleaseGroupDetails: async (batch: string[]) => batch.map((id) => ({ releaseGroupMbid: id, detail: {
+      id, title: "Second", artistid: "plan-artist", type: "Album", secondarytypes: [], releasedate: "2020-01-01", images: [],
+      Releases: [{ Id: `${id}-release`, Title: "Second", Status: "Official", Country: ["GB"], ReleaseDate: "2020-01-01", TrackCount: 1,
+        Media: [{ Position: 1, Format: "Digital", Name: "" }],
+        Tracks: [{ Id: `${id}-track`, RecordingId: `${id}-recording`, TrackName: "One", TrackNumber: "1", TrackPosition: 1,
+          MediumNumber: 1, DurationMs: 200_000 }] }],
+    } })),
+  }) as unknown as ReturnType<typeof original>;
+  try {
+    await servarrMetadata.syncArtist("plan-artist");
+    await servarrMetadata.syncArtistReleaseGroups("plan-artist", ["plan-rg", "plan-rg-2"]);
+  } finally {
+    catalogProviderRegistry.getActive = original;
+  }
+}
+
 const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
+  { path: "refresh", run: refreshCatalog },
   { path: "scan", run: () => DiskScanService.scan({ artistIds: [artistId], filter: "matched" }) },
   { path: "artist statistics", run: () => ArtistStatisticsService.refreshAsync([artistId]) },
   { path: "tags and credits", run: () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { PhaseTimer } from "../commands/phase-timer.js";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -94,6 +95,7 @@ function activeEntry(provider: string, type: "album" | "track" | "video", provid
     workerId: "repeated-failures-test",
     abortController: new AbortController(),
     cancelRequested: false,
+    timer: new PhaseTimer(),
   };
 }
 

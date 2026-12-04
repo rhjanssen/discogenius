@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { PhaseTimer } from "../commands/phase-timer.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +56,7 @@ test("a delisted Deezer album is tried once per job and marked unavailable after
     workerId: "deezer-unavailable-test",
     abortController: new AbortController(),
     cancelRequested: false,
+    timer: new PhaseTimer(),
   });
 
   await assert.rejects(run(93001), (error: unknown) => error instanceof ProviderUnavailableError);

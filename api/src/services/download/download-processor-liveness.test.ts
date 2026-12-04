@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { PhaseTimer } from '../commands/phase-timer.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -513,6 +514,7 @@ test('heartbeats renew active download, import-pending, and active-import leases
         workerId: owners[0],
         abortController: new AbortController(),
         cancelRequested: false,
+        timer: new PhaseTimer(),
     });
     processor.pendingImports.push({
         commandId: ids[1],
