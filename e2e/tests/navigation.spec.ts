@@ -38,34 +38,36 @@ test.describe('App shell & navigation', () => {
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth$/);
 
-    // Layout should have nav with logo, search, and action buttons
-    await expect(page.locator('nav')).toBeVisible();
+    // Layout should have nav drawer, search, and primary IA destinations
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     const searchBox = page.getByRole('searchbox', { name: /search/i });
     await expect(searchBox).toBeVisible();
 
-    // Settings button should be accessible
+    // Settings link should be accessible
     const settingsBtn = page.getByRole('link', { name: /settings/i }).first();
     await expect(settingsBtn).toBeVisible();
 
-    // Dashboard button should be accessible
-    const dashboardBtn = page.getByRole('link', { name: /dashboard/i }).first();
-    await expect(dashboardBtn).toBeVisible();
-
-    // Library button should be accessible in desktop nav
-    const libraryBtn = page.getByRole('link', { name: /^library$/i }).first();
-    await expect(libraryBtn).toBeVisible();
+    // Library, Activity, Discover, Playlists, and System should be in the drawer (no Dashboard link)
+    await expect(page.getByRole('button', { name: /^library$/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^activity$/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^discover$/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^playlists$/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /dashboard/i })).toHaveCount(0);
   });
 
-  test('navigates to dashboard page', async ({ page }) => {
+  test('navigates to activity queue page and redirects /dashboard', async ({ page }) => {
     const failures = watchRouteFailures(page);
 
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth$/);
 
-    const dashboardBtn = page.getByRole('link', { name: /dashboard/i }).first();
-    await dashboardBtn.click();
-    await expect(page).toHaveURL(/\/dashboard/);
-    await expect(page.getByRole('main').getByText('Dashboard', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /^activity$/i }).click();
+    await page.getByRole('link', { name: /^queue/i }).first().click();
+    await expect(page).toHaveURL(/\/activity\/queue/);
+    await expectNoRouteFallback(page);
+
+    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(/\/activity\/queue/);
     await expectNoRouteFallback(page);
     failures.expectClean();
   });

@@ -1119,65 +1119,6 @@ class ApiClient {
     return this.request(`/mediaFile/rename/preview${query ? `?${query}` : ''}`);
   }
 
-  async queueLibraryRenamePreview() {
-    return this.request('/mediaFile/rename/library/preview', { method: 'POST', body: JSON.stringify({}) }) as Promise<{ commandId: number }>;
-  }
-
-  async getLibraryRenameCommand(commandId: number) {
-    return this.request(`/mediaFile/rename/library/preview?commandId=${commandId}`);
-  }
-
-  async queueLibraryRename(previewCommandId: number) {
-    return this.request('/mediaFile/rename/library/apply', {
-      method: 'POST',
-      body: JSON.stringify({ previewCommandId }),
-    }) as Promise<{ commandId: number }>;
-  }
-
-  async queueLibraryRetagPreview() {
-    return this.request('/retag/library/preview', { method: 'POST', body: JSON.stringify({}) }) as Promise<{ commandId: number }>;
-  }
-
-  async getLibraryRetagCommand(commandId: number) {
-    return this.request(`/retag/library/preview?commandId=${commandId}`);
-  }
-
-  async queueLibraryRetag(previewCommandId: number) {
-    return this.request('/retag/library/apply', {
-      method: 'POST',
-      body: JSON.stringify({ previewCommandId }),
-    }) as Promise<{ commandId: number }>;
-  }
-
-  async previewUnmappedDeletion(limit = 100, offset = 0) {
-    return this.request('/unmapped/delete/preview', {
-      method: 'POST',
-      body: JSON.stringify({ limit, offset }),
-    }) as Promise<{ total: number; files: Array<{ id: number; filePath: string; reason: string | null; extension: string; libraryRoot: string }> }>;
-  }
-
-  async applyUnmappedDeletion() {
-    return this.request('/unmapped/delete/apply', {
-      method: 'POST',
-      body: JSON.stringify({ confirm: true, all: true }),
-    }) as Promise<{ deleted: number }>;
-  }
-
-  async latestCleanupInventory() {
-    return this.request('/mediaFile/cleanup/latest') as Promise<{ inventoryCommandId: number }>;
-  }
-
-  async previewLibraryCleanup(inventoryCommandId: number, limit = 50) {
-    return this.request(`/mediaFile/cleanup/preview?inventoryCommandId=${inventoryCommandId}&limit=${limit}`);
-  }
-
-  async applyLibraryCleanup(inventoryCommandId: number) {
-    return this.request('/mediaFile/cleanup/apply', {
-      method: 'POST',
-      body: JSON.stringify({ inventoryCommandId }),
-    }) as Promise<{ commandId: number }>;
-  }
-
   async applyLibraryRenames(params: {
     ids?: number[];
     artistId?: string;
