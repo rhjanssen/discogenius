@@ -1,16 +1,11 @@
 # Session Handoff
 
-- **Branch**: `agent/issue-208` (issue #208, Phase 1.1 measurements), rebased on `main` `b5a0918b`. Gemini's and Claude's WIP commits are kept. Claude Code finished the work in `02c512f8` and this note.
+- **Branch**: `cursor/apple-hold-clear-7af7`, from `main` (`dd0d98b1`, release 2.27.5).
 - **Done**:
-  - `PhaseTimer` records phase timings for scan, refresh and download in `payload.phaseTimings`, and `GET /api/v1/command` returns them as `phaseTimings`.
-  - The write mutex keeps per-label hold and wait stats, readable at `runtime.commands.sqliteWriteLock.byLabel` in `/api/v1/system/status`.
-  - `hot-query-plans.test.ts` EXPLAINs the SQL that 7 hot paths prepare: refresh catalogue writes (new this session), scan, stats, tags/credits, curation, download-missing and queue. `KNOWN_FULL_SCANS` lists today's full scans.
-  - This session also fixed 17 download tests whose hand-built `ActiveDownload` had no `timer`, and an app typecheck fixture.
-  - Full `yarn ci` is green: 2884 tests, 2881 pass, 3 skipped, 0 fail, no retry pass.
-- **Live-verified (cloud runner, public catalogue, repo-local throwaway DB)**:
-  - Bastille and Bakermat intake refreshes, then one full `RescanFolders`, with timings and lock stats read back over the API. The numbers are in the PR.
-  - The library had no media files, so the scan numbers only prove the plumbing.
-  - Download was not live-verified: no provider tokens and no `tiddl`. It is covered by `download-phase-timings.test.ts`.
-- **Half-done**: none.
-- **For a LAN agent**: run a Bastille and Bakermat refresh, a full scan and one download on the container, then collect the numbers with the commands in `docs/HEALTH_DIAGNOSTICS.md` ("Performance measurements").
-- **Open questions for PO**: which `KNOWN_FULL_SCANS` entries go into 1.2? The top one is the missing `TrackFiles(artist_metadata_id)` index, which the per-artist scan reads in full three times. The four refresh entries are FK child checks that exist only in the plan.
+  - A persisted Apple `needs_reauth` hold (including "decryption server is stuck") is cleared as soon as ports 10020 and 20020 accept, including on the first probe at startup and again when the startup grace ends. A real sign-in / CKC session error is not cleared just because the ports are open.
+  - No wrapper restart is requested during the first 20s after process start, and the supervisor (entrypoint v14) deletes a restart file left by the previous process before it starts the server.
+  - If Docker DNS returns only IPv6, the port check also tries the hostname as IPv4.
+- **Half-done**: none. Merged as #191 (`c3d283d0`). Release 2.27.6 follows on `main`.
+- **Verification**: Apple hold, preflight, port-check, and wrapper-script tests pass locally (23 + 14). `bash -n` on the generated entrypoint passes. Full `yarn ci` is the GitHub check.
+- **Live-verified**: not live-verified (cloud runner has no LAN access). Production report for 2.27.5: 1197 unconfirmed marks cleared; Apple stayed held on the pre-upgrade stuck error and one startup restart was logged.
+- **Open questions for PO**: none. After 2.27.6, pull the image and recreate the stack. The stuck hold clears on its own once the wrapper ports answer.
