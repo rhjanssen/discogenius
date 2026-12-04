@@ -10,6 +10,8 @@ Sources (all comments by Robert, repo owner):
 
 Agent effort was also applied as the repository variable `CLAUDE_EFFORT=medium` (already set).
 
+A later clarification from Robert (4 Dec 2026, t671u) is included in §10 (second-order artist pages) and §11 (player).
+
 ## 1. Product goal
 
 A well-structured, complete, offline, self-hostable music library in stereo, Dolby Atmos and music videos.
@@ -57,15 +59,23 @@ Keep the current provider `ArtistTopTracks` section until ListenBrainz popular t
 - **New releases of artists the user already follows:** auto-monitor and auto-download stay **on by default** (keep the existing monitoring cycle).
 - **No snowball:** similar artists must never be auto-monitored. There was an earlier bug that did this; guard against it explicitly.
 
-## 10. Playlists
+## 10. Playlists and second-order artists
 
 - The focus is Phase 5b: followable external playlists, with opt-in auto-download and `.m3u8` export.
-- **Default, kept simple:** adding one track from a playlist **monitors the whole artist** (full discography, with the existing curation and deduplication).
+- **Default, when the user explicitly adds a track from a playlist:** that add **monitors the whole artist** (full discography, with the existing curation and deduplication).
 - A setting (per playlist or global) gives the alternative: "only these tracks, don't monitor the artist." Those tracks come in as standalone wanted tracks.
-- **Second-order artists:** if the user follows Dire Straits and a few Mark Knopfler tracks appear (on a compilation or playlist), keep those tracks, but do not monitor Mark Knopfler's full discography. Model this explicitly: followed artist vs. track-only / second-order artist.
-- A lean data-model proposal for track-only / second-order artists is still wanted (not decided in detail here). Propose the lean option first.
+- **Second-order / unmonitored artists** (clarified 4 Dec 2026, t671u). Example: the user monitors Dire Straits, and Mark Knopfler then appears in the library with a few tracks (from a compilation, a featured appearance, or a followed playlist) **without** the user choosing to follow Mark Knopfler. In that case:
+  - Keep those tracks.
+  - Do **not** monitor the rest of that artist's discography. New albums and tracks of that artist are not wanted and are not auto-downloaded.
+  - The artist page must still show the **full discography**: browsable, and addable per album or per track, the same way a catalog artist is browsed before you follow them.
+- Model this explicitly: a followed (monitored) artist vs. a track-only / second-order artist who is in the library but not monitored. A lean data-model proposal is still wanted (not decided in detail here). Propose the lean option first.
 
-## 11. What this file overrides (quick index)
+## 11. Player
+
+In-app player functionality is of interest: playback, queue, streaming from the local library, and previews. Study Aurral's player (and similar references) and propose what is worth adopting, keeping the Plex / Plexamp look and the offline library as the source. Ideas only until a later implementation issue; see the Aurral deep-dive research issue.
+
+## 12. What this file overrides (quick index)
+
 
 | Topic | Earlier text | Decision here |
 |---|---|---|
@@ -79,4 +89,6 @@ Keep the current provider `ArtistTopTracks` section until ListenBrainz popular t
 | Playlists | Synthesis/comparison 5a then 5b equally | **5a low priority**; 5b (external follow + auto-download) is the focus |
 | Playlist track add | Comparison 5b said "never auto-monitor the whole artist unless the user clicks Monitor" | **Default is monitor the whole artist**; track-only is an explicit setting |
 | Similar artists | Discovery ideas included similar-artist features | Never auto-monitor similar artists (no snowball) |
+| Second-order artist page | "Keep those tracks, but don't monitor the full discography" | Also: the artist page still shows the **full discography**, browsable and addable per album/track |
+| Player | Not decided in the earlier reviews | In-app player is of interest; study first, then propose |
 | Discovery default | Comparison Q: on or off | **`discovery.enabled` on by default** |
