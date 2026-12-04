@@ -2,21 +2,13 @@ import { isSqliteBusyError, withDbWrite } from "../../database.js";
 import {CommandQueueManager, type CommandModel} from "./command-queue-manager.js";
 import { commandExecutors } from "./executors/registry.js";
 import type { CommandHandlerContext } from "./handlers/handler-context.js";
-import {
-    resolveInfrastructureMaxAttempts,
-} from "./command-liveness-policy.js";
+import { isInfrastructureRetrySafe } from "./command-liveness-policy.js";
 import { queueNextMonitoringPass } from "./scheduler.js";
 import { normalizeUnclassifiedRemoteError } from "../../utils/remote-operation-error.js";
 import { CommandContinuation } from "./command-continuation.js";
 import { AcquisitionPlanInUseError } from "../music/acquisition-plan-ownership.js";
 
-const COMMAND_MAX_ATTEMPTS = 3;
-const COMMAND_RETRY_BASE_MS = 1_000;
-const COMMAND_RETRY_MAX_MS = 60_000;
-
-function retryDelayForAttempt(attempt: number): number {
-    return Math.min(COMMAND_RETRY_MAX_MS, COMMAND_RETRY_BASE_MS * (2 ** Math.max(0, attempt - 1)));
-}
+const SQLITE_BUSY_RETRY_MS = 5_000;
 
 /**
  * Shared command-execution helpers.
@@ -143,10 +135,10 @@ export async function persistCommandOutcome(
         ));
         return continued ? "requeued" : false;
     }
-    if (handlerError instanceof AcquisitionPlanInUseError && job.worker_id
-        && resolveInfrastructureMaxAttempts(job.name, COMMAND_MAX_ATTEMPTS) > 1) {
+    if (handlerError instanceof AcquisitionPlanInUseError && job.worker_id && isInfrastructureRetrySafe(job.name)) {
         const deferred = await withDbWrite(() => CommandQueueManager.continueOwnedCommand(
-            job.id, job.worker_id!, {}, { blockedReason: handlerError.message, retryDelayMs: 60_000 },
+            job.id, job.worker_id!, {},
+            { blockedReason: handlerError.message, progressPhase: "waiting for download or import", retryDelayMs: 60_000 },
         ));
         return deferred ? "requeued" : false;
     }
@@ -165,29 +157,15 @@ export async function persistCommandOutcome(
     const message = classified?.message
         ?? (handlerError instanceof Error ? handlerError.message : "Unknown command error");
 
-    if (
-        isSqliteBusyError(handlerError)
-        && job.worker_id
-        && resolveInfrastructureMaxAttempts(job.name, COMMAND_MAX_ATTEMPTS) > 1
-    ) {
-        const recovered = await withDbWrite(
-            () => CommandQueueManager.recoverOwnedCommand({
-                id: job.id,
-                workerId: job.worker_id as string,
-                reason: `sqlite busy: ${message}`,
-                maxAttempts: 8,
-                retryDelayMs: retryDelayForAttempt(job.attempt),
-            }),
-        );
-        if (recovered.outcome === "requeued") {
-            console.warn(`[Queue] Re-queued command #${job.id} after SQLITE_BUSY`);
-            return "requeued";
-        }
-        if (recovered.outcome === "failed") {
-            console.error(`[Queue] Command #${job.id} exhausted SQLITE_BUSY retries`);
-            return "failed";
-        }
-        return false;
+    // The write gate is held by other work for seconds at a time on a large
+    // library. Waiting for it is not a failed attempt, so it never poisons.
+    if (isSqliteBusyError(handlerError) && job.worker_id && isInfrastructureRetrySafe(job.name)) {
+        const deferred = await withDbWrite(() => CommandQueueManager.continueOwnedCommand(
+            job.id, job.worker_id!, {},
+            { blockedReason: `sqlite busy: ${message}`, progressPhase: "waiting for database", retryDelayMs: SQLITE_BUSY_RETRY_MS },
+        ));
+        if (deferred) console.warn(`[Queue] Command #${job.id} waits for the database after SQLITE_BUSY`);
+        return deferred ? "requeued" : false;
     }
 
     const failed = await withDbWrite(

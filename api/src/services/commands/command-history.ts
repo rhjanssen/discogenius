@@ -663,7 +663,9 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
             ? "Resumed after restart"
             : job.status === "queued" && job.progress_phase === "waiting for download or import"
                 ? "Waiting for download or import to finish"
-                : undefined,
+                : job.status === "queued" && job.progress_phase === "waiting for database"
+                    ? "Waiting for the database to be free"
+                    : undefined,
         error: job.error,
         failure: presentFailure(job.error, {
             provider: typeof downloadState?.fallbackProvider === "string"
