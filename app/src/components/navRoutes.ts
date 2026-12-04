@@ -30,9 +30,6 @@ export function resolveActiveNav(pathname: string): ActiveNavSelection {
   if (pathname === "/activity/history") {
     return { selectedValue: "/activity/history", selectedCategoryValue: "activity" };
   }
-  if (pathname === "/activity/tasks") {
-    return { selectedValue: "/activity/tasks", selectedCategoryValue: "activity" };
-  }
   if (pathname === "/discover") {
     return { selectedValue: "/discover" };
   }
@@ -45,9 +42,6 @@ export function resolveActiveNav(pathname: string): ActiveNavSelection {
   if (pathname === "/system/status" || pathname === "/system") {
     return { selectedValue: "/system/status", selectedCategoryValue: "system" };
   }
-  if (pathname === "/system/tasks") {
-    return { selectedValue: "/system/tasks", selectedCategoryValue: "system" };
-  }
   return { selectedValue: "" };
 }
 
@@ -58,12 +52,10 @@ export function routeLabel(pathname: string): string {
   if (pathname === "/wanted/upgrades") return "Wanted Upgrades";
   if (pathname === "/activity/queue" || pathname === "/dashboard") return "Activity Queue";
   if (pathname === "/activity/history") return "Activity History";
-  if (pathname === "/activity/tasks") return "Activity Tasks";
   if (pathname === "/discover") return "Discover";
   if (pathname === "/playlists") return "Playlists";
   if (pathname === "/settings") return "Settings";
   if (pathname === "/system/status") return "System status";
-  if (pathname === "/system/tasks") return "Scheduled Tasks";
   if (pathname === "/auth") return "Provider authorization";
   if (pathname === "/login") return "Sign in";
   if (pathname.startsWith("/artist/")) return "Artist";

@@ -227,13 +227,6 @@ export function AppNavDrawer({
             >
               History
             </NavSubItem>
-            <NavSubItem
-              value="/activity/tasks"
-              href="/activity/tasks"
-              onClick={handleNavigate("/activity/tasks")}
-            >
-              Tasks
-            </NavSubItem>
           </NavSubItemGroup>
         </NavCategory>
 
@@ -275,13 +268,6 @@ export function AppNavDrawer({
               onClick={handleNavigate("/system/status")}
             >
               Status
-            </NavSubItem>
-            <NavSubItem
-              value="/system/tasks"
-              href="/system/tasks"
-              onClick={handleNavigate("/system/tasks")}
-            >
-              Scheduled Tasks
             </NavSubItem>
           </NavSubItemGroup>
         </NavCategory>

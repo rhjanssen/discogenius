@@ -83,9 +83,14 @@ describe("AppNavDrawer", () => {
     expect(screen.getByTestId("current-path").textContent).toBe("/activity/queue");
     expect(screen.getByText("4")).toBeTruthy();
 
+    fireEvent.click(screen.getByText("History"));
+    expect(screen.getByTestId("current-path").textContent).toBe("/activity/history");
+    expect(screen.queryByText("Tasks")).toBeNull();
+
     fireEvent.click(screen.getByText("System"));
-    fireEvent.click(screen.getByText("Scheduled Tasks"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/system/tasks");
+    fireEvent.click(screen.getByText("Status"));
+    expect(screen.getByTestId("current-path").textContent).toBe("/system/status");
+    expect(screen.queryByText("Scheduled Tasks")).toBeNull();
   });
 
   it("closes the overlay drawer after selecting a destination on mobile", () => {
@@ -116,15 +121,15 @@ describe("AppNavDrawer", () => {
       selectedValue: "/wanted/upgrades",
       selectedCategoryValue: "wanted",
     });
+    expect(resolveActiveNav("/activity/history")).toEqual({
+      selectedValue: "/activity/history",
+      selectedCategoryValue: "activity",
+    });
     expect(resolveActiveNav("/discover")).toEqual({ selectedValue: "/discover" });
     expect(resolveActiveNav("/playlists")).toEqual({ selectedValue: "/playlists" });
     expect(resolveActiveNav("/settings")).toEqual({ selectedValue: "/settings" });
     expect(resolveActiveNav("/system/status")).toEqual({
       selectedValue: "/system/status",
-      selectedCategoryValue: "system",
-    });
-    expect(resolveActiveNav("/system/tasks")).toEqual({
-      selectedValue: "/system/tasks",
       selectedCategoryValue: "system",
     });
   });
