@@ -1006,7 +1006,7 @@ ${orderBy}
     /** Release resources only after a handler has finished its current work
      * unit. Ownership fencing prevents a retired worker from requeueing work. */
     static continueOwnedCommand(id: number, workerId: string, payloadPatch: Partial<CommandBodyCommon>,
-        options: { blockedReason?: string; retryDelayMs?: number } = {}): boolean {
+        options: { blockedReason?: string; progressPhase?: string; retryDelayMs?: number } = {}): boolean {
         return db.transaction(() => {
             if (!this.isExecutionOwner(id, workerId)) return false;
             this.updateState(id, { payloadPatch, workerId });
@@ -1029,7 +1029,7 @@ ${orderBy}
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND status = 'started' AND worker_id = ?
             `).run(options.blockedReason ?? null,
-                options.blockedReason ? "waiting for download or import" : "checkpoint ready",
+                options.progressPhase ?? "checkpoint ready",
                 options.retryDelayMs ? leaseExpiry(new Date(), options.retryDelayMs) : null,
                 ...DOWNLOAD_COMMAND_NAMES, (tail.rank ?? 0) + QUEUE_RANK_STEP, id, workerId);
             if (result.changes !== 1) return false;

@@ -491,3 +491,65 @@ test("prune preview counts what cleanup would delete, by folder, compilations ap
   assert.equal(preview.keptAlbumFolders, 0, "no folder belongs to an album curation still keeps");
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, before);
 });
+
+test("import settlement waits for a competing writer instead of failing on SQLITE_BUSY", async () => {
+  const { updateConfig } = await import("../config/config.js");
+  const { default: Database } = await import("better-sqlite3");
+  updateConfig("monitoring", { remove_unmonitored_files: true });
+  seedArtist();
+  seedLibraryGroup("rg-keep", 1);
+  seedLibraryGroup("rg-old", 0);
+  const recording = db.prepare(`
+    INSERT INTO Recordings (mbid, title, artist_mbid, is_video)
+    VALUES ('rec-settle', 'Song', 'artist-mbid', 0)
+    RETURNING id
+  `).get() as { id: number };
+  const keepAlbumId = (db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-keep'").get() as { id: number }).id;
+  const keepEdition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+    VALUES ('ed-keep-settle', ?, 'rg-keep', 'artist-mbid', 'Keep')
+    RETURNING id
+  `).get(keepAlbumId) as { id: number };
+  db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version)
+    VALUES (?, ?, 'auto', 1, 1)
+  `).run(testLibraryId, keepEdition.id);
+  const kept = insertFile({
+    fileType: "track", slot: "stereo", rg: "rg-keep", folder: "C:/lib/Keep",
+    albumEditionId: keepEdition.id, recordingId: recording.id, rec: "rec-settle",
+  });
+  insertFile({
+    fileType: "track", slot: "stereo", rg: "rg-old", folder: "C:/lib/Old",
+    recordingId: recording.id, rec: "rec-settle",
+  });
+
+  // Another connection (a worker) holds the shared writer with an open write transaction.
+  const worker = new Database(process.env.DB_PATH!);
+  let releaseWorker!: () => void;
+  const workerHolds = new Promise<void>((resolve) => { releaseWorker = resolve; });
+  let workerStarted!: () => void;
+  const started = new Promise<void>((resolve) => { workerStarted = resolve; });
+  const workerWrite = dbModule.withSqliteWriteGate(async () => {
+    worker.exec("BEGIN IMMEDIATE");
+    workerStarted();
+    await workerHolds;
+    worker.exec("COMMIT");
+  }, "test:competing-writer");
+  try {
+    await started;
+    const settled = LibraryFilesService.settleImportedRecordings([recording.id]);
+    setTimeout(releaseWorker, 50);
+    await settled;
+    await workerWrite;
+  } finally {
+    releaseWorker();
+    worker.close();
+    updateConfig("monitoring", { remove_unmonitored_files: false });
+  }
+
+  assert.deepEqual(
+    (db.prepare("SELECT id FROM TrackFiles").all() as Array<{ id: number }>).map((row) => row.id),
+    [kept],
+    "the unmonitored copy is settled once the writer is free",
+  );
+});

@@ -2593,7 +2593,7 @@ export class DownloadProcessor {
                 && !isAcquisitionPlanOwnedByCommand(db, error.planId, job.id)) {
                 console.warn(`[DOWNLOAD-PROCESSOR] Deferring job #${job.id}: ${error.message}`);
                 await withSqliteWriteGate(() => CommandQueueManager.continueOwnedCommand(job.id, workerId, {},
-                    { blockedReason: error.message, retryDelayMs: 60_000 }), 'download:plan-deferral');
+                    { blockedReason: error.message, progressPhase: "waiting for download or import", retryDelayMs: 60_000 }), 'download:plan-deferral');
                 this.clearAttempt(job.id, workerId);
             } else if (entry.cancelRequested && this.isPaused) {
                 const current = CommandQueueManager.get(job.id);

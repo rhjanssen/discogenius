@@ -93,22 +93,27 @@ test("a RefreshArtist blocked by an owned plan is deferred through the executor 
     assert.deepEqual(errors, []);
 });
 
-test("SQLITE_BUSY requeues a retry-safe command instead of failing it", async () => {
-    const id = queueModule.CommandQueueManager.push(
-        queueModule.CommandNames.RescanFolders,
-        { providerId: "rescan-folders" } as never,
-        undefined,
-    );
-    const job = queueModule.CommandQueueManager.claimForExecution(
-        id,
-        "busy-test-worker",
-        60_000,
-    );
+test("a scheduled DownloadMissing pass waits out SQLITE_BUSY without spending attempts, then completes", async () => {
+    const { mapJob } = await import("./command-history.js");
+    const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.DownloadMissing, {} as never);
+    // Issue #188: the old path poisoned the pass after a fixed number of busy attempts.
+    for (let turn = 0; turn < 12; turn++) {
+        const job = queueModule.CommandQueueManager.claimForExecution(id, `busy-${turn}`, 60_000, new Date(Date.now() + turn * 6_000));
+        assert.ok(job, `turn ${turn} can claim the waiting pass`);
+        assert.equal(await contextModule.persistCommandOutcome(job, sqliteBusy()), "requeued");
+        const row = dbModule.db.prepare("SELECT status,attempt,error,retry_after FROM commands WHERE id=?").get(id) as {
+            status: string; attempt: number; error: string | null; retry_after: string;
+        };
+        assert.equal(row.status, "queued");
+        assert.equal(row.attempt, 0);
+        assert.equal(row.error, null);
+        assert.ok(new Date(row.retry_after).getTime() > Date.now() + 1_000, "the retry waits for the gate");
+        assert.equal(mapJob(queueModule.CommandQueueManager.get(id)!).statusMessage, "Waiting for the database to be free");
+    }
+    const job = queueModule.CommandQueueManager.claimForExecution(id, "gate-free", 60_000, new Date(Date.now() + 12 * 6_000));
     assert.ok(job);
-
-    const outcome = await contextModule.persistCommandOutcome(job, sqliteBusy());
-    assert.equal(outcome, "requeued");
-    assert.equal(queueModule.CommandQueueManager.get(id)?.status, "queued");
+    assert.equal(await contextModule.persistCommandOutcome(job, null), "completed");
+    assert.equal(queueModule.CommandQueueManager.get(id)?.status, "completed");
 });
 
 test("SQLITE_BUSY still fails rename/retag so a partial filesystem mutation is not replayed", async () => {

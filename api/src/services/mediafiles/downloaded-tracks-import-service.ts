@@ -1823,7 +1823,7 @@ export class DownloadedTracksImportService {
                     WHERE id IN ${SQL_JSON_LIST}
                       AND recording_id IS NOT NULL
                 `).all(jsonList(settledFileIds)) as Array<{ id: number }>).map((row) => row.id);
-                LibraryFilesService.settleImportedRecordings(recordingIds);
+                await LibraryFilesService.settleImportedRecordings(recordingIds);
             }
         } catch (settleError) {
             console.warn("[ImportDownload] Unmonitored-file settlement failed:", settleError);
