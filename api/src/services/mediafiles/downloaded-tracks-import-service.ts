@@ -17,7 +17,7 @@ import { getExistingLibraryFiles } from "../download/download-recovery.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { notifyMediaServersForPaths } from "../media-servers/media-server-notifier.js";
 import {type CommandModelOf} from "../commands/command-model.js";
-import type { DownloadTrackOffer } from "../commands/command-bodies.js";
+import type { DownloadTrackOffer, EnrichImportedFilesCommand } from "../commands/command-bodies.js";
 import {CommandNames} from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { MetadataIdentityService } from "../metadata/metadata-identity-service.js";
@@ -1699,13 +1699,11 @@ export class DownloadedTracksImportService {
         }
 
         if ((type === "album" || type === "track") && organizeResult.processedTrackIds.length > 0) {
-            // Catalog identity / album refresh and provider tag supplements are
-            // network work. They run outside the disk-exclusive import slot:
-            // supplements + lyrics are prefetched at download completion
-            // (prefetchImportNetworkData) and identity is resolved after the
-            // import released its acquisition plan (resolveImportedCatalogIdentity).
-            // Running identity here also always failed with
-            // AcquisitionPlanInUseError, because this import owns that plan.
+            // Network enrichment (provider tag supplements, lyrics, animated
+            // cover) runs after this import as EnrichImportedFiles, and catalog
+            // identity after the plan is released (resolveImportedCatalogIdentity).
+            // Neither holds the import slot. Identity here also always failed
+            // with AcquisitionPlanInUseError, because this import owns that plan.
             const importedFileIds = importedLibraryFileIds(organizeResult);
             if (importedFileIds.length === 0) {
                 throw new Error(
@@ -1734,34 +1732,6 @@ export class DownloadedTracksImportService {
                 });
             }
 
-            let lyricResult: TrackLyricsMaterializeResult | null = null;
-            options.updateState({ progress: 92, description: "ImportDownload: preparing lyrics", statusMessage: "Preparing lyrics", state: "importing" });
-            cancellationCheckpoint("before materializing lyrics");
-            try {
-                lyricResult = importedFileIds.length > 0
-                    ? await TrackLyricsMaterializer.materializeForFileIds(
-                        importedFileIds,
-                        null,
-                        job.payload.prefetchedLyrics as any,
-                        (index, total) => reportFile(index, total, 92, "ImportDownload: preparing lyrics"),
-                    )
-                    : await TrackLyricsMaterializer.materializeForMediaIds(
-                        organizeResult.processedTrackIds,
-                        provider,
-                    );
-                if (lyricResult.discovered > 0) {
-                    console.log(
-                        `[ImportDownload] Lyrics resolved for ${lyricResult.discovered} track(s); ` +
-                        `${lyricResult.saved} new sidecar(s) saved`,
-                    );
-                }
-            } catch (error) {
-                // Lyrics are optional media extras. A provider outage must not
-                // roll back otherwise valid audio already placed in the library.
-                console.warn(`[ImportDownload] Failed to materialize lyrics for ${type} ${providerId}:`, error);
-            }
-            cancellationCheckpoint("after materializing lyrics");
-
             options.updateState({
                 progress: 94,
                 description: "ImportDownload: applying audio tag rules",
@@ -1775,13 +1745,21 @@ export class DownloadedTracksImportService {
             await ensureAlbumCatalogGenresForFileIds(importedFileIds);
             if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)) {
                 const retagResult = await AudioTagService.apply(importedFileIds, {
-                    includeExternalLyrics: lyricResult !== null,
-                    lyricsByProviderMedia: lyricResult?.lyricsByProviderMedia,
                     onFileStart: (index, total) => reportFile(index, total, 94, "ImportDownload: applying audio tag rules"),
                 });
                 assertImportedAudioTagsApplied(retagResult, `${type} ${providerId}`);
             }
             cancellationCheckpoint("after applying audio tag rules");
+            if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig) || metadataConfig.save_lyrics
+                || qualityConfig.embed_lyrics || organizeResult.albumVideoCover) {
+                await withSqliteWriteGate(() => CommandQueueManager.push(CommandNames.EnrichImportedFiles, {
+                    fileIds: importedFileIds,
+                    provider,
+                    albumProviderIds: type === "album" ? [providerId] : [],
+                    trackProviderIds: type === "track" ? [providerId] : [],
+                    albumVideoCover: organizeResult.albumVideoCover,
+                }, `import-enrichment:${job.id}`), "import:enrichment");
+            }
         }
 
         if (type === "video" && organizeResult.processedTrackIds.length > 0) {
@@ -2038,48 +2016,40 @@ export class DownloadedTracksImportService {
 
 
 /**
- * Network work for an import, run by the download slot right after the bytes
- * finished downloading and before the import queues for the disk-exclusive
- * slot. Best-effort: anything missing is looked up again by the import.
+ * Network extras for files an import already filed: provider tag supplements,
+ * lyrics and the animated album cover. Each tolerates provider failure; the
+ * audio stays filed either way. Re-running converges: sidecars that exist are
+ * kept and the retag writes the same tags.
  */
-export async function prefetchImportNetworkData(payload: {
-    type: string;
-    provider?: string | null;
-    providerId: string;
-    trackOffers?: Array<{ providerTrackId?: string | null }> | null;
-    downloadPath?: string | null;
-}): Promise<{ prefetchedLyrics?: Record<string, unknown> }> {
-    const provider = String(payload.provider || "").trim();
-    if (!provider || (payload.type !== "album" && payload.type !== "track")) return {};
-    try {
-        await ProviderTrackTagSupplementService.refresh({
-            providerId: provider,
-            albumProviderIds: payload.type === "album" ? [payload.providerId] : [],
-            trackProviderIds: payload.type === "track" ? [payload.providerId] : [],
-        });
-    } catch (error) {
-        console.warn(`[ImportDownload] Prefetch of provider tag supplements failed for ${payload.type} ${payload.providerId}:`, error);
-    }
-    try {
-        let trackIds: string[];
-        if (payload.type === "track") {
-            trackIds = [payload.providerId];
-        } else if (Array.isArray(payload.trackOffers) && payload.trackOffers.length > 0) {
-            trackIds = payload.trackOffers.map((offer) => String(offer?.providerTrackId || "")).filter(Boolean);
-        } else {
-            trackIds = (db.prepare(`
-                SELECT track.provider_id AS id
-                FROM ProviderItems release
-                JOIN ProviderEditionMembers member ON member.provider_edition_item_id = release.id
-                JOIN ProviderItems track ON track.id = member.member_item_id
-                WHERE release.provider = ? AND release.entity_type = 'release' AND release.provider_id = ?
-            `).all(provider, payload.providerId) as Array<{ id: string }>).map((row) => String(row.id));
+export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): Promise<void> {
+    const fileIds = payload.fileIds;
+    if (payload.provider && (payload.albumProviderIds.length > 0 || payload.trackProviderIds.length > 0)) {
+        try {
+            await ProviderTrackTagSupplementService.refresh({
+                providerId: payload.provider,
+                albumProviderIds: payload.albumProviderIds,
+                trackProviderIds: payload.trackProviderIds,
+            });
+        } catch (error) {
+            console.warn(`[ImportEnrichment] Provider tag supplements failed for ${payload.provider}; tagging without them:`, error);
         }
-        const { prefetchProviderLyrics } = await import("./track-lyrics-materializer.js");
-        return { prefetchedLyrics: await prefetchProviderLyrics(provider, trackIds, 4, payload.downloadPath) };
+    }
+    if (payload.albumVideoCover) {
+        await OrganizerService.saveAlbumVideoCover(payload.albumVideoCover);
+    }
+    let lyricResult: TrackLyricsMaterializeResult | null = null;
+    try {
+        lyricResult = await TrackLyricsMaterializer.materializeForFileIds(fileIds);
     } catch (error) {
-        console.warn(`[ImportDownload] Lyrics prefetch failed for ${payload.type} ${payload.providerId}:`, error);
-        return {};
+        console.warn(`[ImportEnrichment] Lyrics failed for ${fileIds.length} imported file(s):`, error);
+    }
+    const metadataConfig = Config.getMetadataConfig();
+    if (isAudioTagMaintenanceEnabled(metadataConfig, Config.getQualityConfig())) {
+        const retagResult = await AudioTagService.apply(fileIds, {
+            includeExternalLyrics: lyricResult !== null,
+            lyricsByProviderMedia: lyricResult?.lyricsByProviderMedia,
+        });
+        assertImportedAudioTagsApplied(retagResult, `${fileIds.length} imported file(s)`);
     }
 }
 

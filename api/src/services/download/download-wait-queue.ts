@@ -84,6 +84,12 @@ const CUTOVER_NOTIFY = true;
 
 export type QueueRankRow = { id: number; queue_order: number };
 
+const CLAIM_PAGE_SIZE = 40;
+
+function compareRank(left: QueueRankRow, right: QueueRankRow): number {
+  return left.queue_order - right.queue_order || left.id - right.id;
+}
+
 function parseJsonObject(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;
@@ -597,16 +603,50 @@ export class DownloadWaitQueue {
   } {
     // Each scheduling turn admits one bounded page. The worker releases its
     // write gate before continuing, so blocked requests cannot stall the API.
-    const candidates = db.prepare(`
+    // Busy providers are not read at all: a long run of one provider at the
+    // head of the queue must not hide the first row of an idle provider.
+    // Every free provider contributes its own ordered page, and the merge
+    // keeps global queue order across providers.
+    const groups = (db.prepare(`
+      WITH RECURSIVE grouped(name) AS (
+        SELECT (SELECT LOWER(provider) FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
+                WHERE LOWER(provider) >= '' ORDER BY LOWER(provider) LIMIT 1)
+        UNION ALL
+        SELECT (SELECT LOWER(provider) FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
+                WHERE LOWER(provider) > grouped.name ORDER BY LOWER(provider) LIMIT 1)
+        FROM grouped WHERE grouped.name IS NOT NULL
+      )
+      SELECT name FROM grouped WHERE name IS NOT NULL
+    `).all() as Array<{ name: string }>).map((row) => row.name);
+    const page = db.prepare(`
       SELECT *
-      FROM DownloadQueue INDEXED BY idx_download_queue_unclaimed_order
-      WHERE command_id IS NULL
+      FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
+      WHERE LOWER(provider) IS ?
+        AND command_id IS NULL
         ${after ? "AND (queue_order, id) > (?, ?)" : ""}
       ORDER BY queue_order ASC, id ASC
-      LIMIT 40
-    `).all(...(after ? [after.queue_order, after.id] : [])) as Array<Record<string, unknown>>;
+      LIMIT ${CLAIM_PAGE_SIZE}
+    `);
+    let bound: QueueRankRow | null = null;
+    const pages: Array<Record<string, unknown>[]> = [];
+    for (const group of [null, ...groups]) {
+      if (group != null && (excludeProviders.has(group) || providerNeedsReauth(group))) continue;
+      const rows = page.all(group, ...(after ? [after.queue_order, after.id] : [])) as Array<Record<string, unknown>>;
+      pages.push(rows);
+      const last = rows.at(-1);
+      if (rows.length === CLAIM_PAGE_SIZE && last) {
+        const rank = { id: Number(last.id), queue_order: Number(last.queue_order) };
+        if (!bound || compareRank(rank, bound) < 0) bound = rank;
+      }
+    }
+    // Rows past the shortest full page are not yet comparable with the rows
+    // that page left unread; they come back on the next turn.
+    const candidates = pages.flat()
+      .map((raw) => ({ raw, rank: { id: Number(raw.id), queue_order: Number(raw.queue_order) } }))
+      .filter(({ rank }) => !bound || compareRank(rank, bound) <= 0)
+      .sort((left, right) => compareRank(left.rank, right.rank));
 
-    for (const raw of candidates) {
+    for (const { raw } of candidates) {
       const wait = hydrateWaitRow(raw);
       const provider = (wait.provider || String(wait.payload.provider || "")).toLowerCase();
       if (provider && (excludeProviders.has(provider) || providerNeedsReauth(provider))) {
@@ -622,9 +662,7 @@ export class DownloadWaitQueue {
       }
     }
 
-    const last = candidates.at(-1);
-    return { claimed: null, nextCursor: candidates.length === 40 && last
-      ? { id: Number(last.id), queue_order: Number(last.queue_order) } : null };
+    return { claimed: null, nextCursor: bound };
   }
 
   /** Put a started download back on its wait row without failing it or burning a retry. */

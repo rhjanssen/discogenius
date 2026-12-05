@@ -2,6 +2,7 @@ import { CommandPriority, CommandTrigger } from "./command-trigger.js";
 import { commandDiskScope } from "./command-registry.js";
 import { CommandManager } from "./command.js";
 import { db, isSqliteWriteGateContended, withDbWrite } from "../../database.js";
+import { describeSqliteWriter, SLOW_SQLITE_WRITE_WAIT_MS } from "../../database/sqlite-write-mutex.js";
 import { providerRequestState } from "../providers/provider-request-state.js";
 import { CommandWorkerPool } from "./worker/command-worker-pool.js";
 import { recordRootScanCompletion } from "./root-scan-schedule.js";
@@ -949,7 +950,12 @@ ${orderBy}
             return this.get(id);
         });
 
+        const claimStartedAt = Date.now();
         const job = claim();
+        const claimMs = Date.now() - claimStartedAt;
+        if (claimMs >= SLOW_SQLITE_WRITE_WAIT_MS) {
+            console.warn(`[CommandQueue] Claiming command #${id} took ${claimMs}ms; ${describeSqliteWriter()}`);
+        }
         if (!job) return null;
         clearCommandUpdateThrottle(id);
         appEvents.emit(AppEvent.COMMAND_UPDATED, {

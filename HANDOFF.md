@@ -1,11 +1,12 @@
 # Session Handoff
 
-- **Branch**: `cursor/apple-hold-clear-7af7`, from `main` (`dd0d98b1`, release 2.27.5).
+- **Branch**: `agent/issue-224`, from `main` (`ac364e95`, release 2.28.4). Issue #224.
 - **Done**:
-  - A persisted Apple `needs_reauth` hold (including "decryption server is stuck") is cleared as soon as ports 10020 and 20020 accept, including on the first probe at startup and again when the startup grace ends. A real sign-in / CKC session error is not cleared just because the ports are open.
-  - No wrapper restart is requested during the first 20s after process start, and the supervisor (entrypoint v14) deletes a restart file left by the previous process before it starts the server.
-  - If Docker DNS returns only IPv6, the port check also tries the hostname as IPv4.
-- **Half-done**: none. Merged as #191 (`c3d283d0`). Release 2.27.6 follows on `main`.
-- **Verification**: Apple hold, preflight, port-check, and wrapper-script tests pass locally (23 + 14). `bash -n` on the generated entrypoint passes. Full `yarn ci` is the GitHub check.
-- **Live-verified**: not live-verified (cloud runner has no LAN access). Production report for 2.27.5: 1197 unconfirmed marks cleared; Apple stayed held on the pre-upgrade stuck error and one startup restart was logged.
-- **Open questions for PO**: none. After 2.27.6, pull the image and recreate the stack. The stuck hold clears on its own once the wrapper ports answer.
+  - Wait logging: a SQLite writer that waits ≥5s logs `[SQLITE-WRITE] <label> waited Nms … held by: <holder ~ms, …>` (both acquired and timed-out waits). `claimForExecution` logs a claim ≥5s, and the download processor logs a `Processing Job`→slot gap ≥5s, each with the current writer state.
+  - Import enrichment off the slots: the download slot no longer prefetches lyrics/tag supplements, and the import no longer resolves lyrics or the animated cover. After tagging, the import queues `EnrichImportedFiles` (exact `TrackFiles` ids, provider resource ids, animated-cover request). That command refreshes supplements, saves the animated cover, writes lyric sidecars and retags those files with lyrics. Dead `prefetchProviderLyrics`, `trackIdsWithDeliveredSyncedLyrics` and `materializeForMediaIds` were removed.
+  - Fair admission: `claimNextPage` reads one ordered page per free provider (`idx_download_queue_provider_order`) and merges them in global order. Busy providers are not read at all.
+  - Plan-in-use: a plan-backed download skips the pre-download album metadata refresh. That refresh replanned the download's own plan and failed it (job #46817).
+- **Half-done**: none.
+- **Verification**: full `yarn ci` (see PR). New tests: mutex slow-wait log, fair provider admission, the #46817 refresh path, and an import-pipeline e2e test for the enrichment.
+- **Live-verified**: not live-verified (cloud runner, no LAN).
+- **Open questions for PO**: after deploy, grep for `[SQLITE-WRITE]` and `reached its download slot`. They show whether the long Processing→slot gaps were mutex waits and who held the mutex. `EnrichImportedFiles` rows appear in the queue/history after each album/track import.

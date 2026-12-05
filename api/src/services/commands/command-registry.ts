@@ -384,6 +384,16 @@ export const COMMAND_DEFINITIONS = {
     isExclusive: false,
     isLongRunning: false,
   },
+  [CommandNames.EnrichImportedFiles]: {
+    type: CommandNames.EnrichImportedFiles,
+    name: "Enrich Imported Files",
+    requiresDiskAccess: false,
+    diskScope: "folder",
+    isTypeExclusive: false,
+    isExclusive: false,
+    isLongRunning: false,
+    maxConcurrent: 2,
+  },
   [CommandNames.RescanFolders]: {
     type: CommandNames.RescanFolders,
     name: "Rescan Folders",

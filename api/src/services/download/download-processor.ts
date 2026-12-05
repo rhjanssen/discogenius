@@ -1,6 +1,6 @@
 import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
 import { AcquisitionPlanInUseError, isAcquisitionPlanOwnedByCommand } from "../music/acquisition-plan-ownership.js";
-import { prefetchImportNetworkData, resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-import-service.js";
+import { resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-import-service.js";
 import { ProviderUnavailableError } from "./provider-unavailable-error.js";
 import {
     assessOfferDownloadFailure,
@@ -44,11 +44,13 @@ import {
     updateAlbumDownloadStatus,
 } from './download-state.js';
 import {
+    describeSqliteWriter,
     forceReleaseSqliteWriteMutexOwner,
     isSqliteWriteGateContended,
     isSqliteWriteMutexHeld,
     tryAcquireSqliteWriteMutex,
     releaseSqliteWriteMutex,
+    SLOW_SQLITE_WRITE_WAIT_MS,
     SQLITE_WRITE_MUTEX_OWNER_WORKER_DATA_KEY,
     sqliteWriteMutexWorkerData,
 } from "../../database/sqlite-write-mutex.js";
@@ -2196,6 +2198,7 @@ export class DownloadProcessor {
         }
 
         console.log(`[DOWNLOAD-PROCESSOR] Processing Job #${job.id}: ${job.name} (ref: ${providerId})`);
+        const processingAt = Date.now();
 
         const claimedJob = this.claimDownloadJob(job);
         if (!claimedJob) {
@@ -2220,6 +2223,10 @@ export class DownloadProcessor {
         };
         this.activeDownloads.set(job.id, entry);
         console.log(`[DOWNLOAD-PROCESSOR] Download slot ${this.activeDownloads.size}/${MAX_CONCURRENT_DOWNLOADS} for command #${job.id} (${entry.provider})`);
+        const slotDelayMs = Date.now() - processingAt;
+        if (slotDelayMs >= SLOW_SQLITE_WRITE_WAIT_MS) {
+            console.warn(`[DOWNLOAD-PROCESSOR] Command #${job.id} reached its download slot ${slotDelayMs}ms after Processing Job; ${describeSqliteWriter()}`);
+        }
 
         // Video references dedupe across providers, so payloads (including
         // retried ones persisted before an offer existed) may carry a canonical
@@ -2454,15 +2461,6 @@ export class DownloadProcessor {
             // the import completes/fails. No separate ImportDownload row, so the UI
             // shows one row advancing by state instead of a download row vanishing
             // and an import row appearing.
-            // Network work (tag supplements, lyrics) happens here, in the download
-            // slot, so the disk-exclusive import slot only moves/tags files.
-            const prefetchedNetwork = await entry.timer.time("networkPrefetchMs", () => prefetchImportNetworkData({
-                type,
-                provider: entry.provider || payload.provider,
-                providerId: entry.providerId || payload.providerId || providerId,
-                trackOffers: resolvedTrackOffers as any,
-                downloadPath: entry.downloadPath,
-            }));
             const warningMsg = completedDownloadState.warningMessage?.trim();
             const downloadOutcome = completedDownloadState.outcome || (warningMsg ? "completedWithWarning" : undefined);
             const importPayload: ImportDownloadCommand = {
@@ -2504,7 +2502,6 @@ export class DownloadProcessor {
                 cover: payload.cover,
                 url: payload.url,
                 resolved,
-                ...prefetchedNetwork,
                 downloadState: {
                     outcome: downloadOutcome,
                     warningMessage: completedDownloadState.warningMessage,

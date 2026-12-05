@@ -9,6 +9,7 @@ const { db } = dbModule;
 const { DownloadProcessor } = await import("./download-processor.js");
 const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
 const { AcquisitionPlanInUseError } = await import("../music/acquisition-plan-ownership.js");
+const { RefreshAlbumService } = await import("../music/refresh-album-service.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -68,4 +69,32 @@ test("a DownloadAlbum blocked by its own plan still fails instead of waiting on 
   assert.equal(failed.status, "failed");
   assert.match(failed.error ?? "", /Acquisition plan 8/);
   if (processor.progressFlushTimer) clearInterval(processor.progressFlushTimer);
+});
+
+test("a plan-backed DownloadAlbum does not refresh album metadata that would replan its own plan", async () => {
+  queueAlbum(46817, OWN_PLAN, 40);
+  const processor = new DownloadProcessor() as any;
+  processor.scheduleNext = () => {};
+  const refreshed: string[] = [];
+  const originalRefresh = RefreshAlbumService.refreshMetadata;
+  // Production refresh resolves identity, which invalidates every plan on the
+  // release, including the one this download owns.
+  RefreshAlbumService.refreshMetadata = async (albumId: string) => {
+    refreshed.push(albumId);
+    throw new AcquisitionPlanInUseError(OWN_PLAN);
+  };
+  let reachedDownloadMetadata = false;
+  processor.resolveDownloadMetadata = () => {
+    reachedDownloadMetadata = true;
+    throw new Error("stop after metadata preparation");
+  };
+  try {
+    await processor.dispatchDownloadPhase(CommandQueueManager.get(46817)!);
+  } finally {
+    RefreshAlbumService.refreshMetadata = originalRefresh;
+    if (processor.progressFlushTimer) clearInterval(processor.progressFlushTimer);
+  }
+  assert.deepEqual(refreshed, []);
+  assert.equal(reachedDownloadMetadata, true);
+  assert.doesNotMatch(row(46817).error ?? "", /Acquisition plan/);
 });

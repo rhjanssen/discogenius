@@ -61,10 +61,7 @@ test("import lyric materializer discovers, tracks, and reuses an adjacent sideca
     path.basename(trackPath),
   );
 
-  const result = await materializerModule.TrackLyricsMaterializer.materializeForMediaIds(
-    ["provider-track-300"],
-    "tidal",
-  );
+  const result = await materializerModule.TrackLyricsMaterializer.materializeForFileIds([Number(inserted.lastInsertRowid)]);
   const key = materializerModule.providerMediaLyricsKey("tidal", "provider-track-300");
   assert.equal(result.discovered, 1);
   assert.equal(result.saved, 0);
@@ -139,10 +136,7 @@ test("import lyric materializer saves provider plain lyrics as txt and reuses th
   });
 
   try {
-    const result = await materializerModule.TrackLyricsMaterializer.materializeForMediaIds(
-      ["provider-track-301"],
-      "tidal",
-    );
+    const result = await materializerModule.TrackLyricsMaterializer.materializeForFileIds([Number(inserted.lastInsertRowid)]);
     const key = materializerModule.providerMediaLyricsKey("tidal", "provider-track-301");
 
     assert.equal(result.discovered, 1);
@@ -242,80 +236,6 @@ test("an unsynced tiddl sidecar does not hide catalogue timed lyrics", async () 
   }
 });
 
-// #135: a lyrics backend that never answers must not hold an album import.
-test("prefetch gives up on a lyrics service that never answers and records no lyrics", { timeout: 10_000 }, async () => {
-  for (const id of ["hang-track-1", "hang-track-2", "hang-track-3"]) {
-    dbModule.db.prepare(`
-      INSERT INTO ProviderItems(provider, entity_type, provider_id, title, duration_ms)
-      VALUES ('tidal', 'track', ?, ?, 180)
-    `).run(id, `Hanging ${id}`);
-  }
-  const providersModule = await import("../providers/index.js");
-  const tidal = providersModule.streamingProviderManager.getStreamingProvider("tidal") as any;
-  const originalGetLyrics = tidal.getLyrics;
-  let calls = 0;
-  tidal.getLyrics = () => {
-    calls += 1;
-    return new Promise(() => undefined);
-  };
-  const warn = console.warn;
-  console.warn = () => undefined;
-  try {
-    const startedAt = Date.now();
-    const prefetched = await materializerModule.prefetchProviderLyrics(
-      "tidal",
-      ["hang-track-1", "hang-track-2", "hang-track-3"],
-      2,
-      null,
-      { lookupTimeoutMs: 50, budgetMs: 1_000 },
-    );
-    assert.ok(Date.now() - startedAt < 2_000, "prefetch must finish within its budget");
-    assert.ok(calls >= 1);
-    for (const id of ["hang-track-1", "hang-track-2", "hang-track-3"]) {
-      const key = materializerModule.providerMediaLyricsKey("tidal", id);
-      assert.ok(Object.hasOwn(prefetched, key), `${id} is recorded so the import does not look it up again`);
-      assert.equal(prefetched[key], null);
-    }
-  } finally {
-    tidal.getLyrics = originalGetLyrics;
-    console.warn = warn;
-  }
-});
-
-test("prefetch stops starting lookups once the album budget is spent", { timeout: 10_000 }, async () => {
-  const ids = Array.from({ length: 20 }, (_, index) => `budget-track-${index}`);
-  for (const id of ids) {
-    dbModule.db.prepare(`
-      INSERT INTO ProviderItems(provider, entity_type, provider_id, title, duration_ms)
-      VALUES ('tidal', 'track', ?, ?, 180)
-    `).run(id, `Budget ${id}`);
-  }
-  const providersModule = await import("../providers/index.js");
-  const tidal = providersModule.streamingProviderManager.getStreamingProvider("tidal") as any;
-  const originalGetLyrics = tidal.getLyrics;
-  let calls = 0;
-  tidal.getLyrics = () => {
-    calls += 1;
-    return new Promise(() => undefined);
-  };
-  const warn = console.warn;
-  console.warn = () => undefined;
-  try {
-    const startedAt = Date.now();
-    const prefetched = await materializerModule.prefetchProviderLyrics("tidal", ids, 1, null, {
-      lookupTimeoutMs: 100,
-      budgetMs: 250,
-    });
-    const elapsed = Date.now() - startedAt;
-    assert.ok(elapsed < 1_000, `20 hanging lookups must be cut off by the 250 ms budget (took ${elapsed} ms)`);
-    assert.ok(calls < ids.length, "lookups after the budget is spent are not started");
-    assert.equal(Object.keys(prefetched).length, ids.length);
-  } finally {
-    tidal.getLyrics = originalGetLyrics;
-    console.warn = warn;
-  }
-});
-
 test("import keeps the sidecar on disk when the lyrics lookup never answers", { timeout: 10_000 }, async () => {
   const artist = dbModule.db.prepare("INSERT INTO ArtistMetadata(id, mbid, name) VALUES(?, ?, ?) RETURNING id")
     .get(103, "artist-mbid-103", "Bakermat") as { id: number };
@@ -353,9 +273,6 @@ test("import keeps the sidecar on disk when the lyrics lookup never answers", { 
   try {
     const result = await materializerModule.TrackLyricsMaterializer.materializeForFileIds(
       [Number(inserted.lastInsertRowid)],
-      null,
-      undefined,
-      undefined,
       { lookupTimeoutMs: 50, budgetMs: 1_000 },
     );
     const key = materializerModule.providerMediaLyricsKey("tidal", "provider-track-303");
