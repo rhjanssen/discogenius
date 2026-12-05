@@ -198,6 +198,36 @@ That is the explicit retag continuing, not a scan. Cover sync can still
 replace an embedded cover when artwork refresh asks it to; it does not retag
 the other fields.
 
+## ReplayGain and the ALAC to FLAC repack
+
+ReplayGain measured from a file lives on `TrackFiles.replaygain_track_gain`,
+`_track_peak`, `_album_gain` and `_album_peak`. When the track gain is set,
+retag writes those four tags from it and removes any of them that is missing.
+Otherwise the provider's track gain is used as before and album gain from other
+tools is removed when there is no track gain. An import upsert or a rescan that
+sees new bytes at the path (different size, or same path with a new mtime)
+clears the four columns.
+
+The daily *Measure ReplayGain* task (`BackfillReplayGain`) picks editions
+with a stereo track that has no album gain. It runs `rsgain custom --album
+--output` in scan-only mode under `ionice -c3 nice -n 19`, inside the album
+folder lock and HDD permit. Values are ReplayGain 2.0: -18 LUFS, sample peak,
+album loudness pooled over all blocks of the edition. It stores them and then
+calls retag with `onlyTagKeys` limited to the four ReplayGain keys. That write
+skips cover and lyrics and keeps the managed-tag stamp, so the tag policy is
+not applied to existing files. Stored values are the checkpoint: an album that
+was measured is no longer selected.
+
+With `quality.convert_alac_to_flac` (default on) and a tag policy other than
+`no`, stereo 16/24-bit ALAC becomes FLAC. Download imports convert in the
+workspace. The daily *Convert ALAC to FLAC* task converts library files.
+ffmpeg decodes to raw PCM, which feeds `flac -5 --verify`, and Node hashes the
+same PCM. The file is replaced only when the FLAC STREAMINFO MD5 equals that
+hash. The FLAC stays in the same folder under the same stem. No tags are
+carried by ffmpeg. Retag writes the full tag set from Discogenius metadata,
+and ReplayGain from the MP4 freeform atoms is stored on the row first. AAC,
+E-AC-3/Atmos, multichannel and 20/32-bit ALAC are left as they are.
+
 A read-back that does not match the requested text is a warning, not a file
 error. The original file is kept: in-place undo restores it, and a copy that
 fails verification is discarded. That covers `TagLib verification failed`,

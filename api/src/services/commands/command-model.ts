@@ -41,6 +41,9 @@ import type {
     RetagFilesCommand,
     SeedVideoCommand,
     UpdateLibraryMetadataCommand,
+    ConvertAlacToFlacCommand,
+    BackfillReplayGainCommand,
+    CheckFlacCompressionCommand,
 } from "./command-bodies.js";
 
 export type CommandStatus = 'queued' | 'started' | 'completed' | 'failed' | 'cancelled';
@@ -78,6 +81,9 @@ export interface CommandBodyMap {
     [CommandNames.CleanupTempFiles]: CleanupTempFilesCommand;
     [CommandNames.CleanupLibrary]: CleanupLibraryCommand;
     [CommandNames.UpdateLibraryMetadata]: UpdateLibraryMetadataCommand;
+    [CommandNames.ConvertAlacToFlac]: ConvertAlacToFlacCommand;
+    [CommandNames.BackfillReplayGain]: BackfillReplayGainCommand;
+    [CommandNames.CheckFlacCompression]: CheckFlacCompressionCommand;
     [CommandNames.ImportProviderArtists]: ImportProviderArtistsCommand;
     [CommandNames.ImportUnmappedFiles]: ImportUnmappedFilesCommand;
     [CommandNames.LibraryBulkAction]: LibraryBulkActionCommand;

@@ -166,6 +166,12 @@ export function formatJobType(job: JobLike): string {
         case "RetagFiles":
         case "ApplyRetags":
             return "Retag Files";
+        case "ConvertAlacToFlac":
+            return "Convert ALAC to FLAC";
+        case "BackfillReplayGain":
+            return "Measure ReplayGain";
+        case "CheckFlacCompression":
+            return "Check FLAC Compression";
         default:
             return humanizeJobType(type);
     }
@@ -322,6 +328,9 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
                 'RetagArtist',
                 'RetagFiles',
                 'ApplyRetags',
+                'ConvertAlacToFlac',
+                'BackfillReplayGain',
+                'CheckFlacCompression',
             ].includes(type);
         case 'curation':
             return [

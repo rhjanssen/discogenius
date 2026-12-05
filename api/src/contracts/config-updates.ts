@@ -46,6 +46,7 @@ const QUALITY_UPDATE_KEYS = [
   "upgrade_existing_files",
   "convert_video_mp4",
   "extract_flac",
+  "convert_alac_to_flac",
 ] as const satisfies readonly (keyof QualityConfigContract)[];
 
 const CATALOG_UPDATE_KEYS = [

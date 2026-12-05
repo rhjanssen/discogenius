@@ -431,6 +431,9 @@ export interface CleanupLibraryCommand extends CommandBodyCommon {
 }
 
 export type UpdateLibraryMetadataCommand = CommandBodyCommon;
+export type ConvertAlacToFlacCommand = CommandBodyCommon;
+export type BackfillReplayGainCommand = CommandBodyCommon;
+export type CheckFlacCompressionCommand = CommandBodyCommon;
 
 export interface ImportProviderArtistsCommand extends CommandBodyCommon {
   providerId?: string;

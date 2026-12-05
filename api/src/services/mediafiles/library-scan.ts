@@ -1,4 +1,5 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
+import { CLEAR_REPLAYGAIN_SQL } from "../../database/schema/track-file-replaygain.js";
 import fs from "fs";
 import path from "path";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
@@ -1842,7 +1843,7 @@ export class DiskScanService {
             if (sizeChanged || mtimeChanged) {
                 await withSqliteWriteGate(() => db.prepare(`
           UPDATE TrackFiles
-          SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
+          SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP, ${CLEAR_REPLAYGAIN_SQL}
           WHERE id = ?
         `).run(stats.size, currentMtime, row.id), "scan:changed-file-facts");
                 LibraryFilesService.emitFileUpgraded({

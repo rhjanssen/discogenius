@@ -163,6 +163,8 @@ export interface QualityConfig {
   upgrade_existing_files: boolean;
   convert_video_mp4?: boolean;
   extract_flac?: boolean;
+  /** Repack stereo ALAC as FLAC; Plex on some TVs cannot direct-play ALAC. */
+  convert_alac_to_flac?: boolean;
 }
 
 export interface StreamingConfig {
@@ -244,6 +246,7 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     upgrade_existing_files: false,
     convert_video_mp4: true,
     extract_flac: true,
+    convert_alac_to_flac: true,
   },
   filtering: {
     enable_redundancy_filter: true,
@@ -504,6 +507,7 @@ function normalizeQualityConfig(raw?: Partial<QualityConfig>): QualityConfig {
     upgrade_existing_files: raw?.upgrade_existing_files ?? DEFAULT_CONFIG.quality.upgrade_existing_files,
     convert_video_mp4: raw?.convert_video_mp4 ?? DEFAULT_CONFIG.quality.convert_video_mp4,
     extract_flac: raw?.extract_flac ?? DEFAULT_CONFIG.quality.extract_flac,
+    convert_alac_to_flac: raw?.convert_alac_to_flac ?? DEFAULT_CONFIG.quality.convert_alac_to_flac,
   };
 }
 

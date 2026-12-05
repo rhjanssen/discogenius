@@ -36,6 +36,7 @@ import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { evaluateAcquisitionDownload } from "../music/acquisition-download-command.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
+import { alacConversionEnabled, repackStagedAlacAsFlac, type CarriedReplayGain } from "./alac-flac-encoder.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { recordArtworkMaterializeFollowUp } from "../metadata/artwork-materialize-followup.js";
 
@@ -687,6 +688,8 @@ function listWorkspaceAudioFiles(dir: string): string[] {
 interface PreparedImportQuality {
     sourceQuality: string;
     importedQuality: string;
+    /** ReplayGain the ALAC source carried before its FLAC repack. */
+    replayGain?: CarriedReplayGain | null;
 }
 
 async function prepareWorkspaceForLibraryProfile(
@@ -741,6 +744,7 @@ async function prepareWorkspaceForLibraryProfile(
      * download was wrong for this library, and that is a failure worth having.
      */
     const satisfying = assessed.filter(({ decision }) => decision.accepted && decision.importedQuality);
+    const convertAlac = alacConversionEnabled();
     if (satisfying.length === 0) {
         const first = assessed[0];
         throw new Error(
@@ -762,10 +766,13 @@ async function prepareWorkspaceForLibraryProfile(
             continue;
         }
         const result = await transcodeForQualityProfile(filePath, decision, { isCancelled });
-        const providerKey = path.basename(result.outputPath, path.extname(result.outputPath));
+        const repacked = convertAlac ? await repackStagedAlacAsFlac(result.outputPath, { isCancelled }) : null;
+        const outputPath = repacked?.outputPath ?? result.outputPath;
+        const providerKey = path.basename(outputPath, path.extname(outputPath));
         outcomes.set(providerKey, {
             sourceQuality: decision.sourceQuality,
             importedQuality: decision.importedQuality,
+            replayGain: repacked?.replayGain ?? null,
         });
     }
     return outcomes;
@@ -853,7 +860,11 @@ export function persistPreparedImportQuality(
           library_id = @libraryId,
           file_class = 'audio',
           source_quality = @sourceQuality,
-          imported_quality = @importedQuality
+          imported_quality = @importedQuality,
+          replaygain_track_gain = COALESCE(@trackGain, replaygain_track_gain),
+          replaygain_track_peak = COALESCE(@trackPeak, replaygain_track_peak),
+          replaygain_album_gain = COALESCE(@albumGain, replaygain_album_gain),
+          replaygain_album_peak = COALESCE(@albumPeak, replaygain_album_peak)
         WHERE id = @fileId
     `);
 
@@ -897,6 +908,10 @@ export function persistPreparedImportQuality(
                 libraryId,
                 sourceQuality: outcome.sourceQuality,
                 importedQuality: outcome.importedQuality,
+                trackGain: outcome.replayGain?.trackGain ?? null,
+                trackPeak: outcome.replayGain?.trackPeak ?? null,
+                albumGain: outcome.replayGain?.albumGain ?? null,
+                albumPeak: outcome.replayGain?.albumPeak ?? null,
                 fileId,
             });
         }

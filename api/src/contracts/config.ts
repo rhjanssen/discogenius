@@ -71,6 +71,7 @@ export interface QualityConfigContract {
   upgrade_existing_files: boolean;
   convert_video_mp4?: boolean;
   extract_flac?: boolean;
+  convert_alac_to_flac?: boolean;
 }
 
 export interface MetadataConfigContract {
@@ -247,6 +248,7 @@ export function parseQualityConfigContract(value: unknown): QualityConfigContrac
     upgrade_existing_files: expectBoolean(record.upgrade_existing_files, "quality.upgrade_existing_files"),
     convert_video_mp4: expectOptionalBoolean(record.convert_video_mp4, "quality.convert_video_mp4"),
     extract_flac: expectOptionalBoolean(record.extract_flac, "quality.extract_flac"),
+    convert_alac_to_flac: expectOptionalBoolean(record.convert_alac_to_flac, "quality.convert_alac_to_flac"),
   };
 }
 

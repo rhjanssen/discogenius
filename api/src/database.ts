@@ -44,6 +44,7 @@ import { migrateLibraryUserDecisions } from "./database/schema/library-user-deci
 import { migrateDownloadQueueEditionIdentity } from "./database/schema/download-queue-edition-identity.js";
 import { migrateDropDownconvertSetting } from "./database/schema/drop-downconvert-setting.js";
 import { migrateTrackFileSource } from "./database/schema/track-file-source.js";
+import { migrateTrackFileReplayGain } from "./database/schema/track-file-replaygain.js";
 import { migrateUnmappedFileMtime } from "./database/schema/unmapped-file-mtime.js";
 import { createProviderAuthStateSchema, migrateProviderAuthState } from "./database/schema/provider-auth-state.js";
 import { createArtistLocaleAliasesSchema, migrateArtistLocaleAliases } from "./database/schema/artist-locale-aliases.js";
@@ -541,6 +542,7 @@ export function initDatabase() {
   migrateDeliveredQuality(db);
   migrateDropDownconvertSetting(db);
   migrateTrackFileSource(db);
+  migrateTrackFileReplayGain(db);
   migrateUnmappedFileMtime(db);
   // New table + config marker only. user_version stays 46 so a running
   // RetagArtist is not reset.
@@ -799,6 +801,12 @@ export function createBaselineSchemaV41(schemaDb: Database.Database = db): void 
       fingerprint TEXT,                  -- AcoustID/Chromaprint fingerprint for audio matching
       acoustid_id TEXT,                  -- AcoustID result ID for imported audio
       fingerprint_duration INT,          -- Duration returned by fpcalc
+      -- EBU R128 ReplayGain 2.0 measured from this file's audio (dB / linear
+      -- sample peak). Cleared when the file's bytes are replaced.
+      replaygain_track_gain REAL,
+      replaygain_track_peak REAL,
+      replaygain_album_gain REAL,
+      replaygain_album_peak REAL,
 
       
       -- Timestamps

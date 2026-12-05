@@ -8,7 +8,7 @@ FROM python:3.13-slim-trixie AS base
 # solver requires Node 22 or newer (and Node is also the Discogenius runtime).
 # curl/gnupg are only needed to set up the NodeSource repo and are purged again.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl gnupg ffmpeg gosu libchromaprint-tools \
+    ca-certificates curl gnupg ffmpeg flac gosu libchromaprint-tools rsgain \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
     && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \

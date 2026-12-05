@@ -579,8 +579,10 @@ const SettingsPage = () => {
                     <AudioQualitySettingsSection
                         audioQuality={qualitySettings?.audio_quality || "max"}
                         includeSpatial={curationConfig?.include_spatial === true}
+                        convertAlacToFlac={qualitySettings?.convert_alac_to_flac !== false}
                         onAudioQualityChange={(audio_quality) => updateQualitySettings({ audio_quality })}
                         onIncludeSpatialChange={(include_spatial) => updateCuration({ include_spatial })}
+                        onConvertAlacToFlacChange={(convert_alac_to_flac) => updateQualitySettings({ convert_alac_to_flac })}
                     />
                     <MusicVideosSettingsSection
                         curationConfig={curationConfig}
