@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.29.0] - 2026-12-05
+
+### Added
+
+- With a YouTube Music Premium login, YouTube-sourced files below 192 kbps are upgraded to the ~256 kbps Premium streams (AAC 141 / Opus 774). The Premium check also runs in the upgrade worker. A manual upgrade pass can be limited to one provider (`POST /api/v1/monitoring/check-upgrades` with `{"provider":"youtube-music"}`); such a pass does not wait for missing downloads first. Opus files without a stored bitrate are measured before deciding.
+- YouTube offers show the NORMAL quality tier (label `YOUTUBE_PREMIUM`) instead of LOW once the session is Premium; the label updates on the next refresh.
+- Stereo ALAC files are repacked as FLAC (on by default; Atmos, AAC and multichannel files are left alone). The FLAC replaces the ALAC only after its decoded audio MD5 matches the original. Runs at import and as a daily library pass.
+- ReplayGain backfill: albums without ReplayGain are measured with rsgain (idle I/O, one album at a time, resumable) and tagged. A FLAC compression report command samples library FLAC files.
+
+### Changed
+
+- yt-dlp is now >= 2026.11.23 (the pinned 2026.7.4 could no longer resolve YouTube audio formats).
+- Lyrics, provider tag supplements and the animated cover are fetched after an import by a separate `EnrichImportedFiles` command, so download and import slots are no longer held for network work.
+- Download admission reads one queue page per free provider and merges them in queue order, so a busy provider no longer starves the others.
+- A database writer that waits 5 s or more is logged with who held the lock; slow claims and slow slot starts are logged as well.
+
+### Fixed
+
+- A plan-backed download no longer refreshes its own album first, which failed it with AcquisitionPlanInUseError.
+
 ## [2.28.4] - 2026-12-04
 
 ### Fixed
