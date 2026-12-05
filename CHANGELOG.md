@@ -2,13 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.29.1] - 2026-12-05
+
+### Changed
+
+- ALAC to FLAC repacking now encodes at FLAC compression level 8 (was 5), still verified frame by frame and by MD5 before the ALAC is replaced.
+
 ## [2.29.0] - 2026-12-05
 
 ### Added
 
 - With a YouTube Music Premium login, YouTube-sourced files below 192 kbps are upgraded to the ~256 kbps Premium streams (AAC 141 / Opus 774). The Premium check also runs in the upgrade worker. A manual upgrade pass can be limited to one provider (`POST /api/v1/monitoring/check-upgrades` with `{"provider":"youtube-music"}`); such a pass does not wait for missing downloads first. Opus files without a stored bitrate are measured before deciding.
 - YouTube offers show the NORMAL quality tier (label `YOUTUBE_PREMIUM`) instead of LOW once the session is Premium; the label updates on the next refresh.
-- Stereo ALAC files are repacked as FLAC (on by default; Atmos, AAC and multichannel files are left alone). The FLAC replaces the ALAC only after its decoded audio MD5 matches the original. Runs at import and as a daily library pass.
+- Stereo ALAC files are repacked as FLAC at compression level 8 (on by default; Atmos, AAC and multichannel files are left alone). The FLAC replaces the ALAC only after its decoded audio MD5 matches the original. Runs at import and as a daily library pass.
 - ReplayGain backfill: albums without ReplayGain are measured with rsgain (idle I/O, one album at a time, resumable) and tagged. A FLAC compression report command samples library FLAC files.
 
 ### Changed

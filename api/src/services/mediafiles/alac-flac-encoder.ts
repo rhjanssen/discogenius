@@ -94,7 +94,7 @@ function waitForExit(child: ReturnType<typeof spawn>, label: string, stderr: () 
 }
 
 /**
- * Decode once with ffmpeg to raw PCM, encode with libFLAC (`flac -5 -V`, which
+ * Decode once with ffmpeg to raw PCM, encode with libFLAC (`flac -8 -V`, which
  * decodes every frame back and compares), and hash the same PCM in-process.
  * The FLAC STREAMINFO MD5 must equal that hash, so the output holds exactly the
  * samples the ALAC decodes to. No tags are copied; the caller writes them.
@@ -114,7 +114,7 @@ export async function encodeAlacAsFlac(
     "-c:a", `pcm_${pcm}`, "-f", pcm, "-",
   ], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const encoder = spawn(flacBinary(), [
-    "-5", "--verify", "--silent", "--force",
+    "-8", "--verify", "--silent", "--force",
     "--force-raw-format", "--endian=little", "--sign=signed",
     `--channels=${stream.channels}`, `--bps=${stream.bitsPerSample}`, `--sample-rate=${stream.sampleRate}`,
     "-o", temporaryPath, "-",

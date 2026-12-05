@@ -221,7 +221,7 @@ was measured is no longer selected.
 With `quality.convert_alac_to_flac` (default on) and a tag policy other than
 `no`, stereo 16/24-bit ALAC becomes FLAC. Download imports convert in the
 workspace. The daily *Convert ALAC to FLAC* task converts library files.
-ffmpeg decodes to raw PCM, which feeds `flac -5 --verify`, and Node hashes the
+ffmpeg decodes to raw PCM, which feeds `flac -8 --verify`, and Node hashes the
 same PCM. The file is replaced only when the FLAC STREAMINFO MD5 equals that
 hash. The FLAC stays in the same folder under the same stem. No tags are
 carried by ffmpeg. Retag writes the full tag set from Discogenius metadata,
