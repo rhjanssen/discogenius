@@ -539,15 +539,16 @@ export function queueNextMonitoringPass(job: Pick<CommandModel, "name" | "payloa
     reconcileMonitoringTerminalPass();
 }
 
-export function queueCheckUpgradesPass(options: { trigger?: number; mode?: "manual" | "settings" | "scheduled" } = {}) {
+export function queueCheckUpgradesPass(options: { trigger?: number; mode?: "manual" | "settings" | "scheduled"; provider?: string } = {}) {
     return CommandQueueManager.push(
         CommandNames.CheckUpgrades,
         {
-            title: "Checking upgrades",
+            title: options.provider ? `Checking ${options.provider} upgrades` : "Checking upgrades",
             description: "Scanning the library for quality upgrades",
-            mode: options.mode ?? "manual",
+            mode: options.provider ? "manual" : options.mode ?? "manual",
+            ...(options.provider ? { provider: options.provider } : {}),
         },
-        "check-upgrades",
+        options.provider ? `check-upgrades:${options.provider}` : "check-upgrades",
         0,
         options.trigger ?? CommandTrigger.Manual,
     );

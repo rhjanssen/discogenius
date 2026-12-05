@@ -14,6 +14,7 @@ import { readIntEnv } from "../../utils/env.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { acquisitionProfileSlot, buildAcquisitionDownloadCommand, type AcquisitionDownloadCommand } from "../music/acquisition-download-command.js";
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
+import { probeAudioStreamMetrics } from "./audioUtils.js";
 import { streamingProviderManager } from "../providers/index.js";
 
 export type UpgradeDetail = {
@@ -251,6 +252,8 @@ export type CheckUpgradesOptions = {
     /** Cap on queue units (album downloads, track/video downloads, in-place
      * conversions) for one run. Unset = unlimited (manual full check). */
     maxUnits?: number;
+    /** Only consider library files sourced from this provider (TrackFiles.provider). */
+    provider?: string;
 };
 
 /**
@@ -528,6 +531,7 @@ export class UpgraderService {
         FROM TrackFiles lf
         WHERE (lf.file_type = 'track' OR lf.file_type = 'video')
           ${artistId ? "AND lf.artist_metadata_id = ?" : ""}
+          ${options.provider ? "AND lf.provider = ?" : ""}
           AND lf.id > ?
         ORDER BY lf.id ASC
         LIMIT ?
@@ -541,7 +545,8 @@ export class UpgraderService {
         // resumes after the last file it looked at on the next run, so the
         // whole library is covered gradually without flooding the queue.
         const budget = options.maxUnits && options.maxUnits > 0 ? options.maxUnits : Number.POSITIVE_INFINITY;
-        const paced = Number.isFinite(budget) && !artistId;
+        const paced = Number.isFinite(budget) && !artistId && !options.provider;
+        const providerArgs = options.provider ? [options.provider] : [];
         const startAfter = paced ? UpgraderService.pacedCursor : 0;
         let cursor = startAfter;
         let wrapped = false;
@@ -870,8 +875,8 @@ export class UpgraderService {
         let rowsLoopCounter = 0;
         scan: while (true) {
             const page = (artistId
-                ? query.all(artistId, cursor, UPGRADE_SCAN_PAGE_SIZE)
-                : query.all(cursor, UPGRADE_SCAN_PAGE_SIZE)) as UpgradeCandidateRow[];
+                ? query.all(artistId, ...providerArgs, cursor, UPGRADE_SCAN_PAGE_SIZE)
+                : query.all(...providerArgs, cursor, UPGRADE_SCAN_PAGE_SIZE)) as UpgradeCandidateRow[];
             if (page.length === 0) {
                 if (!paced || wrapped || startAfter === 0) break;
                 wrapped = true;
@@ -1073,6 +1078,12 @@ export class UpgraderService {
             const minLossyBitrate = isYouTubeWinning && isYouTubeSourceFile && youtubePremium
                 ? YOUTUBE_PREMIUM_BITRATE_CUTOFF_BPS
                 : undefined;
+            // Opus streams carry no stream bit_rate, so older YouTube imports
+            // stored none. Measure the file rather than guess either way.
+            let currentBitrate = row.current_bitrate;
+            if (minLossyBitrate && !(Number(currentBitrate) > 0) && row.file_path) {
+                currentBitrate = (await probeAudioStreamMetrics(row.file_path).catch(() => null))?.bitrate ?? null;
+            }
             let evaluation: QualityChangeEvaluation;
 
             if (destination.slot === "spatial") {
@@ -1102,7 +1113,7 @@ export class UpgraderService {
                         extension: row.current_extension,
                         bitDepth: row.current_bit_depth,
                         sampleRate: row.current_sample_rate,
-                        bitrate: row.current_bitrate,
+                        bitrate: currentBitrate,
                         minLossyBitrate,
                     });
                 } else {
@@ -1114,7 +1125,7 @@ export class UpgraderService {
                         extension: row.current_extension,
                         bitDepth: row.current_bit_depth,
                         sampleRate: row.current_sample_rate,
-                        bitrate: row.current_bitrate,
+                        bitrate: currentBitrate,
                         minLossyBitrate,
                     });
                 }
@@ -1147,7 +1158,7 @@ export class UpgraderService {
                             extension: row.current_extension,
                             bitDepth: row.current_bit_depth,
                             sampleRate: row.current_sample_rate,
-                            bitrate: row.current_bitrate,
+                            bitrate: currentBitrate,
                             minLossyBitrate,
                         });
                     } else if (spatialOffer) {
@@ -1164,7 +1175,7 @@ export class UpgraderService {
                             extension: row.current_extension,
                             bitDepth: row.current_bit_depth,
                             sampleRate: row.current_sample_rate,
-                            bitrate: row.current_bitrate,
+                            bitrate: currentBitrate,
                             minLossyBitrate,
                         });
                     }

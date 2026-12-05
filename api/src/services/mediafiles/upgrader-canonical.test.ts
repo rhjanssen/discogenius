@@ -2606,5 +2606,46 @@ test("YouTube Premium upgrades YouTube-sourced files below 192 kbps and skips fr
   assert.equal(alreadyPremiumResult.albums, 0);
   assert.equal(alreadyPremiumResult.tracks, 0);
   assert.equal(listDownloadJobs().length, 0);
+
+  // 4. A YouTube-scoped manual pass queues the Premium re-download even while
+  //    missing music still waits; the unscoped pass keeps waiting.
+  db.exec("DELETE FROM DownloadQueue; DELETE FROM commands; DELETE FROM TrackFiles;");
+  insertTrackFile({
+    canonical_artist_mbid: "artist-yt-premium",
+    canonical_release_group_mbid: "rg-yt-premium",
+    canonical_release_mbid: "rel-yt-premium",
+    canonical_track_mbid: "trk-yt-premium-1",
+    canonical_recording_mbid: "rec-yt-premium-1",
+    track_id: canonicalTrackId("trk-yt-premium-1"),
+    provider: "youtube-music",
+    provider_entity_type: "track",
+    provider_id: "yt-track-premium-1",
+    quality: "HIGH",
+    codec: "opus",
+    extension: "opus",
+    bit_depth: null,
+    sample_rate: 48000,
+    bitrate: 128_000,
+    library_slot: "stereo",
+    file_path: "C:/Music/yt-128.opus",
+    relative_path: "yt-128.opus",
+  });
+  const { DownloadWaitQueue } = await import("../download/download-wait-queue.js");
+  const { handleCheckUpgrades } = await import("../commands/handlers/curation-handlers.js");
+  DownloadWaitQueue.enqueue({
+    refKey: "missing-album-yt-scope",
+    mediaKind: "album",
+    commandName: CommandNames.DownloadAlbum,
+    provider: "tidal",
+    providerId: "missing-album-yt-scope",
+    slot: "stereo",
+    payload: { provider: "tidal", providerId: "missing-album-yt-scope", type: "album" },
+    notify: false,
+  });
+  const ctx = { updateCommandDescription: () => {} };
+  await handleCheckUpgrades({ id: 3, payload: { mode: "manual" } } as never, ctx as never);
+  assert.deepEqual(listDownloadJobs().map((row) => row.ref_id), ["missing-album-yt-scope"]);
+  await handleCheckUpgrades({ id: 4, payload: { mode: "manual", provider: "youtube-music" } } as never, ctx as never);
+  assert.deepEqual(listDownloadJobs().map((row) => row.ref_id).sort(), ["MPREb_yt_premium", "missing-album-yt-scope"]);
 });
 
