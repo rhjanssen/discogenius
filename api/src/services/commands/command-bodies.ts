@@ -297,6 +297,9 @@ export interface CheckUpgradesCommand extends CommandBodyCommon {
    * "settings": a quality target changed; full scan, honours the upgrade toggle.
    * "scheduled": paced scan with a small queue budget, honours the toggle. */
   mode?: "manual" | "settings" | "scheduled";
+  /** Manual pass over one provider's files only (e.g. YouTube re-downloads
+   * after a Premium login). It does not wait for missing music. */
+  provider?: string;
 }
 
 export type HousekeepingCommand = CommandBodyCommon;

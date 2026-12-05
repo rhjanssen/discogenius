@@ -37,7 +37,7 @@ RUN pip install --no-cache-dir mutagen==1.47.0 \
 # on pip's resolver order.
 RUN python3 -m venv /opt/ytmusic-venv \
     && /opt/ytmusic-venv/bin/pip install --no-cache-dir \
-        ytmusicapi==1.12.1 'yt-dlp[default]==2026.7.4' \
+        ytmusicapi==1.12.1 'yt-dlp[default]>=2026.11.23' \
     && /opt/ytmusic-venv/bin/pip check \
     && rm -rf /opt/ytmusic-venv/lib/python3.13/site-packages/pip* /opt/ytmusic-venv/bin/pip*
 

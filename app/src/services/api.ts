@@ -279,6 +279,7 @@ export type StreamingProviderStatus = {
   isDefault: boolean;
   authenticated: boolean;
   remoteCatalogAvailable: boolean;
+  premium?: boolean;
   manifest?: {
     id: string;
     displayName: string;

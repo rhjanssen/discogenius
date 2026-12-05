@@ -81,6 +81,9 @@ const SCHEDULED_UPGRADE_UNIT_BUDGET = 25;
  * queue the whole library (13k tracks live on 21 Nov). */
 const MANUAL_UPGRADE_UNIT_BUDGET = 100;
 const SCHEDULED_UPGRADE_QUEUE_CEILING = 50;
+/** A provider-scoped pass is one deliberate re-download of that provider's
+ * files (YouTube after a Premium login: ~375 albums live on 5 Dec 2026). */
+const PROVIDER_UPGRADE_UNIT_BUDGET = 1000;
 /** A curation or missing pass queues its missing albums artist by artist, so
  * the download queue alone does not show the missing music still to come. */
 const MISSING_PASS_COMMAND_NAMES = [
@@ -95,6 +98,18 @@ export const handleCheckUpgrades: CommandHandler<"CheckUpgrades"> = async (job, 
         description: "Tracked files - comparing against quality profile cutoffs",
     });
     const mode = job.payload.mode ?? "manual";
+    const provider = job.payload.provider;
+    if (provider) {
+        const scoped = await UpgraderService.checkUpgrades(true, undefined, {
+            maxUnits: PROVIDER_UPGRADE_UNIT_BUDGET,
+            provider,
+        });
+        ctx.updateCommandDescription(job, {
+            progress: 100,
+            description: `Queued ${scoped.details.length} ${provider} upgrade candidate(s)`,
+        });
+        return;
+    }
     if (CommandQueueManager.countJobsByTypesAndStatuses(MISSING_PASS_COMMAND_NAMES, ["queued", "started"]) > 0) {
         ctx.updateCommandDescription(job, {
             progress: 100,

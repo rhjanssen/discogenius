@@ -409,6 +409,11 @@ export const ProvidersSettingsSection = ({
                                 row={providerAuth?.providers.find((item) => item.provider === "deezer")}
                             />
                         ) : null}
+                        {provider.id === "youtube-music" && typeof provider.premium === "boolean" ? (
+                            <Caption1 className={styles.mutedText}>
+                                {`YouTube Music: ${provider.premium ? "Premium" : "Free"}`}
+                            </Caption1>
+                        ) : null}
                     </div>
                 </div>
 

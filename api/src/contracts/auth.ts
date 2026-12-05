@@ -19,6 +19,7 @@ export interface AuthStatusContract {
   canAccessLocalLibrary: boolean;
   remoteCatalogAvailable: boolean;
   canAuthenticate: boolean;
+  premium?: boolean;
   refreshing?: boolean;
   user?: ProviderAuthUserContract | null;
   message?: string;
@@ -49,6 +50,7 @@ export function parseAuthStatusContract(value: unknown): AuthStatusContract {
     canAccessLocalLibrary: expectBoolean(record.canAccessLocalLibrary, "authStatus.canAccessLocalLibrary"),
     remoteCatalogAvailable: expectBoolean(record.remoteCatalogAvailable, "authStatus.remoteCatalogAvailable"),
     canAuthenticate: expectBoolean(record.canAuthenticate, "authStatus.canAuthenticate"),
+    premium: expectOptionalBoolean(record.premium, "authStatus.premium"),
     refreshing: expectOptionalBoolean(record.refreshing, "authStatus.refreshing"),
     user,
     message: expectOptionalString(record.message, "authStatus.message"),
