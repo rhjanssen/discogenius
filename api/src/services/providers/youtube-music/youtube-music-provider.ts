@@ -33,7 +33,7 @@ import { YouTubeMusicCatalog } from "./youtube-music-catalog.js";
 import { youtubeMusicQualityMapping } from "./youtube-music-quality.js";
 import { getYtMusicBridgeScript, getYtMusicPythonBinary } from "./ytmusicapi-bridge.js";
 import { getYtDlpBinary, YtDlpBackend } from "./yt-dlp-backend.js";
-import { publishProviderSessionCapabilities } from "../provider-session-capabilities.js";
+import { getProviderSessionCapabilities, publishProviderSessionCapabilities } from "../provider-session-capabilities.js";
 import {
   getYouTubeSessionCapabilities,
   youtubePremiumForExpectations,
@@ -259,7 +259,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
     catalog?: YouTubeMusicCatalog;
     capabilityProbe?: () => Promise<YouTubeMusicCapabilitySnapshot>;
   } = {}) {
-    this.catalog = options.catalog || new YouTubeMusicCatalog();
+    this.catalog = options.catalog || new YouTubeMusicCatalog(undefined, () => this.ensureSessionCapabilities());
     this.capabilityProbe = options.capabilityProbe || getYouTubeMusicCapabilitySnapshot;
   }
 
@@ -357,6 +357,11 @@ export class YouTubeMusicProvider implements StreamingProvider {
       headers: credentials.headersJson ?? credentials.headers,
       cookies: credentials.cookies ?? credentials.cookiesText,
     });
+  }
+
+  private async ensureSessionCapabilities(): Promise<void> {
+    if (getProviderSessionCapabilities(this.id).youtubePremium !== undefined) return;
+    await this.getAuthStatus().catch(() => undefined);
   }
 
   async getAuthStatus(): Promise<ProviderAuthStatus> {

@@ -12,7 +12,7 @@ export const youtubeMusicQualityMapping: ProviderQualityMapping = {
 
   toNeutralAudio(raw: string | null | undefined): NeutralAudioQuality | null {
     const normalized = String(raw || "").trim().toLowerCase().replace(/[ _-]+/gu, "");
-    if (["youtube", "youtubelossy", "lossy", "opus", "aac", "m4a", "webm", "low", "high"].includes(normalized)) {
+    if (["youtube", "youtubelossy", "youtubepremium", "lossy", "opus", "aac", "m4a", "webm", "low", "high"].includes(normalized)) {
       return "lossy";
     }
     return null;
