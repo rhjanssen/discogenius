@@ -245,6 +245,20 @@ type OrganizeRequest = {
   }) => void;
 };
 
+/** Where an imported album's animated cover belongs, captured while the organizer knows the folder. */
+export type AlbumVideoCoverRequest = {
+  artistId: string;
+  libraryId: number | null;
+  albumId: string;
+  albumDir: string;
+  libraryRoot: string;
+  storedVideoCover: string | null;
+  provider: string;
+  providerAlbumId: string;
+  releaseGroupMbid: string | null;
+  releaseMbid: string | null;
+};
+
 export type OrganizeResult = {
   type: OrganizeType;
   providerId: string;
@@ -262,6 +276,8 @@ export type OrganizeResult = {
    * can assign one track's quality to another's row.
    */
   importedTrackFileIds: Record<string, number>;
+  /** Animated cover still to fetch. Network work; the import leaves it to EnrichImportedFiles. */
+  albumVideoCover?: AlbumVideoCoverRequest;
   /** Offered tracks this organize did not place, with the failure cause. */
   trackGaps?: Array<{
     position: string | null;
@@ -1359,6 +1375,59 @@ export class OrganizerService {
       .get(mbid) as { release_group_mbid: string | null } | undefined;
     if (!edition && mbid !== requested) return null;
     return { releaseMbid: mbid, releaseGroupMbid: edition?.release_group_mbid ?? (String(releaseGroupMbid || "").trim() || null) };
+  }
+
+  /**
+   * Resolve and fetch an album's animated cover after its audio is filed. A
+   * fetch failure leaves the import as it is; the metadata backfill retries.
+   */
+  static async saveAlbumVideoCover(request: AlbumVideoCoverRequest): Promise<void> {
+    const metadataConfig = Config.getMetadataConfig();
+    if (!metadataConfig.save_album_cover || !fs.existsSync(request.albumDir)) return;
+    const videoCoverId = await resolveAlbumVideoCoverForLibrary({
+      storedVideoCover: request.storedVideoCover,
+      provider: request.provider,
+      providerAlbumId: request.providerAlbumId,
+      releaseGroupMbid: request.releaseGroupMbid,
+    });
+    if (!videoCoverId) return;
+    const videoCoverPath = path.join(request.albumDir, getAlbumVideoCoverName(metadataConfig.album_cover_name || "cover.jpg"));
+    await this.relocateSingletonSidecar({
+      artistId: request.artistId,
+      albumId: request.albumId,
+      expectedPath: videoCoverPath,
+      libraryRoot: request.libraryRoot,
+      fileType: "video_cover",
+      releaseMbid: request.releaseMbid,
+      releaseGroupMbid: request.releaseGroupMbid,
+    });
+    if (fs.existsSync(videoCoverPath)) return;
+    // Saved sidecar artwork always uses the highest available resolution,
+    // independent of metadata.album_cover_resolution (which only caps the
+    // UI's cached display thumbnail — see media-cover-service.ts).
+    try {
+      await downloadAlbumVideoCover(String(videoCoverId), "origin", videoCoverPath, {
+        provider: request.provider,
+        providerAlbumId: request.providerAlbumId,
+        releaseGroupMbid: request.releaseGroupMbid,
+      });
+      if (fs.existsSync(videoCoverPath)) {
+        await this.upsertLibraryFile({
+          artistId: request.artistId,
+          libraryId: request.libraryId,
+          albumId: request.albumId,
+          mediaId: null,
+          filePath: videoCoverPath,
+          libraryRoot: request.libraryRoot,
+          fileType: "video_cover",
+          quality: null,
+          namingTemplate: null,
+          expectedPath: videoCoverPath,
+        });
+      }
+    } catch (error) {
+      console.warn(`[Organizer] Failed to fetch album video cover for ${request.albumId}; audio already filed:`, error);
+    }
   }
 
   private static async relocateSingletonSidecar(params: {
@@ -2720,57 +2789,18 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCoverName = getAlbumVideoCoverName(metadataConfig.album_cover_name || "cover.jpg");
-      const albumVideoCoverPath = path.join(targetAlbumDir, albumVideoCoverName);
-      const albumVideoCoverId = metadataConfig.save_album_cover
-        ? await resolveAlbumVideoCoverForLibrary({
-            storedVideoCover: canonicalAlbumForNaming?.videoCover || null,
-            provider: streamingProviderId,
-            providerAlbumId: albumIds[0],
-            releaseGroupMbid: canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
-          })
-        : null;
-      if (metadataConfig.save_album_cover && albumVideoCoverId) {
-        await this.relocateSingletonSidecar({
-          artistId,
-          albumId: albumIds[0],
-          expectedPath: albumVideoCoverPath,
-          libraryRoot: targetRoot,
-          fileType: "video_cover",
-          releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
-          releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || null,
-        });
-      }
-      if (metadataConfig.save_album_cover && albumVideoCoverId && !fs.existsSync(albumVideoCoverPath)) {
-        // Saved sidecar artwork always uses the highest available resolution,
-        // independent of metadata.album_cover_resolution (which only caps the
-        // UI's cached display thumbnail — see media-cover-service.ts).
-        // Same rule as the still cover: an animated-cover fetch failure must not
-        // fail an already-tracked import.
-        try {
-          await downloadAlbumVideoCover(String(albumVideoCoverId), "origin", albumVideoCoverPath, {
-            provider: streamingProviderId,
-            providerAlbumId: albumIds[0],
-            releaseGroupMbid: canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
-          });
-          if (fs.existsSync(albumVideoCoverPath)) {
-            await this.upsertLibraryFile({
-              artistId,
-              libraryId: raw.libraryId,
-              albumId: albumIds[0],
-              mediaId: null,
-              filePath: albumVideoCoverPath,
-              libraryRoot: targetRoot,
-              fileType: "video_cover",
-              quality: null,
-              namingTemplate: null,
-              expectedPath: albumVideoCoverPath,
-            });
-          }
-        } catch (error) {
-          console.warn(`[Organizer] Failed to fetch album video cover for ${albumIds[0]}; import already complete:`, error);
-        }
-      }
+      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
+        artistId,
+        libraryId: raw.libraryId ?? null,
+        albumId: albumIds[0],
+        albumDir: targetAlbumDir,
+        libraryRoot: targetRoot,
+        storedVideoCover: canonicalAlbumForNaming?.videoCover || null,
+        provider: streamingProviderId,
+        providerAlbumId: albumIds[0],
+        releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
+        releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
+      } : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");
@@ -2881,6 +2911,7 @@ export class OrganizerService {
         totalTracksInStaging: files.length,
         expectedTracks,
         importedTrackFileIds,
+        albumVideoCover,
       };
     }
 
@@ -3415,55 +3446,18 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCoverName = getAlbumVideoCoverName(metadataConfig.album_cover_name || "cover.jpg");
-      const albumVideoCoverPath = path.join(targetAlbumDir, albumVideoCoverName);
-      const albumVideoCoverId = metadataConfig.save_album_cover
-        ? await resolveAlbumVideoCoverForLibrary({
-            storedVideoCover: canonicalAlbum?.videoCover || null,
-            provider: streamingProviderId,
-            providerAlbumId: albumId,
-            releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
-          })
-        : null;
-      if (metadataConfig.save_album_cover && albumVideoCoverId) {
-        await this.relocateSingletonSidecar({
-          artistId,
-          albumId: libraryAlbumId,
-          expectedPath: albumVideoCoverPath,
-          libraryRoot: targetRoot,
-          fileType: "video_cover",
-          releaseMbid: trackIdentity.canonicalReleaseMbid || null,
-          releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || null,
-        });
-      }
-      if (metadataConfig.save_album_cover && albumVideoCoverId && !fs.existsSync(albumVideoCoverPath)) {
-        // Saved sidecar artwork always uses the highest available resolution,
-        // independent of metadata.album_cover_resolution (which only caps the
-        // UI's cached display thumbnail — see media-cover-service.ts).
-        try {
-          await downloadAlbumVideoCover(String(albumVideoCoverId), "origin", albumVideoCoverPath, {
-            provider: streamingProviderId,
-            providerAlbumId: albumId,
-            releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
-          });
-          if (fs.existsSync(albumVideoCoverPath)) {
-            await this.upsertLibraryFile({
-              artistId,
-              libraryId: raw.libraryId,
-              albumId: libraryAlbumId,
-              mediaId: null,
-              filePath: albumVideoCoverPath,
-              libraryRoot: targetRoot,
-              fileType: "video_cover",
-              quality: null,
-              namingTemplate: null,
-              expectedPath: albumVideoCoverPath,
-            });
-          }
-        } catch (error) {
-          console.warn(`[Organizer] Failed to fetch album video cover for ${libraryAlbumId}; import already complete:`, error);
-        }
-      }
+      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
+        artistId,
+        libraryId: raw.libraryId ?? null,
+        albumId: libraryAlbumId,
+        albumDir: targetAlbumDir,
+        libraryRoot: targetRoot,
+        storedVideoCover: canonicalAlbum?.videoCover || null,
+        provider: streamingProviderId,
+        providerAlbumId: albumId,
+        releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
+        releaseMbid: trackIdentity.canonicalReleaseMbid || null,
+      } : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");
@@ -3542,6 +3536,8 @@ export class OrganizerService {
         importedTrackFileIds: importedTrackFileId != null
           ? { [String(providerId)]: importedTrackFileId }
           : {},
+
+        albumVideoCover,
       };
     }
 

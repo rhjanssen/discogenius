@@ -21,6 +21,7 @@ export const CommandNames = {
     CurateArtist: 'CurateArtist',
     RescanFolders: 'RescanFolders',
     ImportDownload: 'ImportDownload',
+    EnrichImportedFiles: 'EnrichImportedFiles',
     ConfigPrune: 'ConfigPrune',
     MoveArtist: 'MoveArtist',
     RenameFiles: 'RenameFiles',
@@ -99,6 +100,7 @@ export const NON_DOWNLOAD_COMMAND_NAMES = [
     CommandNames.LibraryBulkAction,
     CommandNames.SeedVideo,
     CommandNames.ReconcileMediaServers,
+    CommandNames.EnrichImportedFiles,
 ] as const;
 
 export function isDownloadJobType(type: string): type is typeof DOWNLOAD_COMMAND_NAMES[number] {

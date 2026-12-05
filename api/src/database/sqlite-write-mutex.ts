@@ -344,6 +344,35 @@ function grantWrite(view: Int32Array, request: WriteRequest): boolean {
   return true;
 }
 
+export const SLOW_SQLITE_WRITE_WAIT_MS = 5_000;
+
+function holderLabel(view: Int32Array): string {
+  const slot = Atomics.load(view, HELD_SLOT_INDEX);
+  return statsLabel(slot ? readLabel(view, slot + 2) : null);
+}
+
+/** Holders seen while one writer waited, so a slow wait names who blocked it. */
+class WaitObserver {
+  private readonly holders = new Map<string, number>();
+  private lastLabel: string | null = null;
+  private lastAt = Date.now();
+
+  observe(view: Int32Array): void {
+    const now = Date.now();
+    if (this.lastLabel) this.holders.set(this.lastLabel, (this.holders.get(this.lastLabel) ?? 0) + now - this.lastAt);
+    this.lastLabel = Atomics.load(view, OWNER_INDEX) !== 0 ? holderLabel(view) : null;
+    this.lastAt = now;
+  }
+
+  report(label: string, waitingSince: number, outcome: "acquired" | "timed out"): void {
+    const waitedMs = Date.now() - waitingSince;
+    if (waitedMs < SLOW_SQLITE_WRITE_WAIT_MS) return;
+    const holders = [...this.holders].sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([holder, ms]) => `${holder} ~${ms}ms`).join(", ");
+    console.warn(`[SQLITE-WRITE] ${statsLabel(label)} waited ${waitedMs}ms for the writer mutex (${outcome}); held by: ${holders || "unknown"}`);
+  }
+}
+
 function beginMutexWait(view: Int32Array): number {
   const depth = Atomics.add(view, WAITING_WRITERS_INDEX, 1) + 1;
   atomicMax(view, MAX_QUEUE_DEPTH_INDEX, depth + (Atomics.load(view, OWNER_INDEX) !== 0 ? 1 : 0));
@@ -486,6 +515,18 @@ export function sqliteWriteMutexDiagnostics(): {
   };
 }
 
+/** One-line writer state for slow-path logs: who holds it, for how long, and who queues behind it. */
+export function describeSqliteWriter(): string {
+  const state = sqliteWriteMutexDiagnostics();
+  const holder = state.held
+    ? `held by ${statsLabel(state.heldByLabel)} for ${state.heldForMs}ms`
+    : "free";
+  const waiting = state.waitingLabels.length > 0
+    ? `; ${state.waitingLabels.length} waiting (${state.waitingLabels.slice(0, 5).map(statsLabel).join(", ")})`
+    : "";
+  return `writer ${holder}${waiting}`;
+}
+
 export function tryAcquireSqliteWriteMutex(label = "synchronous write"): boolean {
   if (holdsSqliteWriteMutex()) {
     tls.holds += 1;
@@ -512,12 +553,18 @@ export function acquireSqliteWriteMutexSync(timeoutMs: number = 15_000, label = 
   const lock = mutexView();
   const deadline = timeoutMs == null ? null : Date.now() + Math.max(0, timeoutMs);
   const request = enqueueWrite(lock, label);
+  const observer = new WaitObserver();
   while (true) {
     const observedOwner = Atomics.load(lock, OWNER_INDEX);
-    if (grantWrite(lock, request)) return;
+    observer.observe(lock);
+    if (grantWrite(lock, request)) {
+      observer.report(label, request.waitingSince, "acquired");
+      return;
+    }
     const remaining = deadline == null ? Infinity : deadline - Date.now();
     if (remaining <= 0) {
       abandonWrite(lock, request);
+      observer.report(label, request.waitingSince, "timed out");
       throw busyError();
     }
     const waitMs = Number.isFinite(remaining) ? Math.min(remaining, 1_000_000) : undefined;
@@ -530,10 +577,13 @@ export async function acquireSqliteWriteMutexAsync(label = "asynchronous write",
   // recognizes nested calls through AsyncLocalStorage before reaching here.
   const lock = mutexView();
   const request = enqueueWrite(lock, label);
+  const observer = new WaitObserver();
   while (true) {
     const observedOwner = Atomics.load(lock, OWNER_INDEX);
+    observer.observe(lock);
     if (grantWrite(lock, request)) {
       tls.context = context;
+      observer.report(label, request.waitingSince, "acquired");
       return;
     }
     const waitAsync = (Atomics as typeof Atomics & {

@@ -385,3 +385,47 @@ test("ungated SQL labels fold to verb + table and long labels keep one slot", ()
     resetSqliteWriteMutexStatsForTests();
   }
 });
+
+test("a writer that waits more than five seconds logs its wait and the holder that blocked it", async () => {
+  const actualNow = Date.now;
+  let offset = 0;
+  Date.now = () => actualNow() + offset;
+  const warnings: string[] = [];
+  const actualWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+  try {
+    const holder = withSqliteWriteMutexAsync(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      offset += 6_000;
+    }, "retag:album-apply");
+    const waiter = withSqliteWriteMutexAsync(() => "claimed", "download:claim");
+    const quick = withSqliteWriteMutexAsync(() => "quick", "download:progress");
+    assert.equal(await waiter, "claimed");
+    await holder;
+    await quick;
+  } finally {
+    Date.now = actualNow;
+    console.warn = actualWarn;
+  }
+  const slow = warnings.filter((line) => line.startsWith("[SQLITE-WRITE]"));
+  assert.equal(slow.length, 2, slow.join("\n"));
+  assert.match(slow[0], /^\[SQLITE-WRITE\] download:claim waited (\d+)ms for the writer mutex \(acquired\); held by: retag:album-apply ~\d+ms$/);
+  assert.ok(Number(/waited (\d+)ms/.exec(slow[0])![1]) >= 6_000);
+  assert.match(slow[1], /download:progress waited \d+ms .*held by: .*retag:album-apply/);
+});
+
+test("a writer that waits under five seconds logs nothing", async () => {
+  const warnings: string[] = [];
+  const actualWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+  try {
+    const holder = withSqliteWriteMutexAsync(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }, "retag:album-apply");
+    await withSqliteWriteMutexAsync(() => undefined, "download:claim");
+    await holder;
+  } finally {
+    console.warn = actualWarn;
+  }
+  assert.deepEqual(warnings.filter((line) => line.startsWith("[SQLITE-WRITE]")), []);
+});

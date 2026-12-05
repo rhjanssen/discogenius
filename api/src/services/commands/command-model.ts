@@ -24,6 +24,7 @@ import type {
     HousekeepingCommand,
     ReconcileMediaServersCommand,
     ImportDownloadCommand,
+    EnrichImportedFilesCommand,
     ImportProviderArtistsCommand,
     ImportUnmappedFilesCommand,
     LibraryBulkActionCommand,
@@ -61,6 +62,7 @@ export interface CommandBodyMap {
     [CommandNames.CurateArtist]: CurateArtistCommand;
     [CommandNames.RescanFolders]: RescanFoldersCommand;
     [CommandNames.ImportDownload]: ImportDownloadCommand;
+    [CommandNames.EnrichImportedFiles]: EnrichImportedFilesCommand;
     [CommandNames.ConfigPrune]: ConfigPruneCommand;
     [CommandNames.MoveArtist]: MoveArtistCommand;
     [CommandNames.RenameFiles]: RenameFilesCommand;

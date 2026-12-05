@@ -1,3 +1,5 @@
+import type { AlbumVideoCoverRequest } from "../mediafiles/organizer.js";
+
 export type ArtistWorkflowValue =
   | "metadata-refresh"
   | "refresh-scan"
@@ -355,10 +357,6 @@ export interface RescanFoldersCommand extends CommandBodyCommon {
 }
 
 export interface ImportDownloadCommand extends CommandBodyCommon {
-  /** Lyrics fetched while the download slot still owned the network work,
-   * keyed by providerMediaLyricsKey. Import uses these instead of calling the
-   * provider while it holds the disk-exclusive import slot. */
-  prefetchedLyrics?: Record<string, { text?: string | null; subtitles?: string | null; [key: string]: unknown } | null>;
   type: DownloadMediaType;
   provider: string;
   providerId: string;
@@ -476,6 +474,15 @@ export interface LibraryBulkActionCommand extends CommandBodyCommon {
   entity: "artist" | "album" | "track" | "video";
   action: "monitor" | "unmonitor" | "lock" | "unlock" | "download";
   entityIds: string[];
+}
+
+/** Network extras for files an import filed: exact TrackFiles ids plus the provider resources they came from. */
+export interface EnrichImportedFilesCommand extends CommandBodyCommon {
+  fileIds: number[];
+  provider: string;
+  albumProviderIds: string[];
+  trackProviderIds: string[];
+  albumVideoCover?: AlbumVideoCoverRequest;
 }
 
 export interface SeedVideoCommand extends CommandBodyCommon {
