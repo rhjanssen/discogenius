@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { parseFile } from "music-metadata";
 import { getConfigSection } from "../config/config.js";
 import { resolveFfmpegBinary, resolveFfprobeBinary } from "./audioUtils.js";
+import { backgroundCommand } from "./file-pass-pool.js";
 import { readFlacStreamInfo } from "./flac-stream-info.js";
 
 const execFileAsync = promisify(execFile);
@@ -39,7 +40,7 @@ export function alacConversionEnabled(): boolean {
     && getConfigSection("metadata").write_audio_tags_policy !== "no";
 }
 
-function flacBinary(): string {
+export function flacBinary(): string {
   return process.env.FLAC_PATH || "flac";
 }
 
@@ -102,23 +103,32 @@ function waitForExit(child: ReturnType<typeof spawn>, label: string, stderr: () 
 export async function encodeAlacAsFlac(
   inputPath: string,
   stream: AlacStream,
-  options: { isCancelled?: () => boolean } = {},
+  options: { isCancelled?: () => boolean; outputPath?: string; lowPriority?: boolean } = {},
 ): Promise<EncodedFlac> {
   const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const temporaryPath = path.join(path.dirname(inputPath), `.discogenius-transcode-${nonce}.flac`);
+  const temporaryPath = options.outputPath ?? path.join(path.dirname(inputPath), `.discogenius-transcode-${nonce}.flac`);
   const pcm = stream.bitsPerSample === 24 ? "s24le" : "s16le";
-  const decoder = spawn(resolveFfmpegBinary(), [
+  const ffmpegArgs = [
     "-nostdin", "-hide_banner", "-loglevel", "error",
+    ...(options.lowPriority ? ["-threads", "1"] : []),
     "-i", inputPath,
     "-map", "0:a:0", "-map_metadata", "-1",
     "-c:a", `pcm_${pcm}`, "-f", pcm, "-",
-  ], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-  const encoder = spawn(flacBinary(), [
-    "-8", "--verify", "--silent", "--force",
+  ];
+  const flacArgs = [
+    "-8", "--verify", "--silent", "--force", "--no-preserve-modtime",
     "--force-raw-format", "--endian=little", "--sign=signed",
     `--channels=${stream.channels}`, `--bps=${stream.bitsPerSample}`, `--sample-rate=${stream.sampleRate}`,
     "-o", temporaryPath, "-",
-  ], { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+  ];
+  const [decoderCmd, decoderCmdArgs] = options.lowPriority
+    ? backgroundCommand(resolveFfmpegBinary(), ffmpegArgs)
+    : [resolveFfmpegBinary(), ffmpegArgs];
+  const [encoderCmd, encoderCmdArgs] = options.lowPriority
+    ? backgroundCommand(flacBinary(), flacArgs)
+    : [flacBinary(), flacArgs];
+  const decoder = spawn(decoderCmd, decoderCmdArgs, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const encoder = spawn(encoderCmd, encoderCmdArgs, { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
   let decoderErr = "";
   let encoderErr = "";
   decoder.stderr!.on("data", (chunk) => { decoderErr = `${decoderErr}${String(chunk)}`.slice(-8_192); });
