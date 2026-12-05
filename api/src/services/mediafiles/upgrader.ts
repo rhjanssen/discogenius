@@ -14,6 +14,7 @@ import { readIntEnv } from "../../utils/env.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { acquisitionProfileSlot, buildAcquisitionDownloadCommand, type AcquisitionDownloadCommand } from "../music/acquisition-download-command.js";
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
+import { streamingProviderManager } from "../providers/index.js";
 
 export type UpgradeDetail = {
     mediaId: string;
@@ -224,6 +225,22 @@ function resolveUpgradeDestination(
         acquisitionPlanId,
         libraryRoot: libraryRoot ?? row.library_root ?? null,
     };
+}
+
+// Session capabilities live in a per-thread registry and CheckUpgrades runs on a
+// command worker, which never saw the main thread's auth check. Probe here so
+// the Premium cutoff is not silently off.
+async function resolveYouTubePremium(): Promise<boolean> {
+    const published = getProviderSessionCapabilities("youtube-music").youtubePremium;
+    if (published !== undefined) return published === true;
+    const provider = streamingProviderManager.getStreamingProvider("youtube-music");
+    if (!provider?.getAuthStatus) return false;
+    try {
+        await provider.getAuthStatus();
+    } catch {
+        return false;
+    }
+    return getProviderSessionCapabilities("youtube-music").youtubePremium === true;
 }
 
 const UPGRADE_HISTORY_COOLDOWN_HOURS = 24;
@@ -463,7 +480,7 @@ export class UpgraderService {
         const qualityProfile = UpgradableSpecification.buildEffectiveProfile(
             force ? { ...qualityConfig, upgrade_existing_files: true } : qualityConfig
         );
-        const youtubePremium = getProviderSessionCapabilities("youtube-music").youtubePremium === true;
+        const youtubePremium = await resolveYouTubePremium();
 
         // Apply quality settings to actual downloaded library files. Resolve the
         // provider resource to re-download from TrackFiles provider identity and
