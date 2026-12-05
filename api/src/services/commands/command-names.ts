@@ -41,6 +41,9 @@ export const CommandNames = {
     LibraryBulkAction: 'LibraryBulkAction',
     SeedVideo: 'SeedVideo',
     ReconcileMediaServers: 'ReconcileMediaServers',
+    ConvertAlacToFlac: 'ConvertAlacToFlac',
+    BackfillReplayGain: 'BackfillReplayGain',
+    CheckFlacCompression: 'CheckFlacCompression',
 } as const;
 
 export type CommandName = typeof CommandNames[keyof typeof CommandNames];
@@ -99,6 +102,9 @@ export const NON_DOWNLOAD_COMMAND_NAMES = [
     CommandNames.LibraryBulkAction,
     CommandNames.SeedVideo,
     CommandNames.ReconcileMediaServers,
+    CommandNames.ConvertAlacToFlac,
+    CommandNames.BackfillReplayGain,
+    CommandNames.CheckFlacCompression,
 ] as const;
 
 export function isDownloadJobType(type: string): type is typeof DOWNLOAD_COMMAND_NAMES[number] {

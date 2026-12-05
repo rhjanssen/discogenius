@@ -23,8 +23,10 @@ describe("Settings control labels", () => {
         <AudioQualitySettingsSection
           audioQuality="max"
           includeSpatial={false}
+          convertAlacToFlac
           onAudioQualityChange={vi.fn()}
           onIncludeSpatialChange={vi.fn()}
+          onConvertAlacToFlacChange={vi.fn()}
         />
         <MetadataSourceSettingsSection
           catalogConfig={null}
@@ -48,6 +50,7 @@ describe("Settings control labels", () => {
     expect(screen.getByRole("radio", { name: "Light" })).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Preferred stereo audio quality" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Max/ })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Convert ALAC to FLAC" })).toBeChecked();
     expect(screen.getByRole("radiogroup", { name: "Metadata source" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /MusicBrainz \(local\)/ })).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Preferred video quality" })).toBeInTheDocument();

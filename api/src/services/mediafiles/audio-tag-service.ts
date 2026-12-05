@@ -168,6 +168,10 @@ type RetagTrackRow = {
   media_copyright: string | null;
   media_replay_gain: number | null;
   media_peak: number | null;
+  file_replaygain_track_gain: number | null;
+  file_replaygain_track_peak: number | null;
+  file_replaygain_album_gain: number | null;
+  file_replaygain_album_peak: number | null;
   media_musical_key: string | null;
   album_title: string | null;
   album_version: string | null;
@@ -280,6 +284,13 @@ type RetagApplyOptions = {
   onFileStart?: (index: number, total: number) => void;
   /** The album settle writes file size and the managed-tag fingerprint. */
   deferPersistence?: boolean;
+  /**
+   * Write and remove only these managed tag keys; no cover, no lyrics. The
+   * managed-tag stamp is kept, because the rest of the file was not checked.
+   * Lets a background pass add ReplayGain without applying the full tag
+   * policy to existing files.
+   */
+  onlyTagKeys?: ReadonlySet<string>;
 };
 
 export type RetagScopeOptions = {
@@ -302,6 +313,8 @@ type RetagEvaluationOptions = {
   lyricsByProviderMedia?: Map<string, ResolvedLyrics | null>;
   /** Shared across a batch so an album's cover is resolved/rendered only once. */
   embeddedCoverContext?: EmbeddedCoverContext;
+  /** Leave the embedded cover out of the comparison. */
+  skipCover?: boolean;
 };
 
 /**
@@ -1084,7 +1097,8 @@ export function isTagValueEqual(tagKey: string, current: string | null, target: 
     }
   }
 
-  if (tagKey === "replaygain_track_gain" || tagKey === "replaygain_track_peak") {
+  if (tagKey === "replaygain_track_gain" || tagKey === "replaygain_track_peak"
+    || tagKey === "replaygain_album_gain" || tagKey === "replaygain_album_peak") {
     const numCurr = parseFloat(normCurrent);
     const numTarg = parseFloat(normTarget);
     if (!Number.isNaN(numCurr) && !Number.isNaN(numTarg)) {
@@ -1579,6 +1593,22 @@ export function getCurrentTagValue(metadata: mm.IAudioMetadata, lookup: Map<stri
   }
 }
 
+/**
+ * ReplayGain measured from the file itself (TrackFiles). Unlike provider
+ * values, 0.00 dB and a 1.0 peak are real measurements, not placeholders.
+ */
+function measuredReplayGain(row: Pick<RetagTrackRow,
+  "file_replaygain_track_gain" | "file_replaygain_track_peak" | "file_replaygain_album_gain" | "file_replaygain_album_peak">) {
+  const gain = (value: number | null) => (value == null || !Number.isFinite(value) ? null : `${value >= 0 ? "+" : ""}${value.toFixed(2)} dB`);
+  const peak = (value: number | null) => (value == null || !Number.isFinite(value) || value < 0 ? null : value.toFixed(6));
+  return {
+    trackGain: gain(row.file_replaygain_track_gain),
+    trackPeak: peak(row.file_replaygain_track_peak),
+    albumGain: gain(row.file_replaygain_album_gain),
+    albumPeak: peak(row.file_replaygain_album_peak),
+  };
+}
+
 /** Album ReplayGain from another tool: stale once the track gain is not ours. */
 function albumReplayGainRemovals(): ManagedTag[] {
   return [
@@ -1901,6 +1931,10 @@ export class AudioTagService {
         ) AS media_copyright,
         provider_track.replay_gain AS media_replay_gain,
         provider_track.peak AS media_peak,
+        lf.replaygain_track_gain AS file_replaygain_track_gain,
+        lf.replaygain_track_peak AS file_replaygain_track_peak,
+        lf.replaygain_album_gain AS file_replaygain_album_gain,
+        lf.replaygain_album_peak AS file_replaygain_album_peak,
         provider_track.musical_key AS media_musical_key,
         COALESCE(NULLIF(TRIM(canonical_release.title), ''), canonical_group.title, provider_album.title) AS album_title,
         NULL AS album_version,
@@ -2696,7 +2730,13 @@ export class AudioTagService {
     const sortNames = this.getSortNames(row, resolveAlbumArtistMode(config));
     if (!sortNames.artistSort) remove("artist_sort", "Artist Sort", "ARTISTSORT");
     if (!sortNames.albumArtistSort) remove("album_artist_sort", "Album Artist Sort", "ALBUMARTISTSORT");
-    if (config.embed_replaygain !== false) {
+    if (config.embed_replaygain !== false && row.file_replaygain_track_gain != null) {
+      // Our own measurement owns all four tags; a missing value is removed.
+      const measured = measuredReplayGain(row);
+      if (!measured.trackPeak) remove("replaygain_track_peak", "ReplayGain Track Peak", "REPLAYGAIN_TRACK_PEAK");
+      if (!measured.albumGain) remove("replaygain_album_gain", "ReplayGain Album Gain", "REPLAYGAIN_ALBUM_GAIN");
+      if (!measured.albumPeak) remove("replaygain_album_peak", "ReplayGain Album Peak", "REPLAYGAIN_ALBUM_PEAK");
+    } else if (config.embed_replaygain !== false) {
       if (row.media_replay_gain === null || row.media_replay_gain === undefined) {
         removals.push({
           key: "replaygain_track_gain",
@@ -3244,7 +3284,16 @@ export class AudioTagService {
 
     }
 
-    if (config.embed_replaygain) {
+    if (config.embed_replaygain && row.file_replaygain_track_gain != null) {
+      const measured = measuredReplayGain(row);
+      const write = (key: string, label: string, ffmpegKey: string, value: string | null) => {
+        if (value) tags.push({ key, label, ffmpegKey, targetValue: value, aliases: [key] });
+      };
+      write("replaygain_track_gain", "ReplayGain Track Gain", "REPLAYGAIN_TRACK_GAIN", measured.trackGain);
+      write("replaygain_track_peak", "ReplayGain Track Peak", "REPLAYGAIN_TRACK_PEAK", measured.trackPeak);
+      write("replaygain_album_gain", "ReplayGain Album Gain", "REPLAYGAIN_ALBUM_GAIN", measured.albumGain);
+      write("replaygain_album_peak", "ReplayGain Album Peak", "REPLAYGAIN_ALBUM_PEAK", measured.albumPeak);
+    } else if (config.embed_replaygain) {
       const replayGain = formatReplayGain(row.media_replay_gain);
       if (replayGain) {
         tags.push({
@@ -3413,7 +3462,7 @@ export class AudioTagService {
     try {
       const { changes, removalKeys } = await this.evaluateFileTags(resolvedPath, desiredTags, removals, config.scrub_audio_tags === true);
 
-      if (quality.embed_cover) {
+      if (quality.embed_cover && !options.skipCover) {
         // Compare the embedded cover exactly as the apply does, reusing the
         // picture from the single metadata parse above (covr-atom fallback for
         // MP4 inside compareEmbeddedAudioCover). This keeps the preview honest —
@@ -3767,9 +3816,14 @@ export class AudioTagService {
       // A matching fingerprint is decided from the row. Do not stat or open.
       // Build the catalogue projection once: the skip check and a later write
       // both need the same desired tags and fingerprint.
-      const desiredTagsArr = this.buildDesiredTags(row, config);
-      const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
-      if (options.includeExternalLyrics !== true && this.managedStampEquals(row, fingerprint)) {
+      const onlyTagKeys = options.onlyTagKeys;
+      const desiredTagsArr = onlyTagKeys
+        ? this.buildDesiredTags(row, config).filter((tag) => onlyTagKeys.has(tag.key))
+        : this.buildDesiredTags(row, config);
+      const fingerprint = onlyTagKeys
+        ? row.managed_tag_fingerprint
+        : this.retagFingerprint(config, quality, desiredTagsArr);
+      if (!onlyTagKeys && options.includeExternalLyrics !== true && fingerprint && this.managedStampEquals(row, fingerprint)) {
         result.skipped++;
         options.onProgress?.(processedCount, ids.length);
         continue;
@@ -3790,16 +3844,19 @@ export class AudioTagService {
           }
 
 
-          if (quality.embed_lyrics) {
+          if (quality.embed_lyrics && !onlyTagKeys) {
             const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.includeExternalLyrics === true, lyricsByProviderMedia);
             const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
             if (lyricTag) desiredTagsArr.push(lyricTag);
           }
 
+          const removals = this.buildRowManagedTagRemovals(row, config)
+            .filter((tag) => !onlyTagKeys || onlyTagKeys.has(tag.key));
           const evaluationOptions: RetagEvaluationOptions = {
             desiredTags: desiredTagsArr,
-            removals: this.buildRowManagedTagRemovals(row, config),
+            removals,
             embeddedCoverContext,
+            ...(onlyTagKeys ? { skipCover: true } : {}),
           };
           const preview = await this.evaluateRow(row, config, evaluationOptions);
           if (!preview.missing && preview.changes.length === 0) {
@@ -3810,7 +3867,7 @@ export class AudioTagService {
           }
 
           const desiredTags = this.buildAudioTagWriteMap(desiredTagsArr, row.extension);
-          const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(this.buildRowManagedTagRemovals(row, config), row.extension);
+          const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(removals, row.extension);
 
           if (shouldSkipEmbeddedAudioTagWrite(row)) {
             result.errors.push({
@@ -3826,7 +3883,7 @@ export class AudioTagService {
           // and fold it into the tag rewrite when it differs from the embedded
           // one: one copy/verify/replace of the audio file instead of two.
           let combinedCover: string | null = null;
-          if (quality.embed_cover !== false) {
+          if (quality.embed_cover !== false && !onlyTagKeys) {
             const coverPath = await resolvePreferredEmbeddedCover(row, config, resolvedPath, embeddedCoverContext);
             if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(resolvedPath, coverPath))) {
               combinedCover = coverPath;

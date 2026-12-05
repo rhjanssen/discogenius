@@ -15,8 +15,10 @@ export type AudioQualityValue = QualityConfigContract["audio_quality"];
 export interface AudioQualitySettingsSectionProps {
     audioQuality: AudioQualityValue;
     includeSpatial: boolean;
+    convertAlacToFlac: boolean;
     onAudioQualityChange: (quality: AudioQualityValue) => void | Promise<void>;
     onIncludeSpatialChange: (includeSpatial: boolean) => void | Promise<void>;
+    onConvertAlacToFlacChange: (convert: boolean) => void | Promise<void>;
 }
 
 const MEDIA = {
@@ -132,8 +134,10 @@ const useStyles = makeStyles({
 export const AudioQualitySettingsSection = ({
     audioQuality,
     includeSpatial,
+    convertAlacToFlac,
     onAudioQualityChange,
     onIncludeSpatialChange,
+    onConvertAlacToFlacChange,
 }: AudioQualitySettingsSectionProps) => {
     const styles = useStyles();
 
@@ -181,6 +185,21 @@ export const AudioQualitySettingsSection = ({
                             aria-label="Spatial audio"
                             checked={includeSpatial}
                             onChange={(_, data) => onIncludeSpatialChange(data.checked)}
+                        />
+                    </div>
+                </div>
+                <div className={styles.rowAfterGroup}>
+                    <div className={styles.rowContent}>
+                        <Text weight="semibold">Convert ALAC to FLAC</Text>
+                        <Text size={200} className={styles.mutedText}>
+                            Repack stereo Apple Lossless (.m4a) as FLAC, bit for bit, on import and for existing files. Atmos and lossy AAC files are left alone.
+                        </Text>
+                    </div>
+                    <div className={styles.rowControl}>
+                        <Switch
+                            aria-label="Convert ALAC to FLAC"
+                            checked={convertAlacToFlac}
+                            onChange={(_, data) => onConvertAlacToFlacChange(data.checked)}
                         />
                     </div>
                 </div>

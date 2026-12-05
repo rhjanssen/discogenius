@@ -275,6 +275,18 @@ export async function runLowCouplingMaintenanceJob(
         case CommandNames.ConfigPrune: {
             return runConfigPruneMaintenance(job, context);
         }
+        case CommandNames.ConvertAlacToFlac: {
+            const { runConvertAlacToFlac } = await import("./audio-file-maintenance.js");
+            return runConvertAlacToFlac(job, context);
+        }
+        case CommandNames.BackfillReplayGain: {
+            const { runBackfillReplayGain } = await import("./audio-file-maintenance.js");
+            return runBackfillReplayGain(job, context);
+        }
+        case CommandNames.CheckFlacCompression: {
+            const { runCheckFlacCompression } = await import("./audio-file-maintenance.js");
+            return runCheckFlacCompression(job, context);
+        }
         default:
             throw new Error(`Unsupported low-coupling maintenance job: ${job.name}`);
     }

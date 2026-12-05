@@ -3,7 +3,7 @@ import { getConfigSection } from "../config/config.js";
 import { PlexClient } from "./plex-client.js";
 import { JellyfinClient } from "./jellyfin-client.js";
 
-export type MediaServerNotifyReason = "import" | "rename" | "retag";
+export type MediaServerNotifyReason = "import" | "rename" | "retag" | "convert";
 
 export function collectTargetFolders(filePaths: string[]): string[] {
   const seen = new Set<string>();

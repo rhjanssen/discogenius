@@ -32,6 +32,7 @@ import {
   normalizeResolvedPath,
   resolvedPathIsInsideRoot,
 } from "./path-utils.js";
+import { replayGainInvalidationSql } from "../../database/schema/track-file-replaygain.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { emitFileAdded, emitFileDeleted, emitFileUpgraded } from "../commands/app-events.js";
 import {
@@ -2570,7 +2571,8 @@ export class LibraryFilesService {
         width = COALESCE(excluded.width, TrackFiles.width),
         height = COALESCE(excluded.height, TrackFiles.height),
         duration = COALESCE(excluded.duration, TrackFiles.duration),
-        fingerprint = COALESCE(excluded.fingerprint, TrackFiles.fingerprint)
+        fingerprint = COALESCE(excluded.fingerprint, TrackFiles.fingerprint),
+        ${replayGainInvalidationSql("TrackFiles", { size: "excluded.file_size", modifiedAt: "excluded.modified_at" })}
     `);
 
     insert.run(
