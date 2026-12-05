@@ -4,6 +4,13 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { encodeAlacAsFlac, probeConvertibleAlac, readCarriedReplayGain } from "./alac-flac-encoder.js";
 import { AudioTagService, type RetagApplyResult } from "./audio-tag-service.js";
+import {
+  assertUnchanged,
+  copyIntoPlace,
+  filePassScratchRoot,
+  stampOf,
+  withJobScratch,
+} from "./file-pass-pool.js";
 import { readFlacStreamInfo } from "./flac-stream-info.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 
@@ -70,16 +77,18 @@ export async function retagUnderDiskAdmission(
 /**
  * Convert one library ALAC file to FLAC beside it (same folder, same stem).
  *
- * Order: verified FLAC under a temporary name -> rename to `<stem>.flac` ->
- * point the TrackFiles row at it -> delete the ALAC -> write tags. A crash
- * before the row update leaves a FLAC with the same decoded audio; the next run
- * re-encodes, finds that MD5 equal, and adopts it. A different file at the
- * target path is never overwritten.
+ * HDD-friendly order: copy source once into SSD scratch under the folder lock
+ * and HDD permit -> probe, decode, encode at level 8 and verify MD5 in scratch
+ * with no lock held -> take folder lock and HDD permit to verify source is
+ * unchanged and copy atomically into `<stem>.flac` -> update the TrackFiles
+ * row -> delete the ALAC -> write tags. A crash before the row update leaves a
+ * FLAC with the same decoded audio; the next run re-encodes, finds that MD5
+ * equal, and adopts it. A different file at the target path is never overwritten.
  */
 export async function convertLibraryAlacFile(
   fileId: number,
   meta: DiskAdmissionMeta,
-  options: { isCancelled?: () => boolean } = {},
+  options: { isCancelled?: () => boolean; scratchDir?: string } = {},
 ): Promise<AlacConversionOutcome> {
   const row = db.prepare(`
     SELECT id, file_path, relative_path, library_root, filename, expected_path, duration
@@ -98,62 +107,78 @@ export async function convertLibraryAlacFile(
     .get(storedTarget, target, fileId) as { id: number } | undefined;
   if (owner) return { status: "skipped", reason: `${path.basename(target)} belongs to file #${owner.id}` };
   const folder = path.dirname(source);
+  const passDir = options.scratchDir ?? path.join(filePassScratchRoot(), "alac-to-flac");
 
-  const converted = await withAlbumFolder(folder, meta, async () => {
-    const prepared = await withHddIoPermit(meta, async () => {
+  const converted = await withJobScratch(passDir, async (jobDir) => {
+    const scratchSource = path.join(jobDir, "source.m4a");
+    const scratchTarget = path.join(jobDir, "output.flac");
+
+    const stamp = await withAlbumFolder(folder, meta, () => withHddIoPermit(meta, async () => {
       if (!fs.existsSync(source)) throw new Error(`Library file is missing: ${source}`);
-      const stream = await probeConvertibleAlac(source);
-      if (!stream) return null;
-      const replayGain = await readCarriedReplayGain(source);
-      const encoded = await encodeAlacAsFlac(source, stream, options);
-      if (fs.existsSync(target) && readFlacStreamInfo(target).md5 !== encoded.md5) {
-        fs.rmSync(encoded.temporaryPath, { force: true });
-        throw new Error(`Refusing to overwrite ${target}: it holds different audio`);
-      }
-      fs.renameSync(encoded.temporaryPath, target);
-      return { replayGain, stat: fs.statSync(target) };
+      const sourceStamp = stampOf(source);
+      fs.copyFileSync(source, scratchSource);
+      return sourceStamp;
+    }));
+
+    const stream = await probeConvertibleAlac(scratchSource);
+    if (!stream) return null;
+    const replayGain = await readCarriedReplayGain(scratchSource);
+    const encoded = await encodeAlacAsFlac(scratchSource, stream, {
+      isCancelled: options.isCancelled,
+      outputPath: scratchTarget,
+      lowPriority: true,
     });
-    if (!prepared) return null;
-    const { replayGain, stat } = prepared;
-    const expected = row.expected_path ? swapExtension(row.expected_path, ".flac") : null;
-    const bitrate = row.duration && row.duration > 0 ? Math.round((stat.size * 8) / row.duration / 1000) : null;
-    // Audio is bit-identical, so an existing measurement stays valid; carried
-    // tags fill only what was never measured.
-    await withSqliteWriteGate(() => db.transaction(() => {
-      const changed = db.prepare(`
-        UPDATE TrackFiles SET
-          file_path = ?, relative_path = COALESCE(?, relative_path), filename = ?, extension = 'flac', codec = 'FLAC',
-          file_size = ?, bitrate = COALESCE(?, bitrate), modified_at = ?, file_hash = NULL,
-          managed_tag_fingerprint = NULL,
-          expected_path = COALESCE(?, expected_path),
-          needs_rename = CASE WHEN ? IS NOT NULL AND ? != ? THEN 1 ELSE 0 END,
-          replaygain_track_gain = COALESCE(replaygain_track_gain, ?),
-          replaygain_track_peak = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_track_peak END,
-          replaygain_album_gain = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_album_gain END,
-          replaygain_album_peak = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_album_peak END,
-          verified_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND file_path = ?
-      `).run(
-        storedTarget,
-        row.relative_path ? swapExtension(row.relative_path, ".flac") : null,
-        swapExtension(row.filename, ".flac"),
-        stat.size,
-        bitrate,
-        stat.mtime.toISOString(),
-        expected,
-        expected, expected, storedTarget,
-        replayGain?.trackGain ?? null,
-        replayGain?.trackPeak ?? null,
-        replayGain?.albumGain ?? null,
-        replayGain?.albumPeak ?? null,
-        fileId,
-        row.file_path,
-      );
-      if (changed.changes !== 1) throw new Error(`TrackFiles #${fileId} changed during ALAC conversion`);
-      db.prepare("DELETE FROM UnmappedFiles WHERE file_path IN (?, ?)").run(storedTarget, target);
-    })(), "alac-flac:record");
-    await withHddIoPermit(meta, async () => fs.rmSync(source, { force: true }));
-    return target;
+
+    return withAlbumFolder(folder, meta, async () => {
+      const stat = await withHddIoPermit(meta, async () => {
+        assertUnchanged(source, stamp);
+        if (fs.existsSync(target) && readFlacStreamInfo(target).md5 !== encoded.md5) {
+          throw new Error(`Refusing to overwrite ${target}: it holds different audio`);
+        }
+        copyIntoPlace(encoded.temporaryPath, target);
+        return fs.statSync(target);
+      });
+      const expected = row.expected_path ? swapExtension(row.expected_path, ".flac") : null;
+      const bitrate = row.duration && row.duration > 0 ? Math.round((stat.size * 8) / row.duration / 1000) : null;
+      // Audio is bit-identical, so an existing measurement stays valid; carried
+      // tags fill only what was never measured. Level-8 encoding is already done.
+      await withSqliteWriteGate(() => db.transaction(() => {
+        const changed = db.prepare(`
+          UPDATE TrackFiles SET
+            file_path = ?, relative_path = COALESCE(?, relative_path), filename = ?, extension = 'flac', codec = 'FLAC',
+            file_size = ?, bitrate = COALESCE(?, bitrate), modified_at = ?, file_hash = NULL,
+            managed_tag_fingerprint = NULL,
+            flac_level8_checked = 1,
+            expected_path = COALESCE(?, expected_path),
+            needs_rename = CASE WHEN ? IS NOT NULL AND ? != ? THEN 1 ELSE 0 END,
+            replaygain_track_gain = COALESCE(replaygain_track_gain, ?),
+            replaygain_track_peak = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_track_peak END,
+            replaygain_album_gain = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_album_gain END,
+            replaygain_album_peak = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_album_peak END,
+            verified_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND file_path = ?
+        `).run(
+          storedTarget,
+          row.relative_path ? swapExtension(row.relative_path, ".flac") : null,
+          swapExtension(row.filename, ".flac"),
+          stat.size,
+          bitrate,
+          stat.mtime.toISOString(),
+          expected,
+          expected, expected, storedTarget,
+          replayGain?.trackGain ?? null,
+          replayGain?.trackPeak ?? null,
+          replayGain?.albumGain ?? null,
+          replayGain?.albumPeak ?? null,
+          fileId,
+          row.file_path,
+        );
+        if (changed.changes !== 1) throw new Error(`TrackFiles #${fileId} changed during ALAC conversion`);
+        db.prepare("DELETE FROM UnmappedFiles WHERE file_path IN (?, ?)").run(storedTarget, target);
+      })(), "alac-flac:record");
+      await withHddIoPermit(meta, async () => fs.rmSync(source, { force: true }));
+      return target;
+    });
   });
   if (!converted) return { status: "skipped", reason: "not stereo 16/24-bit ALAC" };
 
