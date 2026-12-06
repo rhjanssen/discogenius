@@ -399,32 +399,37 @@ const SUPERSEDED_AFTER_SQL = `(
   )
 )`;
 
-const DOWNLOAD_ALBUM_SUPERSEDED_SQL = `(
-  f.name = 'DownloadAlbum'
-  AND COALESCE(
-    NULLIF(CAST(json_extract(f.payload, '$.releaseGroupMbid') AS TEXT), ''),
-    NULLIF(CAST(json_extract(f.payload, '$.albumId') AS TEXT), '')
-  ) IS NOT NULL
-  AND EXISTS (
-    SELECT 1
-    FROM commands s INDEXED BY idx_commands_status_name_completed
-    WHERE s.status = 'completed'
-      AND s.name = 'DownloadAlbum'
-      AND (
-        NULLIF(CAST(json_extract(s.payload, '$.releaseGroupMbid') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.releaseGroupMbid') AS TEXT), '')
-        OR NULLIF(CAST(json_extract(s.payload, '$.albumId') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.albumId') AS TEXT), '')
-        OR NULLIF(CAST(json_extract(s.payload, '$.releaseGroupMbid') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.albumId') AS TEXT), '')
-        OR NULLIF(CAST(json_extract(s.payload, '$.albumId') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.releaseGroupMbid') AS TEXT), '')
-      )
-      AND COALESCE(json_extract(s.payload, '$.libraryId'), 0)
-        = COALESCE(json_extract(f.payload, '$.libraryId'), 0)
-      AND ${SUPERSEDED_AFTER_SQL}
-  )
-)`;
+/**
+ * Failed DownloadAlbum commands inside `window` that a later completed
+ * DownloadAlbum for the same album and library replaced. Album keys are read
+ * from each payload once (payloads reach hundreds of KB) and compared as plain
+ * columns, so the cost grows with commands in the window, not with failures
+ * times every completed download ever.
+ */
+function supersededAlbumFailuresCte(window: string): string {
+  const albumKeys = (status: string) => `
+    SELECT id,
+      COALESCE(julianday(COALESCE(completed_at, updated_at)), 0) AS at,
+      NULLIF(CAST(json_extract(payload, '$.releaseGroupMbid') AS TEXT), '') AS rg,
+      NULLIF(CAST(json_extract(payload, '$.albumId') AS TEXT), '') AS al,
+      COALESCE(json_extract(payload, '$.libraryId'), 0) AS lib
+    FROM commands INDEXED BY idx_commands_status_name_completed
+    WHERE status = '${status}' AND name = 'DownloadAlbum' AND completed_at >= datetime('now', '${window}')`;
+  return `WITH album_failures AS MATERIALIZED (${albumKeys("failed")}),
+    album_completions AS MATERIALIZED (${albumKeys("completed")}),
+    superseded_album_failures AS MATERIALIZED (
+      SELECT f.id FROM album_failures f
+      WHERE COALESCE(f.rg, f.al) IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM album_completions s
+          WHERE s.lib = f.lib
+            AND (s.rg = f.rg OR s.al = f.al OR s.rg = f.al OR s.al = f.rg)
+            AND (s.at > f.at OR (s.at = f.at AND s.id > f.id))
+        )
+    )`;
+}
+
+const DOWNLOAD_ALBUM_SUPERSEDED_SQL = "f.id IN (SELECT id FROM superseded_album_failures)";
 
 function parseSqliteTimestamp(value: string | null): number | null {
   if (!value) return null;
@@ -452,6 +457,7 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
     };
     const commandNames = Object.values(CommandNames);
     const failed = db.prepare(`
+      ${supersededAlbumFailuresCte("-24 hours")}
       SELECT COUNT(*) AS count
       FROM commands f INDEXED BY idx_commands_status_name_completed
       WHERE f.status = 'failed'
@@ -681,6 +687,7 @@ function collectImportCheck(): HealthCheckResult {
 
   try {
     const failed = db.prepare(`
+      ${supersededAlbumFailuresCte("-7 days")}
       SELECT COUNT(*) AS count, MAX(f.completed_at) AS latest
       FROM commands f INDEXED BY idx_commands_status_name_completed
       WHERE f.status = 'failed'

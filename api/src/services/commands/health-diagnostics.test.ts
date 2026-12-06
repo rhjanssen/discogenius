@@ -413,6 +413,33 @@ test("DownloadAlbum superseding matches across mismatched releaseGroupMbid and a
   assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 1);
 });
 
+test("health stays fast with many large completed DownloadAlbum payloads and recent failures", () => {
+  const filler = "x".repeat(20_000);
+  const insert = dbModule.db.prepare(`
+    INSERT INTO commands (name, ref_id, payload, status, priority, created_at, completed_at, updated_at)
+    VALUES ('DownloadAlbum', ?, ?, ?, 0, datetime('now', '-3 hours'), datetime('now', ?), datetime('now', ?))
+  `);
+  dbModule.db.transaction(() => {
+    for (let i = 0; i < 120; i++) {
+      const payload = JSON.stringify({ albumId: `fail-${i}`, libraryId: 1, downloadState: { state: "importFailed" } });
+      insert.run(`fail:${i}`, payload, "failed", "-2 hours", "-2 hours");
+    }
+    for (let i = 0; i < 1200; i++) {
+      const payload = JSON.stringify({ albumId: `done-${i}`, libraryId: 1, padding: filler });
+      insert.run(`done:${i}`, payload, "completed", "-1 hour", "-1 hour");
+    }
+  })();
+
+  const started = performance.now();
+  const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
+  const elapsedMs = performance.now() - started;
+
+  assert.equal(snapshot.subsystems.commandQueue.details?.failedLast24h, 120);
+  assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 120);
+  // 120 failures x 1200 completions, each pair re-parsing 20 KB payloads, took ~3 s before; the fix parses each payload once.
+  assert.ok(elapsedMs < 1_500, `health collection took ${Math.round(elapsedMs)} ms`);
+});
+
 test("import health measures import progress rather than download start or pending time", () => {
   dbModule.db.prepare(`
     INSERT INTO commands (name, payload, status, priority, started_at, last_progress_at, updated_at)
