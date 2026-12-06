@@ -26,8 +26,9 @@ import { metadataWriteFailureKind } from "./tag-write-failure.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 import { getLyricsForProviderMedia, type ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { cleanProviderText } from "./metadata-files.js";
-import { providerMediaLyricsKey } from "./track-lyrics-materializer.js";
-import { classifyLyricsForSidecar, findAdjacentLyricSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
+import { providerMediaLyricsKey, TrackLyricsMaterializer } from "./track-lyrics-materializer.js";
+import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
+import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from "./album-artist-mode.js";
 import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
@@ -403,15 +404,16 @@ async function resolveLyricsForRetagRow(
   allowProviderFetch: boolean,
   cache?: Map<string, ResolvedLyrics | null>,
 ): Promise<{ text?: string | null; subtitles?: string | null } | null> {
-  const sidecar = findAdjacentLyricSidecar(mediaPath);
-  if (sidecar) return sidecar;
-  if (!allowProviderFetch) return null;
-  if (!row.file_provider_id) return null;
-  const key = providerMediaLyricsKey(row.file_provider, row.file_provider_id);
-  if (cache?.has(key)) return cache.get(key) ?? null;
-  const lyrics = await getLyricsForProviderMedia(row.file_provider_id, row.file_provider);
-  cache?.set(key, lyrics);
-  return lyrics;
+  const key = row.file_provider_id ? providerMediaLyricsKey(row.file_provider, row.file_provider_id) : null;
+  if (key && cache?.has(key)) return cache.get(key) ?? null;
+  const fetch = key && allowProviderFetch
+    ? async () => {
+      const lyrics = await getLyricsForProviderMedia(row.file_provider_id!, row.file_provider);
+      cache?.set(key, lyrics);
+      return lyrics;
+    }
+    : undefined;
+  return (await resolveFileLyrics(mediaPath, fetch)).lyrics;
 }
 
 function shouldSkipEmbeddedAudioTagWrite(row: RetagTrackRow): boolean {
@@ -3770,8 +3772,13 @@ export class AudioTagService {
       }
       pendingUpdates.push([size, modifiedAt, fingerprint, fileId]);
     };
-    const lyricsByProviderMedia = options.lyricsByProviderMedia ?? new Map<string, ResolvedLyrics | null>();
     const quality = getConfigSection("quality");
+    // Sidecars follow save-lyrics on every retag; the import path has already done this.
+    const lyricsByProviderMedia = options.lyricsByProviderMedia
+      ?? (!options.onlyTagKeys && getConfigSection("metadata").save_lyrics
+        ? (await TrackLyricsMaterializer.materializeForFileIds(ids, { fetch: options.includeExternalLyrics === true }))
+          .lyricsByProviderMedia
+        : new Map<string, ResolvedLyrics | null>());
     const embeddedCoverContext: EmbeddedCoverContext = options.embeddedCoverContext ?? {
       byAlbum: new Map(),
       temporaryDirectories: [],

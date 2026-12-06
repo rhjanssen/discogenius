@@ -9,13 +9,13 @@ import {
     downloadVideoThumbnail,
     saveAlbumNfoFile,
     saveArtistNfoFile,
-    saveLyricsFile,
     saveVideoNfoFile,
 } from "./metadata-files.js";
 import { embedVideoThumbnail, hasEmbeddedVideoThumbnail, writeVideoTags } from "./audioUtils.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { AudioTagService } from "./audio-tag-service.js";
+import { TrackLyricsMaterializer } from "./track-lyrics-materializer.js";
 import { getCanonicalAlbumMetadata } from "../metadata/canonical-album-metadata.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";
 import {
@@ -27,11 +27,6 @@ import {
     resolveArtistArtwork,
 } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
-import {
-    findAdjacentLyricSidecar,
-    lyricSidecarPath,
-    SYNCHRONIZED_LYRIC_EXTENSION,
-} from "../extras/lyrics/lyric-sidecar.js";
 import { resolveAlbumVideoCoverForLibrary } from "./organizer.js";
 import { providerResolvedAlbumIdSql } from "../providers/provider-item-artist-scope.js";
 
@@ -655,153 +650,14 @@ class LibraryMetadataBackfillService {
         fetchMissingLyrics = true,
     ) {
         if (!metadataConfig.save_lyrics) return;
-
-        const tracks = db.prepare(fetchMissingLyrics ? `
-      WITH track_candidates AS (
-        SELECT
-          lf.id AS track_file_id,
-          lf.file_path,
-          lf.provider_id AS media_id,
-          lf.library_root,
-          lf.library_slot,
-          lf.canonical_artist_mbid,
-          lf.canonical_release_group_mbid,
-          lf.canonical_release_mbid,
-          lf.canonical_track_mbid,
-          lf.canonical_recording_mbid,
-          COALESCE(lf.provider, pi.provider) AS provider,
-          'track' AS provider_entity_type,
-          COALESCE(lf.provider_id, pi.provider_id) AS provider_id,
-          ${providerResolvedAlbumIdSql({
-              itemAlias: "pi",
-              libraryIdExpr: "lf.library_id",
-          })} AS album_id
-        FROM TrackFiles lf
-        LEFT JOIN ProviderItems pi
-          ON pi.entity_type = 'track'
-         AND lf.provider IS NOT NULL
-         AND pi.provider = lf.provider
-         AND (
-            (
-              lf.provider_id IS NOT NULL
-              AND CAST(pi.provider_id AS TEXT) = CAST(lf.provider_id AS TEXT)
-            )
-            OR (
-              lf.provider_id IS NULL
-              -- Provider-free TrackFiles: reach the offer through its accepted
-              -- typed track match instead of the retired MBID shadow columns.
-              AND EXISTS (
-                SELECT 1
-                FROM ProviderEditionMembers member
-                JOIN ProviderTrackMatches track_match
-                  ON track_match.provider_edition_member_id = member.id
-                 AND track_match.match_state = 'accepted'
-                LEFT JOIN Tracks canonical_track ON canonical_track.id = track_match.track_id
-                JOIN Recordings canonical_recording ON canonical_recording.id = track_match.recording_id
-                WHERE member.member_item_id = pi.id
-                  AND (
-                    (lf.canonical_track_mbid IS NOT NULL AND canonical_track.mbid = lf.canonical_track_mbid)
-                    OR (lf.canonical_recording_mbid IS NOT NULL AND canonical_recording.mbid = lf.canonical_recording_mbid)
-                  )
-              )
-            )
-         )
-        WHERE lf.artist_metadata_id = ?
-          AND lf.file_type = 'track'
-      )
-      SELECT *
-      FROM track_candidates track
-      WHERE track.provider_id IS NOT NULL
-      GROUP BY track.track_file_id
-    ` : `
-      SELECT lf.id AS track_file_id, lf.file_path, lf.provider_id AS media_id,
-             lf.library_root, lf.library_slot, lf.canonical_artist_mbid,
-             lf.canonical_release_group_mbid, lf.canonical_release_mbid,
-             lf.canonical_track_mbid, lf.canonical_recording_mbid,
-             lf.provider, 'track' AS provider_entity_type, lf.provider_id,
-             NULL AS album_id
-      FROM TrackFiles lf
-      WHERE lf.artist_metadata_id = ? AND lf.file_type = 'track'
-    `).all(artistId) as Array<{
-            track_file_id: number;
-            file_path: string;
-            media_id: string | null;
-            library_root: string | null;
-            library_slot: string | null;
-            canonical_artist_mbid: string | null;
-            canonical_release_group_mbid: string | null;
-            canonical_release_mbid: string | null;
-            canonical_track_mbid: string | null;
-            canonical_recording_mbid: string | null;
-            provider: string | null;
-            provider_entity_type: string | null;
-            provider_id: string | null;
-            album_id: string | null;
-        }>;
-
-        for (const [index, track] of tracks.entries()) {
-            onProgress?.(`checking lyrics (${index + 1}/${tracks.length})`);
-            const existingSidecar = findAdjacentLyricSidecar(track.file_path, { normalizeExtension: true });
-            if (existingSidecar) {
-                await this.upsertLibraryFile({
-                    artistId,
-                    albumId: track.album_id ? String(track.album_id) : null,
-                    mediaId: track.provider_id == null ? null : String(track.provider_id),
-                    filePath: existingSidecar.filePath,
-                    libraryRoot: String(track.library_root || "").trim() || Config.getMusicPath(),
-                    fileType: "lyrics",
-                    expectedPath: existingSidecar.filePath,
-                    librarySlot: track.library_slot,
-                    trackFileId: track.track_file_id,
-                    provider: track.provider,
-                    providerEntityType: "track",
-                    providerId: track.provider_id == null ? null : String(track.provider_id),
-                    canonicalArtistMbid: track.canonical_artist_mbid,
-                    canonicalReleaseGroupMbid: track.canonical_release_group_mbid,
-                    canonicalReleaseMbid: track.canonical_release_mbid,
-                    canonicalTrackMbid: track.canonical_track_mbid,
-                    canonicalRecordingMbid: track.canonical_recording_mbid,
-                });
-                result.skipped++;
-                continue;
-            }
-
-            if (!fetchMissingLyrics) {
-                result.skipped++;
-                continue;
-            }
-
-            try {
-                const requestedPath = lyricSidecarPath(track.file_path, SYNCHRONIZED_LYRIC_EXTENSION);
-                const savedPath = await saveLyricsFile(String(track.provider_id), requestedPath, track.provider);
-                if (fs.existsSync(savedPath)) {
-                    await this.upsertLibraryFile({
-                        artistId,
-                        albumId: track.album_id ? String(track.album_id) : null,
-                        mediaId: String(track.provider_id),
-                        filePath: savedPath,
-                        libraryRoot: String(track.library_root || "").trim() || Config.getMusicPath(),
-                        fileType: "lyrics",
-                        expectedPath: savedPath,
-                        librarySlot: track.library_slot,
-                        trackFileId: track.track_file_id,
-                        provider: track.provider,
-                        providerEntityType: "track",
-                        providerId: String(track.provider_id),
-                        canonicalArtistMbid: track.canonical_artist_mbid,
-                        canonicalReleaseGroupMbid: track.canonical_release_group_mbid,
-                        canonicalReleaseMbid: track.canonical_release_mbid,
-                        canonicalTrackMbid: track.canonical_track_mbid,
-                        canonicalRecordingMbid: track.canonical_recording_mbid,
-                    });
-                    result.downloaded++;
-                } else {
-                    result.failed++;
-                }
-            } catch {
-                result.skipped++;
-            }
-        }
+        const fileIds = (db.prepare(`
+            SELECT id FROM TrackFiles WHERE artist_metadata_id = ? AND file_type = 'track'
+        `).all(artistId) as Array<{ id: number }>).map((row) => row.id);
+        if (fileIds.length === 0) return;
+        onProgress?.(`checking lyrics (${fileIds.length} tracks)`);
+        const lyrics = await TrackLyricsMaterializer.materializeForFileIds(fileIds, { fetch: fetchMissingLyrics });
+        result.downloaded += lyrics.saved;
+        result.skipped += fileIds.length - lyrics.saved;
     }
 
     private async fillVideoMetadata(

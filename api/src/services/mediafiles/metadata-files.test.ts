@@ -398,37 +398,6 @@ test("timestamp-free legacy lrc content is reused as plain lyrics", async () => 
     assert.equal(lyrics?.subtitles, "");
 });
 
-test("saveLyricsFile chooses txt for plain lyrics and lrc for valid timestamps", async () => {
-    seedMusicBrainzMetadata();
-    const providersModule = await import("../providers/index.js");
-    const tidal = providersModule.streamingProviderManager.getStreamingProvider("tidal") as any;
-    const originalGetLyrics = tidal.getLyrics;
-    const requestedPath = path.join(tempDir, "semantic-lyrics.lrc");
-
-    try {
-        tidal.getLyrics = async () => ({
-            text: "Plain provider lyric",
-            subtitles: "",
-            provider: "TIDAL fixture",
-        });
-        const plainPath = await metadataFilesModule.saveLyricsFile("300", requestedPath, "tidal");
-        assert.equal(plainPath, path.join(tempDir, "semantic-lyrics.txt"));
-        assert.equal(fs.existsSync(requestedPath), false);
-        assert.equal(fs.readFileSync(plainPath, "utf8"), "Plain provider lyric\n");
-
-        tidal.getLyrics = async () => ({
-            text: "Plain provider lyric",
-            subtitles: "[00:01.20]Synchronized provider lyric",
-            provider: "TIDAL fixture",
-        });
-        const synchronizedPath = await metadataFilesModule.saveLyricsFile("300", requestedPath, "tidal");
-        assert.equal(synchronizedPath, requestedPath);
-        assert.equal(fs.readFileSync(synchronizedPath, "utf8"), "[00:01.20]Synchronized provider lyric\n");
-    } finally {
-        tidal.getLyrics = originalGetLyrics;
-    }
-});
-
 test("album NFO uses the selected canonical release and one exact provider release", async () => {
     seedMusicBrainzMetadata();
     dbModule.db.prepare("UPDATE Albums SET title = ? WHERE mbid = ?")
