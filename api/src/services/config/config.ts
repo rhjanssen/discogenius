@@ -513,10 +513,13 @@ function nonNegative(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-/** `convert_alac_to_flac` (2.29) is read once and dropped on the next write. */
+/**
+ * `convert_alac_to_flac` (2.29) wins while it is still stored: the stored row is
+ * merged over defaults, and the next write drops the old key.
+ */
 function normalizeLosslessStorage(raw?: Partial<QualityConfig> & { convert_alac_to_flac?: unknown }): LosslessStorageValue {
+  if (typeof raw?.convert_alac_to_flac === "boolean") return raw.convert_alac_to_flac ? "flac" : "off";
   if (raw?.lossless_storage === "off" || raw?.lossless_storage === "flac") return raw.lossless_storage;
-  if (raw?.convert_alac_to_flac === false) return "off";
   return DEFAULT_CONFIG.quality.lossless_storage ?? "flac";
 }
 

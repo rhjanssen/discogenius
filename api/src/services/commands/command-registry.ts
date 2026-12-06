@@ -366,8 +366,9 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.ConvertLossless]: {
     type: CommandNames.ConvertLossless,
     name: "Store Lossless as FLAC",
-    requiresDiskAccess: true,
-    diskScope: "folder",
+    // Disk work is per file: album folder lock and HDD permit only around
+    // copy-in and copy-out. Holding a disk class would block global commands for days.
+    requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,
@@ -375,8 +376,9 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.BackfillReplayGain]: {
     type: CommandNames.BackfillReplayGain,
     name: "Measure ReplayGain",
-    requiresDiskAccess: true,
-    diskScope: "folder",
+    // Disk work is per file: album folder lock and HDD permit only around
+    // copy-in and copy-out. Holding a disk class would block global commands for days.
+    requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,
@@ -387,7 +389,7 @@ export const COMMAND_DEFINITIONS = {
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
-    isLongRunning: false,
+    isLongRunning: true,
   },
   [CommandNames.ReconcileMediaServers]: {
     type: CommandNames.ReconcileMediaServers,
@@ -681,7 +683,7 @@ const SYSTEM_TASK_DEFINITIONS = [
     kind: "scheduled",
     commandName: "ConvertLossless",
     name: "Store Lossless as FLAC",
-    description: "Repack stereo ALAC library files as FLAC (verified bit for bit), then rewrite their tags. Runs only while the setting is on.",
+    description: "Store stereo ALAC, WAV, AIFF, WavPack and APE library files as FLAC level 8 (verified bit for bit, tags carried), and recompress FLAC when that setting is on.",
     taskName: CommandNames.ConvertLossless,
     category: "library",
     riskLevel: "medium",
@@ -705,7 +707,7 @@ const SYSTEM_TASK_DEFINITIONS = [
     kind: "manual",
     commandName: "CheckFlacCompression",
     name: "Check FLAC Compression",
-    description: "Sample library FLACs and report their block size and encoder. Report only; nothing is re-encoded.",
+    description: "Re-encode a sample of library FLACs at level 8 in scratch and report the measured saving. Nothing in the library is written.",
     taskName: CommandNames.CheckFlacCompression,
     category: "maintenance",
     riskLevel: "low",

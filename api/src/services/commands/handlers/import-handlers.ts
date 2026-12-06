@@ -2,6 +2,8 @@ import { FollowedArtistsImportService } from "../../providers/followed-artists-i
 import { CanonicalManualImportService } from "../../mediafiles/canonical-manual-import-service.js";
 import { CanonicalManualVideoImportService } from "../../mediafiles/canonical-manual-video-import-service.js";
 import { ManualImportService } from "../../mediafiles/manual-import-service.js";
+import { losslessStorageEnabled } from "../../mediafiles/lossless-flac-encoder.js";
+import { storeImportedFilesAsFlac } from "../../mediafiles/lossless-library-conversion.js";
 import { db } from "../../../database.js";
 import { appEvents, AppEvent } from "../app-events.js";
 import type { CommandHandler } from "./handler-context.js";
@@ -93,10 +95,21 @@ export const handleImportUnmappedFiles: CommandHandler<"ImportUnmappedFiles"> = 
             legacyImporter,
         ).import(canonicalVideo!);
 
+    let storedAsFlac = 0;
+    if (canonical && losslessStorageEnabled()) {
+        const reported = summary.importedFileIds;
+        const fileIds = reported instanceof Map ? [...reported.values()] : Object.values(reported ?? {});
+        storedAsFlac = await storeImportedFilesAsFlac(
+            fileIds.filter((id): id is number => Number.isInteger(id)),
+            { role: "import", commandId: job.id, reason: "store manual import as FLAC" },
+        );
+    }
+
     // Report what actually happened, not a blanket success — a silent no-op
     // (nothing resolved, all duplicates) must be visible in the activity log.
     const parts: string[] = [];
     if (summary.imported > 0) parts.push(`Imported ${summary.imported} file${summary.imported === 1 ? "" : "s"}`);
+    if (storedAsFlac > 0) parts.push(`${storedAsFlac} stored as FLAC`);
     if (summary.duplicates > 0) parts.push(`${summary.duplicates} already in library`);
     if (summary.skipped > 0) parts.push(`${summary.skipped} could not be matched`);
     const description = parts.length > 0 ? parts.join(" · ") : "No files were imported";
