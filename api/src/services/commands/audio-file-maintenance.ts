@@ -22,6 +22,7 @@ import {
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
 import { filePassWorkerCount, PassProgress, preparePassScratch, runPool } from "../mediafiles/file-pass-pool.js";
 import { notifyMediaServersForPaths } from "../media-servers/media-server-notifier.js";
+import { hasPendingImportHandoff } from "./import-admission.js";
 
 const PAGE = 100;
 
@@ -31,6 +32,18 @@ function cancelled(job: CommandModel): boolean {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const IMPORT_YIELD_POLL_MS = 1_000;
+
+/**
+ * Before a job starts, step aside while a finished download waits for its
+ * import. No pause otherwise: the HDD permit already orders the disk work.
+ */
+async function yieldToPendingImports(job: CommandModel): Promise<void> {
+  while (hasPendingImportHandoff() && !cancelled(job)) {
+    await new Promise((resolve) => setTimeout(resolve, IMPORT_YIELD_POLL_MS));
+  }
 }
 
 function libraryRoots(): string[] {
@@ -89,6 +102,7 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   report();
 
   const work = async (id: number) => {
+    await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("Lossless storage pass cancelled");
     try {
       const outcome = await convertLibraryLosslessFile(id, meta, { isCancelled: () => cancelled(job), scratchDir });
@@ -148,6 +162,7 @@ export async function runBackfillReplayGain(job: CommandModel, context: Schedule
     }
   }
   await runPool(pendingAlbums(), workers, async (editionId) => {
+    await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("ReplayGain backfill cancelled");
     try {
       files += await backfillAlbumReplayGain(editionId, meta, () => cancelled(job), { scratchDir });
@@ -170,7 +185,7 @@ export async function runCheckFlacCompression(job: CommandModel, context: Schedu
   context.updateCommandDescription({ progress: 5, description: "Re-encoding a sample of library FLAC files at level 8" });
   const report = await buildFlacCompressionReport({
     meta: { role: "other", commandId: job.id, reason: "check FLAC compression" },
-    scratchDir: preparePassScratch(path.join("flac-report")),
+    scratchDir: preparePassScratch("flac-report"),
     workers: filePassWorkerCount(libraryRoots()),
     isCancelled: () => cancelled(job),
   });

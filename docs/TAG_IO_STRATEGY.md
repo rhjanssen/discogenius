@@ -218,15 +218,31 @@ skips cover and lyrics and keeps the managed-tag stamp, so the tag policy is
 not applied to existing files. Stored values are the checkpoint: an album that
 was measured is no longer selected.
 
-With `quality.convert_alac_to_flac` (default on) and a tag policy other than
-`no`, stereo 16/24-bit ALAC becomes FLAC. Download imports convert in the
-workspace. The daily *Convert ALAC to FLAC* task converts library files.
-ffmpeg decodes to raw PCM, which feeds `flac -8 --verify`, and Node hashes the
-same PCM. The file is replaced only when the FLAC STREAMINFO MD5 equals that
-hash. The FLAC stays in the same folder under the same stem. No tags are
-carried by ffmpeg. Retag writes the full tag set from Discogenius metadata,
-and ReplayGain from the MP4 freeform atoms is stored on the row first. AAC,
-E-AC-3/Atmos, multichannel and 20/32-bit ALAC are left as they are.
+With `quality.lossless_storage = "flac"` (Settings → Audio quality → Advanced,
+default on), stereo 16/24-bit ALAC, WAV, AIFF, WavPack and APE become FLAC.
+Download imports convert in the workspace, manual imports right after the
+import, and the daily *Store Lossless as FLAC* task (`ConvertLossless`)
+converts library files. ffmpeg decodes to raw PCM, which feeds
+`flac -8 --verify`, and Node hashes the same PCM. The file is replaced only
+when the FLAC STREAMINFO MD5 equals that hash. The FLAC stays in the same
+folder under the same stem. TagLib then copies every tag, the embedded lyrics
+and all pictures from the source (music-metadata for WavPack: lyrics and
+pictures), and the MD5 is checked again. Retag then writes Discogenius' own
+tags on top; lyrics without a sidecar survive because they are already in the
+file. ReplayGain from the source tags is stored on the row first. Lossy codecs,
+E-AC-3/TrueHD (Atmos), more than two channels, float and 20/32-bit PCM are
+left as they are. With `quality.recompress_flac_level8` the same task
+trial-encodes each unchecked FLAC and replaces it only when level 8 saves more
+than `flac_recompress_min_saving_percent` (0.5) or `flac_recompress_min_saving_kb`
+(1024); every checked FLAC gets `flac_level8_checked = 1`.
+
+The library passes (lossless storage, recompress, ReplayGain, compression
+report) run up to `quality.file_pass_workers` jobs at once (0 = half the CPU
+threads, at most 4 when a library root is rotational). A job copies its source
+into `quality.file_pass_temp_dir` (default `<config>/tmp/file-passes`, on the
+SSD) under the album folder lock and the HDD permit, encodes or measures there
+at `nice -n 10` / `ionice -c2 -n7` with no lock held, and takes the lock and
+permit again only to copy the result back atomically.
 
 A read-back that does not match the requested text is a warning, not a file
 error. The original file is kept: in-place undo restores it, and a copy that
