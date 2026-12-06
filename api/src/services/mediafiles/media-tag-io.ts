@@ -1486,3 +1486,83 @@ async function replaceMediaCoverWithTagLibUnlocked(
     (workingPath) => verifyReplacedCover(workingPath, coverPath),
   );
 }
+
+/**
+ * Tag properties a lossless→FLAC repack copies from the source. Discogenius
+ * rewrites its managed tags afterwards, but it does not regenerate everything
+ * (embedded lyrics without a sidecar, pictures other than the front cover,
+ * fields another tool wrote), so all of them are carried first.
+ */
+const CARRIED_TAG_PROPERTIES = [
+  "title", "titleSort", "subtitle", "description", "performers", "performersSort", "performersRole",
+  "albumArtists", "albumArtistsSort", "composers", "composersSort", "album", "albumSort", "comment",
+  "genres", "year", "track", "trackCount", "disc", "discCount", "lyrics", "grouping", "beatsPerMinute",
+  "conductor", "copyright", "musicBrainzArtistId", "musicBrainzReleaseGroupId", "musicBrainzReleaseId",
+  "musicBrainzReleaseArtistId", "musicBrainzTrackId", "musicBrainzDiscId", "musicIpId", "amazonId",
+  "musicBrainzReleaseStatus", "musicBrainzReleaseType", "musicBrainzReleaseCountry", "replayGainTrackGain",
+  "replayGainTrackPeak", "replayGainAlbumGain", "replayGainAlbumPeak", "initialKey", "remixedBy", "publisher",
+  "isrc", "isCompilation",
+] as const;
+
+type CarriedTags = {
+  values: Partial<Record<(typeof CARRIED_TAG_PROPERTIES)[number], unknown>>;
+  pictures: Array<{ data: Uint8Array; type: PictureType; mimeType: string; description: string }>;
+};
+
+function isCarriedValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === "" || value === false) return false;
+  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
+function readCarriedTagsWithTagLib(filePath: string): CarriedTags {
+  return withTagLibFile(filePath, (file) => {
+    const tag = file.tag as unknown as Record<string, unknown>;
+    const values: CarriedTags["values"] = {};
+    for (const key of CARRIED_TAG_PROPERTIES) {
+      if (isCarriedValue(tag[key])) values[key] = tag[key];
+    }
+    const pictures = file.tag.pictures.map((picture) => ({
+      data: new Uint8Array(picture.data.toByteArray()),
+      type: picture.type,
+      mimeType: picture.mimeType,
+      description: picture.description,
+    }));
+    return { values, pictures };
+  });
+}
+
+/** WavPack has no TagLib reader here; lyrics and pictures are what matter. */
+async function readCarriedTagsWithMusicMetadata(filePath: string): Promise<CarriedTags> {
+  const { parseFile } = await import("music-metadata");
+  const { common } = await parseFile(filePath, { duration: false });
+  const lyrics = (common.lyrics ?? [])
+    .map((entry) => entry.text || (entry.syncText ?? []).map((line) => line.text).join("\n"))
+    .find((text) => text && text.trim());
+  return {
+    values: lyrics ? { lyrics } : {},
+    pictures: (common.picture ?? []).map((picture) => ({
+      data: new Uint8Array(picture.data),
+      type: /front/i.test(picture.type ?? "") ? PictureType.FrontCover : PictureType.Other,
+      mimeType: picture.format,
+      description: picture.description ?? "",
+    })),
+  };
+}
+
+/** Copy tags, lyrics and every embedded picture from `sourcePath` onto the FLAC at `flacPath`. */
+export async function carryMediaTags(sourcePath: string, flacPath: string): Promise<void> {
+  const carried = canHandleWithTagLib(sourcePath) || extensionOf(sourcePath) === ".ape"
+    ? readCarriedTagsWithTagLib(sourcePath)
+    : await readCarriedTagsWithMusicMetadata(sourcePath);
+  if (Object.keys(carried.values).length === 0 && carried.pictures.length === 0) return;
+  withTagLibFile(flacPath, (file) => {
+    const tag = file.getTag(TagTypes.Xiph, true) as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(carried.values)) tag[key] = value;
+    // FlacFile stores pictures as METADATA_BLOCK_PICTURE blocks, not Xiph comments.
+    file.tag.pictures = carried.pictures.map((picture) =>
+      Picture.fromFullData(ByteVector.fromByteArray(picture.data), picture.type, picture.mimeType, picture.description));
+    file.save();
+  });
+}

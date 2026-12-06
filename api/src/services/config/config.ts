@@ -1,4 +1,4 @@
-import { COMPILATION_POLICY_CONTRACT_VALUES as COMPILATION_POLICY_VALUES, type CompilationPolicyContract as CompilationPolicy } from "../../contracts/config.js";
+import { COMPILATION_POLICY_CONTRACT_VALUES as COMPILATION_POLICY_VALUES, type CompilationPolicyContract as CompilationPolicy, type LosslessStorageValue } from "../../contracts/config.js";
 const DEFAULT_COMPILATION_POLICY: CompilationPolicy = "original_discography";
 import { db } from "../../database.js";
 import path from "path";
@@ -163,8 +163,21 @@ export interface QualityConfig {
   upgrade_existing_files: boolean;
   convert_video_mp4?: boolean;
   extract_flac?: boolean;
-  /** Repack stereo ALAC as FLAC; Plex on some TVs cannot direct-play ALAC. */
-  convert_alac_to_flac?: boolean;
+  /**
+   * Store every stereo lossless source (ALAC, WAV, AIFF, WavPack, APE) as this
+   * format, bit-exact. "off" keeps sources as delivered.
+   */
+  lossless_storage?: LosslessStorageValue;
+  /** Re-encode library FLAC at level 8 where that saves more than a threshold. */
+  recompress_flac_level8?: boolean;
+  /** Re-encode when level 8 saves more than this share of the file (percent)... */
+  flac_recompress_min_saving_percent?: number;
+  /** ...or more than this many KiB. */
+  flac_recompress_min_saving_kb?: number;
+  /** Concurrent CPU jobs for library file passes; 0 = automatic. */
+  file_pass_workers?: number;
+  /** Scratch directory for library file passes; empty = `<config>/tmp/file-passes`. */
+  file_pass_temp_dir?: string;
 }
 
 export interface StreamingConfig {
@@ -246,7 +259,12 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     upgrade_existing_files: false,
     convert_video_mp4: true,
     extract_flac: true,
-    convert_alac_to_flac: true,
+    lossless_storage: "flac",
+    recompress_flac_level8: false,
+    flac_recompress_min_saving_percent: 0.5,
+    flac_recompress_min_saving_kb: 1024,
+    file_pass_workers: 0,
+    file_pass_temp_dir: "",
   },
   filtering: {
     enable_redundancy_filter: true,
@@ -491,6 +509,20 @@ function normalizeCatalogConfig(raw?: Partial<CatalogConfig>): CatalogConfig {
   };
 }
 
+function nonNegative(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * `convert_alac_to_flac` (2.29) wins while it is still stored: the stored row is
+ * merged over defaults, and the next write drops the old key.
+ */
+function normalizeLosslessStorage(raw?: Partial<QualityConfig> & { convert_alac_to_flac?: unknown }): LosslessStorageValue {
+  if (typeof raw?.convert_alac_to_flac === "boolean") return raw.convert_alac_to_flac ? "flac" : "off";
+  if (raw?.lossless_storage === "off" || raw?.lossless_storage === "flac") return raw.lossless_storage;
+  return DEFAULT_CONFIG.quality.lossless_storage ?? "flac";
+}
+
 function normalizeQualityConfig(raw?: Partial<QualityConfig>): QualityConfig {
   const audioQuality = raw?.audio_quality;
   const videoQuality = raw?.video_quality;
@@ -507,7 +539,14 @@ function normalizeQualityConfig(raw?: Partial<QualityConfig>): QualityConfig {
     upgrade_existing_files: raw?.upgrade_existing_files ?? DEFAULT_CONFIG.quality.upgrade_existing_files,
     convert_video_mp4: raw?.convert_video_mp4 ?? DEFAULT_CONFIG.quality.convert_video_mp4,
     extract_flac: raw?.extract_flac ?? DEFAULT_CONFIG.quality.extract_flac,
-    convert_alac_to_flac: raw?.convert_alac_to_flac ?? DEFAULT_CONFIG.quality.convert_alac_to_flac,
+    lossless_storage: normalizeLosslessStorage(raw),
+    recompress_flac_level8: raw?.recompress_flac_level8 ?? DEFAULT_CONFIG.quality.recompress_flac_level8,
+    flac_recompress_min_saving_percent: nonNegative(raw?.flac_recompress_min_saving_percent)
+      ?? DEFAULT_CONFIG.quality.flac_recompress_min_saving_percent,
+    flac_recompress_min_saving_kb: nonNegative(raw?.flac_recompress_min_saving_kb)
+      ?? DEFAULT_CONFIG.quality.flac_recompress_min_saving_kb,
+    file_pass_workers: Math.floor(nonNegative(raw?.file_pass_workers) ?? 0),
+    file_pass_temp_dir: typeof raw?.file_pass_temp_dir === "string" ? raw.file_pass_temp_dir.trim() : "",
   };
 }
 

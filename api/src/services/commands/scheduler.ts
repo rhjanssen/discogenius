@@ -63,7 +63,7 @@ export type ScheduledTaskKey =
     | "backup-database"
     | "compact-database"
     | "check-upgrades"
-    | "convert-alac-to-flac"
+    | "convert-lossless"
     | "replaygain-backfill";
 
 interface ScheduledTaskDefinition {
@@ -77,7 +77,7 @@ interface ScheduledTaskDefinition {
         | typeof CommandNames.BackupDatabase
         | typeof CommandNames.CompactDatabase
         | typeof CommandNames.CheckUpgrades
-        | typeof CommandNames.ConvertAlacToFlac
+        | typeof CommandNames.ConvertLossless
         | typeof CommandNames.BackfillReplayGain;
     intervalMinutes: number;
     enabled: boolean;
@@ -634,9 +634,9 @@ function getScheduledTaskDefinitions(): ScheduledTaskDefinition[] {
             enabled: true,
         },
         {
-            key: "convert-alac-to-flac",
-            name: "Convert ALAC to FLAC",
-            taskName: CommandNames.ConvertAlacToFlac,
+            key: "convert-lossless",
+            name: "Store Lossless as FLAC",
+            taskName: CommandNames.ConvertLossless,
             intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
             enabled: true,
         },
@@ -889,12 +889,12 @@ export function pollScheduledTasks() {
             continue;
         }
 
-        if (definition.key === "convert-alac-to-flac" || definition.key === "replaygain-backfill") {
+        if (definition.key === "convert-lossless" || definition.key === "replaygain-backfill") {
             if (hasActiveTask(definition.taskName)) {
                 continue;
             }
-            const commandId = definition.key === "convert-alac-to-flac"
-                ? queueConvertAlacToFlac({ trigger: CommandTrigger.Scheduled })
+            const commandId = definition.key === "convert-lossless"
+                ? queueConvertLossless({ trigger: CommandTrigger.Scheduled })
                 : queueBackfillReplayGain({ trigger: CommandTrigger.Scheduled });
             if (commandId !== -1) {
                 markScheduledTaskQueued(definition.key);
@@ -1144,11 +1144,11 @@ export function queueCleanupTempFiles(options: { trigger?: number } = {}) {
 
 // Below the metadata-refresh flood (priority 0/-1): library-wide file passes
 // yield to everything a user is waiting for.
-export function queueConvertAlacToFlac(options: { trigger?: number } = {}) {
+export function queueConvertLossless(options: { trigger?: number } = {}) {
     return CommandQueueManager.push(
-        CommandNames.ConvertAlacToFlac,
+        CommandNames.ConvertLossless,
         {},
-        'convert-alac-to-flac',
+        'convert-lossless',
         -5,
         options.trigger ?? CommandTrigger.Manual,
     );

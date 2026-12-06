@@ -35,7 +35,7 @@ import { previewNamingConfig, validateNamingConfig } from "../../services/config
 
 import {
   queueCheckUpgradesPass,
-  queueConvertAlacToFlac,
+  queueConvertLossless,
   queueConfigPrune,
   queueCurationPass,
   queueMetadataRefreshPass,
@@ -190,8 +190,10 @@ router.post("/quality", async (req, res) => {
     if (finalConfig.audio_quality !== previous.audio_quality || finalConfig.video_quality !== previous.video_quality) {
       await runConfigUserWrite(() => queueCheckUpgradesPass({ trigger: CommandTrigger.Manual, mode: "settings" }));
     }
-    if (finalConfig.convert_alac_to_flac !== false && previous.convert_alac_to_flac === false) {
-      await runConfigUserWrite(() => queueConvertAlacToFlac({ trigger: CommandTrigger.Manual }));
+    const losslessTurnedOn = finalConfig.lossless_storage !== "off" && previous.lossless_storage === "off";
+    const recompressTurnedOn = finalConfig.recompress_flac_level8 === true && previous.recompress_flac_level8 !== true;
+    if (losslessTurnedOn || recompressTurnedOn) {
+      await runConfigUserWrite(() => queueConvertLossless({ trigger: CommandTrigger.Manual }));
     }
 
     res.json({ success: true });

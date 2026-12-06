@@ -275,9 +275,9 @@ export async function runLowCouplingMaintenanceJob(
         case CommandNames.ConfigPrune: {
             return runConfigPruneMaintenance(job, context);
         }
-        case CommandNames.ConvertAlacToFlac: {
-            const { runConvertAlacToFlac } = await import("./audio-file-maintenance.js");
-            return runConvertAlacToFlac(job, context);
+        case CommandNames.ConvertLossless: {
+            const { runConvertLossless } = await import("./audio-file-maintenance.js");
+            return runConvertLossless(job, context);
         }
         case CommandNames.BackfillReplayGain: {
             const { runBackfillReplayGain } = await import("./audio-file-maintenance.js");

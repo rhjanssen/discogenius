@@ -60,7 +60,7 @@ export const commandExecutors: Record<string, IExecuteCommand<any>> = {
     [CommandNames.CleanupLibrary]: new CleanupLibraryCommand(),
     [CommandNames.EnrichImportedFiles]: new EnrichImportedFilesCommand(),
     [CommandNames.UpdateLibraryMetadata]: new MaintenanceCommand(),
-    [CommandNames.ConvertAlacToFlac]: new MaintenanceCommand(),
+    [CommandNames.ConvertLossless]: new MaintenanceCommand(),
     [CommandNames.BackfillReplayGain]: new MaintenanceCommand(),
     [CommandNames.CheckFlacCompression]: new MaintenanceCommand(),
     [CommandNames.ConfigPrune]: new MaintenanceCommand(),

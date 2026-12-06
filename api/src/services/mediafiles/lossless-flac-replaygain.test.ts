@@ -7,7 +7,7 @@ import * as mm from "music-metadata";
 import { prepareActiveSchemaEnv, openActiveSchemaDb, closeActiveSchemaDb } from "../../test-support/active-schema-fixture.js";
 import { seedCanonicalAlbum } from "../../test-support/normalized-provider-fixtures.js";
 
-const { tempDir } = prepareActiveSchemaEnv("alac-flac-replaygain");
+const { tempDir } = prepareActiveSchemaEnv("lossless-flac-replaygain");
 process.env.MUSIC_PATH = path.join(tempDir, "stereo");
 process.env.SPATIAL_PATH = path.join(tempDir, "spatial");
 process.env.VIDEO_PATH = path.join(tempDir, "video");
@@ -16,10 +16,11 @@ fs.mkdirSync(process.env.MUSIC_PATH, { recursive: true });
 
 const { db, dbModule } = await openActiveSchemaDb();
 const config = await import("../config/config.js");
-const conversion = await import("./alac-flac-library-conversion.js");
-const encoder = await import("./alac-flac-encoder.js");
+const conversion = await import("./lossless-library-conversion.js");
+const encoder = await import("./lossless-flac-encoder.js");
 const replayGain = await import("./replaygain-backfill.js");
 const report = await import("./flac-compression-report.js");
+const pool = await import("./file-pass-pool.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const meta = { role: "other" as const, commandId: 0 };
@@ -42,7 +43,7 @@ before(() => {
     write_audio_tags_policy: "new_files",
     embed_replaygain: true,
   });
-  config.updateConfig("quality", { ...config.getConfigSection("quality"), embed_cover: false });
+  config.updateConfig("quality", { ...config.getConfigSection("quality"), embed_cover: false, embed_lyrics: true });
 });
 
 function ffmpeg(args: string[]): void {
@@ -72,6 +73,22 @@ audio.save()
 `, file, JSON.stringify(tags)]);
 }
 
+/** Embedded lyrics and a PNG picture, the way the Apple and TIDAL downloads carry them. */
+function addLyricsAndPicture(file: string, lyrics: string): void {
+  const cover = path.join(tempDir, "cover.png");
+  if (!fs.existsSync(cover)) ffmpeg(["-f", "lavfi", "-i", "color=c=red:s=32x32:d=1", "-frames:v", "1", cover]);
+  const tagged = `${file}.tagged${path.extname(file)}`;
+  const isMp4 = path.extname(file) === ".m4a";
+  ffmpeg(["-i", file, "-i", cover, "-map", "0:a", "-map", "1:v", "-c:a", "copy", "-c:v", "png",
+    "-disposition:v", "attached_pic", ...(isMp4 ? [] : ["-metadata:s:v", "comment=Cover (front)"]),
+    "-metadata", `lyrics=${lyrics}`, tagged]);
+  fs.renameSync(tagged, file);
+}
+
+function embeddedLyrics(common: mm.ICommonTagsResult): string | undefined {
+  return common.lyrics?.map((entry) => entry.text).find(Boolean)?.replace(/\r\n?/g, "\n").trim();
+}
+
 function seedTrackFile(options: {
   suffix: string;
   filePath: string;
@@ -99,7 +116,7 @@ function seedTrackFile(options: {
   ).lastInsertRowid);
 }
 
-test("a library ALAC file becomes FLAC with the same samples, Discogenius tags and its carried ReplayGain", needsFlac, async () => {
+test("a library ALAC file becomes FLAC with the same samples, Discogenius tags, its own lyrics, picture and ReplayGain", needsFlac, async () => {
   const { editionId } = seedCanonicalAlbum(db, {
     artistMbid: "artist-alac",
     artistName: "Alac Artist",
@@ -110,6 +127,8 @@ test("a library ALAC file becomes FLAC with the same samples, Discogenius tags a
   });
   const source = path.join(process.env.MUSIC_PATH!, "Alac Artist", "Alac Album", "01 - Catalog Title.m4a");
   tone(source, { frequency: 440, volume: 0.5, codec: ["-c:a", "alac", "-sample_fmt", "s32p", "-metadata", "title=Provider Title"] });
+  // No .lrc sidecar: the lyrics live only in the file's own tag.
+  addLyricsAndPicture(source, "First line\nSecond line");
   writeMp4Freeform(source, { REPLAYGAIN_TRACK_GAIN: "-6.50 dB", REPLAYGAIN_TRACK_PEAK: "0.500000" });
   const sourcePcm = pcmMd5(source, 24);
   const fileId = seedTrackFile({
@@ -117,11 +136,12 @@ test("a library ALAC file becomes FLAC with the same samples, Discogenius tags a
     recordingMbid: "rec-alac", releaseGroupMbid: "rg-alac", artistMbid: "artist-alac", editionId,
   });
 
-  assert.deepEqual(conversion.listAlacTrackFileIds(0, 10), [fileId]);
-  const outcome = await conversion.convertLibraryAlacFile(fileId, meta);
+  assert.deepEqual(conversion.listLosslessSourceFileIds(0, 10), [fileId]);
+  const outcome = await conversion.convertLibraryLosslessFile(fileId, meta);
 
   const target = source.replace(/\.m4a$/, ".flac");
-  assert.deepEqual(outcome, { status: "converted", filePath: target });
+  assert.equal(outcome.status, "converted");
+  assert.equal(outcome.status === "converted" && outcome.filePath, target);
   assert.equal(fs.existsSync(source), false, "the ALAC is removed");
   assert.equal(pcmMd5(target, 24), sourcePcm, "FLAC decodes to the ALAC's samples");
   const row = db.prepare(`SELECT file_path, relative_path, filename, extension, codec, expected_path,
@@ -141,10 +161,12 @@ test("a library ALAC file becomes FLAC with the same samples, Discogenius tags a
   assert.equal(common.title, "Catalog Title", "tags come from Discogenius metadata, not the ALAC");
   assert.equal(common.musicbrainz_recordingid, "rec-alac");
   assert.equal(common.replaygain_track_gain?.dB, -6.5);
-  assert.deepEqual(conversion.listAlacTrackFileIds(0, 10), [], "a converted file is no longer pending");
+  assert.equal(embeddedLyrics(common), "First line\nSecond line", "embedded lyrics survive without a sidecar");
+  assert.equal(common.picture?.length, 1, "the embedded picture is carried");
+  assert.deepEqual(conversion.listLosslessSourceFileIds(0, 10), [], "a converted file is no longer pending");
 });
 
-test("lossy AAC in an .m4a is left untouched", async () => {
+test("lossy AAC and a multichannel E-AC-3 (Atmos) stream are left untouched", async () => {
   const { editionId } = seedCanonicalAlbum(db, {
     artistMbid: "artist-aac", releaseGroupMbid: "rg-aac", releaseMbid: "rel-aac",
     tracks: [{ trackMbid: "track-aac", recordingMbid: "rec-aac", title: "Lossy", position: 1 }],
@@ -157,13 +179,26 @@ test("lossy AAC in an .m4a is left untouched", async () => {
     recordingMbid: "rec-aac", releaseGroupMbid: "rg-aac", artistMbid: "artist-aac", editionId,
   });
 
-  const outcome = await conversion.convertLibraryAlacFile(fileId, meta);
+  const atmos = path.join(process.env.MUSIC_PATH!, "Aac", "02.m4a");
+  fs.mkdirSync(path.dirname(atmos), { recursive: true });
+  ffmpeg(["-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=48000", "-af", "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0",
+    "-c:a", "eac3", "-b:a", "384k", "-f", "mp4", atmos]);
+  const atmosBefore = fs.readFileSync(atmos);
+  const atmosId = seedTrackFile({
+    suffix: "eac3", filePath: atmos, codec: "ALAC", editionMbid: "rel-aac", trackMbid: "track-aac",
+    recordingMbid: "rec-aac", releaseGroupMbid: "rg-aac", artistMbid: "artist-aac", editionId,
+  });
 
-  assert.equal(outcome.status, "skipped");
-  assert.deepEqual(fs.readFileSync(source), before);
-  assert.equal(fs.existsSync(source.replace(/\.m4a$/, ".flac")), false);
-  assert.equal((db.prepare("SELECT file_path FROM TrackFiles WHERE id = ?").get(fileId) as { file_path: string }).file_path, source);
-  db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(fileId);
+  for (const [id, file, bytes] of [[fileId, source, before], [atmosId, atmos, atmosBefore]] as const) {
+    const outcome = await conversion.convertLibraryLosslessFile(id, meta);
+    assert.equal(outcome.status, "skipped");
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    assert.equal(fs.existsSync(file.replace(/\.m4a$/, ".flac")), false);
+    assert.equal((db.prepare("SELECT file_path FROM TrackFiles WHERE id = ?").get(id) as { file_path: string }).file_path, file);
+    assert.equal(await encoder.repackStagedLosslessAsFlac(file), null);
+    assert.deepEqual(fs.readFileSync(file), bytes);
+  }
+  db.prepare("DELETE FROM TrackFiles WHERE id IN (?, ?)").run(fileId, atmosId);
 });
 
 test("an earlier FLAC with the same audio is adopted; a different one is never overwritten", needsFlac, async () => {
@@ -181,15 +216,15 @@ test("an earlier FLAC with the same audio is adopted; a different one is never o
 
   ffmpeg(["-f", "lavfi", "-i", "sine=f=900:d=1:sample_rate=48000", "-ac", "2", "-c:a", "flac", target]);
   const foreign = fs.readFileSync(target);
-  await assert.rejects(conversion.convertLibraryAlacFile(fileId, meta), /different audio/);
+  await assert.rejects(conversion.convertLibraryLosslessFile(fileId, meta), /different audio/);
   assert.deepEqual(fs.readFileSync(target), foreign);
   assert.equal(fs.existsSync(source), true);
 
   // A crash after the rename but before the row update leaves our own FLAC.
-  const stream = await encoder.probeConvertibleAlac(source);
-  const encoded = await encoder.encodeAlacAsFlac(source, stream!);
+  const stream = await encoder.probeLosslessSource(source);
+  const encoded = await encoder.encodeLosslessAsFlac(source, stream!);
   fs.renameSync(encoded.temporaryPath, target);
-  const outcome = await conversion.convertLibraryAlacFile(fileId, meta);
+  const outcome = await conversion.convertLibraryLosslessFile(fileId, meta);
   assert.equal(outcome.status, "converted");
   assert.equal(fs.existsSync(source), false);
   assert.equal(fs.readdirSync(path.dirname(target)).filter((name) => name.startsWith(".discogenius-")).length, 0);
@@ -273,21 +308,25 @@ test("re-importing the same bytes keeps measured ReplayGain; new bytes at the pa
   assert.equal(gain(), null);
 });
 
-test("the compression report reads block size and encoder from STREAMINFO", needsFlac, async () => {
+test("the compression report measures the real level-8 saving on a sample", needsFlac, async () => {
   const folder = path.join(process.env.MUSIC_PATH!, "Report");
+  const wav = path.join(folder, "light.wav");
   const light = path.join(folder, "light.flac");
-  tone(light.replace(/\.flac$/, ".wav"), { frequency: 200, volume: 0.5, codec: ["-c:a", "pcm_s16le", "-fflags", "+bitexact"] });
-  execFileSync("flac", ["-0", "--silent", "-f", "-o", light, light.replace(/\.flac$/, ".wav")]);
-  assert.equal(report.isLightlyCompressed(1152, "reference libFLAC 1.4.3 20230623"), true);
-  assert.equal(report.isLightlyCompressed(4096, "reference libFLAC 1.4.3 20230623"), false);
-  assert.equal(report.isLightlyCompressed(4096, "reference libFLAC 1.1.4 20070213"), true);
+  tone(wav, { frequency: 200, volume: 0.5, codec: ["-c:a", "pcm_s16le"] });
+  execFileSync("flac", ["-0", "--silent", "-f", "-o", light, wav]);
+  fs.rmSync(wav);
+  db.prepare(`INSERT INTO TrackFiles (file_path, filename, relative_path, extension, codec, file_size, file_type, library_slot, library_root)
+    VALUES (?, 'light.flac', ?, 'flac', 'FLAC', ?, 'track', 'stereo', ?)`)
+    .run(light, path.relative(process.env.MUSIC_PATH!, light), fs.statSync(light).size, process.env.MUSIC_PATH);
+  const before = fs.readFileSync(light);
 
-  const result = report.buildFlacCompressionReport(1000);
+  const result = await report.buildFlacCompressionReport({ meta, scratchDir: path.join(tempDir, "report-scratch"), workers: 2 });
 
-  assert.equal(result.libraryFlacFiles, (db.prepare("SELECT COUNT(*) AS c FROM TrackFiles WHERE codec IN ('FLAC','flac') AND file_type = 'track'").get() as { c: number }).c);
-  assert.equal(result.sampled + result.unreadable, result.libraryFlacFiles);
-  assert.ok(result.byVendor["reference libFLAC 1.4.3"] || result.byVendor["reference libFLAC 1.5.0"], JSON.stringify(result.byVendor));
-  assert.match(result.summary, /Sampled \d+ of \d+ FLAC files/);
+  assert.ok(result.sampled >= 1, JSON.stringify(result));
+  assert.ok(result.level8Bytes < result.sampleBytes, "level 8 is smaller than level 0");
+  assert.match(result.summary, /Re-encoded \d+ of \d+ FLAC files at level 8/);
+  assert.deepEqual(fs.readFileSync(light), before, "the report writes nothing to the library");
+  assert.deepEqual(fs.readdirSync(path.join(tempDir, "report-scratch")), [], "scratch is cleaned up");
 });
 
 test("a staged download repacks ALAC as <stem>.flac and returns the ReplayGain it carried", needsFlac, async () => {
@@ -296,7 +335,7 @@ test("a staged download repacks ALAC as <stem>.flac and returns the ReplayGain i
   writeMp4Freeform(staged, { REPLAYGAIN_TRACK_GAIN: "+2.10 dB", REPLAYGAIN_ALBUM_GAIN: "+1.40 dB" });
   const pcm = pcmMd5(staged, 16);
 
-  const result = await encoder.repackStagedAlacAsFlac(staged);
+  const result = await encoder.repackStagedLosslessAsFlac(staged);
 
   assert.equal(result?.outputPath, path.join(process.env.DOWNLOAD_PATH!, "job-1", "123456.flac"));
   assert.deepEqual(result?.replayGain, { trackGain: 2.1, trackPeak: null, albumGain: 1.4, albumPeak: null });
@@ -305,22 +344,155 @@ test("a staged download repacks ALAC as <stem>.flac and returns the ReplayGain i
 
   const aac = path.join(process.env.DOWNLOAD_PATH!, "job-1", "654321.m4a");
   tone(aac, { frequency: 440, volume: 0.5, codec: ["-c:a", "aac"] });
-  assert.equal(await encoder.repackStagedAlacAsFlac(aac), null);
+  assert.equal(await encoder.repackStagedLosslessAsFlac(aac), null);
   assert.equal(fs.existsSync(aac), true);
 });
 
-test("ALAC conversion needs both its setting and permission to write tags", () => {
-  const metadata = config.getConfigSection("metadata");
+test("lossless storage follows its setting and migrates convert_alac_to_flac", () => {
   const quality = config.getConfigSection("quality");
   try {
-    assert.equal(encoder.alacConversionEnabled(), true, "on by default");
-    config.updateConfig("metadata", { ...metadata, write_audio_tags_policy: "no" });
-    assert.equal(encoder.alacConversionEnabled(), false);
-    config.updateConfig("metadata", metadata);
-    config.updateConfig("quality", { ...quality, convert_alac_to_flac: false });
-    assert.equal(encoder.alacConversionEnabled(), false);
+    assert.equal(quality.lossless_storage, "flac", "FLAC by default");
+    assert.equal(encoder.losslessStorageEnabled(), true);
+    db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('settings.quality', ?)")
+      .run(JSON.stringify({ ...quality, lossless_storage: undefined, convert_alac_to_flac: false }));
+    assert.equal(config.getConfigSection("quality").lossless_storage, "off", "a 2.29 opt-out is kept");
+    assert.equal(encoder.losslessStorageEnabled(), false);
+    config.updateConfig("quality", { audio_quality: quality.audio_quality });
+    const stored = JSON.parse((db.prepare("SELECT value FROM config WHERE key = 'settings.quality'").get() as { value: string }).value);
+    assert.equal(stored.lossless_storage, "off");
+    assert.equal("convert_alac_to_flac" in stored, false, "the old key is dropped on write");
   } finally {
-    config.updateConfig("metadata", metadata);
     config.updateConfig("quality", quality);
   }
+});
+
+function probeFormat(file: string): { codec: string; bits: number; rate: number } {
+  const out = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries",
+    "stream=codec_name,sample_rate,bits_per_raw_sample", "-of", "json", file]).toString()).streams[0];
+  return { codec: out.codec_name, bits: Number(out.bits_per_raw_sample), rate: Number(out.sample_rate) };
+}
+
+test("a manually imported WAV (24/96) and AIFF (16/44.1) become FLAC with the same bit depth, rate and samples", needsFlac, async () => {
+  const { editionId } = seedCanonicalAlbum(db, {
+    artistMbid: "artist-pcm", releaseGroupMbid: "rg-pcm", releaseMbid: "rel-pcm",
+    tracks: [
+      { trackMbid: "track-wav", recordingMbid: "rec-wav", title: "Wav", position: 1 },
+      { trackMbid: "track-aiff", recordingMbid: "rec-aiff", title: "Aiff", position: 2 },
+    ],
+  });
+  const folder = path.join(process.env.MUSIC_PATH!, "Pcm");
+  const wav = path.join(folder, "01.wav");
+  const aiff = path.join(folder, "02.aiff");
+  fs.mkdirSync(folder, { recursive: true });
+  ffmpeg(["-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=96000", "-ac", "2", "-c:a", "pcm_s24le", wav]);
+  ffmpeg(["-f", "lavfi", "-i", "sine=f=660:d=2:sample_rate=44100", "-ac", "2", "-c:a", "pcm_s16be", aiff]);
+  const expected = new Map([[wav, pcmMd5(wav, 24)], [aiff, pcmMd5(aiff, 16)]]);
+  const ids = [
+    seedTrackFile({ suffix: "wav", filePath: wav, codec: "PCM", editionMbid: "rel-pcm", trackMbid: "track-wav",
+      recordingMbid: "rec-wav", releaseGroupMbid: "rg-pcm", artistMbid: "artist-pcm", editionId }),
+    seedTrackFile({ suffix: "aiff", filePath: aiff, codec: "PCM", editionMbid: "rel-pcm", trackMbid: "track-aiff",
+      recordingMbid: "rec-aiff", releaseGroupMbid: "rg-pcm", artistMbid: "artist-pcm", editionId }),
+  ];
+
+  const converted = await conversion.storeImportedFilesAsFlac(ids, { role: "import", commandId: 0 });
+
+  assert.equal(converted, 2);
+  assert.deepEqual(probeFormat(wav.replace(/\.wav$/, ".flac")), { codec: "flac", bits: 24, rate: 96000 });
+  assert.deepEqual(probeFormat(aiff.replace(/\.aiff$/, ".flac")), { codec: "flac", bits: 16, rate: 44100 });
+  assert.equal(pcmMd5(wav.replace(/\.wav$/, ".flac"), 24), expected.get(wav));
+  assert.equal(pcmMd5(aiff.replace(/\.aiff$/, ".flac"), 16), expected.get(aiff));
+  assert.equal(fs.existsSync(wav) || fs.existsSync(aiff), false, "the PCM sources are removed");
+  const rows = db.prepare("SELECT extension, codec FROM TrackFiles WHERE id IN (?, ?)").all(...ids);
+  assert.deepEqual(rows, [{ extension: "flac", codec: "FLAC" }, { extension: "flac", codec: "FLAC" }]);
+});
+
+function seedFlac(name: string, level: string, lyrics: string): { id: number; file: string } {
+  const folder = path.join(process.env.MUSIC_PATH!, "Recompress");
+  const wav = path.join(folder, `${name}.wav`);
+  const file = path.join(folder, `${name}.flac`);
+  tone(wav, { frequency: 300, volume: 0.6, codec: ["-c:a", "pcm_s16le"] });
+  execFileSync("flac", [level, "--silent", "-f", "-o", file, wav]);
+  fs.rmSync(wav);
+  addLyricsAndPicture(file, lyrics);
+  const id = Number(db.prepare(`INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, codec,
+    file_size, duration, file_type, library_slot) VALUES (?, ?, ?, ?, 'flac', 'FLAC', ?, 3, 'track', 'stereo')`)
+    .run(file, path.basename(file), path.relative(process.env.MUSIC_PATH!, file), process.env.MUSIC_PATH, fs.statSync(file).size)
+    .lastInsertRowid);
+  return { id, file };
+}
+
+test("FLAC recompress: level 8 replaces a light FLAC keeping lyrics and picture; a saving under the threshold is skipped", needsFlac, async () => {
+  const quality = config.getConfigSection("quality");
+  config.updateConfig("quality", { ...quality, recompress_flac_level8: true, flac_recompress_min_saving_percent: 0.5, flac_recompress_min_saving_kb: 1024 });
+  try {
+    const light = seedFlac("light", "-0", "Light lyrics");
+    const tight = seedFlac("tight", "-8", "Tight lyrics");
+    const lightPcm = pcmMd5(light.file, 16);
+    const lightSize = fs.statSync(light.file).size;
+    const tightBytes = fs.readFileSync(tight.file);
+
+    const recompressed = await conversion.convertLibraryLosslessFile(light.id, meta);
+    const skipped = await conversion.convertLibraryLosslessFile(tight.id, meta);
+
+    assert.equal(recompressed.status, "recompressed");
+    assert.ok(fs.statSync(light.file).size < lightSize);
+    assert.equal(pcmMd5(light.file, 16), lightPcm);
+    const { common } = await mm.parseFile(light.file);
+    assert.equal(embeddedLyrics(common), "Light lyrics");
+    assert.equal(common.picture?.length, 1);
+    assert.deepEqual(skipped, { status: "skipped", reason: "level 8 saves less than the threshold" });
+    assert.deepEqual(fs.readFileSync(tight.file), tightBytes, "a file under the threshold is not rewritten");
+    const checked = db.prepare("SELECT id FROM TrackFiles WHERE id IN (?, ?) AND flac_level8_checked = 1").all(light.id, tight.id);
+    assert.equal(checked.length, 2, "both are checked, so a re-run does not encode them again");
+    assert.deepEqual(conversion.listUncheckedFlacFileIds(0, 1000).filter((id) => id === light.id || id === tight.id), []);
+  } finally {
+    config.updateConfig("quality", quality);
+  }
+});
+
+test("an encoder that produces different audio leaves the original untouched and cleans its scratch", needsFlac, async () => {
+  const quality = config.getConfigSection("quality");
+  config.updateConfig("quality", { ...quality, recompress_flac_level8: true });
+  const fakeDir = path.join(tempDir, "fake-flac");
+  const otherWav = path.join(fakeDir, "other.wav");
+  fs.mkdirSync(fakeDir, { recursive: true });
+  ffmpeg(["-f", "lavfi", "-i", "sine=f=1234:d=3:sample_rate=48000", "-ac", "2", "-c:a", "pcm_s16le", otherWav]);
+  // Reads the real PCM from stdin but encodes a different tone to the -o path.
+  const fake = path.join(fakeDir, "flac");
+  fs.writeFileSync(fake, `#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done\ncat >/dev/null\nexec flac -8 --silent -f -o "$out" "${otherWav}"\n`, { mode: 0o755 });
+  const previous = process.env.FLAC_PATH;
+  process.env.FLAC_PATH = fake;
+  const scratchDir = path.join(tempDir, "mismatch-scratch");
+  try {
+    const victim = seedFlac("victim", "-0", "Victim lyrics");
+    const bytes = fs.readFileSync(victim.file);
+
+    await assert.rejects(conversion.convertLibraryLosslessFile(victim.id, meta, { scratchDir }), /verification failed/);
+
+    assert.deepEqual(fs.readFileSync(victim.file), bytes);
+    assert.deepEqual(fs.readdirSync(scratchDir), [], "the job scratch directory is removed after the failure");
+    assert.equal((db.prepare("SELECT flac_level8_checked AS c FROM TrackFiles WHERE id = ?").get(victim.id) as { c: number | null }).c, null);
+  } finally {
+    if (previous === undefined) delete process.env.FLAC_PATH;
+    else process.env.FLAC_PATH = previous;
+    config.updateConfig("quality", quality);
+  }
+});
+
+test("the worker pool never runs more jobs than its cap and sizes itself from threads and disk type", async () => {
+  let running = 0;
+  let peak = 0;
+  const done: number[] = [];
+  await pool.runPool(Array.from({ length: 12 }, (_, index) => index), 3, async (item) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running -= 1;
+    done.push(item);
+  });
+  assert.equal(peak, 3);
+  assert.equal(done.length, 12);
+  assert.equal(pool.automaticWorkerCount(16, false), 8);
+  assert.equal(pool.automaticWorkerCount(16, true), 4, "a rotational library is capped");
+  assert.equal(pool.automaticWorkerCount(1, true), 1);
 });

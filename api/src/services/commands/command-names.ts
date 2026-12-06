@@ -42,7 +42,7 @@ export const CommandNames = {
     LibraryBulkAction: 'LibraryBulkAction',
     SeedVideo: 'SeedVideo',
     ReconcileMediaServers: 'ReconcileMediaServers',
-    ConvertAlacToFlac: 'ConvertAlacToFlac',
+    ConvertLossless: 'ConvertLossless',
     BackfillReplayGain: 'BackfillReplayGain',
     CheckFlacCompression: 'CheckFlacCompression',
 } as const;
@@ -104,7 +104,7 @@ export const NON_DOWNLOAD_COMMAND_NAMES = [
     CommandNames.SeedVideo,
     CommandNames.ReconcileMediaServers,
     CommandNames.EnrichImportedFiles,
-    CommandNames.ConvertAlacToFlac,
+    CommandNames.ConvertLossless,
     CommandNames.BackfillReplayGain,
     CommandNames.CheckFlacCompression,
 ] as const;

@@ -28,7 +28,7 @@ export function resolveCommandNoProgressTimeoutMs(name: CommandName): number {
         case CommandNames.CompactDatabase:
         case CommandNames.BackupDatabase:
         case CommandNames.UpdateLibraryMetadata:
-        case CommandNames.ConvertAlacToFlac:
+        case CommandNames.ConvertLossless:
         case CommandNames.BackfillReplayGain:
             return 4 * 60 * minute;
 

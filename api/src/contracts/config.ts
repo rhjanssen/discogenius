@@ -15,6 +15,8 @@ export const COMPILATION_POLICY_CONTRACT_VALUES = ["original_discography", "fewe
 export type CompilationPolicyContract = (typeof COMPILATION_POLICY_CONTRACT_VALUES)[number];
 export const AUDIO_QUALITY_VALUES = ["low", "normal", "high", "max"] as const;
 export type AudioQualityValue = (typeof AUDIO_QUALITY_VALUES)[number];
+export const LOSSLESS_STORAGE_VALUES = ["off", "flac"] as const;
+export type LosslessStorageValue = (typeof LOSSLESS_STORAGE_VALUES)[number];
 
 export const CATALOG_SOURCE_VALUES = ["servarr", "musicbrainz"] as const;
 export type CatalogSourceValue = (typeof CATALOG_SOURCE_VALUES)[number];
@@ -71,7 +73,12 @@ export interface QualityConfigContract {
   upgrade_existing_files: boolean;
   convert_video_mp4?: boolean;
   extract_flac?: boolean;
-  convert_alac_to_flac?: boolean;
+  lossless_storage?: LosslessStorageValue;
+  recompress_flac_level8?: boolean;
+  flac_recompress_min_saving_percent?: number;
+  flac_recompress_min_saving_kb?: number;
+  file_pass_workers?: number;
+  file_pass_temp_dir?: string;
 }
 
 export interface MetadataConfigContract {
@@ -248,7 +255,15 @@ export function parseQualityConfigContract(value: unknown): QualityConfigContrac
     upgrade_existing_files: expectBoolean(record.upgrade_existing_files, "quality.upgrade_existing_files"),
     convert_video_mp4: expectOptionalBoolean(record.convert_video_mp4, "quality.convert_video_mp4"),
     extract_flac: expectOptionalBoolean(record.extract_flac, "quality.extract_flac"),
-    convert_alac_to_flac: expectOptionalBoolean(record.convert_alac_to_flac, "quality.convert_alac_to_flac"),
+    lossless_storage: expectOptionalOneOf(record.lossless_storage, LOSSLESS_STORAGE_VALUES, "quality.lossless_storage"),
+    recompress_flac_level8: expectOptionalBoolean(record.recompress_flac_level8, "quality.recompress_flac_level8"),
+    flac_recompress_min_saving_percent: expectOptionalNumber(
+      record.flac_recompress_min_saving_percent,
+      "quality.flac_recompress_min_saving_percent",
+    ),
+    flac_recompress_min_saving_kb: expectOptionalNumber(record.flac_recompress_min_saving_kb, "quality.flac_recompress_min_saving_kb"),
+    file_pass_workers: expectOptionalNumber(record.file_pass_workers, "quality.file_pass_workers"),
+    file_pass_temp_dir: expectOptionalString(record.file_pass_temp_dir, "quality.file_pass_temp_dir"),
   };
 }
 

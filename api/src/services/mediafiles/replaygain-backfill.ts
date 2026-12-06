@@ -4,8 +4,15 @@ import { spawn } from "node:child_process";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { withAlbumFolders, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import {
+  assertUnchanged,
+  backgroundCommand,
+  filePassScratchRoot,
+  stampOf,
+  withJobScratch,
+} from "./file-pass-pool.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
-import { retagUnderDiskAdmission } from "./alac-flac-library-conversion.js";
+import { retagUnderDiskAdmission } from "./lossless-library-conversion.js";
 
 export const REPLAYGAIN_TAG_KEYS: ReadonlySet<string> = new Set([
   "replaygain_track_gain",
@@ -74,14 +81,11 @@ export function parseRsgainOutput(stdout: string, files: string[]): ReplayGainMe
 /**
  * EBU R128 track and album measurement, ReplayGain 2.0 (-18 LUFS, sample
  * peak), the rsgain defaults. Scan-only: rsgain's default tag mode writes
- * nothing. Runs in the idle I/O class at the lowest CPU priority so downloads
- * and imports keep the disk.
+ * nothing. Reads scratch copies at low CPU and I/O priority.
  */
 export async function measureReplayGain(files: string[], isCancelled?: () => boolean): Promise<ReplayGainMeasurement[]> {
   const args = ["custom", "--album", "--output", "--quiet", "--", ...files];
-  const [command, commandArgs] = process.platform === "linux"
-    ? ["ionice", ["-c", "3", "nice", "-n", "19", rsgainBinary(), ...args]]
-    : [rsgainBinary(), args];
+  const [command, commandArgs] = backgroundCommand(rsgainBinary(), args);
   const stdout = await new Promise<string>((resolve, reject) => {
     const child = spawn(command, commandArgs, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let out = "";
@@ -112,6 +116,7 @@ export async function backfillAlbumReplayGain(
   editionId: number,
   meta: DiskAdmissionMeta,
   isCancelled?: () => boolean,
+  options: { scratchDir?: string } = {},
 ): Promise<number> {
   const rows = db.prepare(`
     SELECT id, COALESCE(library_id, -1) AS library_key, file_path, relative_path, library_root
@@ -121,6 +126,7 @@ export async function backfillAlbumReplayGain(
   `).all(editionId) as AlbumFile[];
   const byLibrary = new Map<number, AlbumFile[]>();
   for (const row of rows) byLibrary.set(row.library_key, [...(byLibrary.get(row.library_key) ?? []), row]);
+  const passDir = options.scratchDir ?? path.join(filePassScratchRoot(), "replaygain");
 
   let measured = 0;
   for (const files of byLibrary.values()) {
@@ -130,11 +136,19 @@ export async function backfillAlbumReplayGain(
       relativePath: file.relative_path,
     }));
     const folders = [...new Set(paths.map((file) => path.dirname(file)))];
-    const results = await withAlbumFolders(folders, meta, () => withHddIoPermit(meta, async () => {
-      const missing = paths.find((file) => !fs.existsSync(file));
-      if (missing) throw new Error(`Library file is missing: ${missing}`);
-      return measureReplayGain(paths, isCancelled);
-    }));
+    const { results, stamps } = await withJobScratch(passDir, async (jobDir) => {
+      const scratchPaths = paths.map((file, index) => path.join(jobDir, `${String(index).padStart(4, "0")}-${path.basename(file)}`));
+      const sourceStamps = await withAlbumFolders(folders, meta, () => withHddIoPermit(meta, async () => {
+        const missing = paths.find((file) => !fs.existsSync(file));
+        if (missing) throw new Error(`Library file is missing: ${missing}`);
+        const collected = paths.map((file) => stampOf(file));
+        paths.forEach((file, index) => fs.copyFileSync(file, scratchPaths[index]));
+        return collected;
+      }));
+      const measurements = await measureReplayGain(scratchPaths, isCancelled);
+      return { results: measurements, stamps: sourceStamps };
+    });
+    paths.forEach((file, index) => assertUnchanged(file, stamps[index]));
     await withSqliteWriteGate(() => db.transaction(() => {
       const update = db.prepare(`UPDATE TrackFiles SET replaygain_track_gain = ?, replaygain_track_peak = ?,
         replaygain_album_gain = ?, replaygain_album_peak = ? WHERE id = ? AND file_path = ?`);
