@@ -1,6 +1,6 @@
 import axe from "axe-core";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
 import { AudioQualitySettingsSection } from "./AudioQualitySettingsSection";
@@ -23,10 +23,14 @@ describe("Settings control labels", () => {
         <AudioQualitySettingsSection
           audioQuality="max"
           includeSpatial={false}
-          convertAlacToFlac
+          losslessStorage="flac"
+          recompressFlac={false}
+          filePassWorkers={0}
           onAudioQualityChange={vi.fn()}
           onIncludeSpatialChange={vi.fn()}
-          onConvertLosslessChange={vi.fn()}
+          onLosslessStorageChange={vi.fn()}
+          onRecompressFlacChange={vi.fn()}
+          onFilePassWorkersChange={vi.fn()}
         />
         <MetadataSourceSettingsSection
           catalogConfig={null}
@@ -50,7 +54,10 @@ describe("Settings control labels", () => {
     expect(screen.getByRole("radio", { name: "Light" })).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Preferred stereo audio quality" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Max/ })).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Convert ALAC to FLAC" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    expect(screen.getByRole("switch", { name: "Always store lossless audio as" })).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Lossless storage format" })).toHaveTextContent("FLAC");
+    expect(screen.getByRole("switch", { name: "Recompress FLAC to level 8" })).not.toBeChecked();
     expect(screen.getByRole("radiogroup", { name: "Metadata source" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /MusicBrainz \(local\)/ })).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Preferred video quality" })).toBeInTheDocument();

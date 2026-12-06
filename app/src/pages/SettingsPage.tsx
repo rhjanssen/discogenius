@@ -579,10 +579,14 @@ const SettingsPage = () => {
                     <AudioQualitySettingsSection
                         audioQuality={qualitySettings?.audio_quality || "max"}
                         includeSpatial={curationConfig?.include_spatial === true}
-                        convertAlacToFlac={qualitySettings?.convert_alac_to_flac !== false}
+                        losslessStorage={qualitySettings?.lossless_storage ?? "flac"}
+                        recompressFlac={qualitySettings?.recompress_flac_level8 === true}
+                        filePassWorkers={qualitySettings?.file_pass_workers ?? 0}
                         onAudioQualityChange={(audio_quality) => updateQualitySettings({ audio_quality })}
                         onIncludeSpatialChange={(include_spatial) => updateCuration({ include_spatial })}
-                        onConvertLosslessChange={(convert_alac_to_flac) => updateQualitySettings({ convert_alac_to_flac })}
+                        onLosslessStorageChange={(lossless_storage) => updateQualitySettings({ lossless_storage })}
+                        onRecompressFlacChange={(recompress_flac_level8) => updateQualitySettings({ recompress_flac_level8 })}
+                        onFilePassWorkersChange={(file_pass_workers) => updateQualitySettings({ file_pass_workers })}
                     />
                     <MusicVideosSettingsSection
                         curationConfig={curationConfig}

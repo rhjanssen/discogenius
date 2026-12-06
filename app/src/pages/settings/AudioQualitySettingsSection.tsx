@@ -1,6 +1,13 @@
 import {
+    Accordion,
+    AccordionHeader,
+    AccordionItem,
+    AccordionPanel,
+    Dropdown,
+    Option,
     Radio,
     RadioGroup,
+    SpinButton,
     Switch,
     Text,
     makeStyles,
@@ -11,14 +18,19 @@ import { SettingsSection } from "@/components/settings/SettingsSection";
 import type { QualityConfigContract } from "@contracts/config";
 
 export type AudioQualityValue = QualityConfigContract["audio_quality"];
+export type LosslessStorageValue = NonNullable<QualityConfigContract["lossless_storage"]>;
 
 export interface AudioQualitySettingsSectionProps {
     audioQuality: AudioQualityValue;
     includeSpatial: boolean;
-    convertAlacToFlac: boolean;
+    losslessStorage: LosslessStorageValue;
+    recompressFlac: boolean;
+    filePassWorkers: number;
     onAudioQualityChange: (quality: AudioQualityValue) => void | Promise<void>;
     onIncludeSpatialChange: (includeSpatial: boolean) => void | Promise<void>;
-    onConvertLosslessChange: (convert: boolean) => void | Promise<void>;
+    onLosslessStorageChange: (value: LosslessStorageValue) => void | Promise<void>;
+    onRecompressFlacChange: (recompress: boolean) => void | Promise<void>;
+    onFilePassWorkersChange: (workers: number) => void | Promise<void>;
 }
 
 const MEDIA = {
@@ -126,6 +138,7 @@ const useStyles = makeStyles({
         display: "flex",
         alignItems: "center",
         flexShrink: 0,
+        columnGap: tokens.spacingHorizontalS,
         minHeight: "32px",
         paddingTop: tokens.spacingVerticalXXS,
     },
@@ -134,10 +147,14 @@ const useStyles = makeStyles({
 export const AudioQualitySettingsSection = ({
     audioQuality,
     includeSpatial,
-    convertAlacToFlac,
+    losslessStorage,
+    recompressFlac,
+    filePassWorkers,
     onAudioQualityChange,
     onIncludeSpatialChange,
-    onConvertLosslessChange,
+    onLosslessStorageChange,
+    onRecompressFlacChange,
+    onFilePassWorkersChange,
 }: AudioQualitySettingsSectionProps) => {
     const styles = useStyles();
 
@@ -188,21 +205,72 @@ export const AudioQualitySettingsSection = ({
                         />
                     </div>
                 </div>
-                <div className={styles.rowAfterGroup}>
-                    <div className={styles.rowContent}>
-                        <Text weight="semibold">Convert ALAC to FLAC</Text>
-                        <Text size={200} className={styles.mutedText}>
-                            Repack stereo Apple Lossless (.m4a) as FLAC, bit for bit, on import and for existing files. Atmos and lossy AAC files are left alone.
-                        </Text>
-                    </div>
-                    <div className={styles.rowControl}>
-                        <Switch
-                            aria-label="Convert ALAC to FLAC"
-                            checked={convertAlacToFlac}
-                            onChange={(_, data) => onConvertLosslessChange(data.checked)}
-                        />
-                    </div>
-                </div>
+                <Accordion collapsible>
+                    <AccordionItem value="advanced">
+                        <AccordionHeader>Advanced</AccordionHeader>
+                        <AccordionPanel>
+                            <div className={styles.rowAfterGroup}>
+                                <div className={styles.rowContent}>
+                                    <Text weight="semibold">Always store lossless audio as</Text>
+                                    <Text size={200} className={styles.mutedText}>
+                                        ALAC, WAV, AIFF, WavPack and APE become FLAC level 8 on download, manual import and in the daily library pass. Bit for bit (decoded MD5 verified), same bit depth and sample rate; tags, lyrics and artwork are kept. Lossy, Atmos and multichannel files are never touched.
+                                    </Text>
+                                </div>
+                                <div className={styles.rowControl}>
+                                    <Switch
+                                        aria-label="Always store lossless audio as"
+                                        checked={losslessStorage !== "off"}
+                                        onChange={(_, data) => onLosslessStorageChange(data.checked ? "flac" : "off")}
+                                    />
+                                    <Dropdown
+                                        aria-label="Lossless storage format"
+                                        disabled={losslessStorage === "off"}
+                                        value="FLAC"
+                                        selectedOptions={["flac"]}
+                                        onOptionSelect={(_, data) => onLosslessStorageChange(data.optionValue as LosslessStorageValue)}
+                                    >
+                                        <Option value="flac">FLAC</Option>
+                                    </Dropdown>
+                                </div>
+                            </div>
+                            <div className={styles.rowAfterGroup}>
+                                <div className={styles.rowContent}>
+                                    <Text weight="semibold">Recompress FLAC to level 8</Text>
+                                    <Text size={200} className={styles.mutedText}>
+                                        Trial-encode each library FLAC at level 8 and replace it only when that saves more than 0.5% or 1 MiB. Run Check FLAC Compression first to see the measured saving.
+                                    </Text>
+                                </div>
+                                <div className={styles.rowControl}>
+                                    <Switch
+                                        aria-label="Recompress FLAC to level 8"
+                                        checked={recompressFlac}
+                                        onChange={(_, data) => onRecompressFlacChange(data.checked)}
+                                    />
+                                </div>
+                            </div>
+                            <div className={styles.rowAfterGroup}>
+                                <div className={styles.rowContent}>
+                                    <Text weight="semibold">File pass workers</Text>
+                                    <Text size={200} className={styles.mutedText}>
+                                        Files converted or measured at once. 0 is automatic: half the CPU threads, at most 4 on spinning disks.
+                                    </Text>
+                                </div>
+                                <div className={styles.rowControl}>
+                                    <SpinButton
+                                        aria-label="File pass workers"
+                                        min={0}
+                                        max={64}
+                                        value={filePassWorkers}
+                                        onChange={(_, data) => {
+                                            const next = data.value ?? Number(data.displayValue);
+                                            if (Number.isInteger(next) && next >= 0) void onFilePassWorkersChange(next);
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                        </AccordionPanel>
+                    </AccordionItem>
+                </Accordion>
             </SettingsCard>
         </SettingsSection>
     );
