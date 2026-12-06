@@ -312,8 +312,8 @@ type WriteRequest = { slot: number; waitingSince: number };
 const PRIORITY_WRITE_LABELS = new Set(["command:heartbeat", "download:heartbeat"]);
 
 /**
- * A free mutex whose oldest ticket has not claimed it within this window is
- * open to any waiter. The head of the queue can sit on a thread whose event
+ * A free mutex that the first waiter in line (priority or not) has not
+ * claimed within this window is open to any waiter. The head of the queue can sit on a thread whose event
  * loop is busy (the HTTP thread running a slow read), and strict FIFO then
  * made every worker wait for that loop: the "held by: unknown" convoys.
  * The skipped waiter keeps its ticket and stays first in line.
@@ -351,26 +351,28 @@ function freeForMs(view: Int32Array, now: number): number {
   return now - (releasedSeconds * 1000 + Atomics.load(view, LAST_RELEASED_AT_MILLISECOND_INDEX));
 }
 
-function grantWrite(view: Int32Array, request: WriteRequest): boolean {
-  if (Atomics.load(view, OWNER_INDEX) !== 0) return false;
+function firstInLine(view: Int32Array, request: WriteRequest): boolean {
   const ticket = Atomics.load(view, request.slot + 1);
   const priority = Atomics.load(view, request.slot + 2);
-  const headStalled = freeForMs(view, Date.now()) >= SQLITE_WRITE_HANDOFF_GRACE_MS;
   for (let index = 0; index < QUEUE_CAPACITY; index++) {
     const slot = QUEUE_START + index * SLOT_CELLS;
     if (slot === request.slot || Atomics.load(view, slot) === 0) continue;
     const other = Atomics.load(view, slot + 1);
     // Zero means another thread is publishing a request. It will notify us.
-    if (other === 0) {
-      if (headStalled) continue;
-      return false;
-    }
+    if (other === 0) return false;
     const otherPriority = Atomics.load(view, slot + 2);
     if (otherPriority < priority) continue;
     if (otherPriority > priority) return false;
     // Signed subtraction also preserves order across the ticket counter wrap.
-    if (((other - ticket) | 0) < 0 && !headStalled) return false;
+    if (((other - ticket) | 0) < 0) return false;
   }
+  return true;
+}
+
+function grantWrite(view: Int32Array, request: WriteRequest): boolean {
+  if (Atomics.load(view, OWNER_INDEX) !== 0) return false;
+  const headStalled = freeForMs(view, Date.now()) >= SQLITE_WRITE_HANDOFF_GRACE_MS;
+  if (!headStalled && !firstInLine(view, request)) return false;
   if (Atomics.compareExchange(view, OWNER_INDEX, 0, currentOwnerToken()) !== 0) return false;
   Atomics.store(view, HELD_SLOT_INDEX, request.slot);
   tls.holds = 1;

@@ -11,8 +11,11 @@
   - Import write sections (`import:media-commit`, `import:file-record`) get the file size and mtime from `readLibraryFileStat` before the gate, instead of `fs.statSync` inside it.
   - `CheckUpgrades` is no longer global disk work, so an aged import handoff no longer refuses it.
   - `/api/health` and System status share one 10 s diagnostics snapshot. The statistics check uses EXISTS probes instead of COUNT/MAX scans. The unmatched-artist list is cached for 10 s and dropped after a manual match or ignore.
+- **Review fixes (PO review of #231)**:
+  - `grantWrite`: once the mutex has been free for the 50 ms grace window, any waiter may take it, including ahead of a queued priority (heartbeat) waiter whose thread is busy. Test: "a queued heartbeat on a busy thread does not hold a free mutex back from an ordinary writer" (failed before the fix).
+  - `LibraryFileUpsertParams.fileStat` is required and the in-lock `fs.statSync` fallback is deleted. Every production caller reads `readLibraryFileStat` before its gate or batch: lyric sidecar index, rename sidecar copy, scan index-file and index-duplicate, metadata backfill, import-finalize sidecars (reuses its existing stat).
 - **Half-done / next run**:
-  - Plan PR 2: make `fileStat` required for the remaining `upsertLibraryFile` callers, and gate only the scheduler's enqueue.
+  - Plan PR 2: gate only the scheduler's enqueue.
   - `/api/v1/track` (already paginated, limit ≤200; needs a query plan check on the live DB) and `/queue/details` (already cached and capped at 5000 rows; the unfiltered call should be paged or refused).
   - Then #227, the lossless-storage setting, #229, and the spatial/video routing investigation.
 - **Live-verified**: not live-verified. The cloud runner has no LAN. After deploy, compare the `[SQLITE-WRITE]` waits and `handoff:` holders with the 6 Dec numbers (median 9.5 s, 338 `unknown`).

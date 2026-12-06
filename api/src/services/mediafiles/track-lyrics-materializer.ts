@@ -14,7 +14,7 @@ import {
   isSynchronizedLyricContent,
   lyricSidecarPath,
 } from "../extras/lyrics/lyric-sidecar.js";
-import { LibraryFilesService } from "./library-files.js";
+import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { readIntEnv } from "../../utils/env.js";
@@ -296,7 +296,8 @@ export class TrackLyricsMaterializer {
         }
       }
 
-      if (fs.existsSync(lyricPath)) {
+      const fileStat = await readLibraryFileStat(lyricPath);
+      if (fileStat) {
         const libraryRoot = fallbackLibraryRoot(row, resolvedFilePath);
         await queueBatchedWrite("lyrics:index-sidecar", () => { LibraryFilesService.upsertLibraryFile({
           artistId: String(row.artist_id),
@@ -318,6 +319,7 @@ export class TrackLyricsMaterializer {
           canonicalReleaseMbid: row.canonical_release_mbid,
           canonicalTrackMbid: row.canonical_track_mbid,
           canonicalRecordingMbid: row.canonical_recording_mbid,
+          fileStat,
         }); });
       }
     };

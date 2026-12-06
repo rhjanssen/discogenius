@@ -41,7 +41,7 @@ import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity
 import {
     queueArtistWorkflow,
 } from "../music/artist-workflow.js";
-import { LibraryFilesService } from "./library-files.js";
+import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { libraryMetadataBackfillService, type MetadataFillResult } from "./library-metadata-backfill.js";
 import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurrent.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
@@ -1531,6 +1531,7 @@ export class DiskScanService {
                                                 canonical_release_group_mbid: string | null;
                                             } | undefined
                                             : undefined;
+                                        const fileStat = await readLibraryFileStat(resolved);
                                         const wasRegistered = await withSqliteWriteGate(() => {
                                             const registered = Boolean(db.prepare("SELECT 1 FROM ExtraFiles WHERE file_path = ?").get(resolved));
                                             LibraryFilesService.upsertLibraryFile({
@@ -1558,6 +1559,7 @@ export class DiskScanService {
                                                 ?? null,
                                             librarySlot: metadataMatch.librarySlot,
                                             removeFromUnmapped: true,
+                                            fileStat,
                                             });
                                             return registered;
                                         }, "scan:index-duplicate");
@@ -2723,6 +2725,7 @@ export class DiskScanService {
         importedQuality?: string | null;
         sourceProvider?: string | null;
     }) {
+        const fileStat = await readLibraryFileStat(params.filePath);
         await withSqliteWriteGate(() => db.transaction(() => {
             // Inspection must not release ownership. Replace a duplicate row
             // atomically with its confirmed classification; failed writes roll back.
@@ -2734,6 +2737,7 @@ export class DiskScanService {
                 // the upsert never relabels a row that already has a real source.
                 sourceProvider: params.sourceProvider ?? "external",
                 removeFromUnmapped: false,
+                fileStat,
             });
         })(), "scan:index-file");
     }

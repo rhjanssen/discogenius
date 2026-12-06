@@ -525,10 +525,9 @@ export type LibraryFileUpsertParams = {
   removeFromUnmapped?: boolean;
   /**
    * Size and mtime read before the write section (`readLibraryFileStat`).
-   * `null` records a file that is not on disk yet. Omitted, the row writer
-   * stats the file itself, inside whatever write lock the caller holds.
+   * `null` records a file that is not on disk yet.
    */
-  fileStat?: LibraryFileStat | null;
+  fileStat: LibraryFileStat | null;
   canonicalArtistMbid?: string | null;
   canonicalReleaseGroupMbid?: string | null;
   canonicalReleaseMbid?: string | null;
@@ -2028,7 +2027,7 @@ export class LibraryFilesService {
   }
 
   private static buildExtraFileInput(
-    params: LibraryFileUpsertParams,
+    params: Omit<LibraryFileUpsertParams, "fileStat">,
     identity: ReturnType<typeof resolveLibraryFileIdentity>,
     libraryId: number | null,
   ) {
@@ -2056,7 +2055,7 @@ export class LibraryFilesService {
     };
   }
 
-  static findUnchangedTrackedAssetId(params: LibraryFileUpsertParams): number | null {
+  static findUnchangedTrackedAssetId(params: Omit<LibraryFileUpsertParams, "fileStat">): number | null {
     if (!isExtraFileType(params.fileType)) return null;
     const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
     if (!resolvedPathIsInsideRoot(params.filePath, ownershipRoot)
@@ -2283,18 +2282,8 @@ export class LibraryFilesService {
       return insertedId;
     }
 
-    let fileStat = params.fileStat;
-    if (fileStat === undefined) {
-      try {
-        const stats = fs.statSync(params.filePath);
-        fileStat = { size: stats.size, modifiedAt: stats.mtime.toISOString() };
-      } catch {
-        // Allow DB reconciliation even when the file is not yet materialized.
-        fileStat = null;
-      }
-    }
-    const fileSize = fileStat?.size ?? null;
-    const modifiedAt = fileStat?.modifiedAt ?? null;
+    const fileSize = params.fileStat?.size ?? null;
+    const modifiedAt = params.fileStat?.modifiedAt ?? null;
 
     if (libraryId == null) {
       const reason = matchingLibraries.length === 0

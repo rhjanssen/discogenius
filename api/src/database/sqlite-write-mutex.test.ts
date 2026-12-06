@@ -454,6 +454,29 @@ test("a free mutex is not held back for a queued writer whose thread is busy", {
   }
 });
 
+test("a queued heartbeat on a busy thread does not hold a free mutex back from an ordinary writer", { timeout: 10_000 }, async () => {
+  const first = holdWorker("first holder");
+  let behind: ReturnType<typeof holdWorker> | null = null;
+  try {
+    await first.acquired;
+    const busyHeartbeat = withSqliteWriteMutexAsync(() => "heartbeat", "command:heartbeat");
+    behind = holdWorker("ordinary worker");
+    await behind.queued;
+    first.worker.postMessage("release");
+    const busyUntil = Date.now() + 1_000;
+    while (Date.now() < busyUntil && sqliteWriteMutexDiagnostics().heldByLabel !== "ordinary worker") { /* busy */ }
+    assert.equal(sqliteWriteMutexDiagnostics().heldByLabel, "ordinary worker");
+    behind.worker.postMessage("release");
+    assert.equal(await busyHeartbeat, "heartbeat");
+  } finally {
+    for (const holder of [first, behind]) {
+      if (!holder) continue;
+      await holder.worker.terminate();
+      forceReleaseSqliteWriteMutexOwner(holder.token);
+    }
+  }
+});
+
 test("lease heartbeats are granted before ordinary writers that queued earlier", { timeout: 10_000 }, async () => {
   const order: string[] = [];
   const holders: ReturnType<typeof holdWorker>[] = [];

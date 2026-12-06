@@ -84,6 +84,7 @@ function seedTrackedFile() {
   });
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "100",
@@ -138,6 +139,7 @@ function upsertCanonicalAudioFile(input: {
   providerId?: string | null;
 }) {
   return libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: input.albumId || null,
     mediaId: input.mediaId || null,
@@ -393,6 +395,7 @@ test("RenameTrackFileService keeps the stored artist path canonical until path u
   managedArtistsModule.addArtistToLibraries(1, { path: "Artist One" });
 
 libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "100",
@@ -444,6 +447,7 @@ dbModule.db.prepare(`
   `).run("track-mbid-1", "track-mbid-1", "release-mbid-1", "recording-mbid-1", 1, 1, "1", "Canonical Song");
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: null,
     mediaId: null,
@@ -542,6 +546,7 @@ test("rename preload retains stored track identity until an explicit edition reb
   `).run();
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "hybrid-album",
     mediaId: "hybrid-track",
@@ -650,6 +655,7 @@ test("rename preview batches canonical metadata and collision-owner lookups", ()
     ) VALUES ('tidal', 'track', ?, ?)
     `).run( providerId, trackTitle );
     libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null,
       artistId: "1",
       albumId: "10",
       mediaId: providerId,
@@ -865,6 +871,7 @@ const recording = dbModule.db.prepare(`
   });
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: null,
     mediaId: null,
@@ -927,6 +934,7 @@ test("RenameTrackFileService replicates canonical lyrics across separated roots 
     quality: "DOLBY_ATMOS",
   });
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: null,
     mediaId: null,
@@ -1023,6 +1031,7 @@ test("RenameTrackFileService replicates album sidecars by ProviderItems release 
     providerId: "200",
   });
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: null,
@@ -1146,6 +1155,7 @@ function seedInlineVideoTransferFixture(options: { stereoMonitored?: boolean } =
   fs.writeFileSync(separatedVideoPath, "test-video");
 
   const videoFileId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: null,
     mediaId: "video-pompeii",
@@ -1165,6 +1175,7 @@ function seedInlineVideoTransferFixture(options: { stereoMonitored?: boolean } =
   fs.mkdirSync(path.dirname(audioPath), { recursive: true });
   fs.writeFileSync(audioPath, "test-audio");
   const audioFileId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: null,
     mediaId: "track-pompeii",
@@ -1280,6 +1291,7 @@ test("relocateRelatedInlineVideosForImportedAudio ignores unrelated imported aud
   fs.mkdirSync(path.dirname(otherAudioPath), { recursive: true });
   fs.writeFileSync(otherAudioPath, "other-audio");
   const otherAudioId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: null,
     mediaId: "track-other",
@@ -1663,6 +1675,7 @@ for (const identical of [true, false]) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, file === source || identical ? "selected original cover" : "alternate original cover");
       libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+        fileStat: null,
         artistId: "1", albumId: null, mediaId: null, filePath: file,
         libraryRoot: root, fileType: "cover", librarySlot: "stereo",
         canonicalArtistMbid: "artist-one-mbid", canonicalReleaseGroupMbid: "release-group-mbid-1",
