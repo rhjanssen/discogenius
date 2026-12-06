@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.2] - 2026-12-06
+
+### Fixed
+
+- Lossless to FLAC conversion carries every source tag instead of a fixed list: MP4 freeform (Picard) atoms, ID3 frames and APEv2 items become their Picard Vorbis names, multi-values (ARTISTS, ALBUMARTISTS, genres) stay multi-valued, and LABEL, BARCODE, ORIGINALDATE, MEDIA, SCRIPT, LANGUAGE, REMIXER, release country/status/type and release track ids are kept. Synced (SYLT) and plain embedded lyrics and all pictures are carried. Verified bit-exact with lyrics byte-identical on real ALAC library files.
+- Lyric sidecars follow "Save lyrics" (#229): one shared resolver (sidecar, the file's own embedded lyrics, then provider) prefers synced over plain; every track with lyrics gets an `.lrc` or `.txt` when the setting is on and none when it is off.
+
+### Added
+
+- Resumable, throttled ReconcileLyrics library pass, queued when "Save lyrics" or "Embed lyrics" changes and on the daily maintenance schedule. It uses only the file, its sidecar and lyrics already in the database, never provider lyric endpoints.
+
 ## [2.30.1] - 2026-12-06
 
 ### Added
