@@ -26,7 +26,7 @@ import { metadataWriteFailureKind } from "./tag-write-failure.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 import { getLyricsForProviderMedia, type ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { cleanProviderText } from "./metadata-files.js";
-import { providerMediaLyricsKey, TrackLyricsMaterializer } from "./track-lyrics-materializer.js";
+import { providerMediaLyricsKey } from "./track-lyrics-materializer.js";
 import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
 import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
@@ -3774,12 +3774,7 @@ export class AudioTagService {
       pendingUpdates.push([size, modifiedAt, fingerprint, fileId]);
     };
     const quality = getConfigSection("quality");
-    // Sidecars follow save-lyrics on every retag; the import path has already done this.
-    const lyricsByProviderMedia = options.lyricsByProviderMedia
-      ?? (!options.onlyTagKeys && getConfigSection("metadata").save_lyrics
-        ? (await TrackLyricsMaterializer.materializeForFileIds(ids, { fetch: options.includeExternalLyrics === true }))
-          .lyricsByProviderMedia
-        : new Map<string, ResolvedLyrics | null>());
+    const lyricsByProviderMedia = options.lyricsByProviderMedia ?? new Map<string, ResolvedLyrics | null>();
     const embeddedCoverContext: EmbeddedCoverContext = options.embeddedCoverContext ?? {
       byAlbum: new Map(),
       temporaryDirectories: [],
