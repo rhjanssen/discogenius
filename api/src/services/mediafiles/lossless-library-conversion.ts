@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
+import type { ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { encodeLosslessAsFlac, probeLosslessSource, readCarriedReplayGain } from "./lossless-flac-encoder.js";
 import { AudioTagService, type RetagApplyResult } from "./audio-tag-service.js";
@@ -79,12 +80,13 @@ export async function retagUnderDiskAdmission(
   folder: string,
   ids: number[],
   meta: DiskAdmissionMeta,
-  options: { onlyTagKeys?: ReadonlySet<string> } = {},
+  options: { onlyTagKeys?: ReadonlySet<string>; lyricsByProviderMedia?: Map<string, ResolvedLyrics | null> } = {},
 ): Promise<RetagApplyResult> {
   return withAlbumFolder(folder, meta, async () => {
     const result = await withHddIoPermit(meta, () => AudioTagService.apply(ids, {
       deferPersistence: true,
       onlyTagKeys: options.onlyTagKeys,
+      lyricsByProviderMedia: options.lyricsByProviderMedia,
     }));
     const facts = result.fileFacts ?? [];
     if (facts.length > 0) {

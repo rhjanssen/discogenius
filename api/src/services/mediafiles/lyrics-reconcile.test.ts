@@ -118,3 +118,46 @@ test("embed-lyrics embeds sidecar lyrics into a file whose tag has none", async 
   const { common } = await mm.parseFile(none);
   assert.equal(common.lyrics?.map((entry) => entry.text).find(Boolean)?.trim(), "Sidecar only");
 });
+
+test("a reconcile batch never asks a provider: database-indexed lyrics are used, a miss stays a miss", async () => {
+  const { streamingProviderManager } = await import("../providers/index.js");
+  const tidal = streamingProviderManager.getStreamingProvider("tidal") as any;
+  const originalGetLyrics = tidal.getLyrics;
+  const calls: string[] = [];
+  tidal.getLyrics = async (id: string) => {
+    calls.push(String(id));
+    return { text: "Network lyrics", subtitles: "[00:01.00]Network lyrics", provider: "tidal" };
+  };
+  try {
+    const editionId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get("rel-lyr") as { id: number }).id;
+    const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Provider Album");
+    const cachedFile = path.join(album, "01 - Cached.m4a");
+    const uncachedFile = path.join(album, "02 - Uncached.m4a");
+    appleAlac(cachedFile, null);
+    appleAlac(uncachedFile, null);
+    const setProvider = db.prepare("UPDATE TrackFiles SET provider = 'tidal', provider_entity_type = 'track', provider_id = ? WHERE id = ?");
+    setProvider.run("p-cached", seedTrackFile(cachedFile, editionId, 4));
+    setProvider.run("p-uncached", seedTrackFile(uncachedFile, editionId, 5));
+    const insertItem = db.prepare("INSERT INTO ProviderItems(provider, entity_type, provider_id, title, duration_ms) VALUES ('tidal', 'track', ?, ?, 1000)");
+    insertItem.run("p-cached", "Cached");
+    insertItem.run("p-uncached", "Uncached");
+
+    // Lyrics the database already holds for this provider track (an indexed sidecar of its spatial copy).
+    const spatialLyrics = path.join(process.env.SPATIAL_PATH!, "Lyric Artist", "Provider Album", "01 - Cached.lrc");
+    fs.mkdirSync(path.dirname(spatialLyrics), { recursive: true });
+    fs.writeFileSync(spatialLyrics, "[00:03.00]Cached line\n");
+    db.prepare(`INSERT INTO LyricFiles (artist_id, relative_path, file_path, library_root, extension, provider,
+      provider_entity_type, provider_id, library_slot) VALUES ('1', ?, ?, ?, 'lrc', 'tidal', 'track', 'p-cached', 'spatial')`)
+      .run(path.relative(process.env.SPATIAL_PATH!, spatialLyrics), spatialLyrics, process.env.SPATIAL_PATH);
+
+    settings(true, false);
+    const result = await runPass();
+
+    assert.deepEqual(calls, [], "no provider lyrics request");
+    assert.equal(fs.readFileSync(cachedFile.replace(/\.m4a$/, ".lrc"), "utf8"), "[00:03.00]Cached line\n");
+    assert.equal(fs.existsSync(uncachedFile.replace(/\.m4a$/, ".lrc")) || fs.existsSync(uncachedFile.replace(/\.m4a$/, ".txt")), false);
+    assert.equal(result.written, 1);
+  } finally {
+    tidal.getLyrics = originalGetLyrics;
+  }
+});

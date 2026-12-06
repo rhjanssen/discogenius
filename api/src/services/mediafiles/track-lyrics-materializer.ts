@@ -26,6 +26,8 @@ export const LYRICS_ALBUM_BUDGET_MS = readIntEnv("DISCOGENIUS_LYRICS_ALBUM_BUDGE
 export type LyricsLookupLimits = {
   /** Ask the provider when the file has no synchronized lyrics. Default true. */
   fetch?: boolean;
+  /** Ask the provider's lyrics endpoint when the database has none. Default true. */
+  network?: boolean;
   /** Upper bound for one track's lookup. */
   lookupTimeoutMs?: number;
   /** Upper bound for every lookup of one prefetch or import together. */
@@ -165,7 +167,7 @@ export class TrackLyricsMaterializer {
     let timedOutLookups = 0;
     const boundedLookup = async (providerId: string, provider: string): Promise<ResolvedLyrics | null> => {
       const found = await lyricsWithin(
-        () => getLyricsForProviderMedia(providerId, provider),
+        () => getLyricsForProviderMedia(providerId, provider, { network: limits?.network }),
         Math.min(lookupTimeoutMs, deadline - Date.now()),
       );
       if (found === LOOKUP_TIMED_OUT) {

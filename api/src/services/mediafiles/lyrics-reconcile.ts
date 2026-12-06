@@ -36,7 +36,7 @@ export type LyricsReconcileCounts = { files: number; written: number; removed: n
 
 /**
  * Bring one batch of track files in line with the lyrics settings: sidecars
- * written from the file's tag or the provider (save on) or deleted (save off),
+ * written from the file's tag or database-indexed lyrics (save on) or deleted (save off),
  * lyrics embedded per album folder (embed on), then the batch is stamped so a
  * restart continues after it. Re-running a stamped batch changes nothing.
  */
@@ -44,7 +44,9 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
   const state = lyricsStateKey();
   const counts: LyricsReconcileCounts = { files: ids.length, written: 0, removed: 0, embedded: 0, failed: 0 };
   if (ids.length === 0) return counts;
-  const materialized = await TrackLyricsMaterializer.materializeForFileIds(ids);
+  // A library-wide pass must not walk provider lyric endpoints: the file's tag,
+  // its sidecar and lyrics already indexed in the database are the sources.
+  const materialized = await TrackLyricsMaterializer.materializeForFileIds(ids, { network: false });
   counts.written = materialized.saved;
   counts.removed = materialized.removed;
 
@@ -60,7 +62,10 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
       byFolder.set(folder, [...(byFolder.get(folder) ?? []), row.id]);
     }
     for (const [folder, folderIds] of byFolder) {
-      const result = await retagUnderDiskAdmission(folder, folderIds, meta, { onlyTagKeys: LYRICS_TAG_KEYS });
+      const result = await retagUnderDiskAdmission(folder, folderIds, meta, {
+        onlyTagKeys: LYRICS_TAG_KEYS,
+        lyricsByProviderMedia: materialized.lyricsByProviderMedia,
+      });
       counts.embedded += result.retagged;
       for (const error of result.errors) {
         done.delete(error.id);
