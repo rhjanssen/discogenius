@@ -488,6 +488,18 @@ type LibraryFileEventInput = {
   missing?: boolean;
 };
 
+export type LibraryFileStat = { size: number; modifiedAt: string };
+
+/** Read outside any SQLite write section and pass as `fileStat`. */
+export async function readLibraryFileStat(filePath: string): Promise<LibraryFileStat | null> {
+  try {
+    const stats = await fs.promises.stat(filePath);
+    return { size: stats.size, modifiedAt: stats.mtime.toISOString() };
+  } catch {
+    return null;
+  }
+}
+
 export type LibraryFileUpsertParams = {
   artistId: string;
   libraryId?: number | null;
@@ -511,6 +523,11 @@ export type LibraryFileUpsertParams = {
   duration?: number | null;
   fingerprint?: string | null;
   removeFromUnmapped?: boolean;
+  /**
+   * Size and mtime read before the write section (`readLibraryFileStat`).
+   * `null` records a file that is not on disk yet.
+   */
+  fileStat: LibraryFileStat | null;
   canonicalArtistMbid?: string | null;
   canonicalReleaseGroupMbid?: string | null;
   canonicalReleaseMbid?: string | null;
@@ -2010,7 +2027,7 @@ export class LibraryFilesService {
   }
 
   private static buildExtraFileInput(
-    params: LibraryFileUpsertParams,
+    params: Omit<LibraryFileUpsertParams, "fileStat">,
     identity: ReturnType<typeof resolveLibraryFileIdentity>,
     libraryId: number | null,
   ) {
@@ -2038,7 +2055,7 @@ export class LibraryFilesService {
     };
   }
 
-  static findUnchangedTrackedAssetId(params: LibraryFileUpsertParams): number | null {
+  static findUnchangedTrackedAssetId(params: Omit<LibraryFileUpsertParams, "fileStat">): number | null {
     if (!isExtraFileType(params.fileType)) return null;
     const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
     if (!resolvedPathIsInsideRoot(params.filePath, ownershipRoot)
@@ -2265,15 +2282,8 @@ export class LibraryFilesService {
       return insertedId;
     }
 
-    let fileSize: number | null = null;
-    let modifiedAt: string | null = null;
-    try {
-      const stats = fs.statSync(params.filePath);
-      fileSize = stats.size;
-      modifiedAt = stats.mtime.toISOString();
-    } catch {
-      // Allow DB reconciliation even when the file is not yet materialized.
-    }
+    const fileSize = params.fileStat?.size ?? null;
+    const modifiedAt = params.fileStat?.modifiedAt ?? null;
 
     if (libraryId == null) {
       const reason = matchingLibraries.length === 0

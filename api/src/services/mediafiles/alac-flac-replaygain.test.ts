@@ -250,11 +250,12 @@ test("rsgain output that does not cover every file is rejected", () => {
 });
 
 test("re-importing the same bytes keeps measured ReplayGain; new bytes at the path clear it", needsRsgain, async () => {
-  const { LibraryFilesService } = await import("./library-files.js");
+  const { LibraryFilesService, readLibraryFileStat } = await import("./library-files.js");
   const row = db.prepare(`SELECT id, artist_metadata_id, file_path, library_root FROM TrackFiles
     WHERE replaygain_album_gain IS NOT NULL ORDER BY id LIMIT 1`)
     .get() as { id: number; artist_metadata_id: number; file_path: string; library_root: string };
-  const reimport = () => LibraryFilesService.upsertLibraryFile({
+  const reimport = async () => LibraryFilesService.upsertLibraryFile({
+    fileStat: await readLibraryFileStat(row.file_path),
     artistId: String(row.artist_metadata_id),
     filePath: row.file_path,
     libraryRoot: row.library_root,
@@ -264,11 +265,11 @@ test("re-importing the same bytes keeps measured ReplayGain; new bytes at the pa
   });
   const gain = () => (db.prepare("SELECT replaygain_track_gain AS gain FROM TrackFiles WHERE id = ?").get(row.id) as { gain: number | null }).gain;
 
-  reimport();
+  await reimport();
   assert.notEqual(gain(), null);
 
   fs.appendFileSync(row.file_path, Buffer.alloc(16));
-  reimport();
+  await reimport();
   assert.equal(gain(), null);
 });
 

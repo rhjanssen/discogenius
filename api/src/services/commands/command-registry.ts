@@ -347,7 +347,10 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.CheckUpgrades]: {
     type: CommandNames.CheckUpgrades,
     name: "Check Upgrades",
-    requiresDiskAccess: true,
+    // Reads TrackFiles (and probes a few bitrates) and queues downloads; it
+    // never writes library files. As global disk work every aged import
+    // handoff refused it (Lidarr's upgrade search needs no disk access either).
+    requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db } from "../../database.js";
+import { queueBatchedWrite } from "../../database/write-batcher.js";
 import { Config, getConfigSection } from "../config/config.js";
 import {
   getLyricsForProviderMedia,
@@ -13,7 +14,7 @@ import {
   isSynchronizedLyricContent,
   lyricSidecarPath,
 } from "../extras/lyrics/lyric-sidecar.js";
-import { LibraryFilesService } from "./library-files.js";
+import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { readIntEnv } from "../../utils/env.js";
@@ -132,9 +133,9 @@ async function removeUnsyncedLyricSidecar(
   } catch (error) {
     console.warn(`[Lyrics] Failed to remove unsynced sidecar ${previousPath}:`, error);
   }
-  await withSqliteWriteGate(() => {
+  await queueBatchedWrite("lyrics:remove-sidecar-index", () => {
     db.prepare("DELETE FROM LyricFiles WHERE file_path = ?").run(existingSidecar.filePath);
-  }, "lyrics:remove-sidecar-index");
+  });
 }
 
 function trackRowsForFileIds(fileIds: number[]): TrackLyricsRow[] {
@@ -295,9 +296,10 @@ export class TrackLyricsMaterializer {
         }
       }
 
-      if (fs.existsSync(lyricPath)) {
+      const fileStat = await readLibraryFileStat(lyricPath);
+      if (fileStat) {
         const libraryRoot = fallbackLibraryRoot(row, resolvedFilePath);
-        await withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({
+        await queueBatchedWrite("lyrics:index-sidecar", () => { LibraryFilesService.upsertLibraryFile({
           artistId: String(row.artist_id),
           albumId: row.album_id == null ? null : String(row.album_id),
           mediaId: providerId,
@@ -317,7 +319,8 @@ export class TrackLyricsMaterializer {
           canonicalReleaseMbid: row.canonical_release_mbid,
           canonicalTrackMbid: row.canonical_track_mbid,
           canonicalRecordingMbid: row.canonical_recording_mbid,
-        }), "lyrics:index-sidecar");
+          fileStat,
+        }); });
       }
     };
 

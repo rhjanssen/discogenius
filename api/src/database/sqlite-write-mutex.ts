@@ -42,7 +42,8 @@ const LABEL_CELLS = 48;
 const LONGEST_LABEL_INDEX = 17;
 const QUEUE_START = LONGEST_LABEL_INDEX + LABEL_CELLS;
 const QUEUE_CAPACITY = 256;
-const SLOT_CELLS = 2 + LABEL_CELLS;
+const SLOT_CELLS = 3 + LABEL_CELLS;
+const SLOT_LABEL_OFFSET = 3;
 const LABEL_STATS_START = QUEUE_START + QUEUE_CAPACITY * SLOT_CELLS;
 const LABEL_STATS_CAPACITY = 512;
 const LABEL_STAT_LABEL_CELLS = 24;
@@ -303,13 +304,30 @@ function busyError(): Error & { code: string } {
 
 type WriteRequest = { slot: number; waitingSince: number };
 
+/**
+ * Lease and heartbeat renewals go ahead of ordinary writers. They are one
+ * short UPDATE each, and a renewal that queues behind a convoy lets the
+ * watchdog requeue a healthy job.
+ */
+const PRIORITY_WRITE_LABELS = new Set(["command:heartbeat", "download:heartbeat"]);
+
+/**
+ * A free mutex that the first waiter in line (priority or not) has not
+ * claimed within this window is open to any waiter. The head of the queue can sit on a thread whose event
+ * loop is busy (the HTTP thread running a slow read), and strict FIFO then
+ * made every worker wait for that loop: the "held by: unknown" convoys.
+ * The skipped waiter keeps its ticket and stays first in line.
+ */
+export const SQLITE_WRITE_HANDOFF_GRACE_MS = 50;
+
 function enqueueWrite(view: Int32Array, label: string): WriteRequest {
   const owner = currentOwnerToken();
   for (let index = 0; index < QUEUE_CAPACITY; index++) {
     const slot = QUEUE_START + index * SLOT_CELLS;
     if (Atomics.compareExchange(view, slot, 0, owner) !== 0) continue;
     const waitingSince = beginMutexWait(view);
-    writeLabel(view, slot + 2, label);
+    writeLabel(view, slot + SLOT_LABEL_OFFSET, label);
+    Atomics.store(view, slot + 2, PRIORITY_WRITE_LABELS.has(label) ? 1 : 0);
     let ticket = Atomics.add(view, TICKET_INDEX, 1) + 1;
     if ((ticket | 0) === 0) ticket = Atomics.add(view, TICKET_INDEX, 1) + 1;
     Atomics.store(view, slot + 1, ticket);
@@ -321,22 +339,40 @@ function enqueueWrite(view: Int32Array, label: string): WriteRequest {
 
 function abandonWrite(view: Int32Array, request: WriteRequest): void {
   Atomics.store(view, request.slot + 1, 0);
+  Atomics.store(view, request.slot + 2, 0);
   Atomics.store(view, request.slot, 0);
   Atomics.sub(view, WAITING_WRITERS_INDEX, 1);
   Atomics.notify(view, OWNER_INDEX);
 }
 
-function grantWrite(view: Int32Array, request: WriteRequest): boolean {
-  if (Atomics.load(view, OWNER_INDEX) !== 0) return false;
+function freeForMs(view: Int32Array, now: number): number {
+  const releasedSeconds = Atomics.load(view, LAST_RELEASED_AT_SECONDS_INDEX);
+  if (releasedSeconds <= 0) return Infinity;
+  return now - (releasedSeconds * 1000 + Atomics.load(view, LAST_RELEASED_AT_MILLISECOND_INDEX));
+}
+
+function firstInLine(view: Int32Array, request: WriteRequest): boolean {
   const ticket = Atomics.load(view, request.slot + 1);
+  const priority = Atomics.load(view, request.slot + 2);
   for (let index = 0; index < QUEUE_CAPACITY; index++) {
     const slot = QUEUE_START + index * SLOT_CELLS;
     if (slot === request.slot || Atomics.load(view, slot) === 0) continue;
     const other = Atomics.load(view, slot + 1);
     // Zero means another thread is publishing a request. It will notify us.
+    if (other === 0) return false;
+    const otherPriority = Atomics.load(view, slot + 2);
+    if (otherPriority < priority) continue;
+    if (otherPriority > priority) return false;
     // Signed subtraction also preserves order across the ticket counter wrap.
-    if (other === 0 || ((other - ticket) | 0) < 0) return false;
+    if (((other - ticket) | 0) < 0) return false;
   }
+  return true;
+}
+
+function grantWrite(view: Int32Array, request: WriteRequest): boolean {
+  if (Atomics.load(view, OWNER_INDEX) !== 0) return false;
+  const headStalled = freeForMs(view, Date.now()) >= SQLITE_WRITE_HANDOFF_GRACE_MS;
+  if (!headStalled && !firstInLine(view, request)) return false;
   if (Atomics.compareExchange(view, OWNER_INDEX, 0, currentOwnerToken()) !== 0) return false;
   Atomics.store(view, HELD_SLOT_INDEX, request.slot);
   tls.holds = 1;
@@ -348,19 +384,46 @@ export const SLOW_SQLITE_WRITE_WAIT_MS = 5_000;
 
 function holderLabel(view: Int32Array): string {
   const slot = Atomics.load(view, HELD_SLOT_INDEX);
-  return statsLabel(slot ? readLabel(view, slot + 2) : null);
+  return statsLabel(slot ? readLabel(view, slot + SLOT_LABEL_OFFSET) : null);
 }
 
-/** Holders seen while one writer waited, so a slow wait names who blocked it. */
+/** Label of the oldest queued writer other than `self`: who a free mutex is being handed to. */
+function oldestWaiterLabel(view: Int32Array, self: number): string | null {
+  let oldestSlot = 0;
+  let oldestTicket = 0;
+  for (let index = 0; index < QUEUE_CAPACITY; index++) {
+    const slot = QUEUE_START + index * SLOT_CELLS;
+    if (slot === self || Atomics.load(view, slot) === 0) continue;
+    const ticket = Atomics.load(view, slot + 1);
+    if (ticket === 0) continue;
+    if (oldestSlot === 0 || ((ticket - oldestTicket) | 0) < 0) {
+      oldestSlot = slot;
+      oldestTicket = ticket;
+    }
+  }
+  return oldestSlot ? readLabel(view, oldestSlot + SLOT_LABEL_OFFSET) : null;
+}
+
+/**
+ * Holders seen while one writer waited, so a slow wait names who blocked it.
+ * Time with the mutex free but handed to an older waiter is `handoff:<label>`.
+ */
 class WaitObserver {
   private readonly holders = new Map<string, number>();
   private lastLabel: string | null = null;
   private lastAt = Date.now();
 
+  constructor(private readonly slot: number) {}
+
   observe(view: Int32Array): void {
     const now = Date.now();
     if (this.lastLabel) this.holders.set(this.lastLabel, (this.holders.get(this.lastLabel) ?? 0) + now - this.lastAt);
-    this.lastLabel = Atomics.load(view, OWNER_INDEX) !== 0 ? holderLabel(view) : null;
+    if (Atomics.load(view, OWNER_INDEX) !== 0) {
+      this.lastLabel = holderLabel(view);
+    } else {
+      const next = oldestWaiterLabel(view, this.slot);
+      this.lastLabel = next ? `handoff:${statsLabel(next)}` : null;
+    }
     this.lastAt = now;
   }
 
@@ -369,7 +432,7 @@ class WaitObserver {
     if (waitedMs < SLOW_SQLITE_WRITE_WAIT_MS) return;
     const holders = [...this.holders].sort((a, b) => b[1] - a[1]).slice(0, 5)
       .map(([holder, ms]) => `${holder} ~${ms}ms`).join(", ");
-    console.warn(`[SQLITE-WRITE] ${statsLabel(label)} waited ${waitedMs}ms for the writer mutex (${outcome}); held by: ${holders || "unknown"}`);
+    console.warn(`[SQLITE-WRITE] ${statsLabel(label)} waited ${waitedMs}ms for the writer mutex (${outcome}); held by: ${holders || "nobody (woken late)"}`);
   }
 }
 
@@ -401,7 +464,7 @@ function recordMutexReleased(view: Int32Array): void {
     const releasedAt = Date.now();
     const heldMs = Math.max(0, releasedAt - (acquiredAt * 1000 + millisecond));
     const slot = Atomics.load(view, HELD_SLOT_INDEX);
-    const label = slot ? readLabel(view, slot + 2) : null;
+    const label = slot ? readLabel(view, slot + SLOT_LABEL_OFFSET) : null;
     Atomics.store(view, LAST_RELEASED_AT_SECONDS_INDEX, Math.floor(releasedAt / 1000));
     Atomics.store(view, LAST_RELEASED_AT_MILLISECOND_INDEX, releasedAt % 1000);
     Atomics.store(view, LAST_HOLD_MS_INDEX, Math.min(heldMs, 0x7fffffff));
@@ -426,6 +489,7 @@ function releaseMutexOwner(view: Int32Array, ownerToken: number, exited = false)
   const slot = Atomics.exchange(view, HELD_SLOT_INDEX, 0);
   if (slot) {
     Atomics.store(view, slot + 1, 0);
+    Atomics.store(view, slot + 2, 0);
     Atomics.store(view, slot, 0);
   }
   Atomics.store(view, OWNER_INDEX, 0);
@@ -463,7 +527,7 @@ export function sqliteWriteMutexDiagnostics(): {
   for (let index = 0; index < QUEUE_CAPACITY; index++) {
     const slot = QUEUE_START + index * SLOT_CELLS;
     if (slot !== heldSlot && Atomics.load(view, slot) !== 0) {
-      waitingLabels.push(readLabel(view, slot + 2) || "unlabelled");
+      waitingLabels.push(readLabel(view, slot + SLOT_LABEL_OFFSET) || "unlabelled");
     }
   }
   const byLabel: SqliteWriteLabelStats[] = [];
@@ -508,7 +572,7 @@ export function sqliteWriteMutexDiagnostics(): {
     totalHoldMs,
     averageHoldMs: grants === 0 ? 0 : Number((totalHoldMs / grants).toFixed(2)),
     longestHoldMs: Math.max(0, Atomics.load(view, MAX_HOLD_MS_INDEX)),
-    heldByLabel: heldSlot ? readLabel(view, heldSlot + 2) : null,
+    heldByLabel: heldSlot ? readLabel(view, heldSlot + SLOT_LABEL_OFFSET) : null,
     longestHoldLabel: readLabel(view, LONGEST_LABEL_INDEX),
     waitingLabels,
     byLabel,
@@ -553,7 +617,7 @@ export function acquireSqliteWriteMutexSync(timeoutMs: number = 15_000, label = 
   const lock = mutexView();
   const deadline = timeoutMs == null ? null : Date.now() + Math.max(0, timeoutMs);
   const request = enqueueWrite(lock, label);
-  const observer = new WaitObserver();
+  const observer = new WaitObserver(request.slot);
   while (true) {
     const observedOwner = Atomics.load(lock, OWNER_INDEX);
     observer.observe(lock);
@@ -577,7 +641,7 @@ export async function acquireSqliteWriteMutexAsync(label = "asynchronous write",
   // recognizes nested calls through AsyncLocalStorage before reaching here.
   const lock = mutexView();
   const request = enqueueWrite(lock, label);
-  const observer = new WaitObserver();
+  const observer = new WaitObserver(request.slot);
   while (true) {
     const observedOwner = Atomics.load(lock, OWNER_INDEX);
     observer.observe(lock);

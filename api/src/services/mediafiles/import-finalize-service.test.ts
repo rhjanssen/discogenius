@@ -66,6 +66,7 @@ function seedImportedTrack(fileName = "track-one.flac") {
   });
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "100",
@@ -110,7 +111,8 @@ beforeEach(() => {
   db.prepare("DELETE FROM AlbumEditions").run();
   db.prepare("DELETE FROM Albums").run();
   db.prepare("DELETE FROM LibraryArtists").run();
-  db.prepare("DELETE FROM ArtistMetadata").run();  db.prepare("DELETE FROM Libraries").run();
+  db.prepare("DELETE FROM ArtistMetadata").run();
+  db.prepare("DELETE FROM Libraries").run();
 
   fs.rmSync(path.join(tempDir, "library"), { recursive: true, force: true });
   fs.mkdirSync(path.join(tempDir, "library", "music"), { recursive: true });
@@ -288,6 +290,7 @@ test("finalizeImportedDirectories relocates linked separated videos inline after
   fs.mkdirSync(path.dirname(separatedVideoPath), { recursive: true });
   fs.writeFileSync(separatedVideoPath, "test-video");
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: null,
     mediaId: "video-100",
@@ -342,6 +345,7 @@ test("a file is owned by the library whose root it is actually under", () => {
   fs.writeFileSync(spatialFile, "test-audio");
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "900",
@@ -366,6 +370,7 @@ test("a file is owned by the library whose root it is actually under", () => {
   fs.mkdirSync(path.dirname(stereoFile), { recursive: true });
   fs.writeFileSync(stereoFile, "test-audio");
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "901",

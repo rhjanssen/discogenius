@@ -249,6 +249,7 @@ test("one physical sidecar can be owned by two libraries sharing a root", () => 
   seedCatalogArtist({ mbid: "shared-sidecar-artist", name: "Shared Sidecar Artist" });
 
   const firstId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "shared-sidecar-artist",
     libraryId: lossless.id,
     albumId: "shared-sidecar-album",
@@ -257,6 +258,7 @@ test("one physical sidecar can be owned by two libraries sharing a root", () => 
     fileType: "cover",
   });
   const secondId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "shared-sidecar-artist",
     libraryId: lossy.id,
     albumId: "shared-sidecar-album",
@@ -311,6 +313,7 @@ test("active-schema upsert refuses media and sidecar rows outside the owning Lib
   ] as const) {
     assert.throws(
       () => libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+        fileStat: null,
         artistId: "containment-artist",
         libraryId,
         filePath,
@@ -365,6 +368,7 @@ test("playable files fail closed when a shared root has no explicit library", ()
 
   assert.throws(
     () => libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null,
       artistId: "ambiguous-playable-artist",
       filePath: trackPath,
       libraryRoot: sharedRoot,
@@ -813,7 +817,14 @@ dbModule.db.prepare(`
     libraryRoot: configModule.Config.getMusicPath(),
     fileType: "track",
     quality: "LOSSLESS",
+    // Read before the write section by the importer; the file is not on this disk.
+    fileStat: { size: 31_415_926, modifiedAt: "2026-12-06T10:00:00.000Z" },
   });
+
+  assert.deepEqual(
+    dbModule.db.prepare("SELECT file_size, modified_at FROM TrackFiles WHERE id = ?").get(id),
+    { file_size: 31_415_926, modified_at: "2026-12-06T10:00:00.000Z" },
+  );
 
   const row = dbModule.db.prepare(`
     SELECT
@@ -911,6 +922,7 @@ dbModule.db.prepare(`
   const root = configModule.Config.getMusicPath();
   const filePath = path.join(root, "Bastille {mbid-artist-mbid-1}", "Give Me The Future", "01 - Shut Off The Lights.flac");
   const id = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-mbid-1",
     albumId: "provider-album-1",
     mediaId: "provider-track-1",
@@ -939,6 +951,7 @@ test("upsertLibraryFile does not invent provider ids for canonical artist assets
   const root = configModule.Config.getMusicPath();
   const filePath = path.join(root, "Bastille {mbid-artist-mbid-1}", "folder.jpg");
   const id = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-mbid-1",
     albumId: null,
     mediaId: null,
@@ -1017,6 +1030,7 @@ test("disk scan relinks album covers and renamed lyrics to their provider album 
   fs.writeFileSync(coverPath, "cover");
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-mbid-1",
     albumId: "provider-album-1",
     mediaId: "provider-track-1",
@@ -1054,6 +1068,7 @@ test("upsertLibraryFile links lyric sidecars through TrackFiles provider identit
   fs.writeFileSync(lyricPath, "lyrics");
 
   const trackFileId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "100",
@@ -1068,6 +1083,7 @@ test("upsertLibraryFile links lyric sidecars through TrackFiles provider identit
   });
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "100",
@@ -1129,6 +1145,7 @@ const root = configModule.Config.getMusicPath();
   );
 
   const id = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: "100",
@@ -1155,6 +1172,7 @@ const root = configModule.Config.getMusicPath();
   assert.equal(rows[1]?.file_path, stalePath);
   assert.equal(fs.readFileSync(stalePath, "utf8"), "audio");
   assert.equal(libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1", libraryId: library.id,
     provider: "tidal", providerEntityType: "track", providerId: "100",
     filePath: targetPath, libraryRoot: root, fileType: "track", quality: "LOSSLESS",
@@ -1175,9 +1193,11 @@ test("provider copies and their linked lyrics survive across edition folders", (
     const common = { artistId: "edition-copies", provider: "tidal", providerEntityType: "track",
       providerId: "shared-provider-track", mediaId: "shared-provider-track", libraryRoot: root };
     const audioId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null,
       ...common, fileType: "track", filePath: audioPath,
     });
     const lyricId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null,
       ...common, fileType: "lyrics", filePath: lyricPath, trackFileId: audioId,
     });
     linked.push({ audioId, lyricId, lyricPath });
@@ -1200,8 +1220,8 @@ test("an exact physical path cannot silently change its owning library", () => {
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(filePath, "audio");
   const common = { artistId: "path-owner", filePath, libraryRoot: root, fileType: "track" };
-  const id = libraryFilesModule.LibraryFilesService.upsertLibraryFile({ ...common, libraryId: firstLibrary });
-  assert.throws(() => libraryFilesModule.LibraryFilesService.upsertLibraryFile({ ...common, libraryId: secondLibrary }), /already belongs to library/);
+  const id = libraryFilesModule.LibraryFilesService.upsertLibraryFile({ ...common, libraryId: firstLibrary, fileStat: null });
+  assert.throws(() => libraryFilesModule.LibraryFilesService.upsertLibraryFile({ ...common, libraryId: secondLibrary, fileStat: null }), /already belongs to library/);
   assert.equal((dbModule.db.prepare("SELECT library_id FROM TrackFiles WHERE id = ?").get(id) as { library_id: number }).library_id, firstLibrary);
 });
 test("a provider-free path upsert returns the exact existing TrackFiles row", () => {
@@ -1219,6 +1239,7 @@ test("a provider-free path upsert returns the exact existing TrackFiles row", ()
   fs.writeFileSync(unrelatedPath, "unrelated");
 
   const firstId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "exact-row-artist",
     libraryId,
     filePath: firstPath,
@@ -1226,6 +1247,7 @@ test("a provider-free path upsert returns the exact existing TrackFiles row", ()
     fileType: "track",
   });
   const unrelatedId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "exact-row-artist",
     libraryId,
     filePath: unrelatedPath,
@@ -1235,6 +1257,7 @@ test("a provider-free path upsert returns the exact existing TrackFiles row", ()
   assert.notEqual(firstId, unrelatedId);
 
   const repeatedId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "exact-row-artist",
     libraryId,
     filePath: firstPath,
@@ -1315,6 +1338,7 @@ test("upsertLibraryFile keeps stereo and spatial track rows separate for the sam
   fs.writeFileSync(spatialPath, "spatial-audio");
 
   const stereoId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-mbid-1",
     libraryId: stereoLibraryId,
     albumId: "10",
@@ -1326,6 +1350,7 @@ test("upsertLibraryFile keeps stereo and spatial track rows separate for the sam
     librarySlot: "stereo",
   });
   const spatialId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-mbid-1",
     libraryId: spatialLibraryId,
     albumId: "10",
@@ -1386,6 +1411,7 @@ const root = configModule.Config.getMusicPath();
   );
 
   const id = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "1",
     albumId: "10",
     mediaId: null,
@@ -1465,6 +1491,7 @@ test("tracked sidecars do not collide when providers reuse the same external ID"
       provider,
     ) as { id: number };
     libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null,
       artistId: "sidecar-artist",
       mediaId: "shared-track-id",
       trackFileId: owner.id,
@@ -2021,6 +2048,7 @@ test("upsertLibraryFile persists video_codec and frame size for music videos", (
   fs.writeFileSync(filePath, "fake-video");
 
   const id = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-mbid-video-codec",
     libraryId: videoLibrary.id,
     mediaId: "video-provider-codec",

@@ -14,7 +14,7 @@ import {
 } from "./metadata-files.js";
 import { embedVideoThumbnail, hasEmbeddedVideoThumbnail, writeVideoTags } from "./audioUtils.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
-import { LibraryFilesService } from "./library-files.js";
+import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { AudioTagService } from "./audio-tag-service.js";
 import { getCanonicalAlbumMetadata } from "../metadata/canonical-album-metadata.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";
@@ -1215,7 +1215,7 @@ class LibraryMetadataBackfillService {
         return path.join(libraryRoot, artistFolder, albumDirRelative);
     }
 
-    private upsertLibraryFile(params: {
+    private async upsertLibraryFile(params: {
         artistId: string;
         albumId?: string | null;
         mediaId?: string | null;
@@ -1237,9 +1237,11 @@ class LibraryMetadataBackfillService {
         canonicalRecordingMbid?: string | null;
     }) {
         const existingId = LibraryFilesService.findUnchangedTrackedAssetId(params);
-        if (existingId != null) return Promise.resolve(existingId);
+        if (existingId != null) return existingId;
+        const fileStat = await readLibraryFileStat(params.filePath);
         return withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({
             ...params,
+            fileStat,
             removeFromUnmapped: false,
         }), "metadata-backfill:file");
     }

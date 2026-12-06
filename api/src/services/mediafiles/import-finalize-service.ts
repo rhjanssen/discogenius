@@ -203,6 +203,7 @@ export async function finalizeImportedDirectories(params: {
                     providerId: sidecarIdentity.providerId,
                     librarySlot: sidecarIdentity.librarySlot,
                     removeFromUnmapped: false,
+                    fileStat: { size: stats.size, modifiedAt: stats.mtime.toISOString() },
                 });
 
                 if (fileType !== "other") {

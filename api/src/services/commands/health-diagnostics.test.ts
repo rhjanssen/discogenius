@@ -453,3 +453,12 @@ test("production command-worker execution keeps deep PRAGMAs off the main thread
   assert.equal(snapshot.subsystems.database.lastDeepResult?.persisted, true);
   assert.equal(queueModule.CommandQueueManager.get(commandId)?.status, "completed");
 });
+
+test("polled health reuses one snapshot for ten seconds, then collects a fresh one", () => {
+  const start = Date.now() + 60_000;
+  const first = healthModule.getRecentHealthDiagnosticsSnapshot(start);
+  assert.equal(healthModule.getRecentHealthDiagnosticsSnapshot(start + 9_999), first);
+  const refreshed = healthModule.getRecentHealthDiagnosticsSnapshot(start + 10_000);
+  assert.notEqual(refreshed, first);
+  assert.ok(Date.parse(refreshed.checkedAt) >= Date.parse(first.checkedAt));
+});
