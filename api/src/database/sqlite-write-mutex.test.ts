@@ -429,3 +429,48 @@ test("a writer that waits under five seconds logs nothing", async () => {
   }
   assert.deepEqual(warnings.filter((line) => line.startsWith("[SQLITE-WRITE]")), []);
 });
+
+test("a free mutex is not held back for a queued writer whose thread is busy", { timeout: 10_000 }, async () => {
+  const first = holdWorker("first holder");
+  let behind: ReturnType<typeof holdWorker> | null = null;
+  try {
+    await first.acquired;
+    const busyThreadWrite = withSqliteWriteMutexAsync(() => "main", "test:busy-thread-writer");
+    behind = holdWorker("worker behind a busy thread");
+    await behind.queued;
+    first.worker.postMessage("release");
+    // The HTTP thread runs a slow synchronous read and cannot claim its turn.
+    const busyUntil = Date.now() + 1_000;
+    while (Date.now() < busyUntil && sqliteWriteMutexDiagnostics().heldByLabel !== "worker behind a busy thread") { /* busy */ }
+    assert.equal(sqliteWriteMutexDiagnostics().heldByLabel, "worker behind a busy thread");
+    behind.worker.postMessage("release");
+    assert.equal(await busyThreadWrite, "main");
+  } finally {
+    for (const holder of [first, behind]) {
+      if (!holder) continue;
+      await holder.worker.terminate();
+      forceReleaseSqliteWriteMutexOwner(holder.token);
+    }
+  }
+});
+
+test("lease heartbeats are granted before ordinary writers that queued earlier", { timeout: 10_000 }, async () => {
+  const order: string[] = [];
+  const holders: ReturnType<typeof holdWorker>[] = [];
+  try {
+    await withSqliteWriteMutexAsync(async () => {
+      for (const name of ["test:ordinary-write", "download:heartbeat", "test:later-write", "command:heartbeat"]) {
+        const holder = holdWorker(name, () => { order.push(name); holder.worker.postMessage("release"); });
+        holders.push(holder);
+        await holder.queued;
+      }
+    }, "test:hold-until-writers-queue");
+    await Promise.all(holders.map((holder) => holder.acquired));
+    assert.deepEqual(order, ["download:heartbeat", "command:heartbeat", "test:ordinary-write", "test:later-write"]);
+  } finally {
+    for (const holder of holders) {
+      await holder.worker.terminate();
+      forceReleaseSqliteWriteMutexOwner(holder.token);
+    }
+  }
+});
