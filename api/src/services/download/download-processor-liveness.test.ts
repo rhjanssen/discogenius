@@ -1003,6 +1003,11 @@ test('a stranded import does not block a queued RetagArtist', () => {
     const backup = CommandManager.canStartCommand(CommandNames.BackupDatabase);
     assert.equal(backup.canStart, false);
     assert.match(backup.reason || '', /completed download is waiting for disk admission/);
+    assert.equal(
+        CommandManager.canStartCommand(CommandNames.CheckUpgrades).canStart,
+        true,
+        'an upgrade search writes no library files and must not wait behind imports',
+    );
 
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
