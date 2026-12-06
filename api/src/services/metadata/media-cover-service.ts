@@ -6,7 +6,8 @@ import { findLibraryCoverMaster, rememberLibraryCoverSidecar, linkLibraryCoverSi
 import { readArtworkSource, storeArtworkSource, type ArtworkSource } from "./media-cover-state.js";
 import { CONFIG_DIR, getConfigSection } from "../config/config.js";
 import { getDiscogeniusUserAgent } from "../config/user-agent.js";
-import { db, SQLITE_BUSY_TIMEOUT_MS, withSqliteWriteGate } from "../../database.js";
+import { db, SQLITE_BUSY_TIMEOUT_MS } from "../../database.js";
+import { queueBatchedWrite } from "../../database/write-batcher.js";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -1713,7 +1714,7 @@ async function persistResolvedFallbackArtwork(
   }
 
   try {
-    await withSqliteWriteGate(() => {
+    await queueBatchedWrite("media-cover:fallback", () => {
       const row = db.prepare(`SELECT images FROM ${table} WHERE mbid = ?`).get(canonicalMbid) as {
         images?: string | null;
       } | undefined;
@@ -1747,7 +1748,7 @@ async function persistResolvedFallbackArtwork(
           ]),
           canonicalMbid,
         );
-    }, "media-cover:fallback");
+    });
   } catch (error) {
     console.warn(`[MediaCoverService] Failed to cache fallback artwork for ${table}:${canonicalMbid}:`, error);
   }
@@ -1761,7 +1762,7 @@ async function discardProviderFallbackArtwork(
   const canonicalMbid = String(mbid || "").trim();
   if (!canonicalMbid) return;
   try {
-    await withSqliteWriteGate(() => {
+    await queueBatchedWrite("media-cover:fallback", () => {
       const row = db.prepare(`SELECT images FROM ${table} WHERE mbid = ?`).get(canonicalMbid) as {
         images?: string | null;
       } | undefined;
@@ -1777,7 +1778,7 @@ async function discardProviderFallbackArtwork(
       if (retained.length === existing.length) return;
       db.prepare(`UPDATE ${table} SET images = ?, updated_at = CURRENT_TIMESTAMP WHERE mbid = ?`)
         .run(JSON.stringify(retained), canonicalMbid);
-    }, "media-cover:fallback");
+    });
   } catch (error) {
     console.warn(`[MediaCoverService] Failed to discard fallback artwork for ${table}:${canonicalMbid}:`, error);
   }
@@ -1882,12 +1883,12 @@ export async function resolveAlbumArtwork(options: {
     supplemental = false,
   ): Promise<void> => {
     if (releaseGroupId == null) return;
-    await withSqliteWriteGate(() => {
+    await queueBatchedWrite("media-cover:selection", () => {
       const source=getSelectedArtworkSource(options.albumMbid!,"Album","cover");
       // Selection is the original's provenance, never the display proxy hash.
       if (!source?.contentHash || source.url!==sourceUrl || source.preference!==configuredArtworkPreference()) return;
       selectionRepository.select({releaseGroupId,sourceKind,contentHash:source.contentHash,sourceIdentity:sourceUrl,supplemental});
-    }, "media-cover:selection");
+    });
   };
 
   const cacheSource = async (
@@ -2699,12 +2700,14 @@ export async function resolveVideoArtwork(options: {
           // that previously received an immutable local URL fetch the new
           // bytes instead of displaying the old related-video thumbnail for a
           // year from cache.
-          await withSqliteWriteGate(() => db.prepare(`
-            UPDATE Recordings
-            SET cover_image_url = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-              AND is_video = 1
-          `).run(youtubeStill, normalizedVideoId), "media-cover:video-source");
+          await queueBatchedWrite("media-cover:video-source", () => {
+            db.prepare(`
+              UPDATE Recordings
+              SET cover_image_url = ?, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?
+                AND is_video = 1
+            `).run(youtubeStill, normalizedVideoId);
+          });
         }
       }
       if (row) {

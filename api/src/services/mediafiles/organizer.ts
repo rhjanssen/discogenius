@@ -12,7 +12,7 @@ import { streamingProviderManager } from "../providers/index.js";
 import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord } from "../config/naming.js";
 import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, resolveArtistFolderForPersistence, shouldReapplyArtistPathTemplate } from "../music/artist-paths.js";
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
-import { LibraryFilesService, removeEmptyParents, resolveVideoTypeSuffix } from "./library-files.js";
+import { LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { comparablePathColumnSql, isCaseInsensitivePath, normalizeComparablePath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
 import { getDefaultStreamingSource, getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
@@ -868,6 +868,7 @@ export class OrganizerService {
     derivedVideoQuality = deriveVideoQuality(metrics) ?? row.quality ?? null;
     albumIdForFile = params.releaseGroupMbid || row.release_group_mbid || null;
 
+    const fileStat = await readLibraryFileStat(dest);
     await withSqliteWriteGate(() => db.transaction(() => {
       // Refresh ONLY the provider VIDEO offer's own facts (never canonical ids,
       // never INSERT OR REPLACE). Match authority belongs to the matcher: the
@@ -889,6 +890,7 @@ export class OrganizerService {
         albumId: albumIdForFile,
         mediaId: params.providerTrackId,
         filePath: dest,
+        fileStat,
         libraryRoot: organizedVideoRoot,
         fileType: "video",
         sourceProvider: params.provider,
@@ -1885,9 +1887,11 @@ export class OrganizerService {
         this.moveFileBytes(sourcePath, destPath);
       }));
   }
-  private static async upsertLibraryFile(params: Parameters<typeof OrganizerService.persistLibraryFile>[0]): Promise<number> {
-    return withAlbumFolder(path.dirname(params.filePath), this.importDiskMeta(), () =>
-      withSqliteWriteGate(() => this.persistLibraryFile(params), "import:file-record"));
+  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat">): Promise<number> {
+    return withAlbumFolder(path.dirname(params.filePath), this.importDiskMeta(), async () => {
+      const fileStat = await readLibraryFileStat(params.filePath);
+      return withSqliteWriteGate(() => this.persistLibraryFile({ ...params, fileStat }), "import:file-record");
+    });
   }
 
   private static persistLibraryFile(params: {
@@ -1923,6 +1927,7 @@ export class OrganizerService {
     canonicalReleaseMbid?: string | null;
     canonicalTrackMbid?: string | null;
     canonicalRecordingMbid?: string | null;
+    fileStat: LibraryFileStat | null;
   }): number {
     const isMediaFile = params.fileType === "track" || params.fileType === "video";
     return LibraryFilesService.upsertLibraryFile({
@@ -2534,6 +2539,7 @@ export class OrganizerService {
         // Batch all per-track DB writes in a single transaction.
         // This reduces ~5-6 auto-commits per track to 1 committed batch.
         const mediaIdStr = trackRow?.id ? String(trackRow.id) : trackId;
+        const fileStat = await readLibraryFileStat(destFile);
         await withSqliteWriteGate(() => db.transaction(() => {
           const libraryFileId = this.persistLibraryFile({
             artistId,
@@ -2541,6 +2547,7 @@ export class OrganizerService {
             albumId: libraryAlbumId,
             mediaId: mediaIdStr,
             filePath: destFile,
+            fileStat,
             libraryRoot: targetRoot,
             fileType: "track",
             quality: derivedQuality,
@@ -3257,6 +3264,7 @@ export class OrganizerService {
         }),
       );
       // Batch all per-track DB writes in a single transaction.
+      const fileStat = await readLibraryFileStat(dest);
       await withSqliteWriteGate(() => db.transaction(() => {
         const libraryFileId = this.persistLibraryFile({
           artistId,
@@ -3264,6 +3272,7 @@ export class OrganizerService {
           albumId: libraryAlbumId,
           mediaId: providerId,
           filePath: dest,
+          fileStat,
           libraryRoot: targetRoot,
           fileType: "track",
           quality: derivedQuality,
@@ -3804,6 +3813,7 @@ export class OrganizerService {
       );
 
       // Batch all per-video DB writes in a single transaction.
+      const fileStat = await readLibraryFileStat(dest);
       await withSqliteWriteGate(() => db.transaction(() => {
         libraryFileId = this.persistLibraryFile({
           artistId,
@@ -3811,6 +3821,7 @@ export class OrganizerService {
           albumId: video.album_id ? String(video.album_id) : null,
           mediaId: providerId,
           filePath: dest,
+          fileStat,
           libraryRoot: organizedVideoRoot,
           fileType: "video",
           quality: derivedVideoQuality,

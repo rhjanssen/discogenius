@@ -488,6 +488,18 @@ type LibraryFileEventInput = {
   missing?: boolean;
 };
 
+export type LibraryFileStat = { size: number; modifiedAt: string };
+
+/** Read outside any SQLite write section and pass as `fileStat`. */
+export async function readLibraryFileStat(filePath: string): Promise<LibraryFileStat | null> {
+  try {
+    const stats = await fs.promises.stat(filePath);
+    return { size: stats.size, modifiedAt: stats.mtime.toISOString() };
+  } catch {
+    return null;
+  }
+}
+
 export type LibraryFileUpsertParams = {
   artistId: string;
   libraryId?: number | null;
@@ -511,6 +523,12 @@ export type LibraryFileUpsertParams = {
   duration?: number | null;
   fingerprint?: string | null;
   removeFromUnmapped?: boolean;
+  /**
+   * Size and mtime read before the write section (`readLibraryFileStat`).
+   * `null` records a file that is not on disk yet. Omitted, the row writer
+   * stats the file itself, inside whatever write lock the caller holds.
+   */
+  fileStat?: LibraryFileStat | null;
   canonicalArtistMbid?: string | null;
   canonicalReleaseGroupMbid?: string | null;
   canonicalReleaseMbid?: string | null;
@@ -2265,15 +2283,18 @@ export class LibraryFilesService {
       return insertedId;
     }
 
-    let fileSize: number | null = null;
-    let modifiedAt: string | null = null;
-    try {
-      const stats = fs.statSync(params.filePath);
-      fileSize = stats.size;
-      modifiedAt = stats.mtime.toISOString();
-    } catch {
-      // Allow DB reconciliation even when the file is not yet materialized.
+    let fileStat = params.fileStat;
+    if (fileStat === undefined) {
+      try {
+        const stats = fs.statSync(params.filePath);
+        fileStat = { size: stats.size, modifiedAt: stats.mtime.toISOString() };
+      } catch {
+        // Allow DB reconciliation even when the file is not yet materialized.
+        fileStat = null;
+      }
     }
+    const fileSize = fileStat?.size ?? null;
+    const modifiedAt = fileStat?.modifiedAt ?? null;
 
     if (libraryId == null) {
       const reason = matchingLibraries.length === 0

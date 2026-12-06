@@ -813,7 +813,14 @@ dbModule.db.prepare(`
     libraryRoot: configModule.Config.getMusicPath(),
     fileType: "track",
     quality: "LOSSLESS",
+    // Read before the write section by the importer; the file is not on this disk.
+    fileStat: { size: 31_415_926, modifiedAt: "2026-12-06T10:00:00.000Z" },
   });
+
+  assert.deepEqual(
+    dbModule.db.prepare("SELECT file_size, modified_at FROM TrackFiles WHERE id = ?").get(id),
+    { file_size: 31_415_926, modified_at: "2026-12-06T10:00:00.000Z" },
+  );
 
   const row = dbModule.db.prepare(`
     SELECT
