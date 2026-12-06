@@ -793,32 +793,25 @@ function collectImportCheck(): HealthCheckResult {
 
 function collectStatisticsCheck(): HealthCheckResult {
   try {
+    // Existence probes only. COUNT(*) and MAX(updated_at) scanned millions of
+    // projection rows on every health and status request.
     const row = db.prepare(`
       SELECT
-        (SELECT COUNT(*) FROM AlbumLibraryProjectionState) AS album_state_rows,
-        (SELECT MAX(updated_at) FROM AlbumLibraryProjectionState) AS album_updated_at,
-        (SELECT COUNT(*) FROM TrackLibraryProjectionState) AS track_state_rows,
-        (SELECT MAX(updated_at) FROM TrackLibraryProjectionState) AS track_updated_at,
-        (SELECT COUNT(*) FROM ArtistStatistics) AS artist_statistics_rows,
-        (SELECT MAX(updated_at) FROM ArtistStatistics) AS artist_statistics_updated_at
+        EXISTS (SELECT 1 FROM AlbumLibraryProjectionState) AS has_album_state,
+        EXISTS (SELECT 1 FROM TrackLibraryProjectionState) AS has_track_state,
+        EXISTS (SELECT 1 FROM ArtistStatistics) AS has_artist_statistics
     `).get() as {
-      album_state_rows: number;
-      album_updated_at: string | null;
-      track_state_rows: number;
-      track_updated_at: string | null;
-      artist_statistics_rows: number;
-      artist_statistics_updated_at: string | null;
+      has_album_state: number;
+      has_track_state: number;
+      has_artist_statistics: number;
     };
     const staleProjections = [
-      Number(row.album_state_rows) === 0 ? "album-library" : null,
-      Number(row.track_state_rows) === 0 ? "track-library" : null,
+      row.has_album_state ? null : "album-library",
+      row.has_track_state ? null : "track-library",
     ].filter((value): value is string => value !== null);
     const details = {
       staleProjections,
-      albumLibraryProjectionUpdatedAt: row.album_updated_at,
-      trackLibraryProjectionUpdatedAt: row.track_updated_at,
-      artistStatisticsRows: Number(row.artist_statistics_rows) || 0,
-      artistStatisticsUpdatedAt: row.artist_statistics_updated_at,
+      artistStatisticsPresent: Boolean(row.has_artist_statistics),
       dashboardSnapshotCache: "in-memory stale-while-revalidate; age is not persisted",
     };
 
@@ -1081,6 +1074,21 @@ function readProviderAuthRows(): ProviderAuthPublic[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Polled endpoints (/api/health, System status) share one snapshot for this
+ * long. Each collection runs its queries on the HTTP thread, and several open
+ * tabs plus a container probe used to run them back to back.
+ */
+export const HEALTH_SNAPSHOT_MAX_AGE_MS = 10_000;
+let recentSnapshot: { collectedAt: number; snapshot: HealthDiagnosticsSnapshot } | null = null;
+
+export function getRecentHealthDiagnosticsSnapshot(now: number = Date.now()): HealthDiagnosticsSnapshot {
+  if (!recentSnapshot || now - recentSnapshot.collectedAt >= HEALTH_SNAPSHOT_MAX_AGE_MS || now < recentSnapshot.collectedAt) {
+    recentSnapshot = { collectedAt: now, snapshot: collectHealthDiagnosticsSnapshot() };
+  }
+  return recentSnapshot.snapshot;
 }
 
 export function collectHealthDiagnosticsSnapshot(
