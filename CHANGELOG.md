@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.3] - 2026-12-06
+
+### Fixed
+
+- The app no longer freezes for about 11 s per health check. The "failed in the last 24 hours" and "failed imports" health queries re-parsed every completed DownloadAlbum payload (avg 20 KB) for every recent failed DownloadAlbum; `/ping` and the Docker healthcheck timed out and the container went unhealthy. Album keys are now read once per payload and compared as columns (about 0.5 s for both checks on the production database).
+
 ## [2.30.2] - 2026-12-06
 
 ### Fixed
