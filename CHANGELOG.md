@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.1] - 2026-12-06
+
+### Added
+
+- "Always store lossless audio as FLAC" (Settings > Audio quality > Advanced, default on): stereo 16/24-bit ALAC, WAV, AIFF, WavPack and APE become bit-exact FLAC (level 8, decoded MD5 verified, bit depth and sample rate kept) at download import, manual import and in a daily library pass. Tags, embedded lyrics and all pictures are carried over. Lossy files, Atmos (E-AC-3 / TrueHD), multichannel and float/32-bit files are never touched. It replaces `convert_alac_to_flac`; a stored value is migrated.
+- Library file passes run on a CPU worker pool (half the threads, at most 4 on rotational disks, under nice/ionice) with SSD scratch space under the config folder; only copy-in and copy-out take the HDD permit, and imports go first.
+- Optional "Recompress FLAC to level 8" with measured savings thresholds; ReplayGain measurement runs in the pool without fixed pauses.
+
+### Changed
+
+- The FLAC compression report is measured by trial encoding instead of estimated.
+
 ## [2.30.0] - 2026-12-06
 
 ### Fixed
