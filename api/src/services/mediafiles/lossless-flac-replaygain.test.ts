@@ -21,6 +21,7 @@ const encoder = await import("./lossless-flac-encoder.js");
 const replayGain = await import("./replaygain-backfill.js");
 const report = await import("./flac-compression-report.js");
 const pool = await import("./file-pass-pool.js");
+const { carryMediaTags } = await import("./media-tag-io.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const meta = { role: "other" as const, commandId: 0 };
@@ -62,15 +63,66 @@ function tone(file: string, options: { frequency: number; volume: number; codec:
     "-ac", "2", ...options.codec, file]);
 }
 
-function writeMp4Freeform(file: string, tags: Record<string, string>): void {
+function writeMp4Freeform(file: string, tags: Record<string, string | string[]>): void {
   execFileSync("python3", ["-c", `
 import sys, json
 from mutagen.mp4 import MP4, MP4FreeForm
 audio = MP4(sys.argv[1])
 for key, value in json.loads(sys.argv[2]).items():
-    audio["----:com.apple.iTunes:" + key] = [MP4FreeForm(value.encode())]
+    values = value if isinstance(value, list) else [value]
+    audio["----:com.apple.iTunes:" + key] = [MP4FreeForm(item.encode()) for item in values]
 audio.save()
 `, file, JSON.stringify(tags)]);
+}
+
+/** Picard freeform atoms Discogenius does not manage, as an Apple/Picard-tagged ALAC carries them. */
+const PICARD_FREEFORM: Record<string, string | string[]> = {
+  ARTISTS: ["Alac Artist", "Guest Artist"],
+  ALBUMARTISTS: ["Alac Artist", "Second Album Artist"],
+  LABEL: "Alac Records",
+  BARCODE: "0123456789012",
+  originaldate: "2001-02-03",
+  originalyear: "2001",
+  MEDIA: "Digital Media",
+  SCRIPT: "Latn",
+  LANGUAGE: "eng",
+  rating: "80",
+  REMIXER: ["Remixer One", "Remixer Two"],
+  "MusicBrainz Release Track Id": "release-track-alac",
+  "MusicBrainz Album Release Country": "XW",
+  "MusicBrainz Album Status": "official",
+  "MusicBrainz Album Type": ["album", "live"],
+};
+
+/** The same fields under the Vorbis names Picard uses for FLAC. */
+const PICARD_AS_VORBIS: Record<string, string[]> = {
+  ARTISTS: ["Alac Artist", "Guest Artist"],
+  ALBUMARTISTS: ["Alac Artist", "Second Album Artist"],
+  LABEL: ["Alac Records"],
+  BARCODE: ["0123456789012"],
+  ORIGINALDATE: ["2001-02-03"],
+  ORIGINALYEAR: ["2001"],
+  MEDIA: ["Digital Media"],
+  SCRIPT: ["Latn"],
+  LANGUAGE: ["eng"],
+  RATING: ["80"],
+  REMIXER: ["Remixer One", "Remixer Two"],
+  MUSICBRAINZ_RELEASETRACKID: ["release-track-alac"],
+  RELEASECOUNTRY: ["XW"],
+  RELEASESTATUS: ["official"],
+  RELEASETYPE: ["album", "live"],
+};
+
+/** Fields the retag rewrites from the catalog after the carry. */
+const CATALOG_MANAGED = new Set(["ARTISTS", "ALBUMARTISTS", "MUSICBRAINZ_RELEASETRACKID", "RELEASETYPE"]);
+
+async function vorbisFields(file: string): Promise<Map<string, string[]>> {
+  const { native } = await mm.parseFile(file, { skipCovers: true });
+  const fields = new Map<string, string[]>();
+  for (const { id, value } of native.vorbis ?? []) {
+    fields.set(id.toUpperCase(), [...(fields.get(id.toUpperCase()) ?? []), String(value)]);
+  }
+  return fields;
 }
 
 /** Embedded lyrics and a PNG picture, the way the Apple and TIDAL downloads carry them. */
@@ -129,7 +181,9 @@ test("a library ALAC file becomes FLAC with the same samples, Discogenius tags, 
   tone(source, { frequency: 440, volume: 0.5, codec: ["-c:a", "alac", "-sample_fmt", "s32p", "-metadata", "title=Provider Title"] });
   // No .lrc sidecar: the lyrics live only in the file's own tag.
   addLyricsAndPicture(source, "First line\nSecond line");
-  writeMp4Freeform(source, { REPLAYGAIN_TRACK_GAIN: "-6.50 dB", REPLAYGAIN_TRACK_PEAK: "0.500000" });
+  writeMp4Freeform(source, {
+    REPLAYGAIN_TRACK_GAIN: "-6.50 dB", REPLAYGAIN_TRACK_PEAK: "0.500000", ...PICARD_FREEFORM,
+  });
   const sourcePcm = pcmMd5(source, 24);
   const fileId = seedTrackFile({
     suffix: "alac", filePath: source, codec: "ALAC", editionMbid: "rel-alac", trackMbid: "track-alac",
@@ -163,7 +217,55 @@ test("a library ALAC file becomes FLAC with the same samples, Discogenius tags, 
   assert.equal(common.replaygain_track_gain?.dB, -6.5);
   assert.equal(embeddedLyrics(common), "First line\nSecond line", "embedded lyrics survive without a sidecar");
   assert.equal(common.picture?.length, 1, "the embedded picture is carried");
+  const vorbis = await vorbisFields(target);
+  for (const [field, values] of Object.entries(PICARD_AS_VORBIS)) {
+    if (CATALOG_MANAGED.has(field)) continue;
+    assert.deepEqual(vorbis.get(field), values, `${field} survives conversion and the retag`);
+  }
+  assert.deepEqual(vorbis.get("ARTISTS"), ["Alac Artist"], "the retag writes managed fields from the catalog");
+  assert.deepEqual(vorbis.get("MUSICBRAINZ_RELEASETRACKID"), ["track-alac"]);
   assert.deepEqual(conversion.listLosslessSourceFileIds(0, 10), [], "a converted file is no longer pending");
+});
+
+test("the FLAC carries every Picard freeform field, multi-values, lyrics and the picture of an ALAC", needsFlac, async () => {
+  const source = path.join(tempDir, "carry", "picard.m4a");
+  tone(source, { frequency: 330, volume: 0.5, codec: ["-c:a", "alac", "-sample_fmt", "s16p", "-metadata", "title=Picard Title"] });
+  addLyricsAndPicture(source, "Only embedded\nNo sidecar");
+  writeMp4Freeform(source, PICARD_FREEFORM);
+  const flac = path.join(tempDir, "carry", "picard.flac");
+  ffmpeg(["-i", source, "-map", "0:a", "-map_metadata", "-1", "-c:a", "flac", flac]);
+
+  await carryMediaTags(source, flac);
+
+  const vorbis = await vorbisFields(flac);
+  for (const [field, values] of Object.entries(PICARD_AS_VORBIS)) {
+    assert.deepEqual(vorbis.get(field), values, field);
+  }
+  assert.deepEqual(vorbis.get("TITLE"), ["Picard Title"]);
+  assert.deepEqual(vorbis.get("LYRICS"), ["Only embedded\nNo sidecar"]);
+  const { common } = await mm.parseFile(flac);
+  assert.equal(common.picture?.length, 1);
+});
+
+test("synchronized ID3 lyrics are carried as LRC text in preference to the plain ones", needsFlac, async () => {
+  const source = path.join(tempDir, "carry", "synced.aiff");
+  tone(source, { frequency: 330, volume: 0.5, codec: [] });
+  execFileSync("python3", ["-c", `
+import sys
+from mutagen.aiff import AIFF
+from mutagen.id3 import USLT, SYLT
+audio = AIFF(sys.argv[1])
+audio.add_tags()
+audio.tags.add(USLT(encoding=3, lang="eng", desc="", text="hello\\nworld"))
+audio.tags.add(SYLT(encoding=3, lang="eng", format=2, type=1, desc="", text=[("hello", 1000), ("world", 62500)]))
+audio.save()
+`, source]);
+  const flac = path.join(tempDir, "carry", "synced.flac");
+  ffmpeg(["-i", source, "-map_metadata", "-1", "-c:a", "flac", flac]);
+
+  await carryMediaTags(source, flac);
+
+  assert.deepEqual((await vorbisFields(flac)).get("LYRICS"), ["[00:01.00]hello\n[01:02.50]world"]);
 });
 
 test("lossy AAC and a multichannel E-AC-3 (Atmos) stream are left untouched", async () => {
