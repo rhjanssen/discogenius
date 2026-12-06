@@ -19,6 +19,7 @@ import {
   nextPendingReplayGainAlbum,
   replayGainBackfillEnabled,
 } from "../mediafiles/replaygain-backfill.js";
+import { countPendingLyricsFiles, listPendingLyricsFileIds, lyricsStateKey, reconcileLyricsBatch } from "../mediafiles/lyrics-reconcile.js";
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
 import { filePassWorkerCount, PassProgress, preparePassScratch, runPool } from "../mediafiles/file-pass-pool.js";
 import { notifyMediaServersForPaths } from "../media-servers/media-server-notifier.js";
@@ -132,6 +133,36 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
       + `(${gib(savedBytes)} saved), ${skipped} left as is, ${failures.length} failed; ${progress.summary()}`
       + (failures.length > 0 ? ` (first: ${failures[0]})` : ""),
   });
+}
+
+/**
+ * Library pass: lyric sidecars and embedded lyrics follow the lyrics settings.
+ * Each page is stamped with the settings key when done, so a restart or the
+ * next scheduled run continues with the files still pending.
+ */
+export async function runReconcileLyrics(job: CommandModel, context: SchedulerMaintenanceHandlerContext): Promise<void> {
+  const meta: DiskAdmissionMeta = { role: "other", commandId: job.id, reason: "reconcile lyrics" };
+  const state = lyricsStateKey();
+  const progress = new PassProgress(countPendingLyricsFiles(state), "files");
+  const totals = { written: 0, removed: 0, embedded: 0, failed: 0 };
+  const summary = () => `${totals.written} sidecar(s) written, ${totals.removed} removed, `
+    + `${totals.embedded} file(s) embedded, ${totals.failed} failed; ${progress.summary()}`;
+  let cursor = 0;
+  for (;;) {
+    await yieldToPendingImports(job);
+    if (cancelled(job)) throw new Error("Lyrics reconcile cancelled");
+    const ids = listPendingLyricsFileIds(cursor, PAGE, state);
+    if (ids.length === 0) break;
+    cursor = ids[ids.length - 1];
+    const counts = await reconcileLyricsBatch(ids, meta);
+    totals.written += counts.written;
+    totals.removed += counts.removed;
+    totals.embedded += counts.embedded;
+    totals.failed += counts.failed;
+    progress.done += ids.length;
+    context.updateCommandDescription({ progress: progress.percent(), description: `Reconciling lyrics: ${summary()}` });
+  }
+  context.updateCommandDescription({ progress: 100, description: `Lyrics reconciled: ${summary()}` });
 }
 
 /**

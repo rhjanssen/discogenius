@@ -61,6 +61,7 @@ export const commandExecutors: Record<string, IExecuteCommand<any>> = {
     [CommandNames.EnrichImportedFiles]: new EnrichImportedFilesCommand(),
     [CommandNames.UpdateLibraryMetadata]: new MaintenanceCommand(),
     [CommandNames.ConvertLossless]: new MaintenanceCommand(),
+    [CommandNames.ReconcileLyrics]: new MaintenanceCommand(),
     [CommandNames.BackfillReplayGain]: new MaintenanceCommand(),
     [CommandNames.CheckFlacCompression]: new MaintenanceCommand(),
     [CommandNames.ConfigPrune]: new MaintenanceCommand(),

@@ -43,6 +43,7 @@ export const CommandNames = {
     SeedVideo: 'SeedVideo',
     ReconcileMediaServers: 'ReconcileMediaServers',
     ConvertLossless: 'ConvertLossless',
+    ReconcileLyrics: 'ReconcileLyrics',
     BackfillReplayGain: 'BackfillReplayGain',
     CheckFlacCompression: 'CheckFlacCompression',
 } as const;
@@ -105,6 +106,7 @@ export const NON_DOWNLOAD_COMMAND_NAMES = [
     CommandNames.ReconcileMediaServers,
     CommandNames.EnrichImportedFiles,
     CommandNames.ConvertLossless,
+    CommandNames.ReconcileLyrics,
     CommandNames.BackfillReplayGain,
     CommandNames.CheckFlacCompression,
 ] as const;

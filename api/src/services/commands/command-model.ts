@@ -42,6 +42,7 @@ import type {
     SeedVideoCommand,
     UpdateLibraryMetadataCommand,
     ConvertLosslessCommand,
+    ReconcileLyricsCommand,
     BackfillReplayGainCommand,
     CheckFlacCompressionCommand,
 } from "./command-bodies.js";
@@ -82,6 +83,7 @@ export interface CommandBodyMap {
     [CommandNames.CleanupLibrary]: CleanupLibraryCommand;
     [CommandNames.UpdateLibraryMetadata]: UpdateLibraryMetadataCommand;
     [CommandNames.ConvertLossless]: ConvertLosslessCommand;
+    [CommandNames.ReconcileLyrics]: ReconcileLyricsCommand;
     [CommandNames.BackfillReplayGain]: BackfillReplayGainCommand;
     [CommandNames.CheckFlacCompression]: CheckFlacCompressionCommand;
     [CommandNames.ImportProviderArtists]: ImportProviderArtistsCommand;

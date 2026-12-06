@@ -1,20 +1,16 @@
 # Session Handoff
 
-- **Branch**: `agent/issue-227`, rebased onto `main` (`57d458d4`, release 2.30.0). Issue #227, plan `docs/plans/2.30.md` PRs 5 and 6 (part of 4).
+- **Branch**: `agent/issue-229`, reset onto `main` (`00b9944b`, release 2.30.1). Issue #229 plus the lossless tag-carry fix the PO asked for in the same PR (target 2.30.2).
 - **Done**:
-  - Setting `quality.lossless_storage` (`"off" | "flac"`, default `flac`) replaces `convert_alac_to_flac`. A stored 2.29 value is migrated on read (`false` → `off`); the old key is dropped on the next write. UI: Settings → Audio quality → **Advanced** accordion (Fluent `Switch` + `Dropdown`), plus *Recompress FLAC to level 8* and *File pass workers* (`SpinButton`, 0 = automatic).
-  - Covers ALAC, WAV, AIFF, WavPack, APE (16/24-bit, mono/stereo) at download import, manual import (converted right after `CanonicalManualImportService`, failure leaves the import as is) and the daily library pass `ConvertLossless` (renamed from `ConvertAlacToFlac`, scheduled key `convert-lossless`). Lossy, E-AC-3/TrueHD, >2 channels, float/32-bit PCM are never touched.
-  - Tags carried: after the MD5-verified `flac -8 --verify` encode, TagLib copies every tag, embedded lyrics and all pictures from the source (music-metadata for WavPack: lyrics + pictures), then MD5 is checked again. The write-tags-policy restriction is gone.
-  - FLAC recompress (`recompress_flac_level8`, default off): trial encode in scratch, replace only when saving > `flac_recompress_min_saving_percent` (0.5) or > `flac_recompress_min_saving_kb` (1024). Checked files get `TrackFiles.flac_level8_checked = 1` (cleared when the bytes change).
-  - CPU pool (`file-pass-pool.ts`): `file_pass_workers` (0 = `max(1, floor(threads/2))`, capped at 4 when any library root is rotational or unknown). Children run under `ionice -c2 -n7 nice -n 10`. Scratch in `file_pass_temp_dir` (default `<config>/tmp/file-passes`), wiped at pass start; per-job dirs removed on success or failure. Only copy-in/copy-out take the folder lock + HDD permit.
-  - ReplayGain backfill runs albums in the pool; the fixed 2 s pause is gone. Both passes wait only while `hasPendingImportHandoff()`.
-  - `ConvertLossless` and `BackfillReplayGain` are `requiresDiskAccess: false` (they lock per file), so they no longer hold the folder disk class and block global commands for days (#228).
-  - `CheckFlacCompression` now re-encodes a 200-file sample (grouped by vendor/block size) at level 8 in scratch and reports measured saving and projected library saving. The block-size/vendor heuristic is deleted.
-  - Progress text: files/hour (albums/hour for ReplayGain), remaining, ETA.
-- **Half-done**: none.
-- **Live-verified**: not live-verified (cloud runner, no LAN). Throughput on Primula (files/hour for convert, recompress, ReplayGain) is **not measured**.
+  - Lossless → FLAC carry (`carryMediaTags`, `media-tag-io.ts`): the fixed `CARRIED_TAG_PROPERTIES` list is deleted. The source's native tags (MP4 atoms incl. Picard `----:com.apple.iTunes:*` freeform, ID3, APEv2) are read with music-metadata and written under Picard's Vorbis names, multi-values kept. ID3 SYLT is carried as LRC text in preference to USLT. Pictures as before (TagLib, music-metadata for WavPack).
+  - The post-conversion retag still rewrites catalog-managed fields (ARTISTS, ALBUMARTISTS, MUSICBRAINZ_RELEASETRACKID, RELEASETYPE) from the catalog; every unmanaged field (RATING, REMIXER, LANGUAGE, LABEL, BARCODE, ORIGINALDATE, ...) survives. Asserted in `lossless-flac-replaygain.test.ts`.
+  - `extras/lyrics/lyrics-resolver.ts`: one resolver (synced sidecar/tag → provider → plain sidecar/tag) and `applyLyricSidecar` (save on: write `.lrc`/`.txt`, synced replaces plain; save off: delete both).
+  - `TrackLyricsMaterializer` uses it, handles provider-free files from their own tag, and no longer writes sidecars just because `embed_lyrics` is on. The metadata backfill calls it; retag embedding reads the tag too (retag does not write sidecars: it runs under the HDD permit during conversion, so sidecars come from import, backfill and the reconcile).
+  - New `ReconcileLyrics` command (daily scheduled, also queued when `save_lyrics` / `embed_lyrics` changes). Resume cursor = `TrackFiles.lyrics_state` (settings key, byte fact, partial index). Pages of 100, yields to pending imports, embeds per album folder via `retagUnderDiskAdmission(onlyTagKeys {lyrics})`.
+  - Review fix (PR #233): `ReconcileLyrics` makes no provider lyrics requests. `getLyricsForProviderMedia(..., { network: false })` answers from indexed `LyricFiles` (exact / foreign recording / cached counterpart / related candidate files) only; the materializer passes it via `limits.network`; reconcile uses it and hands the resolved map to its embed retag. Import enrichment and the backfill still fetch. Test: `lyrics-reconcile.test.ts` "a reconcile batch never asks a provider" (fails without the fix).
+  - Removed: `saveLyricsFile` (+ its test), the backfill's per-track lyric loop and its provider-free offer join, materializer sidecar helpers.
+- **Half-done / not done**: no LRCLIB source and no per-recording `has_lyrics` (plan 3.6, later). `pruneDisabledMetadataFiles` still deletes indexed lyric files for an artist when save is off (kept; the reconcile also removes orphans). The backfill no longer resolves a provider for provider-free TrackFiles through typed matches; such files get lyrics from their own tag/sidecar only.
+- **Live-verified**: not live-verified (cloud runner, no LAN).
 - **Open questions for PO**:
-  - Measure throughput on Primula after deploy: the System page description shows files/hour and ETA. Try `file_pass_workers` 4 vs 8.
-  - `lossless_storage` keeps the old default (on). On Primula the 2.29 opt-out (`convert_alac_to_flac = false`) migrates to `off`; switch it on after deploy as planned.
-  - Run *Check FLAC Compression* once and paste the summary before enabling recompress.
-  - CI tool step still needs `workflows` permission: add `flac rsgain` to the `apt-get install` lines in `pull-request.yml` / `release-dockerhub.yml`, otherwise the flac/rsgain tests skip on CI.
+  - On Primula after deploy: run *Reconcile Lyrics* from System → Tasks and check the description counts, then re-sample the 30 ALAC files (expect a sidecar on each of the 19 with lyrics).
+  - Then turn `lossless_storage` back on and spot-check a converted file's tags against its source.

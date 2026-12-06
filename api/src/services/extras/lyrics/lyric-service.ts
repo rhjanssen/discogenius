@@ -634,10 +634,17 @@ async function recordSharedLyricsRelation(provider: string, media: ProviderTrack
   ), "lyrics:shared-relation");
 }
 
+/**
+ * Lyrics for one provider track: indexed lyric files for it or a related
+ * recording first, then the provider's lyrics endpoint. `network: false`
+ * answers from the database only; no lyric there means no lyrics.
+ */
 export async function getLyricsForProviderMedia(
   providerMediaId: string | number,
   requestedProvider?: string | null,
+  options: { network?: boolean } = {},
 ): Promise<ResolvedLyrics | null> {
+  const network = options.network !== false;
   const provider = String(requestedProvider || "").trim()
     || streamingProviderManager.getDefaultStreamingProvider().id;
   const media = loadProviderTrack(provider, providerMediaId);
@@ -661,7 +668,7 @@ export async function getLyricsForProviderMedia(
     return cachedCounterpartLyrics;
   }
 
-  const exactLyrics = await fetchProviderLyrics(provider, media.id);
+  const exactLyrics = network ? await fetchProviderLyrics(provider, media.id) : null;
   if (exactLyrics) {
     return providerLyricsToResolved(provider, exactLyrics, "exact", media.id);
   }
@@ -677,7 +684,7 @@ export async function getLyricsForProviderMedia(
       return candidateFileLyrics;
     }
 
-    const candidateLyrics = await fetchProviderLyrics(candidate.provider, candidate.id);
+    const candidateLyrics = network ? await fetchProviderLyrics(candidate.provider, candidate.id) : null;
     if (candidateLyrics) {
       await recordSharedLyricsRelation(provider, media, candidate);
       return providerLyricsToResolved(candidate.provider, candidateLyrics, "shared_from_related_recording", candidate.id);

@@ -279,6 +279,10 @@ export async function runLowCouplingMaintenanceJob(
             const { runConvertLossless } = await import("./audio-file-maintenance.js");
             return runConvertLossless(job, context);
         }
+        case CommandNames.ReconcileLyrics: {
+            const { runReconcileLyrics } = await import("./audio-file-maintenance.js");
+            return runReconcileLyrics(job, context);
+        }
         case CommandNames.BackfillReplayGain: {
             const { runBackfillReplayGain } = await import("./audio-file-maintenance.js");
             return runBackfillReplayGain(job, context);

@@ -64,6 +64,7 @@ export type ScheduledTaskKey =
     | "compact-database"
     | "check-upgrades"
     | "convert-lossless"
+    | "reconcile-lyrics"
     | "replaygain-backfill";
 
 interface ScheduledTaskDefinition {
@@ -78,6 +79,7 @@ interface ScheduledTaskDefinition {
         | typeof CommandNames.CompactDatabase
         | typeof CommandNames.CheckUpgrades
         | typeof CommandNames.ConvertLossless
+        | typeof CommandNames.ReconcileLyrics
         | typeof CommandNames.BackfillReplayGain;
     intervalMinutes: number;
     enabled: boolean;
@@ -641,6 +643,13 @@ function getScheduledTaskDefinitions(): ScheduledTaskDefinition[] {
             enabled: true,
         },
         {
+            key: "reconcile-lyrics",
+            name: "Reconcile Lyrics",
+            taskName: CommandNames.ReconcileLyrics,
+            intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
+            enabled: true,
+        },
+        {
             key: "replaygain-backfill",
             name: "Measure ReplayGain",
             taskName: CommandNames.BackfillReplayGain,
@@ -889,13 +898,16 @@ export function pollScheduledTasks() {
             continue;
         }
 
-        if (definition.key === "convert-lossless" || definition.key === "replaygain-backfill") {
+        if (definition.key === "convert-lossless" || definition.key === "replaygain-backfill"
+            || definition.key === "reconcile-lyrics") {
             if (hasActiveTask(definition.taskName)) {
                 continue;
             }
             const commandId = definition.key === "convert-lossless"
                 ? queueConvertLossless({ trigger: CommandTrigger.Scheduled })
-                : queueBackfillReplayGain({ trigger: CommandTrigger.Scheduled });
+                : definition.key === "reconcile-lyrics"
+                    ? queueReconcileLyrics({ trigger: CommandTrigger.Scheduled })
+                    : queueBackfillReplayGain({ trigger: CommandTrigger.Scheduled });
             if (commandId !== -1) {
                 markScheduledTaskQueued(definition.key);
             }
@@ -1149,6 +1161,16 @@ export function queueConvertLossless(options: { trigger?: number } = {}) {
         CommandNames.ConvertLossless,
         {},
         'convert-lossless',
+        -5,
+        options.trigger ?? CommandTrigger.Manual,
+    );
+}
+
+export function queueReconcileLyrics(options: { trigger?: number } = {}) {
+    return CommandQueueManager.push(
+        CommandNames.ReconcileLyrics,
+        {},
+        'reconcile-lyrics',
         -5,
         options.trigger ?? CommandTrigger.Manual,
     );

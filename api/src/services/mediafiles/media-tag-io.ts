@@ -1487,81 +1487,163 @@ async function replaceMediaCoverWithTagLibUnlocked(
   );
 }
 
-/**
- * Tag properties a lossless→FLAC repack copies from the source. Discogenius
- * rewrites its managed tags afterwards, but it does not regenerate everything
- * (embedded lyrics without a sidecar, pictures other than the front cover,
- * fields another tool wrote), so all of them are carried first.
- */
-const CARRIED_TAG_PROPERTIES = [
-  "title", "titleSort", "subtitle", "description", "performers", "performersSort", "performersRole",
-  "albumArtists", "albumArtistsSort", "composers", "composersSort", "album", "albumSort", "comment",
-  "genres", "year", "track", "trackCount", "disc", "discCount", "lyrics", "grouping", "beatsPerMinute",
-  "conductor", "copyright", "musicBrainzArtistId", "musicBrainzReleaseGroupId", "musicBrainzReleaseId",
-  "musicBrainzReleaseArtistId", "musicBrainzTrackId", "musicBrainzDiscId", "musicIpId", "amazonId",
-  "musicBrainzReleaseStatus", "musicBrainzReleaseType", "musicBrainzReleaseCountry", "replayGainTrackGain",
-  "replayGainTrackPeak", "replayGainAlbumGain", "replayGainAlbumPeak", "initialKey", "remixedBy", "publisher",
-  "isrc", "isCompilation",
-] as const;
+type CarriedPicture = { data: Uint8Array; type: PictureType; mimeType: string; description: string };
 
-type CarriedTags = {
-  values: Partial<Record<(typeof CARRIED_TAG_PROPERTIES)[number], unknown>>;
-  pictures: Array<{ data: Uint8Array; type: PictureType; mimeType: string; description: string }>;
+/** Picard's MP4 / ID3 names for the standard atoms and frames, as Vorbis fields. */
+const NATIVE_TO_VORBIS: Record<string, string> = {
+  "\xa9nam": "TITLE", "\xa9ART": "ARTIST", aART: "ALBUMARTIST", "\xa9alb": "ALBUM", "\xa9day": "DATE",
+  "\xa9gen": "GENRE", gnre: "GENRE", "\xa9wrt": "COMPOSER", "\xa9cmt": "COMMENT", cprt: "COPYRIGHT",
+  "\xa9lyr": "LYRICS", "\xa9grp": "GROUPING", "\xa9wrk": "WORK", "\xa9mvn": "MOVEMENTNAME", "\xa9dir": "DIRECTOR",
+  "\xa9too": "ENCODEDBY", "\xa9pub": "LABEL", soar: "ARTISTSORT", soaa: "ALBUMARTISTSORT", soal: "ALBUMSORT",
+  sonm: "TITLESORT", soco: "COMPOSERSORT", tmpo: "BPM", cpil: "COMPILATION", desc: "DESCRIPTION",
+  rtng: "ITUNESADVISORY", isrc: "ISRC",
+  TIT1: "GROUPING", TIT2: "TITLE", TIT3: "SUBTITLE", TPE1: "ARTIST", TPE2: "ALBUMARTIST", TALB: "ALBUM",
+  TDRC: "DATE", TYER: "DATE", TDOR: "ORIGINALDATE", TORY: "ORIGINALYEAR", TCON: "GENRE", TCOM: "COMPOSER",
+  TEXT: "LYRICIST", TPE3: "CONDUCTOR", TPE4: "REMIXER", TPUB: "LABEL", TSRC: "ISRC", TCOP: "COPYRIGHT",
+  TMED: "MEDIA", TKEY: "INITIALKEY", TLAN: "LANGUAGE", TSST: "DISCSUBTITLE", TSOP: "ARTISTSORT",
+  TSO2: "ALBUMARTISTSORT", TSOA: "ALBUMSORT", TSOT: "TITLESORT", TSOC: "COMPOSERSORT", TBPM: "BPM",
+  TCMP: "COMPILATION", TENC: "ENCODEDBY", TSSE: "ENCODERSETTINGS", COMM: "COMMENT", USLT: "LYRICS",
+  // APEv2 (WavPack, Monkey's Audio) uses Vorbis names except for these.
+  "album artist": "ALBUMARTIST", year: "DATE", track: "TRACKNUMBER", disc: "DISCNUMBER",
 };
 
-function isCarriedValue(value: unknown): boolean {
-  if (value === undefined || value === null || value === "" || value === false) return false;
-  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
-  if (Array.isArray(value)) return value.length > 0;
-  return true;
+/** Picard freeform / TXXX names whose Vorbis field is not the upper-cased name. */
+const FREEFORM_TO_VORBIS: Record<string, string> = {
+  "musicbrainz album release country": "RELEASECOUNTRY",
+  "musicbrainz album status": "RELEASESTATUS",
+  "musicbrainz album type": "RELEASETYPE",
+  "musicip puid": "MUSICIP_PUID",
+  "track number": "TRACKNUMBER",
+  "track count": "TRACKTOTAL",
+  "disc number": "DISCNUMBER",
+  "disc count": "DISCTOTAL",
+};
+
+/** Native fields that are not text, or that Discogenius reads from elsewhere (pictures, encoder state). */
+const NOT_CARRIED = new Set(["covr", "apic", "pic", "cover art (front)", "cover art (back)", "metadata_block_picture",
+  "stik", "pgap", "akid", "cnid", "atid", "plid", "geid", "sfid", "cmid", "xid ", "purd", "ownr", "apid"]);
+
+function vorbisFieldForFreeform(name: string): string {
+  const lower = name.trim().toLowerCase();
+  if (FREEFORM_TO_VORBIS[lower]) return FREEFORM_TO_VORBIS[lower];
+  if (lower.startsWith("musicbrainz ")) return `MUSICBRAINZ_${name.slice(12).replace(/\s+/g, "").toUpperCase()}`;
+  return name.trim().replace(/\s+/g, "_").toUpperCase();
 }
 
-function readCarriedTagsWithTagLib(filePath: string): CarriedTags {
-  return withTagLibFile(filePath, (file) => {
-    const tag = file.tag as unknown as Record<string, unknown>;
-    const values: CarriedTags["values"] = {};
-    for (const key of CARRIED_TAG_PROPERTIES) {
-      if (isCarriedValue(tag[key])) values[key] = tag[key];
+function vorbisFieldForNative(id: string): string | null {
+  const freeform = /^(?:----:com\.apple\.itunes:|txxx:)(.+)$/i.exec(id);
+  if (freeform) return vorbisFieldForFreeform(freeform[1]);
+  if (NOT_CARRIED.has(id.toLowerCase())) return null;
+  return NATIVE_TO_VORBIS[id] ?? NATIVE_TO_VORBIS[id.toLowerCase()] ?? (/^[A-Za-z0-9_ ]+$/.test(id) ? vorbisFieldForFreeform(id) : null);
+}
+
+function lrcTimestamp(milliseconds: number): string {
+  const total = Math.max(0, Math.round(milliseconds / 10));
+  const minutes = Math.floor(total / 6000);
+  const seconds = Math.floor((total % 6000) / 100);
+  return `[${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(total % 100).padStart(2, "0")}]`;
+}
+
+/** An ID3 SYLT frame in milliseconds (timestamp format 2) as LRC text. */
+export function syncTextToLrc(lines: Array<{ text?: string; timestamp?: number }>): string {
+  return lines.map((line) => `${lrcTimestamp(Number(line.timestamp) || 0)}${line.text ?? ""}`).join("\n");
+}
+
+/** Native tag entries (music-metadata) as Vorbis fields: [field, values] with multi-values kept. */
+function nativeEntriesAsVorbis(id: string, value: unknown): Array<[string, string[]]> {
+  if (id === "trkn" || id === "disk" || id === "TRCK" || id === "TPOS") {
+    const [current, total] = String(value).split("/").map((part) => part.trim());
+    const [number, count] = id === "trkn" || id === "TRCK" ? ["TRACKNUMBER", "TRACKTOTAL"] : ["DISCNUMBER", "DISCTOTAL"];
+    return [[number, current && current !== "0" ? [current] : []], [count, total && total !== "0" ? [total] : []]];
+  }
+  if (id === "SYLT" && value && typeof value === "object") {
+    const lines = (value as { syncText?: Array<{ text?: string; timestamp?: number }>; timeStampFormat?: number });
+    return lines.timeStampFormat === 2 && lines.syncText?.length ? [["LYRICS", [syncTextToLrc(lines.syncText)]]] : [];
+  }
+  if (id === "UFID" && value && typeof value === "object") {
+    const ufid = value as { owner_identifier?: string; identifier?: Uint8Array };
+    if (ufid.owner_identifier !== "http://musicbrainz.org" || !ufid.identifier) return [];
+    return [["MUSICBRAINZ_TRACKID", [Buffer.from(ufid.identifier).toString("latin1")]]];
+  }
+  if ((id === "TMCL" || id === "TIPL") && value && typeof value === "object") {
+    const credits = Object.entries(value as Record<string, string[]>)
+      .flatMap(([role, people]) => people.map((person) => `${person} (${role})`));
+    return id === "TMCL" ? [["PERFORMER", credits]] : [];
+  }
+  const field = vorbisFieldForNative(id);
+  if (!field) return [];
+  if (typeof value === "string") return value.trim() ? [[field, [value]]] : [];
+  if (typeof value === "number" || typeof value === "boolean") return [[field, [String(Number(value))]]];
+  if (value && typeof value === "object" && typeof (value as { text?: unknown }).text === "string") {
+    const text = (value as { text: string }).text;
+    return text.trim() ? [[field, [text]]] : [];
+  }
+  return [];
+}
+
+/**
+ * Every text tag on the source as Vorbis fields, the way Picard names them. A
+ * field keeps the values of the first native tag that produced it (TYER and
+ * TDRC both map to DATE), and synchronized lyrics win over plain ones.
+ */
+export async function readSourceTagsAsVorbis(filePath: string): Promise<Map<string, string[]>> {
+  const { parseFile } = await import("music-metadata");
+  const { native } = await parseFile(filePath, { duration: false, skipCovers: true });
+  const fields = new Map<string, { source: string; values: string[] }>();
+  for (const tags of Object.values(native)) {
+    for (const { id, value } of tags) {
+      for (const [field, values] of nativeEntriesAsVorbis(id, value)) {
+        if (values.length === 0) continue;
+        const existing = fields.get(field);
+        if (field === "LYRICS" && id === "SYLT") {
+          fields.set(field, { source: id, values });
+        } else if (!existing) {
+          fields.set(field, { source: id, values: [...values] });
+        } else if (existing.source === id) {
+          for (const item of values) if (!existing.values.includes(item)) existing.values.push(item);
+        }
+      }
     }
-    const pictures = file.tag.pictures.map((picture) => ({
-      data: new Uint8Array(picture.data.toByteArray()),
-      type: picture.type,
-      mimeType: picture.mimeType,
-      description: picture.description,
-    }));
-    return { values, pictures };
-  });
+  }
+  return new Map([...fields].map(([field, entry]) => [field, entry.values]));
 }
 
-/** WavPack has no TagLib reader here; lyrics and pictures are what matter. */
-async function readCarriedTagsWithMusicMetadata(filePath: string): Promise<CarriedTags> {
+function readPicturesWithTagLib(filePath: string): CarriedPicture[] {
+  return withTagLibFile(filePath, (file) => file.tag.pictures.map((picture) => ({
+    data: new Uint8Array(picture.data.toByteArray()),
+    type: picture.type,
+    mimeType: picture.mimeType,
+    description: picture.description,
+  })));
+}
+
+/** WavPack has no TagLib reader here. */
+async function readPicturesWithMusicMetadata(filePath: string): Promise<CarriedPicture[]> {
   const { parseFile } = await import("music-metadata");
   const { common } = await parseFile(filePath, { duration: false });
-  const lyrics = (common.lyrics ?? [])
-    .map((entry) => entry.text || (entry.syncText ?? []).map((line) => line.text).join("\n"))
-    .find((text) => text && text.trim());
-  return {
-    values: lyrics ? { lyrics } : {},
-    pictures: (common.picture ?? []).map((picture) => ({
-      data: new Uint8Array(picture.data),
-      type: /front/i.test(picture.type ?? "") ? PictureType.FrontCover : PictureType.Other,
-      mimeType: picture.format,
-      description: picture.description ?? "",
-    })),
-  };
+  return (common.picture ?? []).map((picture) => ({
+    data: new Uint8Array(picture.data),
+    type: /front/i.test(picture.type ?? "") ? PictureType.FrontCover : PictureType.Other,
+    mimeType: picture.format,
+    description: picture.description ?? "",
+  }));
 }
 
-/** Copy tags, lyrics and every embedded picture from `sourcePath` onto the FLAC at `flacPath`. */
+/**
+ * Copy every text tag (Picard Vorbis names, multi-values kept), synced or plain
+ * lyrics and every embedded picture from `sourcePath` onto the FLAC at `flacPath`.
+ */
 export async function carryMediaTags(sourcePath: string, flacPath: string): Promise<void> {
-  const carried = canHandleWithTagLib(sourcePath) || extensionOf(sourcePath) === ".ape"
-    ? readCarriedTagsWithTagLib(sourcePath)
-    : await readCarriedTagsWithMusicMetadata(sourcePath);
-  if (Object.keys(carried.values).length === 0 && carried.pictures.length === 0) return;
+  const fields = await readSourceTagsAsVorbis(sourcePath);
+  const pictures = canHandleWithTagLib(sourcePath) || extensionOf(sourcePath) === ".ape"
+    ? readPicturesWithTagLib(sourcePath)
+    : await readPicturesWithMusicMetadata(sourcePath);
+  if (fields.size === 0 && pictures.length === 0) return;
   withTagLibFile(flacPath, (file) => {
-    const tag = file.getTag(TagTypes.Xiph, true) as unknown as Record<string, unknown>;
-    for (const [key, value] of Object.entries(carried.values)) tag[key] = value;
+    const tag = file.getTag(TagTypes.Xiph, true) as XiphComment;
+    for (const [field, values] of fields) tag.setFieldAsStrings(field, ...values);
     // FlacFile stores pictures as METADATA_BLOCK_PICTURE blocks, not Xiph comments.
-    file.tag.pictures = carried.pictures.map((picture) =>
+    file.tag.pictures = pictures.map((picture) =>
       Picture.fromFullData(ByteVector.fromByteArray(picture.data), picture.type, picture.mimeType, picture.description));
     file.save();
   });

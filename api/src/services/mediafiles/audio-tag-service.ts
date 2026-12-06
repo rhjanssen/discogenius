@@ -27,7 +27,8 @@ import { resolveStoredLibraryPath } from "./library-paths.js";
 import { getLyricsForProviderMedia, type ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { cleanProviderText } from "./metadata-files.js";
 import { providerMediaLyricsKey } from "./track-lyrics-materializer.js";
-import { classifyLyricsForSidecar, findAdjacentLyricSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
+import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
+import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from "./album-artist-mode.js";
 import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
@@ -285,7 +286,8 @@ type RetagApplyOptions = {
   /** The album settle writes file size and the managed-tag fingerprint. */
   deferPersistence?: boolean;
   /**
-   * Write and remove only these managed tag keys; no cover, no lyrics. The
+   * Write and remove only these managed tag keys; no cover, and lyrics only
+   * when the set holds "lyrics". The
    * managed-tag stamp is kept, because the rest of the file was not checked.
    * Lets a background pass add ReplayGain without applying the full tag
    * policy to existing files.
@@ -403,15 +405,16 @@ async function resolveLyricsForRetagRow(
   allowProviderFetch: boolean,
   cache?: Map<string, ResolvedLyrics | null>,
 ): Promise<{ text?: string | null; subtitles?: string | null } | null> {
-  const sidecar = findAdjacentLyricSidecar(mediaPath);
-  if (sidecar) return sidecar;
-  if (!allowProviderFetch) return null;
-  if (!row.file_provider_id) return null;
-  const key = providerMediaLyricsKey(row.file_provider, row.file_provider_id);
-  if (cache?.has(key)) return cache.get(key) ?? null;
-  const lyrics = await getLyricsForProviderMedia(row.file_provider_id, row.file_provider);
-  cache?.set(key, lyrics);
-  return lyrics;
+  const key = row.file_provider_id ? providerMediaLyricsKey(row.file_provider, row.file_provider_id) : null;
+  if (key && cache?.has(key)) return cache.get(key) ?? null;
+  const fetch = key && allowProviderFetch
+    ? async () => {
+      const lyrics = await getLyricsForProviderMedia(row.file_provider_id!, row.file_provider);
+      cache?.set(key, lyrics);
+      return lyrics;
+    }
+    : undefined;
+  return (await resolveFileLyrics(mediaPath, fetch)).lyrics;
 }
 
 function shouldSkipEmbeddedAudioTagWrite(row: RetagTrackRow): boolean {
@@ -3770,8 +3773,8 @@ export class AudioTagService {
       }
       pendingUpdates.push([size, modifiedAt, fingerprint, fileId]);
     };
-    const lyricsByProviderMedia = options.lyricsByProviderMedia ?? new Map<string, ResolvedLyrics | null>();
     const quality = getConfigSection("quality");
+    const lyricsByProviderMedia = options.lyricsByProviderMedia ?? new Map<string, ResolvedLyrics | null>();
     const embeddedCoverContext: EmbeddedCoverContext = options.embeddedCoverContext ?? {
       byAlbum: new Map(),
       temporaryDirectories: [],
@@ -3844,7 +3847,7 @@ export class AudioTagService {
           }
 
 
-          if (quality.embed_lyrics && !onlyTagKeys) {
+          if (quality.embed_lyrics && (!onlyTagKeys || onlyTagKeys.has("lyrics"))) {
             const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.includeExternalLyrics === true, lyricsByProviderMedia);
             const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
             if (lyricTag) desiredTagsArr.push(lyricTag);

@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 
 import { db } from "../../database.js";
 import { queueBatchedWrite } from "../../database/write-batcher.js";
@@ -8,12 +7,7 @@ import {
   getLyricsForProviderMedia,
   type ResolvedLyrics,
 } from "../extras/lyrics/lyric-service.js";
-import {
-  classifyLyricsForSidecar,
-  findAdjacentLyricSidecar,
-  isSynchronizedLyricContent,
-  lyricSidecarPath,
-} from "../extras/lyrics/lyric-sidecar.js";
+import { applyLyricSidecar, resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
 import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
@@ -30,6 +24,10 @@ export const LYRICS_LOOKUP_TIMEOUT_MS = readIntEnv("DISCOGENIUS_LYRICS_LOOKUP_TI
 export const LYRICS_ALBUM_BUDGET_MS = readIntEnv("DISCOGENIUS_LYRICS_ALBUM_BUDGET_MS", 5 * 60_000, 1);
 
 export type LyricsLookupLimits = {
+  /** Ask the provider when the file has no synchronized lyrics. Default true. */
+  fetch?: boolean;
+  /** Ask the provider's lyrics endpoint when the database has none. Default true. */
+  network?: boolean;
   /** Upper bound for one track's lookup. */
   lookupTimeoutMs?: number;
   /** Upper bound for every lookup of one prefetch or import together. */
@@ -85,6 +83,8 @@ export type TrackLyricsMaterializeResult = {
   discovered: number;
   saved: number;
   missing: number;
+  /** Sidecars deleted because save-lyrics is off. */
+  removed: number;
 };
 
 export function providerMediaLyricsKey(
@@ -94,48 +94,9 @@ export function providerMediaLyricsKey(
   return `${String(provider || "").trim()}\u0000${String(providerMediaId ?? "").trim()}`;
 }
 
-function resolvedLyricsFromExistingSidecar(
-  mediaPath: string,
-  provider: string,
-  providerId: string,
-): { filePath: string; synchronized: boolean; lyrics: ResolvedLyrics } | null {
-  const sidecar = findAdjacentLyricSidecar(mediaPath, { normalizeExtension: true });
-  if (!sidecar) return null;
-  return {
-    filePath: sidecar.filePath,
-    synchronized: sidecar.synchronized,
-    lyrics: {
-      text: sidecar.text,
-      subtitles: sidecar.subtitles,
-      provider,
-      matchType: "exact",
-      sourceProviderId: providerId,
-    },
-  };
-}
-
 function fallbackLibraryRoot(row: TrackLyricsRow, resolvedFilePath: string): string {
   return resolveLibraryRootPath(row.library_root, resolvedFilePath)
     || (row.library_slot === "spatial" ? Config.getSpatialPath() : Config.getMusicPath());
-}
-
-async function removeUnsyncedLyricSidecar(
-  existingSidecar: { filePath: string; synchronized: boolean } | null,
-  replacementPath: string,
-): Promise<void> {
-  if (!existingSidecar || existingSidecar.synchronized) return;
-  const previousPath = path.resolve(existingSidecar.filePath);
-  if (previousPath === path.resolve(replacementPath)) return;
-  try {
-    if (fs.existsSync(previousPath)) {
-      fs.unlinkSync(previousPath);
-    }
-  } catch (error) {
-    console.warn(`[Lyrics] Failed to remove unsynced sidecar ${previousPath}:`, error);
-  }
-  await queueBatchedWrite("lyrics:remove-sidecar-index", () => {
-    db.prepare("DELETE FROM LyricFiles WHERE file_path = ?").run(existingSidecar.filePath);
-  });
 }
 
 function trackRowsForFileIds(fileIds: number[]): TrackLyricsRow[] {
@@ -168,9 +129,10 @@ function trackRowsForFileIds(fileIds: number[]): TrackLyricsRow[] {
 
 export class TrackLyricsMaterializer {
   /**
-   * Resolve lyrics for files already in the library, save adjacent
-   * synchronized `.lrc` or plain `.txt` sidecars when configured, and return
-   * the same resolved values for the tag writer. A null entry is deliberate:
+   * Resolve lyrics for files already in the library (sidecar, the file's own
+   * tag, then the provider), make the adjacent `.lrc` / `.txt` sidecar match
+   * the save-lyrics setting, and return the same resolved values for the tag
+   * writer. A null entry is deliberate:
    * the following retag pass does not repeat a failed provider request.
    * Keyed by exact TrackFiles.id: a provider_id is unique only within (provider, entity_type),
    * and a fallback stamps a different provider than the command that queued the job.
@@ -181,14 +143,8 @@ export class TrackLyricsMaterializer {
   ): Promise<TrackLyricsMaterializeResult> {
     const metadata = getConfigSection("metadata");
     const quality = getConfigSection("quality");
-    if (!metadata.save_lyrics && !quality.embed_lyrics) {
-      return {
-        lyricsByProviderMedia: new Map(),
-        discovered: 0,
-        saved: 0,
-        missing: 0,
-      };
-    }
+    // With both off nothing is fetched; the pass still removes sidecars.
+    if (!metadata.save_lyrics && !quality.embed_lyrics) limits = { ...limits, fetch: false };
     return this.materializeRows(trackRowsForFileIds(fileIds), limits);
   }
 
@@ -201,6 +157,7 @@ export class TrackLyricsMaterializer {
       discovered: 0,
       saved: 0,
       missing: 0,
+      removed: 0,
     };
     if (rows.length === 0) return result;
 
@@ -210,7 +167,7 @@ export class TrackLyricsMaterializer {
     let timedOutLookups = 0;
     const boundedLookup = async (providerId: string, provider: string): Promise<ResolvedLyrics | null> => {
       const found = await lyricsWithin(
-        () => getLyricsForProviderMedia(providerId, provider),
+        () => getLyricsForProviderMedia(providerId, provider, { network: limits?.network }),
         Math.min(lookupTimeoutMs, deadline - Date.now()),
       );
       if (found === LOOKUP_TIMED_OUT) {
@@ -223,104 +180,81 @@ export class TrackLyricsMaterializer {
     const resolveRow = async (row: TrackLyricsRow): Promise<void> => {
       const provider = String(row.provider || "").trim();
       const providerId = String(row.provider_id || "").trim();
-      if (!provider || !providerId) return;
-      const key = providerMediaLyricsKey(provider, providerId);
+      const key = provider && providerId ? providerMediaLyricsKey(provider, providerId) : null;
       const resolvedFilePath = resolveStoredLibraryPath({
         filePath: row.file_path,
         libraryRoot: row.library_root,
         relativePath: row.relative_path,
       });
-      const existingSidecar = resolvedLyricsFromExistingSidecar(
-        resolvedFilePath,
-        provider,
-        providerId,
-      );
-
-      let resolution = resolutionPromises.get(key);
-      if (!resolution) {
-        // A tiddl unsynced sidecar must not hide catalogue timed lyrics.
-        // Keep a synchronized sidecar; otherwise try the provider/API and
-        // fall back to whatever was already on disk.
-        const existingHasSync = Boolean(
-          existingSidecar?.synchronized
-          || isSynchronizedLyricContent(existingSidecar?.lyrics.subtitles)
-          || isSynchronizedLyricContent(existingSidecar?.lyrics.text),
-        );
-        resolution = (existingHasSync
-          ? Promise.resolve(existingSidecar?.lyrics ?? null)
-          : boundedLookup(providerId, provider)
-            .then((apiLyrics) => apiLyrics || existingSidecar?.lyrics || null)
-        ).catch((error) => {
-          console.warn(`[Lyrics] Failed to resolve ${provider} track ${providerId}:`, error);
-          return existingSidecar?.lyrics ?? null;
+      if (!fs.existsSync(resolvedFilePath)) return;
+      let lookup: (() => Promise<ResolvedLyrics | null>) | undefined;
+      if (key && limits?.fetch !== false) {
+        lookup = () => {
+          let resolution = resolutionPromises.get(key);
+          if (!resolution) {
+            resolution = boundedLookup(providerId, provider);
+            resolutionPromises.set(key, resolution);
+          }
+          return resolution;
+        };
+      }
+      const resolved = await resolveFileLyrics(resolvedFilePath, lookup);
+      const sidecar = applyLyricSidecar(resolvedFilePath, resolved, metadata.save_lyrics === true);
+      if (sidecar.written) result.saved++;
+      result.removed += sidecar.removed.length;
+      if (sidecar.removed.length > 0) {
+        await queueBatchedWrite("lyrics:remove-sidecar-index", () => {
+          for (const removed of sidecar.removed) db.prepare("DELETE FROM LyricFiles WHERE file_path = ?").run(removed);
         });
-        resolutionPromises.set(key, resolution);
       }
 
-      const lyrics = await resolution;
-      if (!lyrics) {
-        result.lyricsByProviderMedia.set(key, null);
-        result.missing++;
-        return;
-      }
-
-      const classified = classifyLyricsForSidecar(lyrics);
+      const classified = resolved.lyrics;
       if (!classified) {
-        result.lyricsByProviderMedia.set(key, null);
+        if (key) result.lyricsByProviderMedia.set(key, null);
         result.missing++;
         return;
       }
-      const normalizedLyrics: ResolvedLyrics = {
-        ...lyrics,
-        text: classified.text,
-        subtitles: classified.subtitles,
-      };
-      result.lyricsByProviderMedia.set(key, normalizedLyrics);
-      result.discovered++;
-      const lyricPath = classified.synchronized
-        ? lyricSidecarPath(resolvedFilePath, classified.extension)
-        : (existingSidecar?.filePath ?? lyricSidecarPath(resolvedFilePath, classified.extension));
-
-      if (metadata.save_lyrics || getConfigSection("quality").embed_lyrics) {
-        // Persist a sidecar whenever we embed or the user asked to save lyrics.
-        // Upgrade an unsynced tiddl sidecar when catalogue lyrics are timed.
-        const shouldWrite = !fs.existsSync(lyricPath)
-          || (classified.synchronized && existingSidecar && !existingSidecar.synchronized);
-        if (shouldWrite) {
-          fs.mkdirSync(path.dirname(lyricPath), { recursive: true });
-          fs.writeFileSync(lyricPath, `${classified.content}\n`, "utf8");
-          result.saved++;
-        }
-        if (classified.synchronized) {
-          await removeUnsyncedLyricSidecar(existingSidecar, lyricPath);
-        }
+      if (key) {
+        result.lyricsByProviderMedia.set(key, {
+          text: classified.text,
+          subtitles: classified.subtitles,
+          provider,
+          matchType: "exact",
+          sourceProviderId: providerId,
+        });
       }
+      result.discovered++;
+      if (!sidecar.path) return;
+      const lyricPath = sidecar.path;
 
+      const libraryRoot = fallbackLibraryRoot(row, resolvedFilePath);
+      const index = {
+        artistId: String(row.artist_id),
+        albumId: row.album_id == null ? null : String(row.album_id),
+        mediaId: providerId || null,
+        trackFileId: row.id,
+        libraryId: row.library_id,
+        filePath: lyricPath,
+        libraryRoot,
+        fileType: "lyrics",
+        expectedPath: lyricPath,
+        librarySlot: row.library_slot,
+        quality: row.quality,
+        provider: provider || null,
+        providerEntityType: "track",
+        providerId: providerId || null,
+        canonicalArtistMbid: row.canonical_artist_mbid,
+        canonicalReleaseGroupMbid: row.canonical_release_group_mbid,
+        canonicalReleaseMbid: row.canonical_release_mbid,
+        canonicalTrackMbid: row.canonical_track_mbid,
+        canonicalRecordingMbid: row.canonical_recording_mbid,
+      };
+      if (LibraryFilesService.findUnchangedTrackedAssetId(index) != null) return;
       const fileStat = await readLibraryFileStat(lyricPath);
       if (fileStat) {
-        const libraryRoot = fallbackLibraryRoot(row, resolvedFilePath);
-        await queueBatchedWrite("lyrics:index-sidecar", () => { LibraryFilesService.upsertLibraryFile({
-          artistId: String(row.artist_id),
-          albumId: row.album_id == null ? null : String(row.album_id),
-          mediaId: providerId,
-          trackFileId: row.id,
-          libraryId: row.library_id,
-          filePath: lyricPath,
-          libraryRoot,
-          fileType: "lyrics",
-          expectedPath: lyricPath,
-          librarySlot: row.library_slot,
-          quality: row.quality,
-          provider,
-          providerEntityType: "track",
-          providerId,
-          canonicalArtistMbid: row.canonical_artist_mbid,
-          canonicalReleaseGroupMbid: row.canonical_release_group_mbid,
-          canonicalReleaseMbid: row.canonical_release_mbid,
-          canonicalTrackMbid: row.canonical_track_mbid,
-          canonicalRecordingMbid: row.canonical_recording_mbid,
-          fileStat,
-        }); });
+        await queueBatchedWrite("lyrics:index-sidecar", () => {
+          LibraryFilesService.upsertLibraryFile({ ...index, fileStat });
+        });
       }
     };
 

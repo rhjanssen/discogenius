@@ -432,6 +432,7 @@ export interface CleanupLibraryCommand extends CommandBodyCommon {
 
 export type UpdateLibraryMetadataCommand = CommandBodyCommon;
 export type ConvertLosslessCommand = CommandBodyCommon;
+export type ReconcileLyricsCommand = CommandBodyCommon;
 export type BackfillReplayGainCommand = CommandBodyCommon;
 export type CheckFlacCompressionCommand = CommandBodyCommon;
 

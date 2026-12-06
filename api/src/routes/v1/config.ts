@@ -36,6 +36,7 @@ import { previewNamingConfig, validateNamingConfig } from "../../services/config
 import {
   queueCheckUpgradesPass,
   queueConvertLossless,
+  queueReconcileLyrics,
   queueConfigPrune,
   queueCurationPass,
   queueMetadataRefreshPass,
@@ -192,6 +193,9 @@ router.post("/quality", async (req, res) => {
     }
     const losslessTurnedOn = finalConfig.lossless_storage !== "off" && previous.lossless_storage === "off";
     const recompressTurnedOn = finalConfig.recompress_flac_level8 === true && previous.recompress_flac_level8 !== true;
+    if (finalConfig.embed_lyrics !== previous.embed_lyrics) {
+      await runConfigUserWrite(() => queueReconcileLyrics({ trigger: CommandTrigger.Manual }));
+    }
     if (losslessTurnedOn || recompressTurnedOn) {
       await runConfigUserWrite(() => queueConvertLossless({ trigger: CommandTrigger.Manual }));
     }
@@ -306,8 +310,12 @@ router.get("/metadata", (_, res) => {
 router.post("/metadata", async (req, res) => {
   try {
     const previousPreference = getConfigSection("metadata")?.artwork_preference;
+    const previousSaveLyrics = getConfigSection("metadata").save_lyrics === true;
     const updates = parseMetadataConfigUpdate(getObjectBody(req.body), getConfigSection("metadata"));
     await runConfigUserWrite(() => updateConfig("metadata", updates));
+    if ((getConfigSection("metadata").save_lyrics === true) !== previousSaveLyrics) {
+      await runConfigUserWrite(() => queueReconcileLyrics({ trigger: CommandTrigger.Manual }));
+    }
     await syncDownloadBackends();
 
     const artworkPreferenceChanged = Boolean(
