@@ -10,9 +10,10 @@ export const TRACK_FILE_REPLAYGAIN_COLUMNS = [
 /**
  * Facts measured from a file's bytes. They are void when the bytes are
  * replaced. `flac_level8_checked` = 1 once the FLAC was re-encoded at level 8,
- * or a trial encode showed the saving is below the threshold.
+ * or a trial encode showed the saving is below the threshold. `lyrics_state`
+ * is the lyrics settings key the lyrics reconcile last applied to the file.
  */
-const BYTE_FACT_COLUMNS = [...TRACK_FILE_REPLAYGAIN_COLUMNS, "flac_level8_checked"] as const;
+const BYTE_FACT_COLUMNS = [...TRACK_FILE_REPLAYGAIN_COLUMNS, "flac_level8_checked", "lyrics_state"] as const;
 
 /**
  * Stereo track files "Always store lossless audio as FLAC" converts: ALAC by
@@ -43,12 +44,14 @@ export function migrateTrackFileByteFacts(db: Database.Database): void {
     if (!columns.has(column)) db.exec(`ALTER TABLE TrackFiles ADD COLUMN ${column} REAL`);
   }
   if (!columns.has("flac_level8_checked")) db.exec("ALTER TABLE TrackFiles ADD COLUMN flac_level8_checked INTEGER");
+  if (!columns.has("lyrics_state")) db.exec("ALTER TABLE TrackFiles ADD COLUMN lyrics_state TEXT");
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_track_files_replaygain_pending
       ON TrackFiles(album_edition_id, library_id)
       WHERE replaygain_album_gain IS NULL AND file_type = 'track' AND library_slot = 'stereo';
     CREATE INDEX IF NOT EXISTS idx_track_files_codec ON TrackFiles(codec);
     CREATE INDEX IF NOT EXISTS idx_track_files_flac_level8_pending ON TrackFiles(id) WHERE ${FLAC_LEVEL8_PENDING_SQL};
+    CREATE INDEX IF NOT EXISTS idx_track_files_lyrics_state ON TrackFiles(lyrics_state, id) WHERE file_type = 'track';
     CREATE INDEX IF NOT EXISTS idx_track_files_lossless_source ON TrackFiles(id) WHERE ${LOSSLESS_SOURCE_PENDING_SQL};
   `);
 }

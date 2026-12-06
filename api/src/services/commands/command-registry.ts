@@ -23,6 +23,7 @@ import {
   queueUpdateLibraryMetadata,
   queueCheckUpgradesPass,
   queueConvertLossless,
+  queueReconcileLyrics,
   queueBackfillReplayGain,
   queueCheckFlacCompression,
 } from "./scheduler.js";
@@ -373,6 +374,15 @@ export const COMMAND_DEFINITIONS = {
     isExclusive: false,
     isLongRunning: true,
   },
+  [CommandNames.ReconcileLyrics]: {
+    type: CommandNames.ReconcileLyrics,
+    name: "Reconcile Lyrics",
+    // Locks per album folder around the tag write only, like ConvertLossless.
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
   [CommandNames.BackfillReplayGain]: {
     type: CommandNames.BackfillReplayGain,
     name: "Measure ReplayGain",
@@ -689,6 +699,18 @@ const SYSTEM_TASK_DEFINITIONS = [
     riskLevel: "medium",
     visibleInSystemTasks: true,
     run: () => queueConvertLossless({ trigger: CommandTrigger.Manual }),
+  },
+  {
+    id: "reconcile-lyrics",
+    kind: "scheduled",
+    commandName: "ReconcileLyrics",
+    name: "Reconcile Lyrics",
+    description: "Make lyric sidecars match Save lyrics (written from the file's own lyrics tag or the provider when on, removed when off) and embed lyrics when Embed lyrics is on.",
+    taskName: CommandNames.ReconcileLyrics,
+    category: "library",
+    riskLevel: "low",
+    visibleInSystemTasks: true,
+    run: () => queueReconcileLyrics({ trigger: CommandTrigger.Manual }),
   },
   {
     id: "replaygain-backfill",

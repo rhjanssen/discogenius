@@ -141,15 +141,8 @@ export class TrackLyricsMaterializer {
   ): Promise<TrackLyricsMaterializeResult> {
     const metadata = getConfigSection("metadata");
     const quality = getConfigSection("quality");
-    if (!metadata.save_lyrics && !quality.embed_lyrics) {
-      return {
-        lyricsByProviderMedia: new Map(),
-        discovered: 0,
-        saved: 0,
-        missing: 0,
-        removed: 0,
-      };
-    }
+    // With both off nothing is fetched; the pass still removes sidecars.
+    if (!metadata.save_lyrics && !quality.embed_lyrics) limits = { ...limits, fetch: false };
     return this.materializeRows(trackRowsForFileIds(fileIds), limits);
   }
 

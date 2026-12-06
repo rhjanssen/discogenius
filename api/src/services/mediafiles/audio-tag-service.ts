@@ -286,7 +286,8 @@ type RetagApplyOptions = {
   /** The album settle writes file size and the managed-tag fingerprint. */
   deferPersistence?: boolean;
   /**
-   * Write and remove only these managed tag keys; no cover, no lyrics. The
+   * Write and remove only these managed tag keys; no cover, and lyrics only
+   * when the set holds "lyrics". The
    * managed-tag stamp is kept, because the rest of the file was not checked.
    * Lets a background pass add ReplayGain without applying the full tag
    * policy to existing files.
@@ -3851,7 +3852,7 @@ export class AudioTagService {
           }
 
 
-          if (quality.embed_lyrics && !onlyTagKeys) {
+          if (quality.embed_lyrics && (!onlyTagKeys || onlyTagKeys.has("lyrics"))) {
             const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.includeExternalLyrics === true, lyricsByProviderMedia);
             const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
             if (lyricTag) desiredTagsArr.push(lyricTag);
