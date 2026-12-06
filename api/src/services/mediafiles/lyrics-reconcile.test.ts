@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
+import * as mm from "music-metadata";
+import { prepareActiveSchemaEnv, openActiveSchemaDb, closeActiveSchemaDb } from "../../test-support/active-schema-fixture.js";
+import { seedCanonicalAlbum } from "../../test-support/normalized-provider-fixtures.js";
+
+const { tempDir } = prepareActiveSchemaEnv("lyrics-reconcile");
+process.env.MUSIC_PATH = path.join(tempDir, "stereo");
+process.env.SPATIAL_PATH = path.join(tempDir, "spatial");
+process.env.VIDEO_PATH = path.join(tempDir, "video");
+process.env.DOWNLOAD_PATH = path.join(tempDir, "downloads");
+fs.mkdirSync(process.env.MUSIC_PATH, { recursive: true });
+
+const { db, dbModule } = await openActiveSchemaDb();
+const config = await import("../config/config.js");
+const reconcile = await import("./lyrics-reconcile.js");
+after(() => closeActiveSchemaDb(dbModule, tempDir));
+
+const meta = { role: "other" as const, commandId: 0 };
+
+function settings(saveLyrics: boolean, embedLyrics: boolean): void {
+  config.updateConfig("metadata", { ...config.getConfigSection("metadata"), save_lyrics: saveLyrics });
+  config.updateConfig("quality", { ...config.getConfigSection("quality"), embed_lyrics: embedLyrics, embed_cover: false });
+}
+
+/** An Apple-style ALAC: lyrics only in the file's own ©lyr tag, no sidecar, no provider row. */
+function appleAlac(file: string, lyrics: string | null): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  execFileSync("ffmpeg", ["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "alac",
+    ...(lyrics ? ["-metadata", `lyrics=${lyrics}`] : []), file]);
+}
+
+function seedTrackFile(filePath: string, editionId: number, n: number): number {
+  const artistId = (db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get("artist-lyr") as { id: number }).id;
+  return Number(db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, album_edition_id, file_path, filename, relative_path, library_root,
+      extension, codec, file_size, duration, file_type, library_slot, quality, canonical_track_mbid,
+      canonical_recording_mbid, canonical_release_mbid, canonical_release_group_mbid, canonical_artist_mbid)
+    VALUES (?, ?, ?, ?, ?, ?, 'm4a', 'ALAC', ?, 1, 'track', 'stereo', 'LOSSLESS', ?, ?, 'rel-lyr', 'rg-lyr', 'artist-lyr')
+  `).run(artistId, editionId, filePath, path.basename(filePath), path.relative(process.env.MUSIC_PATH!, filePath),
+    process.env.MUSIC_PATH, fs.statSync(filePath).size, `track-lyr-${n}`, `rec-lyr-${n}`).lastInsertRowid);
+}
+
+async function runPass(): Promise<{ written: number; removed: number; embedded: number }> {
+  const totals = { written: 0, removed: 0, embedded: 0 };
+  for (let ids = reconcile.listPendingLyricsFileIds(0, 100); ids.length > 0; ids = reconcile.listPendingLyricsFileIds(ids[ids.length - 1], 100)) {
+    const counts = await reconcile.reconcileLyricsBatch(ids, meta);
+    totals.written += counts.written;
+    totals.removed += counts.removed;
+    totals.embedded += counts.embedded;
+  }
+  return totals;
+}
+
+function indexedLyrics(): string[] {
+  return (db.prepare("SELECT file_path FROM LyricFiles ORDER BY file_path").all() as Array<{ file_path: string }>)
+    .map((row) => row.file_path);
+}
+
+test("lyrics sidecars follow save-lyrics: written from the embedded tag, removed with orphans when off, idempotent", async () => {
+  const { editionId } = seedCanonicalAlbum(db, {
+    artistMbid: "artist-lyr", artistName: "Lyric Artist", releaseGroupMbid: "rg-lyr", releaseMbid: "rel-lyr",
+    title: "Lyric Album",
+    tracks: [1, 2, 3].map((n) => ({ trackMbid: `track-lyr-${n}`, recordingMbid: `rec-lyr-${n}`, title: `Song ${n}`, position: n })),
+  });
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Lyric Album");
+  const plain = path.join(album, "01 - Song 1.m4a");
+  const synced = path.join(album, "02 - Song 2.m4a");
+  const none = path.join(album, "03 - Song 3.m4a");
+  appleAlac(plain, "First line\nSecond line");
+  appleAlac(synced, "[00:01.00]Timed line\n[00:02.50]Next line");
+  appleAlac(none, null);
+  [plain, synced, none].forEach((file, index) => seedTrackFile(file, editionId, index + 1));
+
+  settings(true, false);
+  const on = await runPass();
+  const plainSidecar = plain.replace(/\.m4a$/, ".txt");
+  const syncedSidecar = synced.replace(/\.m4a$/, ".lrc");
+  assert.equal(fs.readFileSync(plainSidecar, "utf8"), "First line\nSecond line\n", "plain tag lyrics become <stem>.txt");
+  assert.equal(fs.readFileSync(syncedSidecar, "utf8"), "[00:01.00]Timed line\n[00:02.50]Next line\n", "synced tag lyrics become <stem>.lrc");
+  assert.equal(fs.existsSync(none.replace(/\.m4a$/, ".txt")) || fs.existsSync(none.replace(/\.m4a$/, ".lrc")), false);
+  assert.equal(on.written, 2);
+  assert.deepEqual(indexedLyrics(), [plainSidecar, syncedSidecar]);
+  assert.deepEqual(reconcile.listPendingLyricsFileIds(0, 100), [], "every file is stamped");
+
+  db.prepare("UPDATE TrackFiles SET lyrics_state = NULL").run();
+  const again = await runPass();
+  assert.equal(again.written, 0, "a second pass writes nothing");
+  assert.deepEqual(indexedLyrics(), [plainSidecar, syncedSidecar]);
+
+  const orphan = none.replace(/\.m4a$/, ".lrc");
+  fs.writeFileSync(orphan, "[00:01.00]Stray sidecar\n");
+  settings(false, false);
+  const off = await runPass();
+  assert.equal(off.removed, 3, "both indexed sidecars and the unindexed orphan are removed");
+  for (const file of [plainSidecar, syncedSidecar, orphan]) assert.equal(fs.existsSync(file), false, file);
+  assert.deepEqual(indexedLyrics(), []);
+
+  db.prepare("UPDATE TrackFiles SET lyrics_state = NULL").run();
+  const offAgain = await runPass();
+  assert.deepEqual(offAgain, { written: 0, removed: 0, embedded: 0 }, "off stays off: nothing recreated");
+  assert.equal(fs.readdirSync(album).filter((name) => /\.(lrc|txt)$/.test(name)).length, 0);
+});
+
+test("embed-lyrics embeds sidecar lyrics into a file whose tag has none", async () => {
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Lyric Album");
+  const none = path.join(album, "03 - Song 3.m4a");
+  fs.writeFileSync(none.replace(/\.m4a$/, ".txt"), "Sidecar only\n");
+  settings(true, true);
+  db.prepare("UPDATE TrackFiles SET lyrics_state = NULL").run();
+
+  const result = await runPass();
+
+  assert.ok(result.embedded >= 1);
+  const { common } = await mm.parseFile(none);
+  assert.equal(common.lyrics?.map((entry) => entry.text).find(Boolean)?.trim(), "Sidecar only");
+});
