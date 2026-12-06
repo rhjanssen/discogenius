@@ -46,7 +46,7 @@ const QUALITY_UPDATE_KEYS = [
   "upgrade_existing_files",
   "convert_video_mp4",
   "extract_flac",
-  "convert_alac_to_flac",
+  "lossless_storage",
   "recompress_flac_level8",
   "flac_recompress_min_saving_percent",
   "flac_recompress_min_saving_kb",

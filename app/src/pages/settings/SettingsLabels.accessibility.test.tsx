@@ -26,7 +26,7 @@ describe("Settings control labels", () => {
           convertAlacToFlac
           onAudioQualityChange={vi.fn()}
           onIncludeSpatialChange={vi.fn()}
-          onConvertAlacToFlacChange={vi.fn()}
+          onConvertLosslessChange={vi.fn()}
         />
         <MetadataSourceSettingsSection
           catalogConfig={null}

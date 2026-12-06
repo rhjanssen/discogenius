@@ -22,7 +22,7 @@ import {
   queueRescanFoldersPass,
   queueUpdateLibraryMetadata,
   queueCheckUpgradesPass,
-  queueConvertAlacToFlac,
+  queueConvertLossless,
   queueBackfillReplayGain,
   queueCheckFlacCompression,
 } from "./scheduler.js";
@@ -363,9 +363,9 @@ export const COMMAND_DEFINITIONS = {
     isExclusive: false,
     isLongRunning: true,
   },
-  [CommandNames.ConvertAlacToFlac]: {
-    type: CommandNames.ConvertAlacToFlac,
-    name: "Convert ALAC to FLAC",
+  [CommandNames.ConvertLossless]: {
+    type: CommandNames.ConvertLossless,
+    name: "Store Lossless as FLAC",
     requiresDiskAccess: true,
     diskScope: "folder",
     isTypeExclusive: true,
@@ -677,16 +677,16 @@ const SYSTEM_TASK_DEFINITIONS = [
     run: () => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Manual }),
   },
   {
-    id: "convert-alac-to-flac",
+    id: "convert-lossless",
     kind: "scheduled",
-    commandName: "ConvertAlacToFlac",
-    name: "Convert ALAC to FLAC",
+    commandName: "ConvertLossless",
+    name: "Store Lossless as FLAC",
     description: "Repack stereo ALAC library files as FLAC (verified bit for bit), then rewrite their tags. Runs only while the setting is on.",
-    taskName: CommandNames.ConvertAlacToFlac,
+    taskName: CommandNames.ConvertLossless,
     category: "library",
     riskLevel: "medium",
     visibleInSystemTasks: true,
-    run: () => queueConvertAlacToFlac({ trigger: CommandTrigger.Manual }),
+    run: () => queueConvertLossless({ trigger: CommandTrigger.Manual }),
   },
   {
     id: "replaygain-backfill",

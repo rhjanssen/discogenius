@@ -166,8 +166,8 @@ export function formatJobType(job: JobLike): string {
         case "RetagFiles":
         case "ApplyRetags":
             return "Retag Files";
-        case "ConvertAlacToFlac":
-            return "Convert ALAC to FLAC";
+        case "ConvertLossless":
+            return "Store Lossless as FLAC";
         case "BackfillReplayGain":
             return "Measure ReplayGain";
         case "CheckFlacCompression":
@@ -328,7 +328,7 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
                 'RetagArtist',
                 'RetagFiles',
                 'ApplyRetags',
-                'ConvertAlacToFlac',
+                'ConvertLossless',
                 'BackfillReplayGain',
                 'CheckFlacCompression',
             ].includes(type);

@@ -36,7 +36,7 @@ import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { evaluateAcquisitionDownload } from "../music/acquisition-download-command.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
-import { alacConversionEnabled, repackStagedAlacAsFlac, type CarriedReplayGain } from "./alac-flac-encoder.js";
+import { losslessStorageEnabled, repackStagedLosslessAsFlac, type CarriedReplayGain } from "./lossless-flac-encoder.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { recordArtworkMaterializeFollowUp } from "../metadata/artwork-materialize-followup.js";
 
@@ -744,7 +744,7 @@ async function prepareWorkspaceForLibraryProfile(
      * download was wrong for this library, and that is a failure worth having.
      */
     const satisfying = assessed.filter(({ decision }) => decision.accepted && decision.importedQuality);
-    const convertAlac = alacConversionEnabled();
+    const convertLossless = losslessStorageEnabled();
     if (satisfying.length === 0) {
         const first = assessed[0];
         throw new Error(
@@ -766,7 +766,7 @@ async function prepareWorkspaceForLibraryProfile(
             continue;
         }
         const result = await transcodeForQualityProfile(filePath, decision, { isCancelled });
-        const repacked = convertAlac ? await repackStagedAlacAsFlac(result.outputPath, { isCancelled }) : null;
+        const repacked = convertLossless ? await repackStagedLosslessAsFlac(result.outputPath, { isCancelled }) : null;
         const outputPath = repacked?.outputPath ?? result.outputPath;
         const providerKey = path.basename(outputPath, path.extname(outputPath));
         outcomes.set(providerKey, {

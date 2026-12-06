@@ -41,7 +41,7 @@ import type {
     RetagFilesCommand,
     SeedVideoCommand,
     UpdateLibraryMetadataCommand,
-    ConvertAlacToFlacCommand,
+    ConvertLosslessCommand,
     BackfillReplayGainCommand,
     CheckFlacCompressionCommand,
 } from "./command-bodies.js";
@@ -81,7 +81,7 @@ export interface CommandBodyMap {
     [CommandNames.CleanupTempFiles]: CleanupTempFilesCommand;
     [CommandNames.CleanupLibrary]: CleanupLibraryCommand;
     [CommandNames.UpdateLibraryMetadata]: UpdateLibraryMetadataCommand;
-    [CommandNames.ConvertAlacToFlac]: ConvertAlacToFlacCommand;
+    [CommandNames.ConvertLossless]: ConvertLosslessCommand;
     [CommandNames.BackfillReplayGain]: BackfillReplayGainCommand;
     [CommandNames.CheckFlacCompression]: CheckFlacCompressionCommand;
     [CommandNames.ImportProviderArtists]: ImportProviderArtistsCommand;

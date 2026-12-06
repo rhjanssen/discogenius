@@ -43,12 +43,13 @@ export function isRotationalPath(dir: string): boolean {
   return true;
 }
 
-/** Setting `quality.file_pass_workers`, or half the threads (at most 4 on a rotational library). */
-export function filePassWorkerCount(libraryRoot: string | undefined): number {
+/** Setting `quality.file_pass_workers`, or half the threads (at most 4 when a library root is rotational). */
+export function filePassWorkerCount(libraryRoots: readonly string[]): number {
   const threads = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
   const configured = getConfigSection("quality").file_pass_workers ?? 0;
   if (configured >= 1) return Math.min(Math.floor(configured), Math.max(1, threads));
-  return automaticWorkerCount(threads, libraryRoot ? isRotationalPath(libraryRoot) : true);
+  const rotational = libraryRoots.length === 0 || libraryRoots.some((root) => isRotationalPath(root));
+  return automaticWorkerCount(threads, rotational);
 }
 
 export function filePassScratchRoot(): string {

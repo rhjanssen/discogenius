@@ -18,7 +18,7 @@ export interface AudioQualitySettingsSectionProps {
     convertAlacToFlac: boolean;
     onAudioQualityChange: (quality: AudioQualityValue) => void | Promise<void>;
     onIncludeSpatialChange: (includeSpatial: boolean) => void | Promise<void>;
-    onConvertAlacToFlacChange: (convert: boolean) => void | Promise<void>;
+    onConvertLosslessChange: (convert: boolean) => void | Promise<void>;
 }
 
 const MEDIA = {
@@ -137,7 +137,7 @@ export const AudioQualitySettingsSection = ({
     convertAlacToFlac,
     onAudioQualityChange,
     onIncludeSpatialChange,
-    onConvertAlacToFlacChange,
+    onConvertLosslessChange,
 }: AudioQualitySettingsSectionProps) => {
     const styles = useStyles();
 
@@ -199,7 +199,7 @@ export const AudioQualitySettingsSection = ({
                         <Switch
                             aria-label="Convert ALAC to FLAC"
                             checked={convertAlacToFlac}
-                            onChange={(_, data) => onConvertAlacToFlacChange(data.checked)}
+                            onChange={(_, data) => onConvertLosslessChange(data.checked)}
                         />
                     </div>
                 </div>

@@ -8,10 +8,12 @@ import { getConfigSection } from "../config/config.js";
 import { resolveFfmpegBinary, resolveFfprobeBinary } from "./audioUtils.js";
 import { backgroundCommand } from "./file-pass-pool.js";
 import { readFlacStreamInfo } from "./flac-stream-info.js";
+import { carryMediaTags } from "./media-tag-io.js";
 
 const execFileAsync = promisify(execFile);
 
-export interface AlacStream {
+export interface LosslessStream {
+  codec: string;
   channels: number;
   bitsPerSample: 16 | 24;
   sampleRate: number;
@@ -25,19 +27,17 @@ export interface CarriedReplayGain {
 }
 
 export interface EncodedFlac {
-  /** Verified FLAC written next to the source under a hidden temporary name. */
+  /** Verified FLAC, tags carried over from the source. */
   temporaryPath: string;
   md5: string;
-  stream: AlacStream;
+  stream: LosslessStream;
 }
 
-/**
- * The FLAC starts without tags; Discogenius writes them from its own metadata.
- * With "Write media tags" off it may not, so nothing is converted.
- */
-export function alacConversionEnabled(): boolean {
-  return getConfigSection("quality").convert_alac_to_flac !== false
-    && getConfigSection("metadata").write_audio_tags_policy !== "no";
+/** Integer PCM sources "Always store lossless audio as FLAC" repacks. FLAC is a source only for recompress. */
+const LOSSLESS_SOURCE_CODECS = new Set(["alac", "pcm_s16le", "pcm_s16be", "pcm_s24le", "pcm_s24be", "wavpack", "ape"]);
+
+export function losslessStorageEnabled(): boolean {
+  return getConfigSection("quality").lossless_storage === "flac";
 }
 
 export function flacBinary(): string {
@@ -45,29 +45,33 @@ export function flacBinary(): string {
 }
 
 /**
- * The audio stream when the file is stereo (or mono) ALAC this repack may
- * convert. Anything else (AAC, E-AC-3 / Atmos, multichannel, 20/32-bit ALAC)
- * returns null and is left alone.
+ * The audio stream when the file is mono or stereo 16/24-bit integer lossless
+ * audio this repack may convert. Lossy codecs, E-AC-3 / TrueHD (Atmos), more
+ * than two channels, float or 32-bit PCM return null and are left alone.
  */
-export async function probeConvertibleAlac(filePath: string): Promise<AlacStream | null> {
+export async function probeLosslessSource(
+  filePath: string,
+  options: { includeFlac?: boolean } = {},
+): Promise<LosslessStream | null> {
   const { stdout } = await execFileAsync(resolveFfprobeBinary(), [
     "-v", "error",
     "-select_streams", "a",
-    "-show_entries", "stream=codec_name,channels,sample_rate,bits_per_raw_sample",
+    "-show_entries", "stream=codec_name,channels,sample_rate,bits_per_sample,bits_per_raw_sample",
     "-of", "json",
     filePath,
   ], { windowsHide: true, maxBuffer: 1024 * 1024 });
   const streams = (JSON.parse(stdout) as { streams?: Array<Record<string, unknown>> }).streams ?? [];
   if (streams.length !== 1) return null;
   const [stream] = streams;
+  const codec = String(stream.codec_name ?? "");
   const channels = Number(stream.channels);
-  const bits = Number(stream.bits_per_raw_sample);
+  const bits = Number(stream.bits_per_raw_sample) || Number(stream.bits_per_sample);
   const sampleRate = Number(stream.sample_rate);
-  if (stream.codec_name !== "alac") return null;
+  if (!LOSSLESS_SOURCE_CODECS.has(codec) && !(options.includeFlac && codec === "flac")) return null;
   if (!(channels === 1 || channels === 2)) return null;
   if (bits !== 16 && bits !== 24) return null;
   if (!Number.isSafeInteger(sampleRate) || sampleRate <= 0) return null;
-  return { channels, bitsPerSample: bits, sampleRate };
+  return { codec, channels, bitsPerSample: bits, sampleRate };
 }
 
 /** ReplayGain the source already carries (MP4 freeform atoms), if any. */
@@ -98,11 +102,12 @@ function waitForExit(child: ReturnType<typeof spawn>, label: string, stderr: () 
  * Decode once with ffmpeg to raw PCM, encode with libFLAC (`flac -8 -V`, which
  * decodes every frame back and compares), and hash the same PCM in-process.
  * The FLAC STREAMINFO MD5 must equal that hash, so the output holds exactly the
- * samples the ALAC decodes to. No tags are copied; the caller writes them.
+ * samples the source decodes to. Then tags, lyrics and pictures are copied
+ * from the source; the caller's retag rewrites Discogenius' own tags.
  */
-export async function encodeAlacAsFlac(
+export async function encodeLosslessAsFlac(
   inputPath: string,
-  stream: AlacStream,
+  stream: LosslessStream,
   options: { isCancelled?: () => boolean; outputPath?: string; lowPriority?: boolean } = {},
 ): Promise<EncodedFlac> {
   const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -147,17 +152,21 @@ export async function encodeAlacAsFlac(
     : null;
   try {
     await Promise.all([
-      waitForExit(decoder, "ffmpeg ALAC decode", () => decoderErr),
+      waitForExit(decoder, `ffmpeg ${stream.codec} decode`, () => decoderErr),
       waitForExit(encoder, "flac encode", () => encoderErr),
     ]);
-    if (options.isCancelled?.()) throw new Error("ALAC to FLAC conversion cancelled");
+    if (options.isCancelled?.()) throw new Error("FLAC encode cancelled");
     const md5 = hash.digest("hex");
     const info = readFlacStreamInfo(temporaryPath);
     if (info.md5 !== md5) {
-      throw new Error(`FLAC verification failed for ${path.basename(inputPath)}: STREAMINFO MD5 ${info.md5} != decoded ALAC ${md5}`);
+      throw new Error(`FLAC verification failed for ${path.basename(inputPath)}: STREAMINFO MD5 ${info.md5} != decoded source ${md5}`);
     }
     if (info.bitsPerSample !== stream.bitsPerSample || info.sampleRate !== stream.sampleRate || info.channels !== stream.channels) {
       throw new Error(`FLAC verification failed for ${path.basename(inputPath)}: stream format changed`);
+    }
+    await carryMediaTags(inputPath, temporaryPath);
+    if (readFlacStreamInfo(temporaryPath).md5 !== md5) {
+      throw new Error(`FLAC verification failed for ${path.basename(inputPath)}: tag copy changed the audio`);
     }
     return { temporaryPath, md5, stream };
   } catch (error) {
@@ -169,17 +178,18 @@ export async function encodeAlacAsFlac(
 }
 
 /**
- * Repack a staged download (not yet a library row) in place: `<stem>.m4a`
- * becomes `<stem>.flac`. Returns null when the file is not convertible ALAC.
+ * Repack a staged import (not yet a library row) in place: `<stem>.m4a`,
+ * `.wav`, `.aiff`, `.wv` or `.ape` becomes `<stem>.flac`. Returns null when the
+ * file is not convertible lossless audio.
  */
-export async function repackStagedAlacAsFlac(
+export async function repackStagedLosslessAsFlac(
   filePath: string,
   options: { isCancelled?: () => boolean } = {},
 ): Promise<{ outputPath: string; replayGain: CarriedReplayGain | null } | null> {
-  const stream = await probeConvertibleAlac(filePath);
+  const stream = await probeLosslessSource(filePath);
   if (!stream) return null;
   const replayGain = await readCarriedReplayGain(filePath);
-  const encoded = await encodeAlacAsFlac(filePath, stream, options);
+  const encoded = await encodeLosslessAsFlac(filePath, stream, options);
   const outputPath = `${filePath.slice(0, filePath.length - path.extname(filePath).length)}.flac`;
   if (fs.existsSync(outputPath)) {
     fs.rmSync(encoded.temporaryPath, { force: true });

@@ -12,7 +12,7 @@ import {
   withJobScratch,
 } from "./file-pass-pool.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
-import { retagUnderDiskAdmission } from "./alac-flac-library-conversion.js";
+import { retagUnderDiskAdmission } from "./lossless-library-conversion.js";
 
 export const REPLAYGAIN_TAG_KEYS: ReadonlySet<string> = new Set([
   "replaygain_track_gain",
@@ -38,11 +38,6 @@ export function replayGainBackfillEnabled(): boolean {
 
 export function countPendingReplayGainAlbums(): number {
   return (db.prepare(`SELECT COUNT(DISTINCT album_edition_id) AS count FROM TrackFiles WHERE ${PENDING}`)
-    .get() as { count: number }).count;
-}
-
-export function countPendingReplayGainFiles(): number {
-  return (db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles WHERE ${PENDING}`)
     .get() as { count: number }).count;
 }
 
@@ -86,8 +81,7 @@ export function parseRsgainOutput(stdout: string, files: string[]): ReplayGainMe
 /**
  * EBU R128 track and album measurement, ReplayGain 2.0 (-18 LUFS, sample
  * peak), the rsgain defaults. Scan-only: rsgain's default tag mode writes
- * nothing. Runs in the idle I/O class at the lowest CPU priority so downloads
- * and imports keep the disk.
+ * nothing. Reads scratch copies at low CPU and I/O priority.
  */
 export async function measureReplayGain(files: string[], isCancelled?: () => boolean): Promise<ReplayGainMeasurement[]> {
   const args = ["custom", "--album", "--output", "--quiet", "--", ...files];

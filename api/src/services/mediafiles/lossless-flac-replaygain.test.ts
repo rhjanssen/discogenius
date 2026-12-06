@@ -16,8 +16,8 @@ fs.mkdirSync(process.env.MUSIC_PATH, { recursive: true });
 
 const { db, dbModule } = await openActiveSchemaDb();
 const config = await import("../config/config.js");
-const conversion = await import("./alac-flac-library-conversion.js");
-const encoder = await import("./alac-flac-encoder.js");
+const conversion = await import("./lossless-library-conversion.js");
+const encoder = await import("./lossless-flac-encoder.js");
 const replayGain = await import("./replaygain-backfill.js");
 const report = await import("./flac-compression-report.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
