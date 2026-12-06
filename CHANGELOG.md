@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.0] - 2026-12-06
+
+### Fixed
+
+- SQLite write congestion: a free writer lock is no longer held back for a queued writer whose thread is busy (after 50 ms any waiter may take it), so imports, heartbeats and the scheduler no longer convoy for minutes. Lease and heartbeat renewals go ahead of ordinary writes, so healthy downloads are no longer requeued by the watchdog.
+- Artwork selection/fallback and lyric sidecar index writes are batched under one writer grant; file size and mtime are read before the write lock on every library-file upsert.
+- Check Upgrades no longer waits behind completed downloads awaiting disk admission.
+
+### Changed
+
+- `/api/health` and System status share one diagnostics snapshot for 10 s and use existence checks instead of full-table counts.
+- 2.30 plan added at `docs/plans/2.30.md`.
+
 ## [2.29.1] - 2026-12-05
 
 ### Changed
