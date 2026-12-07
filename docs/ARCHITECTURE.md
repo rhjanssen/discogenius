@@ -100,10 +100,12 @@ is synchronous). It copies the part that actually prevents `database is locked`:
 - **Command, download, and WAL workers** take the mutex with `Atomics.wait`
   (they can block; they are not the HTTP loop).
 - **HTTP and scheduler writes** take it with `Atomics.waitAsync` via
-  `withDbWrite` / `runWithAsyncBusyRetry`, so the event loop stays free while
+  `withSqliteWriteGate` / `withDbWrite`, so the event loop stays free while
   they wait their turn.
-- **SQLite `busy_timeout` is Lidarr's 1000ms on every connection**, as a
-  backstop only. Do not add per-route SQLITE_BUSY retry loops.
+- **SQLite `busy_timeout` is `0` on the main thread** (`api/src/database.ts`) so
+  an unguarded synchronous write fails fast with `SQLITE_BUSY` instead of
+  stalling HTTP and `/ping`; worker connections use a bounded timeout as a
+  backstop only. Do not add per-route `SQLITE_BUSY` retry loops.
 - **Chunked catalog writes** still commit in bounded chunks so one refresh
   cannot hold the mutex for tens of seconds.
 - **Bounded WAL** (`journal_size_limit`, `wal_autocheckpoint`, WAL maintenance
