@@ -36,15 +36,25 @@ function errorText(error: unknown): string {
 }
 
 const IMPORT_YIELD_POLL_MS = 1_000;
+export const IMPORT_YIELD_MAX_WAIT_MS = 30_000;
 
 /**
  * Before a job starts, step aside while a finished download waits for its
- * import. No pause otherwise: the HDD permit already orders the disk work.
+ * import, bounded so a stranded handoff cannot starve maintenance forever.
  */
-async function yieldToPendingImports(job: CommandModel): Promise<void> {
+export async function yieldToPendingImports(
+  job: CommandModel,
+  options: { pollMs?: number; maxWaitMs?: number } = {},
+): Promise<boolean> {
+  const pollMs = Math.max(1, options.pollMs ?? IMPORT_YIELD_POLL_MS);
+  const maxWaitMs = Math.max(0, options.maxWaitMs ?? IMPORT_YIELD_MAX_WAIT_MS);
+  const deadline = Date.now() + maxWaitMs;
   while (hasPendingImportHandoff() && !cancelled(job)) {
-    await new Promise((resolve) => setTimeout(resolve, IMPORT_YIELD_POLL_MS));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, remaining)));
   }
+  return true;
 }
 
 function libraryRoots(): string[] {

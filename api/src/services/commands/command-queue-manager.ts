@@ -1051,7 +1051,8 @@ ${orderBy}
 
     /** The download keeps its queue identity while its import takes the shared
      * disk slot. Check and reserve atomically against scheduler claims. */
-    static claimImportForExecution(id: number, workerId: string): boolean {
+    static claimImportForExecution(id: number, workerId: string, now: Date = new Date()): boolean {
+        const nowTimestamp = now.toISOString();
         return db.transaction(() => {
             const job = this.get(id);
             if (!job || job.status !== "started" || job.worker_id !== workerId || job.progress_phase === "importing") return false;
@@ -1067,8 +1068,19 @@ ${orderBy}
             // disk command (move artist, cleanup) still gets this yield.
             const diskTypes = NON_DOWNLOAD_COMMAND_NAMES.filter(name => commandDiskScope(CommandManager.getDefinition(name)) === "global");
             if (diskTypes.length === 0) {
-                return db.prepare(`UPDATE commands SET progress_phase = 'importing', blocked_reason = NULL
-                    WHERE id = ? AND status = 'started' AND worker_id = ?`).run(id, workerId).changes === 1;
+                return db.prepare(`UPDATE commands
+                    SET progress_phase = 'importing',
+                        blocked_reason = NULL,
+                        last_progress_at = ?,
+                        heartbeat_at = ?,
+                        updated_at = ?
+                    WHERE id = ? AND status = 'started' AND worker_id = ?`).run(
+                    nowTimestamp,
+                    nowTimestamp,
+                    nowTimestamp,
+                    id,
+                    workerId,
+                ).changes === 1;
             }
             const waiting = db.prepare(`
                 SELECT * FROM commands WHERE status = 'queued'
@@ -1084,8 +1096,19 @@ ${orderBy}
                     excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
                 }).canStart) return false;
             }
-            return db.prepare(`UPDATE commands SET progress_phase = 'importing', blocked_reason = NULL
-                WHERE id = ? AND status = 'started' AND worker_id = ?`).run(id, workerId).changes === 1;
+            return db.prepare(`UPDATE commands
+                SET progress_phase = 'importing',
+                    blocked_reason = NULL,
+                    last_progress_at = ?,
+                    heartbeat_at = ?,
+                    updated_at = ?
+                WHERE id = ? AND status = 'started' AND worker_id = ?`).run(
+                nowTimestamp,
+                nowTimestamp,
+                nowTimestamp,
+                id,
+                workerId,
+            ).changes === 1;
         })();
     }
 

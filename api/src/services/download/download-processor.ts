@@ -532,6 +532,11 @@ const DOWNLOAD_RECOVERY_MAX_ATTEMPTS = readIntEnv(
     3,
     1,
 );
+export const IMPORT_REPARK_MAX_ATTEMPTS = readIntEnv(
+    'DISCOGENIUS_IMPORT_REPARK_MAX_ATTEMPTS',
+    3,
+    1,
+);
 const DOWNLOAD_RECOVERY_RETRY_MS = readIntEnv(
     'DISCOGENIUS_DOWNLOAD_RECOVERY_RETRY_MS',
     5_000,
@@ -554,6 +559,8 @@ type DurableImportHandoff = {
     /** 1 = this attempt writes libraryMutationStartedAt before its first file change. */
     mutationCheckpoint?: number;
     libraryMutationStartedAt?: string | null;
+    /** Number of times recovery reparked this import after an interruption. */
+    reparkCount?: number;
 };
 
 type InterruptedDownloadRow = {
@@ -561,6 +568,7 @@ type InterruptedDownloadRow = {
     name: (typeof DOWNLOAD_OR_IMPORT_COMMAND_NAMES)[number];
     worker_id: string | null;
     attempt: number;
+    progress_phase: string | null;
     payload: string | Record<string, unknown> | null;
 };
 
@@ -592,29 +600,36 @@ function isUntouchedInterruptedImport(payload: Record<string, any>): boolean {
         && Boolean(handoff.importPayload);
 }
 
-/** Put an untouched import back in its parked importPending shape, ownerless,
- * so the scheduler re-adopts it on the same attempt. */
-function reparkUntouchedImport(id: number, payload: Record<string, any>): boolean {
+/** Put an interrupted import back in its parked importPending shape, ownerless,
+ * so the scheduler re-adopts it on the same attempt. Bounded by IMPORT_REPARK_MAX_ATTEMPTS. */
+function reparkUntouchedImport(id: number, payload: Record<string, any>, now: Date): boolean {
     const handoff = payload.downloadImportHandoff as DurableImportHandoff;
+    const reparkCount = (Number(handoff.reparkCount) || 0) + 1;
+    const nowTimestamp = now.toISOString();
     const next = {
         ...payload,
         downloadState: { ...(payload.downloadState || {}), state: 'importPending', statusMessage: 'Waiting to import' },
-        downloadImportHandoff: { ...handoff, executionStartedAt: null },
+        downloadImportHandoff: {
+            ...handoff,
+            executionStartedAt: null,
+            libraryMutationStartedAt: null,
+            reparkCount,
+        },
     };
     const result = db.prepare(`
         UPDATE commands
         SET payload = ?, worker_id = NULL, lease_expires_at = NULL,
             progress_phase = 'waiting to import', blocked_reason = 'waiting on import slot',
-            updated_at = ?
+            last_progress_at = ?, updated_at = ?
         WHERE id = ? AND status = 'started'
-    `).run(JSON.stringify(next), new Date().toISOString(), id);
+    `).run(JSON.stringify(next), nowTimestamp, nowTimestamp, id);
     return result.changes === 1;
 }
 
-function isParkedImportPending(payload: Record<string, any>): boolean {
+function isParkedImportPending(payload: Record<string, any>, progressPhase?: string | null): boolean {
     const state = String(payload.downloadState?.state || '');
     const handoff = payload.downloadImportHandoff as DurableImportHandoff | undefined;
-    return state === 'importPending' && !handoff?.executionStartedAt;
+    return state === 'importPending' && !handoff?.executionStartedAt && progressPhase !== 'importing';
 }
 
 /**
@@ -622,14 +637,15 @@ function isParkedImportPending(payload: Record<string, any>): boolean {
  *
  * Provider downloads and import handoffs are resumed. Organize moves whatever
  * is still in the workspace and replaces a destination that is already there,
- * so an interrupted import is run again instead of left half-applied.
+ * so an interrupted import is run again instead of left half-applied, up to
+ * IMPORT_REPARK_MAX_ATTEMPTS before failing cleanly for operator retry.
  */
 export function recoverInterruptedDownloadAttempts(
     reason: string,
     now: Date = new Date(),
 ): { requeued: number; failed: number; ignored: number } {
     const rows = db.prepare(`
-        SELECT id, name, worker_id, attempt, payload
+        SELECT id, name, worker_id, attempt, progress_phase, payload
         FROM commands
         WHERE status = 'started'
           AND name IN (${DOWNLOAD_OR_IMPORT_COMMAND_NAMES.map(() => '?').join(',')})
@@ -642,15 +658,22 @@ export function recoverInterruptedDownloadAttempts(
 
     for (const row of rows) {
         const payload = parseCommandPayload(row.payload);
-        if (isParkedImportPending(payload)) {
+        if (isParkedImportPending(payload, row.progress_phase)) {
             // The scheduler re-adopts this handoff in place. Requeueing it would
             // burn an attempt and leave status='queued', which is the only shape
             // the old recovery claim could see.
             continue;
         }
 
-        if (isUntouchedInterruptedImport(payload)) {
-            if (reparkUntouchedImport(row.id, payload)) requeued += 1;
+        const handoff = payload.downloadImportHandoff as DurableImportHandoff | undefined;
+        const reparkCount = Number(handoff?.reparkCount) || 0;
+        const claimedBeforeStart = row.progress_phase === 'importing' && Boolean(handoff?.importPayload);
+        const interruptedImport = isUntouchedInterruptedImport(payload)
+            || isUnsafeInterruptedImport(payload)
+            || claimedBeforeStart;
+
+        if (interruptedImport && handoff?.importPayload && reparkCount < IMPORT_REPARK_MAX_ATTEMPTS) {
+            if (reparkUntouchedImport(row.id, payload, now)) requeued += 1;
             else ignored += 1;
             continue;
         }
@@ -668,33 +691,46 @@ export function recoverInterruptedDownloadAttempts(
             }
         }
 
-        const handoff = payload.downloadImportHandoff as DurableImportHandoff | undefined;
-        if (isUnsafeInterruptedImport(payload) && handoff?.importPayload && reparkUntouchedImport(row.id, payload)) {
-            requeued += 1;
-            continue;
+        const currentAttempt = Math.max(1, Number(row.attempt) || 1);
+        const failReason = interruptedImport && reparkCount >= IMPORT_REPARK_MAX_ATTEMPTS
+            ? `${reason}; import was interrupted ${reparkCount} time(s) and failed cleanly so it can be retried`
+            : interruptedImport
+                ? `${reason}; import execution may have partially mutated library files and was not replayed`
+                : reason;
+
+        if (interruptedImport) {
+            const failedPayload = {
+                ...payload,
+                downloadState: {
+                    ...(payload.downloadState || {}),
+                    state: 'importFailed',
+                    statusMessage: failReason,
+                },
+            };
+            db.prepare(`
+                UPDATE commands
+                SET payload = ?
+                WHERE id = ? AND status = 'started' AND worker_id = ?
+            `).run(JSON.stringify(failedPayload), row.id, owner);
         }
 
-        const unsafeImport = isUnsafeInterruptedImport(payload);
-        const currentAttempt = Math.max(1, Number(row.attempt) || 1);
         const recovery = CommandQueueManager.recoverOwnedCommand({
             id: row.id,
             workerId: owner,
-            reason: unsafeImport
-                ? `${reason}; import execution may have partially mutated library files and was not replayed`
-                : reason,
+            reason: failReason,
             // Setting maxAttempts to the current attempt makes the recovery API
-            // take its visible poison/fail branch for unsafe partial imports.
+            // take its visible poison/fail branch for capped/unsafe imports.
             // Parked importPending rows are skipped above and never reach this call.
-            maxAttempts: unsafeImport
+            maxAttempts: interruptedImport
                 ? currentAttempt
                 : DOWNLOAD_RECOVERY_MAX_ATTEMPTS,
-            retryDelayMs: unsafeImport ? 0 : DOWNLOAD_RECOVERY_RETRY_MS,
+            retryDelayMs: interruptedImport ? 0 : DOWNLOAD_RECOVERY_RETRY_MS,
             now,
         });
         if (recovery.outcome === 'requeued') requeued += 1;
         else if (recovery.outcome === 'failed') {
             failed += 1;
-            if (unsafeImport) queueImportTagRepair(row.id, payload);
+            if (interruptedImport) queueImportTagRepair(row.id, payload);
         }
         else ignored += 1;
     }
@@ -1002,11 +1038,14 @@ export class DownloadProcessor {
             return this.explicitlyCancelledDownloads.has(commandId);
         };
 
-        const readyAt = Date.parse((command.payload as { downloadImportHandoff?: DurableImportHandoff }).downloadImportHandoff?.readyAt ?? "");
+        const existingHandoff = (command.payload as { downloadImportHandoff?: DurableImportHandoff }).downloadImportHandoff;
+        const readyAt = Date.parse(existingHandoff?.readyAt ?? "");
         const importWaitMs = Number.isFinite(readyAt) ? Math.max(0, Date.now() - readyAt) : 0;
         const importPromise = (async () => {
             try {
                 const handoff: DurableImportHandoff = {
+                    ...(existingHandoff?.readyAt ? { readyAt: existingHandoff.readyAt } : {}),
+                    ...(existingHandoff?.reparkCount ? { reparkCount: existingHandoff.reparkCount } : {}),
                     importPayload,
                     resolved,
                     executionStartedAt: new Date().toISOString(),
@@ -1703,6 +1742,7 @@ export class DownloadProcessor {
             SET status = 'started',
                 worker_id = ?,
                 heartbeat_at = ?,
+                last_progress_at = ?,
                 lease_expires_at = ?,
                 started_at = COALESCE(started_at, ?),
                 blocked_reason = COALESCE(blocked_reason, 'waiting on import slot'),
@@ -1726,6 +1766,7 @@ export class DownloadProcessor {
               )
         `).run(
             workerId,
+            heartbeat,
             heartbeat,
             expires,
             heartbeat,
@@ -1880,11 +1921,21 @@ export class DownloadProcessor {
             // One refusal must not stop the handoff behind it. Disk admission
             // is global, but a single reserved or foreign head used to break
             // the loop and leave every later import unscheduled.
-            if (!CommandQueueManager.claimImportForExecution(entry.commandId, entry.workerId)) {
+            if (!CommandQueueManager.claimImportForExecution(entry.commandId, entry.workerId, now)) {
                 deferred.push(entry);
                 continue;
             }
-            this.dispatchImportPhase(entry);
+            try {
+                this.dispatchImportPhase(entry);
+            } catch (error) {
+                console.error(`[DOWNLOAD-PROCESSOR] Failed to dispatch import #${entry.commandId}:`, error);
+                this.releaseStuckImportReservation(entry.commandId, entry.workerId);
+                deferred.push(entry);
+                continue;
+            }
+            if (!this.activeImports.has(entry.commandId)) {
+                this.releaseStuckImportReservation(entry.commandId, entry.workerId);
+            }
         }
         const seen = new Set(this.pendingImports.map((entry) => entry.commandId));
         for (const entry of deferred) {
@@ -3664,8 +3715,12 @@ export class DownloadProcessor {
                 await activeImport?.promise;
             }
         } else if (currentJob.status === 'queued' || currentJob.status === 'started') {
-            CommandQueueManager.cancel(commandId);
-            DownloadWaitQueue.removeByCommandId(commandId);
+            this.pendingImports = this.pendingImports.filter((entry) => entry.commandId !== commandId);
+            this.attemptOwners.delete(commandId);
+            await withSqliteWriteGate(() => {
+                CommandQueueManager.cancel(commandId);
+                DownloadWaitQueue.removeByCommandId(commandId);
+            }, 'download:cancel');
         }
     }
 
@@ -3964,6 +4019,21 @@ export class DownloadProcessorWorkerProxy {
     }
 
     async cancelJob(commandId: number): Promise<void> {
+        // When no download worker thread is alive (recovery backoff or before
+        // init), cancelling directly in SQLite is safe and lets operators
+        // unblock a stranded import instead of silently no-oping.
+        if (!this.worker && (this.recoveryReason || !this.initialized)) {
+            await withSqliteWriteGate(() => {
+                const current = CommandQueueManager.get(commandId);
+                if (!current || (current.status !== 'queued' && current.status !== 'started')) return;
+                CommandQueueManager.cancel(commandId);
+                DownloadWaitQueue.removeByCommandId(commandId);
+            }, 'download:cancel-offline');
+            return;
+        }
+        if (this.recoveryReason || this.watchdogTerminationReason) {
+            throw Object.assign(new Error('Downloads are restarting; try again shortly'), { status: 503 });
+        }
         await this.request('cancelJob', commandId);
     }
 
@@ -3993,7 +4063,7 @@ export class DownloadProcessorWorkerProxy {
             return Promise.resolve();
         }
         if (kind !== 'initialize' && this.recoveryReason) {
-            if (kind === 'processQueue' || kind === 'cancelJob') return Promise.resolve();
+            if (kind === 'processQueue') return Promise.resolve();
             return Promise.reject(Object.assign(new Error('Downloads are restarting; try again shortly'), { status: 503 }));
         }
 

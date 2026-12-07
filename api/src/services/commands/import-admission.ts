@@ -107,11 +107,16 @@ export function listStrandedImportHandoffs(now: Date = new Date(), stallMs = imp
 }
 
 /** Manual disk work gets first admission, but cannot indefinitely overtake
- * bytes that already finished downloading. Running work is never preempted. */
+ * bytes that already finished downloading. Running work is never preempted.
+ * Only live leases count; a dead or stranded worker lease must not starve
+ * maintenance commands indefinitely. */
 export function hasAgedImportHandoff(): boolean {
     return Boolean(db.prepare(`
-        SELECT 1 FROM commands
+        SELECT 1
+        FROM commands INDEXED BY idx_commands_status_name_started
         WHERE status = 'started' AND worker_id IS NOT NULL
+          AND lease_expires_at IS NOT NULL
+          AND julianday(lease_expires_at) > julianday('now')
           AND name IN (${DOWNLOAD_COMMAND_NAMES.map(() => '?').join(',')})
           AND json_valid(payload)
           AND json_extract(payload, '$.downloadState.state') = 'importPending'
@@ -121,13 +126,16 @@ export function hasAgedImportHandoff(): boolean {
     `).get(...DOWNLOAD_COMMAND_NAMES));
 }
 
-/** Any finished download waiting for its import slot, regardless of age.
+/** Any finished download with a live owner waiting for its import slot.
  * Long-running file batches use this to hand the disk over promptly instead of
  * holding it for a fixed slice or re-queuing on a fixed small budget. */
 export function hasPendingImportHandoff(): boolean {
     return Boolean(db.prepare(`
-        SELECT 1 FROM commands
+        SELECT 1
+        FROM commands INDEXED BY idx_commands_status_name_started
         WHERE status = 'started' AND worker_id IS NOT NULL
+          AND lease_expires_at IS NOT NULL
+          AND julianday(lease_expires_at) > julianday('now')
           AND name IN (${DOWNLOAD_COMMAND_NAMES.map(() => '?').join(',')})
           AND json_valid(payload)
           AND json_extract(payload, '$.downloadState.state') = 'importPending'

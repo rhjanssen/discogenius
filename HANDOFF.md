@@ -1,16 +1,19 @@
 # Session Handoff
 
-- **Issue**: #235 (2.30.x → 3.0 prep), synced with `main` (`1f6c7f03`, release 2.30.4).
-- **Merged PRs**:
-  - PR 1 (#239): slow endpoints, matcher replay, unmatched artists index, write-batch cap, `/queue/details` removal.
-  - PR 2 (#240): `ConvertLossless` hands each pool worker a whole album.
-  - PR 4 (#237): `docs/handover/deduplication-review.md` baseline audit.
-  - PR 5 (#238): `docs/handover/` architecture, known issues, and Fluent 3.0 UI plan.
-- **Open PRs (ready for review)**:
-  - **PR 3 (#241, `agent/issue-235-cleanup`)**: dead code, unused curation paths (`lockedEditionIds`/`locked_selection`, `reasonByReleaseGroupId`, `releasableFileEditionIds`), dead modules (`scan-policy.ts`, `playback-segment-worker.ts`, `artist-coverage-optimizer.ts`, `response.ts`), unused util exports, and stale doc fixes (`ARCHITECTURE.md`, `STREAMING_PROVIDER_PLUGIN_CONTRACT.md`, `ULTRABLUR_DOCUMENTATION.md`). Verified with full `yarn ci` (exit 0; 2,921 API tests, 1 clone-flake file `album-command-service.test.ts` passed 8/8 on isolated retry, 3 skipped, 0 failing; lint/typecheck/app tests/build green).
-  - **PR 4b (#242, `agent/issue-235-dedup-target-model`)**: docs-only extension to `docs/handover/deduplication-review.md` (§9–§10) covering target rule vs. today (cases A–K, dry-run procedure, plain-words JP summary), formal hierarchical weighted set-cover ILP model ($\beta \gg \lambda \gg \alpha \gg c_e$), availability-aware coverage ($R_{\text{coverable}}$ + wanted list), controlled cross-provider per-track gap-fill policy, `.ref_*` survey (Picard, Lidarr, Aurral, Jellyfin, Kodi), worked examples, and migration plan.
-  - **PR 5b (#243, `agent/issue-235-handover-3.0-options`)**: docs-only extension to `docs/handover/known-issues-and-3.0.md` (§6–§7) covering 3.0 architecture options (TS/Node vs. .NET/C# vs. Rust; SQLite WAL vs. Postgres; subtract-before-add order) and lean track-file provenance (`TrackFiles` columns + `history_events` retention/pruning + low-key UI badges).
+- **Issue**: #235 (2.30.x → 3.0 prep + 2.30.5 prod stranded import handoff bug fix), synced with `main` (`46574b44`, release 2.30.5).
+- **Branch**: `agent/issue-235`
+- **Done in this session** (PR for 2.30.5 prod bug from #235 comment 7491964169):
+  - Refreshed `last_progress_at` (and `heartbeat_at`/`updated_at`) in `CommandQueueManager.claimImportForExecution` and `DownloadProcessor.takeoverImportHandoff` (and `reparkUntouchedImport`) so freshly adopted/claimed old import handoffs are not immediately killed by the watchdog.
+  - Added `IMPORT_REPARK_MAX_ATTEMPTS` (default `3`) and `reparkCount` on `DurableImportHandoff`; `recoverInterruptedDownloadAttempts` now also catches rows claimed (`progress_phase = 'importing'`) before `executionStartedAt` was written, clears `libraryMutationStartedAt` on repark, and fails cleanly (`status = 'failed'`, `downloadState.state = 'importFailed'`, visible error reason + `queueImportTagRepair`) once the cap is reached.
+  - Guarded `dispatchReadyImports` so if `dispatchImportPhase` throws or exits without registering `activeImports`, `releaseStuckImportReservation` immediately releases the claim; preserved `readyAt`/`reparkCount` when `dispatchImportPhase` writes `executionStartedAt`.
+  - Fixed operator-safe cancellation during recovery: `DownloadProcessorWorkerProxy.cancelJob` cancels directly in SQLite when no worker thread is running (recovery backoff / pre-init) and rejects with 503 while a worker is still terminating instead of silently no-oping; `DELETE /api/v1/queue/:id` returns honest 503/202 responses instead of deleting the wait row on failed/incomplete cancel; `DELETE /api/v1/command/:id` routes download/import commands through `downloadProcessor.cancelJob`.
+  - Bounded import yielding: `hasPendingImportHandoff` and `hasAgedImportHandoff` require a live lease (and use `idx_commands_status_name_started`), and `yieldToPendingImports` caps waiting at `IMPORT_YIELD_MAX_WAIT_MS` (30 s) so maintenance is never starved indefinitely.
+  - Added `INDEXED BY idx_track_files_lossless_source` / `idx_track_files_flac_level8_pending` to `countLosslessSourceFiles`, `countUncheckedFlacFiles`, and `pendingFilesByAlbum`.
+  - Added 8 regression tests across `download-processor-liveness.test.ts`, `tasks-activity-split.test.ts`, and `lossless-flac-replaygain.test.ts`.
+  - Verified with full `yarn ci` (exit 0; 2,929 API tests: 2,926 passed, 0 failed, 3 skipped, 0 retried; lint/typecheck/build green).
+- **Previously merged PRs for #235**: #237 (PR 4), #238 (PR 5), #239 (PR 1), #240 (PR 2), #241 (PR 3).
+- **Open PRs awaiting review**: #242 (`agent/issue-235-dedup-target-model`), #243 (`agent/issue-235-handover-3.0-options`), plus this PR from `agent/issue-235`.
 - **Not done / needs live data or PO decision**:
-  - Re-measuring `[SQLITE-WRITE]` holders (`download:schedule`, `handoff:import:file-record`, `statistics:projection-batch`, `metadata-backfill:file`) on 2.30.4+ production logs.
-  - PR 2 follow-up: PR #240 grouped `ConvertLossless` per album, but did not yet add HDD-permit yielding to imports/downloads or `BackfillReplayGain` album-level permit sharing (requested in #235 comment 7487357947).
+  - Re-measuring `[SQLITE-WRITE]` holders on 2.30.5+ production logs.
+  - Deploying this fix to recover `#48821` on Primula without manual DB edits.
 - **Live-verified**: not live-verified (cloud runner, no LAN, no production DB clone).

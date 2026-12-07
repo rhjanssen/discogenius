@@ -29,8 +29,8 @@ const PENDING_PAGE = 100;
  * group. Reads one page of ids at a time; the partial index keeps it off a
  * TrackFiles scan.
  */
-function* pendingFilesByAlbum(pendingSql: string): Generator<number[]> {
-  const page = db.prepare(`SELECT id, album_edition_id FROM TrackFiles WHERE ${pendingSql} AND id > ? ORDER BY id LIMIT ?`);
+function* pendingFilesByAlbum(pendingSql: string, indexName: string): Generator<number[]> {
+  const page = db.prepare(`SELECT id, album_edition_id FROM TrackFiles INDEXED BY ${indexName} WHERE ${pendingSql} AND id > ? ORDER BY id LIMIT ?`);
   const siblings = db.prepare(`SELECT id FROM TrackFiles WHERE album_edition_id = ? AND ${pendingSql} ORDER BY id`);
   const startedEditions = new Set<number>();
   let cursor = 0;
@@ -52,21 +52,21 @@ function* pendingFilesByAlbum(pendingSql: string): Generator<number[]> {
 
 /** Stereo lossless non-FLAC track files, grouped per album edition. */
 export function pendingLosslessSourceAlbums(): Generator<number[]> {
-  return pendingFilesByAlbum(LOSSLESS_SOURCE_PENDING_SQL);
+  return pendingFilesByAlbum(LOSSLESS_SOURCE_PENDING_SQL, "idx_track_files_lossless_source");
 }
 
 export function countLosslessSourceFiles(): number {
-  return (db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles WHERE ${LOSSLESS_SOURCE_PENDING_SQL}`)
+  return (db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles INDEXED BY idx_track_files_lossless_source WHERE ${LOSSLESS_SOURCE_PENDING_SQL}`)
     .get() as { count: number }).count;
 }
 
 /** FLAC track files no trial encode has looked at yet, grouped per album edition. */
 export function pendingUncheckedFlacAlbums(): Generator<number[]> {
-  return pendingFilesByAlbum(FLAC_LEVEL8_PENDING_SQL);
+  return pendingFilesByAlbum(FLAC_LEVEL8_PENDING_SQL, "idx_track_files_flac_level8_pending");
 }
 
 export function countUncheckedFlacFiles(): number {
-  return (db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles WHERE ${FLAC_LEVEL8_PENDING_SQL}`)
+  return (db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles INDEXED BY idx_track_files_flac_level8_pending WHERE ${FLAC_LEVEL8_PENDING_SQL}`)
     .get() as { count: number }).count;
 }
 

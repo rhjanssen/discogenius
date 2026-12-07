@@ -623,3 +623,26 @@ test("the worker pool never runs more jobs than its cap and sizes itself from th
   assert.equal(pool.automaticWorkerCount(16, true), 4, "a rotational library is capped");
   assert.equal(pool.automaticWorkerCount(1, true), 1);
 });
+
+test("lossless and unchecked FLAC count queries use their partial indexes", async () => {
+  const { LOSSLESS_SOURCE_PENDING_SQL, FLAC_LEVEL8_PENDING_SQL } = await import("../../database/schema/track-file-byte-facts.js");
+  const losslessPlan = db.prepare(
+    `EXPLAIN QUERY PLAN SELECT COUNT(*) AS count FROM TrackFiles INDEXED BY idx_track_files_lossless_source WHERE ${LOSSLESS_SOURCE_PENDING_SQL}`,
+  ).all() as Array<{ detail: string }>;
+  assert.ok(
+    losslessPlan.some((row) => row.detail.includes("idx_track_files_lossless_source")),
+    `expected idx_track_files_lossless_source in plan: ${JSON.stringify(losslessPlan)}`,
+  );
+
+  const flacPlan = db.prepare(
+    `EXPLAIN QUERY PLAN SELECT COUNT(*) AS count FROM TrackFiles INDEXED BY idx_track_files_flac_level8_pending WHERE ${FLAC_LEVEL8_PENDING_SQL}`,
+  ).all() as Array<{ detail: string }>;
+  assert.ok(
+    flacPlan.some((row) => row.detail.includes("idx_track_files_flac_level8_pending")),
+    `expected idx_track_files_flac_level8_pending in plan: ${JSON.stringify(flacPlan)}`,
+  );
+
+  // Verify the exported functions execute cleanly against the partial indexes.
+  assert.equal(typeof conversion.countLosslessSourceFiles(), "number");
+  assert.equal(typeof conversion.countUncheckedFlacFiles(), "number");
+});

@@ -22,6 +22,7 @@ const { db } = databaseModule;
 const {
     DownloadProcessor,
     DownloadProcessorWorkerProxy,
+    IMPORT_REPARK_MAX_ATTEMPTS,
     importWorkerInstanceId,
     recoverInterruptedDownloadAttempts,
 } = await import('./download-processor.js');
@@ -31,6 +32,8 @@ const {
 } = await import('../commands/command-queue-manager.js');
 const { CommandManager } = await import('../commands/command.js');
 const { collectHealthDiagnosticsSnapshot } = await import('../commands/health.js');
+const { hasAgedImportHandoff, hasPendingImportHandoff } = await import('../commands/import-admission.js');
+const { yieldToPendingImports } = await import('../commands/audio-file-maintenance.js');
 const { DownloadWaitQueue } = await import('./download-wait-queue.js');
 
 function resetRows(): void {
@@ -1283,4 +1286,170 @@ test('import progress counts organized files rather than previously completed do
     assert.equal(current.payload.downloadState!.totalFiles, 25);
     processor.writeDownloadState(id, { state: 'importing', progress: 86, currentFileNum: 25 }, owner);
     assert.equal(CommandQueueManager.get(id)!.progress, 86, 'metadata finalization must not turn into 100% before completion');
+});
+
+test('claiming or adopting an old import handoff refreshes last_progress_at so the watchdog does not kill it', () => {
+    const staleProgressAt = new Date(Date.now() - 45 * 60_000).toISOString();
+    const row = seedImportHandoff('stale-progress-claim', {
+        owner: 'download-attempt:dead-worker:1',
+        lease: 'dead',
+        readyAt: staleProgressAt,
+    });
+    db.prepare('UPDATE commands SET last_progress_at = ? WHERE id = ?').run(staleProgressAt, row.id);
+
+    const processor = new DownloadProcessor() as any;
+    const dispatched: Array<{ commandId: number; workerId: string }> = [];
+    stubImportDispatch(processor, dispatched);
+    processor.scheduleQueueWithWriteLock();
+
+    assert.deepEqual(dispatched.map((entry) => entry.commandId), [row.id]);
+    const claimed = CommandQueueManager.get(row.id)!;
+    assert.equal(claimed.progress_phase, 'importing');
+    assert.equal(claimed.blocked_reason, null);
+    assert.ok(
+        Date.parse(claimed.last_progress_at!) > Date.parse(staleProgressAt),
+        'claimImportForExecution and takeoverImportHandoff must refresh last_progress_at',
+    );
+
+    const stale = CommandQueueManager.findStaleExecutionLeases({
+        types: [CommandNames.DownloadTrack, CommandNames.DownloadAlbum, CommandNames.DownloadVideo],
+        now: new Date(),
+        noProgressMs: 30 * 60_000,
+    });
+    assert.deepEqual(stale, [], 'freshly claimed import must not be flagged as progress stopped');
+});
+
+test('interrupted imports hit the repark cap and fail cleanly instead of looping forever', () => {
+    const id = pushTrack('repark-cap');
+    const owner = 'download-attempt:repark-cap';
+    claim(id, owner);
+
+    const setInterruptedImport = (extraHandoff: Record<string, unknown> = {}) => {
+        const existing = CommandQueueManager.get(id)!;
+        const handoff = (existing.payload as any).downloadImportHandoff || {};
+        db.prepare(`
+            UPDATE commands
+            SET status = 'started', worker_id = ?, progress_phase = 'importing', blocked_reason = NULL, payload = ?
+            WHERE id = ?
+        `).run(
+            owner,
+            JSON.stringify({
+                ...existing.payload,
+                downloadState: { state: 'importing', progress: 50 },
+                downloadImportHandoff: {
+                    ...handoff,
+                    importPayload: {
+                        type: 'track',
+                        provider: 'synthetic',
+                        providerId: 'track-repark-cap',
+                        path: path.join(tempDir, 'repark-cap-staging'),
+                    },
+                    resolved: { title: 'Repark cap', artist: 'Lease Fixture', cover: null },
+                    executionStartedAt: '2026-01-01T00:00:01.000Z',
+                    mutationCheckpoint: 1,
+                    libraryMutationStartedAt: '2026-01-01T00:00:02.000Z',
+                    ...extraHandoff,
+                },
+            }),
+            id,
+        );
+    };
+
+    for (let attempt = 1; attempt <= IMPORT_REPARK_MAX_ATTEMPTS; attempt += 1) {
+        setInterruptedImport();
+        const recovered = recoverInterruptedDownloadAttempts(
+            'Synthetic worker exit during import',
+            new Date(`2026-01-01T00:0${attempt}:00.000Z`),
+        );
+        assert.deepEqual(recovered, { requeued: 1, failed: 0, ignored: 0 });
+        const reparked = CommandQueueManager.get(id)!;
+        assert.equal(reparked.status, 'started');
+        assert.equal(reparked.payload.downloadState?.state, 'importPending');
+        assert.equal((reparked.payload as any).downloadImportHandoff.reparkCount, attempt);
+        assert.equal((reparked.payload as any).downloadImportHandoff.libraryMutationStartedAt, null);
+    }
+
+    // One more interruption exceeds the cap and fails cleanly for operator retry.
+    setInterruptedImport();
+    const capped = recoverInterruptedDownloadAttempts(
+        'Synthetic worker exit during import',
+        new Date('2026-01-01T00:10:00.000Z'),
+    );
+    assert.deepEqual(capped, { requeued: 0, failed: 1, ignored: 0 });
+    const failed = CommandQueueManager.get(id)!;
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.payload.downloadState?.state, 'importFailed');
+    assert.match(String(failed.error || ''), /interrupted 3 time\(s\)/);
+});
+
+test('a claimed import that fails to dispatch releases its reservation immediately', () => {
+    const row = seedImportHandoff('dispatch-throws');
+    const processor = new DownloadProcessor() as any;
+    processor.dispatchImportPhase = () => {
+        throw new Error('Synthetic dispatch failure');
+    };
+
+    const errors: string[] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => { errors.push(args.map(String).join(' ')); };
+    try {
+        processor.scheduleQueueWithWriteLock();
+    } finally {
+        console.error = originalError;
+    }
+
+    const after = CommandQueueManager.get(row.id)!;
+    assert.equal(after.progress_phase, 'waiting to import');
+    assert.equal(after.blocked_reason, 'waiting on import slot');
+    assert.equal(processor.activeImports.has(row.id), false);
+    assert.match(errors.join('\n'), /Failed to dispatch import/);
+});
+
+test('proxy cancelJob cancels a stranded import directly during recovery backoff and rejects while worker is terminating', async () => {
+    const row = seedImportHandoff('offline-cancel', { lease: 'dead' });
+    const wait = DownloadWaitQueue.enqueue({
+        refKey: 'offline-cancel-wait',
+        mediaKind: 'track',
+        commandName: CommandNames.DownloadTrack,
+        provider: 'synthetic',
+        providerId: 'track-offline-cancel',
+        payload: { providerId: 'track-offline-cancel', type: 'track' },
+    });
+    db.prepare('UPDATE DownloadQueue SET command_id = ? WHERE id = ?').run(row.id, wait.id);
+
+    const proxy = new DownloadProcessorWorkerProxy() as any;
+    proxy.initialized = true;
+    proxy.worker = {};
+    proxy.recoveryReason = 'Download worker exited';
+    await assert.rejects(
+        () => proxy.cancelJob(row.id),
+        (err: any) => err?.status === 503 && /restarting/i.test(String(err?.message)),
+        'must return 503 while old worker is still terminating instead of silently resolving',
+    );
+    assert.equal(CommandQueueManager.get(row.id)?.status, 'started');
+
+    // Once the worker is gone and recovery backoff is active, offline SQLite cancel succeeds.
+    proxy.worker = null;
+    await proxy.cancelJob(row.id);
+    assert.equal(CommandQueueManager.get(row.id)?.status, 'cancelled');
+    assert.equal(DownloadWaitQueue.getByCommandId(row.id), null);
+});
+
+test('dead import handoff leases do not block maintenance, and yieldToPendingImports is bounded', async () => {
+    const dead = seedImportHandoff('dead-lease-no-starve', { lease: 'dead' });
+    assert.equal(hasPendingImportHandoff(), false, 'dead lease must not count as a pending import');
+    assert.equal(hasAgedImportHandoff(), false, 'dead lease must not block global maintenance');
+    assert.equal(CommandManager.canStartCommand(CommandNames.BackupDatabase).canStart, true);
+    CommandQueueManager.cancel(dead.id);
+
+    // Even with a live handoff, yieldToPendingImports stops waiting after maxWaitMs.
+    seedImportHandoff('live-lease-bounded-yield', { lease: 'live' });
+    assert.equal(hasPendingImportHandoff(), true);
+    const maintenanceId = CommandQueueManager.push(CommandNames.ConvertLossless, {});
+    const maintenanceJob = CommandQueueManager.get(maintenanceId)!;
+    const startedAt = Date.now();
+    const yieldedCleanly = await yieldToPendingImports(maintenanceJob, { pollMs: 10, maxWaitMs: 35 });
+    const elapsedMs = Date.now() - startedAt;
+    assert.equal(yieldedCleanly, false, 'should time out instead of waiting forever');
+    assert.ok(elapsedMs < 500, `bounded yield took ${elapsedMs}ms`);
 });
