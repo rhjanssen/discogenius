@@ -11,8 +11,7 @@
   - Added `INDEXED BY idx_track_files_lossless_source` / `idx_track_files_flac_level8_pending` to `countLosslessSourceFiles`, `countUncheckedFlacFiles`, and `pendingFilesByAlbum`.
   - Added 8 regression tests across `download-processor-liveness.test.ts`, `tasks-activity-split.test.ts`, and `lossless-flac-replaygain.test.ts`.
   - Verified with full `yarn ci` (exit 0; 2,929 API tests: 2,926 passed, 0 failed, 3 skipped, 0 retried; lint/typecheck/build green).
-- **Previously merged PRs for #235**: #237 (PR 4), #238 (PR 5), #239 (PR 1), #240 (PR 2), #241 (PR 3).
-- **Open PRs awaiting review**: #242 (`agent/issue-235-dedup-target-model`), #243 (`agent/issue-235-handover-3.0-options`), plus this PR from `agent/issue-235`.
+- **Merged PRs for #235**: #237 (PR 4), #238 (PR 5), #239 (PR 1), #240 (PR 2), #241 (PR 3), #242 (dedup target model), #243 (3.0 architecture and provenance), #244 (stranded import handoff loop).
 - **Not done / needs live data or PO decision**:
   - Re-measuring `[SQLITE-WRITE]` holders on 2.30.5+ production logs.
   - Deploying this fix to recover `#48821` on Primula without manual DB edits.
