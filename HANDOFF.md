@@ -1,16 +1,16 @@
 # Session Handoff
 
-- **Branch**: `agent/issue-235` (PR 1 of #235: slow endpoints and DB hot spots), on `main` 735a9d9d (2.30.3).
-- **Sibling PRs for #235 (separate branches)**: #240 `agent/issue-235-lossless-albums` (PR 2, ConvertLossless per album), #237 `agent/issue-235-dedup-review` (PR 4, docs), #238 `agent/issue-235-handover-docs` (PR 5, docs).
-- **Done (PR 1)**, measured on a synthetic DB (release-hardening generator, 4,000 artists, amplified to 171,826 TrackFiles and 1,281,300 Tracks, 54k commands; SSD, warm cache):
-  - `GET /api/v1/track` (default, no filter): candidate page 1,862 → 766 ms, total 2,030 → 353 ms. Changes: unmonitored branch is driven from Albums (artist check per album, not per track) and is joined with UNION ALL (it is disjoint by album); the file branch is driven from LibraryAlbums (no TrackFiles scan); the candidate set is the outer loop; an unfiltered total counts the candidate CTE.
-  - Matcher replay priority list (`loadPriorityReleaseIds`): 49,972 → 90 ms on the 172k-file DB with identical ids (2,480). It was a 51 s main-thread read at startup.
-  - Unmatched artists (`countUnmatched` / `listUnmatched`): new `idx_provider_items_entity_title`; it scanned all ProviderItems.
-  - Write batcher: at most 100 writes per writer grant (`batch:lyrics:index-sidecar` held 108 s in production).
-  - `GET /api/v1/queue/details` deleted: no app caller (only stale e2e mocks); the UI pages through `GET /api/v1/queue`.
-  - `hot-query-plans.test.ts` now covers track list, unmatched artists and matcher replay, and fails on automatic indexes over real tables. Each new check fails without its fix.
-- **Checked, no change**: failed-command counts (`countJobsByTypesAndStatuses`, `getStats`, `getQueueStats`) all use covering command indexes (1–26 ms over 54k commands); the 27–88 s ones were the health queries fixed in #234.
-- **Not done (PR 1 leftovers)**: `download:schedule` / `handoff:download:schedule`, `handoff:import:file-record`, `statistics:projection-batch`, `metadata-backfill:file` holds not re-measured (need production `[SQLITE-WRITE]` logs on 2.30.3+ or a DB with a real download wait queue). The track list still materializes every candidate per page (about 1.1 s at 1.28M tracks); a read model for the all/unmonitored scope would make it O(page).
-- **Not started**: PR 3 (dead/duplicate code cleanup). Leads from the docs PRs: `lockedEditionIds` never filled and two unused `replaceAutomaticCuration` options (#237), `artist-coverage-optimizer.ts` used only by tests, stale docs listed in #238.
+- **Issue**: #235 (2.30.x → 3.0 prep), synced with `main` (`1f6c7f03`, release 2.30.4).
+- **Merged PRs**:
+  - PR 1 (#239): slow endpoints, matcher replay, unmatched artists index, write-batch cap, `/queue/details` removal.
+  - PR 2 (#240): `ConvertLossless` hands each pool worker a whole album.
+  - PR 4 (#237): `docs/handover/deduplication-review.md` baseline audit.
+  - PR 5 (#238): `docs/handover/` architecture, known issues, and Fluent 3.0 UI plan.
+- **Open PRs (ready for review)**:
+  - **PR 3 (#241, `agent/issue-235-cleanup`)**: dead code, unused curation paths (`lockedEditionIds`/`locked_selection`, `reasonByReleaseGroupId`, `releasableFileEditionIds`), dead modules (`scan-policy.ts`, `playback-segment-worker.ts`, `artist-coverage-optimizer.ts`, `response.ts`), unused util exports, and stale doc fixes (`ARCHITECTURE.md`, `STREAMING_PROVIDER_PLUGIN_CONTRACT.md`, `ULTRABLUR_DOCUMENTATION.md`). Verified with full `yarn ci` (exit 0; 2,921 API tests, 1 clone-flake file `album-command-service.test.ts` passed 8/8 on isolated retry, 3 skipped, 0 failing; lint/typecheck/app tests/build green).
+  - **PR 4b (#242, `agent/issue-235-dedup-target-model`)**: docs-only extension to `docs/handover/deduplication-review.md` (§9–§10) covering target rule vs. today (cases A–K, dry-run procedure, plain-words JP summary), formal hierarchical weighted set-cover ILP model ($\beta \gg \lambda \gg \alpha \gg c_e$), availability-aware coverage ($R_{\text{coverable}}$ + wanted list), controlled cross-provider per-track gap-fill policy, `.ref_*` survey (Picard, Lidarr, Aurral, Jellyfin, Kodi), worked examples, and migration plan.
+  - **PR 5b (#243, `agent/issue-235-handover-3.0-options`)**: docs-only extension to `docs/handover/known-issues-and-3.0.md` (§6–§7) covering 3.0 architecture options (TS/Node vs. .NET/C# vs. Rust; SQLite WAL vs. Postgres; subtract-before-add order) and lean track-file provenance (`TrackFiles` columns + `history_events` retention/pruning + low-key UI badges).
+- **Not done / needs live data or PO decision**:
+  - Re-measuring `[SQLITE-WRITE]` holders (`download:schedule`, `handoff:import:file-record`, `statistics:projection-batch`, `metadata-backfill:file`) on 2.30.4+ production logs.
+  - PR 2 follow-up: PR #240 grouped `ConvertLossless` per album, but did not yet add HDD-permit yielding to imports/downloads or `BackfillReplayGain` album-level permit sharing (requested in #235 comment 7487357947).
 - **Live-verified**: not live-verified (cloud runner, no LAN, no production DB clone).
-- **Open questions for PO**: re-measure `/api/v1/track` and `[SQLITE-WRITE]` holders on Primula after deploying this branch; confirm nothing external still calls `/api/v1/queue/details`.
