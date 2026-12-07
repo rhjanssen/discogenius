@@ -1,16 +1,19 @@
 # Session Handoff
 
-- **Branch**: `agent/issue-235` (PR 1 of #235: slow endpoints and DB hot spots), on `main` 735a9d9d (2.30.3).
-- **Sibling PRs for #235 (separate branches)**: #240 `agent/issue-235-lossless-albums` (PR 2, ConvertLossless per album), #237 `agent/issue-235-dedup-review` (PR 4, docs), #238 `agent/issue-235-handover-docs` (PR 5, docs).
-- **Done (PR 1)**, measured on a synthetic DB (release-hardening generator, 4,000 artists, amplified to 171,826 TrackFiles and 1,281,300 Tracks, 54k commands; SSD, warm cache):
-  - `GET /api/v1/track` (default, no filter): candidate page 1,862 → 766 ms, total 2,030 → 353 ms. Changes: unmonitored branch is driven from Albums (artist check per album, not per track) and is joined with UNION ALL (it is disjoint by album); the file branch is driven from LibraryAlbums (no TrackFiles scan); the candidate set is the outer loop; an unfiltered total counts the candidate CTE.
-  - Matcher replay priority list (`loadPriorityReleaseIds`): 49,972 → 90 ms on the 172k-file DB with identical ids (2,480). It was a 51 s main-thread read at startup.
-  - Unmatched artists (`countUnmatched` / `listUnmatched`): new `idx_provider_items_entity_title`; it scanned all ProviderItems.
-  - Write batcher: at most 100 writes per writer grant (`batch:lyrics:index-sidecar` held 108 s in production).
-  - `GET /api/v1/queue/details` deleted: no app caller (only stale e2e mocks); the UI pages through `GET /api/v1/queue`.
-  - `hot-query-plans.test.ts` now covers track list, unmatched artists and matcher replay, and fails on automatic indexes over real tables. Each new check fails without its fix.
-- **Checked, no change**: failed-command counts (`countJobsByTypesAndStatuses`, `getStats`, `getQueueStats`) all use covering command indexes (1–26 ms over 54k commands); the 27–88 s ones were the health queries fixed in #234.
-- **Not done (PR 1 leftovers)**: `download:schedule` / `handoff:download:schedule`, `handoff:import:file-record`, `statistics:projection-batch`, `metadata-backfill:file` holds not re-measured (need production `[SQLITE-WRITE]` logs on 2.30.3+ or a DB with a real download wait queue). The track list still materializes every candidate per page (about 1.1 s at 1.28M tracks); a read model for the all/unmonitored scope would make it O(page).
-- **Not started**: PR 3 (dead/duplicate code cleanup). Leads from the docs PRs: `lockedEditionIds` never filled and two unused `replaceAutomaticCuration` options (#237), `artist-coverage-optimizer.ts` used only by tests, stale docs listed in #238.
+- **Issue**: #235 (2.30.x → 3.0 prep + 2.30.5 prod stranded import handoff bug fix), synced with `main` (`46574b44`, release 2.30.5).
+- **Branch**: `agent/issue-235`
+- **Done in this session** (PR for 2.30.5 prod bug from #235 comment 7491964169):
+  - Refreshed `last_progress_at` (and `heartbeat_at`/`updated_at`) in `CommandQueueManager.claimImportForExecution` and `DownloadProcessor.takeoverImportHandoff` (and `reparkUntouchedImport`) so freshly adopted/claimed old import handoffs are not immediately killed by the watchdog.
+  - Added `IMPORT_REPARK_MAX_ATTEMPTS` (default `3`) and `reparkCount` on `DurableImportHandoff`; `recoverInterruptedDownloadAttempts` now also catches rows claimed (`progress_phase = 'importing'`) before `executionStartedAt` was written, clears `libraryMutationStartedAt` on repark, and fails cleanly (`status = 'failed'`, `downloadState.state = 'importFailed'`, visible error reason + `queueImportTagRepair`) once the cap is reached.
+  - Guarded `dispatchReadyImports` so if `dispatchImportPhase` throws or exits without registering `activeImports`, `releaseStuckImportReservation` immediately releases the claim; preserved `readyAt`/`reparkCount` when `dispatchImportPhase` writes `executionStartedAt`.
+  - Fixed operator-safe cancellation during recovery: `DownloadProcessorWorkerProxy.cancelJob` cancels directly in SQLite when no worker thread is running (recovery backoff / pre-init) and rejects with 503 while a worker is still terminating instead of silently no-oping; `DELETE /api/v1/queue/:id` returns honest 503/202 responses instead of deleting the wait row on failed/incomplete cancel; `DELETE /api/v1/command/:id` routes download/import commands through `downloadProcessor.cancelJob`.
+  - Bounded import yielding: `hasPendingImportHandoff` and `hasAgedImportHandoff` require a live lease (and use `idx_commands_status_name_started`), and `yieldToPendingImports` caps waiting at `IMPORT_YIELD_MAX_WAIT_MS` (30 s) so maintenance is never starved indefinitely.
+  - Added `INDEXED BY idx_track_files_lossless_source` / `idx_track_files_flac_level8_pending` to `countLosslessSourceFiles`, `countUncheckedFlacFiles`, and `pendingFilesByAlbum`.
+  - Added 8 regression tests across `download-processor-liveness.test.ts`, `tasks-activity-split.test.ts`, and `lossless-flac-replaygain.test.ts`.
+  - Verified with full `yarn ci` (exit 0; 2,929 API tests: 2,926 passed, 0 failed, 3 skipped, 0 retried; lint/typecheck/build green).
+- **Previously merged PRs for #235**: #237 (PR 4), #238 (PR 5), #239 (PR 1), #240 (PR 2), #241 (PR 3).
+- **Open PRs awaiting review**: #242 (`agent/issue-235-dedup-target-model`), #243 (`agent/issue-235-handover-3.0-options`), plus this PR from `agent/issue-235`.
+- **Not done / needs live data or PO decision**:
+  - Re-measuring `[SQLITE-WRITE]` holders on 2.30.5+ production logs.
+  - Deploying this fix to recover `#48821` on Primula without manual DB edits.
 - **Live-verified**: not live-verified (cloud runner, no LAN, no production DB clone).
-- **Open questions for PO**: re-measure `/api/v1/track` and `[SQLITE-WRITE]` holders on Primula after deploying this branch; confirm nothing external still calls `/api/v1/queue/details`.

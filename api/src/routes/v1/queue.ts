@@ -296,22 +296,28 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
     if (job && (job.status === 'queued' || wasStarted)) {
       const CANCEL_WAIT_MS = 2_500;
-      try {
-        await Promise.race([
-          // Download commands run in the dedicated download worker. Their
-          // worker_id is an execution lease, not a CommandWorkerPool thread id.
-          // Routing these through CommandWorkerPool.abortCommand left the real
-          // provider process running while its database rows were deleted.
-          downloadProcessor.cancelJob(commandId!),
-          new Promise<void>((resolve) => {
-            setTimeout(resolve, CANCEL_WAIT_MS);
-          }),
-        ]);
-      } catch (cancelError) {
-        console.warn(
-          `[QUEUE-API] cancelJob(${commandId}) before delete failed:`,
-          cancelError instanceof Error ? cancelError.message : cancelError,
-        );
+      await Promise.race([
+        // Download commands run in the dedicated download worker. Their
+        // worker_id is an execution lease, not a CommandWorkerPool thread id.
+        // Routing these through CommandWorkerPool.abortCommand left the real
+        // provider process running while its database rows were deleted.
+        downloadProcessor.cancelJob(commandId!),
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, CANCEL_WAIT_MS);
+        }),
+      ]);
+
+      const afterCancel = CommandQueueManager.get(commandId!);
+      if (wasStarted && afterCancel?.status === 'started') {
+        if (afterCancel.payload?.importCancellationRequested) {
+          return res.status(202).json({
+            message: 'Cancellation requested',
+            cancellationRequested: true,
+          });
+        }
+        return res.status(503).json({
+          error: 'Cancel did not complete while download worker is busy or restarting; try again shortly',
+        });
       }
     }
 
