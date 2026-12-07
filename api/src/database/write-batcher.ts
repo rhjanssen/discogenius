@@ -11,7 +11,7 @@ type BatchedWrite = {
 // hold grew with the wait (production: batch:lyrics:index-sidecar held 108 s).
 export const MAX_BATCHED_WRITES = 100;
 
-let pending: BatchedWrite[] = [];
+const pending: BatchedWrite[] = [];
 let flushScheduled = false;
 
 /**
