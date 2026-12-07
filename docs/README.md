@@ -4,6 +4,8 @@ Operator and contributor docs. The root [README.md](../README.md) is the getting
 
 ## Living
 
+- [handover/README.md](handover/README.md)
+  Start here if you are new: architecture map, measured hot spots and tech debt, 3.0 rewrite list, 3.0 Fluent UI plan.
 - [ARCHITECTURE.md](ARCHITECTURE.md)
   Current process shape and the boundaries we keep while iterating.
 - [LAYERS.md](LAYERS.md)
