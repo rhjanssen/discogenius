@@ -167,16 +167,6 @@ export class LibraryCurationRepository {
     releaseGroupIdByReleaseId: ReadonlyMap<number, number>;
     scopes: readonly LibraryReleaseScopeInput[];
     curationVersion: number;
-    /**
-     * Albums whose manual edition choice curation overruled, and why.
-     *
-     * Overruling is rare and always for one reason — the declined edition
-     * carried canonical recordings the rest of the discography could not
-     * supply — so the reason is written onto the rows curation replaces rather
-     * than only logged. Their manual protection is withdrawn for this pass;
-     * every other album's manual choice is untouched.
-     */
-    reasonByReleaseGroupId?: ReadonlyMap<number, string>;
     reasonByEditionId?: ReadonlyMap<number, string>;
     /**
      * When the pass curated only some LibraryArtists, the rows it may replace
@@ -189,16 +179,8 @@ export class LibraryCurationRepository {
      * still claims — is what makes a per-artist pass safe.
      */
     scopedLibraryArtistIds?: readonly number[];
-    /**
-     * Editions with files that curation may still unmonitor: the planner
-     * weighed them and the remaining selection covers every recording they
-     * carry. Any other edition with files stays monitored.
-     */
-    releasableFileEditionIds?: ReadonlySet<number>;
   }): void {
     this.db.transaction(() => {
-      const overruledReleaseGroupIds = [...(input.reasonByReleaseGroupId?.keys() ?? [])];
-      const overruledPlaceholders = overruledReleaseGroupIds.map(() => "?").join(",");
       const selectedReleaseIds = new Set(input.result.selectedEditionIds);
       const selectedReleaseGroupIds = new Set<number>();
       for (const editionId of selectedReleaseIds) {
@@ -223,25 +205,14 @@ export class LibraryCurationRepository {
                 AND scope.library_artist_id IN (${artistPlaceholders})
             )`
         : "";
-      const lockedOverrule = overruledReleaseGroupIds.length === 0
-        ? ""
-        : `OR (
-            COALESCE(library_album.locked, 0) = 0
-            AND edition.release_group_id IN (${overruledPlaceholders})
-          )`;
       const replaceableEditionRowIds = (this.db.prepare(`
         SELECT monitored_edition.id
         FROM LibraryEditions monitored_edition
-        JOIN AlbumEditions edition ON edition.id = monitored_edition.edition_id
-        LEFT JOIN LibraryAlbums library_album
-          ON library_album.library_id = monitored_edition.library_id
-         AND library_album.release_group_id = edition.release_group_id
         WHERE monitored_edition.library_id = ?
-          AND (monitored_edition.selection_mode = 'auto' ${lockedOverrule})
+          AND monitored_edition.selection_mode = 'auto'
           ${ownedByThisPass}
       `).all(
         input.libraryId,
-        ...overruledReleaseGroupIds,
         ...(scopedArtistIds ?? []),
       ) as Array<{ id: number }>).map(({ id }) => id);
 
@@ -256,7 +227,6 @@ export class LibraryCurationRepository {
           affectedReleaseGroupIds.add(row.release_group_id);
         }
       }
-      for (const rgId of overruledReleaseGroupIds) affectedReleaseGroupIds.add(rgId);
 
       if (replaceableEditionRowIds.length > 0) {
         const rowIds = jsonList(replaceableEditionRowIds);
@@ -296,21 +266,6 @@ export class LibraryCurationRepository {
         `).run(rowIds);
       }
 
-      // Overruling withdraws manual protection for this pass. The album row
-      // stays when a file-backed edition stays, but it is automatic again:
-      // leaving it manual would keep a monitored album with no editions once
-      // the automatic ones leave, and the empty-album delete only retires
-      // selection_mode = 'auto'. A locked album is untouched.
-      if (overruledReleaseGroupIds.length > 0) {
-        this.db.prepare(`
-          UPDATE LibraryAlbums
-          SET selection_mode = 'auto', updated_at = CURRENT_TIMESTAMP
-          WHERE library_id = ?
-            AND locked = 0
-            AND release_group_id IN ${SQL_JSON_LIST}
-        `).run(input.libraryId, jsonList(overruledReleaseGroupIds));
-      }
-
       // An Album row exists because at least one of its Editions is monitored.
       // Retire an automatic album only once none of its editions remain. A
       // locked album is a user decision and stays even if its editions leave.
@@ -342,7 +297,7 @@ export class LibraryCurationRepository {
         insertGroup.run(
           input.libraryId,
           releaseGroupId,
-          input.reasonByReleaseGroupId?.get(releaseGroupId) ?? "curation",
+          "curation",
           input.curationVersion,
         );
       }
@@ -373,7 +328,6 @@ export class LibraryCurationRepository {
         const releaseGroupId = input.releaseGroupIdByReleaseId.get(editionId);
         const isRep = releaseGroupId != null && repMap.get(releaseGroupId) === editionId ? 1 : 0;
         const editionReason = input.reasonByEditionId?.get(editionId)
-          ?? (releaseGroupId != null ? input.reasonByReleaseGroupId?.get(releaseGroupId) : null)
           ?? (isRep ? "curation_primary" : "curation_gap_fill");
         const row = insertRelease.get(
           input.libraryId,

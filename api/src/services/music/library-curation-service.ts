@@ -458,7 +458,6 @@ export class LibraryCurationService {
         }>);
 
     // The album lock protects the album row. Only a manual edition is frozen.
-    const lockedEditionIds = new Set<number>();
     const manualEditionIds = new Set(
       protectionRows.filter((row) => row.selection_mode === "manual").map((row) => row.edition_id),
     );
@@ -606,12 +605,9 @@ export class LibraryCurationService {
         : 0;
 
       const isExistingRep = existingRepresentativeEditionIdByReleaseGroup.get(release.release_group_id) === release.edition_id;
-      let protectedReason: "manual_selection" | "locked_selection" | undefined;
-      if (lockedEditionIds.has(release.edition_id)) {
-        protectedReason = "locked_selection";
-      } else if (manualEditionIds.has(release.edition_id)) {
-        protectedReason = "manual_selection";
-      }
+      const protectedReason: "manual_selection" | undefined = manualEditionIds.has(release.edition_id)
+        ? "manual_selection"
+        : undefined;
 
       allCandidates.push({
         releaseGroupId: release.release_group_id,
@@ -785,17 +781,9 @@ export class LibraryCurationService {
       const proposedMap = proposedRepresentativesByReleaseGroup.get(rgId) || new Map<number, CurationEditionCandidate>();
       const proposedCandidates = [...proposedMap.values()].filter((c) => selectedEditionIdsSet.has(c.editionId));
 
-      let chosenRep: CurationEditionCandidate | undefined;
-
-      chosenRep = proposedCandidates.find(
-        (c) => c.protected && c.protectedReason === "locked_selection" && c.existingRepresentative,
+      let chosenRep: CurationEditionCandidate | undefined = proposedCandidates.find(
+        (c) => c.protected && c.protectedReason === "manual_selection" && c.existingRepresentative,
       );
-
-      if (!chosenRep) {
-        chosenRep = proposedCandidates.find(
-          (c) => c.protected && c.protectedReason === "manual_selection" && c.existingRepresentative,
-        );
-      }
 
       if (!chosenRep && proposedCandidates.length > 0) {
         const firstId = proposedCandidates[0].editionId;
@@ -839,7 +827,6 @@ export class LibraryCurationService {
     const reasonByEditionId = new Map<number, string>();
 
     const reasonStrength: Record<CurationSelectionReason, number> = {
-      locked_selection: 4,
       manual_selection: 3,
       discography_gap_fill: 2,
       release_group_primary: 1,
@@ -871,13 +858,11 @@ export class LibraryCurationService {
         contributedUnitIds: [...contributedUnitsSet].sort((a, b) => a - b),
       });
 
-      const repoReason = strongestReason === "locked_selection"
-        ? "locked_selection"
-        : strongestReason === "manual_selection"
-          ? "manual_selection"
-          : isRep
-            ? "curation_primary"
-            : "curation_gap_fill";
+      const repoReason = strongestReason === "manual_selection"
+        ? "manual_selection"
+        : isRep
+          ? "curation_primary"
+          : "curation_gap_fill";
       reasonByEditionId.set(editionId, repoReason);
     }
 
