@@ -20,10 +20,39 @@ import {
   LOSSLESS_SOURCE_PENDING_SQL,
 } from "../../database/schema/track-file-byte-facts.js";
 
-/** Stereo lossless non-FLAC track files after `afterId`, in id order (partial index). */
-export function listLosslessSourceFileIds(afterId: number, limit: number): number[] {
-  return (db.prepare(`SELECT id FROM TrackFiles WHERE ${LOSSLESS_SOURCE_PENDING_SQL} AND id > ? ORDER BY id LIMIT ?`)
-    .all(afterId, limit) as Array<{ id: number }>).map((row) => row.id);
+const PENDING_PAGE = 100;
+
+/**
+ * Pending files one album edition at a time, in id order of each album's first
+ * pending file. A pass hands each worker a whole album, so workers never queue
+ * on each other's album folder lock. A file without an edition is its own
+ * group. Reads one page of ids at a time; the partial index keeps it off a
+ * TrackFiles scan.
+ */
+function* pendingFilesByAlbum(pendingSql: string): Generator<number[]> {
+  const page = db.prepare(`SELECT id, album_edition_id FROM TrackFiles WHERE ${pendingSql} AND id > ? ORDER BY id LIMIT ?`);
+  const siblings = db.prepare(`SELECT id FROM TrackFiles WHERE album_edition_id = ? AND ${pendingSql} ORDER BY id`);
+  const startedEditions = new Set<number>();
+  let cursor = 0;
+  for (;;) {
+    const rows = page.all(cursor, PENDING_PAGE) as Array<{ id: number; album_edition_id: number | null }>;
+    if (rows.length === 0) return;
+    cursor = rows[rows.length - 1].id;
+    for (const row of rows) {
+      if (row.album_edition_id == null) {
+        yield [row.id];
+        continue;
+      }
+      if (startedEditions.has(row.album_edition_id)) continue;
+      startedEditions.add(row.album_edition_id);
+      yield (siblings.all(row.album_edition_id) as Array<{ id: number }>).map((sibling) => sibling.id);
+    }
+  }
+}
+
+/** Stereo lossless non-FLAC track files, grouped per album edition. */
+export function pendingLosslessSourceAlbums(): Generator<number[]> {
+  return pendingFilesByAlbum(LOSSLESS_SOURCE_PENDING_SQL);
 }
 
 export function countLosslessSourceFiles(): number {
@@ -31,10 +60,9 @@ export function countLosslessSourceFiles(): number {
     .get() as { count: number }).count;
 }
 
-/** FLAC track files no trial encode has looked at yet (partial index). */
-export function listUncheckedFlacFileIds(afterId: number, limit: number): number[] {
-  return (db.prepare(`SELECT id FROM TrackFiles WHERE ${FLAC_LEVEL8_PENDING_SQL} AND id > ? ORDER BY id LIMIT ?`)
-    .all(afterId, limit) as Array<{ id: number }>).map((row) => row.id);
+/** FLAC track files no trial encode has looked at yet, grouped per album edition. */
+export function pendingUncheckedFlacAlbums(): Generator<number[]> {
+  return pendingFilesByAlbum(FLAC_LEVEL8_PENDING_SQL);
 }
 
 export function countUncheckedFlacFiles(): number {
