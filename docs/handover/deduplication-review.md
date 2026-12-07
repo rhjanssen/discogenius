@@ -422,3 +422,399 @@ dry-run of the next pass on a production clone before deploy.
   was outside the repository and is not committed.
 - Not verified: live data, real MusicBrainz Japanese releases, provider
   responses, `yarn ci` (no code changed).
+
+---
+
+## 9. Target rule vs. today
+
+*Document-only direction from Robert and Product Owner follow-ups on #235. No
+behaviour has been changed; Robert reviews before any code lands.*
+
+### 9.1 Plain-words summary: why Japanese editions currently stay next to the regular album
+
+Today, a Japanese edition does **not** stay next to the regular album simply
+because it has bonus tracks — when the shared tracks resolve to the same
+coverage units, curation *replaces* the regular edition with the Japanese
+superset (case A). A Japanese edition stays *next to* the regular album when
+the planner cannot prove the shared tracks are the same songs:
+
+1. **Kana / non-Latin titles veto even a shared ISRC.**
+   `coverage-identity.ts:normalizeText` strips everything outside `[a-z0-9#]`,
+   so a kana title becomes `""`. `factsCompatible` then rejects
+   `titlesMatch("", "skinny")` as `title_mismatch` — even when both recordings
+   carry the exact same ISRC. The Japanese tracks become separate units, so
+   curation monitors both editions as if they were two different albums (cases
+   B, F, H).
+2. **MusicBrainz orphan recordings on regional pressings.** Regional Japanese
+   releases frequently link to separate recording MBIDs instead of the main
+   release's recordings (seen in the `provider-release-ingestion-service.test.ts`
+   fixture). Combined with kana titles or missing ISRCs, nothing merges them.
+3. **Partial provider plans (> 50 % viability).** Because
+   `AcquisitionPlanningService.evaluate` accepts any edition with `> 50 %`
+   coverage, a Japanese edition that only matches a few tracks + its bonus
+   track enters the candidate pool. Its unmatched shared tracks stay uncovered,
+   so the regular edition is kept alongside it (case D).
+4. **Curation off or manual pick.** With `enable_redundancy_filter` off
+   (`selectPlainLidarrEditions`), any edition already monitored stays
+   monitored; with a manual pick on the regular edition (case E), curation
+   keeps the manual edition and adds the Japanese edition for the bonus track.
+
+### 9.2 Precise target rule
+
+Backed by Aurral's library model and Apple Music's presentation:
+
+- **One MusicBrainz release group = one album** (smallest acquisition unit;
+  never monitor half an album unless unavoidable).
+- **True superset**: edition $A$ is a true superset of edition $B$ iff every
+  canonical recording (coverage unit) in $B$ is also in $A$, **and** $A$ is
+  obtainable as a complete (or at least as complete as $B$) single-edition
+  acquisition plan. Title similarity alone never makes a superset; recording
+  identity (MB recording MBID, MB redirect, or verified ISRC + compatible
+  duration/version) decides.
+- **Different mix / master**: a release carries a different performance or mix
+  when MusicBrainz models it as a distinct recording (live vs studio, acoustic,
+  remix, radio edit, mono vs stereo mix, or a remaster with a genuinely
+  different runtime/recording MBID). Standard loudness/EQ remasters that
+  MusicBrainz merges onto the same recording MBID are the **same** recording.
+- **Selection rule**: keep the single most complete official edition that is a
+  true superset of the others (deluxe / Japanese bonus tracks included). Keep a
+  second edition of the same release group **only** when neither edition is a
+  superset of the other (unique recordings or a different mix/master) and the
+  cost model (§10) confirms a second edition beats covering the gap via a
+  single or EP.
+
+### 9.3 Cases A–K mapped: today vs. target rule
+
+| Case | Scenario (10 shared tracks = units 1–10) | Today (curation on) | Target rule | Differs? |
+|---|---|---|---|---|
+| A | Same RG, JP = units 1–11 (complete superset) | JP only, regular pruned | **JP only** (true superset) | No |
+| B | Same RG, JP = distinct units 21–31 (kana / orphan MBIDs, same ISRCs) | regular + JP | **JP only** once ISRC+duration merges non-Latin titles | **Yes** |
+| C | Separate RG, JP = units 1–11 | JP RG only | **JP RG only** (cross-RG set cover) | No |
+| D | Same RG, JP partial plan (attainable = 1, 2, 3, 11) | regular + JP | **regular only** if JP fails completeness threshold; bonus 11 goes to wanted or gap-fill if obtainable as a single | **Yes** |
+| E | Regular is a manual pick, JP = 1–11 | regular + JP | **regular (manual) + single/EP** if bonus 11 exists elsewhere; JP only if 11 is exclusive and user allows gap-fill | **Partially** |
+| F | Same RG, JP same 10 songs as distinct units 21–30 (kana + orphan MBIDs) | regular + JP (full duplicate) | **regular only** (identical units after ISRC+duration merge; Latin/official tie-break wins) | **Yes** |
+| G | Same as A, curation **off** | regular only (`albumTitleMatch`) | **regular only** (Lidarr-like: 1 edition per RG) | No |
+| H | Separate RG, distinct units (kana / orphan MBIDs, same ISRCs) | both RGs | **single RG** once coverage identity merges units | **Yes** |
+| J | Same as A, JP title is Latin, curation **off** | JP only (more units wins) | **JP only** (most complete single edition for the RG) | No |
+| K | Regular complete (10/10), JP 1–11 missing 12th bonus (11/12) | JP only (blind to completeness) | **regular only** (complete edition beats incomplete superset; missing 12th track stays wanted) | **Yes** |
+
+### 9.4 Minimal change list (ordered by risk) and production-clone dry-run
+
+1. **Low risk — Fix non-Latin title veto in `coverage-identity.ts` (P3):**
+   In `factsCompatible`, when either normalised base title is empty (non-Latin
+   script), do not emit `title_mismatch` on an `isrc` edge (keep duration and
+   version vetoes), and stop treating two empty titles as a match. Also check
+   `observedLengthsMs` when stamped `length_ms` is null.
+   *Code:* `api/src/services/music/coverage-identity.ts`, `coverage-identity.test.ts`.
+2. **Low risk — Surface merge rejections & orphan-recording diagnostics (P5):**
+   Persist or expose `CoverageUnitResolution.rejections` per supplemental
+   edition so operators can distinguish genuine bonus tracks from MB orphan
+   recordings before any unmonitor runs.
+   *Code:* `library-curation-service.ts`, `library-user-decisions.ts`.
+3. **Medium risk — Completeness input for curation (P1):**
+   Expose target track count and best single-plan coverage on
+   `EvaluatedEditionPlanSummary` and `CurationEditionCandidate`. Rank complete
+   editions ahead of incomplete ones in `comparePrimaryEditionCandidates` and
+   block `pruneRedundantEditions` from dropping a complete edition in favour of
+   an incomplete one.
+   *Code:* `acquisition-planning-service.ts`, `library-curation-service.ts`,
+   `library-curation-planner.ts`.
+4. **Medium risk — Single-plan attainability (P2):**
+   Compute `attainableRecordingIds` from the best plan (or per-provider max)
+   rather than the union of all ranked plans in
+   `AcquisitionPlanningService.evaluate`.
+   *Code:* `acquisition-planning-service.ts`, `library-curation-service.ts`.
+5. **High risk (3.0) — Replace greedy/prune heuristic with cost-based set cover (§10).**
+
+**Mandatory dry-run procedure before deploying any curation change** (because
+unmonitoring with *Remove unmonitored files* enabled deletes files):
+
+1. Copy the production SQLite DB to an isolated clone (never touch the live DB
+   while the container runs).
+2. Snapshot current `LibraryAlbums`, `LibraryEditions`, and `TrackFiles` counts
+   per artist (`SELECT library_id, COUNT(*) FROM LibraryEditions GROUP BY 1`).
+3. Run `LibraryCurationService.curateLibrary` on the clone with file deletion
+   disabled, and diff `LibraryEditions` before vs. after.
+4. Feed the removed `edition_id` set through
+   `classifyUnmonitoredFileDeletes` (`unmonitored-file-policy.ts`) in read-only
+   mode and list every file that would be deleted and which surviving monitored
+   edition covers its recording.
+5. Spot-check Japanese/deluxe albums (including Bastille and Bakermat) to verify
+   zero unintended recording losses before rolling out.
+
+---
+
+## 10. Target model: hierarchical, availability-aware, cost-based set cover
+
+### 10.1 Modes: Dedup OFF vs. Dedup ON
+
+- **Dedup OFF (`enable_redundancy_filter = false`)**: Lidarr-like. Every
+  MusicBrainz release group matching the metadata profile is monitored, with
+  **exactly one** edition per release group (complete official edition
+  preferred). No cross-release-group pruning.
+- **Dedup ON (`enable_redundancy_filter = true`)**: Hierarchical, weighted set
+  cover per artist across the artist's whole discography. Albums (editions)
+  remain the smallest acquisition unit — never half albums. The "most complete
+  superset edition" rule (§9.2) is a direct special case of this model.
+
+### 10.2 Formal ILP formulation
+
+**Sets (per artist, per audio library):**
+
+- $R$: canonical MusicBrainz recording IDs across the artist's in-scope
+  discography (after MB redirect collapse and ISRC/MB mapping of provider
+  tracks).
+- $R_{\text{coverable}} \subseteq R$: recordings obtainable from at least one
+  connected provider at the library's configured quality profile (§10.4).
+- $E$: candidate editions (MusicBrainz releases) that pass the catalogue filter
+  and obtainability threshold, each covering $S_e \subseteq R_{\text{coverable}}$.
+- $G$: release groups partitioning $E$ (albums, EPs, and singles are all
+  release groups).
+
+**Decision variables:**
+
+- $x_e \in \{0, 1\}$: monitor edition $e$.
+- $y_g \in \{0, 1\}$: at least one edition of release group $g$ is monitored.
+
+**Objective:**
+
+$$
+\min \;\;
+\beta \sum_{g \in G} \Big(\sum_{e \in g} x_e - y_g\Big)
+\;+\; \lambda \sum_{r \in R_{\text{coverable}}} \Big(\sum_{e \ni r} x_e - 1\Big)
+\;+\; \alpha \sum_{g \in G} y_g
+\;+\; \sum_{e \in E} c_e x_e
+$$
+
+**Constraints:**
+
+$$
+\sum_{e \ni r} x_e \ge 1 \quad \forall r \in R_{\text{coverable}}
+$$
+$$
+x_e \le y_g \quad \forall e \in g, \qquad
+y_g \le \sum_{e \in g} x_e \quad \forall g \in G, \qquad
+x_e, y_g \in \{0, 1\}
+$$
+
+*(User-pinned/manual editions add $x_e = 1$; user-excluded editions/groups
+add $x_e = 0$ and remove their exclusive recordings from $R_{\text{coverable}}$.)*
+
+**Meaning of terms and default weight order:**
+
+1. **Hard constraint — Coverage of $R_{\text{coverable}}$:** every obtainable
+   recording is covered at least once. Unobtainable recordings ($R \setminus
+   R_{\text{coverable}}$) are excluded from the constraint and placed on a
+   **wanted** list so they never force monitoring of unobtainable albums.
+2. **$\beta$ (extra editions of the same release group):** Robert's primary
+   dislike — a duplicate album is immediately visible in Plex/Jellyfin, whereas
+   a duplicate track across an album and a single is much less visible.
+3. **$\lambda$ (duplicate recordings):** linear in $x_e$ because
+   $\sum_{r} (\sum_{e \ni r} x_e - 1) = \sum_e x_e |S_e| - |R_{\text{coverable}}|$.
+   Penalises carrying the same recording twice across chosen editions.
+4. **$\alpha$ (number of release groups monitored):** prefers fewer release
+   groups once extra editions and duplicate recordings are minimised.
+5. **$c_e$ (optional per-release preference cost):** small tie-breaker encoding
+   release-type and edition quality preference:
+   - official original album / EP: very low cost;
+   - single: very low cost (slightly above album/EP when covering the same
+     tracks, so an album beats ten singles);
+   - compilation / greatest hits: higher cost (avoid unless it covers unique
+     recordings);
+   - official / Latin-script / preferred-country / digital / earlier date: tiny
+     negative tie-break.
+
+**Configurable weights with sensible defaults:**
+Setting $\beta \gg \lambda \gg \alpha \gg \max |c_e|$ (for example,
+$\beta = 10{,}000$, $\lambda = 100$, $\alpha = 10$, $c_e \in [0, 5]$) produces
+a clean lexicographic priority:
+**coverage (hard) $\to$ no second edition of the same album ($\beta$) $\to$
+fewest duplicate recordings ($\lambda$) $\to$ fewest release groups ($\alpha$)
+$\to$ official/original preference ($c_e$)**. All four weights should be
+configurable in the library's metadata/curation profile.
+
+### 10.3 Solving
+
+- **Typical artist (exact):** Most artists have 5–80 candidate editions and
+  20–400 recordings. A small branch-and-bound solver (pure TypeScript, zero
+  native dependency) or an embedded WASM/JS ILP solver (e.g. HiGHS via
+  `highs` or `glpk.js`) solves these instances to proven optimality in a few
+  milliseconds.
+- **Huge discographies (fallback):** When an artist exceeds a configurable
+  branch/time budget (e.g. classical/compilation-heavy artists with > 200
+  editions), fall back to a deterministic greedy pass minimising marginal cost
+  per newly covered recording (incorporating $\beta$, $\lambda$, $\alpha$, and
+  $c_e$), followed by a reverse-prune pass.
+- **Incremental apply:** Recompute on artist refresh and **diff** the resulting
+  monitored set against `LibraryEditions` so unchanged editions are not churned.
+
+### 10.4 Availability-aware coverage ($R_{\text{coverable}}$)
+
+**How today's code decides availability — and where it doesn't:**
+
+- `LibraryCurationService.curateLibrary` loads `require_provider_availability`
+  (default on) from `MetadataProfiles` and drops editions with no viable plan.
+- Viability is decided by `AcquisitionPlanningService.evaluate`: any plan
+  covering `> 50%` of the edition's tracks (`plan.coverage * 2 >
+  orderedTrackIds.length`) makes the edition viable.
+- `attainableRecordingIds` is the **union** across all ranked plans (across all
+  providers), even though execution is strictly mono-provider.
+- **Gap:** There is no artist-wide $R_{\text{coverable}}$ set or separate
+  wanted-recording list. If an edition has 6 of 11 tracks on a provider, it
+  enters curation as "available" and gets monitored while 5 tracks can never be
+  downloaded; conversely, if a whole album is unobtainable, `require_provider_availability`
+  drops it from curation entirely rather than tracking its missing recordings
+  as wanted.
+
+**Target policy:**
+
+- Compute $R_{\text{coverable}}$ as the set of recordings with at least one
+  available provider track at the library's configured quality profile.
+- Admit an edition $e \in E$ as a set-cover candidate only if it is complete
+  (or above a strict configurable obtainability threshold, e.g. 100 % by
+  default, falling back to partial only when no complete edition exists for a
+  coverable recording).
+- Recordings in $R \setminus R_{\text{coverable}}$ are persisted as **wanted
+  recordings** (surfaced on the Wanted page and re-checked when provider
+  catalogues refresh) and never force monitoring of unobtainable editions.
+
+### 10.5 Provider mixing in acquisition plans (target policy)
+
+**Today:** Every acquisition plan in `acquisition-plan-optimizer.ts` is
+strictly **mono-provider** (a composite may combine multiple editions from the
+*same* provider, e.g. an album + a single on TIDAL, never TIDAL + Deezer). A
+per-track fallback during download stays on the command provider; a whole-album
+fallback switches the entire edition to another provider.
+
+**Target policy:**
+
+1. **One provider per edition by default:** preserves consistent master, tags,
+   artwork, loudness, and gapless playback.
+2. **Controlled cross-provider per-track gap fill:** allowed **only** when the
+   edition's primary provider is missing specific tracks *and* another
+   connected provider offers a track that is **provably the same recording**
+   (matching ISRC or accepted MusicBrainz recording MBID + compatible duration,
+   within the quality profile).
+3. **No free per-track "best provider anywhere":** mixing TIDAL, Apple Music,
+   and Deezer track-by-track across a complete album mixes masters and breaks
+   album cohesion.
+4. **Interaction with set cover:** Suppose an album is complete on Deezer
+   except for track 7, and track 7 exists on a YouTube Music single with the
+   same ISRC / MB recording ID.
+   - Under strict mono-provider planning, the Deezer album is incomplete (9/10)
+     and curation must either monitor a second edition or add the YouTube
+     single as a separate release group ($\alpha$ + potential $\lambda$
+     penalty).
+   - Under controlled gap-fill, track 7 is provably coverable inside the Deezer
+     edition's acquisition plan (flagged `is_gap_fill = 1` on the imported
+     `TrackFiles` row; see `docs/handover/known-issues-and-3.0.md` §7), so the
+     edition counts as 10/10 obtainable in $R_{\text{coverable}}$ without
+     monitoring an extra single release group in Plex.
+
+### 10.6 Track identity and reference-project comparison (`.ref_*`)
+
+Discogenius should reuse MusicBrainz recording semantics rather than inventing
+a parallel identity system:
+
+- **Live vs. studio:** distinct MB recordings $\to$ distinct elements in $R$.
+- **Remasters:** usually the same MB recording per MusicBrainz style guidelines
+  $\to$ same element in $R$ (merged via recording MBID / redirect).
+- **Provider mapping:** map provider tracks (TIDAL, Apple, Deezer, YTM, etc.)
+  to MB recordings via ISRC first, then MB release/track lookups. The
+  historical failure mode was treating unlinked provider tracks as separate
+  unmerged items instead of collapsing them onto one canonical recording.
+
+How the local reference projects handle recording identity and editions:
+
+| Project (`.ref_*`) | Recording identity | Edition / release selection |
+|---|---|---|
+| **MusicBrainz Picard** (`.ref_picard/picard/album.py`, `mbjson.py`, `formats/`) | Canonical `musicbrainz_recordingid` (ID3 UFID / MP4 `MusicBrainz Track Id` / Vorbis `MUSICBRAINZ_TRACKID`). Distinguishes recording from release track. | User/matcher binds files to one specific MB release (`musicbrainz_albumid`) within a release group (`musicbrainz_releasegroupid`). |
+| **Lidarr** (`.ref_lidarr/src/NzbDrone.Core/Music/Services/ReleaseService.cs`) | `ForeignRecordingId` (MB recording MBID) on every track; `GetReleasesByRecordingIds` maps recordings back to candidate releases. | Strictly **one** monitored `AlbumRelease` per `Album` (release group). `SetMonitored` unmonitors all sibling releases in the group. No cross-album deduplication. |
+| **Aurral** (`.ref_aurral/docs/src/content/docs/development/track-matching.mdx`) | Recording MBID taken strictly from MB release data; merged MB recording IDs count as the same recording. Exact-title matches allow 10 s length tolerance; partial titles 2 s. Non-Latin title mismatches are rejected unless matched by exact release listing. | One library album = one MB release group (`release_group_mbid`), pinned to a single `requestedRelease` (`releaseResolver.ts`). |
+| **Jellyfin** (`.ref_jellyfin/MediaBrowser.Controller/Entities/Audio/MusicAlbum.cs`, `MusicBrainzRecordingId.cs`) | `MetadataProvider.MusicBrainzRecording` read from embedded `MUSICBRAINZ_TRACKID` tags. | `MusicAlbum` keys on `MetadataProvider.MusicBrainzReleaseGroup` (with release MBID as secondary); duplicate editions in the same folder tree appear as duplicate albums in the UI. |
+| **Kodi** (`.ref_kodi/xbmc/music/Song.cpp`, `Album.cpp`, `TagLoaderTagLib.cpp`) | `CSong.strMusicBrainzTrackID` (= MB recording MBID, loaded from UFID / Vorbis tag). | `CAlbum` stores both `strReleaseGroupMBID` and `strMusicBrainzAlbumID`; tracks match by `(strMusicBrainzTrackID, iTrack)`. |
+
+### 10.7 Worked examples
+
+Assume default weights $\beta = 10{,}000$, $\lambda = 100$, $\alpha = 10$,
+$c_{\text{album}} = 1$, $c_{\text{single}} = 2$.
+
+1. **Deluxe vs. Standard + Single:**
+   - Standard edition (RG 1): recordings $\{1..10, 11\}$ (11 tracks).
+   - Deluxe edition (RG 1): recordings $\{1..10, 12..21\}$ (20 tracks; lacks track 11).
+   - Single (RG 2): recording $\{11\}$ (1 track).
+   - *Option A (Deluxe + Standard):* 2 editions in RG 1 $\to$ $1\beta + 10\lambda + 1\alpha + 2 = 11{,}012$.
+   - *Option B (Deluxe + Single):* 1 edition in RG 1, 1 in RG 2, 0 duplicates $\to$ $0\beta + 0\lambda + 2\alpha + 3 = 23$.
+   - **Winner:** Deluxe + Single (23 vs. 11,012). No duplicate album in Plex, zero duplicate tracks.
+   - *Contrast:* If covering the missing tracks required 12 singles that each overlapped heavily with other albums, or if track 11 existed nowhere else, Deluxe + Standard is the only feasible (or lower-cost) cover and is chosen automatically.
+
+2. **Japanese edition with 1 bonus track:**
+   - Regular edition (RG 1): recordings $\{1..10\}$.
+   - Japanese edition (RG 1): recordings $\{1..10, 11\}$ (all 11 obtainable; shared tracks merged via MB recording ID or ISRC+duration).
+   - *Option A (JP only):* $0\beta + 0\lambda + 1\alpha + 1 = 11$.
+   - *Option B (Regular + JP):* $1\beta + 10\lambda + 1\alpha + 2 = 11{,}012$.
+   - **Winner:** JP only (11) when complete. If JP is only partially obtainable (say 4/11), JP is excluded from $E$; Regular (10/10) is chosen and bonus track 11 goes to the wanted list.
+
+3. **Live album alongside studio album:**
+   - Studio album (RG 1): studio recordings $\{1..10\}$.
+   - Live album (RG 2): live recordings $\{101..110\}$ (distinct MB recordings).
+   - Both RGs are required to cover $R_{\text{coverable}} = \{1..10, 101..110\}$: $0\beta + 0\lambda + 2\alpha + 2 = 22$.
+   - **Winner:** Both Studio and Live are monitored cleanly with zero duplicate penalty.
+
+4. **Deezer album missing 1 track + YouTube single (gap-fill interaction):**
+   - Album (RG 1) has recordings $\{1..10\}$. Deezer has $\{1..9\}$; YouTube single (RG 2) has $\{10\}$ with matching ISRC/MB recording.
+   - *With controlled per-track gap-fill:* RG 1's plan uses Deezer for 1–9 + YouTube gap-fill for 10, so RG 1 is 10/10 obtainable. Set cover picks RG 1 only ($0\beta + 0\lambda + 1\alpha + 1 = 11$), and track 10 records `source_provider = 'youtube-music'`, `is_gap_fill = 1`.
+   - *Without cross-provider gap-fill:* RG 1 (Deezer, 9/10) + RG 2 (YouTube single, 1/1) costs $2\alpha + 3 = 23$ and creates a separate single in the library.
+
+### 10.8 Edge cases
+
+- **Remaster vs. original:** When MusicBrainz maps both to the same recording
+  MBID, they collapse to one element in $R$ and only the preferred/more
+  complete edition is kept. When a remaster has a distinct MB recording MBID
+  (e.g. a genuinely different remix or extended edit), it stays a separate
+  element in $R$.
+- **Unmapped tracks without MBID or ISRC:** If a local file or provider track
+  lacks both a recording MBID and an ISRC, fall back to normalised
+  title + duration + version qualifiers (`coverage-identity.ts`), but never
+  merge non-Latin titles across scripts without an ISRC or MB release link.
+- **Japanese bonus tracks:** Handled identically to deluxe bonus tracks once
+  shared recordings resolve to the same unit (§9.1, §10.7 #2).
+- **Live albums:** Distinct MB recordings by MusicBrainz definition, so they
+  never collide with studio albums (§10.7 #3).
+
+### 10.9 Mapping onto current curation code and migration plan
+
+**What to remove (subtract before add):**
+- The 3-stage heuristic inside `library-curation-planner.ts`
+  (`selectRepresentativeEdition` $\to$ `selectSupplementalCover` $\to$
+  `pruneRedundantEditions`), where `pruneRedundantEditions` can silently
+  overturn `albumTitleMatch` and ignores edition completeness.
+- Union-of-plans `attainableRecordingIds` in
+  `acquisition-planning-service.ts:evaluate`.
+- The `> 50%` viability hack for curation candidacy (replace with strict
+  obtainability + wanted-recordings output).
+
+**What to keep / adapt:**
+- Keep `coverage-identity.ts` (with P3 non-Latin ISRC fix) as the recording
+  equivalence layer.
+- Keep `LibraryUserExclusions`, manual edition pins (`selection_mode = 'manual'`),
+  and `LibraryAlbums.locked` as hard constraints ($x_e = 1$ / $x_e = 0$) fed
+  into the solver.
+- Keep `library-curation-repository.ts:replaceAutomaticCuration` and
+  `classifyUnmonitoredFileDeletes` (with diff-only persistence).
+- Implement the solver as a **pure, side-effect-free module** (e.g.
+  `artist-set-cover-solver.ts`) with exhaustive golden tests covering all
+  worked examples and cases A–K.
+
+**Migration plan (phased, safe on existing libraries):**
+1. **Phase 1 (non-breaking):** Land P3 (non-Latin ISRC fix), P5 (explain
+   supplementals), and the pure set-cover solver behind a dry-run / shadow
+   comparison command (`CurateArtist --dry-run` or diagnostic endpoint) that
+   logs the diff between current `curateLibraryReleases` and the ILP solver on
+   real libraries without mutating `LibraryEditions`.
+2. **Phase 2 (opt-in):** Add configurable weights ($\beta, \lambda, \alpha$)
+   and a `wanted_recordings` projection; allow opting a library into the new
+   solver after reviewing the dry-run diff on a production clone (§9.4).
+3. **Phase 3 (cutover in 3.0):** Make the cost-based solver the sole automatic
+   curation engine, delete the old 3-stage heuristic, and add controlled
+   cross-provider gap-fill with per-track provenance.
