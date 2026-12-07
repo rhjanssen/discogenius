@@ -10,8 +10,8 @@ import {
   convertLibraryLosslessFile,
   countLosslessSourceFiles,
   countUncheckedFlacFiles,
-  listLosslessSourceFileIds,
-  listUncheckedFlacFileIds,
+  pendingLosslessSourceAlbums,
+  pendingUncheckedFlacAlbums,
 } from "../mediafiles/lossless-library-conversion.js";
 import {
   backfillAlbumReplayGain,
@@ -52,17 +52,6 @@ function libraryRoots(): string[] {
     .all() as Array<{ root_path: string }>).map((row) => row.root_path);
 }
 
-/** Ids in id order, one page at a time, so the pool never holds the whole list. */
-async function* pagedIds(list: (afterId: number, limit: number) => number[]): AsyncGenerator<number> {
-  let cursor = 0;
-  for (;;) {
-    const ids = list(cursor, PAGE);
-    if (ids.length === 0) return;
-    for (const id of ids) yield id;
-    cursor = ids[ids.length - 1];
-  }
-}
-
 function gib(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
@@ -70,8 +59,10 @@ function gib(bytes: number): string {
 /**
  * Library pass: every stereo lossless non-FLAC file becomes FLAC, and with
  * "Recompress FLAC to level 8" on, every FLAC not yet checked is trial-encoded
- * and replaced when level 8 saves enough. Up to `file_pass_workers` files are
- * encoded at once; only their copy-in and copy-out take the HDD permit. The
+ * and replaced when level 8 saves enough. Each of the `file_pass_workers`
+ * workers takes a whole album and encodes its files one by one, so two workers
+ * never wait on the same album folder lock; only each file's copy-in and
+ * copy-out take the folder lock and the HDD permit. The
  * rows are the checkpoint: a converted file is no longer a source and a
  * checked FLAC is flagged, so a re-run after a restart only sees what is left.
  * A failed file is skipped for this pass and retried by the next one.
@@ -102,7 +93,7 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   });
   report();
 
-  const work = async (id: number) => {
+  const convertFile = async (id: number) => {
     await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("Lossless storage pass cancelled");
     try {
@@ -123,8 +114,11 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
     progress.done += 1;
     report();
   };
-  if (convert) await runPool(pagedIds(listLosslessSourceFileIds), workers, work);
-  if (recompress) await runPool(pagedIds(listUncheckedFlacFileIds), workers, work);
+  const convertAlbum = async (fileIds: number[]) => {
+    for (const id of fileIds) await convertFile(id);
+  };
+  if (convert) await runPool(pendingLosslessSourceAlbums(), workers, convertAlbum);
+  if (recompress) await runPool(pendingUncheckedFlacAlbums(), workers, convertAlbum);
 
   if (changedPaths.length > 0) void notifyMediaServersForPaths(changedPaths, "convert");
   context.updateCommandDescription({

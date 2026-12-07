@@ -190,7 +190,7 @@ test("a library ALAC file becomes FLAC with the same samples, Discogenius tags, 
     recordingMbid: "rec-alac", releaseGroupMbid: "rg-alac", artistMbid: "artist-alac", editionId,
   });
 
-  assert.deepEqual(conversion.listLosslessSourceFileIds(0, 10), [fileId]);
+  assert.deepEqual([...conversion.pendingLosslessSourceAlbums()], [[fileId]]);
   const outcome = await conversion.convertLibraryLosslessFile(fileId, meta);
 
   const target = source.replace(/\.m4a$/, ".flac");
@@ -224,7 +224,7 @@ test("a library ALAC file becomes FLAC with the same samples, Discogenius tags, 
   }
   assert.deepEqual(vorbis.get("ARTISTS"), ["Alac Artist"], "the retag writes managed fields from the catalog");
   assert.deepEqual(vorbis.get("MUSICBRAINZ_RELEASETRACKID"), ["track-alac"]);
-  assert.deepEqual(conversion.listLosslessSourceFileIds(0, 10), [], "a converted file is no longer pending");
+  assert.deepEqual([...conversion.pendingLosslessSourceAlbums()], [], "a converted file is no longer pending");
 });
 
 test("the FLAC carries every Picard freeform field, multi-values, lyrics and the picture of an ALAC", needsFlac, async () => {
@@ -546,7 +546,7 @@ test("FLAC recompress: level 8 replaces a light FLAC keeping lyrics and picture;
     assert.deepEqual(fs.readFileSync(tight.file), tightBytes, "a file under the threshold is not rewritten");
     const checked = db.prepare("SELECT id FROM TrackFiles WHERE id IN (?, ?) AND flac_level8_checked = 1").all(light.id, tight.id);
     assert.equal(checked.length, 2, "both are checked, so a re-run does not encode them again");
-    assert.deepEqual(conversion.listUncheckedFlacFileIds(0, 1000).filter((id) => id === light.id || id === tight.id), []);
+    assert.deepEqual([...conversion.pendingUncheckedFlacAlbums()].flat().filter((id) => id === light.id || id === tight.id), []);
   } finally {
     config.updateConfig("quality", quality);
   }
@@ -578,6 +578,31 @@ test("an encoder that produces different audio leaves the original untouched and
     if (previous === undefined) delete process.env.FLAC_PATH;
     else process.env.FLAC_PATH = previous;
     config.updateConfig("quality", quality);
+  }
+});
+
+test("pending lossless files reach the pool one whole album at a time", () => {
+  const albums = ["group-a", "group-b"].map((key) => seedCanonicalAlbum(db, {
+    artistMbid: `artist-${key}`, artistName: `Artist ${key}`, releaseGroupMbid: `rg-${key}`, releaseMbid: `rel-${key}`,
+    title: `Album ${key}`, tracks: [{ trackMbid: `track-${key}`, recordingMbid: `rec-${key}`, position: 1 }],
+  }).editionId);
+  const insert = (name: string, editionId: number | null) => Number(db.prepare(`
+    INSERT INTO TrackFiles (album_edition_id, file_path, filename, relative_path, library_root, extension, codec,
+      file_type, library_slot)
+    VALUES (?, ?, ?, ?, ?, 'm4a', 'ALAC', 'track', 'stereo')
+  `).run(editionId, path.join(tempDir, "grouped", name), name, name, tempDir).lastInsertRowid);
+  // Interleaved ids: an id-order pass would hand A and B files to workers alternately.
+  const a1 = insert("a1.m4a", albums[0]);
+  const b1 = insert("b1.m4a", albums[1]);
+  const a2 = insert("a2.m4a", albums[0]);
+  const loose = insert("loose.m4a", null);
+  const b2 = insert("b2.m4a", albums[1]);
+  const mine = new Set([a1, b1, a2, loose, b2]);
+  try {
+    const groups = [...conversion.pendingLosslessSourceAlbums()].filter((group) => group.some((id) => mine.has(id)));
+    assert.deepEqual(groups, [[a1, a2], [b1, b2], [loose]]);
+  } finally {
+    db.prepare(`DELETE FROM TrackFiles WHERE id IN (${[...mine].join(",")})`).run();
   }
 });
 

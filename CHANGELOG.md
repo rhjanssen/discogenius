@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.4] - 2026-12-07
+
+### Fixed
+
+- The track list (`GET /api/v1/track`) is much cheaper on large libraries: the unmonitored branch starts from albums so the library checks run once per album instead of once per catalog track, the file branch starts from the library albums instead of scanning TrackFiles, and the unfiltered total counts the candidate set directly (1.28M tracks: page 1.9 s to 0.8 s, total 2.0 s to 0.35 s on a synthetic database).
+- The matcher replay priority list no longer builds an automatic index and joins every track with every track match; it uses the existing index (172k files: 50 s to 0.09 s).
+- The unmatched artists list on System Status uses a new `ProviderItems(entity_type, title)` index instead of scanning all provider items.
+- Batched low-priority writes (artwork, lyric sidecar rows) commit at most 100 writes per writer grant, so a backlog can no longer hold the writer for minutes.
+- The lossless storage pass (ConvertLossless and the FLAC level-8 recompress) hands each worker a whole album instead of single files in id order. Workers used to queue on the same album folder lock (and on their own command), which made the pass crawl at about 9 files/hour.
+
+### Removed
+
+- `GET /api/v1/queue/details`: the app never called it (the queue page uses the paginated `GET /api/v1/queue`).
+
 ## [2.30.3] - 2026-12-06
 
 ### Fixed
