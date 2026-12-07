@@ -43,15 +43,6 @@ export function getOptionalBoolean(body: JsonObject, key: string): boolean | und
     return value;
 }
 
-export function getRequiredBoolean(body: JsonObject, key: string): boolean {
-    const value = getOptionalBoolean(body, key);
-    if (value === undefined) {
-        throw new RequestValidationError(`${key} is required`);
-    }
-
-    return value;
-}
-
 export function getOptionalNumber(body: JsonObject, key: string): number | undefined {
     const value = body[key];
     if (value === undefined) {

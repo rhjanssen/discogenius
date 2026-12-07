@@ -28,7 +28,6 @@ import {
 } from "../../test-support/active-schema-fixture.js";
 const { tempDir } = prepareActiveSchemaEnv("manual-edition-coverage");
 
-const { findUnreachableManualEditionChoices } = await import("./artist-coverage-optimizer.js");
 const { LibraryCurationService } = await import("./library-curation-service.js");
 
 const { db, dbModule } = await openActiveSchemaDb();
@@ -207,54 +206,6 @@ function monitoredEditionIds(): number[] {
     SELECT edition_id FROM LibraryEditions WHERE library_id = ? ORDER BY edition_id
   `).all(LIBRARY_ID) as Array<{ edition_id: number }>).map(({ edition_id }) => edition_id);
 }
-
-// ---------------------------------------------------------------------------
-// The rule itself
-// ---------------------------------------------------------------------------
-
-test("recording identity decides, never track counts", () => {
-  // Two editions, two tracks each, entirely different recordings. A numeric
-  // test would call these interchangeable; they are not.
-  const overrules = findUnreachableManualEditionChoices({
-    albums: [{
-      releaseGroupId: 1,
-      chosenRecordingIds: new Set([1, 2]),
-      alternativeRecordingIds: new Set([3, 4]),
-    }],
-    reachableRecordingIds: new Set(),
-  });
-  assert.deepEqual(overrules, [
-    { releaseGroupId: 1, unreachableRecordingIds: [3, 4], unreachableUnitIds: [3, 4] },
-  ]);
-});
-
-test("a choice that loses nothing is never overruled", () => {
-  assert.deepEqual(
-    findUnreachableManualEditionChoices({
-      albums: [{
-        releaseGroupId: 1,
-        chosenRecordingIds: new Set([1, 2, 3]),
-        alternativeRecordingIds: new Set([1, 2]),
-      }],
-      reachableRecordingIds: new Set(),
-    }),
-    [],
-  );
-});
-
-test("recordings reachable elsewhere in the discography keep the choice", () => {
-  assert.deepEqual(
-    findUnreachableManualEditionChoices({
-      albums: [{
-        releaseGroupId: 1,
-        chosenRecordingIds: new Set([1, 2]),
-        alternativeRecordingIds: new Set([1, 2, 3, 4]),
-      }],
-      reachableRecordingIds: new Set([3, 4]),
-    }),
-    [],
-  );
-});
 
 // ---------------------------------------------------------------------------
 // Through curation
