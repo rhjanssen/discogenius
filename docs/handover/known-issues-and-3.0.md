@@ -164,3 +164,137 @@ roadmap. "Lean first" means try the small change before the rewrite.
 - the lock order;
 - failure presentation;
 - the lossless conversion output.
+
+---
+
+## 6. 3.0 architecture options (language, runtime, and database)
+
+*Document-only architectural comparison for a small human team starting 3.0.*
+
+**Core diagnosis:** TypeScript / Node.js is **not** the root cause of the
+production stalls in §2. Every multi-second stall traced in 2.30.x came from
+two architectural choices:
+
+1. **Synchronous `better-sqlite3` work on the Node HTTP main thread** — a slow
+   query or unguarded write blocks `/ping` and every concurrent request.
+2. **Data model and write-path sprawl** — six write APIs without hold budgets,
+   1,929 uncached `db.prepare()` call sites, dual schema definitions, and
+   expensive `MATERIALIZED` / unindexed queries over 168k `TrackFiles` and 50k
+   `commands`.
+
+### 6.1 Runtime / language comparison
+
+| Option | Pros | Cons | Fit for a small human team |
+|---|---|---|---|
+| **(a) TypeScript / Node.js with a new core** *(MB recording/release/group model, pure tested planner module, heavy work in worker threads or separate processes, SQLite WAL + single writer)* | Reuses the proven provider adapters (`tidal`, `apple-music`, `deezer`, `youtube-music`, `soundcloud`, `amazon-music`, `spotify`), CLI wrappers (`tiddl`, `apple-music-downloader`, `streamrip`, `yt-dlp`), ~2,900 tests, and shared TS types with the React/Fluent frontend. One language across API and UI. Incremental slice-by-slice migration without a year-long freeze. | Still requires discipline to keep synchronous SQLite and CPU work off the HTTP thread (enforced via worker isolation + a single synchronous-callback writer API + query-plan CI tests). | **Best fit (Recommended).** Highest velocity per developer; solves the actual bottlenecks without throwing away working provider integrations. |
+| **(b) .NET / C#** *(Lidarr's stack)* | True multi-threaded async runtime (Kestrel), mature SQLite/Postgres drivers (Dapper/EF Core), direct architectural parity with `.ref_lidarr`, strong static typing and profiling tools. | Full rewrite of all 7 provider adapters, CLI wrappers, audio/tag/ReplayGain pipelines, and ~2,900 tests. Splits the team across C# backend and TypeScript frontend. | Strong if starting from scratch with a .NET-native team; high rewrite tax for an existing TS codebase. |
+| **(c) Rust** | Zero-GC predictable latency, tiny memory footprint, single static binary, fearless concurrency and strict type system. | Steepest onboarding and iteration cost for a small team; full rewrite of all provider adapters, HTTP/scraping quirks, and tests; slower UI/API schema iteration. | Over-engineered for an I/O- and CLI-bound self-hosted media manager where downloads, ffmpeg, and SQLite dominate wall time. |
+
+### 6.2 Database comparison: SQLite (WAL + single writer) vs. PostgreSQL
+
+| Dimension | SQLite (WAL + single writer) | PostgreSQL |
+|---|---|---|
+| **Deployment & ops** | Zero extra containers; single file in `/config`; trivial atomic backup (`VACUUM INTO` / `.backup`). Matches self-hosted `*arr` expectations. | Requires a second container (or embedded PG), connection pooling, version upgrades, and `pg_dump` backups. |
+| **Concurrency** | Concurrent readers + single serialized writer. Handles 168k–500k `TrackFiles` easily *when* writes are bounded (<50 ms) and reads are indexed (<100 ms). | True MVCC multi-writer concurrency; long analytics queries never block writers or HTTP. |
+| **Failure mode** | A single 100 s write transaction stalls every other writer (`[SQLITE-WRITE]` convoy). | Higher RAM baseline and operational friction for home-lab users. |
+| **Recommendation** | **Default for 3.0.** Keep SQLite WAL with a dedicated single-writer discipline (bounded holds, statement cache, indexed read models). | **Only if** Discogenius targets multi-user or multi-million-track libraries where single-writer serialization still bottlenecks after S6/S8/S9. |
+
+### 6.3 Recommendation and subtract-before-add order
+
+**Recommendation for a small human team:** Choose **(a) TypeScript / Node.js
+with a new core on SQLite WAL**. Spend the team's budget on the clean
+MusicBrainz core, the pure set-cover planner (`deduplication-review.md` §10),
+worker-isolated heavy jobs, and the Fluent 2 UI rather than porting 7 streaming
+providers to a new language.
+
+**Subtract before you add — delete these first in 3.0:**
+
+1. `api/src/database/schema/domain-baseline.ts` (keep one active schema; fold
+   boot-time `migrate*`/`ensure*` steps into `create*Schema()`).
+2. Five of the six write APIs (collapse `withSqliteWriteGate`, `withDbWrite`,
+   `queueBatchedWrite`, `runGatedChunkedWrite`, `withSqliteWriteMutexSync`,
+   `tryShortSqliteWrite` into one `write(label, syncFn)` + `writeChunks(...)`
+   with a compile-time synchronous callback and hold budget).
+3. The two read-worker shims once read-model queries stay `< 100 ms` on 168k
+   files.
+4. `api/src/services/commands/executors/*-command.ts` pass-through wrappers
+   (dispatch straight to handlers, wake on enqueue).
+5. The old 3-stage heuristic inside `library-curation-planner.ts` once the
+   pure cost-based set-cover solver is verified on a production clone.
+
+---
+
+## 7. Provenance per track file and lean history (3.0 data model)
+
+*Document-only specification for the 3.0 data model (from Robert's provenance
+direction on #235). Reuses and trims existing structures rather than adding a
+parallel system.*
+
+### 7.1 What exists today (reuse or replace)
+
+- **`TrackFiles`** (`api/src/database.ts:733-820`) already carries most
+  provenance facts on the file row itself:
+  - Provider identity: `provider`, `provider_entity_type`, `provider_id`,
+    `provider_item_id`, `source_provider`, `source_audio_variant_id`.
+  - Delivered audio facts: `quality`, `source_quality`, `imported_quality`,
+    `codec`, `bitrate`, `sample_rate`, `bit_depth`, `channels`.
+  - Import timestamp: `created_at`.
+  - **Missing today:** the specific **provider release/edition ID** that
+    supplied the track (a provider track ID can appear on several provider
+    editions) and a **`is_gap_fill` flag** distinguishing a controlled
+    cross-provider gap-fill track (`deduplication-review.md` §10.5) from the
+    edition's primary provider.
+  - **Redundant today:** `provider` and `source_provider` overlap; `quality`,
+    `source_quality`, and `imported_quality` carry overlapping strings.
+- **`history_events`** (`api/src/database/schema/commands.ts:289-301`,
+  `api/src/services/commands/history-events.ts`) already exists as an
+  append-only event log (`Grabbed`, `TrackFileImported`, `DownloadFailed`,
+  `TrackFileDeleted`, `TrackFileRenamed`, `AlbumImportIncomplete`,
+  `DownloadImported`, `TrackFileRetagged`, `DownloadIgnored`) with indexes on
+  `date`, `artist_id`, `album_id`, `media_id`, and `event_type`.
+  - **Gap today:** zero retention or pruning (grows unboundedly), and entity
+    IDs are stored as `TEXT` instead of integer FKs.
+- **UI badges** already exist in `app/src/components/ui/ProviderQualityPill.tsx`,
+  `QualityBadge.tsx`, `providerMarks.ts`, and `TrackInfoDialog.tsx`, rendered
+  on `AlbumPage.tsx`, `ArtistPage.tsx`, `TrackList.tsx`, and `Library.tsx`.
+
+### 7.2 Target 3.0 schema (keep the DB lean)
+
+1. **Provenance lives as a few columns on `TrackFiles`** (no separate fat
+   provenance table):
+   - `source_provider TEXT` (consolidate `provider` / `source_provider` into
+     one column in 3.0)
+   - `provider_track_id TEXT` (rename/reuse `provider_id`)
+   - `provider_release_id TEXT` *(new)* — the provider album/single edition ID
+     the track was fetched from
+   - `imported_quality TEXT` and `codec TEXT` (already present)
+   - `imported_at DATETIME` (existing `created_at`)
+   - `is_gap_fill INTEGER NOT NULL DEFAULT 0` *(new)* — `1` when filled by a
+     secondary provider under the controlled gap-fill policy
+2. **Compact append-only `history_events` with retention & pruning** (reuse
+   `history_events`; do not add a second audit table):
+   - Keep rows compact: integer FKs (`artist_metadata_id`, `release_group_id`,
+     `album_edition_id`, `track_file_id`), short `event_type`, `provider`,
+     `quality`, concise `data` JSON only when needed, `created_at`.
+   - Add a scheduled pruning pass (e.g. daily) that retains **the last $N$
+     events per album (default 50) OR events newer than 180 days**, pruning
+     older rows in bounded batches so the table stays small and fast even on
+     multi-year libraries.
+
+### 7.3 Low-key UI presentation
+
+Extend the existing provider and quality badges rather than adding a heavy new
+widget:
+
+- **Album header (`AlbumPage.tsx` / `ProviderQualityPill.tsx`):** When every
+  imported track on the edition comes from one provider, show the existing
+  single provider + quality pill unchanged. When an edition has gap-fill or
+  mixed-source tracks, show the primary provider pill plus a subtle secondary
+  caption or tooltip: e.g. **`All tracks from TIDAL except 2 from Deezer`**
+  (grouped by `source_provider` over the edition's `TrackFiles`).
+- **Track row & `TrackInfoDialog.tsx`:** Keep the track list clean; show a
+  compact provider mark only on tracks whose `source_provider` differs from the
+  edition's primary provider (or where `is_gap_fill = 1`), and show full
+  provenance (provider, provider track/release ID, codec/quality, import time,
+  gap-fill flag, and recent `history_events` — comparable to Lidarr's album
+  history tab) inside `TrackInfoDialog` / the album History drawer.
