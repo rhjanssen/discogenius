@@ -714,9 +714,6 @@ test("download queue query surfaces pending, processing, and history items with 
     assert.equal(live.items[1]?.quality, "DOLBY_ATMOS");
     assert.equal(live.items[1]?.slot, "spatial");
 
-    const details = downloadQueueQueryModule.DownloadQueueQueryService.getQueueDetails({});
-    assert.deepEqual(details.map((item) => item.id), [processingAlbum.id, pendingAlbum.id]);
-
     const history = downloadQueueQueryModule.DownloadQueueQueryService.getQueueHistory({ limit: 10, offset: 0 });
     assert.equal(history.total, 1);
     assert.equal(history.items[0]?.id, completedTrackId);
@@ -804,13 +801,6 @@ test("download queue query resolves canonical release-group provider offers with
     // The download queue resolves covers through the same local
     // media-cover route as the rest of the app (no per-request upstream proxy).
     assert.ok(String(live.items[0]?.cover || "").startsWith("/media-cover/Albums/rg-gmtf/cover.jpg?source=canonical"));
-
-    const details = downloadQueueQueryModule.DownloadQueueQueryService.getQueueDetails({
-        artistId: "artist-bastille",
-        albumIds: ["rg-gmtf"],
-        providerIds: ["tidal-gmtf-expanded"],
-    });
-    assert.deepEqual(details.map((item) => item.id), [queued.id]);
 });
 
 test("download queue prefers video poster over stamped album cover for DownloadVideo", () => {
@@ -1054,21 +1044,6 @@ test("download queue query resolves canonical track provider offers without Prov
     assert.equal(live.items[0]?.album_title, "Canonical Album");
     assert.equal(live.items[0]?.quality, "DOLBY_ATMOS");
     assert.ok(String(live.items[0]?.cover || "").startsWith("/media-cover/Albums/rg-track/cover.jpg?source=canonical"));
-
-    const details = downloadQueueQueryModule.DownloadQueueQueryService.getQueueDetails({
-        artistId: "artist-track",
-        albumIds: ["rg-track"],
-        providerIds: ["tidal-track-1"],
-    });
-    assert.deepEqual(details.map((item) => item.id), [queued.id]);
-    assert.deepEqual(
-        downloadQueueQueryModule.DownloadQueueQueryService.getQueueDetails({
-            artistId: "artist-collision",
-            albumIds: ["rg-collision"],
-            providerIds: ["tidal-track-1"],
-        }),
-        [],
-    );
 });
 
 test("download queue history collapses completed download and import jobs into one logical item", () => {

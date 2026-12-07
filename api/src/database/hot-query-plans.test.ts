@@ -25,6 +25,9 @@ const { CommandQueueManager } = await import("../services/commands/command-queue
 const { CommandNames } = await import("../services/commands/command-names.js");
 const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");
 const { catalogProviderRegistry } = await import("../services/catalog/index.js");
+const { listTracks } = await import("../services/music/track-query-service.js");
+const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
+const { replayMatcherVersionBatch, resetStoredMatcherReplayForTests } = await import("../services/music/matcher-replay-service.js");
 
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
@@ -68,6 +71,10 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "The same optional artist filter, on every current plan." },
   { path: "queue", table: "commands", sql: /GROUP BY name, status/,
     why: "Queue stats count every command row, history included." },
+  { path: "track list", table: "LibraryEditions", sql: /WITH candidate_track_ids\(id\) AS MATERIALIZED \( SELECT selected_track\.id FROM LibraryEditions/,
+    why: "Without TrackLibraryIndex the monitored scope is every monitored edition by definition." },
+  { path: "matcher replay", table: "ProviderEditionMatches", sql: /SELECT DISTINCT edition_match\.provider_edition_item_id AS release_item_id/,
+    why: "The priority list walks every accepted edition match once per process and is cached." },
 ];
 
 /** Refresh writes the catalogue it fetched; the stub stands in for the network fetch only. */
@@ -116,6 +123,17 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     CommandQueueManager.getStats();
     CommandQueueManager.complete(id, "plan-worker");
   } },
+  { path: "track list", run: () => {
+    for (const monitored of [undefined, true, false]) listTracks({ limit: 50, offset: 0, monitored });
+  } },
+  { path: "unmatched artists", run: () => {
+    ProviderArtistIdentityService.countUnmatched();
+    ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 });
+  } },
+  { path: "matcher replay", run: async () => {
+    resetStoredMatcherReplayForTests();
+    await replayMatcherVersionBatch({ limit: 1 });
+  } },
 ];
 
 async function captureStatements(run: () => unknown): Promise<Set<string>> {
@@ -147,17 +165,33 @@ function explain(sql: string): string[] {
   throw new Error(`Could not bind parameters for: ${sql}`);
 }
 
-/** Real tables (by name, through aliases) that a plan reads in full. CTEs and virtual tables are planned separately. */
+/** The real table behind a plan alias, or null for a CTE or subquery (planned separately). */
+function realTable(sql: string, plan: string[], alias: string): string | null {
+  if (plan.some((step) => step === `CO-ROUTINE ${alias}` || step === `MATERIALIZE ${alias}`)) return null;
+  const table = new RegExp(`(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${alias}\\b`, "i").exec(sql)?.[1] ?? alias;
+  const isCte = new RegExp(`\\b${table}\\s*(\\([^)]*\\))?\\s+AS\\s+(NOT\\s+)?(MATERIALIZED\\s+)?\\(`, "i").test(sql);
+  return isCte ? null : table;
+}
+
+/** Real tables that a plan reads in full. Virtual tables are skipped. */
 function fullScans(sql: string, plan: string[]): string[] {
   const tables: string[] = [];
   for (const detail of plan) {
     const target = /^SCAN (\w+)/.exec(detail)?.[1];
     if (!target || /VIRTUAL TABLE/.test(detail) || target === "CONSTANT") continue;
-    const table = new RegExp(`(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${target}\\b`, "i").exec(sql)?.[1] ?? target;
-    const isCte = new RegExp(`\\b${table}\\s*(\\([^)]*\\))?\\s+AS\\s+(NOT\\s+)?(MATERIALIZED\\s+)?\\(`, "i").test(sql);
-    if (!isCte && !SMALL_TABLES.has(table)) tables.push(table);
+    const table = realTable(sql, plan, target);
+    if (table && !SMALL_TABLES.has(table)) tables.push(table);
   }
   return tables;
+}
+
+/** Real tables SQLite indexes on the fly because no stored index fits the join. */
+function automaticIndexes(sql: string, plan: string[]): string[] {
+  return plan.flatMap((detail) => {
+    const target = /^SEARCH (\w+) USING AUTOMATIC/.exec(detail)?.[1];
+    const table = target ? realTable(sql, plan, target) : null;
+    return table ? [table] : [];
+  });
 }
 
 for (const { path: hotPath, run } of HOT_PATHS) {
@@ -169,7 +203,10 @@ for (const { path: hotPath, run } of HOT_PATHS) {
     for (const sql of statements) {
       if (/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA)\b/i.test(sql)) continue;
       const flat = sql.replace(/\s+/g, " ").trim();
+      // An unfiltered existence probe stops at the first row.
+      if (/^SELECT 1 FROM \w+ LIMIT 1$/i.test(flat)) continue;
       const plan = explain(sql);
+      assert.deepEqual(automaticIndexes(sql, plan), [], `${hotPath}: automatic index\n${plan.join("\n")}\n${flat}`);
       for (const table of fullScans(sql, plan)) {
         const entry = known.find((candidate) => candidate.table === table && candidate.sql.test(flat));
         assert.ok(entry, `${hotPath}: new full scan of ${table}\n${plan.join("\n")}\n${flat}`);

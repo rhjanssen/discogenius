@@ -128,8 +128,6 @@ export interface QueueListResponseContract {
   nextCursor?: string | null;
 }
 
-export type QueueDetailsResponseContract = QueueItemContract[];
-
 export interface TaskQueueStatContract {
   type: string;
   status: string;
@@ -464,10 +462,6 @@ function parseActivitySummaryContract(value: unknown): ActivitySummaryContract {
     started: expectNumber(record.started, "activity.started"),
     history: expectNumber(record.history, "activity.history"),
   };
-}
-
-export function parseQueueDetailsResponseContract(value: unknown): QueueDetailsResponseContract {
-  return expectArray(value, "queueDetails", parseQueueItemContract);
 }
 
 export function parseQueueListResponseContract(value: unknown): QueueListResponseContract {

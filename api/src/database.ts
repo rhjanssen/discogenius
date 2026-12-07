@@ -627,6 +627,8 @@ function ensureLibraryLookupIndexes(): void {
       ON LyricFiles(canonical_track_mbid);
     CREATE INDEX IF NOT EXISTS idx_library_videos_inline_track_fk
       ON LibraryVideos(inline_track_id);
+    CREATE INDEX IF NOT EXISTS idx_provider_items_entity_title
+      ON ProviderItems(entity_type, title COLLATE NOCASE);
   `);
 }
 

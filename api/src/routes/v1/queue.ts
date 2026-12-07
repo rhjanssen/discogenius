@@ -395,35 +395,6 @@ router.get('/status', (_req: Request, res: Response) => {
 });
 
 /**
- * GET /api/v1/queue/details
- * Get download queue details for specific artists/albums
- */
-router.get('/details', async (req: Request, res: Response) => {
-  try {
-    const artistId = typeof req.query.artistId === 'string'
-      ? req.query.artistId.trim() || undefined
-      : undefined;
-    const albumIds = String(req.query.albumIds || '')
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean);
-    const providerIds = String(req.query.providerIds || '')
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean);
-
-    res.json(DownloadQueueQueryService.getQueueDetails({
-      artistId,
-      albumIds,
-      providerIds,
-    }));
-  } catch (error: any) {
-    console.error('[QUEUE-API] Error getting queue details:', error);
-    res.status(500).json({ error: 'Failed to get queue details', message: error.message });
-  }
-});
-
-/**
  * GET /api/v1/queue/history
  * Get history of finished download items
  *

@@ -59,7 +59,6 @@ import type { AlbumPageContract } from '@contracts/pages';
 import { parseAlbumPageContract } from '@contracts/pages';
 import type {
   ActivityListResponseContract,
-  QueueDetailsResponseContract,
   QueueListResponseContract,
   QueueStatusContract,
   StatusOverviewContract,
@@ -71,7 +70,6 @@ import type {
 } from '@contracts/system-status';
 import {
   parseActivityListResponseContract,
-  parseQueueDetailsResponseContract,
   parseQueueListResponseContract,
   parseQueueStatusContract,
   parseStatusOverviewContract,
@@ -1469,19 +1467,6 @@ class ApiClient {
       { timeoutMs: params?.timeoutMs ?? null },
       parseQueueListResponseContract,
     );
-  }
-
-  async getQueueDetails(params?: {
-    artistId?: string;
-    albumIds?: string[];
-    providerIds?: string[];
-  }): Promise<QueueDetailsResponseContract> {
-    const queryParams = new URLSearchParams();
-    if (params?.artistId) queryParams.set('artistId', params.artistId);
-    if (params?.albumIds && params.albumIds.length > 0) queryParams.set('albumIds', params.albumIds.join(','));
-    if (params?.providerIds && params.providerIds.length > 0) queryParams.set('providerIds', params.providerIds.join(','));
-    const query = queryParams.toString();
-    return this.request(`/v1/queue/details${query ? `?${query}` : ''}`, {}, parseQueueDetailsResponseContract);
   }
 
   async getQueueStatus(): Promise<QueueStatusContract> {
