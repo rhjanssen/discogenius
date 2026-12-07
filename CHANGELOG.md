@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.5] - 2026-12-07
+
+### Removed
+
+- Dead modules with no production callers: artist coverage optimiser (test-only), the old playback segment worker (playback uses the segmented cache), scan-policy helpers, and unused response helpers.
+- Unreachable curation paths: the empty `lockedEditionIds` set and `locked_selection` branches, plus unused `replaceAutomaticCuration` options (`reasonByReleaseGroupId`, `releasableFileEditionIds`). Curation behaviour is unchanged.
+- Unused utility exports (`ConcurrentFetcher`, `getRequiredBoolean`, `spatialAudioQualitySql`).
+
+### Fixed
+
+- Docs that contradicted the code: SQLite `busy_timeout` is 0 on the main thread; write helpers are `withSqliteWriteGate` / `withDbWrite`; UltraBlur bakes a PNG and is wired through `useUltraBlurHero`; Amazon Music and Spotify are listed in the provider contract.
+
 ## [2.30.4] - 2026-12-07
 
 ### Fixed
