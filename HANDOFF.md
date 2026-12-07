@@ -1,16 +1,16 @@
 # Session Handoff
 
-- **Branch**: `agent/issue-229`, reset onto `main` (`00b9944b`, release 2.30.1). Issue #229 plus the lossless tag-carry fix the PO asked for in the same PR (target 2.30.2).
-- **Done**:
-  - Lossless → FLAC carry (`carryMediaTags`, `media-tag-io.ts`): the fixed `CARRIED_TAG_PROPERTIES` list is deleted. The source's native tags (MP4 atoms incl. Picard `----:com.apple.iTunes:*` freeform, ID3, APEv2) are read with music-metadata and written under Picard's Vorbis names, multi-values kept. ID3 SYLT is carried as LRC text in preference to USLT. Pictures as before (TagLib, music-metadata for WavPack).
-  - The post-conversion retag still rewrites catalog-managed fields (ARTISTS, ALBUMARTISTS, MUSICBRAINZ_RELEASETRACKID, RELEASETYPE) from the catalog; every unmanaged field (RATING, REMIXER, LANGUAGE, LABEL, BARCODE, ORIGINALDATE, ...) survives. Asserted in `lossless-flac-replaygain.test.ts`.
-  - `extras/lyrics/lyrics-resolver.ts`: one resolver (synced sidecar/tag → provider → plain sidecar/tag) and `applyLyricSidecar` (save on: write `.lrc`/`.txt`, synced replaces plain; save off: delete both).
-  - `TrackLyricsMaterializer` uses it, handles provider-free files from their own tag, and no longer writes sidecars just because `embed_lyrics` is on. The metadata backfill calls it; retag embedding reads the tag too (retag does not write sidecars: it runs under the HDD permit during conversion, so sidecars come from import, backfill and the reconcile).
-  - New `ReconcileLyrics` command (daily scheduled, also queued when `save_lyrics` / `embed_lyrics` changes). Resume cursor = `TrackFiles.lyrics_state` (settings key, byte fact, partial index). Pages of 100, yields to pending imports, embeds per album folder via `retagUnderDiskAdmission(onlyTagKeys {lyrics})`.
-  - Review fix (PR #233): `ReconcileLyrics` makes no provider lyrics requests. `getLyricsForProviderMedia(..., { network: false })` answers from indexed `LyricFiles` (exact / foreign recording / cached counterpart / related candidate files) only; the materializer passes it via `limits.network`; reconcile uses it and hands the resolved map to its embed retag. Import enrichment and the backfill still fetch. Test: `lyrics-reconcile.test.ts` "a reconcile batch never asks a provider" (fails without the fix).
-  - Removed: `saveLyricsFile` (+ its test), the backfill's per-track lyric loop and its provider-free offer join, materializer sidecar helpers.
-- **Half-done / not done**: no LRCLIB source and no per-recording `has_lyrics` (plan 3.6, later). `pruneDisabledMetadataFiles` still deletes indexed lyric files for an artist when save is off (kept; the reconcile also removes orphans). The backfill no longer resolves a provider for provider-free TrackFiles through typed matches; such files get lyrics from their own tag/sidecar only.
-- **Live-verified**: not live-verified (cloud runner, no LAN).
-- **Open questions for PO**:
-  - On Primula after deploy: run *Reconcile Lyrics* from System → Tasks and check the description counts, then re-sample the 30 ALAC files (expect a sidecar on each of the 19 with lyrics).
-  - Then turn `lossless_storage` back on and spot-check a converted file's tags against its source.
+- **Branch**: `agent/issue-235` (PR 1 of #235: slow endpoints and DB hot spots), on `main` 735a9d9d (2.30.3).
+- **Sibling PRs for #235 (separate branches)**: #240 `agent/issue-235-lossless-albums` (PR 2, ConvertLossless per album), #237 `agent/issue-235-dedup-review` (PR 4, docs), #238 `agent/issue-235-handover-docs` (PR 5, docs).
+- **Done (PR 1)**, measured on a synthetic DB (release-hardening generator, 4,000 artists, amplified to 171,826 TrackFiles and 1,281,300 Tracks, 54k commands; SSD, warm cache):
+  - `GET /api/v1/track` (default, no filter): candidate page 1,862 → 766 ms, total 2,030 → 353 ms. Changes: unmonitored branch is driven from Albums (artist check per album, not per track) and is joined with UNION ALL (it is disjoint by album); the file branch is driven from LibraryAlbums (no TrackFiles scan); the candidate set is the outer loop; an unfiltered total counts the candidate CTE.
+  - Matcher replay priority list (`loadPriorityReleaseIds`): 49,972 → 90 ms on the 172k-file DB with identical ids (2,480). It was a 51 s main-thread read at startup.
+  - Unmatched artists (`countUnmatched` / `listUnmatched`): new `idx_provider_items_entity_title`; it scanned all ProviderItems.
+  - Write batcher: at most 100 writes per writer grant (`batch:lyrics:index-sidecar` held 108 s in production).
+  - `GET /api/v1/queue/details` deleted: no app caller (only stale e2e mocks); the UI pages through `GET /api/v1/queue`.
+  - `hot-query-plans.test.ts` now covers track list, unmatched artists and matcher replay, and fails on automatic indexes over real tables. Each new check fails without its fix.
+- **Checked, no change**: failed-command counts (`countJobsByTypesAndStatuses`, `getStats`, `getQueueStats`) all use covering command indexes (1–26 ms over 54k commands); the 27–88 s ones were the health queries fixed in #234.
+- **Not done (PR 1 leftovers)**: `download:schedule` / `handoff:download:schedule`, `handoff:import:file-record`, `statistics:projection-batch`, `metadata-backfill:file` holds not re-measured (need production `[SQLITE-WRITE]` logs on 2.30.3+ or a DB with a real download wait queue). The track list still materializes every candidate per page (about 1.1 s at 1.28M tracks); a read model for the all/unmonitored scope would make it O(page).
+- **Not started**: PR 3 (dead/duplicate code cleanup). Leads from the docs PRs: `lockedEditionIds` never filled and two unused `replaceAutomaticCuration` options (#237), `artist-coverage-optimizer.ts` used only by tests, stale docs listed in #238.
+- **Live-verified**: not live-verified (cloud runner, no LAN, no production DB clone).
+- **Open questions for PO**: re-measure `/api/v1/track` and `[SQLITE-WRITE]` holders on Primula after deploying this branch; confirm nothing external still calls `/api/v1/queue/details`.

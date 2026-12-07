@@ -194,14 +194,6 @@ export async function stubShellApis(
     });
   });
 
-  await page.route((url) => url.pathname === '/api/v1/queue/details', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify([]),
-    });
-  });
-
   await page.route((url) => url.pathname === '/api/v1/queue/history', async (route) => {
     await route.fulfill({
       status: 200,

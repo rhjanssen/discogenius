@@ -51,18 +51,6 @@ type QueueJobRow = {
   completed_at?: string | null;
 };
 
-type QueueDetailsFilters = {
-  artistId?: string;
-  albumIds?: string[];
-  providerIds?: string[];
-};
-
-type NormalizedQueueDetailsFilters = {
-  artistId?: string;
-  albumIds: string[];
-  providerIds: string[];
-};
-
 type QueueMetadata = {
   title?: string | null;
   artist?: string | null;
@@ -91,20 +79,6 @@ function getOptionalString(value: unknown): string | null {
   }
 
   return null;
-}
-
-function normalizeDistinctIdentifiers(values?: readonly string[] | null): string[] {
-  if (!values || values.length === 0) {
-    return [];
-  }
-
-  return Array.from(
-    new Set(
-      values
-        .map((value) => getOptionalString(value))
-        .filter((value): value is string => value !== null),
-    ),
-  );
 }
 
 function resolveQueueItemContentType(job: QueueJobRow): QueueItemContract["type"] {
@@ -624,28 +598,6 @@ function resolveQueueItemTracks(
   }
 
   return undefined;
-}
-
-function normalizeQueueDetailsFilters(filters: QueueDetailsFilters): NormalizedQueueDetailsFilters {
-  return {
-    artistId: getOptionalString(filters.artistId) ?? undefined,
-    albumIds: normalizeDistinctIdentifiers(filters.albumIds),
-    providerIds: normalizeDistinctIdentifiers(filters.providerIds),
-  };
-}
-
-function buildWaitQueuePositionById(): Map<number, number> {
-  const rows = db.prepare(`
-    SELECT
-      id,
-      ROW_NUMBER() OVER (
-        ORDER BY queue_order ASC, id ASC
-      ) AS queuePosition
-    FROM DownloadQueue
-    WHERE command_id IS NULL
-  `).all() as Array<{ id: number; queuePosition: number }>;
-
-  return new Map<number, number>(rows.map((row) => [Number(row.id), Number(row.queuePosition)]));
 }
 
 function getPendingDownloadQueuePositionsForWaitIds(waitIds: readonly number[]): Map<number, number> {
@@ -1294,56 +1246,6 @@ export class DownloadQueueQueryService {
       offset: params.offset,
       hasMore: params.offset + jobs.length < total,
     };
-  }
-
-  static getQueueDetails(filters: QueueDetailsFilters): QueueItemContract[] {
-    const normalizedFilters = normalizeQueueDetailsFilters(filters);
-    // With a few thousand queued albums the raw listing alone costs ~1.5s of
-    // synchronous payload parsing, so repeat polls must share one snapshot.
-    const cacheKey = `details:${normalizedFilters.artistId ?? ""}:${normalizedFilters.albumIds.join(",")}:${normalizedFilters.providerIds.join(",")}`;
-    return this.getSnapshot(cacheKey, () => {
-      const queuePositionById = buildWaitQueuePositionById();
-      const clauses: string[] = [WAIT_QUEUE_ACTIVE_PREDICATE];
-      const sqlParams: unknown[] = [];
-      if (normalizedFilters.artistId) {
-        clauses.push(`(
-          dq.artist_id = ?
-          OR dq.album_id IN (
-            SELECT release_group.mbid
-            FROM Albums release_group
-            LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
-            LEFT JOIN ArtistMetadata managed ON managed.mbid = artist.mbid
-            WHERE managed.id = ? OR artist.mbid = ? OR managed.mbid = ?
-          )
-        )`);
-        sqlParams.push(
-          normalizedFilters.artistId,
-          normalizedFilters.artistId,
-          normalizedFilters.artistId,
-          normalizedFilters.artistId,
-        );
-      }
-      if (normalizedFilters.albumIds.length > 0) {
-        clauses.push(`dq.album_id IN (${placeholders(normalizedFilters.albumIds)})`);
-        sqlParams.push(...normalizedFilters.albumIds);
-      }
-      if (normalizedFilters.providerIds.length > 0) {
-        clauses.push(`dq.provider_id IN (${placeholders(normalizedFilters.providerIds)})`);
-        sqlParams.push(...normalizedFilters.providerIds);
-      }
-      const whereSql = `WHERE ${clauses.join(" AND ")}`;
-      const rows = db.prepare(`
-        ${WAIT_QUEUE_LIST_SQL}
-        ${whereSql}
-        ${WAIT_QUEUE_ORDER_SQL}
-        LIMIT 5000
-      `).all(...sqlParams) as WaitQueueJoinedRow[];
-      attachStartedCommandPayloads(rows);
-
-      return rows
-        .map((row) => waitRowToQueueJob(row))
-        .map((job) => this.mapDownloadQueueJob(job, queuePositionById.get(job.id)));
-    });
   }
 
   static getActiveProgressSnapshots(): DownloadProgressContract[] {

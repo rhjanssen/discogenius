@@ -7,15 +7,19 @@ type BatchedWrite = {
   reject: (error: unknown) => void;
 };
 
-let pending: BatchedWrite[] = [];
+// Writes queued during a long writer wait used to commit as one batch, and the
+// hold grew with the wait (production: batch:lyrics:index-sidecar held 108 s).
+export const MAX_BATCHED_WRITES = 100;
+
+const pending: BatchedWrite[] = [];
 let flushScheduled = false;
 
 /**
  * Commit small, frequent, low-value writes (artwork selection, provider
  * fallback artwork, lyric sidecar rows) together: one writer-mutex grant and
  * one transaction per batch instead of one grant each. Writes queued while a
- * batch waits for the mutex join the next batch, so the batch grows with
- * contention instead of the queue.
+ * batch waits for the mutex join the next batch. A batch holds at most
+ * MAX_BATCHED_WRITES writes so a backlog commits as several bounded grants.
  *
  * Each write runs in its own savepoint. A failing write rejects only its own
  * promise; the rest of the batch commits. The promise resolves after commit.
@@ -37,8 +41,7 @@ function batchLabel(batch: BatchedWrite[]): string {
 }
 
 async function flushBatchedWrites(): Promise<void> {
-  const batch = pending;
-  pending = [];
+  const batch = pending.splice(0, MAX_BATCHED_WRITES);
   const outcomes: Array<{ ok: true } | { ok: false; error: unknown }> = [];
   try {
     await withSqliteWriteGate(() => db.transaction(() => {

@@ -276,7 +276,7 @@ function getTrackFromSql(selectClause: string, whereClause: string, candidateSco
   return `
     SELECT
       ${selectClause}
-    FROM ${candidateScoped ? "candidate_track_ids candidate JOIN Tracks track ON track.id = candidate.id" : "Tracks track"}
+    FROM ${candidateScoped ? "candidate_track_ids candidate CROSS JOIN Tracks track ON track.id = candidate.id" : "Tracks track"}
     JOIN AlbumEditions release ON release.id = track.album_edition_id
     JOIN Albums release_group ON release_group.id = release.release_group_id
     LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
@@ -812,38 +812,43 @@ const monitoredTrackCandidateSql = `
        AND library.enabled = 1
       UNION
       SELECT available_file.track_id
-      FROM TrackFiles available_file
-      JOIN AlbumEditions file_release
-        ON file_release.id = available_file.album_edition_id
+      FROM Libraries library
       JOIN LibraryAlbums library_group
-        ON library_group.library_id = available_file.library_id
-       AND library_group.release_group_id = file_release.release_group_id
-      JOIN Libraries library
-        ON library.id = available_file.library_id
-       AND library.enabled = 1
-      WHERE available_file.track_id IS NOT NULL
+        ON library_group.library_id = library.id
+      CROSS JOIN AlbumEditions file_release
+        ON file_release.release_group_id = library_group.release_group_id
+      CROSS JOIN TrackFiles available_file
+        ON available_file.album_edition_id = file_release.id
+       AND available_file.library_id = library_group.library_id
+      WHERE library.enabled = 1
+        AND available_file.track_id IS NOT NULL
         AND (available_file.file_class = 'audio' OR available_file.file_type IN ('track', 'lyrics'))
 `;
 
+// Driven from Albums so the per-album checks run once per album, not once per
+// catalog track. Disjoint from the monitored branches by album (they require a
+// LibraryAlbums row, this one forbids it), so callers may UNION ALL it.
 const unmonitoredTrackCandidateSql = `
       SELECT catalog_track.id
       FROM Albums album
-      JOIN ArtistMetadata artist
-        ON artist.mbid = album.artist_mbid
-       AND artist.mbid IS NOT NULL
-       AND ${buildLibraryArtistMonitoredExistsSql("artist")}
-      JOIN AlbumEditions catalog_edition
+      CROSS JOIN AlbumEditions catalog_edition
         ON catalog_edition.release_group_id = album.id
-      JOIN Tracks catalog_track
+      CROSS JOIN Tracks catalog_track
         ON catalog_track.album_edition_id = catalog_edition.id
-      WHERE NOT EXISTS (
-        SELECT 1
-        FROM LibraryAlbums library_group
-        JOIN Libraries library
-          ON library.id = library_group.library_id
-         AND library.enabled = 1
-        WHERE library_group.release_group_id = album.id
+      WHERE album.artist_mbid IN (
+        SELECT artist.mbid
+        FROM ArtistMetadata artist
+        WHERE artist.mbid IS NOT NULL
+          AND ${buildLibraryArtistMonitoredExistsSql("artist")}
       )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM LibraryAlbums library_group
+          JOIN Libraries library
+            ON library.id = library_group.library_id
+           AND library.enabled = 1
+          WHERE library_group.release_group_id = album.id
+        )
 `;
 
 function candidateTrackScopeSql(monitored: boolean | undefined): string {
@@ -858,7 +863,7 @@ function candidateTrackScopeSql(monitored: boolean | undefined): string {
     ? monitoredTrackCandidateSql
     : monitored === false
       ? unmonitoredTrackCandidateSql
-      : `${monitoredTrackCandidateSql}      UNION
+      : `${monitoredTrackCandidateSql}      UNION ALL
 ${unmonitoredTrackCandidateSql}`;
   return `
     WITH candidate_track_ids(id) AS MATERIALIZED (
@@ -1004,7 +1009,11 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
     .map((candidate) => detailById.get(candidate.id))
     .filter((row): row is TrackRow => row != null);
 
-  const totalResult = db.prepare(`
+  // Every candidate branch already joins its edition and album, so without a
+  // filter the joined count equals the candidate count.
+  const totalResult = db.prepare(where.length === 0
+    ? `${candidateScope} SELECT COUNT(*) AS total FROM candidate_track_ids`
+    : `
     ${candidateScope}
     ${getTrackFromSql("COUNT(*) as total", whereClause, true)}
   `).get(...params) as { total: number };

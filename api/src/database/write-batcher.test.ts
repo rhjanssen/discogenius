@@ -8,7 +8,7 @@ import {
 
 const { tempDir } = prepareActiveSchemaEnv("write-batcher");
 const { db, dbModule } = await openActiveSchemaDb();
-const { queueBatchedWrite } = await import("./write-batcher.js");
+const { MAX_BATCHED_WRITES, queueBatchedWrite } = await import("./write-batcher.js");
 const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("./sqlite-write-mutex.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -47,4 +47,15 @@ test("a write queued while a batch commits lands in the next batch", async () =>
   assert.deepEqual(db.prepare("SELECT value FROM batch_probe WHERE id >= 10 ORDER BY id").pluck().all(), ["first", "second"]);
   const labels = sqliteWriteMutexDiagnostics().byLabel.map((entry) => entry.label).filter((label) => label.startsWith("batch:")).sort();
   assert.deepEqual(labels, ["batch:test:first", "batch:test:second"]);
+});
+
+test("a backlog larger than one batch commits as several bounded grants", async () => {
+  resetSqliteWriteMutexStatsForTests();
+  const total = MAX_BATCHED_WRITES * 2 + 1;
+  await Promise.all(Array.from({ length: total }, (_, index) => queueBatchedWrite("test:backlog", () => {
+    db.prepare("INSERT INTO batch_probe (id, value) VALUES (?, 'backlog')").run(1000 + index);
+  })));
+  assert.equal(db.prepare("SELECT COUNT(*) FROM batch_probe WHERE value = 'backlog'").pluck().get(), total);
+  const grants = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "batch:test:backlog");
+  assert.equal(grants?.grants, 3);
 });
