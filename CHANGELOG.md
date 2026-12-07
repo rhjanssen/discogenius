@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.6] - 2026-12-07
+
+### Fixed
+
+- A stranded import handoff no longer loops forever. Claiming or re-adopting an old import now refreshes `last_progress_at`, so the watchdog does not kill a freshly claimed handoff on the next tick.
+- Recovery repark of an interrupted import is capped at 3 attempts (`DISCOGENIUS_IMPORT_REPARK_MAX_ATTEMPTS`). After the cap the import fails cleanly as `importFailed` with a visible reason, so it can be retried.
+- If a successful import claim does not dispatch, the reservation is released immediately instead of leaving the row in `importing` with nobody running it.
+- Cancelling a stranded import during recovery no longer silently succeeds. With no download worker it cancels in SQLite; while the old worker is still terminating it returns 503. `DELETE /api/v1/queue/:id` keeps the wait row when cancel did not finish, and `DELETE /api/v1/command/:id` routes download and import commands through the download processor.
+- File-pass maintenance (ConvertLossless, ReplayGain, lyrics) waits at most 30 s for a pending import, and dead import leases no longer block backup or compact.
+- The lossless and unchecked-FLAC count queries use their partial indexes.
+
 ## [2.30.5] - 2026-12-07
 
 ### Removed
