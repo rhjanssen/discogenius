@@ -19,7 +19,7 @@
     "test:e2e": "playwright test -c e2e/playwright.config.ts",
     "test:e2e:smoke": "playwright test -c e2e/playwright.config.ts e2e/tests/navigation.spec.ts e2e/tests/auth.spec.ts",
     "test:e2e:headed": "playwright test -c e2e/playwright.config.ts --headed",
-    "ci": "yarn lint && yarn typecheck && yarn test:api && yarn test:app && yarn build",
+    "ci": "node scripts/print-ci-env-metadata.cjs && yarn lint && yarn typecheck && yarn test:api && yarn test:app && yarn build",
     "release:prepare": "node .github/workflows/release/prepare-release.mjs"
   },
   "devDependencies": {
