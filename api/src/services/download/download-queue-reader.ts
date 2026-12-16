@@ -111,16 +111,6 @@ const WAIT_QUEUE_LIST_SQL = `
   LEFT JOIN commands c ON c.id = dq.command_id
 `;
 
-const WAIT_QUEUE_ORDER_SQL = `
-  ORDER BY
-    CASE
-      WHEN c.status = 'started' THEN 0
-      ELSE 1
-    END,
-    dq.queue_order ASC,
-    dq.id ASC
-`;
-
 function normalizeStatusFilter(status?: string): "all" | "queued" | "started" | "empty" {
   const normalized = String(status || "").trim().toLowerCase();
   if (!normalized || normalized === "all") return "all";
@@ -245,82 +235,132 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
   const cursor = decodeQueueCursor(params.cursor);
   const fetchLimit = limit + 1;
 
-  const runningPredicate = statusFilter === "queued"
-    ? "0 = 1"
-    : `c.status = 'started'${filter.sql}`;
-  const pendingPredicate = statusFilter === "started"
-    ? "0 = 1"
-    : `(dq.command_id IS NULL OR dq.command_id IN (SELECT id FROM commands WHERE status = 'queued'))${filter.sql}`;
+  const hasQueuedCommands = statusFilter !== "started"
+    && database.prepare("SELECT 1 FROM commands WHERE status = 'queued' LIMIT 1").get() != null;
 
-  const totalRow = database.prepare(`
-    SELECT (
-      ${statusFilter === "queued" ? "0" : `(SELECT COUNT(*) FROM commands c JOIN DownloadQueue dq ON dq.command_id = c.id WHERE ${runningPredicate})`}
-      +
-      ${statusFilter === "started" ? "0" : `(SELECT COUNT(*) FROM DownloadQueue dq WHERE ${pendingPredicate})`}
-    ) AS count
-  `).get(filter.bindParams) as { count?: number } | undefined;
-  const total = Number(totalRow?.count || 0);
+  const runningCount = statusFilter === "queued"
+    ? 0
+    : Number((database.prepare(`
+      SELECT COUNT(*) AS n
+      FROM commands c
+      JOIN DownloadQueue dq ON dq.command_id = c.id
+      WHERE c.status = 'started'${filter.sql}
+    `).get(filter.bindParams) as { n?: number } | undefined)?.n || 0);
 
-  let rows: WaitQueueJoinedRow[];
-  if (cursor) {
-    const runningKeyset = cursor.s === 0
-      ? "AND (dq.queue_order > @cursorOrder OR (dq.queue_order = @cursorOrder AND dq.id > @cursorId))"
-      : "AND 0 = 1";
-    const pendingKeyset = cursor.s === 1
+  let pendingCount = 0;
+  if (statusFilter !== "started") {
+    const unclaimedCount = Number((database.prepare(`
+      SELECT COUNT(*) AS n
+      FROM DownloadQueue dq
+      WHERE dq.command_id IS NULL${filter.sql}
+    `).get(filter.bindParams) as { n?: number } | undefined)?.n || 0);
+    const queuedCommandCount = hasQueuedCommands
+      ? Number((database.prepare(`
+        SELECT COUNT(*) AS n
+        FROM commands c
+        JOIN DownloadQueue dq ON dq.command_id = c.id
+        WHERE c.status = 'queued'${filter.sql}
+      `).get(filter.bindParams) as { n?: number } | undefined)?.n || 0)
+      : 0;
+    pendingCount = unclaimedCount + queuedCommandCount;
+  }
+  const total = runningCount + pendingCount;
+
+  const selectedIds: number[] = [];
+
+  // 1. Running rows (status = 'started')
+  if (statusFilter !== "queued" && runningCount > 0 && (!cursor || cursor.s === 0)) {
+    const runningKeyset = cursor
       ? "AND (dq.queue_order > @cursorOrder OR (dq.queue_order = @cursorOrder AND dq.id > @cursorId))"
       : "";
+    const runningRows = database.prepare(`
+      SELECT dq.id
+      FROM commands c
+      JOIN DownloadQueue dq ON dq.command_id = c.id
+      WHERE c.status = 'started'${filter.sql} ${runningKeyset}
+      ORDER BY dq.queue_order ASC, dq.id ASC
+      LIMIT @fetchLimit ${cursor ? "" : "OFFSET @offset"}
+    `).all({
+      ...filter.bindParams,
+      fetchLimit,
+      ...(cursor ? { cursorOrder: cursor.o, cursorId: cursor.i } : { offset }),
+    }) as Array<{ id: number }>;
+    for (const row of runningRows) {
+      selectedIds.push(Number(row.id));
+    }
+  }
 
-    const sql = `
-      WITH running AS MATERIALIZED (
-        SELECT dq.id FROM commands c
+  // 2. Pending rows (unclaimed DownloadQueue rows + rare queued command rows)
+  const remaining = fetchLimit - selectedIds.length;
+  if (remaining > 0 && statusFilter !== "started" && pendingCount > 0) {
+    const pendingKeyset = cursor && cursor.s === 1
+      ? "AND (dq.queue_order > @cursorOrder OR (dq.queue_order = @cursorOrder AND dq.id > @cursorId))"
+      : "";
+    const pendingOffset = cursor ? 0 : Math.max(0, offset - runningCount);
+
+    if (!hasQueuedCommands) {
+      // Common path: all pending items are unclaimed rows in DownloadQueue,
+      // served directly from idx_download_queue_unclaimed_order.
+      const pendingRows = database.prepare(`
+        SELECT dq.id
+        FROM DownloadQueue dq
+        WHERE dq.command_id IS NULL${filter.sql} ${pendingKeyset}
+        ORDER BY dq.queue_order ASC, dq.id ASC
+        LIMIT @remaining ${cursor ? "" : "OFFSET @pendingOffset"}
+      `).all({
+        ...filter.bindParams,
+        remaining,
+        ...(cursor ? { cursorOrder: cursor.o, cursorId: cursor.i } : { pendingOffset }),
+      }) as Array<{ id: number }>;
+      for (const row of pendingRows) {
+        selectedIds.push(Number(row.id));
+      }
+    } else {
+      const branchLimit = pendingOffset + remaining;
+      const unclaimedRows = database.prepare(`
+        SELECT dq.id, dq.queue_order
+        FROM DownloadQueue dq
+        WHERE dq.command_id IS NULL${filter.sql} ${pendingKeyset}
+        ORDER BY dq.queue_order ASC, dq.id ASC
+        LIMIT @branchLimit
+      `).all({
+        ...filter.bindParams,
+        branchLimit,
+        ...(cursor && cursor.s === 1 ? { cursorOrder: cursor.o, cursorId: cursor.i } : {}),
+      }) as Array<{ id: number; queue_order: number }>;
+      const queuedRows = database.prepare(`
+        SELECT dq.id, dq.queue_order
+        FROM commands c
         JOIN DownloadQueue dq ON dq.command_id = c.id
-        WHERE ${runningPredicate} ${runningKeyset}
-        ORDER BY dq.queue_order, dq.id
-        LIMIT @fetchLimit
-      ), pending AS MATERIALIZED (
-        SELECT dq.id FROM DownloadQueue dq
-        WHERE ${pendingPredicate} ${pendingKeyset}
-        ORDER BY dq.queue_order, dq.id
-        LIMIT MAX(0, @fetchLimit - (SELECT COUNT(*) FROM running))
-      )
+        WHERE c.status = 'queued'${filter.sql} ${pendingKeyset}
+        ORDER BY dq.queue_order ASC, dq.id ASC
+        LIMIT @branchLimit
+      `).all({
+        ...filter.bindParams,
+        branchLimit,
+        ...(cursor && cursor.s === 1 ? { cursorOrder: cursor.o, cursorId: cursor.i } : {}),
+      }) as Array<{ id: number; queue_order: number }>;
+
+      const merged = [...unclaimedRows, ...queuedRows].sort(
+        (a, b) => (a.queue_order - b.queue_order) || (a.id - b.id),
+      );
+      for (const row of merged.slice(pendingOffset, pendingOffset + remaining)) {
+        selectedIds.push(Number(row.id));
+      }
+    }
+  }
+
+  let rows: WaitQueueJoinedRow[] = [];
+  if (selectedIds.length > 0) {
+    const idPlaceholders = selectedIds.map(() => "?").join(",");
+    const fetched = database.prepare(`
       ${WAIT_QUEUE_LIST_SQL}
-      WHERE dq.id IN (SELECT id FROM running UNION ALL SELECT id FROM pending)
-      ${WAIT_QUEUE_ORDER_SQL}
-    `;
-    rows = database.prepare(sql).all({
-      ...filter.bindParams,
-      fetchLimit,
-      cursorOrder: cursor.o,
-      cursorId: cursor.i,
-    }) as WaitQueueJoinedRow[];
-  } else {
-    const sql = `
-      WITH running AS MATERIALIZED (
-        SELECT dq.id FROM commands c
-        JOIN DownloadQueue dq ON dq.command_id = c.id
-        WHERE ${runningPredicate}
-        ORDER BY dq.queue_order, dq.id
-        LIMIT @fetchLimit OFFSET @offset
-      ), running_count AS MATERIALIZED (
-        SELECT COUNT(*) AS n FROM commands c
-        JOIN DownloadQueue dq ON dq.command_id = c.id
-        WHERE ${runningPredicate}
-      ), pending AS MATERIALIZED (
-        SELECT dq.id FROM DownloadQueue dq
-        WHERE ${pendingPredicate}
-        ORDER BY dq.queue_order, dq.id
-        LIMIT MAX(0, @fetchLimit - (SELECT COUNT(*) FROM running))
-        OFFSET MAX(0, @offset - (SELECT n FROM running_count))
-      )
-      ${WAIT_QUEUE_LIST_SQL}
-      WHERE dq.id IN (SELECT id FROM running UNION ALL SELECT id FROM pending)
-      ${WAIT_QUEUE_ORDER_SQL}
-    `;
-    rows = database.prepare(sql).all({
-      ...filter.bindParams,
-      fetchLimit,
-      offset,
-    }) as WaitQueueJoinedRow[];
+      WHERE dq.id IN (${idPlaceholders})
+    `).all(...selectedIds) as WaitQueueJoinedRow[];
+    const byId = new Map(fetched.map((row) => [Number(row.id), row]));
+    rows = selectedIds
+      .map((id) => byId.get(id))
+      .filter((row): row is WaitQueueJoinedRow => row != null);
   }
 
   const hasMore = rows.length > limit;
