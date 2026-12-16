@@ -142,6 +142,18 @@ export function isSqliteWriteMutexHeld(): boolean {
   return Atomics.load(mutexView(), OWNER_INDEX) !== 0;
 }
 
+/** True while the thread holding `ownerToken` is queued for the mutex and not yet granted. */
+export function isSqliteWriteMutexWaiter(ownerToken: number): boolean {
+  if (!Number.isInteger(ownerToken) || ownerToken <= 0) return false;
+  const view = mutexView();
+  const heldSlot = Atomics.load(view, OWNER_INDEX) === ownerToken ? Atomics.load(view, HELD_SLOT_INDEX) : 0;
+  for (let index = 0; index < QUEUE_CAPACITY; index++) {
+    const slot = QUEUE_START + index * SLOT_CELLS;
+    if (slot !== heldSlot && Atomics.load(view, slot) === ownerToken) return true;
+  }
+  return false;
+}
+
 export const DEFAULT_WRITE_GATE_SHIELD_CAP_MS = 120_000;
 
 /**
