@@ -279,7 +279,9 @@ export class ArtworkMutationJournal {
         // retire it and fetch replacement artwork instead.
         if (wasSetAside && !isSqliteBusyError(error)) {
           try { this.replaceSetAside(id); }
-          catch (replaceError) { errors.push(`${id}: replacement: ${replaceError instanceof Error ? replaceError.message : String(replaceError)}`); }
+          catch (replaceError) {
+            if (!isSqliteBusyError(replaceError)) errors.push(`${id}: replacement: ${replaceError instanceof Error ? replaceError.message : String(replaceError)}`);
+          }
         }
       }
       // Recovery may inspect a full-size image; let requests run between intents.

@@ -1,3 +1,5 @@
+import type { AlbumVideoCoverRequest } from "../mediafiles/organizer.js";
+
 export type ArtistWorkflowValue =
   | "metadata-refresh"
   | "refresh-scan"
@@ -116,6 +118,8 @@ export interface ScanWorkCheckpoint {
     downloadFlagsReset: number; unmappedOrphans: number };
   cleanupDone: boolean;
   discovery?: import("../mediafiles/library-scan.js").DiscoveryResult;
+  /** Phases summed over every settled work unit (excludes continuation waits). */
+  phaseTimings?: import("./phase-timer.js").PhaseTimings;
 }
 
 export interface RootInventoryCheckpoint {
@@ -154,6 +158,8 @@ export interface CommandBodyCommon {
   restartResume?: FileWorkRestartResume;
   scanWork?: ScanWorkCheckpoint;
   rootInventory?: RootInventoryCheckpoint;
+  /** Where the command's work time went, written when the command finishes its work. */
+  phaseTimings?: import("./phase-timer.js").PhaseTimings;
   /** Library-wide rename or retag, one artist per queue turn. */
   libraryMaintenance?: {
     version: 1;
@@ -293,6 +299,9 @@ export interface CheckUpgradesCommand extends CommandBodyCommon {
    * "settings": a quality target changed; full scan, honours the upgrade toggle.
    * "scheduled": paced scan with a small queue budget, honours the toggle. */
   mode?: "manual" | "settings" | "scheduled";
+  /** Manual pass over one provider's files only (e.g. YouTube re-downloads
+   * after a Premium login). It does not wait for missing music. */
+  provider?: string;
 }
 
 export type HousekeepingCommand = CommandBodyCommon;
@@ -348,10 +357,6 @@ export interface RescanFoldersCommand extends CommandBodyCommon {
 }
 
 export interface ImportDownloadCommand extends CommandBodyCommon {
-  /** Lyrics fetched while the download slot still owned the network work,
-   * keyed by providerMediaLyricsKey. Import uses these instead of calling the
-   * provider while it holds the disk-exclusive import slot. */
-  prefetchedLyrics?: Record<string, { text?: string | null; subtitles?: string | null; [key: string]: unknown } | null>;
   type: DownloadMediaType;
   provider: string;
   providerId: string;
@@ -426,6 +431,10 @@ export interface CleanupLibraryCommand extends CommandBodyCommon {
 }
 
 export type UpdateLibraryMetadataCommand = CommandBodyCommon;
+export type ConvertLosslessCommand = CommandBodyCommon;
+export type ReconcileLyricsCommand = CommandBodyCommon;
+export type BackfillReplayGainCommand = CommandBodyCommon;
+export type CheckFlacCompressionCommand = CommandBodyCommon;
 
 export interface ImportProviderArtistsCommand extends CommandBodyCommon {
   providerId?: string;
@@ -469,6 +478,15 @@ export interface LibraryBulkActionCommand extends CommandBodyCommon {
   entity: "artist" | "album" | "track" | "video";
   action: "monitor" | "unmonitor" | "lock" | "unlock" | "download";
   entityIds: string[];
+}
+
+/** Network extras for files an import filed: exact TrackFiles ids plus the provider resources they came from. */
+export interface EnrichImportedFilesCommand extends CommandBodyCommon {
+  fileIds: number[];
+  provider: string;
+  albumProviderIds: string[];
+  trackProviderIds: string[];
+  albumVideoCover?: AlbumVideoCoverRequest;
 }
 
 export interface SeedVideoCommand extends CommandBodyCommon {

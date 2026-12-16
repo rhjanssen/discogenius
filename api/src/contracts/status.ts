@@ -128,8 +128,6 @@ export interface QueueListResponseContract {
   nextCursor?: string | null;
 }
 
-export type QueueDetailsResponseContract = QueueItemContract[];
-
 export interface TaskQueueStatContract {
   type: string;
   status: string;
@@ -209,6 +207,8 @@ export interface ActivityJobContract {
   /** Soft-success warning (e.g. provider fallback) — completed, not failed. */
   outcome?: DownloadOutcomeContract;
   warningMessage?: string | null;
+  /** Milliseconds per work phase (scan, refresh, download); `totalMs` is the whole command's work. */
+  phaseTimings?: Record<string, number>;
 }
 
 export interface ActivityListResponseContract {
@@ -416,6 +416,10 @@ function parseActivityJobContract(value: unknown, index: number, label: string):
       return outcome as DownloadOutcomeContract;
     })(),
     warningMessage: expectNullableString(record.warningMessage, `${itemLabel}.warningMessage`),
+    phaseTimings: record.phaseTimings === undefined
+      ? undefined
+      : Object.fromEntries(Object.entries(expectRecord(record.phaseTimings, `${itemLabel}.phaseTimings`))
+        .map(([phase, ms]) => [phase, expectNumber(ms, `${itemLabel}.phaseTimings.${phase}`)])),
   };
 }
 
@@ -458,10 +462,6 @@ function parseActivitySummaryContract(value: unknown): ActivitySummaryContract {
     started: expectNumber(record.started, "activity.started"),
     history: expectNumber(record.history, "activity.history"),
   };
-}
-
-export function parseQueueDetailsResponseContract(value: unknown): QueueDetailsResponseContract {
-  return expectArray(value, "queueDetails", parseQueueItemContract);
 }
 
 export function parseQueueListResponseContract(value: unknown): QueueListResponseContract {

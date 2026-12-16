@@ -34,7 +34,7 @@ CORS note: same-origin `/media-cover` URLs stay canvas-untainted when the hero s
 | `app/src/providers/UltraBlurContext.ts` | Context + `useUltraBlurContext()` |
 | `app/src/ultrablur/useUltraBlur.ts` | Client colour extraction + in-memory cache; `seedUltraBlurColorCache` |
 | `app/src/ultrablur/extractColorsFromImage.ts` | Sample four corner regions from an `HTMLImageElement` |
-| `app/src/ultrablur/renderUltraBlurBitmap.ts` | One-shot canvas bake → JPEG data URL (blur baked in) |
+| `app/src/ultrablur/renderUltraBlurBitmap.ts` | One-shot canvas bake → PNG data URL (blur baked in) |
 | `app/src/ultrablur/UltraBlurBackground.tsx` | Fixed full-viewport layers + theme overlay; opacity cross-fade only |
 | `app/src/ultrablur/colors.ts` | Colour types and theme default corners |
 
@@ -51,16 +51,7 @@ Detail pages pass `artworkUrl` as:
 
 1. Resolve the cover: `const url = mediaCoverSrc(entity)` (uses `cover_art_url`, then legacy aliases; drops raw provider UUIDs).
 2. Render the hero with that URL.
-3. On `onLoad`, call:
-
-```ts
-const { setArtworkFromImage } = useUltraBlurContext();
-// ...
-<img
-  src={url}
-  onLoad={(e) => setArtworkFromImage(url, e.currentTarget)}
-/>
-```
+3. Wire the hero `<img>` with `useUltraBlurHero` (which calls `setArtworkFromImage` on `onLoad` or immediately if the image is already `complete` from cache).
 
 `setArtworkFromImage`:
 

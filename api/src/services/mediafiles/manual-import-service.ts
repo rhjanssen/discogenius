@@ -1015,7 +1015,7 @@ export class ManualImportService {
                     WHERE id IN ${SQL_JSON_LIST}
                       AND recording_id IS NOT NULL
                   `).all(jsonList(fileIds)) as Array<{ id: number }>).map((row) => row.id);
-            LibraryFilesService.settleImportedRecordings(recordingIds);
+            await LibraryFilesService.settleImportedRecordings(recordingIds);
         } catch (error) {
             console.warn("[ManualImport] Unmonitored-file settlement failed:", error);
         }

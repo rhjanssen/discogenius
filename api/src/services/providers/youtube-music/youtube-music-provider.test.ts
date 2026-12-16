@@ -564,6 +564,7 @@ test("diagnostics distinguish public catalog access from authenticated library a
   assert.equal(auth.connected, false);
   assert.equal(auth.remoteCatalogAvailable, true);
   assert.equal(auth.canAccessLocalLibrary, false);
+  assert.equal(auth.premium, false);
 
   const diagnostics = await provider.getDiagnostics();
   assert.deepEqual(diagnostics.map((item) => item.status), ["warning", "ok", "ok"]);
@@ -865,4 +866,20 @@ test("yt-dlp keeps the actual failing track error when later downloads emit warn
     backend.download(baseDownloadRequest(path.join(testConfigDir, "failed-album")), { onProgress() {} }),
     /ERROR: \[youtube\] failed-track: Video unavailable/,
   );
+});
+
+test("YouTube catalog labels offers NORMAL-tier Premium once the session is Premium", async () => {
+  const { mapYouTubeMusicAlbum, mapYouTubeMusicTrack } = await import("./youtube-music-catalog.js");
+  const { youtubeMusicQualityMapping } = await import("./youtube-music-quality.js");
+  const { publishProviderSessionCapabilities, clearProviderSessionCapabilities } = await import("../provider-session-capabilities.js");
+  try {
+    publishProviderSessionCapabilities("youtube-music", { youtubePremium: false });
+    assert.equal(mapYouTubeMusicAlbum({ browseId: "MPREb_free", title: "Free" }).quality, "YOUTUBE_LOSSY");
+    publishProviderSessionCapabilities("youtube-music", { youtubePremium: true });
+    assert.equal(mapYouTubeMusicAlbum({ browseId: "MPREb_prem", title: "Premium" }).quality, "YOUTUBE_PREMIUM");
+    assert.equal(mapYouTubeMusicTrack({ videoId: "vid1", title: "T" }).quality, "YOUTUBE_PREMIUM");
+    assert.equal(youtubeMusicQualityMapping.toNeutralAudio("YOUTUBE_PREMIUM"), "lossy");
+  } finally {
+    clearProviderSessionCapabilities("youtube-music");
+  }
 });

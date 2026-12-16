@@ -408,3 +408,80 @@ dbModule.db.prepare(`
   assert.equal(res.body.results.albums[0].id, "bb-mbid");
   assert.equal(res.body.results.albums[0].name, "Bad Blood");
 });
+
+test("remote artist results answer without per-artist artwork lookups", async () => {
+  const { catalogProviderRegistry } = await import("../services/catalog/index.js");
+  const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");
+  const provider = catalogProviderRegistry.getActive();
+  const originalSearch = provider.search;
+  const originalGetArtistInfo = servarrMetadata.getArtistInfo;
+  let artworkLookups = 0;
+  provider.search = async () => ({
+    artists: [
+      { id: "11111111-1111-4111-8111-111111111111", artistname: "Bastille", Albums: [], images: [] },
+      { id: "22222222-2222-4222-8222-222222222222", artistname: "Bakermat", Albums: [], images: [] },
+    ] as any,
+    releaseGroups: [],
+  });
+  // Previously each image-less artist awaited this lookup in series before the response.
+  servarrMetadata.getArtistInfo = (() => {
+    artworkLookups += 1;
+    return new Promise(() => undefined);
+  }) as typeof servarrMetadata.getArtistInfo;
+
+  try {
+    const res = createMockResponse();
+    await getSearchHandler()({ query: { query: "Ba", type: "artists", limit: "10", remote: "1", local: "0" } }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(
+      res.body.results.artists.map((artist: { name: string; imageId: string | null }) => [artist.name, artist.imageId]),
+      [["Bastille", null], ["Bakermat", null]],
+    );
+    assert.equal(artworkLookups, 0);
+  } finally {
+    provider.search = originalSearch;
+    servarrMetadata.getArtistInfo = originalGetArtistInfo;
+  }
+});
+
+test("remote results mark artists and albums already in the library from one batched lookup", async () => {
+  const { catalogProviderRegistry } = await import("../services/catalog/index.js");
+  const provider = catalogProviderRegistry.getActive();
+  const originalSearch = provider.search;
+  const artist = dbModule.db.prepare(`
+    INSERT INTO ArtistMetadata (mbid, name) VALUES ('33333333-3333-4333-8333-333333333333', 'Bastille')
+    RETURNING id
+  `).get() as { id: number };
+  seedLibraryArtistMonitoring(dbModule.db, "33333333-3333-4333-8333-333333333333");
+  dbModule.db.prepare(`
+    INSERT INTO Albums (mbid, artist_mbid, title) VALUES ('44444444-4444-4444-8444-444444444444', '33333333-3333-4333-8333-333333333333', 'Bad Blood')
+  `).run();
+  provider.search = async () => ({
+    artists: [
+      { id: "33333333-3333-4333-8333-333333333333", artistname: "Bastille", Albums: [], images: [] },
+      { id: "55555555-5555-4555-8555-555555555555", artistname: "Bastille (alias)", Albums: [], images: [] },
+    ] as any,
+    releaseGroups: [
+      { mbid: "44444444-4444-4444-8444-444444444444", title: "Bad Blood" },
+      { mbid: "66666666-6666-4666-8666-666666666666", title: "Wild World" },
+    ],
+  });
+
+  try {
+    const res = createMockResponse();
+    await getSearchHandler()({ query: { query: "Bastille", type: "artists,albums", limit: "10", remote: "1", local: "0" } }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(
+      res.body.results.artists.map((row: any) => [row.id, row.in_library, row.monitored]),
+      [[String(artist.id), true, true], ["55555555-5555-4555-8555-555555555555", false, false]],
+    );
+    assert.deepEqual(
+      res.body.results.albums.map((row: any) => [row.id, row.in_library]),
+      [["44444444-4444-4444-8444-444444444444", true], ["66666666-6666-4666-8666-666666666666", false]],
+    );
+  } finally {
+    provider.search = originalSearch;
+  }
+});

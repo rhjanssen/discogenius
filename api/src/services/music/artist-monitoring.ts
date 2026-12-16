@@ -19,6 +19,8 @@ import { RefreshArtistService } from "./refresh-artist-service.js";
 import { queueArtistIntake, queueArtistWorkflow } from "./artist-workflow.js";
 import { isMusicBrainzMbid } from "./refresh-artist-service.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
+import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
+import { getCachedCatalogArtist } from "../catalog/catalog-artist-cache.js";
 
 export type ArtistMonitorRow = Record<string, unknown> & {
     id: string;
@@ -310,42 +312,11 @@ export function queueArtistMonitoringIntake(options: {
     });
 }
 
-async function ensurePendingMusicBrainzArtist(artistId: string, artistName?: string): Promise<string | null> {
-    if (!isMusicBrainzMbid(artistId)) {
-        return null;
-    }
-
-    const existing = loadArtistWithEffectiveMonitor(artistId);
-    if (existing?.id && (existing.picture || existing.cover_image_url)) {
-        return String(existing.id);
-    }
-
-    const cachedMetadata = db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = ? LIMIT 1")
-        .get(artistId) as { name?: string | null } | undefined;
-    const resolvedName = String(artistName || existing?.name || cachedMetadata?.name || "").trim();
-    if (!resolvedName) {
-        return null;
-    }
-
-    try {
-        const localArtistId = await RefreshArtistService.upsertMusicBrainzArtist(artistId, { monitorArtist: false });
-        return localArtistId;
-    } catch (error) {
-        console.warn(`[Artists] Failed to hydrate MusicBrainz artist ${artistId} before monitoring:`, error);
-    }
-
-    if (existing?.id) {
-        return String(existing.id);
-    }
-
-    await withDbWrite(() => db.prepare(`
-        INSERT INTO ArtistMetadata (mbid, name, sort_name, updated_at)
-        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(mbid) DO NOTHING
-    `).run(artistId, resolvedName, resolvedName));
-    return artistId;
-}
-
+/**
+ * Monitoring writes the artist row, its library memberships and the intake
+ * command, nothing else. Catalog sync, artwork and statistics run in the
+ * queued RefreshArtist, so the request returns as soon as the row exists.
+ */
 export async function monitorArtistAndQueueIntake(options: {
     artistId: string;
     artistName?: string;
@@ -353,18 +324,22 @@ export async function monitorArtistAndQueueIntake(options: {
     trigger?: number;
     libraryIds?: number[];
 }) {
-    const existingByMbid = isMusicBrainzMbid(options.artistId)
-        ? db.prepare("SELECT mbid FROM ArtistMetadata WHERE mbid = ? LIMIT 1").get(options.artistId) as { mbid: string } | undefined
-        : undefined;
-    let artistId = existingByMbid?.mbid ? String(existingByMbid.mbid) : options.artistId;
+    const artistId = options.artistId;
+    if (artistId.trim().toLowerCase() === VARIOUS_ARTISTS_MBID) {
+        throw new Error("Cannot monitor 'Various Artists'. Please monitor specific compilations instead.");
+    }
 
-    const pendingArtistId = await ensurePendingMusicBrainzArtist(artistId, options.artistName);
-    if (pendingArtistId) {
-        artistId = pendingArtistId;
-    } else {
-        // Monitoring scope is applied explicitly below. Refresh must not create
-        // memberships in optional media libraries before Settings eligibility
-        // has been resolved.
+    const existing = loadArtistWithEffectiveMonitor(artistId);
+    let artistName = String(options.artistName || existing?.name || "").trim();
+    const insertPendingRow = !existing && isMusicBrainzMbid(artistId);
+    if (insertPendingRow) {
+        if (!artistName) {
+            artistName = String((await getCachedCatalogArtist(artistId)).artistname || "").trim();
+        }
+    } else if (!existing) {
+        // A provider artist id has no canonical row yet; resolving it to a
+        // MusicBrainz artist is the only way to create one. Monitoring scope
+        // is applied explicitly below, so refresh must not create memberships.
         await RefreshArtistService.refreshArtistMetadata(artistId, { monitorArtist: false });
     }
 
@@ -373,13 +348,23 @@ export async function monitorArtistAndQueueIntake(options: {
     // These calls run on the HTTP thread, where a bare write fails at once
     // while any worker holds the writer (a curation pass, for minutes).
     const commandId = await withDbWrite(() => {
+        if (insertPendingRow) {
+            if (!artistName) {
+                throw new Error(`Artist ${artistId} is missing a name`);
+            }
+            db.prepare(`
+                INSERT INTO ArtistMetadata (mbid, name, sort_name, updated_at)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(mbid) DO NOTHING
+            `).run(artistId, artistName, artistName);
+        }
         const changes = applyArtistMonitoringState(artistId, true, libraryIds);
         if (changes === 0) {
             throw new Error(`Artist ${artistId} not found`);
         }
         return queueArtistMonitoringIntake({
             artistId,
-            artistName: options.artistName,
+            artistName,
             priority: options.priority,
             trigger: options.trigger,
         });

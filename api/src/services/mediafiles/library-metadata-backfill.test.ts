@@ -806,6 +806,7 @@ test("a stale tracked lyric row does not block adjacent-sidecar recovery", async
     `).get() as any;
     const stalePath = path.join(path.dirname(track.file_path), "deleted-old-name.lrc");
     libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+        fileStat: null,
         artistId: "artist-mbid-100",
         albumId: "200",
         mediaId: String(track.provider_id),

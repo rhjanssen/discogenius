@@ -12,7 +12,9 @@ import { streamingProviderManager } from "../providers/index.js";
 import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord } from "../config/naming.js";
 import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, resolveArtistFolderForPersistence, shouldReapplyArtistPathTemplate } from "../music/artist-paths.js";
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
-import { LibraryFilesService, removeEmptyParents, resolveVideoTypeSuffix } from "./library-files.js";
+import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
+import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
+import { measureReplayGain, replayGainBackfillEnabled } from "./replaygain-backfill.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { comparablePathColumnSql, isCaseInsensitivePath, normalizeComparablePath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
 import { getDefaultStreamingSource, getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
@@ -232,6 +234,8 @@ type OrganizeRequest = {
     volumeNum?: number | null;
   }>;
   downloadPath?: string;
+  /** Provider track keys whose staged file was repacked to level-8 FLAC in staging. */
+  repackedFlacTrackKeys?: ReadonlySet<string>;
   onProgress?: (progress: {
     phase: "importing" | "finalizing";
     currentFileNum?: number;
@@ -243,6 +247,20 @@ type OrganizeRequest = {
     trackStatus?: "downloading" | "completed" | "error" | "skipped";
     statusMessage?: string;
   }) => void;
+};
+
+/** Where an imported album's animated cover belongs, captured while the organizer knows the folder. */
+export type AlbumVideoCoverRequest = {
+  artistId: string;
+  libraryId: number | null;
+  albumId: string;
+  albumDir: string;
+  libraryRoot: string;
+  storedVideoCover: string | null;
+  provider: string;
+  providerAlbumId: string;
+  releaseGroupMbid: string | null;
+  releaseMbid: string | null;
 };
 
 export type OrganizeResult = {
@@ -262,6 +280,8 @@ export type OrganizeResult = {
    * can assign one track's quality to another's row.
    */
   importedTrackFileIds: Record<string, number>;
+  /** Animated cover still to fetch. Network work; the import leaves it to EnrichImportedFiles. */
+  albumVideoCover?: AlbumVideoCoverRequest;
   /** Offered tracks this organize did not place, with the failure cause. */
   trackGaps?: Array<{
     position: string | null;
@@ -852,6 +872,7 @@ export class OrganizerService {
     derivedVideoQuality = deriveVideoQuality(metrics) ?? row.quality ?? null;
     albumIdForFile = params.releaseGroupMbid || row.release_group_mbid || null;
 
+    const fileStat = await readLibraryFileStat(dest);
     await withSqliteWriteGate(() => db.transaction(() => {
       // Refresh ONLY the provider VIDEO offer's own facts (never canonical ids,
       // never INSERT OR REPLACE). Match authority belongs to the matcher: the
@@ -873,6 +894,7 @@ export class OrganizerService {
         albumId: albumIdForFile,
         mediaId: params.providerTrackId,
         filePath: dest,
+        fileStat,
         libraryRoot: organizedVideoRoot,
         fileType: "video",
         sourceProvider: params.provider,
@@ -1361,6 +1383,59 @@ export class OrganizerService {
     return { releaseMbid: mbid, releaseGroupMbid: edition?.release_group_mbid ?? (String(releaseGroupMbid || "").trim() || null) };
   }
 
+  /**
+   * Resolve and fetch an album's animated cover after its audio is filed. A
+   * fetch failure leaves the import as it is; the metadata backfill retries.
+   */
+  static async saveAlbumVideoCover(request: AlbumVideoCoverRequest): Promise<void> {
+    const metadataConfig = Config.getMetadataConfig();
+    if (!metadataConfig.save_album_cover || !fs.existsSync(request.albumDir)) return;
+    const videoCoverId = await resolveAlbumVideoCoverForLibrary({
+      storedVideoCover: request.storedVideoCover,
+      provider: request.provider,
+      providerAlbumId: request.providerAlbumId,
+      releaseGroupMbid: request.releaseGroupMbid,
+    });
+    if (!videoCoverId) return;
+    const videoCoverPath = path.join(request.albumDir, getAlbumVideoCoverName(metadataConfig.album_cover_name || "cover.jpg"));
+    await this.relocateSingletonSidecar({
+      artistId: request.artistId,
+      albumId: request.albumId,
+      expectedPath: videoCoverPath,
+      libraryRoot: request.libraryRoot,
+      fileType: "video_cover",
+      releaseMbid: request.releaseMbid,
+      releaseGroupMbid: request.releaseGroupMbid,
+    });
+    if (fs.existsSync(videoCoverPath)) return;
+    // Saved sidecar artwork always uses the highest available resolution,
+    // independent of metadata.album_cover_resolution (which only caps the
+    // UI's cached display thumbnail — see media-cover-service.ts).
+    try {
+      await downloadAlbumVideoCover(String(videoCoverId), "origin", videoCoverPath, {
+        provider: request.provider,
+        providerAlbumId: request.providerAlbumId,
+        releaseGroupMbid: request.releaseGroupMbid,
+      });
+      if (fs.existsSync(videoCoverPath)) {
+        await this.upsertLibraryFile({
+          artistId: request.artistId,
+          libraryId: request.libraryId,
+          albumId: request.albumId,
+          mediaId: null,
+          filePath: videoCoverPath,
+          libraryRoot: request.libraryRoot,
+          fileType: "video_cover",
+          quality: null,
+          namingTemplate: null,
+          expectedPath: videoCoverPath,
+        });
+      }
+    } catch (error) {
+      console.warn(`[Organizer] Failed to fetch album video cover for ${request.albumId}; audio already filed:`, error);
+    }
+  }
+
   private static async relocateSingletonSidecar(params: {
     artistId: string;
     albumId?: string | null;
@@ -1816,9 +1891,122 @@ export class OrganizerService {
         this.moveFileBytes(sourcePath, destPath);
       }));
   }
-  private static async upsertLibraryFile(params: Parameters<typeof OrganizerService.persistLibraryFile>[0]): Promise<number> {
-    return withAlbumFolder(path.dirname(params.filePath), this.importDiskMeta(), () =>
-      withSqliteWriteGate(() => this.persistLibraryFile(params), "import:file-record"));
+
+  /**
+   * Finalize cover art, ReplayGain, and embedded audio tags directly inside
+   * the staging workspace BEFORE renaming files into the library. This avoids
+   * rewriting library files after placement.
+   */
+  private static async finalizeStagedAudioBatch(params: {
+    downloadPath: string;
+    targetRoot: string;
+    artistId: string;
+    artistMbid: string | null;
+    releaseMbid: string | null;
+    releaseGroupMbid: string | null;
+    tracks: Array<{
+      srcFile: string;
+      destFile: string;
+      librarySlot: string | null;
+      quality: string | null;
+      codec: string | null;
+      channels: number | null;
+      provider: string | null;
+      providerEntityType: string | null;
+      providerId: string | null;
+      canonicalReleaseGroupMbid: string | null;
+      canonicalReleaseMbid: string | null;
+      canonicalTrackMbid: string | null;
+      canonicalRecordingMbid: string | null;
+    }>;
+  }): Promise<{
+    stagedCoverPath: string | null;
+    replayGainByPath: Map<string, { trackGain: number; trackPeak: number; albumGain: number; albumPeak: number }>;
+    tagResults: Map<string, StagedAudioTagResult>;
+  }> {
+    const metadataConfig = Config.getMetadataConfig();
+    const qualityConfig = Config.getQualityConfig();
+    let stagedCoverPath: string | null = null;
+    const replayGainByPath = new Map<string, { trackGain: number; trackPeak: number; albumGain: number; albumPeak: number }>();
+
+    if ((metadataConfig.save_album_cover || qualityConfig.embed_cover !== false) && params.tracks.length > 0) {
+      const candidateCover = path.join(params.downloadPath, ".discogenius-cover.jpg");
+      try {
+        const syncResult = await materializeMediaCoverToFile({
+          libraryRoot: params.targetRoot,
+          entityId: params.releaseMbid,
+          coverEntity: "Edition",
+          coverTypes: "cover",
+          outputPath: candidateCover,
+        });
+        if (syncResult === "missing") {
+          await materializeMediaCoverToFile({
+            entityId: params.releaseGroupMbid,
+            coverEntity: "Album",
+            outputPath: candidateCover,
+          });
+        }
+        if (fs.existsSync(candidateCover)) {
+          stagedCoverPath = candidateCover;
+        }
+      } catch (error) {
+        console.warn("[Organizer] Failed to stage album cover before tagging:", error);
+      }
+    }
+
+    if (replayGainBackfillEnabled()) {
+      const stereoTracks = params.tracks.filter(
+        (track) => (track.librarySlot ?? "stereo") === "stereo" && fs.existsSync(track.srcFile),
+      );
+      if (stereoTracks.length > 0) {
+        try {
+          const measurements = await measureReplayGain(stereoTracks.map((track) => track.srcFile));
+          stereoTracks.forEach((track, index) => {
+            const measured = measurements[index];
+            if (measured) {
+              replayGainByPath.set(track.srcFile, measured);
+            }
+          });
+        } catch (error) {
+          console.warn("[Organizer] Failed to measure ReplayGain in staging; continuing without ReplayGain:", error);
+        }
+      }
+    }
+
+    const artistMetadataId = resolveArtistMetadataId(params.artistId);
+    let tagResults = new Map<string, StagedAudioTagResult>();
+    if (artistMetadataId != null && params.tracks.length > 0) {
+      tagResults = await AudioTagService.applyToStagedFiles(
+        params.tracks.map((track) => ({
+          stagedPath: track.srcFile,
+          destPath: track.destFile,
+          libraryRoot: params.targetRoot,
+          artistMetadataId,
+          artistMbid: params.artistMbid,
+          releaseGroupMbid: track.canonicalReleaseGroupMbid ?? params.releaseGroupMbid,
+          releaseMbid: track.canonicalReleaseMbid ?? params.releaseMbid,
+          trackMbid: track.canonicalTrackMbid,
+          recordingMbid: track.canonicalRecordingMbid,
+          provider: track.provider,
+          providerEntityType: track.providerEntityType,
+          providerId: track.providerId,
+          librarySlot: track.librarySlot,
+          quality: track.quality,
+          codec: track.codec,
+          channels: track.channels,
+          replayGain: replayGainByPath.get(track.srcFile) ?? null,
+          coverPath: stagedCoverPath,
+        })),
+      );
+    }
+
+    return { stagedCoverPath, replayGainByPath, tagResults };
+  }
+  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat">): Promise<number> {
+    return withAlbumFolder(path.dirname(params.filePath), this.importDiskMeta(), async () => {
+      const fileStat = await readLibraryFileStat(params.filePath);
+      return withSqliteWriteGate(() => this.persistLibraryFile({ ...params, fileStat }), "import:file-record");
+    });
   }
 
   private static persistLibraryFile(params: {
@@ -1854,6 +2042,14 @@ export class OrganizerService {
     canonicalReleaseMbid?: string | null;
     canonicalTrackMbid?: string | null;
     canonicalRecordingMbid?: string | null;
+    fileStat: LibraryFileStat | null;
+    fileHash?: string | null;
+    managedTagFingerprint?: string | null;
+    replaygainTrackGain?: number | null;
+    replaygainTrackPeak?: number | null;
+    replaygainAlbumGain?: number | null;
+    replaygainAlbumPeak?: number | null;
+    flacLevel8Checked?: number | null;
   }): number {
     const isMediaFile = params.fileType === "track" || params.fileType === "video";
     return LibraryFilesService.upsertLibraryFile({
@@ -2152,6 +2348,22 @@ export class OrganizerService {
       let sampleRelativeTrackPath: string | null = null;
       const processedEmbeddedVideoIds = new Set<string>();
       const albumTrackNamingTemplate = path.join(artistFolder, trackTemplate);
+      type PlannedAlbumTrack = {
+        srcFile: string;
+        destFile: string;
+        ext: string;
+        trackId: string;
+        trackRow: any;
+        trackTitle: string;
+        trackNumber: number | null;
+        volumeNumber: number | null;
+        metrics: Awaited<ReturnType<typeof parseAudioFile>>;
+        derivedQuality: string;
+        canonicalIdentity: ReturnType<typeof resolveLibraryFileIdentity>;
+        libraryAlbumId: string;
+        previousReleaseTracks: RetiredLibraryFile[];
+      };
+      const plannedAlbumTracks: PlannedAlbumTrack[] = [];
 
       files.sort((a, b) => {
         const idA = matchedTrackIdsByFile.get(a);
@@ -2412,7 +2624,6 @@ export class OrganizerService {
         }
 
         const destFile = path.join(targetRoot, artistFolder, joinCappedFileName(relativeTrackPath, ext));
-        try {
         const previousReleaseTracks = this.previousReleaseTrackFiles({
           trackMbid: canonicalIdentity.canonicalTrackMbid,
           releaseMbid: canonicalIdentity.canonicalReleaseMbid,
@@ -2421,6 +2632,64 @@ export class OrganizerService {
           librarySlot: canonicalIdentity.librarySlot,
           newFilePath: destFile,
         });
+        plannedAlbumTracks.push({
+          srcFile,
+          destFile,
+          ext,
+          trackId,
+          trackRow,
+          trackTitle,
+          trackNumber: trackNumber ?? null,
+          volumeNumber: volumeNumber ?? null,
+          metrics,
+          derivedQuality,
+          canonicalIdentity,
+          libraryAlbumId,
+          previousReleaseTracks,
+        });
+      }
+
+      const stagedFinalization = await this.finalizeStagedAudioBatch({
+        downloadPath: sourceAlbumDir,
+        targetRoot,
+        artistId,
+        artistMbid: canonicalContext?.artistMbid || artistMbId || null,
+        releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
+        releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
+        tracks: plannedAlbumTracks.map((planned) => ({
+          srcFile: planned.srcFile,
+          destFile: planned.destFile,
+          librarySlot: planned.canonicalIdentity.librarySlot ?? (isSpatial ? "spatial" : "stereo"),
+          quality: planned.derivedQuality,
+          codec: planned.metrics.codec || null,
+          channels: planned.metrics.channels || null,
+          provider: planned.canonicalIdentity.provider ?? null,
+          providerEntityType: planned.canonicalIdentity.providerEntityType ?? "track",
+          providerId: planned.canonicalIdentity.providerId ?? planned.trackId,
+          canonicalReleaseGroupMbid: planned.canonicalIdentity.canonicalReleaseGroupMbid ?? null,
+          canonicalReleaseMbid: planned.canonicalIdentity.canonicalReleaseMbid ?? null,
+          canonicalTrackMbid: planned.canonicalIdentity.canonicalTrackMbid ?? null,
+          canonicalRecordingMbid: planned.canonicalIdentity.canonicalRecordingMbid ?? null,
+        })),
+      });
+
+      for (const planned of plannedAlbumTracks) {
+        const {
+          srcFile,
+          destFile,
+          ext,
+          trackId,
+          trackRow,
+          trackTitle,
+          trackNumber,
+          volumeNumber,
+          metrics,
+          derivedQuality,
+          canonicalIdentity,
+          libraryAlbumId,
+          previousReleaseTracks,
+        } = planned;
+        try {
         onProgress?.({
           phase: "importing",
           currentFileNum: destFiles.length + 1,
@@ -2432,6 +2701,11 @@ export class OrganizerService {
           trackStatus: "downloading",
           statusMessage: `Importing ${trackTitle}`,
         });
+
+        const stagedReplayGain = stagedFinalization.replayGainByPath.get(srcFile) ?? null;
+        const stagedTagResult = stagedFinalization.tagResults.get(srcFile) ?? null;
+        const fileHash = await computeFileSha256(srcFile);
+        const repackedFlac = raw.repackedFlacTrackKeys?.has(String(trackId)) === true ? 1 : null;
 
         let importedTrackFileId: number | null = null;
         await this.holdImportFolders([
@@ -2449,8 +2723,6 @@ export class OrganizerService {
           }
         }
 
-        // Fingerprinting and embedded tags are applied by the post-organize
-        // import finalizer after MusicBrainz identity is resolved.
         const fileFingerprint: string | null = null;
         const { retiredReleaseTracks, removedSiblings } = await withHddIoPermit(
           this.importDiskMeta(),
@@ -2465,6 +2737,7 @@ export class OrganizerService {
         // Batch all per-track DB writes in a single transaction.
         // This reduces ~5-6 auto-commits per track to 1 committed batch.
         const mediaIdStr = trackRow?.id ? String(trackRow.id) : trackId;
+        const fileStat = await readLibraryFileStat(destFile);
         await withSqliteWriteGate(() => db.transaction(() => {
           const libraryFileId = this.persistLibraryFile({
             artistId,
@@ -2472,6 +2745,14 @@ export class OrganizerService {
             albumId: libraryAlbumId,
             mediaId: mediaIdStr,
             filePath: destFile,
+            fileStat,
+            fileHash,
+            managedTagFingerprint: stagedTagResult?.managedTagFingerprint ?? null,
+            replaygainTrackGain: stagedReplayGain?.trackGain ?? null,
+            replaygainTrackPeak: stagedReplayGain?.trackPeak ?? null,
+            replaygainAlbumGain: stagedReplayGain?.albumGain ?? null,
+            replaygainAlbumPeak: stagedReplayGain?.albumPeak ?? null,
+            flacLevel8Checked: repackedFlac,
             libraryRoot: targetRoot,
             fileType: "track",
             quality: derivedQuality,
@@ -2687,18 +2968,22 @@ export class OrganizerService {
         });
       }
       if (metadataConfig.save_album_cover) {
-        // Fetch only artwork already selected by the canonical refresh/match workflow.
+        // Prefer the cover already finalized in staging (same-device rename).
         try {
-          const syncResult = await materializeMediaCoverToFile({
-            libraryRoot: targetRoot,
-            entityId: jobReleaseMbid || canonicalContext?.releaseMbid,
-            coverEntity: "Edition",
-            coverTypes: "cover",
-            outputPath: albumCoverPath,
-          });
-          if (syncResult === "missing") await materializeMediaCoverToFile({
-            entityId: canonicalContext?.releaseGroupMbid, coverEntity: "Album", outputPath: albumCoverPath,
-          });
+          if (stagedFinalization.stagedCoverPath && fs.existsSync(stagedFinalization.stagedCoverPath)) {
+            await this.moveFileCrossDevice(stagedFinalization.stagedCoverPath, albumCoverPath);
+          } else {
+            const syncResult = await materializeMediaCoverToFile({
+              libraryRoot: targetRoot,
+              entityId: jobReleaseMbid || canonicalContext?.releaseMbid,
+              coverEntity: "Edition",
+              coverTypes: "cover",
+              outputPath: albumCoverPath,
+            });
+            if (syncResult === "missing") await materializeMediaCoverToFile({
+              entityId: canonicalContext?.releaseGroupMbid, coverEntity: "Album", outputPath: albumCoverPath,
+            });
+          }
           if (fs.existsSync(albumCoverPath)) {
             await this.upsertLibraryFile({
               artistId,
@@ -2720,57 +3005,18 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCoverName = getAlbumVideoCoverName(metadataConfig.album_cover_name || "cover.jpg");
-      const albumVideoCoverPath = path.join(targetAlbumDir, albumVideoCoverName);
-      const albumVideoCoverId = metadataConfig.save_album_cover
-        ? await resolveAlbumVideoCoverForLibrary({
-            storedVideoCover: canonicalAlbumForNaming?.videoCover || null,
-            provider: streamingProviderId,
-            providerAlbumId: albumIds[0],
-            releaseGroupMbid: canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
-          })
-        : null;
-      if (metadataConfig.save_album_cover && albumVideoCoverId) {
-        await this.relocateSingletonSidecar({
-          artistId,
-          albumId: albumIds[0],
-          expectedPath: albumVideoCoverPath,
-          libraryRoot: targetRoot,
-          fileType: "video_cover",
-          releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
-          releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || null,
-        });
-      }
-      if (metadataConfig.save_album_cover && albumVideoCoverId && !fs.existsSync(albumVideoCoverPath)) {
-        // Saved sidecar artwork always uses the highest available resolution,
-        // independent of metadata.album_cover_resolution (which only caps the
-        // UI's cached display thumbnail — see media-cover-service.ts).
-        // Same rule as the still cover: an animated-cover fetch failure must not
-        // fail an already-tracked import.
-        try {
-          await downloadAlbumVideoCover(String(albumVideoCoverId), "origin", albumVideoCoverPath, {
-            provider: streamingProviderId,
-            providerAlbumId: albumIds[0],
-            releaseGroupMbid: canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
-          });
-          if (fs.existsSync(albumVideoCoverPath)) {
-            await this.upsertLibraryFile({
-              artistId,
-              libraryId: raw.libraryId,
-              albumId: albumIds[0],
-              mediaId: null,
-              filePath: albumVideoCoverPath,
-              libraryRoot: targetRoot,
-              fileType: "video_cover",
-              quality: null,
-              namingTemplate: null,
-              expectedPath: albumVideoCoverPath,
-            });
-          }
-        } catch (error) {
-          console.warn(`[Organizer] Failed to fetch album video cover for ${albumIds[0]}; import already complete:`, error);
-        }
-      }
+      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
+        artistId,
+        libraryId: raw.libraryId ?? null,
+        albumId: albumIds[0],
+        albumDir: targetAlbumDir,
+        libraryRoot: targetRoot,
+        storedVideoCover: canonicalAlbumForNaming?.videoCover || null,
+        provider: streamingProviderId,
+        providerAlbumId: albumIds[0],
+        releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
+        releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
+      } : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");
@@ -2881,6 +3127,7 @@ export class OrganizerService {
         totalTracksInStaging: files.length,
         expectedTracks,
         importedTrackFileIds,
+        albumVideoCover,
       };
     }
 
@@ -3199,6 +3446,34 @@ export class OrganizerService {
         librarySlot: trackIdentity.librarySlot,
         newFilePath: dest,
       });
+      const stagedFinalization = await this.finalizeStagedAudioBatch({
+        downloadPath,
+        targetRoot,
+        artistId,
+        artistMbid: trackIdentity.canonicalArtistMbid || artistMbId || null,
+        releaseMbid: trackIdentity.canonicalReleaseMbid || null,
+        releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
+        tracks: [{
+          srcFile: src,
+          destFile: dest,
+          librarySlot: trackIdentity.librarySlot ?? (isSpatial ? "spatial" : "stereo"),
+          quality: derivedQuality,
+          codec: metrics.codec || null,
+          channels: metrics.channels || null,
+          provider: trackIdentity.provider ?? null,
+          providerEntityType: trackIdentity.providerEntityType ?? "track",
+          providerId: trackIdentity.providerId ?? providerId,
+          canonicalReleaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid ?? null,
+          canonicalReleaseMbid: trackIdentity.canonicalReleaseMbid ?? null,
+          canonicalTrackMbid: trackIdentity.canonicalTrackMbid ?? null,
+          canonicalRecordingMbid: trackIdentity.canonicalRecordingMbid ?? null,
+        }],
+      });
+      const stagedReplayGain = stagedFinalization.replayGainByPath.get(src) ?? null;
+      const stagedTagResult = stagedFinalization.tagResults.get(src) ?? null;
+      const fileHash = await computeFileSha256(src);
+      const repackedFlac = raw.repackedFlacTrackKeys?.has(String(providerId)) === true ? 1 : null;
+
       let importedTrackFileId: number | null = null;
       await this.holdImportFolders([
         src,
@@ -3215,8 +3490,6 @@ export class OrganizerService {
         }
       }
 
-      // Fingerprinting and embedded tags are applied by the post-organize
-      // import finalizer after MusicBrainz identity is resolved.
       const fileFingerprint: string | null = null;
       const { retiredReleaseTracks, removedSiblings } = await withHddIoPermit(
         this.importDiskMeta(),
@@ -3226,6 +3499,7 @@ export class OrganizerService {
         }),
       );
       // Batch all per-track DB writes in a single transaction.
+      const fileStat = await readLibraryFileStat(dest);
       await withSqliteWriteGate(() => db.transaction(() => {
         const libraryFileId = this.persistLibraryFile({
           artistId,
@@ -3233,6 +3507,14 @@ export class OrganizerService {
           albumId: libraryAlbumId,
           mediaId: providerId,
           filePath: dest,
+          fileStat,
+          fileHash,
+          managedTagFingerprint: stagedTagResult?.managedTagFingerprint ?? null,
+          replaygainTrackGain: stagedReplayGain?.trackGain ?? null,
+          replaygainTrackPeak: stagedReplayGain?.trackPeak ?? null,
+          replaygainAlbumGain: stagedReplayGain?.albumGain ?? null,
+          replaygainAlbumPeak: stagedReplayGain?.albumPeak ?? null,
+          flacLevel8Checked: repackedFlac,
           libraryRoot: targetRoot,
           fileType: "track",
           quality: derivedQuality,
@@ -3386,17 +3668,21 @@ export class OrganizerService {
         });
       }
       if (metadataConfig.save_album_cover) {
-        // Fetch only artwork already selected by the canonical refresh/match workflow.
-        const syncResult = await materializeMediaCoverToFile({
-          libraryRoot: targetRoot,
-          entityId: trackIdentity.canonicalReleaseMbid,
-          coverEntity: "Edition",
-          coverTypes: "cover",
-          outputPath: albumCoverPath,
-        });
-        if (syncResult === "missing") await materializeMediaCoverToFile({
-          entityId: trackIdentity.canonicalReleaseGroupMbid, coverEntity: "Album", outputPath: albumCoverPath,
-        });
+        // Prefer the cover already finalized in staging (same-device rename).
+        if (stagedFinalization.stagedCoverPath && fs.existsSync(stagedFinalization.stagedCoverPath)) {
+          await this.moveFileCrossDevice(stagedFinalization.stagedCoverPath, albumCoverPath);
+        } else {
+          const syncResult = await materializeMediaCoverToFile({
+            libraryRoot: targetRoot,
+            entityId: trackIdentity.canonicalReleaseMbid,
+            coverEntity: "Edition",
+            coverTypes: "cover",
+            outputPath: albumCoverPath,
+          });
+          if (syncResult === "missing") await materializeMediaCoverToFile({
+            entityId: trackIdentity.canonicalReleaseGroupMbid, coverEntity: "Album", outputPath: albumCoverPath,
+          });
+        }
         if (fs.existsSync(albumCoverPath)) {
           await this.upsertLibraryFile({
             artistId,
@@ -3415,55 +3701,18 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCoverName = getAlbumVideoCoverName(metadataConfig.album_cover_name || "cover.jpg");
-      const albumVideoCoverPath = path.join(targetAlbumDir, albumVideoCoverName);
-      const albumVideoCoverId = metadataConfig.save_album_cover
-        ? await resolveAlbumVideoCoverForLibrary({
-            storedVideoCover: canonicalAlbum?.videoCover || null,
-            provider: streamingProviderId,
-            providerAlbumId: albumId,
-            releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
-          })
-        : null;
-      if (metadataConfig.save_album_cover && albumVideoCoverId) {
-        await this.relocateSingletonSidecar({
-          artistId,
-          albumId: libraryAlbumId,
-          expectedPath: albumVideoCoverPath,
-          libraryRoot: targetRoot,
-          fileType: "video_cover",
-          releaseMbid: trackIdentity.canonicalReleaseMbid || null,
-          releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || null,
-        });
-      }
-      if (metadataConfig.save_album_cover && albumVideoCoverId && !fs.existsSync(albumVideoCoverPath)) {
-        // Saved sidecar artwork always uses the highest available resolution,
-        // independent of metadata.album_cover_resolution (which only caps the
-        // UI's cached display thumbnail — see media-cover-service.ts).
-        try {
-          await downloadAlbumVideoCover(String(albumVideoCoverId), "origin", albumVideoCoverPath, {
-            provider: streamingProviderId,
-            providerAlbumId: albumId,
-            releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
-          });
-          if (fs.existsSync(albumVideoCoverPath)) {
-            await this.upsertLibraryFile({
-              artistId,
-              libraryId: raw.libraryId,
-              albumId: libraryAlbumId,
-              mediaId: null,
-              filePath: albumVideoCoverPath,
-              libraryRoot: targetRoot,
-              fileType: "video_cover",
-              quality: null,
-              namingTemplate: null,
-              expectedPath: albumVideoCoverPath,
-            });
-          }
-        } catch (error) {
-          console.warn(`[Organizer] Failed to fetch album video cover for ${libraryAlbumId}; import already complete:`, error);
-        }
-      }
+      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
+        artistId,
+        libraryId: raw.libraryId ?? null,
+        albumId: libraryAlbumId,
+        albumDir: targetAlbumDir,
+        libraryRoot: targetRoot,
+        storedVideoCover: canonicalAlbum?.videoCover || null,
+        provider: streamingProviderId,
+        providerAlbumId: albumId,
+        releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
+        releaseMbid: trackIdentity.canonicalReleaseMbid || null,
+      } : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");
@@ -3542,6 +3791,8 @@ export class OrganizerService {
         importedTrackFileIds: importedTrackFileId != null
           ? { [String(providerId)]: importedTrackFileId }
           : {},
+
+        albumVideoCover,
       };
     }
 
@@ -3808,6 +4059,7 @@ export class OrganizerService {
       );
 
       // Batch all per-video DB writes in a single transaction.
+      const fileStat = await readLibraryFileStat(dest);
       await withSqliteWriteGate(() => db.transaction(() => {
         libraryFileId = this.persistLibraryFile({
           artistId,
@@ -3815,6 +4067,7 @@ export class OrganizerService {
           albumId: video.album_id ? String(video.album_id) : null,
           mediaId: providerId,
           filePath: dest,
+          fileStat,
           libraryRoot: organizedVideoRoot,
           fileType: "video",
           quality: derivedVideoQuality,

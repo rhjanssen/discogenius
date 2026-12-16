@@ -161,6 +161,69 @@ test("deleting an unstarted download removes its wait row and unowned command", 
     assert.equal(waitQueueModule.DownloadWaitQueue.get(queued.id), null);
 });
 
+test("deleting a started download returns 503 and keeps its wait row if cancelJob fails during recovery", async () => {
+    const queued = waitQueueModule.DownloadWaitQueue.enqueue({
+        refKey: "recovery-delete-503",
+        mediaKind: "track",
+        commandName: queueModule.CommandNames.DownloadTrack,
+        provider: "tidal",
+        providerId: "recovery-delete-503",
+        payload: { providerId: "recovery-delete-503", type: "track" },
+    });
+    const claimed = waitQueueModule.DownloadWaitQueue.claim(queued.id);
+    assert.ok(claimed);
+    queueModule.CommandQueueManager.markProcessing(claimed.commandId);
+    dbModule.db.prepare("UPDATE commands SET worker_id = ? WHERE id = ?")
+        .run("download-attempt-recovery", claimed.commandId);
+
+    const processor = downloadProcessorModule.downloadProcessor;
+    const originalCancelJob = processor.cancelJob;
+    processor.cancelJob = async () => {
+        throw Object.assign(new Error("Downloads are restarting; try again shortly"), { status: 503 });
+    };
+
+    try {
+        const handler = getRouteHandler(tasksRouter as any, "delete", "/:id");
+        const response = createMockResponse();
+        await handler({ params: { id: String(queued.id) } }, response);
+
+        assert.equal(response.statusCode, 503);
+        assert.equal(queueModule.CommandQueueManager.get(claimed.commandId)?.status, "started");
+        assert.ok(waitQueueModule.DownloadWaitQueue.get(queued.id), "wait row must remain when cancel fails");
+    } finally {
+        processor.cancelJob = originalCancelJob;
+    }
+});
+
+test("DELETE /api/v1/command/:id cancels a download command through downloadProcessor", async () => {
+    const commandRouter = (await import("./v1/command.js")).default;
+    const commandId = queueModule.CommandQueueManager.push(queueModule.CommandNames.DownloadAlbum, {
+        provider: "tidal",
+        providerId: "stranded-import-cancel",
+    });
+    queueModule.CommandQueueManager.markProcessing(commandId);
+
+    const processor = downloadProcessorModule.downloadProcessor;
+    const originalCancelJob = processor.cancelJob;
+    const cancelledIds: number[] = [];
+    processor.cancelJob = async (id: number) => {
+        cancelledIds.push(id);
+        queueModule.CommandQueueManager.cancel(id);
+    };
+
+    try {
+        const handler = getRouteHandler(commandRouter as any, "delete", "/:id");
+        const response = createMockResponse();
+        await handler({ params: { id: String(commandId) } }, response);
+
+        assert.equal(response.statusCode, 200);
+        assert.deepEqual(cancelledIds, [commandId]);
+        assert.equal(queueModule.CommandQueueManager.get(commandId)?.status, "cancelled");
+    } finally {
+        processor.cancelJob = originalCancelJob;
+    }
+});
+
 test("/api/tasks defaults to queued+started+completed+failed+cancelled and supports explicit status override", () => {
     const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "album-pending" }, "album-pending");
     const processingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshMetadata, { target: "library" });

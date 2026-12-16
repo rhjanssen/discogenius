@@ -1,4 +1,5 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
+import { CLEAR_BYTE_FACTS_SQL } from "../../database/schema/track-file-byte-facts.js";
 import fs from "fs";
 import path from "path";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
@@ -40,7 +41,7 @@ import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity
 import {
     queueArtistWorkflow,
 } from "../music/artist-workflow.js";
-import { LibraryFilesService } from "./library-files.js";
+import { computeFileSha256, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { libraryMetadataBackfillService, type MetadataFillResult } from "./library-metadata-backfill.js";
 import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurrent.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
@@ -49,6 +50,7 @@ import { isCaseInsensitivePath, parseProviderFilenameToken } from "./path-utils.
 import { resolveVideoLibraryIds, selectLibraryVideo } from "../music/library-video-monitoring.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
+import { PhaseTimer, type PhaseTimings } from "../commands/phase-timer.js";
 
 // ============================================================================
 // Types
@@ -240,6 +242,8 @@ export interface DiskScanResult {
     filesUpdated: number;
     /** Media/album downloaded flags that were reset due to missing files */
     downloadFlagsReset: number;
+    /** Per-artist scan phases; set by per-artist scans. */
+    phaseTimings?: PhaseTimings;
 }
 export type { MetadataFillResult } from "./library-metadata-backfill.js";
 
@@ -414,6 +418,7 @@ export class DiskScanService {
      */
     static async scan(options: ScanOptions = {}): Promise<ScanResult> {
         const { artistIds, addNewArtists = false, onProgress } = options;
+        const timer = new PhaseTimer();
 
         const result: ScanResult = {
             artists: 0,
@@ -455,7 +460,9 @@ export class DiskScanService {
                 result.filesIndexed += artistResult.filesIndexed;
                 result.filesUpdated += artistResult.filesUpdated;
                 result.downloadFlagsReset += artistResult.downloadFlagsReset;
+                timer.merge(artistResult.phaseTimings);
             }
+            result.phaseTimings = timer.finish();
         } else {
             // Batch scan: reconcile all managed artists with single-pass file index
             const reconcileResult = await this.reconcileAllArtists((event) => {
@@ -585,11 +592,13 @@ export class DiskScanService {
             promoteOnMatch?: boolean;
         },
     ): Promise<DiskScanResult> {
+        const timer = new PhaseTimer();
         const result: DiskScanResult = {
             orphansRemoved: 0,
             filesIndexed: 0,
             filesUpdated: 0,
             downloadFlagsReset: 0,
+            phaseTimings: timer.timings,
         };
 
         // Public callers use the canonical MBID while TrackFiles stores the
@@ -612,7 +621,7 @@ export class DiskScanService {
             message: "Checking tracked files against disk",
             progress: 10,
         });
-        const phaseA = await this.cleanOrphanedRecords(scanArtistId);
+        const phaseA = await timer.time("cleanOrphansMs", () => this.cleanOrphanedRecords(scanArtistId));
         result.orphansRemoved = phaseA.removed;
         result.downloadFlagsReset = phaseA.flagsReset;
 
@@ -622,14 +631,14 @@ export class DiskScanService {
             message: "Importing new files from disk",
             progress: 45,
         });
-        const phaseB = await this.indexNewFiles(scanArtistId, {
+        const phaseB = await timer.time("indexNewFilesMs", () => this.indexNewFiles(scanArtistId, {
             onProgress: (event) => {
                 options?.onProgress?.(event);
             },
             fileIndex: options?.fileIndex,
             trackUnmappedFiles: options?.trackUnmappedFiles,
             promoteOnMatch,
-        });
+        }));
         result.filesIndexed = phaseB.indexed;
 
         // Phase C: Update changed files
@@ -638,20 +647,20 @@ export class DiskScanService {
             message: "Verifying tracked file changes",
             progress: 80,
         });
-        const phaseC = await this.updateChangedFiles(scanArtistId);
+        const phaseC = await timer.time("updateChangedFilesMs", () => this.updateChangedFiles(scanArtistId));
         result.filesUpdated = phaseC.updated;
 
         // A clean database can rediscover an existing library from tags, but
         // those files have no prior TrackFiles row from which quality can be
         // reused. Persist facts measured from the file itself so a relinked
         // FLAC does not show a file-info action with an empty quality badge.
-        const phaseQuality = await this.backfillMissingAudioFacts(scanArtistId);
+        const phaseQuality = await timer.time("backfillAudioFactsMs", () => this.backfillMissingAudioFacts(scanArtistId));
         result.filesUpdated += phaseQuality.updated;
 
         // Phase D/E rematch unmatched existing files. Lidarr FilterFilesType.Known
         // skips this: only new files and size/mtime changes. Matched/None rematch.
         if (shouldRematchUnmatchedFiles(options?.filter ?? "matched")) {
-            const phaseD = await relinkUnresolvedLibraryFiles({
+            const phaseD = await timer.time("relinkUnresolvedMs", () => relinkUnresolvedLibraryFiles({
                 artistId: scanArtistId,
                 fileExists: (filePath) => fs.existsSync(filePath),
                 resolveStoredLibraryPath,
@@ -660,15 +669,16 @@ export class DiskScanService {
                 getDefaultLibraryRootPath: () => Config.getMusicPath(),
                 matchFileToMedia: (filePath, targetArtistId, libraryRoot) => this.matchFileToMedia(filePath, targetArtistId, libraryRoot),
                 upsertLibraryFile: (params) => this.upsertLibraryFile(params),
-            });
+            }));
             result.filesUpdated += phaseD.relinked;
 
-            const phaseE = await this.backfillCanonicalLinksFromTags(scanArtistId);
+            const phaseE = await timer.time("backfillCanonicalLinksMs", () => this.backfillCanonicalLinksFromTags(scanArtistId));
             result.filesUpdated += phaseE.healed;
         }
 
-        LibraryFilesService.pruneDuplicateTrackedAssets(scanArtistId);
-        LibraryFilesService.rebindFilesToMonitoredEditions(scanArtistId);
+        timer.timeSync("pruneDuplicatesMs", () => LibraryFilesService.pruneDuplicateTrackedAssets(scanArtistId));
+        timer.timeSync("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditions(scanArtistId));
+        timer.finish();
 
         if (result.orphansRemoved > 0 || result.filesIndexed > 0 || result.filesUpdated > 0) {
             console.log(
@@ -1521,6 +1531,7 @@ export class DiskScanService {
                                                 canonical_release_group_mbid: string | null;
                                             } | undefined
                                             : undefined;
+                                        const fileStat = await readLibraryFileStat(resolved);
                                         const wasRegistered = await withSqliteWriteGate(() => {
                                             const registered = Boolean(db.prepare("SELECT 1 FROM ExtraFiles WHERE file_path = ?").get(resolved));
                                             LibraryFilesService.upsertLibraryFile({
@@ -1548,6 +1559,7 @@ export class DiskScanService {
                                                 ?? null,
                                             librarySlot: metadataMatch.librarySlot,
                                             removeFromUnmapped: true,
+                                            fileStat,
                                             });
                                             return registered;
                                         }, "scan:index-duplicate");
@@ -1802,7 +1814,7 @@ export class DiskScanService {
      */
     private static async updateChangedFiles(artistId: string): Promise<{ updated: number }> {
         const rows = db.prepare(`
-      SELECT id, file_path, relative_path, library_root, file_size, modified_at, file_type
+      SELECT id, file_path, relative_path, library_root, file_size, modified_at, file_hash, file_type
       FROM TrackFiles
       WHERE artist_metadata_id = ?
     `).all(artistId) as Array<{
@@ -1812,6 +1824,7 @@ export class DiskScanService {
             library_root: string;
             file_size: number | null;
             modified_at: string | null;
+            file_hash: string | null;
             file_type: string;
         }>;
 
@@ -1830,24 +1843,39 @@ export class DiskScanService {
             const sizeChanged = row.file_size !== null && row.file_size !== stats.size;
             const mtimeChanged = row.modified_at !== null && row.modified_at !== currentMtime;
 
-            if (sizeChanged || mtimeChanged) {
-                await withSqliteWriteGate(() => db.prepare(`
+            if (!sizeChanged && !mtimeChanged) {
+                verifiedIds.push(row.id);
+                continue;
+            }
+
+            // If size is identical and a content hash was recorded at import,
+            // verify by hash before invalidating byte facts (e.g. mtime-only touch).
+            if (!sizeChanged && row.file_hash?.startsWith("sha256:")) {
+                const currentHash = await computeFileSha256(resolvedPath);
+                if (currentHash === row.file_hash) {
+                    await withSqliteWriteGate(() => db.prepare(`
           UPDATE TrackFiles
-          SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
+          SET modified_at = ?, verified_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(currentMtime, row.id), "scan:verified-file-facts");
+                    continue;
+                }
+            }
+
+            await withSqliteWriteGate(() => db.prepare(`
+          UPDATE TrackFiles
+          SET file_size = ?, modified_at = ?, file_hash = NULL, verified_at = CURRENT_TIMESTAMP, ${CLEAR_BYTE_FACTS_SQL}
           WHERE id = ?
         `).run(stats.size, currentMtime, row.id), "scan:changed-file-facts");
-                LibraryFilesService.emitFileUpgraded({
-                    libraryFileId: row.id,
-                    artistId,
-                    fileType: row.file_type,
-                    filePath: resolvedPath,
-                    libraryRoot: row.library_root,
-                    reason: "scan-file-changed",
-                });
-                updated++;
-            } else {
-                verifiedIds.push(row.id);
-            }
+            LibraryFilesService.emitFileUpgraded({
+                libraryFileId: row.id,
+                artistId,
+                fileType: row.file_type,
+                filePath: resolvedPath,
+                libraryRoot: row.library_root,
+                reason: "scan-file-changed",
+            });
+            updated++;
         }
 
         if (verifiedIds.length > 0) {
@@ -2713,6 +2741,7 @@ export class DiskScanService {
         importedQuality?: string | null;
         sourceProvider?: string | null;
     }) {
+        const fileStat = await readLibraryFileStat(params.filePath);
         await withSqliteWriteGate(() => db.transaction(() => {
             // Inspection must not release ownership. Replace a duplicate row
             // atomically with its confirmed classification; failed writes roll back.
@@ -2724,6 +2753,7 @@ export class DiskScanService {
                 // the upsert never relabels a row that already has a real source.
                 sourceProvider: params.sourceProvider ?? "external",
                 removeFromUnmapped: false,
+                fileStat,
             });
         })(), "scan:index-file");
     }

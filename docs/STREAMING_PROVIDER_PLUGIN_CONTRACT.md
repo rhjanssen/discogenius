@@ -60,6 +60,8 @@ Track materialization is the critical acquisition contract:
 | Deezer | Deezer public catalog API + ARL session for Streamrip | Streamrip | MP3/FLAC | followed artists, playlists, favorite tracks |
 | SoundCloud | Unofficial `api-v2` client with browser `oauth_token` + public `client_id` (experimental; official OAuth 2.1 deferred) | Native progressive MP3 when entitlement allows; `yt-dlp` fallback with OAuth header/cookies | lossy only | favorite tracks, playlists |
 | YouTube Music | Unofficial YouTube Music web API via `ytmusicapi`-style clients | `yubal` as a self-hosted downloader/reference, ultimately wrapping `yt-dlp` | lossy audio (`opus`/mp3/m4a), potentially stronger video resolution than audio fidelity | library/subscriptions/playlists/liked music, depending on cookies/auth |
+| Amazon Music | Amazon Music adapter (`services/providers/amazon-music/`) | external downloader / planned | stereo/lossless/spatial | library/playlists |
+| Spotify | Spotify Web API adapter (`services/providers/spotify/`) | external downloader / planned | lossy stereo | library/playlists/followed artists |
 
 Login expiry is not a per-album failure. A provider reports it as
 `ProviderAuthError`. The queue holds that provider's waiting albums until a

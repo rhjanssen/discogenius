@@ -27,7 +27,8 @@ import { resolveStoredLibraryPath } from "./library-paths.js";
 import { getLyricsForProviderMedia, type ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { cleanProviderText } from "./metadata-files.js";
 import { providerMediaLyricsKey } from "./track-lyrics-materializer.js";
-import { classifyLyricsForSidecar, findAdjacentLyricSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
+import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
+import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from "./album-artist-mode.js";
 import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
@@ -168,6 +169,10 @@ type RetagTrackRow = {
   media_copyright: string | null;
   media_replay_gain: number | null;
   media_peak: number | null;
+  file_replaygain_track_gain: number | null;
+  file_replaygain_track_peak: number | null;
+  file_replaygain_album_gain: number | null;
+  file_replaygain_album_peak: number | null;
   media_musical_key: string | null;
   album_title: string | null;
   album_version: string | null;
@@ -249,6 +254,40 @@ export type RetagFileFact = {
   fingerprint: string | null;
 };
 
+export type StagedAudioTagInput = {
+  stagedPath: string;
+  destPath: string;
+  libraryRoot: string;
+  artistMetadataId: number;
+  artistMbid?: string | null;
+  releaseGroupMbid?: string | null;
+  releaseMbid?: string | null;
+  trackMbid?: string | null;
+  recordingMbid?: string | null;
+  provider?: string | null;
+  providerEntityType?: string | null;
+  providerId?: string | null;
+  librarySlot?: string | null;
+  quality?: string | null;
+  codec?: string | null;
+  channels?: number | null;
+  replayGain?: {
+    trackGain: number;
+    trackPeak: number;
+    albumGain: number;
+    albumPeak: number;
+  } | null;
+  coverPath?: string | null;
+};
+
+export type StagedAudioTagResult = {
+  stagedPath: string;
+  managedTagFingerprint: string | null;
+  retagged: boolean;
+  skipped: boolean;
+  error?: string;
+};
+
 export type RetagApplyResult = {
   retagged: number;
   skipped: number;
@@ -280,6 +319,14 @@ type RetagApplyOptions = {
   onFileStart?: (index: number, total: number) => void;
   /** The album settle writes file size and the managed-tag fingerprint. */
   deferPersistence?: boolean;
+  /**
+   * Write and remove only these managed tag keys; no cover, and lyrics only
+   * when the set holds "lyrics". The
+   * managed-tag stamp is kept, because the rest of the file was not checked.
+   * Lets a background pass add ReplayGain without applying the full tag
+   * policy to existing files.
+   */
+  onlyTagKeys?: ReadonlySet<string>;
 };
 
 export type RetagScopeOptions = {
@@ -302,6 +349,8 @@ type RetagEvaluationOptions = {
   lyricsByProviderMedia?: Map<string, ResolvedLyrics | null>;
   /** Shared across a batch so an album's cover is resolved/rendered only once. */
   embeddedCoverContext?: EmbeddedCoverContext;
+  /** Leave the embedded cover out of the comparison. */
+  skipCover?: boolean;
 };
 
 /**
@@ -390,15 +439,16 @@ async function resolveLyricsForRetagRow(
   allowProviderFetch: boolean,
   cache?: Map<string, ResolvedLyrics | null>,
 ): Promise<{ text?: string | null; subtitles?: string | null } | null> {
-  const sidecar = findAdjacentLyricSidecar(mediaPath);
-  if (sidecar) return sidecar;
-  if (!allowProviderFetch) return null;
-  if (!row.file_provider_id) return null;
-  const key = providerMediaLyricsKey(row.file_provider, row.file_provider_id);
-  if (cache?.has(key)) return cache.get(key) ?? null;
-  const lyrics = await getLyricsForProviderMedia(row.file_provider_id, row.file_provider);
-  cache?.set(key, lyrics);
-  return lyrics;
+  const key = row.file_provider_id ? providerMediaLyricsKey(row.file_provider, row.file_provider_id) : null;
+  if (key && cache?.has(key)) return cache.get(key) ?? null;
+  const fetch = key && allowProviderFetch
+    ? async () => {
+      const lyrics = await getLyricsForProviderMedia(row.file_provider_id!, row.file_provider);
+      cache?.set(key, lyrics);
+      return lyrics;
+    }
+    : undefined;
+  return (await resolveFileLyrics(mediaPath, fetch)).lyrics;
 }
 
 function shouldSkipEmbeddedAudioTagWrite(row: RetagTrackRow): boolean {
@@ -1084,7 +1134,8 @@ export function isTagValueEqual(tagKey: string, current: string | null, target: 
     }
   }
 
-  if (tagKey === "replaygain_track_gain" || tagKey === "replaygain_track_peak") {
+  if (tagKey === "replaygain_track_gain" || tagKey === "replaygain_track_peak"
+    || tagKey === "replaygain_album_gain" || tagKey === "replaygain_album_peak") {
     const numCurr = parseFloat(normCurrent);
     const numTarg = parseFloat(normTarget);
     if (!Number.isNaN(numCurr) && !Number.isNaN(numTarg)) {
@@ -1579,6 +1630,22 @@ export function getCurrentTagValue(metadata: mm.IAudioMetadata, lookup: Map<stri
   }
 }
 
+/**
+ * ReplayGain measured from the file itself (TrackFiles). Unlike provider
+ * values, 0.00 dB and a 1.0 peak are real measurements, not placeholders.
+ */
+function measuredReplayGain(row: Pick<RetagTrackRow,
+  "file_replaygain_track_gain" | "file_replaygain_track_peak" | "file_replaygain_album_gain" | "file_replaygain_album_peak">) {
+  const gain = (value: number | null) => (value == null || !Number.isFinite(value) ? null : `${value >= 0 ? "+" : ""}${value.toFixed(2)} dB`);
+  const peak = (value: number | null) => (value == null || !Number.isFinite(value) || value < 0 ? null : value.toFixed(6));
+  return {
+    trackGain: gain(row.file_replaygain_track_gain),
+    trackPeak: peak(row.file_replaygain_track_peak),
+    albumGain: gain(row.file_replaygain_album_gain),
+    albumPeak: peak(row.file_replaygain_album_peak),
+  };
+}
+
 /** Album ReplayGain from another tool: stale once the track gain is not ours. */
 function albumReplayGainRemovals(): ManagedTag[] {
   return [
@@ -1852,7 +1919,11 @@ export class AudioTagService {
     });
   }
 
-  private static buildTrackRowsSql(whereClause: string, includePaging = false): string {
+  private static buildTrackRowsSql(
+    whereClause: string,
+    includePaging = false,
+    fromClause = "TrackFiles lf",
+  ): string {
     return `
       SELECT
         lf.id,
@@ -1901,6 +1972,10 @@ export class AudioTagService {
         ) AS media_copyright,
         provider_track.replay_gain AS media_replay_gain,
         provider_track.peak AS media_peak,
+        lf.replaygain_track_gain AS file_replaygain_track_gain,
+        lf.replaygain_track_peak AS file_replaygain_track_peak,
+        lf.replaygain_album_gain AS file_replaygain_album_gain,
+        lf.replaygain_album_peak AS file_replaygain_album_peak,
         provider_track.musical_key AS media_musical_key,
         COALESCE(NULLIF(TRIM(canonical_release.title), ''), canonical_group.title, provider_album.title) AS album_title,
         NULL AS album_version,
@@ -1963,7 +2038,7 @@ export class AudioTagService {
         COALESCE(lf.canonical_recording_mbid, canonical_recording.mbid) AS canonical_recording_mbid,
         canonical_recording.artist_credit AS recording_artist_credit,
         canonical_recording.credits AS recording_data
-      FROM TrackFiles lf
+      FROM ${fromClause}
       JOIN ArtistMetadata artist ON artist.id = lf.artist_metadata_id
       LEFT JOIN Tracks canonical_track
         ON canonical_track.id = lf.track_id
@@ -2028,6 +2103,254 @@ export class AudioTagService {
     return this.attachRelationshipCredits(
       db.prepare(this.buildTrackRowsSql(`lf.id IN ${SQL_JSON_LIST}`, false)).all(jsonList(ids)) as RetagTrackRow[],
     );
+  }
+
+  private static getStagedTrackRow(item: StagedAudioTagInput, syntheticId: number): RetagTrackRow | null {
+    const catalogIds = db.prepare(`
+      SELECT
+        (SELECT id FROM Albums WHERE mbid = ?) AS release_group_id,
+        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
+        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
+        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id,
+        (SELECT id FROM ProviderItems WHERE provider = ? AND entity_type = ? AND provider_id = ? LIMIT 1) AS provider_item_id
+    `).get(
+      item.releaseGroupMbid ?? null,
+      item.releaseMbid ?? null,
+      item.trackMbid ?? null,
+      item.recordingMbid ?? null,
+      item.provider ?? null,
+      item.providerEntityType ?? "track",
+      item.providerId ?? null,
+    ) as {
+      release_group_id: number | null;
+      album_edition_id: number | null;
+      track_id: number | null;
+      recording_id: number | null;
+      provider_item_id: number | null;
+    };
+
+    const extension = path.extname(item.stagedPath).replace(".", "");
+    const relativePath = path.relative(item.libraryRoot, item.destPath);
+    const stat = fs.existsSync(item.stagedPath) ? fs.statSync(item.stagedPath) : null;
+    const sql = `
+      WITH staged_lf AS (
+        SELECT
+          ? AS id,
+          ? AS artist_metadata_id,
+          ? AS release_group_id,
+          ? AS album_edition_id,
+          ? AS track_id,
+          ? AS recording_id,
+          ? AS provider_item_id,
+          ? AS file_path,
+          ? AS relative_path,
+          ? AS library_root,
+          ? AS extension,
+          ? AS library_slot,
+          ? AS quality,
+          ? AS codec,
+          ? AS channels,
+          ? AS provider,
+          ? AS provider_entity_type,
+          ? AS provider_id,
+          NULL AS fingerprint,
+          NULL AS acoustid_id,
+          NULL AS fingerprint_duration,
+          NULL AS file_hash,
+          NULL AS managed_tag_fingerprint,
+          ? AS file_size,
+          ? AS modified_at,
+          ? AS replaygain_track_gain,
+          ? AS replaygain_track_peak,
+          ? AS replaygain_album_gain,
+          ? AS replaygain_album_peak,
+          ? AS canonical_artist_mbid,
+          ? AS canonical_release_group_mbid,
+          ? AS canonical_release_mbid,
+          ? AS canonical_track_mbid,
+          ? AS canonical_recording_mbid
+      )
+      ${this.buildTrackRowsSql("1 = 1", false, "staged_lf lf")}
+    `;
+    const rows = db.prepare(sql).all(
+      syntheticId,
+      item.artistMetadataId,
+      catalogIds.release_group_id,
+      catalogIds.album_edition_id,
+      catalogIds.track_id,
+      catalogIds.recording_id,
+      catalogIds.provider_item_id,
+      item.destPath,
+      relativePath,
+      item.libraryRoot,
+      extension,
+      item.librarySlot ?? null,
+      item.quality ?? null,
+      item.codec ?? null,
+      item.channels ?? null,
+      item.provider ?? null,
+      item.providerEntityType ?? "track",
+      item.providerId ?? null,
+      stat?.size ?? null,
+      stat ? stat.mtime.toISOString() : null,
+      item.replayGain?.trackGain ?? null,
+      item.replayGain?.trackPeak ?? null,
+      item.replayGain?.albumGain ?? null,
+      item.replayGain?.albumPeak ?? null,
+      item.artistMbid ?? null,
+      item.releaseGroupMbid ?? null,
+      item.releaseMbid ?? null,
+      item.trackMbid ?? null,
+      item.recordingMbid ?? null,
+    ) as RetagTrackRow[];
+    if (rows.length === 0) return null;
+    return this.attachRelationshipCredits(rows)[0] ?? null;
+  }
+
+  /**
+   * Finalize audio tags, embedded cover art, ReplayGain tags, and sibling
+   * lyrics directly on staged files BEFORE the final rename into the library.
+   * Returns each file's resulting `managed_tag_fingerprint` so the follow-up
+   * import/retag pass skips already-finalized files without rewriting them.
+   */
+  static async applyToStagedFiles(
+    items: StagedAudioTagInput[],
+  ): Promise<Map<string, StagedAudioTagResult>> {
+    const results = new Map<string, StagedAudioTagResult>();
+    if (items.length === 0) return results;
+
+    const config = getConfigSection("metadata") as MetadataConfig;
+    const quality = getConfigSection("quality");
+    if (!isAudioTagMaintenanceEnabled(config, quality)) {
+      return results;
+    }
+
+    const embeddedCoverContext: EmbeddedCoverContext = {
+      byAlbum: new Map(),
+      temporaryDirectories: [],
+      warnings: [],
+      repair: true,
+    };
+    const emptyLyricsMap = new Map<string, ResolvedLyrics | null>();
+
+    try {
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index];
+        if (!fs.existsSync(item.stagedPath)) continue;
+
+        const row = this.getStagedTrackRow(item, -(index + 1));
+        if (!row) continue;
+
+        const desiredTagsArr = this.buildDesiredTags(row, config);
+        const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
+
+        if (quality.embed_lyrics) {
+          const lyrics = await resolveLyricsForRetagRow(row, item.stagedPath, false, emptyLyricsMap);
+          const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
+          if (lyricTag) desiredTagsArr.push(lyricTag);
+        }
+
+        const removals = this.buildRowManagedTagRemovals(row, config);
+        const stagedRowForEval: RetagTrackRow = {
+          ...row,
+          file_path: item.stagedPath,
+          relative_path: null,
+          library_root: path.dirname(item.stagedPath),
+        };
+        try {
+          const preview = await this.evaluateRow(stagedRowForEval, config, {
+            desiredTags: desiredTagsArr,
+            removals,
+            embeddedCoverContext,
+          });
+          if (!preview.missing && preview.changes.length === 0) {
+            results.set(item.stagedPath, {
+              stagedPath: item.stagedPath,
+              managedTagFingerprint: fingerprint,
+              retagged: false,
+              skipped: true,
+            });
+            continue;
+          }
+
+          if (shouldSkipEmbeddedAudioTagWrite(row)) {
+            results.set(item.stagedPath, {
+              stagedPath: item.stagedPath,
+              managedTagFingerprint: null,
+              retagged: false,
+              skipped: false,
+              error: `${row.extension || "file"} cannot store Picard multi-value tags`,
+            });
+            continue;
+          }
+
+          const desiredTags = this.buildAudioTagWriteMap(desiredTagsArr, row.extension);
+          const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(removals, row.extension);
+
+          let combinedCover: string | null = null;
+          if (quality.embed_cover !== false) {
+            const coverPath = item.coverPath && fs.existsSync(item.coverPath)
+              ? item.coverPath
+              : await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext);
+            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath))) {
+              combinedCover = coverPath;
+            }
+          }
+
+          const write = await writeMetadataWithCover(item.stagedPath, desiredTags, removalKeys, combinedCover);
+          if (!write.success) {
+            results.set(item.stagedPath, {
+              stagedPath: item.stagedPath,
+              managedTagFingerprint: null,
+              retagged: false,
+              skipped: false,
+              error: write.error || "Metadata write failed",
+            });
+            continue;
+          }
+
+          if (!write.coverEmbedded && combinedCover) {
+            const coverOutcome = await this.syncEmbeddedCoverForRow(
+              row,
+              config,
+              item.stagedPath,
+              embeddedCoverContext,
+            );
+            if (coverOutcome === "failed") {
+              results.set(item.stagedPath, {
+                stagedPath: item.stagedPath,
+                managedTagFingerprint: null,
+                retagged: false,
+                skipped: false,
+                error: "Embedded cover write failed",
+              });
+              continue;
+            }
+          }
+
+          results.set(item.stagedPath, {
+            stagedPath: item.stagedPath,
+            managedTagFingerprint: fingerprint,
+            retagged: true,
+            skipped: false,
+          });
+        } catch (error) {
+          results.set(item.stagedPath, {
+            stagedPath: item.stagedPath,
+            managedTagFingerprint: null,
+            retagged: false,
+            skipped: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } finally {
+      for (const tempDir of embeddedCoverContext.temporaryDirectories) {
+        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+      }
+    }
+
+    return results;
   }
 
   /**
@@ -2696,7 +3019,13 @@ export class AudioTagService {
     const sortNames = this.getSortNames(row, resolveAlbumArtistMode(config));
     if (!sortNames.artistSort) remove("artist_sort", "Artist Sort", "ARTISTSORT");
     if (!sortNames.albumArtistSort) remove("album_artist_sort", "Album Artist Sort", "ALBUMARTISTSORT");
-    if (config.embed_replaygain !== false) {
+    if (config.embed_replaygain !== false && row.file_replaygain_track_gain != null) {
+      // Our own measurement owns all four tags; a missing value is removed.
+      const measured = measuredReplayGain(row);
+      if (!measured.trackPeak) remove("replaygain_track_peak", "ReplayGain Track Peak", "REPLAYGAIN_TRACK_PEAK");
+      if (!measured.albumGain) remove("replaygain_album_gain", "ReplayGain Album Gain", "REPLAYGAIN_ALBUM_GAIN");
+      if (!measured.albumPeak) remove("replaygain_album_peak", "ReplayGain Album Peak", "REPLAYGAIN_ALBUM_PEAK");
+    } else if (config.embed_replaygain !== false) {
       if (row.media_replay_gain === null || row.media_replay_gain === undefined) {
         removals.push({
           key: "replaygain_track_gain",
@@ -3244,7 +3573,16 @@ export class AudioTagService {
 
     }
 
-    if (config.embed_replaygain) {
+    if (config.embed_replaygain && row.file_replaygain_track_gain != null) {
+      const measured = measuredReplayGain(row);
+      const write = (key: string, label: string, ffmpegKey: string, value: string | null) => {
+        if (value) tags.push({ key, label, ffmpegKey, targetValue: value, aliases: [key] });
+      };
+      write("replaygain_track_gain", "ReplayGain Track Gain", "REPLAYGAIN_TRACK_GAIN", measured.trackGain);
+      write("replaygain_track_peak", "ReplayGain Track Peak", "REPLAYGAIN_TRACK_PEAK", measured.trackPeak);
+      write("replaygain_album_gain", "ReplayGain Album Gain", "REPLAYGAIN_ALBUM_GAIN", measured.albumGain);
+      write("replaygain_album_peak", "ReplayGain Album Peak", "REPLAYGAIN_ALBUM_PEAK", measured.albumPeak);
+    } else if (config.embed_replaygain) {
       const replayGain = formatReplayGain(row.media_replay_gain);
       if (replayGain) {
         tags.push({
@@ -3413,7 +3751,7 @@ export class AudioTagService {
     try {
       const { changes, removalKeys } = await this.evaluateFileTags(resolvedPath, desiredTags, removals, config.scrub_audio_tags === true);
 
-      if (quality.embed_cover) {
+      if (quality.embed_cover && !options.skipCover) {
         // Compare the embedded cover exactly as the apply does, reusing the
         // picture from the single metadata parse above (covr-atom fallback for
         // MP4 inside compareEmbeddedAudioCover). This keeps the preview honest —
@@ -3721,8 +4059,8 @@ export class AudioTagService {
       }
       pendingUpdates.push([size, modifiedAt, fingerprint, fileId]);
     };
-    const lyricsByProviderMedia = options.lyricsByProviderMedia ?? new Map<string, ResolvedLyrics | null>();
     const quality = getConfigSection("quality");
+    const lyricsByProviderMedia = options.lyricsByProviderMedia ?? new Map<string, ResolvedLyrics | null>();
     const embeddedCoverContext: EmbeddedCoverContext = options.embeddedCoverContext ?? {
       byAlbum: new Map(),
       temporaryDirectories: [],
@@ -3767,9 +4105,14 @@ export class AudioTagService {
       // A matching fingerprint is decided from the row. Do not stat or open.
       // Build the catalogue projection once: the skip check and a later write
       // both need the same desired tags and fingerprint.
-      const desiredTagsArr = this.buildDesiredTags(row, config);
-      const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
-      if (options.includeExternalLyrics !== true && this.managedStampEquals(row, fingerprint)) {
+      const onlyTagKeys = options.onlyTagKeys;
+      const desiredTagsArr = onlyTagKeys
+        ? this.buildDesiredTags(row, config).filter((tag) => onlyTagKeys.has(tag.key))
+        : this.buildDesiredTags(row, config);
+      const fingerprint = onlyTagKeys
+        ? row.managed_tag_fingerprint
+        : this.retagFingerprint(config, quality, desiredTagsArr);
+      if (!onlyTagKeys && options.includeExternalLyrics !== true && fingerprint && this.managedStampEquals(row, fingerprint)) {
         result.skipped++;
         options.onProgress?.(processedCount, ids.length);
         continue;
@@ -3790,16 +4133,19 @@ export class AudioTagService {
           }
 
 
-          if (quality.embed_lyrics) {
+          if (quality.embed_lyrics && (!onlyTagKeys || onlyTagKeys.has("lyrics"))) {
             const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.includeExternalLyrics === true, lyricsByProviderMedia);
             const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
             if (lyricTag) desiredTagsArr.push(lyricTag);
           }
 
+          const removals = this.buildRowManagedTagRemovals(row, config)
+            .filter((tag) => !onlyTagKeys || onlyTagKeys.has(tag.key));
           const evaluationOptions: RetagEvaluationOptions = {
             desiredTags: desiredTagsArr,
-            removals: this.buildRowManagedTagRemovals(row, config),
+            removals,
             embeddedCoverContext,
+            ...(onlyTagKeys ? { skipCover: true } : {}),
           };
           const preview = await this.evaluateRow(row, config, evaluationOptions);
           if (!preview.missing && preview.changes.length === 0) {
@@ -3810,7 +4156,7 @@ export class AudioTagService {
           }
 
           const desiredTags = this.buildAudioTagWriteMap(desiredTagsArr, row.extension);
-          const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(this.buildRowManagedTagRemovals(row, config), row.extension);
+          const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(removals, row.extension);
 
           if (shouldSkipEmbeddedAudioTagWrite(row)) {
             result.errors.push({
@@ -3826,7 +4172,7 @@ export class AudioTagService {
           // and fold it into the tag rewrite when it differs from the embedded
           // one: one copy/verify/replace of the audio file instead of two.
           let combinedCover: string | null = null;
-          if (quality.embed_cover !== false) {
+          if (quality.embed_cover !== false && !onlyTagKeys) {
             const coverPath = await resolvePreferredEmbeddedCover(row, config, resolvedPath, embeddedCoverContext);
             if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(resolvedPath, coverPath))) {
               combinedCover = coverPath;

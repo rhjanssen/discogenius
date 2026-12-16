@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { withDbWrite } from "../database.js";
 import path from "node:path";
 import { Router } from "express";
-import { collectHealthDiagnosticsSnapshot } from "../services/commands/health.js";
+import { HEALTH_SNAPSHOT_MAX_AGE_MS, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
 import { executeDatabaseBackup } from "../services/commands/runtime-maintenance.js";
 import { CONFIG_DIR } from "../services/config/config.js";
 import { ProviderArtistIdentityService } from "../services/metadata/provider-artist-identity-service.js";
@@ -14,17 +14,34 @@ import {
 
 const router = Router();
 
+type UnmatchedArtistsSummary = {
+  unmatchedArtistTotal: number;
+  unmatchedArtists: ReturnType<typeof ProviderArtistIdentityService.listUnmatched>;
+};
+let recentUnmatched: { collectedAt: number; imports: UnmatchedArtistsSummary } | null = null;
+
+/** The anti-join over every provider artist is too heavy to repeat on each status poll. */
+function unmatchedArtistsSummary(now = Date.now()): UnmatchedArtistsSummary {
+  if (!recentUnmatched || now - recentUnmatched.collectedAt >= HEALTH_SNAPSHOT_MAX_AGE_MS || now < recentUnmatched.collectedAt) {
+    recentUnmatched = {
+      collectedAt: now,
+      imports: {
+        unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
+        unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),
+      },
+    };
+  }
+  return recentUnmatched.imports;
+}
+
 router.get("/", (_req, res) => {
   try {
     // Import counts stay off the diagnostic snapshot. GET /health is liveness
     // (HTTP 200, status "ok") and must not run catalog queries. Provider auth
     // on that snapshot is a warning, never unhealthy.
     res.json({
-      ...collectHealthDiagnosticsSnapshot(),
-      imports: {
-        unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
-        unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),
-      },
+      ...getRecentHealthDiagnosticsSnapshot(),
+      imports: unmatchedArtistsSummary(),
     });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
@@ -48,7 +65,9 @@ router.post("/unmatched-artists/:provider/:providerId/match", async (req, res) =
     if (!mbid) {
       return res.status(400).json({ detail: "mbid is required" });
     }
-    res.json(await applyManualArtistMatch(String(req.params.provider), String(req.params.providerId), mbid));
+    const result = await applyManualArtistMatch(String(req.params.provider), String(req.params.providerId), mbid);
+    recentUnmatched = null;
+    res.json(result);
   } catch (error: any) {
     const message = String(error?.message || "Failed to apply match");
     const status = message.startsWith("Unknown provider artist") ? 404
@@ -60,7 +79,9 @@ router.post("/unmatched-artists/:provider/:providerId/match", async (req, res) =
 
 router.post("/unmatched-artists/:provider/:providerId/ignore", async (req, res) => {
   try {
-    res.json(await withDbWrite(() => ignoreProviderArtist(String(req.params.provider), String(req.params.providerId))));
+    const result = await withDbWrite(() => ignoreProviderArtist(String(req.params.provider), String(req.params.providerId)));
+    recentUnmatched = null;
+    res.json(result);
   } catch (error: any) {
     res.status(error?.message?.startsWith("Unknown or already matched") ? 404 : 500).json({ detail: error.message });
   }

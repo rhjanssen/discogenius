@@ -52,6 +52,8 @@ const DATABASE_BACKUP_INTERVAL_MINUTES = 10_080;
 const COMPACT_DATABASE_INTERVAL_MINUTES = 10_080;
 // Paced upgrade pass: small batches several times a day (see handleCheckUpgrades).
 const CHECK_UPGRADES_INTERVAL_MINUTES = 180;
+// Daily library passes; each finds only the files still left to do.
+const AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES = 24 * 60;
 
 export type ScheduledTaskKey =
     | "monitoring-cycle"
@@ -60,7 +62,10 @@ export type ScheduledTaskKey =
     | "health-check"
     | "backup-database"
     | "compact-database"
-    | "check-upgrades";
+    | "check-upgrades"
+    | "convert-lossless"
+    | "reconcile-lyrics"
+    | "replaygain-backfill";
 
 interface ScheduledTaskDefinition {
     key: ScheduledTaskKey;
@@ -72,7 +77,10 @@ interface ScheduledTaskDefinition {
         | typeof CommandNames.CheckHealth
         | typeof CommandNames.BackupDatabase
         | typeof CommandNames.CompactDatabase
-        | typeof CommandNames.CheckUpgrades;
+        | typeof CommandNames.CheckUpgrades
+        | typeof CommandNames.ConvertLossless
+        | typeof CommandNames.ReconcileLyrics
+        | typeof CommandNames.BackfillReplayGain;
     intervalMinutes: number;
     enabled: boolean;
 }
@@ -539,15 +547,16 @@ export function queueNextMonitoringPass(job: Pick<CommandModel, "name" | "payloa
     reconcileMonitoringTerminalPass();
 }
 
-export function queueCheckUpgradesPass(options: { trigger?: number; mode?: "manual" | "settings" | "scheduled" } = {}) {
+export function queueCheckUpgradesPass(options: { trigger?: number; mode?: "manual" | "settings" | "scheduled"; provider?: string } = {}) {
     return CommandQueueManager.push(
         CommandNames.CheckUpgrades,
         {
-            title: "Checking upgrades",
+            title: options.provider ? `Checking ${options.provider} upgrades` : "Checking upgrades",
             description: "Scanning the library for quality upgrades",
-            mode: options.mode ?? "manual",
+            mode: options.provider ? "manual" : options.mode ?? "manual",
+            ...(options.provider ? { provider: options.provider } : {}),
         },
-        "check-upgrades",
+        options.provider ? `check-upgrades:${options.provider}` : "check-upgrades",
         0,
         options.trigger ?? CommandTrigger.Manual,
     );
@@ -624,6 +633,27 @@ function getScheduledTaskDefinitions(): ScheduledTaskDefinition[] {
             name: "Check Upgrades",
             taskName: CommandNames.CheckUpgrades,
             intervalMinutes: CHECK_UPGRADES_INTERVAL_MINUTES,
+            enabled: true,
+        },
+        {
+            key: "convert-lossless",
+            name: "Store Lossless as FLAC",
+            taskName: CommandNames.ConvertLossless,
+            intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
+            enabled: true,
+        },
+        {
+            key: "reconcile-lyrics",
+            name: "Reconcile Lyrics",
+            taskName: CommandNames.ReconcileLyrics,
+            intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
+            enabled: true,
+        },
+        {
+            key: "replaygain-backfill",
+            name: "Measure ReplayGain",
+            taskName: CommandNames.BackfillReplayGain,
+            intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
             enabled: true,
         },
     ];
@@ -868,6 +898,22 @@ export function pollScheduledTasks() {
             continue;
         }
 
+        if (definition.key === "convert-lossless" || definition.key === "replaygain-backfill"
+            || definition.key === "reconcile-lyrics") {
+            if (hasActiveTask(definition.taskName)) {
+                continue;
+            }
+            const commandId = definition.key === "convert-lossless"
+                ? queueConvertLossless({ trigger: CommandTrigger.Scheduled })
+                : definition.key === "reconcile-lyrics"
+                    ? queueReconcileLyrics({ trigger: CommandTrigger.Scheduled })
+                    : queueBackfillReplayGain({ trigger: CommandTrigger.Scheduled });
+            if (commandId !== -1) {
+                markScheduledTaskQueued(definition.key);
+            }
+            continue;
+        }
+
         if (definition.key === "health-check" || definition.key === "backup-database" || definition.key === "compact-database") {
             if (hasActiveTask(definition.taskName)) {
                 continue;
@@ -1103,6 +1149,48 @@ export function queueCleanupTempFiles(options: { trigger?: number } = {}) {
         CommandNames.CleanupTempFiles,
         {},
         'cleanup-temp-files',
+        0,
+        options.trigger ?? CommandTrigger.Manual,
+    );
+}
+
+// Below the metadata-refresh flood (priority 0/-1): library-wide file passes
+// yield to everything a user is waiting for.
+export function queueConvertLossless(options: { trigger?: number } = {}) {
+    return CommandQueueManager.push(
+        CommandNames.ConvertLossless,
+        {},
+        'convert-lossless',
+        -5,
+        options.trigger ?? CommandTrigger.Manual,
+    );
+}
+
+export function queueReconcileLyrics(options: { trigger?: number } = {}) {
+    return CommandQueueManager.push(
+        CommandNames.ReconcileLyrics,
+        {},
+        'reconcile-lyrics',
+        -5,
+        options.trigger ?? CommandTrigger.Manual,
+    );
+}
+
+export function queueBackfillReplayGain(options: { trigger?: number } = {}) {
+    return CommandQueueManager.push(
+        CommandNames.BackfillReplayGain,
+        {},
+        'replaygain-backfill',
+        -10,
+        options.trigger ?? CommandTrigger.Manual,
+    );
+}
+
+export function queueCheckFlacCompression(options: { trigger?: number } = {}) {
+    return CommandQueueManager.push(
+        CommandNames.CheckFlacCompression,
+        {},
+        'check-flac-compression',
         0,
         options.trigger ?? CommandTrigger.Manual,
     );

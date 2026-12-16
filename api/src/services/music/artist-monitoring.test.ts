@@ -58,24 +58,20 @@ after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("monitoring a named MusicBrainz search result hydrates display metadata before queuing intake", async () => {
+test("monitoring a MusicBrainz search result writes only the artist row and queues intake", async () => {
   const artistMbid = "b53cab0a-f355-41eb-9bce-bf619b6d760e";
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
+  const provider = catalogProviderRegistry.getActive();
+  const originalGetArtist = provider.getArtist;
+  const originalSync = servarrMetadata.syncArtist;
   const originalUpsert = refreshArtistModule.RefreshArtistService.upsertMusicBrainzArtist;
-  refreshArtistModule.RefreshArtistService.upsertMusicBrainzArtist = (async (mbid: string, options = {}) => {
-    assert.equal(mbid, artistMbid);
-    assert.equal(options.monitorArtist, false);
-
-    dbModule.db.prepare(`
-      INSERT INTO ArtistMetadata (mbid, name, picture, cover_image_url, images)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(
-      artistMbid,
-      "Bastille",
-      "https://example.invalid/bastille.jpg",
-      "https://example.invalid/bastille-fanart.jpg",
-      JSON.stringify([{ coverType: "Poster", url: "https://example.invalid/bastille.jpg" }]),
-    );
-    return artistMbid;
+  const inlineCalls: string[] = [];
+  provider.getArtist = (async () => { inlineCalls.push("catalog"); throw new Error("no catalog fetch on monitor"); }) as typeof provider.getArtist;
+  servarrMetadata.syncArtist = (async () => { inlineCalls.push("syncArtist"); throw new Error("no sync on monitor"); }) as typeof servarrMetadata.syncArtist;
+  refreshArtistModule.RefreshArtistService.upsertMusicBrainzArtist = (async () => {
+    inlineCalls.push("upsert");
+    throw new Error("no artwork hydration on monitor");
   }) as typeof refreshArtistModule.RefreshArtistService.upsertMusicBrainzArtist;
 
   let result: Awaited<ReturnType<typeof monitoringModule.monitorArtistAndQueueIntake>>;
@@ -87,44 +83,60 @@ test("monitoring a named MusicBrainz search result hydrates display metadata bef
       trigger: 1,
     });
   } finally {
+    provider.getArtist = originalGetArtist;
+    servarrMetadata.syncArtist = originalSync;
     refreshArtistModule.RefreshArtistService.upsertMusicBrainzArtist = originalUpsert;
   }
 
-  const artist = dbModule.db.prepare(`
-    SELECT id, name, mbid, picture, cover_image_url
-    FROM ArtistMetadata
-    WHERE mbid = ?
-  `).get(artistMbid) as {
-    id: number;
-    name: string;
-    mbid: string;
-    picture: string;
-    cover_image_url: string;
-  };
-  const job = dbModule.db.prepare(`
-    SELECT name, ref_id, status
-    FROM commands
-    WHERE id = ?
-  `).get(result.commandId) as { name: string; ref_id: string; status: string };
-
-  assert.equal(artist.mbid, artistMbid);
-  assert.equal(artist.name, "Bastille");
-  assert.equal(artist.picture, "https://example.invalid/bastille.jpg");
-  assert.equal(artist.cover_image_url, "https://example.invalid/bastille-fanart.jpg");
+  assert.deepEqual(inlineCalls, []);
+  const artist = dbModule.db.prepare("SELECT name, mbid FROM ArtistMetadata WHERE mbid = ?")
+    .get(artistMbid) as { name: string; mbid: string };
+  assert.deepEqual({ ...artist }, { name: "Bastille", mbid: artistMbid });
+  assert.equal((dbModule.db.prepare("SELECT COUNT(*) AS n FROM Albums").get() as { n: number }).n, 0);
+  const job = dbModule.db.prepare("SELECT name, ref_id, status FROM commands WHERE id = ?")
+    .get(result.commandId) as { name: string; ref_id: string; status: string };
   assert.equal(result.artist?.effective_monitor, 1);
-  assert.equal(job.name, "RefreshArtist");
-  assert.equal(job.ref_id, artistMbid);
-  assert.equal(job.status, "queued");
+  assert.deepEqual({ ...job }, { name: "RefreshArtist", ref_id: artistMbid, status: "queued" });
   const libraryArtists = dbModule.db.prepare(`
-    SELECT library.name, library_artist.policy
+    SELECT library_artist.policy
     FROM LibraryArtists library_artist
-    JOIN Libraries library ON library.id = library_artist.library_id
     JOIN ArtistMetadata canonical ON canonical.id = library_artist.artist_metadata_id
     WHERE canonical.mbid = ?
-    ORDER BY library.id
-  `).all(artistMbid) as Array<{ name: string; policy: string }>;
+  `).all(artistMbid) as Array<{ policy: string }>;
   assert.ok(libraryArtists.length > 0);
   assert.ok(libraryArtists.every((row) => row.policy === "all"));
+});
+
+test("monitoring an unnamed MusicBrainz artist takes its name from the shared catalog cache", async () => {
+  const artistMbid = "c0ffee00-0000-4000-8000-0000000000aa";
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const provider = catalogProviderRegistry.getActive();
+  const originalGetArtist = provider.getArtist;
+  let fetches = 0;
+  provider.getArtist = (async (mbid: string) => {
+    fetches += 1;
+    return { id: mbid, artistname: "Bakermat", sortname: "Bakermat", images: [{ CoverType: "Poster", Url: "https://x.example/a.jpg" }], Albums: [] } as any;
+  }) as typeof provider.getArtist;
+
+  try {
+    const { getCachedCatalogArtist } = await import("../catalog/catalog-artist-cache.js");
+    await getCachedCatalogArtist(artistMbid);
+    await monitoringModule.monitorArtistAndQueueIntake({ artistId: artistMbid, priority: 1, trigger: 1 });
+  } finally {
+    provider.getArtist = originalGetArtist;
+  }
+
+  assert.equal(fetches, 1);
+  const artist = dbModule.db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = ?").get(artistMbid) as { name: string };
+  assert.equal(artist.name, "Bakermat");
+});
+
+test("Various Artists cannot be monitored", async () => {
+  await assert.rejects(
+    monitoringModule.monitorArtistAndQueueIntake({ artistId: "89ad4ac3-39f7-470e-963a-56509c546377", artistName: "Various Artists" }),
+    /Various Artists/,
+  );
+  assert.equal((dbModule.db.prepare("SELECT COUNT(*) AS n FROM ArtistMetadata").get() as { n: number }).n, 0);
 });
 
 test("provider-match curation does not manufacture monitoring for an unmonitored artist", async () => {

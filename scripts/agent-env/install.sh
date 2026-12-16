@@ -9,11 +9,13 @@ set -u
 cd "$(dirname "$0")/../.." || exit 1
 export GIT_TERMINAL_PROMPT=0
 
-# Ensure native media tools (ffmpeg + fpcalc) exist on Ubuntu/Debian cloud VMs.
+# Ensure native media tools (ffmpeg, fpcalc, flac, rsgain) exist on Ubuntu/Debian cloud VMs.
 if command -v apt-get >/dev/null 2>&1; then
   missing_pkgs=()
   command -v ffmpeg >/dev/null 2>&1 || missing_pkgs+=(ffmpeg)
   command -v fpcalc >/dev/null 2>&1 || missing_pkgs+=(libchromaprint-tools)
+  command -v flac >/dev/null 2>&1 || missing_pkgs+=(flac)
+  command -v rsgain >/dev/null 2>&1 || missing_pkgs+=(rsgain)
   if [ "${#missing_pkgs[@]}" -gt 0 ]; then
     sudo_cmd=""
     if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then

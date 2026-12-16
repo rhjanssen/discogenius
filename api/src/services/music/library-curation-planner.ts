@@ -48,7 +48,7 @@ export interface CurationEditionCandidate {
    */
   albumTitleMatch?: boolean;
 
-  protectedReason?: "manual_selection" | "locked_selection";
+  protectedReason?: "manual_selection";
 }
 
 export type CurationEditionRole =
@@ -58,8 +58,7 @@ export type CurationEditionRole =
 export type CurationSelectionReason =
   | "release_group_primary"
   | "discography_gap_fill"
-  | "manual_selection"
-  | "locked_selection";
+  | "manual_selection";
 
 export interface CurationEditionDecision {
   editionId: number;

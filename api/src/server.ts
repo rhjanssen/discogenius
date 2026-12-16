@@ -45,7 +45,7 @@ import {
   trackRuntimeRequest,
 } from "./services/commands/runtime-diagnostics.js";
 import { runRuntimeMaintenance } from "./services/commands/runtime-maintenance.js";
-import { collectHealthDiagnosticsSnapshot } from "./services/commands/health.js";
+import { collectHealthDiagnosticsSnapshot, getRecentHealthDiagnosticsSnapshot } from "./services/commands/health.js";
 import { listProviderAuthPublic } from "./services/providers/provider-auth-state.js";
 import { CommandExecutor } from "./services/commands/command-executor.js";
 import { CommandWorkerPool } from "./services/commands/worker/command-worker-pool.js";
@@ -275,7 +275,7 @@ app.get("/api/ping", (_req, res) => {
 });
 
 function getHealthSnapshot() {
-  const preflight = collectHealthDiagnosticsSnapshot();
+  const preflight = getRecentHealthDiagnosticsSnapshot();
   return {
     status: preflight.status,
     runtime: preflight.runtime,

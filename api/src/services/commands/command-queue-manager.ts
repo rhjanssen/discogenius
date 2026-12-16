@@ -2,6 +2,7 @@ import { CommandPriority, CommandTrigger } from "./command-trigger.js";
 import { commandDiskScope } from "./command-registry.js";
 import { CommandManager } from "./command.js";
 import { db, isSqliteWriteGateContended, withDbWrite } from "../../database.js";
+import { describeSqliteWriter, SLOW_SQLITE_WRITE_WAIT_MS } from "../../database/sqlite-write-mutex.js";
 import { providerRequestState } from "../providers/provider-request-state.js";
 import { CommandWorkerPool } from "./worker/command-worker-pool.js";
 import { recordRootScanCompletion } from "./root-scan-schedule.js";
@@ -949,7 +950,12 @@ ${orderBy}
             return this.get(id);
         });
 
+        const claimStartedAt = Date.now();
         const job = claim();
+        const claimMs = Date.now() - claimStartedAt;
+        if (claimMs >= SLOW_SQLITE_WRITE_WAIT_MS) {
+            console.warn(`[CommandQueue] Claiming command #${id} took ${claimMs}ms; ${describeSqliteWriter()}`);
+        }
         if (!job) return null;
         clearCommandUpdateThrottle(id);
         appEvents.emit(AppEvent.COMMAND_UPDATED, {
@@ -1006,14 +1012,15 @@ ${orderBy}
     /** Release resources only after a handler has finished its current work
      * unit. Ownership fencing prevents a retired worker from requeueing work. */
     static continueOwnedCommand(id: number, workerId: string, payloadPatch: Partial<CommandBodyCommon>,
-        options: { blockedReason?: string; retryDelayMs?: number } = {}): boolean {
+        options: { blockedReason?: string; progressPhase?: string; retryDelayMs?: number } = {}): boolean {
         return db.transaction(() => {
             if (!this.isExecutionOwner(id, workerId)) return false;
             this.updateState(id, { payloadPatch, workerId });
             // A completed work unit releases its turn as well as its worker.
             // Keeping the original rank lets a root scan reclaim every slice
             // ahead of operator work. Priority and manual-trigger rank remain
-            // authoritative; this only rotates FIFO within those groups.
+            // authoritative; this only rotates FIFO within those groups. A
+            // download keeps its place in the user's durable download order.
             const tail = db.prepare(`
                 SELECT MAX(queue_order) AS rank FROM commands
                 WHERE status IN ('queued', 'started')
@@ -1024,13 +1031,13 @@ ${orderBy}
                     heartbeat_at = NULL, lease_expires_at = NULL,
                     attempt = MAX(attempt - 1, 0), blocked_reason = ?,
                     progress_phase = ?, retry_after = ?,
-                    queue_order = ?,
+                    queue_order = CASE WHEN name IN (${buildTypeInClause(DOWNLOAD_COMMAND_NAMES)}) THEN queue_order ELSE ? END,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND status = 'started' AND worker_id = ?
             `).run(options.blockedReason ?? null,
-                options.blockedReason ? "waiting for download or import" : "checkpoint ready",
+                options.progressPhase ?? "checkpoint ready",
                 options.retryDelayMs ? leaseExpiry(new Date(), options.retryDelayMs) : null,
-                (tail.rank ?? 0) + QUEUE_RANK_STEP, id, workerId);
+                ...DOWNLOAD_COMMAND_NAMES, (tail.rank ?? 0) + QUEUE_RANK_STEP, id, workerId);
             if (result.changes !== 1) return false;
             clearCommandOverlay(id);
             clearCommandUpdateThrottle(id);
@@ -1044,7 +1051,8 @@ ${orderBy}
 
     /** The download keeps its queue identity while its import takes the shared
      * disk slot. Check and reserve atomically against scheduler claims. */
-    static claimImportForExecution(id: number, workerId: string): boolean {
+    static claimImportForExecution(id: number, workerId: string, now: Date = new Date()): boolean {
+        const nowTimestamp = now.toISOString();
         return db.transaction(() => {
             const job = this.get(id);
             if (!job || job.status !== "started" || job.worker_id !== workerId || job.progress_phase === "importing") return false;
@@ -1060,8 +1068,19 @@ ${orderBy}
             // disk command (move artist, cleanup) still gets this yield.
             const diskTypes = NON_DOWNLOAD_COMMAND_NAMES.filter(name => commandDiskScope(CommandManager.getDefinition(name)) === "global");
             if (diskTypes.length === 0) {
-                return db.prepare(`UPDATE commands SET progress_phase = 'importing', blocked_reason = NULL
-                    WHERE id = ? AND status = 'started' AND worker_id = ?`).run(id, workerId).changes === 1;
+                return db.prepare(`UPDATE commands
+                    SET progress_phase = 'importing',
+                        blocked_reason = NULL,
+                        last_progress_at = ?,
+                        heartbeat_at = ?,
+                        updated_at = ?
+                    WHERE id = ? AND status = 'started' AND worker_id = ?`).run(
+                    nowTimestamp,
+                    nowTimestamp,
+                    nowTimestamp,
+                    id,
+                    workerId,
+                ).changes === 1;
             }
             const waiting = db.prepare(`
                 SELECT * FROM commands WHERE status = 'queued'
@@ -1077,8 +1096,19 @@ ${orderBy}
                     excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
                 }).canStart) return false;
             }
-            return db.prepare(`UPDATE commands SET progress_phase = 'importing', blocked_reason = NULL
-                WHERE id = ? AND status = 'started' AND worker_id = ?`).run(id, workerId).changes === 1;
+            return db.prepare(`UPDATE commands
+                SET progress_phase = 'importing',
+                    blocked_reason = NULL,
+                    last_progress_at = ?,
+                    heartbeat_at = ?,
+                    updated_at = ?
+                WHERE id = ? AND status = 'started' AND worker_id = ?`).run(
+                nowTimestamp,
+                nowTimestamp,
+                nowTimestamp,
+                id,
+                workerId,
+            ).changes === 1;
         })();
     }
 

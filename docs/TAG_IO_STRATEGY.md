@@ -198,6 +198,52 @@ That is the explicit retag continuing, not a scan. Cover sync can still
 replace an embedded cover when artwork refresh asks it to; it does not retag
 the other fields.
 
+## ReplayGain and the ALAC to FLAC repack
+
+ReplayGain measured from a file lives on `TrackFiles.replaygain_track_gain`,
+`_track_peak`, `_album_gain` and `_album_peak`. When the track gain is set,
+retag writes those four tags from it and removes any of them that is missing.
+Otherwise the provider's track gain is used as before and album gain from other
+tools is removed when there is no track gain. An import upsert or a rescan that
+sees new bytes at the path (different size, or same path with a new mtime)
+clears the four columns.
+
+The daily *Measure ReplayGain* task (`BackfillReplayGain`) picks editions
+with a stereo track that has no album gain. It runs `rsgain custom --album
+--output` in scan-only mode under `ionice -c3 nice -n 19`, inside the album
+folder lock and HDD permit. Values are ReplayGain 2.0: -18 LUFS, sample peak,
+album loudness pooled over all blocks of the edition. It stores them and then
+calls retag with `onlyTagKeys` limited to the four ReplayGain keys. That write
+skips cover and lyrics and keeps the managed-tag stamp, so the tag policy is
+not applied to existing files. Stored values are the checkpoint: an album that
+was measured is no longer selected.
+
+With `quality.lossless_storage = "flac"` (Settings → Audio quality → Advanced,
+default on), stereo 16/24-bit ALAC, WAV, AIFF, WavPack and APE become FLAC.
+Download imports convert in the workspace, manual imports right after the
+import, and the daily *Store Lossless as FLAC* task (`ConvertLossless`)
+converts library files. ffmpeg decodes to raw PCM, which feeds
+`flac -8 --verify`, and Node hashes the same PCM. The file is replaced only
+when the FLAC STREAMINFO MD5 equals that hash. The FLAC stays in the same
+folder under the same stem. TagLib then copies every tag, the embedded lyrics
+and all pictures from the source (music-metadata for WavPack: lyrics and
+pictures), and the MD5 is checked again. Retag then writes Discogenius' own
+tags on top; lyrics without a sidecar survive because they are already in the
+file. ReplayGain from the source tags is stored on the row first. Lossy codecs,
+E-AC-3/TrueHD (Atmos), more than two channels, float and 20/32-bit PCM are
+left as they are. With `quality.recompress_flac_level8` the same task
+trial-encodes each unchecked FLAC and replaces it only when level 8 saves more
+than `flac_recompress_min_saving_percent` (0.5) or `flac_recompress_min_saving_kb`
+(1024); every checked FLAC gets `flac_level8_checked = 1`.
+
+The library passes (lossless storage, recompress, ReplayGain, compression
+report) run up to `quality.file_pass_workers` jobs at once (0 = half the CPU
+threads, at most 4 when a library root is rotational). A job copies its source
+into `quality.file_pass_temp_dir` (default `<config>/tmp/file-passes`, on the
+SSD) under the album folder lock and the HDD permit, encodes or measures there
+at `nice -n 10` / `ionice -c2 -n7` with no lock held, and takes the lock and
+permit again only to copy the result back atomically.
+
 A read-back that does not match the requested text is a warning, not a file
 error. The original file is kept: in-place undo restores it, and a copy that
 fails verification is discarded. That covers `TagLib verification failed`,

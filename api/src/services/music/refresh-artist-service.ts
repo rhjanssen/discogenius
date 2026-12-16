@@ -49,6 +49,7 @@ import {
     providerTrackToTrackMetadataRow,
     RefreshAlbumService,
 } from "./refresh-album-service.js";
+import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
 import { ArtistTopTrackService } from "./artist-top-track-service.js";
 import { parseVideoVariant } from "./video-variant.js";
 import {
@@ -1738,7 +1739,12 @@ export class RefreshArtistService {
                             matchedReleaseMbid,
                         );
                     } catch (error) {
-                        console.warn(`[RefreshArtistService] Failed to persist track offers for album ${providerAlbumId}:`, error);
+                        // The ingest rolled back as a whole, so the next refresh pass retries this album.
+                        if (error instanceof AcquisitionPlanInUseError) {
+                            console.warn(`[RefreshArtistService] Deferring track offers for album ${providerAlbumId} to the next refresh: ${error.message}`);
+                        } else {
+                            console.warn(`[RefreshArtistService] Failed to persist track offers for album ${providerAlbumId}:`, error);
+                        }
                     }
 
                     if (provider.id === "soundcloud"
@@ -1914,10 +1920,14 @@ export class RefreshArtistService {
                                     matchedReleaseMbid,
                                 );
                             } catch (error) {
-                                console.warn(
-                                    `[RefreshArtistService] Failed to persist mixtape playlist track offers for ${album.provider_id}:`,
-                                    error,
-                                );
+                                if (error instanceof AcquisitionPlanInUseError) {
+                                    console.warn(`[RefreshArtistService] Deferring mixtape playlist track offers for ${album.provider_id} to the next refresh: ${error.message}`);
+                                } else {
+                                    console.warn(
+                                        `[RefreshArtistService] Failed to persist mixtape playlist track offers for ${album.provider_id}:`,
+                                        error,
+                                    );
+                                }
                             }
                         }
                         totalAlbumsCount += widePlaylistOffers.albums.length;

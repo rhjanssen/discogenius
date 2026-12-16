@@ -2,6 +2,133 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.6] - 2026-12-07
+
+### Fixed
+
+- A stranded import handoff no longer loops forever. Claiming or re-adopting an old import now refreshes `last_progress_at`, so the watchdog does not kill a freshly claimed handoff on the next tick.
+- Recovery repark of an interrupted import is capped at 3 attempts (`DISCOGENIUS_IMPORT_REPARK_MAX_ATTEMPTS`). After the cap the import fails cleanly as `importFailed` with a visible reason, so it can be retried.
+- If a successful import claim does not dispatch, the reservation is released immediately instead of leaving the row in `importing` with nobody running it.
+- Cancelling a stranded import during recovery no longer silently succeeds. With no download worker it cancels in SQLite; while the old worker is still terminating it returns 503. `DELETE /api/v1/queue/:id` keeps the wait row when cancel did not finish, and `DELETE /api/v1/command/:id` routes download and import commands through the download processor.
+- File-pass maintenance (ConvertLossless, ReplayGain, lyrics) waits at most 30 s for a pending import, and dead import leases no longer block backup or compact.
+- The lossless and unchecked-FLAC count queries use their partial indexes.
+
+## [2.30.5] - 2026-12-07
+
+### Removed
+
+- Dead modules with no production callers: artist coverage optimiser (test-only), the old playback segment worker (playback uses the segmented cache), scan-policy helpers, and unused response helpers.
+- Unreachable curation paths: the empty `lockedEditionIds` set and `locked_selection` branches, plus unused `replaceAutomaticCuration` options (`reasonByReleaseGroupId`, `releasableFileEditionIds`). Curation behaviour is unchanged.
+- Unused utility exports (`ConcurrentFetcher`, `getRequiredBoolean`, `spatialAudioQualitySql`).
+
+### Fixed
+
+- Docs that contradicted the code: SQLite `busy_timeout` is 0 on the main thread; write helpers are `withSqliteWriteGate` / `withDbWrite`; UltraBlur bakes a PNG and is wired through `useUltraBlurHero`; Amazon Music and Spotify are listed in the provider contract.
+
+## [2.30.4] - 2026-12-07
+
+### Fixed
+
+- The track list (`GET /api/v1/track`) is much cheaper on large libraries: the unmonitored branch starts from albums so the library checks run once per album instead of once per catalog track, the file branch starts from the library albums instead of scanning TrackFiles, and the unfiltered total counts the candidate set directly (1.28M tracks: page 1.9 s to 0.8 s, total 2.0 s to 0.35 s on a synthetic database).
+- The matcher replay priority list no longer builds an automatic index and joins every track with every track match; it uses the existing index (172k files: 50 s to 0.09 s).
+- The unmatched artists list on System Status uses a new `ProviderItems(entity_type, title)` index instead of scanning all provider items.
+- Batched low-priority writes (artwork, lyric sidecar rows) commit at most 100 writes per writer grant, so a backlog can no longer hold the writer for minutes.
+- The lossless storage pass (ConvertLossless and the FLAC level-8 recompress) hands each worker a whole album instead of single files in id order. Workers used to queue on the same album folder lock (and on their own command), which made the pass crawl at about 9 files/hour.
+
+### Removed
+
+- `GET /api/v1/queue/details`: the app never called it (the queue page uses the paginated `GET /api/v1/queue`).
+
+## [2.30.3] - 2026-12-06
+
+### Fixed
+
+- The app no longer freezes for about 11 s per health check. The "failed in the last 24 hours" and "failed imports" health queries re-parsed every completed DownloadAlbum payload (avg 20 KB) for every recent failed DownloadAlbum; `/ping` and the Docker healthcheck timed out and the container went unhealthy. Album keys are now read once per payload and compared as columns (about 0.5 s for both checks on the production database).
+
+## [2.30.2] - 2026-12-06
+
+### Fixed
+
+- Lossless to FLAC conversion carries every source tag instead of a fixed list: MP4 freeform (Picard) atoms, ID3 frames and APEv2 items become their Picard Vorbis names, multi-values (ARTISTS, ALBUMARTISTS, genres) stay multi-valued, and LABEL, BARCODE, ORIGINALDATE, MEDIA, SCRIPT, LANGUAGE, REMIXER, release country/status/type and release track ids are kept. Synced (SYLT) and plain embedded lyrics and all pictures are carried. Verified bit-exact with lyrics byte-identical on real ALAC library files.
+- Lyric sidecars follow "Save lyrics" (#229): one shared resolver (sidecar, the file's own embedded lyrics, then provider) prefers synced over plain; every track with lyrics gets an `.lrc` or `.txt` when the setting is on and none when it is off.
+
+### Added
+
+- Resumable, throttled ReconcileLyrics library pass, queued when "Save lyrics" or "Embed lyrics" changes and on the daily maintenance schedule. It uses only the file, its sidecar and lyrics already in the database, never provider lyric endpoints.
+
+## [2.30.1] - 2026-12-06
+
+### Added
+
+- "Always store lossless audio as FLAC" (Settings > Audio quality > Advanced, default on): stereo 16/24-bit ALAC, WAV, AIFF, WavPack and APE become bit-exact FLAC (level 8, decoded MD5 verified, bit depth and sample rate kept) at download import, manual import and in a daily library pass. Tags, embedded lyrics and all pictures are carried over. Lossy files, Atmos (E-AC-3 / TrueHD), multichannel and float/32-bit files are never touched. It replaces `convert_alac_to_flac`; a stored value is migrated.
+- Library file passes run on a CPU worker pool (half the threads, at most 4 on rotational disks, under nice/ionice) with SSD scratch space under the config folder; only copy-in and copy-out take the HDD permit, and imports go first.
+- Optional "Recompress FLAC to level 8" with measured savings thresholds; ReplayGain measurement runs in the pool without fixed pauses.
+
+### Changed
+
+- The FLAC compression report is measured by trial encoding instead of estimated.
+
+## [2.30.0] - 2026-12-06
+
+### Fixed
+
+- SQLite write congestion: a free writer lock is no longer held back for a queued writer whose thread is busy (after 50 ms any waiter may take it), so imports, heartbeats and the scheduler no longer convoy for minutes. Lease and heartbeat renewals go ahead of ordinary writes, so healthy downloads are no longer requeued by the watchdog.
+- Artwork selection/fallback and lyric sidecar index writes are batched under one writer grant; file size and mtime are read before the write lock on every library-file upsert.
+- Check Upgrades no longer waits behind completed downloads awaiting disk admission.
+
+### Changed
+
+- `/api/health` and System status share one diagnostics snapshot for 10 s and use existence checks instead of full-table counts.
+- 2.30 plan added at `docs/plans/2.30.md`.
+
+## [2.29.1] - 2026-12-05
+
+### Changed
+
+- ALAC to FLAC repacking now encodes at FLAC compression level 8 (was 5), still verified frame by frame and by MD5 before the ALAC is replaced.
+
+## [2.29.0] - 2026-12-05
+
+### Added
+
+- With a YouTube Music Premium login, YouTube-sourced files below 192 kbps are upgraded to the ~256 kbps Premium streams (AAC 141 / Opus 774). The Premium check also runs in the upgrade worker. A manual upgrade pass can be limited to one provider (`POST /api/v1/monitoring/check-upgrades` with `{"provider":"youtube-music"}`); such a pass does not wait for missing downloads first. Opus files without a stored bitrate are measured before deciding.
+- YouTube offers show the NORMAL quality tier (label `YOUTUBE_PREMIUM`) instead of LOW once the session is Premium; the label updates on the next refresh.
+- Stereo ALAC files are repacked as FLAC at compression level 8 (on by default; Atmos, AAC and multichannel files are left alone). The FLAC replaces the ALAC only after its decoded audio MD5 matches the original. Runs at import and as a daily library pass.
+- ReplayGain backfill: albums without ReplayGain are measured with rsgain (idle I/O, one album at a time, resumable) and tagged. A FLAC compression report command samples library FLAC files.
+
+### Changed
+
+- yt-dlp is now >= 2026.11.23 (the pinned 2026.7.4 could no longer resolve YouTube audio formats).
+- Lyrics, provider tag supplements and the animated cover are fetched after an import by a separate `EnrichImportedFiles` command, so download and import slots are no longer held for network work.
+- Download admission reads one queue page per free provider and merges them in queue order, so a busy provider no longer starves the others.
+- A database writer that waits 5 s or more is logged with who held the lock; slow claims and slow slot starts are logged as well.
+
+### Fixed
+
+- A plan-backed download no longer refreshes its own album first, which failed it with AcquisitionPlanInUseError.
+
+## [2.28.4] - 2026-12-04
+
+### Fixed
+
+- A busy database no longer fails scheduled work. Commands that can safely be retried (such as the scheduled download pass) now wait for the database and try again, without using up their retry attempts, instead of being marked as failed after a few busy moments. The queue shows "Waiting for the database to be free".
+- Imports now wait for the database before removing unmonitored files that a new download replaces, instead of silently skipping that clean-up when the database is busy. A busy database while retiring set-aside artwork is no longer reported as a problem; the next pass finishes it.
+- A download or artist refresh that touches an album while another download or import owns the same plan is now put back in the queue for a minute and retried, instead of ending as failed. A deferred download keeps its place in the download order. Deferrals are logged as a single line instead of a failure with a stack trace.
+
+## [2.28.3] - 2026-12-04
+
+### Added
+
+- The main navigation is now a Lidarr-style sidebar: Library, Wanted, Activity, Discover, Playlists, Settings and System. The old dashboard is no longer the home page; `/dashboard` opens the activity queue.
+- Searching for an artist queries the local library and the online catalogue at the same time, so the first results appear without waiting for both sides. Adding or following an artist is confirmed immediately; the rest of the discography is filled in in the background.
+- Scan, refresh and download commands now record how long each phase took, and system status shows how long the database write lock was held. This is measurement only, to guide later performance work.
+
+### Changed
+
+- The dashboard "Library maintenance" buttons are gone. They are not moved to another menu. Rename and retag that already exist on library pages are unchanged.
+- A dead, unused album release switcher and several unused UI helpers have been removed.
+- Agent workflow runs now stop after two hours instead of hanging for up to six, and they no longer fall through to a Cursor cloud agent.
+
 ## [2.28.2] - 2026-12-03
 
 ### Fixed

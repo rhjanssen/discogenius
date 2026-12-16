@@ -5,10 +5,6 @@ import { db } from '../../database.js';
 import { streamingProviderManager } from "../providers/index.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";
 import { getLyricsForProviderMedia } from "../extras/lyrics/lyric-service.js";
-import {
-    classifyLyricsForSidecar,
-    lyricSidecarPath,
-} from "../extras/lyrics/lyric-sidecar.js";
 import { resolveFfmpegBinary } from "./audioUtils.js";
 import {
     mediaCoverIdentityFromLocalUrl,
@@ -645,34 +641,6 @@ export async function getTrackLyrics(trackId: string, provider?: string | null):
     matchType?: string;
 } | null> {
     return getLyricsForProviderMedia(trackId, provider);
-}
-
-/**
- * Save synchronized lyrics to `.lrc`, or unsynchronized lyrics to the
- * plain `.txt` sidecar format.
- * @param trackId - Tidal track ID
- * @param outputPath - Adjacent lyric path (its extension is replaced when the
- * provider only supplies plain lyrics)
- * @returns The actual sidecar path written
- */
-export async function saveLyricsFile(
-    trackId: string,
-    outputPath: string,
-    provider?: string | null,
-): Promise<string> {
-    const lyrics = await getTrackLyrics(trackId, provider);
-    const classified = classifyLyricsForSidecar(lyrics);
-    if (!classified) {
-        throw new Error(`No lyrics available for track ${trackId}`);
-    }
-
-    const actualPath = lyricSidecarPath(outputPath, classified.extension);
-
-    fs.mkdirSync(path.dirname(actualPath), { recursive: true });
-    fs.writeFileSync(actualPath, `${classified.content}\n`, 'utf-8');
-
-    console.log(`✅ [METADATA] Lyrics saved: ${actualPath}`);
-    return actualPath;
 }
 
 /**

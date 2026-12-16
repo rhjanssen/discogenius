@@ -21,6 +21,7 @@
  * quality estimate rather than a failed download.
  */
 import { spawn } from "node:child_process";
+import { publishProviderSessionCapabilities } from "../provider-session-capabilities.js";
 
 /** yt-dlp prints this on a Premium login. */
 const PREMIUM_MARKER = /Detected YouTube Premium subscription/i;
@@ -29,6 +30,7 @@ const PREMIUM_MARKER = /Detected YouTube Premium subscription/i;
 const PROBE_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 
 const PROBE_TIMEOUT_MS = 20_000;
+export const YOUTUBE_PREMIUM_PROBE_TTL_MS = 60 * 60 * 1000;
 
 export interface YouTubeSessionCapabilities {
   authenticated: boolean;
@@ -104,9 +106,19 @@ export async function getYouTubeSessionCapabilities(input: {
   binary: string;
   extraArgs?: readonly string[];
   now?: () => Date;
+  ttlMs?: number;
 }): Promise<YouTubeSessionCapabilities> {
-  if (cached) return cached;
-  const checkedAt = (input.now?.() ?? new Date()).toISOString();
+  const now = input.now?.() ?? new Date();
+  const ttlMs = input.ttlMs ?? YOUTUBE_PREMIUM_PROBE_TTL_MS;
+  if (
+    cached
+    && cached.authenticated === input.authenticated
+    && ttlMs > 0
+    && now.getTime() - Date.parse(cached.checkedAt) < ttlMs
+  ) {
+    return cached;
+  }
+  const checkedAt = now.toISOString();
   if (!input.authenticated) {
     cached = { authenticated: false, premium: false, checkedAt };
     return cached;
@@ -119,6 +131,7 @@ export async function getYouTubeSessionCapabilities(input: {
 /** Call when credentials change, so the next read re-probes. */
 export function invalidateYouTubeSessionCapabilities(): void {
   cached = null;
+  publishProviderSessionCapabilities("youtube-music", { youtubePremium: false });
 }
 
 /**

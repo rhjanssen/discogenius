@@ -1,5 +1,6 @@
 import {CommandNames} from "../command-names.js";
 import { CleanupLibraryCommand } from "./cleanup-library-command.js";
+import { EnrichImportedFilesCommand } from "./enrich-imported-files-command.js";
 import type { IExecuteCommand } from "./i-execute-command.js";
 import {
     RefreshArtistCommand,
@@ -57,7 +58,12 @@ export const commandExecutors: Record<string, IExecuteCommand<any>> = {
     [CommandNames.BackupDatabase]: new MaintenanceCommand(),
     [CommandNames.CleanupTempFiles]: new MaintenanceCommand(),
     [CommandNames.CleanupLibrary]: new CleanupLibraryCommand(),
+    [CommandNames.EnrichImportedFiles]: new EnrichImportedFilesCommand(),
     [CommandNames.UpdateLibraryMetadata]: new MaintenanceCommand(),
+    [CommandNames.ConvertLossless]: new MaintenanceCommand(),
+    [CommandNames.ReconcileLyrics]: new MaintenanceCommand(),
+    [CommandNames.BackfillReplayGain]: new MaintenanceCommand(),
+    [CommandNames.CheckFlacCompression]: new MaintenanceCommand(),
     [CommandNames.ConfigPrune]: new MaintenanceCommand(),
     [CommandNames.ImportProviderArtists]: new ImportProviderArtistsCommand(),
     [CommandNames.ImportUnmappedFiles]: new ImportUnmappedFilesCommand(),

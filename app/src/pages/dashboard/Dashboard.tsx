@@ -63,7 +63,6 @@ import ManualImportTab from "./ManualImportTab";
 import { useStatusOverview } from "@/hooks/useStatusOverview";
 import { formatCompactNumber } from "@/utils/format";
 import { useSystemTasks } from "@/hooks/useSystemTasks";
-import { LibraryMaintenancePanel } from "@/pages/dashboard/LibraryMaintenancePanel";
 import { useProviderConnection } from "@/hooks/useProviderConnection";
 import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import {
@@ -335,7 +334,9 @@ function getInitialDashboardTab(): "queue" | "activity" | "manualImport" {
         : "queue";
 }
 
-const Dashboard = () => {
+export type DashboardTab = "queue" | "activity" | "manualImport";
+
+const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
     const styles = useStyles();
     const { toast } = useToast();
     const navigate = useNavigate();
@@ -351,9 +352,17 @@ const Dashboard = () => {
     const [scanningRoots, setScanningRoots] = useState(false);
     const [searchingMissingAlbums, setSearchingMissingAlbums] = useState(false);
     const { runnableTasks, isRunningTaskId, runTask } = useSystemTasks();
-    const [mobileTab, setMobileTab] = useState<"queue" | "activity" | "manualImport">(getInitialDashboardTab);
+    const [mobileTab, setMobileTab] = useState<DashboardTab>(
+        () => initialTab ?? getInitialDashboardTab(),
+    );
     const [activityFilter, setActivityFilter] = useState<string>('all');
     const { canAccessShell, remoteCatalogAvailable, isSessionExpired } = useProviderConnection();
+
+    useEffect(() => {
+        if (initialTab) {
+            setMobileTab(initialTab);
+        }
+    }, [initialTab]);
 
     // Match Library: default chromatic wash, not the previous artist/album UltraBlur.
     useEffect(() => {
@@ -649,8 +658,6 @@ const Dashboard = () => {
                     </Card>
                 ))}
             </div>
-
-            <LibraryMaintenancePanel />
 
             {showProviderNotice ? (
                 <MessageBar intent="warning" layout="multiline" className={styles.surfaceNotice}>

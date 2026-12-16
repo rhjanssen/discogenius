@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { PhaseTimer } from "../commands/phase-timer.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,6 +36,7 @@ function entryFor(provider: string) {
     workerId: "timeout-test",
     abortController: new AbortController(),
     cancelRequested: false,
+    timer: new PhaseTimer(),
   };
 }
 

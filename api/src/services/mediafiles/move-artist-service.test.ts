@@ -70,6 +70,7 @@ function seedArtistTrack(params?: { artistPath?: string; fileName?: string }) {
   });
 
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-one-mbid",
     albumId: "10",
     mediaId: "100",
@@ -263,6 +264,7 @@ test("executeMoveArtistJob atomically rolls back every file row when sidecar reb
   const sourceCoverPath = path.join(seeded.musicRoot, "Old Artist", "Album One", "cover.jpg");
   fs.writeFileSync(sourceCoverPath, "cover");
   libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
     artistId: "artist-one-mbid",
     filePath: sourceCoverPath,
     libraryRoot: seeded.musicRoot,

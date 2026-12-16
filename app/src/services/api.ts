@@ -59,7 +59,6 @@ import type { AlbumPageContract } from '@contracts/pages';
 import { parseAlbumPageContract } from '@contracts/pages';
 import type {
   ActivityListResponseContract,
-  QueueDetailsResponseContract,
   QueueListResponseContract,
   QueueStatusContract,
   StatusOverviewContract,
@@ -71,7 +70,6 @@ import type {
 } from '@contracts/system-status';
 import {
   parseActivityListResponseContract,
-  parseQueueDetailsResponseContract,
   parseQueueListResponseContract,
   parseQueueStatusContract,
   parseStatusOverviewContract,
@@ -279,6 +277,7 @@ export type StreamingProviderStatus = {
   isDefault: boolean;
   authenticated: boolean;
   remoteCatalogAvailable: boolean;
+  premium?: boolean;
   manifest?: {
     id: string;
     displayName: string;
@@ -1119,65 +1118,6 @@ class ApiClient {
     return this.request(`/mediaFile/rename/preview${query ? `?${query}` : ''}`);
   }
 
-  async queueLibraryRenamePreview() {
-    return this.request('/mediaFile/rename/library/preview', { method: 'POST', body: JSON.stringify({}) }) as Promise<{ commandId: number }>;
-  }
-
-  async getLibraryRenameCommand(commandId: number) {
-    return this.request(`/mediaFile/rename/library/preview?commandId=${commandId}`);
-  }
-
-  async queueLibraryRename(previewCommandId: number) {
-    return this.request('/mediaFile/rename/library/apply', {
-      method: 'POST',
-      body: JSON.stringify({ previewCommandId }),
-    }) as Promise<{ commandId: number }>;
-  }
-
-  async queueLibraryRetagPreview() {
-    return this.request('/retag/library/preview', { method: 'POST', body: JSON.stringify({}) }) as Promise<{ commandId: number }>;
-  }
-
-  async getLibraryRetagCommand(commandId: number) {
-    return this.request(`/retag/library/preview?commandId=${commandId}`);
-  }
-
-  async queueLibraryRetag(previewCommandId: number) {
-    return this.request('/retag/library/apply', {
-      method: 'POST',
-      body: JSON.stringify({ previewCommandId }),
-    }) as Promise<{ commandId: number }>;
-  }
-
-  async previewUnmappedDeletion(limit = 100, offset = 0) {
-    return this.request('/unmapped/delete/preview', {
-      method: 'POST',
-      body: JSON.stringify({ limit, offset }),
-    }) as Promise<{ total: number; files: Array<{ id: number; filePath: string; reason: string | null; extension: string; libraryRoot: string }> }>;
-  }
-
-  async applyUnmappedDeletion() {
-    return this.request('/unmapped/delete/apply', {
-      method: 'POST',
-      body: JSON.stringify({ confirm: true, all: true }),
-    }) as Promise<{ deleted: number }>;
-  }
-
-  async latestCleanupInventory() {
-    return this.request('/mediaFile/cleanup/latest') as Promise<{ inventoryCommandId: number }>;
-  }
-
-  async previewLibraryCleanup(inventoryCommandId: number, limit = 50) {
-    return this.request(`/mediaFile/cleanup/preview?inventoryCommandId=${inventoryCommandId}&limit=${limit}`);
-  }
-
-  async applyLibraryCleanup(inventoryCommandId: number) {
-    return this.request('/mediaFile/cleanup/apply', {
-      method: 'POST',
-      body: JSON.stringify({ inventoryCommandId }),
-    }) as Promise<{ commandId: number }>;
-  }
-
   async applyLibraryRenames(params: {
     ids?: number[];
     artistId?: string;
@@ -1529,19 +1469,6 @@ class ApiClient {
     );
   }
 
-  async getQueueDetails(params?: {
-    artistId?: string;
-    albumIds?: string[];
-    providerIds?: string[];
-  }): Promise<QueueDetailsResponseContract> {
-    const queryParams = new URLSearchParams();
-    if (params?.artistId) queryParams.set('artistId', params.artistId);
-    if (params?.albumIds && params.albumIds.length > 0) queryParams.set('albumIds', params.albumIds.join(','));
-    if (params?.providerIds && params.providerIds.length > 0) queryParams.set('providerIds', params.providerIds.join(','));
-    const query = queryParams.toString();
-    return this.request(`/v1/queue/details${query ? `?${query}` : ''}`, {}, parseQueueDetailsResponseContract);
-  }
-
   async getQueueStatus(): Promise<QueueStatusContract> {
     return this.request('/v1/queue/status', {}, parseQueueStatusContract);
   }
@@ -1849,7 +1776,7 @@ class ApiClient {
     const knownEvents = [
       'command.added', 'command.updated', 'command.deleted', 'queue.cleared',
       'history.added',
-      'artist.scanned', 'artist.refresh.complete', 'artist.curated', 'config.updated',
+      'artist.metadata.ready', 'artist.scanned', 'artist.refresh.complete', 'artist.curated', 'config.updated',
       'library.updated',
       'file.added', 'file.deleted', 'file.upgraded',
       'import.artists.progress',

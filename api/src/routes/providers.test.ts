@@ -64,7 +64,7 @@ test("provider serialization keeps public catalog availability separate from aut
 test("provider serialization uses the awaited provider status for connected state", async () => {
   const provider = providerWith({
     isAuthenticated: () => false,
-    getAuthStatus: async () => authStatus({ connected: true, remoteCatalogAvailable: true }),
+    getAuthStatus: async () => authStatus({ connected: true, remoteCatalogAvailable: true, premium: true }),
   });
 
   const serialized = await serializeProvider(provider, true);
@@ -72,6 +72,7 @@ test("provider serialization uses the awaited provider status for connected stat
   assert.equal(serialized.authenticated, true);
   assert.equal(serialized.remoteCatalogAvailable, true);
   assert.equal(serialized.isDefault, true);
+  assert.equal(serialized.premium, true);
 });
 
 test("provider serialization falls back to local authentication when a status probe fails", async () => {

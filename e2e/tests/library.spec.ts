@@ -167,14 +167,6 @@ async function stubPopulatedLibraryShell(page: Page) {
     });
   });
 
-  await page.route((url) => url.pathname === '/api/v1/queue/details', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify([]),
-    });
-  });
-
   await page.route('**/api/v1/queue/progress-stream*', async (route) => {
     await route.fulfill({
       status: 200,
@@ -259,14 +251,6 @@ test.describe('Library page tabs & filtering', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ items: [], limit: 100, offset: 0, hasMore: false, total: 0 }),
-      });
-    });
-
-    await page.route((url) => url.pathname === '/api/v1/queue/details', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([]),
       });
     });
 

@@ -1,0 +1,88 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/services/api";
+import { useSearch } from "@/hooks/useSearch";
+import type { SearchResponseContract } from "@contracts/catalog";
+
+vi.mock("@/hooks/useToast", () => ({
+  useToast: () => ({ toast: vi.fn() }),
+}));
+
+function response(artists: Array<{ id: string; name: string }>): SearchResponseContract {
+  return {
+    success: true,
+    remoteCatalogAvailable: true,
+    results: {
+      artists: artists.map((artist) => ({ ...artist, type: "artist", monitored: false, in_library: false })),
+      albums: [],
+      tracks: [],
+      videos: [],
+    },
+  } as SearchResponseContract;
+}
+
+describe("useSearch", () => {
+  let root: Root | null = null;
+  let container: HTMLDivElement | null = null;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    vi.restoreAllMocks();
+  });
+
+  it("starts the remote catalog search without waiting for local results", async () => {
+    let resolveLocal!: (value: SearchResponseContract) => void;
+    const searchSpy = vi.spyOn(api, "search").mockImplementation((_query, _types, _limit, _signal, options) => {
+      if (options?.remote) {
+        return Promise.resolve(response([{ id: "bastille-mbid", name: "Bastille" }]));
+      }
+      return new Promise<SearchResponseContract>((resolve) => { resolveLocal = resolve; });
+    });
+
+    let hook: ReturnType<typeof useSearch> | null = null;
+    function Probe() {
+      hook = useSearch();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Probe />
+        </QueryClientProvider>,
+      );
+    });
+
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = hook!.search("Bastille");
+      await Promise.resolve();
+    });
+
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+    expect(searchSpy.mock.calls.map((call) => call[4])).toEqual([
+      { remote: false },
+      { remote: true, local: false },
+    ]);
+    expect(hook!.searchResults.artists.map((artist) => artist.name)).toEqual(["Bastille"]);
+
+    await act(async () => {
+      resolveLocal(response([{ id: "42", name: "Bastille (local)" }]));
+      await pending;
+    });
+
+    expect(hook!.searchResults.artists.map((artist) => artist.name)).toEqual(["Bastille (local)", "Bastille"]);
+    expect(hook!.isSearching).toBe(false);
+  });
+});

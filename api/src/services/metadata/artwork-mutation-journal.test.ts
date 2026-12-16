@@ -125,6 +125,43 @@ test("a set-aside entry that fails again is retired: replacement artwork is queu
   discardArtworkMaterializeFollowUps(destination);
 });
 
+test("retiring a set-aside entry while SQLite is busy defers quietly and settles on the next pass",async () => {
+  const {discardArtworkMaterializeFollowUps}=await import("./artwork-materialize-followup.js");
+  discardArtworkMaterializeFollowUps(destination);
+  const id=await prepare();journal.publish(id);
+  database.db.prepare("UPDATE MetadataFiles SET artist_id='external-owner' WHERE id=?").run(fileId);
+  reopen();assert.equal((await recover()).length,1,"first failure only sets the entry aside");
+  // Every retirement DELETE loses to another writer for the whole retry bound.
+  database.db.exec("CREATE TRIGGER busy_retire BEFORE DELETE ON ArtworkMutationJournal BEGIN SELECT RAISE(ABORT,'database is locked'); END");
+  let errors:string[];
+  try { errors=await recover(); } finally { database.db.exec("DROP TRIGGER busy_retire"); }
+  assert.deepEqual(errors.filter(error => /locked/.test(error)),[],"a busy retirement is not an operator problem");
+  assert.ok(database.db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE id=?").get(id));
+  await recover();
+  assert.equal(database.db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE id=?").get(id),undefined);
+  discardArtworkMaterializeFollowUps(destination);
+});
+
+test("a set-aside entry whose next attempt is only SQLite-busy is left untouched, not retired",async () => {
+  const {listArtworkMaterializeFollowUps,discardArtworkMaterializeFollowUps}=await import("./artwork-materialize-followup.js");
+  discardArtworkMaterializeFollowUps(destination);
+  const id=await prepare();journal.publish(id);
+  database.db.prepare("UPDATE MetadataFiles SET artist_id='external-owner' WHERE id=?").run(fileId);
+  reopen();assert.equal((await recover()).length,1,"first failure only sets the entry aside");
+  // Ownership is back, so this pass only loses the settling DELETE to another writer.
+  database.db.prepare("UPDATE MetadataFiles SET artist_id='artist' WHERE id=?").run(fileId);
+  database.db.exec("CREATE TRIGGER busy_settle BEFORE DELETE ON ArtworkMutationJournal BEGIN SELECT RAISE(ABORT,'database is locked'); END");
+  let errors:string[];
+  try { errors=await recover(); } finally { database.db.exec("DROP TRIGGER busy_settle"); }
+  assert.deepEqual(errors,[]);
+  assert.ok(database.db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE id=?").get(id),"the entry stays for the next pass");
+  assert.deepEqual(listArtworkMaterializeFollowUps().filter(f => f.outputPath === destination),[],"no replacement artwork is fetched");
+  assert.equal(fs.existsSync(path.join(process.env.DISCOGENIUS_CONFIG_DIR ?? "","artwork-set-aside",`${id}.json`)),false,"the entry is not retired");
+  assert.deepEqual(fs.readFileSync(destination),previous,"the previous image is restored");
+  assert.deepEqual(await recover(),[]);
+  assert.equal(database.db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE id=?").get(id),undefined,"it settles normally once the writer is free");
+});
+
 for (const column of ["canonical_release_mbid","artist_id"]) test(`changed ${column} ownership refuses rollback and preserves both image versions`,async () => {
   const id=await prepare();journal.publish(id);
   database.db.prepare(`UPDATE MetadataFiles SET ${column}='external-owner' WHERE id=?`).run(fileId);

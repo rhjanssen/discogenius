@@ -195,6 +195,7 @@ export interface ProviderAuthStatus {
   canAccessLocalLibrary: boolean;
   remoteCatalogAvailable: boolean;
   canAuthenticate: boolean;
+  premium?: boolean;
   refreshing?: boolean;
   user?: { username?: string } | null;
   message?: string;

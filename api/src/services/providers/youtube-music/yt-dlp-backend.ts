@@ -270,7 +270,7 @@ export class YtDlpBackend implements DownloadBackend {
       "--ignore-config",
       "--js-runtimes", "node",
       // YouTube 403s IPv6 and music.youtube.com player requests from Docker
-      // more often than www.youtube.com over IPv4. yt-dlp 2026.7.4 still
+      // more often than www.youtube.com over IPv4. yt-dlp still
       // prefers android_vr, whose googlevideo URLs 403. web_embedded returns
       // downloadable opus; android is muxed format 18 when embedding is off.
       "--force-ipv4",

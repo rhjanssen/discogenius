@@ -2,7 +2,7 @@ import { RefreshArtistService } from "../../music/refresh-artist-service.js";
 import { RefreshAlbumService } from "../../music/refresh-album-service.js";
 import { MediaSeedService } from "../../music/media-seed-service.js";
 import { getManagedArtists, isArtistLibraryMonitored } from "../../music/managed-artists.js";
-import { db } from "../../../database.js";
+import { db, withSqliteWriteGate } from "../../../database.js";
 import { ArtistStatisticsService } from "../../music/artist-statistics-service.js";
 import {
     ARTIST_WORKFLOW_PRIORITY,
@@ -18,7 +18,7 @@ import type { CommandHandler } from "./handler-context.js";
 import { ArtistPipelineService } from "../../music/artist-pipeline-service.js";
 
 export const handleRefreshArtist: CommandHandler<"RefreshArtist"> = async (job, ctx) => {
-    await ArtistPipelineService.executePipeline({
+    const { phaseTimings } = await ArtistPipelineService.executePipeline({
         artistId: job.payload.artistId,
         artistName: job.payload.artistName,
         workflow: job.payload.workflow,
@@ -42,6 +42,10 @@ export const handleRefreshArtist: CommandHandler<"RefreshArtist"> = async (job, 
             });
         },
     });
+    await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
+        workerId: job.worker_id ?? undefined,
+        payloadPatch: { phaseTimings },
+    }), "refresh:phase-timings");
 };
 
 export const handleMatchArtistProviders: CommandHandler<"MatchArtistProviders"> = async (job, ctx) => {

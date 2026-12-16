@@ -24,6 +24,7 @@ import type {
     HousekeepingCommand,
     ReconcileMediaServersCommand,
     ImportDownloadCommand,
+    EnrichImportedFilesCommand,
     ImportProviderArtistsCommand,
     ImportUnmappedFilesCommand,
     LibraryBulkActionCommand,
@@ -40,6 +41,10 @@ import type {
     RetagFilesCommand,
     SeedVideoCommand,
     UpdateLibraryMetadataCommand,
+    ConvertLosslessCommand,
+    ReconcileLyricsCommand,
+    BackfillReplayGainCommand,
+    CheckFlacCompressionCommand,
 } from "./command-bodies.js";
 
 export type CommandStatus = 'queued' | 'started' | 'completed' | 'failed' | 'cancelled';
@@ -61,6 +66,7 @@ export interface CommandBodyMap {
     [CommandNames.CurateArtist]: CurateArtistCommand;
     [CommandNames.RescanFolders]: RescanFoldersCommand;
     [CommandNames.ImportDownload]: ImportDownloadCommand;
+    [CommandNames.EnrichImportedFiles]: EnrichImportedFilesCommand;
     [CommandNames.ConfigPrune]: ConfigPruneCommand;
     [CommandNames.MoveArtist]: MoveArtistCommand;
     [CommandNames.RenameFiles]: RenameFilesCommand;
@@ -76,6 +82,10 @@ export interface CommandBodyMap {
     [CommandNames.CleanupTempFiles]: CleanupTempFilesCommand;
     [CommandNames.CleanupLibrary]: CleanupLibraryCommand;
     [CommandNames.UpdateLibraryMetadata]: UpdateLibraryMetadataCommand;
+    [CommandNames.ConvertLossless]: ConvertLosslessCommand;
+    [CommandNames.ReconcileLyrics]: ReconcileLyricsCommand;
+    [CommandNames.BackfillReplayGain]: BackfillReplayGainCommand;
+    [CommandNames.CheckFlacCompression]: CheckFlacCompressionCommand;
     [CommandNames.ImportProviderArtists]: ImportProviderArtistsCommand;
     [CommandNames.ImportUnmappedFiles]: ImportUnmappedFilesCommand;
     [CommandNames.LibraryBulkAction]: LibraryBulkActionCommand;

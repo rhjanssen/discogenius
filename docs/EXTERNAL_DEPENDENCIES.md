@@ -21,7 +21,9 @@ Rules:
 
 Examples:
 
-- `ffmpeg`, `fpcalc`, `gosu`: installed from Debian packages.
+- `ffmpeg`, `fpcalc`, `flac`, `rsgain`, `gosu`: installed from Debian packages.
+  `flac` (libFLAC) encodes the ALAC to FLAC repack; `rsgain` measures
+  ReplayGain 2.0 (EBU R128) in scan-only mode.
 - `tiddl`: installed into its own Python virtual environment and exposed as
   `tiddl`.
 - Apple Music downloader: copied as the pinned upstream static

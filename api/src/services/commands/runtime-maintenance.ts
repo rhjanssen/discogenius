@@ -3,6 +3,7 @@ import os from "os";
 import path from "path";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { Config, CONFIG_DIR } from "../config/config.js";
+import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
 import { invalidateAllDownloadState } from "../download/download-state.js";
 import { releaseUnconfirmedDownloadUnavailability } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
@@ -70,51 +71,171 @@ function refreshDownloadState(summary: RuntimeMaintenanceSummary) {
   invalidateAllDownloadState();
 }
 
-/**
- * Remove orphaned job_<id> folders under the downloads root that are not
- * referenced by an active queued/started command. Failed and completed jobs
- * leave leftovers when cleanup was skipped or partial — Lidarr-style
- * housekeeping keeps the staging tree from growing forever.
- */
-export function pruneOrphanDownloadFolders(): number {
-  const downloadRoot = path.resolve(Config.getDownloadPath());
-  if (!fs.existsSync(downloadRoot)) return 0;
+const DEFAULT_ORPHAN_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-  const activeJobIds = new Set(
-    (db.prepare(`
-      SELECT id FROM commands
-      WHERE status IN ('queued', 'started')
-    `).all() as Array<{ id: number }>).map((row) => Number(row.id)),
-  );
+function isSameOrInside(candidate: string, root: string): boolean {
+  const a = path.resolve(candidate);
+  const b = path.resolve(root);
+  return a === b || a.startsWith(`${b}${path.sep}`);
+}
+
+function overlapsActivePath(candidate: string, activePath: string): boolean {
+  return isSameOrInside(candidate, activePath) || isSameOrInside(activePath, candidate);
+}
+
+function newestMtimeMsInTree(targetPath: string): number {
+  let newest = 0;
+  try {
+    const stat = fs.statSync(targetPath);
+    newest = stat.mtimeMs;
+    if (!stat.isDirectory()) return newest;
+  } catch {
+    return 0;
+  }
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(targetPath, { withFileTypes: true });
+  } catch {
+    return newest;
+  }
+  for (const entry of entries) {
+    const childMtime = newestMtimeMsInTree(path.join(targetPath, entry.name));
+    if (childMtime > newest) newest = childMtime;
+  }
+  return newest;
+}
+
+/**
+ * Remove orphaned staging folders under both `<library>/.discogenius-staging`
+ * and the fallback downloads root that are not referenced by an active
+ * queued/started command.
+ *
+ * - `job_<id>` folders belonging to completed/cancelled commands are removed immediately.
+ * - Unreferenced / unknown orphans (e.g. from a hard crash) older than
+ *   `orphanMaxAgeMs` (default 24 h) are deleted without asking.
+ */
+export function pruneOrphanDownloadFolders(options?: {
+  orphanMaxAgeMs?: number;
+  nowMs?: number;
+}): number {
+  const stagingRoots = listAllowedStagingRoots();
+  const nowMs = options?.nowMs ?? Date.now();
+  const orphanMaxAgeMs = options?.orphanMaxAgeMs ?? DEFAULT_ORPHAN_STAGING_MAX_AGE_MS;
+
+  const activeRows = db.prepare(`
+    SELECT id, payload FROM commands
+    WHERE status IN ('queued', 'started')
+  `).all() as Array<{ id: number; payload: string | null }>;
+
+  const activeJobIds = new Set<number>();
+  const activePaths = new Set<string>();
+  for (const row of activeRows) {
+    activeJobIds.add(Number(row.id));
+    if (!row.payload) continue;
+    try {
+      const parsed = JSON.parse(row.payload) as {
+        originalJobId?: unknown;
+        path?: unknown;
+        downloadImportHandoff?: { importPayload?: { path?: unknown } };
+      };
+      const originalJobId = Number(parsed.originalJobId);
+      if (Number.isFinite(originalJobId) && originalJobId > 0) {
+        activeJobIds.add(originalJobId);
+      }
+      if (typeof parsed.path === "string" && parsed.path.trim()) {
+        activePaths.add(path.resolve(parsed.path));
+      }
+      const handoffPath = parsed.downloadImportHandoff?.importPayload?.path;
+      if (typeof handoffPath === "string" && handoffPath.trim()) {
+        activePaths.add(path.resolve(handoffPath));
+      }
+    } catch {
+      // Ignore malformed JSON payloads.
+    }
+  }
+
+  const commandStatusStmt = db.prepare("SELECT status FROM commands WHERE id = ?");
+  const isInsideActiveStaging = (candidate: string): boolean => {
+    for (const activePath of activePaths) {
+      if (isSameOrInside(candidate, activePath)) return true;
+    }
+    return false;
+  };
+  const isPathProtectedFromDeletion = (candidate: string): boolean => {
+    for (const activePath of activePaths) {
+      if (overlapsActivePath(candidate, activePath)) return true;
+    }
+    return false;
+  };
 
   let removed = 0;
-  const visit = (directory: string): void => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const fullPath = path.join(directory, entry.name);
-      const jobMatch = /^job_(\d+)$/u.exec(entry.name);
-      if (jobMatch) {
-        const jobId = Number(jobMatch[1]);
-        if (!Number.isFinite(jobId) || activeJobIds.has(jobId)) continue;
-        try {
-          fs.rmSync(fullPath, { recursive: true, force: true });
-          removed += 1;
-          removeEmptyParents(path.dirname(fullPath), downloadRoot);
-        } catch {
-          // Ignore locked/in-use folders; next housekeeping pass retries.
-        }
-        continue;
+  for (const stagingRoot of stagingRoots) {
+    if (!fs.existsSync(stagingRoot)) continue;
+    const isLibraryStagingRoot = path.basename(stagingRoot) === LIBRARY_STAGING_DIR_NAME;
+
+    const visit = (directory: string, depth: number): void => {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(directory, { withFileTypes: true });
+      } catch {
+        return;
       }
-      visit(fullPath);
-    }
-  };
-  visit(downloadRoot);
+      for (const entry of entries) {
+        const fullPath = path.join(directory, entry.name);
+        if (isInsideActiveStaging(fullPath)) continue;
+
+        if (entry.isDirectory()) {
+          const jobMatch = /^job_(\d+)$/u.exec(entry.name);
+          if (jobMatch) {
+            const jobId = Number(jobMatch[1]);
+            if (!Number.isFinite(jobId) || activeJobIds.has(jobId) || isPathProtectedFromDeletion(fullPath)) continue;
+            const statusRow = commandStatusStmt.get(jobId) as { status?: string } | undefined;
+            const isFinishedCommand = statusRow?.status === "completed" || statusRow?.status === "cancelled";
+            const ageMs = nowMs - newestMtimeMsInTree(fullPath);
+            if (!isFinishedCommand && orphanMaxAgeMs > 0 && ageMs < orphanMaxAgeMs) {
+              continue;
+            }
+            try {
+              fs.rmSync(fullPath, { recursive: true, force: true });
+              removed += 1;
+              removeEmptyParents(path.dirname(fullPath), stagingRoot);
+            } catch {
+              // Ignore locked/in-use folders; next housekeeping pass retries.
+            }
+            continue;
+          }
+          visit(fullPath, depth + 1);
+          // Prune aged stray leaf directories inside library staging roots
+          // (e.g. crashed downloads that never created a job_<id> subfolder).
+          if (isLibraryStagingRoot && fs.existsSync(fullPath) && !isPathProtectedFromDeletion(fullPath)) {
+            try {
+              const remaining = fs.readdirSync(fullPath);
+              if (remaining.length === 0) {
+                fs.rmdirSync(fullPath);
+              } else if (depth >= 2 && nowMs - newestMtimeMsInTree(fullPath) >= orphanMaxAgeMs) {
+                fs.rmSync(fullPath, { recursive: true, force: true });
+                removed += 1;
+                removeEmptyParents(path.dirname(fullPath), stagingRoot);
+              }
+            } catch {
+              // Best-effort cleanup.
+            }
+          }
+        } else if (isLibraryStagingRoot && !isPathProtectedFromDeletion(fullPath)) {
+          try {
+            const stat = fs.statSync(fullPath);
+            if (nowMs - stat.mtimeMs >= orphanMaxAgeMs) {
+              fs.rmSync(fullPath, { force: true });
+              removed += 1;
+            }
+          } catch {
+            // Best-effort cleanup.
+          }
+        }
+      }
+    };
+    visit(stagingRoot, 0);
+  }
   return removed;
 }
 

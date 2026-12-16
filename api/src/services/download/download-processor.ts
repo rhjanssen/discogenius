@@ -1,5 +1,6 @@
 import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
-import { prefetchImportNetworkData, resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-import-service.js";
+import { AcquisitionPlanInUseError, isAcquisitionPlanOwnedByCommand } from "../music/acquisition-plan-ownership.js";
+import { resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-import-service.js";
 import { ProviderUnavailableError } from "./provider-unavailable-error.js";
 import {
     assessOfferDownloadFailure,
@@ -13,7 +14,7 @@ import { providerRequestWorkerData } from "../providers/provider-request-state.j
 import { superviseDownloadProcesses } from "./download-child-process.js";
 import { validateExecutionManifest } from './execution-manifest.js';
 import { applyTrackProgress } from '../../contracts/track-progress.js';
-import { Worker, isMainThread, workerData } from 'node:worker_threads';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { db, withSqliteWriteGate } from '../../database.js';
@@ -21,6 +22,7 @@ import { startExecutionHeartbeat } from '../commands/worker/execution-heartbeat.
 import {CommandModel, CommandModelOf} from "../commands/command-model.js";
 import { DOWNLOAD_COMMAND_NAMES, DOWNLOAD_OR_IMPORT_COMMAND_NAMES, CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
+import { addPhaseTimings, PhaseTimer } from "../commands/phase-timer.js";
 import { parseSqliteDate } from "../commands/command-ordering.js";
 import {
     listImportPendingHandoffs,
@@ -42,11 +44,14 @@ import {
     updateAlbumDownloadStatus,
 } from './download-state.js';
 import {
+    describeSqliteWriter,
     forceReleaseSqliteWriteMutexOwner,
     isSqliteWriteGateContended,
     isSqliteWriteMutexHeld,
+    isSqliteWriteMutexWaiter,
     tryAcquireSqliteWriteMutex,
     releaseSqliteWriteMutex,
+    SLOW_SQLITE_WRITE_WAIT_MS,
     SQLITE_WRITE_MUTEX_OWNER_WORKER_DATA_KEY,
     sqliteWriteMutexWorkerData,
 } from "../../database/sqlite-write-mutex.js";
@@ -473,6 +478,8 @@ type ActiveDownload = {
     abortController: AbortController;
     downloadPath?: string;
     cancelRequested: boolean;
+    /** Download-slot phases of this attempt; the import adds its own on completion. */
+    timer: PhaseTimer;
 };
 
 const MAX_RETRY_ATTEMPTS = readIntEnv('DISCOGENIUS_DOWNLOAD_MAX_RETRY_ATTEMPTS', 3, 1);
@@ -507,9 +514,13 @@ export async function drainActiveImports(
     return ids.filter((id) => !settled.has(id));
 }
 
-/** One id per process start. Docker reuses the same pid, so a pid prefix would
- * treat the previous boot's still-live import lease as ours and skip CAS. */
-export const importWorkerInstanceId = randomUUID();
+const DOWNLOAD_WORKER_GENERATION_KEY = 'discogeniusDownloadWorkerGeneration';
+/** One id per download worker generation, minted by the proxy that spawns it.
+ * Docker reuses the same pid, so a pid prefix would treat the previous boot's
+ * still-live import lease as ours and skip CAS. */
+export const importWorkerInstanceId = String(
+    (workerData as Record<string, unknown> | null)?.[DOWNLOAD_WORKER_GENERATION_KEY] || randomUUID(),
+);
 const DOWNLOAD_HEARTBEAT_MS = readIntEnv(
     'DISCOGENIUS_DOWNLOAD_HEARTBEAT_MS',
     Math.max(1_000, Math.floor(DOWNLOAD_LEASE_MS / 3)),
@@ -523,6 +534,11 @@ const DOWNLOAD_NO_PROGRESS_MS = readIntEnv(
 const DOWNLOAD_WATCHDOG_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_WATCHDOG_MS', 30_000, 250);
 const DOWNLOAD_RECOVERY_MAX_ATTEMPTS = readIntEnv(
     'DISCOGENIUS_DOWNLOAD_RECOVERY_MAX_ATTEMPTS',
+    3,
+    1,
+);
+export const IMPORT_REPARK_MAX_ATTEMPTS = readIntEnv(
+    'DISCOGENIUS_IMPORT_REPARK_MAX_ATTEMPTS',
     3,
     1,
 );
@@ -548,6 +564,8 @@ type DurableImportHandoff = {
     /** 1 = this attempt writes libraryMutationStartedAt before its first file change. */
     mutationCheckpoint?: number;
     libraryMutationStartedAt?: string | null;
+    /** Number of times recovery reparked this import after an interruption. */
+    reparkCount?: number;
 };
 
 type InterruptedDownloadRow = {
@@ -555,6 +573,7 @@ type InterruptedDownloadRow = {
     name: (typeof DOWNLOAD_OR_IMPORT_COMMAND_NAMES)[number];
     worker_id: string | null;
     attempt: number;
+    progress_phase: string | null;
     payload: string | Record<string, unknown> | null;
 };
 
@@ -586,29 +605,36 @@ function isUntouchedInterruptedImport(payload: Record<string, any>): boolean {
         && Boolean(handoff.importPayload);
 }
 
-/** Put an untouched import back in its parked importPending shape, ownerless,
- * so the scheduler re-adopts it on the same attempt. */
-function reparkUntouchedImport(id: number, payload: Record<string, any>): boolean {
+/** Put an interrupted import back in its parked importPending shape, ownerless,
+ * so the scheduler re-adopts it on the same attempt. Bounded by IMPORT_REPARK_MAX_ATTEMPTS. */
+function reparkUntouchedImport(id: number, payload: Record<string, any>, now: Date): boolean {
     const handoff = payload.downloadImportHandoff as DurableImportHandoff;
+    const reparkCount = (Number(handoff.reparkCount) || 0) + 1;
+    const nowTimestamp = now.toISOString();
     const next = {
         ...payload,
         downloadState: { ...(payload.downloadState || {}), state: 'importPending', statusMessage: 'Waiting to import' },
-        downloadImportHandoff: { ...handoff, executionStartedAt: null },
+        downloadImportHandoff: {
+            ...handoff,
+            executionStartedAt: null,
+            libraryMutationStartedAt: null,
+            reparkCount,
+        },
     };
     const result = db.prepare(`
         UPDATE commands
         SET payload = ?, worker_id = NULL, lease_expires_at = NULL,
             progress_phase = 'waiting to import', blocked_reason = 'waiting on import slot',
-            updated_at = ?
+            last_progress_at = ?, updated_at = ?
         WHERE id = ? AND status = 'started'
-    `).run(JSON.stringify(next), new Date().toISOString(), id);
+    `).run(JSON.stringify(next), nowTimestamp, nowTimestamp, id);
     return result.changes === 1;
 }
 
-function isParkedImportPending(payload: Record<string, any>): boolean {
+function isParkedImportPending(payload: Record<string, any>, progressPhase?: string | null): boolean {
     const state = String(payload.downloadState?.state || '');
     const handoff = payload.downloadImportHandoff as DurableImportHandoff | undefined;
-    return state === 'importPending' && !handoff?.executionStartedAt;
+    return state === 'importPending' && !handoff?.executionStartedAt && progressPhase !== 'importing';
 }
 
 /**
@@ -616,14 +642,18 @@ function isParkedImportPending(payload: Record<string, any>): boolean {
  *
  * Provider downloads and import handoffs are resumed. Organize moves whatever
  * is still in the workspace and replaces a destination that is already there,
- * so an interrupted import is run again instead of left half-applied.
+ * so an interrupted import is run again instead of left half-applied, up to
+ * IMPORT_REPARK_MAX_ATTEMPTS before failing cleanly for operator retry.
  */
 export function recoverInterruptedDownloadAttempts(
     reason: string,
     now: Date = new Date(),
+    /** Rows the watchdog flagged. A flagged parked handoff counts as a repark. */
+    flagged: ReadonlySet<number> = new Set(),
+    onlyFlagged = false,
 ): { requeued: number; failed: number; ignored: number } {
     const rows = db.prepare(`
-        SELECT id, name, worker_id, attempt, payload
+        SELECT id, name, worker_id, attempt, progress_phase, payload
         FROM commands
         WHERE status = 'started'
           AND name IN (${DOWNLOAD_OR_IMPORT_COMMAND_NAMES.map(() => '?').join(',')})
@@ -635,16 +665,26 @@ export function recoverInterruptedDownloadAttempts(
     let ignored = 0;
 
     for (const row of rows) {
+        if (onlyFlagged && !flagged.has(row.id)) continue;
         const payload = parseCommandPayload(row.payload);
-        if (isParkedImportPending(payload)) {
+        const parked = isParkedImportPending(payload, row.progress_phase);
+        if (parked && !flagged.has(row.id)) {
             // The scheduler re-adopts this handoff in place. Requeueing it would
             // burn an attempt and leave status='queued', which is the only shape
             // the old recovery claim could see.
             continue;
         }
 
-        if (isUntouchedInterruptedImport(payload)) {
-            if (reparkUntouchedImport(row.id, payload)) requeued += 1;
+        const handoff = payload.downloadImportHandoff as DurableImportHandoff | undefined;
+        const reparkCount = Number(handoff?.reparkCount) || 0;
+        const claimedBeforeStart = row.progress_phase === 'importing' && Boolean(handoff?.importPayload);
+        const interruptedImport = parked
+            || isUntouchedInterruptedImport(payload)
+            || isUnsafeInterruptedImport(payload)
+            || claimedBeforeStart;
+
+        if (interruptedImport && handoff?.importPayload && reparkCount < IMPORT_REPARK_MAX_ATTEMPTS) {
+            if (reparkUntouchedImport(row.id, payload, now)) requeued += 1;
             else ignored += 1;
             continue;
         }
@@ -662,33 +702,46 @@ export function recoverInterruptedDownloadAttempts(
             }
         }
 
-        const handoff = payload.downloadImportHandoff as DurableImportHandoff | undefined;
-        if (isUnsafeInterruptedImport(payload) && handoff?.importPayload && reparkUntouchedImport(row.id, payload)) {
-            requeued += 1;
-            continue;
+        const currentAttempt = Math.max(1, Number(row.attempt) || 1);
+        const failReason = interruptedImport && reparkCount >= IMPORT_REPARK_MAX_ATTEMPTS
+            ? `${reason}; import was interrupted ${reparkCount} time(s) and failed cleanly so it can be retried`
+            : interruptedImport
+                ? `${reason}; import execution may have partially mutated library files and was not replayed`
+                : reason;
+
+        if (interruptedImport) {
+            const failedPayload = {
+                ...payload,
+                downloadState: {
+                    ...(payload.downloadState || {}),
+                    state: 'importFailed',
+                    statusMessage: failReason,
+                },
+            };
+            db.prepare(`
+                UPDATE commands
+                SET payload = ?
+                WHERE id = ? AND status = 'started' AND worker_id = ?
+            `).run(JSON.stringify(failedPayload), row.id, owner);
         }
 
-        const unsafeImport = isUnsafeInterruptedImport(payload);
-        const currentAttempt = Math.max(1, Number(row.attempt) || 1);
         const recovery = CommandQueueManager.recoverOwnedCommand({
             id: row.id,
             workerId: owner,
-            reason: unsafeImport
-                ? `${reason}; import execution may have partially mutated library files and was not replayed`
-                : reason,
+            reason: failReason,
             // Setting maxAttempts to the current attempt makes the recovery API
-            // take its visible poison/fail branch for unsafe partial imports.
+            // take its visible poison/fail branch for capped/unsafe imports.
             // Parked importPending rows are skipped above and never reach this call.
-            maxAttempts: unsafeImport
+            maxAttempts: interruptedImport
                 ? currentAttempt
                 : DOWNLOAD_RECOVERY_MAX_ATTEMPTS,
-            retryDelayMs: unsafeImport ? 0 : DOWNLOAD_RECOVERY_RETRY_MS,
+            retryDelayMs: interruptedImport ? 0 : DOWNLOAD_RECOVERY_RETRY_MS,
             now,
         });
         if (recovery.outcome === 'requeued') requeued += 1;
         else if (recovery.outcome === 'failed') {
             failed += 1;
-            if (unsafeImport) queueImportTagRepair(row.id, payload);
+            if (interruptedImport) queueImportTagRepair(row.id, payload);
         }
         else ignored += 1;
     }
@@ -831,6 +884,7 @@ export class DownloadProcessor {
         if (this.stopHeartbeat) return;
         this.stopHeartbeat = startExecutionHeartbeat({
             intervalMs: DOWNLOAD_HEARTBEAT_MS,
+            onHeartbeat: () => parentPort?.postMessage({ kind: 'alive' } satisfies DownloadWorkerToMainMessage),
             renew: () => withSqliteWriteGate(() => this.renewOwnedAttemptLeases(), "download:heartbeat"),
             onError: (error) => console.warn('[DOWNLOAD-PROCESSOR] Lease renewal failed:', error),
         });
@@ -996,9 +1050,14 @@ export class DownloadProcessor {
             return this.explicitlyCancelledDownloads.has(commandId);
         };
 
+        const existingHandoff = (command.payload as { downloadImportHandoff?: DurableImportHandoff }).downloadImportHandoff;
+        const readyAt = Date.parse(existingHandoff?.readyAt ?? "");
+        const importWaitMs = Number.isFinite(readyAt) ? Math.max(0, Date.now() - readyAt) : 0;
         const importPromise = (async () => {
             try {
                 const handoff: DurableImportHandoff = {
+                    ...(existingHandoff?.readyAt ? { readyAt: existingHandoff.readyAt } : {}),
+                    ...(existingHandoff?.reparkCount ? { reparkCount: existingHandoff.reparkCount } : {}),
                     importPayload,
                     resolved,
                     executionStartedAt: new Date().toISOString(),
@@ -1020,6 +1079,7 @@ export class DownloadProcessor {
                     }, workerId);
                 }, 'download:import-start');
 
+                const importStartedAt = performance.now();
                 if (CommandWorkerPool.isActive()) {
                     // Run the heavy import (metadata parse + matching + tagging +
                     // sync DB writes) on a worker thread so it never blocks the
@@ -1036,6 +1096,12 @@ export class DownloadProcessor {
                         isCancelled,
                     });
                 }
+                const importMs = performance.now() - importStartedAt;
+                await withSqliteWriteGate(() => CommandQueueManager.updateState(commandId, {
+                    workerId,
+                    payloadPatch: { phaseTimings: addPhaseTimings({ ...CommandQueueManager.get(commandId)?.payload.phaseTimings },
+                        { importWaitMs, importMs, totalMs: importWaitMs + importMs }) },
+                }), 'download:phase-timings');
 
                 const completed = await this.completeAttempt(commandId, workerId);
                 if (!completed) {
@@ -1202,35 +1268,6 @@ export class DownloadProcessor {
         } catch {
             // ignore cleanup errors
         }
-    }
-
-    private parseProviderData(value: unknown): Record<string, unknown> {
-        if (!value) return {};
-        if (typeof value === 'object' && !Array.isArray(value)) {
-            return value as Record<string, unknown>;
-        }
-        if (typeof value !== 'string') return {};
-
-        try {
-            const parsed = JSON.parse(value);
-            return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-                ? parsed as Record<string, unknown>
-                : {};
-        } catch {
-            return {};
-        }
-    }
-
-    private pickNestedString(record: Record<string, unknown>, key: string): string | null {
-        const value = record[key];
-        if (typeof value === 'number' && Number.isFinite(value)) {
-            return String(value);
-        }
-        if (typeof value === 'string') {
-            const trimmed = value.trim();
-            return trimmed.length > 0 ? trimmed : null;
-        }
-        return null;
     }
 
     private resolvePayloadProvider(payload?: DownloadCommand): string {
@@ -1688,6 +1725,7 @@ export class DownloadProcessor {
             SET status = 'started',
                 worker_id = ?,
                 heartbeat_at = ?,
+                last_progress_at = ?,
                 lease_expires_at = ?,
                 started_at = COALESCE(started_at, ?),
                 blocked_reason = COALESCE(blocked_reason, 'waiting on import slot'),
@@ -1711,6 +1749,7 @@ export class DownloadProcessor {
               )
         `).run(
             workerId,
+            heartbeat,
             heartbeat,
             expires,
             heartbeat,
@@ -1865,11 +1904,21 @@ export class DownloadProcessor {
             // One refusal must not stop the handoff behind it. Disk admission
             // is global, but a single reserved or foreign head used to break
             // the loop and leave every later import unscheduled.
-            if (!CommandQueueManager.claimImportForExecution(entry.commandId, entry.workerId)) {
+            if (!CommandQueueManager.claimImportForExecution(entry.commandId, entry.workerId, now)) {
                 deferred.push(entry);
                 continue;
             }
-            this.dispatchImportPhase(entry);
+            try {
+                this.dispatchImportPhase(entry);
+            } catch (error) {
+                console.error(`[DOWNLOAD-PROCESSOR] Failed to dispatch import #${entry.commandId}:`, error);
+                this.releaseStuckImportReservation(entry.commandId, entry.workerId);
+                deferred.push(entry);
+                continue;
+            }
+            if (!this.activeImports.has(entry.commandId)) {
+                this.releaseStuckImportReservation(entry.commandId, entry.workerId);
+            }
         }
         const seen = new Set(this.pendingImports.map((entry) => entry.commandId));
         for (const entry of deferred) {
@@ -1934,22 +1983,17 @@ export class DownloadProcessor {
             console.error("[DOWNLOAD-PROCESSOR] Failed to clear unconfirmed unavailable offers:", error);
         }
 
-        // Recover durable ownership before any provider initialization can
-        // block. No replacement work is dispatched until every old attempt is
-        // either safely requeued or visibly failed closed.
+        // Clean up finished/aged staging orphans across library staging roots
+        // and the fallback download directory after recovery has claimed active
+        // jobs. Orphans older than 24 h are removed without asking.
         try {
-            const recovered = await withSqliteWriteGate(() => recoverInterruptedDownloadAttempts(
-                'Dedicated download worker restarted before the attempt completed',
-            ), 'download:startup-recovery');
-            if (recovered.requeued || recovered.failed || recovered.ignored) {
-                console.warn(
-                    '[DOWNLOAD-PROCESSOR] Restart recovery: '
-                    + `${recovered.requeued} requeued, ${recovered.failed} failed closed, `
-                    + `${recovered.ignored} already retired`,
-                );
+            const { pruneOrphanDownloadFolders } = await import('../commands/runtime-maintenance.js');
+            const pruned = pruneOrphanDownloadFolders({ orphanMaxAgeMs: 24 * 60 * 60 * 1000 });
+            if (pruned > 0) {
+                console.log(`[DOWNLOAD-PROCESSOR] Boot staging cleanup removed ${pruned} orphaned folder(s)`);
             }
         } catch (error) {
-            console.error('[DOWNLOAD-PROCESSOR] Error during restart recovery:', error);
+            console.warn('[DOWNLOAD-PROCESSOR] Boot staging cleanup failed:', error);
         }
 
         // Initialize download backends with current settings
@@ -2183,6 +2227,7 @@ export class DownloadProcessor {
         }
 
         console.log(`[DOWNLOAD-PROCESSOR] Processing Job #${job.id}: ${job.name} (ref: ${providerId})`);
+        const processingAt = Date.now();
 
         const claimedJob = this.claimDownloadJob(job);
         if (!claimedJob) {
@@ -2203,9 +2248,14 @@ export class DownloadProcessor {
             abortController: new AbortController(),
             downloadPath: undefined,
             cancelRequested: false,
+            timer: new PhaseTimer(),
         };
         this.activeDownloads.set(job.id, entry);
         console.log(`[DOWNLOAD-PROCESSOR] Download slot ${this.activeDownloads.size}/${MAX_CONCURRENT_DOWNLOADS} for command #${job.id} (${entry.provider})`);
+        const slotDelayMs = Date.now() - processingAt;
+        if (slotDelayMs >= SLOW_SQLITE_WRITE_WAIT_MS) {
+            console.warn(`[DOWNLOAD-PROCESSOR] Command #${job.id} reached its download slot ${slotDelayMs}ms after Processing Job; ${describeSqliteWriter()}`);
+        }
 
         // Video references dedupe across providers, so payloads (including
         // retried ones persisted before an offer existed) may carry a canonical
@@ -2440,15 +2490,6 @@ export class DownloadProcessor {
             // the import completes/fails. No separate ImportDownload row, so the UI
             // shows one row advancing by state instead of a download row vanishing
             // and an import row appearing.
-            // Network work (tag supplements, lyrics) happens here, in the download
-            // slot, so the disk-exclusive import slot only moves/tags files.
-            const prefetchedNetwork = await prefetchImportNetworkData({
-                type,
-                provider: entry.provider || payload.provider,
-                providerId: entry.providerId || payload.providerId || providerId,
-                trackOffers: resolvedTrackOffers as any,
-                downloadPath: entry.downloadPath,
-            });
             const warningMsg = completedDownloadState.warningMessage?.trim();
             const downloadOutcome = completedDownloadState.outcome || (warningMsg ? "completedWithWarning" : undefined);
             const importPayload: ImportDownloadCommand = {
@@ -2490,7 +2531,6 @@ export class DownloadProcessor {
                 cover: payload.cover,
                 url: payload.url,
                 resolved,
-                ...prefetchedNetwork,
                 downloadState: {
                     outcome: downloadOutcome,
                     warningMessage: completedDownloadState.warningMessage,
@@ -2508,7 +2548,7 @@ export class DownloadProcessor {
             await withSqliteWriteGate(() => {
                 if (!CommandQueueManager.updateState(job.id, {
                     workerId,
-                    payloadPatch: { downloadImportHandoff: handoff } as any,
+                    payloadPatch: { downloadImportHandoff: handoff, phaseTimings: entry.timer.finish() } as any,
                     progressPhase: 'waiting to import',
                     blockedReason: 'waiting on import slot',
                 })) {
@@ -2575,6 +2615,12 @@ export class DownloadProcessor {
                     DownloadWaitQueue.releaseForAuthHold(job.id, authError.provider);
                 }, "download:auth-hold");
                 await this.cleanupDownloadSourcePath(entry.downloadPath);
+            } else if (error instanceof AcquisitionPlanInUseError
+                && !isAcquisitionPlanOwnedByCommand(db, error.planId, job.id)) {
+                console.warn(`[DOWNLOAD-PROCESSOR] Deferring job #${job.id}: ${error.message}`);
+                await withSqliteWriteGate(() => CommandQueueManager.continueOwnedCommand(job.id, workerId, {},
+                    { blockedReason: error.message, progressPhase: "waiting for download or import", retryDelayMs: 60_000 }), 'download:plan-deferral');
+                this.clearAttempt(job.id, workerId);
             } else if (entry.cancelRequested && this.isPaused) {
                 const current = CommandQueueManager.get(job.id);
                 if (current?.status === 'started' && current.worker_id === workerId) {
@@ -2737,7 +2783,10 @@ export class DownloadProcessor {
                     continue;
                 }
 
-                const baseDownloadPath = getDownloadWorkspacePath(type, activeProviderItemId, activeProvider);
+                const baseDownloadPath = getDownloadWorkspacePath(type, activeProviderItemId, activeProvider, {
+                    libraryId: workingPayload.libraryId ?? null,
+                    slot: workingPayload.slot ?? null,
+                });
                 const downloadPath = path.join(baseDownloadPath, `job_${commandId}`);
                 entry.downloadPath = downloadPath;
                 entry.provider = activeProvider;
@@ -2792,11 +2841,11 @@ export class DownloadProcessor {
                             },
                         },
                         async () => {
-                            await this.prepareProviderForDownload(activeProvider, downloadPath);
+                            await entry.timer.time("providerPrepMs", () => this.prepareProviderForDownload(activeProvider, downloadPath));
                             if (providerNeedsReauth(activeProvider)) {
                                 throw new ProviderAuthError(activeProvider, queueHoldMessage(activeProvider));
                             }
-                            await backend.download({
+                            await entry.timer.time("transferMs", () => backend.download({
                                 provider: activeProvider,
                                 entityType: type as "album" | "track" | "video",
                                 providerId: activeProviderItemId,
@@ -2817,7 +2866,7 @@ export class DownloadProcessor {
                             }, {
                                 signal,
                                 onProgress,
-                            });
+                            }));
                         },
                     );
 
@@ -3056,7 +3105,10 @@ export class DownloadProcessor {
         validateExecutionManifest(db, currentPayload);
         const defaultProvider = currentPayload.provider || getDefaultStreamingSource();
         const workspaceKey = String(payload.releaseGroupMbid || payload.providerId || commandId);
-        const baseDownloadPath = getDownloadWorkspacePath("album", workspaceKey, defaultProvider);
+        const baseDownloadPath = getDownloadWorkspacePath("album", workspaceKey, defaultProvider, {
+            libraryId: currentPayload.libraryId ?? null,
+            slot: currentPayload.slot ?? null,
+        });
         const downloadPath = path.join(baseDownloadPath, `job_${commandId}`);
         entry.downloadPath = downloadPath;
         fs.mkdirSync(downloadPath, { recursive: true });
@@ -3170,8 +3222,8 @@ export class DownloadProcessor {
                         await executeWithSameOfferRetries(
                             { signal },
                             async () => {
-                                await backend.preflight?.({ provider, entityType: "track", providerId: offer.providerTrackId,
-                                    downloadPath, quality: offer.quality, slot }, { signal });
+                                await entry.timer.time("preflightMs", async () => backend.preflight?.({ provider, entityType: "track",
+                                    providerId: offer.providerTrackId, downloadPath, quality: offer.quality, slot }, { signal }));
                             }
                         );
                         break;
@@ -3325,10 +3377,8 @@ export class DownloadProcessor {
                                 },
                             },
                             async () => {
-                                const attemptStartedAt = Date.now();
-                                await this.prepareProviderForDownload(providerId, trackDownloadPath);
-                                const preparedAt = Date.now();
-                                await backend.download({
+                                await entry.timer.time("providerPrepMs", () => this.prepareProviderForDownload(providerId, trackDownloadPath));
+                                await entry.timer.time("transferMs", () => backend.download({
                                     provider: providerId,
                                     entityType: "track",
                                     providerId: offer.providerTrackId,
@@ -3361,8 +3411,7 @@ export class DownloadProcessor {
                                             tracks,
                                         });
                                     },
-                                });
-                                console.log(`[DOWNLOAD-TIMING] command=${commandId} provider=${providerId} track=${offer.providerTrackId} prepareMs=${preparedAt - attemptStartedAt} transferMs=${Date.now() - preparedAt}`);
+                                }));
                             },
                         );
 
@@ -3650,8 +3699,12 @@ export class DownloadProcessor {
                 await activeImport?.promise;
             }
         } else if (currentJob.status === 'queued' || currentJob.status === 'started') {
-            CommandQueueManager.cancel(commandId);
-            DownloadWaitQueue.removeByCommandId(commandId);
+            this.pendingImports = this.pendingImports.filter((entry) => entry.commandId !== commandId);
+            this.attemptOwners.delete(commandId);
+            await withSqliteWriteGate(() => {
+                CommandQueueManager.cancel(commandId);
+                DownloadWaitQueue.removeByCommandId(commandId);
+            }, 'download:cancel');
         }
     }
 
@@ -3756,10 +3809,6 @@ export class DownloadProcessor {
             activeImportIds: Array.from(this.activeImports.keys()),
         };
     }
-
-    isActivelyImporting(commandId: number): boolean {
-        return this.activeImports.has(commandId);
-    }
 }
 
 type DownloadProcessorStatus = ReturnType<DownloadProcessor['getStatus']> & { recoveryMessage?: string };
@@ -3768,6 +3817,7 @@ type DownloadWorkerRequestKind = 'initialize' | 'processQueue' | 'pause' | 'susp
 
 type DownloadWorkerToMainMessage =
     | { kind: 'ready' }
+    | { kind: 'alive' }
     | { kind: 'status'; status: DownloadProcessorStatus }
     | { kind: 'downloadEvent'; event: string; payload: unknown }
     | { kind: 'event'; event: string; payload: unknown }
@@ -3814,7 +3864,6 @@ export class DownloadProcessorWorkerProxy {
     private nextRequestId = 1;
     private pending = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
     private initialized = false;
-    private stopping = false;
     private watchdogTimer?: NodeJS.Timeout;
     private watchdogTerminationReason: string | null = null;
     private restartInFlight: Promise<void> | null = null;
@@ -3822,6 +3871,15 @@ export class DownloadProcessorWorkerProxy {
     private recoveryReason: string | null = null;
     private recoveryFailures = 0;
     private nextRecoveryAt = 0;
+    /** Worker messages never wait for SQLite: a starved lease renewal cannot fake a death. */
+    private lastWorkerMessageAt = 0;
+    private lastWatchdogAt = 0;
+    /** Watchdog ticks during which a command waited on the writer or a disk permit. */
+    private waitTicks = new Map<number, Array<{ at: number; ms: number }>>();
+    private queueKickDeferred = false;
+    private workerGeneration = '';
+    /** Rows this generation was terminated for; recovery settles each exactly once. */
+    private flaggedIds = new Set<number>();
     private status: DownloadProcessorStatus = {
         isPaused: process.env.DISCOGENIUS_START_PAUSED === '1',
         processing: false,
@@ -3835,7 +3893,10 @@ export class DownloadProcessorWorkerProxy {
         this.initialized = true;
         this.subscribeToQueueEvents();
         this.startWatchdog();
-        await this.request('initialize');
+        // Boot takes the same path as a worker restart: retire every attempt
+        // the previous process owned, then spawn.
+        this.scheduleRecoverAndRestart('Discogenius restarted before the download attempt completed');
+        await this.restartInFlight;
     }
 
     private startWatchdog(): void {
@@ -3849,41 +3910,49 @@ export class DownloadProcessorWorkerProxy {
     }
 
     /**
-     * The dedicated worker can keep heartbeating while awaiting a provider or
-     * importer promise that never resolves. Lease expiry catches a dead event
-     * loop. A fresh heartbeat with no sub-phase tick (artwork, lyrics, or
-     * per-file tag progress) is the same hang: last-progress expiry catches it.
-     * A tick at the start of each file renews last_progress_at and the lease
-     * even when the displayed percent does not move.
+     * Lease expiry means a dead worker event loop, and the worker's own
+     * messages prove that loop is alive, so a lease starved behind another
+     * thread's writer hold is not death. A live loop can still await a promise
+     * that never resolves: no progress for DOWNLOAD_NO_PROGRESS_MS catches that,
+     * not counting time spent queued for the writer or an HDD/folder permit.
      */
     async runWatchdogOnce(now: Date = new Date()): Promise<boolean> {
+        const nowMs = now.getTime();
+        const tickMs = this.lastWatchdogAt > 0 ? Math.max(0, nowMs - this.lastWatchdogAt) : 0;
+        this.lastWatchdogAt = nowMs;
         const worker = this.worker;
-        if (!worker && this.recoveryReason && !this.stopping && !this.restartInFlight
-            && now.getTime() >= this.nextRecoveryAt) {
+        if (!worker && this.recoveryReason && !this.restartInFlight && nowMs >= this.nextRecoveryAt) {
             this.scheduleRecoverAndRestart(this.recoveryReason);
             return true;
         }
-        if (!worker || this.stopping || this.restartInFlight || this.watchdogTerminationReason) {
-            return false;
-        }
-        // A long rename/retag commit holds the writer. Heartbeats queue behind
-        // that gate, so lease expiry here means "blocked on SQLite", not a dead
-        // worker. Lidarr's busy timeout waits; it does not abort the client.
-        if (isSqliteWriteGateContended(now.getTime())) {
-            return false;
-        }
+        if (!worker || this.restartInFlight || this.watchdogTerminationReason) return false;
+        const contended = isSqliteWriteGateContended(nowMs);
+        this.recordWaits(nowMs, tickMs, contended);
+        if (contended) return false;
+        const workerAlive = Date.now() - this.lastWorkerMessageAt < DOWNLOAD_LEASE_MS;
         const stale = CommandQueueManager.findStaleExecutionLeases({
             types: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
             now,
             noProgressMs: DOWNLOAD_NO_PROGRESS_MS,
-        });
-        if (stale.length === 0) return false;
+        }).filter((entry) => (entry.reason === 'lease expired' && !workerAlive)
+            || (entry.lastProgressAt != null
+                && nowMs - parseSqliteDate(entry.lastProgressAt) - this.waitedSince(entry.id, entry.lastProgressAt)
+                    >= DOWNLOAD_NO_PROGRESS_MS));
+        const summarize = (entries: typeof stale) => entries.slice(0, 5).map((entry) => `#${entry.id} ${entry.reason}`).join(', ');
+        // Killing this worker cannot revive a dead generation's owner: settle those rows in place.
+        const orphaned = stale.filter((entry) => !entry.workerId.startsWith(`download-attempt:${this.workerGeneration}:`));
+        if (orphaned.length > 0) {
+            const reason = `Download worker watchdog detected stale execution left by a previous worker: ${summarize(orphaned)}`;
+            const result = await withSqliteWriteGate(() => recoverInterruptedDownloadAttempts(
+                reason, now, new Set(orphaned.map((entry) => entry.id)), true,
+            ), 'download:recover-orphaned');
+            console.warn(`[DOWNLOAD-PROCESSOR] ${reason}: ${result.requeued} requeued, ${result.failed} failed closed`);
+        }
+        const owned = stale.filter((entry) => !orphaned.includes(entry));
+        if (owned.length === 0) return false;
 
-        const summary = stale
-            .slice(0, 5)
-            .map((entry) => `#${entry.id} ${entry.reason}`)
-            .join(', ');
-        this.watchdogTerminationReason = `Download worker watchdog detected stale execution: ${summary}`;
+        this.flaggedIds = new Set(owned.map((entry) => entry.id));
+        this.watchdogTerminationReason = `Download worker watchdog detected stale execution: ${summarize(owned)}`;
         console.error(`[DOWNLOAD-PROCESSOR] ${this.watchdogTerminationReason}; terminating worker`);
         // Do not recover before terminate resolves: the old owner must be
         // physically retired before a replacement attempt can be claimed.
@@ -3894,6 +3963,23 @@ export class DownloadProcessorWorkerProxy {
             this.watchdogTerminationReason = null;
         });
         return true;
+    }
+
+    private recordWaits(nowMs: number, tickMs: number, contended: boolean): void {
+        const active = new Set([...this.status.activeDownloadIds, ...this.status.activeImportIds]);
+        for (const id of this.waitTicks.keys()) if (!active.has(id)) this.waitTicks.delete(id);
+        if (tickMs === 0 || active.size === 0) return;
+        const writerWait = contended || isSqliteWriteMutexWaiter(this.workerSqliteWriteMutexOwnerToken);
+        const diskWaits = new Set(diskAdmissionSnapshot().waits.map((wait) => wait.commandId));
+        for (const id of active) {
+            if (writerWait || diskWaits.has(id)) this.waitTicks.set(id, [...(this.waitTicks.get(id) ?? []), { at: nowMs, ms: tickMs }]);
+        }
+    }
+
+    private waitedSince(commandId: number, lastProgressAt: string): number {
+        const since = parseSqliteDate(lastProgressAt);
+        return (this.waitTicks.get(commandId) ?? [])
+            .reduce((total, tick) => tick.at > since ? total + Math.min(tick.ms, tick.at - since) : total, 0);
     }
 
     // The worker's own COMMAND_ADDED listener only hears events emitted inside
@@ -3908,33 +3994,35 @@ export class DownloadProcessorWorkerProxy {
         appEvents.on(AppEvent.COMMAND_ADDED, (event: CommandEventPayload) => {
             if (!this.initialized || process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') return;
             if (!DOWNLOAD_OR_IMPORT_COMMAND_NAMES.includes(event.type as (typeof DOWNLOAD_OR_IMPORT_COMMAND_NAMES)[number])) return;
-            this.kickQueue();
+            void this.processQueue();
         });
         // DownloadMissing writes wait-table rows with no command yet, then emits
         // QUEUE_CLEARED. Without this kick those rows sit forever: processQueue
         // is what claimNext()s a wait row into a Download* command.
         appEvents.on(AppEvent.QUEUE_CLEARED, () => {
             if (!this.initialized || process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') return;
-            this.kickQueue();
+            void this.processQueue();
         });
         appEvents.on(AppEvent.COMMAND_UPDATED, (event: CommandEventPayload) => {
             if (!this.initialized || process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') return;
-            if (event.status === 'queued' || event.status === 'completed' || event.status === 'failed' || event.status === 'cancelled') this.kickQueue();
+            if (event.status === 'queued' || event.status === 'completed' || event.status === 'failed' || event.status === 'cancelled') void this.processQueue();
         });
         appEvents.on(AppEvent.PROVIDER_AUTH_CHANGED, (event) => {
             if (!this.initialized || process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') return;
-            if (event.status === "ok") this.kickQueue();
+            if (event.status === "ok") void this.processQueue();
         });
     }
 
-    private kickQueue(): void {
-        void this.processQueue().catch((error) => {
-            console.error('[DOWNLOAD-PROCESSOR] Failed to relay queue kick to download worker:', error);
-        });
-    }
-
+    /** A queue kick is fire-and-forget. While the worker is terminating or
+     * restarting, kicks collapse into one sent once the replacement is up. */
     async processQueue(): Promise<void> {
-        await this.request('processQueue');
+        if (!this.initialized) return;
+        const worker = this.worker;
+        if (!worker || this.watchdogTerminationReason || this.recoveryReason || this.restartInFlight) {
+            this.queueKickDeferred = true;
+            return;
+        }
+        worker.postMessage({ kind: 'processQueue', requestId: 0 } satisfies DownloadWorkerRequest);
     }
 
     async pause(): Promise<void> {
@@ -3950,6 +4038,21 @@ export class DownloadProcessorWorkerProxy {
     }
 
     async cancelJob(commandId: number): Promise<void> {
+        // When no download worker thread is alive (recovery backoff or before
+        // init), cancelling directly in SQLite is safe and lets operators
+        // unblock a stranded import instead of silently no-oping.
+        if (!this.worker && (this.recoveryReason || !this.initialized)) {
+            await withSqliteWriteGate(() => {
+                const current = CommandQueueManager.get(commandId);
+                if (!current || (current.status !== 'queued' && current.status !== 'started')) return;
+                CommandQueueManager.cancel(commandId);
+                DownloadWaitQueue.removeByCommandId(commandId);
+            }, 'download:cancel-offline');
+            return;
+        }
+        if (this.recoveryReason || this.watchdogTerminationReason) {
+            throw Object.assign(new Error('Downloads are restarting; try again shortly'), { status: 503 });
+        }
         await this.request('cancelJob', commandId);
     }
 
@@ -3966,10 +4069,6 @@ export class DownloadProcessorWorkerProxy {
         };
     }
 
-    isActivelyImporting(commandId: number): boolean {
-        return this.status.activeImportIds.includes(commandId);
-    }
-
     private request(kind: DownloadWorkerRequestKind, commandId?: number): Promise<void> {
         // Only initialize() may spawn the worker. Control calls before boot
         // (tests exercising the upgrader, shutdown with downloads disabled)
@@ -3979,7 +4078,6 @@ export class DownloadProcessorWorkerProxy {
             return Promise.resolve();
         }
         if (kind !== 'initialize' && this.recoveryReason) {
-            if (kind === 'processQueue' || kind === 'cancelJob') return Promise.resolve();
             return Promise.reject(Object.assign(new Error('Downloads are restarting; try again shortly'), { status: 503 }));
         }
 
@@ -3996,8 +4094,8 @@ export class DownloadProcessorWorkerProxy {
             return this.worker;
         }
 
-        const { entry, workerData } = resolveDownloadWorkerSpawn();
-        const worker = new Worker(entry, { workerData });
+        this.workerGeneration = randomUUID();
+        const { worker, workerData } = this.spawnWorker(this.workerGeneration);
         const mediaFileOwner = Number(workerData[MEDIA_FILE_LOCK_OWNER_KEY]) || 0;
         const diskAdmissionOwner = Number(workerData[DISK_ADMISSION_OWNER_KEY]) || 0;
         superviseDownloadProcesses(worker);
@@ -4008,10 +4106,13 @@ export class DownloadProcessorWorkerProxy {
         // must never be the thing pinning it (shutdown calls process.exit).
         worker.unref();
         this.worker = worker;
-        this.stopping = false;
+        this.lastWorkerMessageAt = Date.now();
+        this.waitTicks.clear();
 
         worker.on('message', (message: DownloadWorkerToMainMessage) => {
-            if (this.worker === worker) this.handleMessage(message);
+            if (this.worker !== worker) return;
+            this.lastWorkerMessageAt = Date.now();
+            this.handleMessage(message);
         });
         worker.on('error', (error) => {
             console.error('[DOWNLOAD-PROCESSOR] Worker error:', error);
@@ -4032,13 +4133,19 @@ export class DownloadProcessorWorkerProxy {
             }
             this.pending.clear();
 
-            if (!this.stopping && this.initialized) {
+            if (this.initialized) {
                 console.error(`[DOWNLOAD-PROCESSOR] ${reason}; recovering attempts before restart`);
                 this.scheduleRecoverAndRestart(reason);
             }
         });
 
         return worker;
+    }
+
+    private spawnWorker(generation: string): { worker: Worker; workerData: Record<string, unknown> } {
+        const { entry, workerData } = resolveDownloadWorkerSpawn();
+        workerData[DOWNLOAD_WORKER_GENERATION_KEY] = generation;
+        return { worker: new Worker(entry, { workerData }), workerData };
     }
 
     private scheduleRecoverAndRestart(reason: string): void {
@@ -4055,8 +4162,11 @@ export class DownloadProcessorWorkerProxy {
             }
             const queuedReason = this.queuedRestartReason;
             this.queuedRestartReason = null;
-            if (queuedReason && !this.stopping && this.initialized) {
+            if (queuedReason && this.initialized) {
                 this.scheduleRecoverAndRestart(queuedReason);
+            } else if (this.queueKickDeferred) {
+                this.queueKickDeferred = false;
+                void this.processQueue();
             }
         };
         void run.then(finished, (error) => {
@@ -4076,14 +4186,11 @@ export class DownloadProcessorWorkerProxy {
             activeImportIds: [],
         };
         try {
-            const result = await withSqliteWriteGate(
-                () => recoverInterruptedDownloadAttempts(reason), 'download:recover-worker',
-            );
-            console.warn(
-                '[DOWNLOAD-PROCESSOR] Worker-loss recovery: '
-                + `${result.requeued} requeued, ${result.failed} failed closed, `
-                + `${result.ignored} already retired`,
-            );
+            const result = await withSqliteWriteGate(() => recoverInterruptedDownloadAttempts(
+                reason, new Date(), this.flaggedIds), 'download:recover-worker');
+            this.flaggedIds = new Set();
+            console.warn(`[DOWNLOAD-PROCESSOR] Worker-loss recovery: ${result.requeued} requeued, `
+                + `${result.failed} failed closed, ${result.ignored} already retired`);
         } catch (error) {
             console.error('[DOWNLOAD-PROCESSOR] Could not recover interrupted attempts:', error);
             this.nextRecoveryAt = Date.now() + Math.min(60_000, 1_000 * (2 ** Math.min(this.recoveryFailures++, 6)));
@@ -4094,7 +4201,7 @@ export class DownloadProcessorWorkerProxy {
         this.recoveryReason = null;
         this.recoveryFailures = 0;
         this.status.isPaused = getDownloadQueueControlState().isPaused;
-        if (this.stopping || !this.initialized) return;
+        if (!this.initialized) return;
         try {
             await this.request('initialize');
         } catch (error) {
@@ -4106,8 +4213,6 @@ export class DownloadProcessorWorkerProxy {
 
     private handleMessage(message: DownloadWorkerToMainMessage): void {
         switch (message.kind) {
-            case 'ready':
-                break;
             case 'status':
                 this.status = {
                     ...message.status,
@@ -4188,10 +4293,6 @@ class DownloadProcessorCommandWorkerStub {
         return false;
     }
 
-    isActivelyImporting(_commandId: number): boolean {
-        return false;
-    }
-
     getStatus(): DownloadProcessorStatus {
         return {
             isPaused: false,
@@ -4213,4 +4314,4 @@ export const downloadProcessor = isMainThread
         ? new DownloadProcessor()
         : new DownloadProcessorCommandWorkerStub();
 import { mediaFileLockWorkerData, MEDIA_FILE_LOCK_OWNER_KEY, releaseExitedMediaFileOwner } from "../mediafiles/media-file-lock.js";
-import { diskAdmissionWorkerData, DISK_ADMISSION_OWNER_KEY, releaseExitedDiskAdmissionOwner } from "../commands/disk-admission.js";
+import { diskAdmissionSnapshot, diskAdmissionWorkerData, DISK_ADMISSION_OWNER_KEY, releaseExitedDiskAdmissionOwner } from "../commands/disk-admission.js";

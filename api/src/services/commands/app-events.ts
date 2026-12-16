@@ -17,6 +17,8 @@ export enum AppEvent {
     HISTORY_ADDED = 'history.added',
 
     // Scanner Events — "refresh" = metadata refresh, "scan" = disk scan.
+    // metadata.ready: the canonical discography is in SQLite; provider matching follows.
+    ARTIST_METADATA_READY = 'artist.metadata.ready',
     ARTIST_REFRESH_COMPLETE = 'artist.refresh.complete',
     ARTIST_SCANNED = 'artist.scanned',
     ARTIST_CURATED = 'artist.curated',
@@ -50,6 +52,14 @@ export interface CommandEventPayload {
     progress: number;
     payload?: AnyCommandBody;
     error?: string;
+}
+
+export interface ArtistMetadataReadyEventPayload {
+    commandId?: number;
+    workerId?: string;
+    artistId: string;
+    artistName: string;
+    workflow?: ArtistWorkflow;
 }
 
 // Raised when a metadata refresh completes.
@@ -143,6 +153,7 @@ export interface AppEventPayloadMap {
     [AppEvent.COMMAND_DELETED]: CommandEventPayload;
     [AppEvent.QUEUE_CLEARED]: undefined;
     [AppEvent.HISTORY_ADDED]: Record<string, unknown>;
+    [AppEvent.ARTIST_METADATA_READY]: ArtistMetadataReadyEventPayload;
     [AppEvent.ARTIST_REFRESH_COMPLETE]: ArtistRefreshCompleteEventPayload;
     [AppEvent.ARTIST_SCANNED]: ArtistScannedEventPayload;
     [AppEvent.ARTIST_CURATED]: ArtistCuratedEventPayload;

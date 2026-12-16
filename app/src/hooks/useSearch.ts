@@ -100,10 +100,7 @@ export const useSearch = () => {
         const searchId = ++latestSearchIdRef.current;
 
         setIsSearching(true);
-        let paintedLocal = false;
         try {
-            // Lidarr-style: paint local FTS hits first, then merge remote catalog
-            // discovery without blocking the keystroke on SkyHook/MB latency.
             const formatItem = (item: SearchResultContract, type: 'artist' | 'album' | 'track' | 'video'): SearchResultItem => {
                 const getYear = (date?: string | null) => {
                     if (!date) return '';
@@ -149,65 +146,66 @@ export const useSearch = () => {
                 || tracks[0]
                 || albums[0];
 
-            const localData: SearchResponseContract = await api.search(
+            const lowerQuery = query.toLowerCase();
+            let local: Omit<SearchResults, 'topResult'> | null = null;
+            let remoteArtists: SearchResultItem[] = [];
+            let remoteAlbums: SearchResultItem[] = [];
+            const paint = () => {
+                if (searchId !== latestSearchIdRef.current) return;
+                const base = local ?? { artists: [], albums: [], tracks: [], videos: [] };
+                const mergeById = (items: SearchResultItem[], extra: SearchResultItem[]) => {
+                    const seen = new Set(items.map((item) => item.id));
+                    return [...items, ...extra.filter((item) => !seen.has(item.id))];
+                };
+                const artists = mergeById(base.artists, remoteArtists);
+                const albums = mergeById(base.albums, remoteAlbums);
+                setSearchResults({
+                    artists,
+                    albums,
+                    tracks: base.tracks,
+                    videos: base.videos,
+                    topResult: pickTopResult(artists, albums, base.tracks, lowerQuery),
+                });
+            };
+
+            // Local hits and remote catalog discovery (Add New) run in
+            // parallel; whichever answers first paints, the other merges in.
+            const localLeg = api.search(
                 query,
                 ['artists', 'albums', 'tracks', 'videos'],
                 10,
                 controller.signal,
                 { remote: false },
-            );
-
-            if (searchId !== latestSearchIdRef.current) return;
-
-            const lowerQuery = query.toLowerCase();
-            let artists = (localData.results.artists || []).map((i) => formatItem(i, 'artist'));
-            let albums = (localData.results.albums || []).map((i) => formatItem(i, 'album'));
-            const tracks = (localData.results.tracks || []).map((i) => formatItem(i, 'track'));
-            const videos = (localData.results.videos || []).map((i) => formatItem(i, 'video'));
-
-            setSearchResults({
-                artists,
-                albums,
-                tracks,
-                videos,
-                topResult: pickTopResult(artists, albums, tracks, lowerQuery),
+            ).then((localData: SearchResponseContract) => {
+                local = {
+                    artists: (localData.results.artists || []).map((i) => formatItem(i, 'artist')),
+                    albums: (localData.results.albums || []).map((i) => formatItem(i, 'album')),
+                    tracks: (localData.results.tracks || []).map((i) => formatItem(i, 'track')),
+                    videos: (localData.results.videos || []).map((i) => formatItem(i, 'video')),
+                };
+                paint();
+                if (searchId === latestSearchIdRef.current) setIsSearching(false);
             });
-            paintedLocal = true;
-            setIsSearching(false);
-
-            // Remote discovery for Add New (artists/albums not already in library).
-            const remoteData: SearchResponseContract = await api.search(
+            const remoteLeg = api.search(
                 query,
                 ['artists', 'albums'],
                 10,
                 controller.signal,
                 { remote: true, local: false },
-            );
-
-            if (searchId !== latestSearchIdRef.current) return;
-
-            const seenArtistIds = new Set(artists.map((item) => item.id));
-            const seenAlbumIds = new Set(albums.map((item) => item.id));
-            for (const item of (remoteData.results.artists || []).map((i) => formatItem(i, 'artist'))) {
-                if (!seenArtistIds.has(item.id)) {
-                    artists = [...artists, item];
-                    seenArtistIds.add(item.id);
-                }
-            }
-            for (const item of (remoteData.results.albums || []).map((i) => formatItem(i, 'album'))) {
-                if (!seenAlbumIds.has(item.id)) {
-                    albums = [...albums, item];
-                    seenAlbumIds.add(item.id);
-                }
-            }
-
-            setSearchResults({
-                artists,
-                albums,
-                tracks,
-                videos,
-                topResult: pickTopResult(artists, albums, tracks, lowerQuery),
+            ).then((remoteData: SearchResponseContract) => {
+                remoteArtists = (remoteData.results.artists || []).map((i) => formatItem(i, 'artist'));
+                remoteAlbums = (remoteData.results.albums || []).map((i) => formatItem(i, 'album'));
+                paint();
             });
+
+            const [localResult, remoteResult] = await Promise.allSettled([localLeg, remoteLeg]);
+            if (localResult.status === 'rejected') throw localResult.reason;
+            if (remoteResult.status === 'rejected') {
+                const reason = remoteResult.reason as { name?: string } | undefined;
+                if (reason?.name !== 'AbortError' && searchId === latestSearchIdRef.current) {
+                    console.warn('Remote catalog search failed; keeping local results:', reason);
+                }
+            }
         } catch (error: any) {
             const isHidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
             const isFailedFetch = String(error?.message || '').includes('Failed to fetch');
@@ -218,12 +216,6 @@ export const useSearch = () => {
             }
 
             if (searchId !== latestSearchIdRef.current) return;
-
-            // Keep already-painted local hits if only the remote discovery leg failed.
-            if (paintedLocal) {
-                console.warn('Remote catalog search failed; keeping local results:', error);
-                return;
-            }
 
             console.error('Search error:', error);
             toastRef.current({

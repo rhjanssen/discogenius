@@ -425,3 +425,57 @@ test("a track upgrade import falls back to existing TrackFile slot when slot is 
     (organizerService as any).fetchProviderTrack = originalFetch;
   }
 });
+
+test("an import files audio without lyric or supplement lookups and queues them for the files it placed", async () => {
+  const FOURTH = album("fourth", "Fourth Album");
+  seed(FOURTH);
+  const config = configModule.readConfig();
+  config.metadata.save_lyrics = true;
+  config.quality.embed_lyrics = true;
+  configModule.writeConfig(config);
+  const providers = await import("../providers/index.js");
+  const tidal = providers.streamingProviderManager.getStreamingProvider("tidal") as any;
+  const supplements = await import("./provider-track-tag-supplement-service.js");
+  const lyricCalls: string[] = [];
+  const supplementCalls: unknown[] = [];
+  const originalLyrics = tidal.getLyrics;
+  const originalRefresh = supplements.ProviderTrackTagSupplementService.refresh;
+  tidal.getLyrics = async (id: string) => {
+    lyricCalls.push(String(id));
+    return { text: `Lyric line for ${id}`, subtitles: null, provider: "tidal" };
+  };
+  supplements.ProviderTrackTagSupplementService.refresh = async (request) => {
+    supplementCalls.push(request);
+    return 0;
+  };
+  try {
+    await importAlbum(FOURTH);
+    const rows = await assertImported(FOURTH);
+    assert.deepEqual(lyricCalls, []);
+    assert.deepEqual(supplementCalls, []);
+
+    const queued = dbModule.db.prepare("SELECT payload FROM commands WHERE name = 'EnrichImportedFiles' AND status = 'queued'")
+      .all() as Array<{ payload: string }>;
+    const payloads = queued.map((row) => JSON.parse(row.payload))
+      .filter((payload) => payload.albumProviderIds?.includes(FOURTH.providerId));
+    assert.equal(payloads.length, 1);
+    assert.deepEqual([...payloads[0].fileIds].sort((a: number, b: number) => a - b), rows.map((row) => row.id).sort((a, b) => a - b));
+
+    await importModule.enrichImportedFiles(payloads[0]);
+    assert.deepEqual(supplementCalls, [{ providerId: "tidal", albumProviderIds: [FOURTH.providerId], trackProviderIds: [] }]);
+    assert.deepEqual([...lyricCalls].sort(), FOURTH.tracks.map((track) => track.providerTrackId).sort());
+    for (const row of rows) {
+      const sidecar = row.file_path.replace(/\.flac$/, ".txt");
+      assert.equal(fs.existsSync(sidecar), true, `${sidecar} was not written`);
+      const metadata = await mm.parseFile(row.file_path);
+      const lyrics = (metadata.native.vorbis ?? []).find((tag) => tag.id.toUpperCase() === "LYRICS");
+      assert.match(String(lyrics?.value ?? ""), /^Lyric line for /);
+    }
+  } finally {
+    tidal.getLyrics = originalLyrics;
+    supplements.ProviderTrackTagSupplementService.refresh = originalRefresh;
+    config.metadata.save_lyrics = false;
+    config.quality.embed_lyrics = false;
+    configModule.writeConfig(config);
+  }
+});

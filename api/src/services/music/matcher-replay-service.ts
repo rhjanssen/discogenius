@@ -76,24 +76,30 @@ function loadPriorityReleaseIds(): number[] {
   if (cachedPriorityReleaseIds != null) return cachedPriorityReleaseIds;
   cachedPriorityReleaseIds = (db.prepare(`
     SELECT DISTINCT edition_match.provider_edition_item_id AS release_item_id
-    FROM LibraryEditions monitored
-    JOIN Tracks track ON track.album_edition_id = monitored.edition_id
-    JOIN Recordings recording
-      ON recording.id = track.recording_id
-     AND recording.is_video = 0
-    JOIN ProviderEditionMatches edition_match
-      ON edition_match.edition_id = monitored.edition_id
-     AND edition_match.match_state = 'accepted'
-    JOIN ProviderTrackMatches track_match
-      ON track_match.provider_edition_match_id = edition_match.id
-    WHERE track_match.decision_source = 'automatic'
-      AND track_match.matcher_version < ?
-      AND NOT EXISTS (
-        SELECT 1 FROM TrackFiles file
-        WHERE file.library_id = monitored.library_id
-          AND file.album_edition_id = monitored.edition_id
-          AND file.track_id = track.id
-          AND file.file_class = 'audio'
+    FROM ProviderEditionMatches edition_match
+    JOIN LibraryEditions monitored
+      ON monitored.edition_id = edition_match.edition_id
+    WHERE edition_match.match_state = 'accepted'
+      AND EXISTS (
+        SELECT 1 FROM ProviderTrackMatches track_match
+        WHERE track_match.provider_edition_match_id = edition_match.id
+          AND track_match.decision_source = 'automatic'
+          AND track_match.matcher_version < ?
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM Tracks track
+        JOIN Recordings recording
+          ON recording.id = track.recording_id
+         AND recording.is_video = 0
+        WHERE track.album_edition_id = monitored.edition_id
+          AND NOT EXISTS (
+            SELECT 1 FROM TrackFiles file
+            WHERE file.library_id = monitored.library_id
+              AND file.album_edition_id = monitored.edition_id
+              AND file.track_id = track.id
+              AND file.file_class = 'audio'
+          )
       )
   `).all(PROVIDER_TRACK_MATCHER_VERSION) as Array<{ release_item_id: number }>)
     .map((row) => row.release_item_id);

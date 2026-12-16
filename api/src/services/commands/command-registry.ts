@@ -22,6 +22,10 @@ import {
   queueRescanFoldersPass,
   queueUpdateLibraryMetadata,
   queueCheckUpgradesPass,
+  queueConvertLossless,
+  queueReconcileLyrics,
+  queueBackfillReplayGain,
+  queueCheckFlacCompression,
 } from "./scheduler.js";
 import { getConfigSection } from "../config/config.js";
 import { readIntEnv } from "../../utils/env.js";
@@ -344,7 +348,10 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.CheckUpgrades]: {
     type: CommandNames.CheckUpgrades,
     name: "Check Upgrades",
-    requiresDiskAccess: true,
+    // Reads TrackFiles (and probes a few bitrates) and queues downloads; it
+    // never writes library files. As global disk work every aged import
+    // handoff refused it (Lidarr's upgrade search needs no disk access either).
+    requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,
@@ -352,6 +359,43 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.Housekeeping]: {
     type: CommandNames.Housekeeping,
     name: "Housekeeping",
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
+  [CommandNames.ConvertLossless]: {
+    type: CommandNames.ConvertLossless,
+    name: "Store Lossless as FLAC",
+    // Disk work is per file: album folder lock and HDD permit only around
+    // copy-in and copy-out. Holding a disk class would block global commands for days.
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
+  [CommandNames.ReconcileLyrics]: {
+    type: CommandNames.ReconcileLyrics,
+    name: "Reconcile Lyrics",
+    // Locks per album folder around the tag write only, like ConvertLossless.
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
+  [CommandNames.BackfillReplayGain]: {
+    type: CommandNames.BackfillReplayGain,
+    name: "Measure ReplayGain",
+    // Disk work is per file: album folder lock and HDD permit only around
+    // copy-in and copy-out. Holding a disk class would block global commands for days.
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
+  [CommandNames.CheckFlacCompression]: {
+    type: CommandNames.CheckFlacCompression,
+    name: "Check FLAC Compression",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -383,6 +427,16 @@ export const COMMAND_DEFINITIONS = {
     isTypeExclusive: false,
     isExclusive: false,
     isLongRunning: false,
+  },
+  [CommandNames.EnrichImportedFiles]: {
+    type: CommandNames.EnrichImportedFiles,
+    name: "Enrich Imported Files",
+    requiresDiskAccess: false,
+    diskScope: "folder",
+    isTypeExclusive: false,
+    isExclusive: false,
+    isLongRunning: false,
+    maxConcurrent: 2,
   },
   [CommandNames.RescanFolders]: {
     type: CommandNames.RescanFolders,
@@ -633,6 +687,54 @@ const SYSTEM_TASK_DEFINITIONS = [
     riskLevel: "medium",
     visibleInSystemTasks: false,
     run: () => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Manual }),
+  },
+  {
+    id: "convert-lossless",
+    kind: "scheduled",
+    commandName: "ConvertLossless",
+    name: "Store Lossless as FLAC",
+    description: "Store stereo ALAC, WAV, AIFF, WavPack and APE library files as FLAC level 8 (verified bit for bit, tags carried), and recompress FLAC when that setting is on.",
+    taskName: CommandNames.ConvertLossless,
+    category: "library",
+    riskLevel: "medium",
+    visibleInSystemTasks: true,
+    run: () => queueConvertLossless({ trigger: CommandTrigger.Manual }),
+  },
+  {
+    id: "reconcile-lyrics",
+    kind: "scheduled",
+    commandName: "ReconcileLyrics",
+    name: "Reconcile Lyrics",
+    description: "Make lyric sidecars match Save lyrics (written from the file's own lyrics tag or the provider when on, removed when off) and embed lyrics when Embed lyrics is on.",
+    taskName: CommandNames.ReconcileLyrics,
+    category: "library",
+    riskLevel: "low",
+    visibleInSystemTasks: true,
+    run: () => queueReconcileLyrics({ trigger: CommandTrigger.Manual }),
+  },
+  {
+    id: "replaygain-backfill",
+    kind: "scheduled",
+    commandName: "BackfillReplayGain",
+    name: "Measure ReplayGain",
+    description: "Measure EBU R128 track and album ReplayGain for stereo albums that lack it and write only the ReplayGain tags. Low priority, idle disk I/O.",
+    taskName: CommandNames.BackfillReplayGain,
+    category: "metadata",
+    riskLevel: "low",
+    visibleInSystemTasks: true,
+    run: () => queueBackfillReplayGain({ trigger: CommandTrigger.Manual }),
+  },
+  {
+    id: "check-flac-compression",
+    kind: "manual",
+    commandName: "CheckFlacCompression",
+    name: "Check FLAC Compression",
+    description: "Re-encode a sample of library FLACs at level 8 in scratch and report the measured saving. Nothing in the library is written.",
+    taskName: CommandNames.CheckFlacCompression,
+    category: "maintenance",
+    riskLevel: "low",
+    visibleInSystemTasks: true,
+    run: () => queueCheckFlacCompression({ trigger: CommandTrigger.Manual }),
   },
   {
     id: "config-prune",

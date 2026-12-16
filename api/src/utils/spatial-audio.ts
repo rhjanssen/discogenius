@@ -38,13 +38,3 @@ export function hasSpatialAudioQuality(values: Iterable<unknown>): boolean {
     }
     return false;
 }
-
-export function spatialAudioQualitySql(columnExpression: string): string {
-    const normalized = `UPPER(COALESCE(${columnExpression}, ''))`;
-    return `(${normalized} IN ('DOLBY_ATMOS', 'ATMOS', 'SONY_360RA', '360RA')
-        OR ${normalized} LIKE '%SPATIAL%'
-        OR ${normalized} LIKE '%SURROUND%'
-        OR ${normalized} LIKE '%IMMERSIVE%'
-        OR ${normalized} LIKE '%ATMOS%'
-        OR ${normalized} LIKE '%360%')`;
-}

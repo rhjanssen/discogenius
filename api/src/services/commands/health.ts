@@ -399,32 +399,37 @@ const SUPERSEDED_AFTER_SQL = `(
   )
 )`;
 
-const DOWNLOAD_ALBUM_SUPERSEDED_SQL = `(
-  f.name = 'DownloadAlbum'
-  AND COALESCE(
-    NULLIF(CAST(json_extract(f.payload, '$.releaseGroupMbid') AS TEXT), ''),
-    NULLIF(CAST(json_extract(f.payload, '$.albumId') AS TEXT), '')
-  ) IS NOT NULL
-  AND EXISTS (
-    SELECT 1
-    FROM commands s INDEXED BY idx_commands_status_name_completed
-    WHERE s.status = 'completed'
-      AND s.name = 'DownloadAlbum'
-      AND (
-        NULLIF(CAST(json_extract(s.payload, '$.releaseGroupMbid') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.releaseGroupMbid') AS TEXT), '')
-        OR NULLIF(CAST(json_extract(s.payload, '$.albumId') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.albumId') AS TEXT), '')
-        OR NULLIF(CAST(json_extract(s.payload, '$.releaseGroupMbid') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.albumId') AS TEXT), '')
-        OR NULLIF(CAST(json_extract(s.payload, '$.albumId') AS TEXT), '')
-          = NULLIF(CAST(json_extract(f.payload, '$.releaseGroupMbid') AS TEXT), '')
-      )
-      AND COALESCE(json_extract(s.payload, '$.libraryId'), 0)
-        = COALESCE(json_extract(f.payload, '$.libraryId'), 0)
-      AND ${SUPERSEDED_AFTER_SQL}
-  )
-)`;
+/**
+ * Failed DownloadAlbum commands inside `window` that a later completed
+ * DownloadAlbum for the same album and library replaced. Album keys are read
+ * from each payload once (payloads reach hundreds of KB) and compared as plain
+ * columns, so the cost grows with commands in the window, not with failures
+ * times every completed download ever.
+ */
+function supersededAlbumFailuresCte(window: string): string {
+  const albumKeys = (status: string) => `
+    SELECT id,
+      COALESCE(julianday(COALESCE(completed_at, updated_at)), 0) AS at,
+      NULLIF(CAST(json_extract(payload, '$.releaseGroupMbid') AS TEXT), '') AS rg,
+      NULLIF(CAST(json_extract(payload, '$.albumId') AS TEXT), '') AS al,
+      COALESCE(json_extract(payload, '$.libraryId'), 0) AS lib
+    FROM commands INDEXED BY idx_commands_status_name_completed
+    WHERE status = '${status}' AND name = 'DownloadAlbum' AND completed_at >= datetime('now', '${window}')`;
+  return `WITH album_failures AS MATERIALIZED (${albumKeys("failed")}),
+    album_completions AS MATERIALIZED (${albumKeys("completed")}),
+    superseded_album_failures AS MATERIALIZED (
+      SELECT f.id FROM album_failures f
+      WHERE COALESCE(f.rg, f.al) IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM album_completions s
+          WHERE s.lib = f.lib
+            AND (s.rg = f.rg OR s.al = f.al OR s.rg = f.al OR s.al = f.rg)
+            AND (s.at > f.at OR (s.at = f.at AND s.id > f.id))
+        )
+    )`;
+}
+
+const DOWNLOAD_ALBUM_SUPERSEDED_SQL = "f.id IN (SELECT id FROM superseded_album_failures)";
 
 function parseSqliteTimestamp(value: string | null): number | null {
   if (!value) return null;
@@ -452,6 +457,7 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
     };
     const commandNames = Object.values(CommandNames);
     const failed = db.prepare(`
+      ${supersededAlbumFailuresCte("-24 hours")}
       SELECT COUNT(*) AS count
       FROM commands f INDEXED BY idx_commands_status_name_completed
       WHERE f.status = 'failed'
@@ -681,6 +687,7 @@ function collectImportCheck(): HealthCheckResult {
 
   try {
     const failed = db.prepare(`
+      ${supersededAlbumFailuresCte("-7 days")}
       SELECT COUNT(*) AS count, MAX(f.completed_at) AS latest
       FROM commands f INDEXED BY idx_commands_status_name_completed
       WHERE f.status = 'failed'
@@ -793,32 +800,25 @@ function collectImportCheck(): HealthCheckResult {
 
 function collectStatisticsCheck(): HealthCheckResult {
   try {
+    // Existence probes only. COUNT(*) and MAX(updated_at) scanned millions of
+    // projection rows on every health and status request.
     const row = db.prepare(`
       SELECT
-        (SELECT COUNT(*) FROM AlbumLibraryProjectionState) AS album_state_rows,
-        (SELECT MAX(updated_at) FROM AlbumLibraryProjectionState) AS album_updated_at,
-        (SELECT COUNT(*) FROM TrackLibraryProjectionState) AS track_state_rows,
-        (SELECT MAX(updated_at) FROM TrackLibraryProjectionState) AS track_updated_at,
-        (SELECT COUNT(*) FROM ArtistStatistics) AS artist_statistics_rows,
-        (SELECT MAX(updated_at) FROM ArtistStatistics) AS artist_statistics_updated_at
+        EXISTS (SELECT 1 FROM AlbumLibraryProjectionState) AS has_album_state,
+        EXISTS (SELECT 1 FROM TrackLibraryProjectionState) AS has_track_state,
+        EXISTS (SELECT 1 FROM ArtistStatistics) AS has_artist_statistics
     `).get() as {
-      album_state_rows: number;
-      album_updated_at: string | null;
-      track_state_rows: number;
-      track_updated_at: string | null;
-      artist_statistics_rows: number;
-      artist_statistics_updated_at: string | null;
+      has_album_state: number;
+      has_track_state: number;
+      has_artist_statistics: number;
     };
     const staleProjections = [
-      Number(row.album_state_rows) === 0 ? "album-library" : null,
-      Number(row.track_state_rows) === 0 ? "track-library" : null,
+      row.has_album_state ? null : "album-library",
+      row.has_track_state ? null : "track-library",
     ].filter((value): value is string => value !== null);
     const details = {
       staleProjections,
-      albumLibraryProjectionUpdatedAt: row.album_updated_at,
-      trackLibraryProjectionUpdatedAt: row.track_updated_at,
-      artistStatisticsRows: Number(row.artist_statistics_rows) || 0,
-      artistStatisticsUpdatedAt: row.artist_statistics_updated_at,
+      artistStatisticsPresent: Boolean(row.has_artist_statistics),
       dashboardSnapshotCache: "in-memory stale-while-revalidate; age is not persisted",
     };
 
@@ -1081,6 +1081,21 @@ function readProviderAuthRows(): ProviderAuthPublic[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Polled endpoints (/api/health, System status) share one snapshot for this
+ * long. Each collection runs its queries on the HTTP thread, and several open
+ * tabs plus a container probe used to run them back to back.
+ */
+export const HEALTH_SNAPSHOT_MAX_AGE_MS = 10_000;
+let recentSnapshot: { collectedAt: number; snapshot: HealthDiagnosticsSnapshot } | null = null;
+
+export function getRecentHealthDiagnosticsSnapshot(now: number = Date.now()): HealthDiagnosticsSnapshot {
+  if (!recentSnapshot || now - recentSnapshot.collectedAt >= HEALTH_SNAPSHOT_MAX_AGE_MS || now < recentSnapshot.collectedAt) {
+    recentSnapshot = { collectedAt: now, snapshot: collectHealthDiagnosticsSnapshot() };
+  }
+  return recentSnapshot.snapshot;
 }
 
 export function collectHealthDiagnosticsSnapshot(

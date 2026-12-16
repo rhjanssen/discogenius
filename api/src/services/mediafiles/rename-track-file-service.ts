@@ -12,6 +12,7 @@ import {
   hasExpectedTrackPathConflict,
   preloadExpectedPathIdentities,
   preloadExpectedTrackPathOccupants,
+  readLibraryFileStat,
   removeEmptyParents,
   type ExpectedPathCache,
   type RenameApplyResult,
@@ -1442,6 +1443,7 @@ export class RenameTrackFileService {
           fs.copyFileSync(sourcePath, expectedPath);
         });
       }
+      const fileStat = await readLibraryFileStat(expectedPath);
       await withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({
         artistId: target.artistId,
         albumId: target.albumId,
@@ -1460,6 +1462,7 @@ export class RenameTrackFileService {
         provider: target.provider,
         providerEntityType: target.providerEntityType,
         providerId: target.providerId,
+        fileStat,
       }), "rename:sidecar");
       });
     };

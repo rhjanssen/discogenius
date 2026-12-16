@@ -16,6 +16,7 @@ import {
   type YtMusicBridge,
 } from "./ytmusicapi-bridge.js";
 import { youtubeVideoQualityTagFromHeight } from "./youtube-music-quality.js";
+import { getProviderSessionCapabilities } from "../provider-session-capabilities.js";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -176,6 +177,12 @@ function artistList(raw: UnknownRecord, fallback?: ProviderArtist): ProviderArti
   return [fallback || mapYouTubeMusicArtist(raw)];
 }
 
+/** A Premium session gets ~256 kbps (itags 141/774), which is the NORMAL tier;
+ * without Premium YouTube tops out near 128-160 kbps (LOW). */
+export function youtubeAudioQualityLabel(): string {
+  return getProviderSessionCapabilities("youtube-music").youtubePremium ? "YOUTUBE_PREMIUM" : "YOUTUBE_LOSSY";
+}
+
 function albumType(raw: UnknownRecord): string {
   const normalized = text(raw.type, raw.albumType, raw.category, raw.resultType).toLowerCase();
   if (normalized.includes("single")) return "SINGLE";
@@ -204,7 +211,7 @@ export function mapYouTubeMusicAlbum(
     duration: durationSeconds(raw) || null,
     type: albumType(raw),
     explicit: typeof raw.isExplicit === "boolean" ? raw.isExplicit : null,
-    quality: "YOUTUBE_LOSSY",
+    quality: youtubeAudioQualityLabel(),
     qualityTags: ["opus", "aac", "lossy"],
     url: providerId ? `https://music.youtube.com/browse/${encodeURIComponent(providerId)}` : undefined,
     raw: rawValue,
@@ -255,7 +262,7 @@ export function mapYouTubeMusicTrack(
     volumeNumber: Math.max(1, Math.round(numeric(merged.volumeNumber ?? merged.discNumber) ?? 1)),
     url: providerId ? `https://music.youtube.com/watch?v=${encodeURIComponent(providerId)}` : undefined,
     releaseDate: releaseDate(merged) || album.releaseDate,
-    quality: "YOUTUBE_LOSSY",
+    quality: youtubeAudioQualityLabel(),
     qualityTags: ["opus", "aac", "lossy"],
     // Prefer a distinct ATV→OMV id; same-id self-OMV is filled by enrichAlbumTrackCounterparts.
     counterpartVideoId: counterpartVideoId || null,
@@ -327,9 +334,15 @@ interface ImportSourcePayload {
 }
 
 export class YouTubeMusicCatalog {
-  constructor(private readonly bridge: YtMusicBridge = new PythonYtMusicBridge()) {}
+  constructor(
+    private readonly bridge: YtMusicBridge = new PythonYtMusicBridge(),
+    // The quality label depends on the session's Premium entitlement, which is
+    // published per thread; refresh workers must probe before mapping.
+    private readonly ensureSession: () => Promise<void> = async () => {},
+  ) {}
 
   async search(query: string, options: ProviderSearchOptions = {}): Promise<ProviderSearchResults> {
+    await this.ensureSession();
     const types = options.types?.length ? options.types : ["artists", "albums", "tracks", "videos"];
     const buckets = await this.bridge.request<SearchBuckets>("search", {
       query,
@@ -357,6 +370,7 @@ export class YouTubeMusicCatalog {
   }
 
   async getArtistAlbums(id: string | number): Promise<ProviderAlbum[]> {
+    await this.ensureSession();
     const [artist, rawAlbums] = await Promise.all([
       this.getArtist(id),
       this.bridge.request<unknown[]>("get_artist_albums", { id: String(id) }),
@@ -377,6 +391,7 @@ export class YouTubeMusicCatalog {
   }
 
   async getAlbum(id: string | number): Promise<ProviderAlbum> {
+    await this.ensureSession();
     return mapYouTubeMusicAlbum(
       await this.bridge.request("get_album", { id: String(id) }),
       undefined,
@@ -385,6 +400,7 @@ export class YouTubeMusicCatalog {
   }
 
   async getAlbumTracks(id: string | number): Promise<ProviderTrack[]> {
+    await this.ensureSession();
     const rawAlbum = await this.bridge.request<UnknownRecord>("get_album", { id: String(id) });
     const album = mapYouTubeMusicAlbum(rawAlbum, undefined, String(id));
     const tracks = records(rawAlbum.tracks)
@@ -440,6 +456,7 @@ export class YouTubeMusicCatalog {
   }
 
   async getTrack(id: string | number): Promise<ProviderTrack> {
+    await this.ensureSession();
     const track = mapYouTubeMusicTrack(await this.bridge.request("get_track", { id: String(id) }));
     if (!track.providerId) throw new Error(`ytmusicapi returned no stable video ID for track ${id}.`);
     return track;

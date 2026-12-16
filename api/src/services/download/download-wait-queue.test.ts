@@ -283,30 +283,64 @@ test("bounded admission reaches runnable work beyond two blocked pages without d
   assert.equal(waitQueueModule.DownloadWaitQueue.countUnclaimed(), 81);
 });
 
-test("bounded admission skips busy providers and finishes an all-blocked pass", () => {
+function enqueueProviderTrack(provider: string, ref: string) {
+  return waitQueueModule.DownloadWaitQueue.enqueue({
+    refKey: ref, mediaKind: "track", commandName: queueModule.CommandNames.DownloadTrack,
+    provider, providerId: ref, title: ref, artist: "Bakermat",
+    payload: { type: "track", provider, providerId: ref, title: ref, artist: "Bakermat" }, notify: false,
+  });
+}
+
+test("bounded admission never reads a busy provider's rows", () => {
   for (let i = 0; i < 40; i++) enqueueTrack(`busy-${i}`, `Busy ${i}`);
   const busy = new Set(["tidal"]);
-  const first = waitQueueModule.DownloadWaitQueue.claimNextPage(busy);
-  assert.equal(first.claimed, null);
-  assert.ok(first.nextCursor);
-  const end = waitQueueModule.DownloadWaitQueue.claimNextPage(busy, first.nextCursor);
-  assert.deepEqual(end, { claimed: null, nextCursor: null });
+  assert.deepEqual(waitQueueModule.DownloadWaitQueue.claimNextPage(busy), { claimed: null, nextCursor: null });
   const recovered = waitQueueModule.DownloadWaitQueue.claimNextPage();
   assert.equal(recovered.claimed?.wait.provider_id, "busy-0");
   assert.equal(waitQueueModule.DownloadWaitQueue.countUnclaimed(), 39);
 });
 
-test("admission cursor traverses equal ranks by exact row identity using the unclaimed index", () => {
-  for (let i = 0; i < 41; i++) enqueueTrack(`equal-${i}`, `Equal ${i}`);
+test("a free slot claims an idle provider's first row behind thousands of a busy provider's rows", () => {
+  for (let i = 0; i < 200; i++) enqueueProviderTrack("apple", `apple-${i}`);
+  enqueueProviderTrack("tidal", "tidal-first");
+  enqueueProviderTrack("tidal", "tidal-second");
+  for (let i = 0; i < 50; i++) enqueueProviderTrack("deezer", `deezer-${i}`);
+  enqueueProviderTrack("youtube", "youtube-first");
+
+  const tidal = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["apple", "deezer", "youtube"]));
+  assert.equal(tidal.claimed?.wait.provider_id, "tidal-first");
+  const youtube = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["apple", "deezer", "tidal"]));
+  assert.equal(youtube.claimed?.wait.provider_id, "youtube-first");
+});
+
+test("admission across free providers keeps global queue order", () => {
+  enqueueProviderTrack("deezer", "deezer-later");
+  const earlier = enqueueProviderTrack("tidal", "tidal-earlier");
+  dbModule.db.prepare("UPDATE DownloadQueue SET queue_order = -1 WHERE id = ?").run(earlier.id);
+  for (let i = 0; i < 45; i++) enqueueProviderTrack("apple", `apple-${i}`);
+  assert.equal(waitQueueModule.DownloadWaitQueue.claimNextPage().claimed?.wait.provider_id, "tidal-earlier");
+  assert.equal(waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["tidal"])).claimed?.wait.provider_id, "deezer-later");
+  assert.equal(waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["tidal", "deezer"])).claimed?.wait.provider_id, "apple-0");
+});
+
+test("admission cursor traverses equal ranks by exact row identity using the provider index", () => {
+  for (let i = 0; i < 41; i++) {
+    waitQueueModule.DownloadWaitQueue.enqueue({
+      refKey: `equal-${i}`, mediaKind: "album", commandName: queueModule.CommandNames.DownloadAlbum,
+      planId: 999999, provider: "tidal", payload: { libraryId: 4, releaseMbid: "missing" }, notify: false,
+    });
+  }
+  const ready = enqueueTrack("equal-ready", "Ready");
   dbModule.db.prepare("UPDATE DownloadQueue SET queue_order=0").run();
-  const first = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["tidal"]));
+  const first = waitQueueModule.DownloadWaitQueue.claimNextPage();
+  assert.equal(first.claimed, null);
   assert.ok(first.nextCursor);
   const last = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(), first.nextCursor);
-  assert.equal(last.claimed?.wait.provider_id, "equal-40");
-  const details = dbModule.db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM DownloadQueue INDEXED BY idx_download_queue_unclaimed_order
-    WHERE command_id IS NULL AND (queue_order,id)>(?,?) ORDER BY queue_order,id LIMIT 40`)
-    .all(0, first.nextCursor.id) as Array<{ detail: string }>;
-  assert.ok(details.some(row => row.detail.includes("idx_download_queue_unclaimed_order")));
+  assert.equal(last.claimed?.wait.id, ready.id);
+  const details = dbModule.db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
+    WHERE LOWER(provider) IS ? AND command_id IS NULL AND (queue_order,id)>(?,?) ORDER BY queue_order,id LIMIT 40`)
+    .all("tidal", 0, first.nextCursor.id) as Array<{ detail: string }>;
+  assert.ok(details.some(row => row.detail.includes("idx_download_queue_provider_order")));
   assert.equal(details.some(row => row.detail.includes("TEMP B-TREE")), false);
 });
 

@@ -49,7 +49,6 @@ const router = Router();
 
 const TRUE_QUERY_VALUES = new Set(["1", "true", "yes", "on"]);
 const FALSE_QUERY_VALUES = new Set(["0", "false", "no", "off"]);
-const MUSICBRAINZ_MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function parseArtistLibraryScope(body: Record<string, unknown>): number[] | undefined {
   const allLibraries = getOptionalBoolean(body, "allLibraries");
@@ -353,7 +352,9 @@ router.post("/:artistId/monitor", async (req, res) => {
       return res.status(404).json({ detail: "Artist not found" });
     }
 
-    res.json({
+    // Monitoring answers 202: the intake runs in the queue and reports its
+    // phases over SSE (artist.metadata.ready, artist.refresh.complete, artist.curated).
+    res.status(result.monitored ? 202 : 200).json({
       success: true,
       artistId,
       monitored: Boolean(result.artist?.effective_monitor),
@@ -498,20 +499,7 @@ router.get("/:artistId/page", async (req, res) => {
       // same artist-wide scans before returning their bounded content.
       includeStatistics: section === "all" || section === "summary" || section === "albums",
     };
-    let page = await ArtistQueryService.getArtistPage(req.params.artistId, pageOptions);
-    
-    // Auto-fetch collaborating artists on click
-    if (!page && MUSICBRAINZ_MBID_RE.test(req.params.artistId)) {
-      try {
-        const queued = await queueArtistRefreshScan(req.params.artistId, { forceUpdate: true });
-        if (queued) {
-          page = await ArtistQueryService.getArtistPage(req.params.artistId, pageOptions);
-        }
-      } catch (err: any) {
-        console.warn(`[artists] Failed to auto-fetch missing MBID ${req.params.artistId}:`, err.message);
-      }
-    }
-
+    const page = await ArtistQueryService.getArtistPage(req.params.artistId, pageOptions);
     if (!page) {
       return res.status(404).json({ detail: "Artist not found" });
     }
@@ -730,7 +718,7 @@ router.post("/", async (req, res) => {
       trigger: CommandTrigger.Manual,
     });
 
-    res.json({
+    res.status(202).json({
       success: true,
       id: artist?.id != null ? String(artist.id) : artistId,
       queued: commandId !== -1,

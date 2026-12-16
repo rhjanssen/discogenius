@@ -1,7 +1,6 @@
 export const LIBRARY_UPDATED_EVENT = 'library-updated';
 export const MONITOR_STATE_CHANGED_EVENT = 'discogenius:monitor-state-changed';
 export const ACTIVITY_REFRESH_EVENT = 'discogenius:activity-refresh';
-export const OPEN_ACTIVITY_QUEUE_EVENT = 'discogenius:open-activity-queue';
 export const OPEN_SEARCH_EVENT = 'discogenius:open-search';
 
 export type MonitorItemType = 'artist' | 'album' | 'track' | 'video';
@@ -24,10 +23,6 @@ export function dispatchLibraryUpdated() {
 
 export function dispatchActivityRefresh() {
   window.dispatchEvent(new Event(ACTIVITY_REFRESH_EVENT));
-}
-
-export function dispatchOpenActivityQueue() {
-  window.dispatchEvent(new Event(OPEN_ACTIVITY_QUEUE_EVENT));
 }
 
 export function dispatchOpenSearch() {

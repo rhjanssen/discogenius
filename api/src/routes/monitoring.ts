@@ -187,10 +187,14 @@ router.post("/download-missing", async (_, res) => {
 });
 
 // Scan library for files that don't meet the current quality settings and queue upgrades
-router.post("/check-upgrades", async (_, res) => {
+router.post("/check-upgrades", async (req, res) => {
   try {
+    const rawProvider = typeof req.body?.provider === "string" ? req.body.provider.trim().toLowerCase() : "";
+    if (rawProvider && !/^[a-z0-9-]{1,40}$/.test(rawProvider)) {
+      return res.status(400).json({ detail: "provider must be a provider id such as youtube-music" });
+    }
     const commandId = await runMonitoringUserWrite(() =>
-      queueCheckUpgradesPass({ trigger: CommandTrigger.Manual }),
+      queueCheckUpgradesPass({ trigger: CommandTrigger.Manual, ...(rawProvider ? { provider: rawProvider } : {}) }),
     );
     res.json({
       success: true,

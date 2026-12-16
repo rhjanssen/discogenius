@@ -182,13 +182,14 @@ export interface AudioMetrics {
 
 export function shouldProbeAudioMetrics(
     filePath: string,
-    metrics: { sampleRate?: number | null; channels?: number | null; codec?: string | null; duration?: number | null },
+    metrics: { sampleRate?: number | null; channels?: number | null; codec?: string | null; duration?: number | null; bitrate?: number | null },
 ): boolean {
     const extension = path.extname(filePath).toLowerCase();
     const sampleRate = Number(metrics.sampleRate || 0);
     const channels = metrics.channels;
 
     if (observedFactsFromFile({ codec: metrics.codec }).codec == null) return true;
+    if (!(Number(metrics.bitrate) > 0)) return true;
     if (FFMPEG_AUDIO_CONTAINER_EXTENSIONS.has(extension)) {
         return true;
     }
@@ -239,7 +240,7 @@ export async function probeAudioStreamMetrics(filePath: string): Promise<Partial
             [
                 '-v', 'error',
                 '-select_streams', 'a:0',
-                '-show_entries', 'stream=codec_name,profile,sample_rate,channels,bits_per_sample,bits_per_raw_sample,bit_rate,duration:format=duration',
+                '-show_entries', 'stream=codec_name,profile,sample_rate,channels,bits_per_sample,bits_per_raw_sample,bit_rate,duration:format=duration,bit_rate',
                 '-of', 'json',
                 filePath,
             ],
@@ -255,13 +256,20 @@ export async function probeAudioStreamMetrics(filePath: string): Promise<Partial
                     const stream = Array.isArray(data?.streams) ? data.streams[0] : null;
                     const rawBitDepth = Number(stream?.bits_per_raw_sample || 0);
                     const sampleBitDepth = Number(stream?.bits_per_sample || 0);
+                    const streamBitrate = Number(stream?.bit_rate);
+                    const formatBitrate = Number(data?.format?.bit_rate);
+                    const bitrate = Number.isFinite(streamBitrate) && streamBitrate > 0
+                        ? streamBitrate
+                        : Number.isFinite(formatBitrate) && formatBitrate > 0
+                            ? formatBitrate
+                            : undefined;
                     resolve({
                         codec: stream?.codec_name || undefined,
                         codecProfile: typeof stream?.profile === "string" ? stream.profile : undefined,
                         sampleRate: stream?.sample_rate == null ? undefined : Number(stream.sample_rate),
                         channels: stream?.channels == null ? undefined : Number(stream.channels),
                         bitDepth: rawBitDepth > 0 ? rawBitDepth : sampleBitDepth > 0 ? sampleBitDepth : undefined,
-                        bitrate: stream?.bit_rate == null ? undefined : Number(stream.bit_rate),
+                        bitrate,
                         duration: Number(stream?.duration) > 0 ? Number(stream.duration)
                             : Number(data?.format?.duration) > 0 ? Number(data.format.duration) : undefined,
                     });

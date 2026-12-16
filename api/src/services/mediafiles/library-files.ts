@@ -1,6 +1,7 @@
 import { linkCachedMediaCoverSidecar } from "../metadata/media-cover-service.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { classifyUnmonitoredFileDeletes } from "./unmonitored-file-policy.js";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, batchDelete, batchRun, withSqliteWriteGate } from "../../database.js";
@@ -487,6 +488,33 @@ type LibraryFileEventInput = {
   missing?: boolean;
 };
 
+export type LibraryFileStat = { size: number; modifiedAt: string };
+
+/** Read outside any SQLite write section and pass as `fileStat`. */
+export async function readLibraryFileStat(filePath: string): Promise<LibraryFileStat | null> {
+  try {
+    const stats = await fs.promises.stat(filePath);
+    return { size: stats.size, modifiedAt: stats.mtime.toISOString() };
+  } catch {
+    return null;
+  }
+}
+
+/** Stream a file once to compute a `sha256:<hex>` content digest. */
+export async function computeFileSha256(filePath: string): Promise<string | null> {
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const hash = crypto.createHash("sha256");
+      const stream = fs.createReadStream(filePath);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.on("end", () => resolve(`sha256:${hash.digest("hex")}`));
+      stream.on("error", reject);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export type LibraryFileUpsertParams = {
   artistId: string;
   libraryId?: number | null;
@@ -510,6 +538,18 @@ export type LibraryFileUpsertParams = {
   duration?: number | null;
   fingerprint?: string | null;
   removeFromUnmapped?: boolean;
+  /**
+   * Size and mtime read before the write section (`readLibraryFileStat`).
+   * `null` records a file that is not on disk yet.
+   */
+  fileStat: LibraryFileStat | null;
+  fileHash?: string | null;
+  managedTagFingerprint?: string | null;
+  replaygainTrackGain?: number | null;
+  replaygainTrackPeak?: number | null;
+  replaygainAlbumGain?: number | null;
+  replaygainAlbumPeak?: number | null;
+  flacLevel8Checked?: number | null;
   canonicalArtistMbid?: string | null;
   canonicalReleaseGroupMbid?: string | null;
   canonicalReleaseMbid?: string | null;
@@ -2009,7 +2049,7 @@ export class LibraryFilesService {
   }
 
   private static buildExtraFileInput(
-    params: LibraryFileUpsertParams,
+    params: Omit<LibraryFileUpsertParams, "fileStat">,
     identity: ReturnType<typeof resolveLibraryFileIdentity>,
     libraryId: number | null,
   ) {
@@ -2037,7 +2077,7 @@ export class LibraryFilesService {
     };
   }
 
-  static findUnchangedTrackedAssetId(params: LibraryFileUpsertParams): number | null {
+  static findUnchangedTrackedAssetId(params: Omit<LibraryFileUpsertParams, "fileStat">): number | null {
     if (!isExtraFileType(params.fileType)) return null;
     const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
     if (!resolvedPathIsInsideRoot(params.filePath, ownershipRoot)
@@ -2264,15 +2304,8 @@ export class LibraryFilesService {
       return insertedId;
     }
 
-    let fileSize: number | null = null;
-    let modifiedAt: string | null = null;
-    try {
-      const stats = fs.statSync(params.filePath);
-      fileSize = stats.size;
-      modifiedAt = stats.mtime.toISOString();
-    } catch {
-      // Allow DB reconciliation even when the file is not yet materialized.
-    }
+    const fileSize = params.fileStat?.size ?? null;
+    const modifiedAt = params.fileStat?.modifiedAt ?? null;
 
     if (libraryId == null) {
       const reason = matchingLibraries.length === 0
@@ -2368,14 +2401,20 @@ export class LibraryFilesService {
               height = COALESCE(?, height),
               duration = COALESCE(?, duration),
               fingerprint = COALESCE(?, fingerprint),
+              file_hash = COALESCE(?, file_hash),
+              replaygain_track_gain = COALESCE(?, replaygain_track_gain),
+              replaygain_track_peak = COALESCE(?, replaygain_track_peak),
+              replaygain_album_gain = COALESCE(?, replaygain_album_gain),
+              replaygain_album_peak = COALESCE(?, replaygain_album_peak),
+              flac_level8_checked = COALESCE(?, flac_level8_checked),
               -- Import replaces bytes when the size changes, or when the same
               -- path has a new mtime. A rename keeps the size and the path's
               -- mtime, so the managed-tag fingerprint stays valid.
-              managed_tag_fingerprint = CASE
+              managed_tag_fingerprint = COALESCE(?, CASE
                 WHEN file_size IS NOT NULL AND ? IS NOT NULL AND file_size != ? THEN NULL
                 WHEN file_path = ? AND modified_at IS NOT NULL AND ? IS NOT NULL AND modified_at != ? THEN NULL
                 ELSE managed_tag_fingerprint
-              END
+              END)
           WHERE id = ?
         `).run(
           artistMetadataId,
@@ -2416,6 +2455,13 @@ export class LibraryFilesService {
           params.height || null,
           params.duration || null,
           params.fingerprint || null,
+          params.fileHash ?? null,
+          params.replaygainTrackGain ?? null,
+          params.replaygainTrackPeak ?? null,
+          params.replaygainAlbumGain ?? null,
+          params.replaygainAlbumPeak ?? null,
+          params.flacLevel8Checked ?? null,
+          params.managedTagFingerprint ?? null,
           fileSize,
           fileSize,
           params.filePath,
@@ -2496,7 +2542,10 @@ export class LibraryFilesService {
         naming_template, expected_path, needs_rename,
         modified_at, verified_at,
         bit_depth, sample_rate, bitrate, codec, video_codec, channels, width, height,
-        duration, fingerprint
+        duration, fingerprint,
+        file_hash, managed_tag_fingerprint,
+        replaygain_track_gain, replaygain_track_peak, replaygain_album_gain, replaygain_album_peak,
+        flac_level8_checked
       ) VALUES (
         ?,
         ?, ?, ?, ?, ?,
@@ -2510,7 +2559,10 @@ export class LibraryFilesService {
         ?, ?,
         ?, ?, 0,
         ?, CURRENT_TIMESTAMP,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?,
+        ?, ?, ?, ?,
+        ?
       )
       ON CONFLICT(file_path) DO UPDATE SET
         artist_metadata_id = excluded.artist_metadata_id,
@@ -2570,7 +2622,36 @@ export class LibraryFilesService {
         width = COALESCE(excluded.width, TrackFiles.width),
         height = COALESCE(excluded.height, TrackFiles.height),
         duration = COALESCE(excluded.duration, TrackFiles.duration),
-        fingerprint = COALESCE(excluded.fingerprint, TrackFiles.fingerprint)
+        fingerprint = COALESCE(excluded.fingerprint, TrackFiles.fingerprint),
+        file_hash = COALESCE(excluded.file_hash, TrackFiles.file_hash),
+        managed_tag_fingerprint = COALESCE(excluded.managed_tag_fingerprint, CASE
+          WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
+          ELSE TrackFiles.managed_tag_fingerprint
+        END),
+        replaygain_track_gain = COALESCE(excluded.replaygain_track_gain, CASE
+          WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
+          ELSE TrackFiles.replaygain_track_gain
+        END),
+        replaygain_track_peak = COALESCE(excluded.replaygain_track_peak, CASE
+          WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
+          ELSE TrackFiles.replaygain_track_peak
+        END),
+        replaygain_album_gain = COALESCE(excluded.replaygain_album_gain, CASE
+          WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
+          ELSE TrackFiles.replaygain_album_gain
+        END),
+        replaygain_album_peak = COALESCE(excluded.replaygain_album_peak, CASE
+          WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
+          ELSE TrackFiles.replaygain_album_peak
+        END),
+        flac_level8_checked = COALESCE(excluded.flac_level8_checked, CASE
+          WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
+          ELSE TrackFiles.flac_level8_checked
+        END),
+        lyrics_state = CASE
+          WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
+          ELSE TrackFiles.lyrics_state
+        END
     `);
 
     insert.run(
@@ -2616,6 +2697,13 @@ export class LibraryFilesService {
       params.height || null,
       params.duration || null,
       params.fingerprint || null,
+      params.fileHash ?? null,
+      params.managedTagFingerprint ?? null,
+      params.replaygainTrackGain ?? null,
+      params.replaygainTrackPeak ?? null,
+      params.replaygainAlbumGain ?? null,
+      params.replaygainAlbumPeak ?? null,
+      params.flacLevel8Checked ?? null,
     );
 
     if (params.removeFromUnmapped !== false) {
@@ -3845,7 +3933,7 @@ export class LibraryFilesService {
    * After a successful import, delete unmonitored files whose recordings this
    * import covered. Does not scan the artist folder.
    */
-  static settleImportedRecordings(recordingIds: readonly number[]): void {
+  static async settleImportedRecordings(recordingIds: readonly number[]): Promise<void> {
     if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) return;
     const ids = [...new Set(recordingIds.filter((id) => Number.isInteger(id) && id > 0))];
     if (ids.length === 0) return;
@@ -3862,11 +3950,12 @@ export class LibraryFilesService {
     `).all(jsonList(ids), jsonList(ids)) as Array<{ mbid: string }>;
     for (const artist of artists) {
       if (!artist.mbid) continue;
-      this.pruneUnmonitoredFiles(artist.mbid, {
+      // Ungated deletes fail at once while a worker holds the shared writer.
+      await withSqliteWriteGate(() => this.pruneUnmonitoredFiles(artist.mbid, {
         mode: "coverage",
         recordingIds: ids,
         filesOnly: true,
-      });
+      }), "import:unmonitored-settlement");
     }
   }
 

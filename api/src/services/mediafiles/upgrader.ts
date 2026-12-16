@@ -13,6 +13,9 @@ import { conformExistingTrackFile } from "./library-quality-conform.js";
 import { readIntEnv } from "../../utils/env.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { acquisitionProfileSlot, buildAcquisitionDownloadCommand, type AcquisitionDownloadCommand } from "../music/acquisition-download-command.js";
+import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
+import { probeAudioStreamMetrics } from "./audioUtils.js";
+import { streamingProviderManager } from "../providers/index.js";
 
 export type UpgradeDetail = {
     mediaId: string;
@@ -225,13 +228,32 @@ function resolveUpgradeDestination(
     };
 }
 
+// Session capabilities live in a per-thread registry and CheckUpgrades runs on a
+// command worker, which never saw the main thread's auth check. Probe here so
+// the Premium cutoff is not silently off.
+async function resolveYouTubePremium(): Promise<boolean> {
+    const published = getProviderSessionCapabilities("youtube-music").youtubePremium;
+    if (published !== undefined) return published === true;
+    const provider = streamingProviderManager.getStreamingProvider("youtube-music");
+    if (!provider?.getAuthStatus) return false;
+    try {
+        await provider.getAuthStatus();
+    } catch {
+        return false;
+    }
+    return getProviderSessionCapabilities("youtube-music").youtubePremium === true;
+}
+
 const UPGRADE_HISTORY_COOLDOWN_HOURS = 24;
 const UPGRADE_SCAN_PAGE_SIZE = 2000;
+const YOUTUBE_PREMIUM_BITRATE_CUTOFF_BPS = 192_000;
 
 export type CheckUpgradesOptions = {
     /** Cap on queue units (album downloads, track/video downloads, in-place
      * conversions) for one run. Unset = unlimited (manual full check). */
     maxUnits?: number;
+    /** Only consider library files sourced from this provider (TrackFiles.provider). */
+    provider?: string;
 };
 
 /**
@@ -242,6 +264,14 @@ export type CheckUpgradesOptions = {
  */
 const EFFECTIVE_SOURCE_TAG_SQL = `COALESCE(
                       CASE variant.delivered_quality_class
+                        WHEN 'hires-lossless' THEN 'HIRES_LOSSLESS'
+                        WHEN 'lossless' THEN 'LOSSLESS'
+                        WHEN 'lossy' THEN 'HIGH'
+                      END,
+                      CASE WHEN variant.provider_quality_label IN ('LOW', 'HIGH', 'LOSSLESS', 'HIRES_LOSSLESS')
+                        THEN variant.provider_quality_label
+                      END,
+                      CASE variant.quality_class
                         WHEN 'hires-lossless' THEN 'HIRES_LOSSLESS'
                         WHEN 'lossless' THEN 'LOSSLESS'
                         WHEN 'lossy' THEN 'HIGH'
@@ -453,6 +483,7 @@ export class UpgraderService {
         const qualityProfile = UpgradableSpecification.buildEffectiveProfile(
             force ? { ...qualityConfig, upgrade_existing_files: true } : qualityConfig
         );
+        const youtubePremium = await resolveYouTubePremium();
 
         // Apply quality settings to actual downloaded library files. Resolve the
         // provider resource to re-download from TrackFiles provider identity and
@@ -500,6 +531,7 @@ export class UpgraderService {
         FROM TrackFiles lf
         WHERE (lf.file_type = 'track' OR lf.file_type = 'video')
           ${artistId ? "AND lf.artist_metadata_id = ?" : ""}
+          ${options.provider ? "AND lf.provider = ?" : ""}
           AND lf.id > ?
         ORDER BY lf.id ASC
         LIMIT ?
@@ -513,7 +545,8 @@ export class UpgraderService {
         // resumes after the last file it looked at on the next run, so the
         // whole library is covered gradually without flooding the queue.
         const budget = options.maxUnits && options.maxUnits > 0 ? options.maxUnits : Number.POSITIVE_INFINITY;
-        const paced = Number.isFinite(budget) && !artistId;
+        const paced = Number.isFinite(budget) && !artistId && !options.provider;
+        const providerArgs = options.provider ? [options.provider] : [];
         const startAfter = paced ? UpgraderService.pacedCursor : 0;
         let cursor = startAfter;
         let wrapped = false;
@@ -842,8 +875,8 @@ export class UpgraderService {
         let rowsLoopCounter = 0;
         scan: while (true) {
             const page = (artistId
-                ? query.all(artistId, cursor, UPGRADE_SCAN_PAGE_SIZE)
-                : query.all(cursor, UPGRADE_SCAN_PAGE_SIZE)) as UpgradeCandidateRow[];
+                ? query.all(artistId, ...providerArgs, cursor, UPGRADE_SCAN_PAGE_SIZE)
+                : query.all(...providerArgs, cursor, UPGRADE_SCAN_PAGE_SIZE)) as UpgradeCandidateRow[];
             if (page.length === 0) {
                 if (!paced || wrapped || startAfter === 0) break;
                 wrapped = true;
@@ -1035,6 +1068,22 @@ export class UpgraderService {
 
             const normalizedCurrentQuality = normalizeAudioQualityTag(row.current_quality);
             const isCurrentSpatial = isSpatialAudioQuality(normalizedCurrentQuality);
+            const isYouTubeWinning = winningAlbum.provider === "youtube-music";
+            const isYouTubeSourceFile = row.file_provider === "youtube-music";
+            const effectiveStereoSourceQuality = stereoOffer
+                ? (isYouTubeWinning && stereoOffer.quality_class === "lossy"
+                    ? (youtubePremium ? "HIGH" : "LOW")
+                    : stereoOffer.effective_quality)
+                : (isYouTubeWinning ? (youtubePremium ? "HIGH" : "LOW") : null);
+            const minLossyBitrate = isYouTubeWinning && isYouTubeSourceFile && youtubePremium
+                ? YOUTUBE_PREMIUM_BITRATE_CUTOFF_BPS
+                : undefined;
+            // Opus streams carry no stream bit_rate, so older YouTube imports
+            // stored none. Measure the file rather than guess either way.
+            let currentBitrate = row.current_bitrate;
+            if (minLossyBitrate && !(Number(currentBitrate) > 0) && row.file_path) {
+                currentBitrate = (await probeAudioStreamMetrics(row.file_path).catch(() => null))?.bitrate ?? null;
+            }
             let evaluation: QualityChangeEvaluation;
 
             if (destination.slot === "spatial") {
@@ -1059,21 +1108,25 @@ export class UpgraderService {
                     evaluation = UpgradableSpecification.evaluateAudioChange({
                         profile: qualityProfile,
                         currentQuality: row.current_quality,
-                        sourceQuality: stereoOffer.effective_quality,
+                        sourceQuality: effectiveStereoSourceQuality,
                         codec: row.current_codec,
                         extension: row.current_extension,
                         bitDepth: row.current_bit_depth,
                         sampleRate: row.current_sample_rate,
+                        bitrate: currentBitrate,
+                        minLossyBitrate,
                     });
                 } else {
                     evaluation = UpgradableSpecification.evaluateAudioChange({
                         profile: qualityProfile,
                         currentQuality: row.current_quality,
-                        sourceQuality: null,
+                        sourceQuality: effectiveStereoSourceQuality,
                         codec: row.current_codec,
                         extension: row.current_extension,
                         bitDepth: row.current_bit_depth,
                         sampleRate: row.current_sample_rate,
+                        bitrate: currentBitrate,
+                        minLossyBitrate,
                     });
                 }
             } else {
@@ -1100,11 +1153,13 @@ export class UpgraderService {
                         evaluation = UpgradableSpecification.evaluateAudioChange({
                             profile: qualityProfile,
                             currentQuality: row.current_quality,
-                            sourceQuality: stereoOffer.effective_quality,
+                            sourceQuality: effectiveStereoSourceQuality,
                             codec: row.current_codec,
                             extension: row.current_extension,
                             bitDepth: row.current_bit_depth,
                             sampleRate: row.current_sample_rate,
+                            bitrate: currentBitrate,
+                            minLossyBitrate,
                         });
                     } else if (spatialOffer) {
                         // Guard #123: Stereo library file cannot be upgraded with spatial offer
@@ -1115,11 +1170,13 @@ export class UpgraderService {
                         evaluation = UpgradableSpecification.evaluateAudioChange({
                             profile: qualityProfile,
                             currentQuality: row.current_quality,
-                            sourceQuality: null,
+                            sourceQuality: effectiveStereoSourceQuality,
                             codec: row.current_codec,
                             extension: row.current_extension,
                             bitDepth: row.current_bit_depth,
                             sampleRate: row.current_sample_rate,
+                            bitrate: currentBitrate,
+                            minLossyBitrate,
                         });
                     }
                 }
