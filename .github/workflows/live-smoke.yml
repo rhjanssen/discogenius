@@ -27,11 +27,13 @@ jobs:
     timeout-minutes: 15
     env:
       PROVIDERS: ${{ inputs.providers }}
-      DISCOGENIUS_CONFIG_DIR: ${{ runner.temp }}/dg-config
-      DB_PATH: ${{ runner.temp }}/dg-config/discogenius.db
       DISCOGENIUS_DISABLE_DOWNLOADS: "true"
       DISCOGENIUS_DISABLE_SCHEDULER: "true"
     steps:
+      - name: Throw-away config dir
+        run: |
+          echo "DISCOGENIUS_CONFIG_DIR=$RUNNER_TEMP/dg-config" >> "$GITHUB_ENV"
+          echo "DB_PATH=$RUNNER_TEMP/dg-config/discogenius.db" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - run: corepack enable
       - uses: actions/setup-node@v4
