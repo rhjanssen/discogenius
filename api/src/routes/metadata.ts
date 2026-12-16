@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, withDbWrite } from "../database.js";
+import { db, withSqliteWriteGate } from "../database.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { CommandTrigger } from "../services/commands/command-trigger.js";
@@ -101,7 +101,7 @@ router.post("/regenerate", async (req, res) => {
       return res.status(400).json({ detail: "Audio tag regeneration is only supported for artist, album, or track scope" });
     }
 
-    const commandIds = await withDbWrite(() => {
+    const commandIds = await withSqliteWriteGate(() => {
       const queuedCommandIds: number[] = [];
       if ((kind === "tags" || kind === "all") && scope === "artist") {
         const commandId = CommandQueueManager.push(
@@ -161,7 +161,7 @@ router.post("/regenerate", async (req, res) => {
       }
 
       return queuedCommandIds;
-    });
+    }, "route:metadata");
 
     res.status(202).json({
       success: true,

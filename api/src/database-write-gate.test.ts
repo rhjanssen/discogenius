@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { retrySqliteBusyAsync, retrySqliteBusySync, withSqliteWriteGate } from "./database.js";
+import { retrySqliteBusyAsync, retrySqliteBusySync, withSqliteWriteGate, withSqliteWriteGateAsyncForTests } from "./database.js";
 
 test("withSqliteWriteGate serializes overlapping async writers", async () => {
   const order: string[] = [];
@@ -8,7 +8,7 @@ test("withSqliteWriteGate serializes overlapping async writers", async () => {
   let releaseFirst!: () => void;
   const entered = new Promise<void>(resolve => { enterFirst = resolve; });
   const release = new Promise<void>(resolve => { releaseFirst = resolve; });
-  const first = withSqliteWriteGate(async () => {
+  const first = withSqliteWriteGateAsyncForTests(async () => {
     order.push("a-start");
     enterFirst();
     await release;
@@ -18,7 +18,7 @@ test("withSqliteWriteGate serializes overlapping async writers", async () => {
   // Cold dynamic imports need not resolve in invocation order. Establish an
   // admitted owner before testing whether another writer can overlap it.
   await entered;
-  const second = withSqliteWriteGate(async () => {
+  const second = withSqliteWriteGateAsyncForTests(async () => {
     order.push("b-start");
     order.push("b-end");
     return "b";

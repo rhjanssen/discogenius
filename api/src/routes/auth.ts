@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { withDbWrite } from "../database.js";
+import { withSqliteWriteGate } from "../database.js";
 import { markAcquisitionPlanningStale } from "../services/music/acquisition-planning-control.js";
 import { streamingProviderManager } from "../services/providers/index.js";
 import {
@@ -123,7 +123,7 @@ router.post("/credentials", async (req, res) => {
       : body;
     await provider.saveCredentials(credentials as Record<string, unknown>);
     if (provider.id === "youtube-music") {
-      await withDbWrite(() => markAcquisitionPlanningStale());
+      await withSqliteWriteGate(() => markAcquisitionPlanningStale(), "route:auth");
     }
     res.json({ success: true, provider: provider.id, status: await provider.getAuthStatus() });
   } catch (error: any) {

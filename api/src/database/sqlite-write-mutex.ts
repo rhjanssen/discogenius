@@ -47,14 +47,103 @@ const SLOT_LABEL_OFFSET = 3;
 const LABEL_STATS_START = QUEUE_START + QUEUE_CAPACITY * SLOT_CELLS;
 const LABEL_STATS_CAPACITY = 512;
 const LABEL_STAT_LABEL_CELLS = 24;
-const LABEL_STAT_CELLS = 6 + LABEL_STAT_LABEL_CELLS;
+// Upper bounds in ms for per-label hold duration histogram (p95 reporting).
+const HOLD_HISTOGRAM_BOUNDS_MS = [1, 2, 5, 10, 20, 40, 80, 125, 250, 500, 1000, 2000, 5000, 15000, 60000, 0x7fffffff] as const;
+const LABEL_STAT_HISTOGRAM_CELLS = HOLD_HISTOGRAM_BOUNDS_MS.length;
+const LABEL_STAT_HISTOGRAM_OFFSET = 6 + LABEL_STAT_LABEL_CELLS;
+const LABEL_STAT_CELLS = LABEL_STAT_HISTOGRAM_OFFSET + LABEL_STAT_HISTOGRAM_CELLS;
 const MUTEX_BYTE_LENGTH = (LABEL_STATS_START + LABEL_STATS_CAPACITY * LABEL_STAT_CELLS) * Int32Array.BYTES_PER_ELEMENT;
+
+export const DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS = 250;
+const HOLD_BUDGET_WARN_COOLDOWN_MS = 60 * 60 * 1000;
+
+export interface SqliteWriteHoldBudgetOverride {
+  maxHoldMs: number;
+  reason: string;
+}
+
+export class SqliteWriteHoldBudgetError extends Error {
+  readonly label: string;
+  readonly heldMs: number;
+  readonly budgetMs: number;
+
+  constructor(label: string, heldMs: number, budgetMs: number) {
+    super(`[SQLITE-WRITE] hold budget exceeded: ${label} held ${heldMs}ms (budget ${budgetMs}ms)`);
+    this.name = "SqliteWriteHoldBudgetError";
+    this.label = label;
+    this.heldMs = heldMs;
+    this.budgetMs = budgetMs;
+  }
+}
+
+const holdBudgetOverrides = new Map<string, SqliteWriteHoldBudgetOverride>();
+const lastBudgetWarnAtByLabel = new Map<string, number>();
+let holdBudgetTestModeOverride: boolean | null = null;
+
+function isTestRuntime(): boolean {
+  if (holdBudgetTestModeOverride !== null) return holdBudgetTestModeOverride;
+  return process.env.NODE_ENV === "test"
+    || Boolean(process.env.NODE_TEST_CONTEXT)
+    || process.execArgv.includes("--test");
+}
+
+/** Register an explicit per-label hold budget override with a required reason. */
+export function registerSqliteWriteHoldBudget(
+  label: string,
+  override: SqliteWriteHoldBudgetOverride,
+): void {
+  const key = statsLabel(label);
+  if (!Number.isFinite(override.maxHoldMs) || override.maxHoldMs <= 0) {
+    throw new Error(`Invalid hold budget for ${key}: maxHoldMs must be a positive number`);
+  }
+  if (typeof override.reason !== "string" || override.reason.trim().length === 0) {
+    throw new Error(`Hold budget override for ${key} requires a non-empty reason`);
+  }
+  holdBudgetOverrides.set(key, { maxHoldMs: override.maxHoldMs, reason: override.reason.trim() });
+}
+
+export function clearSqliteWriteHoldBudgetOverride(label: string): void {
+  holdBudgetOverrides.delete(statsLabel(label));
+}
+
+export function sqliteWriteHoldBudgetMs(label: string): number {
+  return holdBudgetOverrides.get(statsLabel(label))?.maxHoldMs ?? DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS;
+}
+
+export function setSqliteWriteHoldBudgetTestModeForTests(enabled: boolean | null): void {
+  holdBudgetTestModeOverride = enabled;
+}
+
+export function resetSqliteWriteHoldBudgetWarningsForTests(): void {
+  lastBudgetWarnAtByLabel.clear();
+}
+
+export function listSqliteWriteHoldBudgetOverrides(): Record<string, SqliteWriteHoldBudgetOverride> {
+  return Object.fromEntries(holdBudgetOverrides.entries());
+}
+
+function checkHoldBudget(label: string, heldMs: number, exited: boolean): SqliteWriteHoldBudgetError | null {
+  if (exited) return null;
+  const budgetMs = sqliteWriteHoldBudgetMs(label);
+  if (heldMs <= budgetMs) return null;
+  if (isTestRuntime()) {
+    return new SqliteWriteHoldBudgetError(label, heldMs, budgetMs);
+  }
+  const now = Date.now();
+  const lastWarnAt = lastBudgetWarnAtByLabel.get(label) ?? -Infinity;
+  if (now - lastWarnAt >= HOLD_BUDGET_WARN_COOLDOWN_MS) {
+    lastBudgetWarnAtByLabel.set(label, now);
+    console.warn(`[SQLITE-WRITE] hold budget exceeded: ${label} held ${heldMs}ms (budget ${budgetMs}ms)`);
+  }
+  return null;
+}
 
 export interface SqliteWriteLabelStats {
   label: string;
   grants: number;
   totalHoldMs: number;
   maxHoldMs: number;
+  p95HoldMs: number;
   averageHoldMs: number;
   totalWaitMs: number;
   maxWaitMs: number;
@@ -221,6 +310,9 @@ export function resetSqliteWriteMutexStatsForTests(): void {
     Atomics.store(view, base + 3, 0);
     Atomics.store(view, base + 4, 0);
     Atomics.store(view, base + 5, 0);
+    for (let b = 0; b < LABEL_STAT_HISTOGRAM_CELLS; b++) {
+      Atomics.store(view, base + LABEL_STAT_HISTOGRAM_OFFSET + b, 0);
+    }
   }
 }
 
@@ -308,6 +400,27 @@ function recordLabelHoldStats(view: Int32Array, label: string, heldMs: number, w
   atomicMax(view, base + 3, heldMs);
   saturatedAdd(view, base + 4, waitedMs);
   atomicMax(view, base + 5, waitedMs);
+  let bucket = LABEL_STAT_HISTOGRAM_CELLS - 1;
+  for (let b = 0; b < LABEL_STAT_HISTOGRAM_CELLS; b++) {
+    if (heldMs <= HOLD_HISTOGRAM_BOUNDS_MS[b]) {
+      bucket = b;
+      break;
+    }
+  }
+  saturatedAdd(view, base + LABEL_STAT_HISTOGRAM_OFFSET + bucket, 1);
+}
+
+function estimateHistogramP95Ms(view: Int32Array, base: number, grants: number, maxHoldMs: number): number {
+  if (grants <= 0 || maxHoldMs <= 0) return 0;
+  const target = Math.ceil(grants * 0.95);
+  let cumulative = 0;
+  for (let b = 0; b < LABEL_STAT_HISTOGRAM_CELLS; b++) {
+    cumulative += Math.max(0, Atomics.load(view, base + LABEL_STAT_HISTOGRAM_OFFSET + b));
+    if (cumulative >= target) {
+      return Math.min(maxHoldMs, HOLD_HISTOGRAM_BOUNDS_MS[b]);
+    }
+  }
+  return maxHoldMs;
 }
 
 function busyError(): Error & { code: string } {
@@ -468,7 +581,7 @@ function recordMutexAcquired(view: Int32Array, waitingSince: number | null): voi
   atomicMax(view, MAX_WAIT_MS_INDEX, waitedMs);
 }
 
-function recordMutexReleased(view: Int32Array): void {
+function recordMutexReleased(view: Int32Array): { label: string; heldMs: number } | null {
   const acquiredAt = Atomics.exchange(view, ACQUIRED_AT_SECONDS_INDEX, 0);
   const millisecond = Atomics.exchange(view, ACQUIRED_AT_MILLISECOND_INDEX, 0);
   const waitedMs = Math.max(0, Atomics.exchange(view, CURRENT_WAIT_MS_INDEX, 0));
@@ -477,27 +590,34 @@ function recordMutexReleased(view: Int32Array): void {
     const heldMs = Math.max(0, releasedAt - (acquiredAt * 1000 + millisecond));
     const slot = Atomics.load(view, HELD_SLOT_INDEX);
     const label = slot ? readLabel(view, slot + SLOT_LABEL_OFFSET) : null;
+    const normalizedLabel = statsLabel(label);
     Atomics.store(view, LAST_RELEASED_AT_SECONDS_INDEX, Math.floor(releasedAt / 1000));
     Atomics.store(view, LAST_RELEASED_AT_MILLISECOND_INDEX, releasedAt % 1000);
     Atomics.store(view, LAST_HOLD_MS_INDEX, Math.min(heldMs, 0x7fffffff));
     saturatedAdd(view, TOTAL_HOLD_MS_INDEX, heldMs);
-    recordLabelHoldStats(view, statsLabel(label), Math.min(heldMs, 0x7fffffff), waitedMs);
+    recordLabelHoldStats(view, normalizedLabel, Math.min(heldMs, 0x7fffffff), waitedMs);
     if (heldMs >= Atomics.load(view, MAX_HOLD_MS_INDEX)) {
       writeLabel(view, LONGEST_LABEL_INDEX, label ?? "");
       atomicMax(view, MAX_HOLD_MS_INDEX, heldMs);
     }
+    return { label: normalizedLabel, heldMs };
   }
+  return null;
 }
 
-function releaseMutexOwner(view: Int32Array, ownerToken: number, exited = false): boolean {
+function releaseMutexOwner(
+  view: Int32Array,
+  ownerToken: number,
+  exited = false,
+): { released: boolean; budgetError: SqliteWriteHoldBudgetError | null } {
   // Mark the owner as releasing before clearing its timestamp. A direct
   // owner-to-zero CAS lets a waiting worker acquire between those operations
   // and the old owner then wipes the new owner's start time.
   const observed = Atomics.compareExchange(view, OWNER_INDEX, ownerToken, -ownerToken);
   if (observed !== ownerToken && !(exited && observed === -ownerToken)) {
-    return false;
+    return { released: false, budgetError: null };
   }
-  recordMutexReleased(view);
+  const releaseInfo = recordMutexReleased(view);
   const slot = Atomics.exchange(view, HELD_SLOT_INDEX, 0);
   if (slot) {
     Atomics.store(view, slot + 1, 0);
@@ -506,7 +626,10 @@ function releaseMutexOwner(view: Int32Array, ownerToken: number, exited = false)
   }
   Atomics.store(view, OWNER_INDEX, 0);
   Atomics.notify(view, OWNER_INDEX);
-  return true;
+  const budgetError = releaseInfo
+    ? checkHoldBudget(releaseInfo.label, releaseInfo.heldMs, exited)
+    : null;
+  return { released: true, budgetError };
 }
 
 export function sqliteWriteMutexDiagnostics(): {
@@ -558,6 +681,7 @@ export function sqliteWriteMutexDiagnostics(): {
       grants: labelGrants,
       totalHoldMs: labelTotalHoldMs,
       maxHoldMs: labelMaxHoldMs,
+      p95HoldMs: estimateHistogramP95Ms(view, base, labelGrants, labelMaxHoldMs),
       averageHoldMs: Number((labelTotalHoldMs / labelGrants).toFixed(2)),
       totalWaitMs: labelTotalWaitMs,
       maxWaitMs: labelMaxWaitMs,
@@ -679,13 +803,16 @@ export async function acquireSqliteWriteMutexAsync(label = "asynchronous write",
   }
 }
 
-export function releaseSqliteWriteMutex(): void {
+export function releaseSqliteWriteMutex(options?: { suppressBudgetThrow?: boolean }): void {
   if (tls.holds <= 0) return;
   tls.holds -= 1;
   if (tls.holds > 0) return;
   tls.context = null;
   const lock = mutexView();
-  releaseMutexOwner(lock, currentOwnerToken());
+  const { budgetError } = releaseMutexOwner(lock, currentOwnerToken());
+  if (budgetError && !options?.suppressBudgetThrow) {
+    throw budgetError;
+  }
 }
 
 /** Release a lock owned by a worker that has physically exited. */
@@ -694,7 +821,7 @@ export function forceReleaseSqliteWriteMutexOwner(ownerToken: number): boolean {
   const lock = mutexView();
   // A worker can exit after marking itself as releasing. Only its supervisor,
   // after physical exit, may finish that interrupted release.
-  const released = releaseMutexOwner(lock, ownerToken, true);
+  const { released } = releaseMutexOwner(lock, ownerToken, true);
   let removed = false;
   for (let index = 0; index < QUEUE_CAPACITY; index++) {
     const slot = QUEUE_START + index * SLOT_CELLS;
@@ -721,11 +848,15 @@ export function withSqliteWriteMutexSync<T>(work: () => T, label = "synchronous 
       acquireSqliteWriteMutexSync(15_000, label);
     }
   }
+  let workFailed = false;
   try {
     return work();
+  } catch (error) {
+    workFailed = true;
+    throw error;
   } finally {
     if (!nested) {
-      releaseSqliteWriteMutex();
+      releaseSqliteWriteMutex({ suppressBudgetThrow: workFailed });
     }
   }
 }
@@ -735,12 +866,16 @@ export async function withSqliteWriteMutexAsync<T>(work: () => T | Promise<T>, l
   if (holdsSqliteWriteMutex()) return work();
   const context = Symbol(label);
   await acquireSqliteWriteMutexAsync(label, context);
+  let workFailed = false;
   try {
     const result = writeContext.run(context, work);
     // Release synchronous work before yielding. Keeping an empty write section
     // locked for another microtask can collide with an unrelated worker callback.
     return result instanceof Promise ? await result : result;
+  } catch (error) {
+    workFailed = true;
+    throw error;
   } finally {
-    releaseSqliteWriteMutex();
+    releaseSqliteWriteMutex({ suppressBudgetThrow: workFailed });
   }
 }

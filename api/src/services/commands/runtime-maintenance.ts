@@ -522,8 +522,8 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   checkCancelled();
   await yieldFn();
   reportProgress(75, "Refreshing download state");
-  await withSqliteWriteGate(async () => {
-    const released = await releaseUnconfirmedDownloadUnavailability(db);
+  await withSqliteWriteGate(() => {
+    const released = releaseUnconfirmedDownloadUnavailability(db);
     if (released.items || released.streaks) {
       console.warn(
         `[HOUSEKEEPING] Cleared ${released.items} unconfirmed unavailable offer(s) `

@@ -1,7 +1,7 @@
 import { CommandPriority, CommandTrigger } from "./command-trigger.js";
 import { commandDiskScope } from "./command-registry.js";
 import { CommandManager } from "./command.js";
-import { db, isSqliteWriteGateContended, withDbWrite } from "../../database.js";
+import { db, isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
 import { describeSqliteWriter, SLOW_SQLITE_WRITE_WAIT_MS } from "../../database/sqlite-write-mutex.js";
 import { providerRequestState } from "../providers/provider-request-state.js";
 import { CommandWorkerPool } from "./worker/command-worker-pool.js";
@@ -315,9 +315,9 @@ function scheduleCommandOverlay(id: number, overlay: CommandOverlay): void {
     const delay = Math.max(0, COMMAND_PERSIST_THROTTLE_MS - (Date.now() - overlay.lastWrittenAt));
     overlay.pendingTimer = setTimeout(() => {
         overlay.pendingTimer = undefined;
-        overlay.pendingFlush = withDbWrite(() => {
+        overlay.pendingFlush = withSqliteWriteGate(() => {
             if (commandOverlays.get(id) === overlay) flushCommandOverlay(id, overlay.workerId);
-        }).catch(error => {
+        }, "command:overlay-flush").catch(error => {
             console.warn(`[CommandQueue] Progress checkpoint failed for command #${id}:`, error);
             overlay.lastWrittenAt = Date.now();
             // Keep the latest snapshot and retry after the normal interval.

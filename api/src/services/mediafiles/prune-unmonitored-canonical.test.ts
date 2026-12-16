@@ -529,7 +529,7 @@ test("import settlement waits for a competing writer instead of failing on SQLIT
   const workerHolds = new Promise<void>((resolve) => { releaseWorker = resolve; });
   let workerStarted!: () => void;
   const started = new Promise<void>((resolve) => { workerStarted = resolve; });
-  const workerWrite = dbModule.withSqliteWriteGate(async () => {
+  const workerWrite = dbModule.withSqliteWriteGateAsyncForTests(async () => {
     worker.exec("BEGIN IMMEDIATE");
     workerStarted();
     await workerHolds;

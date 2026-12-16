@@ -1,6 +1,6 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
-import { db, withDbWrite } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { invalidateReleaseGroupDownloadStatus, updateArtistDownloadStatus } from "../download/download-state.js";
 import {
     addArtistToLibraries,
@@ -280,7 +280,7 @@ export async function updateArtistLibraryState(options: {
                 detail: "Artist is not in the library; monitor before setting policy",
             };
         }
-        await withDbWrite(() => applyArtistPolicyState(artistId, policy, options.libraryIds));
+        await withSqliteWriteGate(() => applyArtistPolicyState(artistId, policy, options.libraryIds), "artist:monitoring");
     }
 
     const artist = loadArtistWithEffectiveMonitor(artistId);
@@ -347,7 +347,7 @@ export async function monitorArtistAndQueueIntake(options: {
         ?? listDefaultArtistMonitoringLibraries().map((library) => library.id);
     // These calls run on the HTTP thread, where a bare write fails at once
     // while any worker holds the writer (a curation pass, for minutes).
-    const commandId = await withDbWrite(() => {
+    const commandId = await withSqliteWriteGate(() => {
         if (insertPendingRow) {
             if (!artistName) {
                 throw new Error(`Artist ${artistId} is missing a name`);
@@ -368,7 +368,7 @@ export async function monitorArtistAndQueueIntake(options: {
             priority: options.priority,
             trigger: options.trigger,
         });
-    });
+    }, "artist:monitoring");
 
     return {
         artist: loadArtistWithEffectiveMonitor(artistId),
@@ -400,7 +400,7 @@ export async function setArtistMonitoredState(options: {
         };
     }
 
-    const changes = await withDbWrite(() => applyArtistMonitoringState(options.artistId, false, options.libraryIds));
+    const changes = await withSqliteWriteGate(() => applyArtistMonitoringState(options.artistId, false, options.libraryIds), "artist:monitoring");
     if (changes === 0) {
         return null;
     }
@@ -423,13 +423,13 @@ export async function queueArtistRefreshScan(artistId: string, options?: { force
         }
     }
 
-    const commandId = queueArtistWorkflow({
+    const commandId = await withSqliteWriteGate(() => queueArtistWorkflow({
         artistId,
         artistName: String(artist.name || "").trim(),
         workflow: "refresh-scan",
         forceUpdate: Boolean(options?.forceUpdate),
         trigger: CommandTrigger.Manual,
-    });
+    }), "artist:queue-refresh-scan");
 
     return {
         artist,

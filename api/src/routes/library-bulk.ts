@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { withDbWrite } from "../database.js";
+import { withSqliteWriteGate } from "../database.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { LIBRARY_BULK_ACTIONS, LIBRARY_BULK_ENTITIES } from "../services/music/library-bulk-actions.js";
@@ -22,7 +22,7 @@ router.post("/", async (req, res) => {
         const action = getEnumValue(body, "action", LIBRARY_BULK_ACTIONS);
         const ids = getRequiredIdentifierArray(body, "ids");
 
-        const commandId = await withDbWrite(() =>
+        const commandId = await withSqliteWriteGate(() =>
             CommandQueueManager.push(
                 CommandNames.LibraryBulkAction,
                 {
@@ -34,7 +34,7 @@ router.post("/", async (req, res) => {
                 },
                 `library-bulk:${entity}:${action}:${ids.join(",")}`,
             ),
-        );
+         "route:library-bulk");
 
         res.status(202).json({
             success: true,

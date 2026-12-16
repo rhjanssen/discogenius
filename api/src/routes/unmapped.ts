@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authMiddleware } from "../middleware/auth.js";
-import { withDbWrite } from "../database.js";
+import { withSqliteWriteGate } from "../database.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { UnmappedFilesService } from "../services/mediafiles/unmapped-files.js";
@@ -29,7 +29,7 @@ function queueCanonicalVideoImport(canonicalVideo: {
     const sortedIds = canonicalVideo.mappings
         .map((mapping) => mapping.unmappedFileId)
         .sort((left, right) => left - right);
-    return withDbWrite(() =>
+    return withSqliteWriteGate(() =>
         CommandQueueManager.push(
             CommandNames.ImportUnmappedFiles,
             {
@@ -39,7 +39,7 @@ function queueCanonicalVideoImport(canonicalVideo: {
             },
             `canonical-video-import:${canonicalVideo.libraryId}:${sortedIds.join(",")}`,
         ),
-    );
+     "route:unmapped");
 }
 
 function queueCanonicalUnmappedImport(canonical: {
@@ -51,7 +51,7 @@ function queueCanonicalUnmappedImport(canonical: {
     const sortedIds = canonical.mappings
         .map((mapping) => mapping.unmappedFileId)
         .sort((left, right) => left - right);
-    return withDbWrite(() =>
+    return withSqliteWriteGate(() =>
         CommandQueueManager.push(
             CommandNames.ImportUnmappedFiles,
             {
@@ -61,7 +61,7 @@ function queueCanonicalUnmappedImport(canonical: {
             },
             `canonical-unmapped-import:${canonical.libraryId}:${canonical.editionId}:${sortedIds.join(",")}`,
         ),
-    );
+     "route:unmapped");
 }
 
 /**
@@ -216,17 +216,17 @@ router.post("/:id/action", async (req, res) => {
 
         switch (action) {
             case "ignore":
-                await withDbWrite(() => unmappedFilesService.setIgnored(id, true));
+                await withSqliteWriteGate(() => unmappedFilesService.setIgnored(id, true), "route:unmapped");
                 res.json({ success: true, message: "File ignored" });
                 break;
 
             case "unignore":
-                await withDbWrite(() => unmappedFilesService.setIgnored(id, false));
+                await withSqliteWriteGate(() => unmappedFilesService.setIgnored(id, false), "route:unmapped");
                 res.json({ success: true, message: "File restored" });
                 break;
 
             case "delete":
-                await withDbWrite(() => unmappedFilesService.deleteFile(id));
+                await withSqliteWriteGate(() => unmappedFilesService.deleteFile(id), "route:unmapped");
                 res.json({ success: true, message: "File deleted" });
                 break;
 
@@ -319,7 +319,7 @@ router.post("/unlink", async (req, res) => {
         const body = getObjectBody(req.body);
         const ids = getRequiredIntegerArray(body, "trackFileIds");
         const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : "Unlinked for re-matching";
-        const unlinked = await withDbWrite(() => ids.filter((id) => moveToUnmapped(id, reason)));
+        const unlinked = await withSqliteWriteGate(() => ids.filter((id) => moveToUnmapped(id, reason)), "route:unmapped");
         res.json({ unlinked });
     } catch (error: any) {
         res.status(400).json({ error: error.message || "Failed to unlink track files" });
@@ -367,7 +367,7 @@ router.post("/delete/apply", async (req, res) => {
         let deleted = 0;
         for (let index = 0; index < ids.length; index += 25) {
             const chunk = ids.slice(index, index + 25);
-            deleted += await withDbWrite(() => unmappedFilesService.deleteFiles(chunk));
+            deleted += await withSqliteWriteGate(() => unmappedFilesService.deleteFiles(chunk), "route:unmapped");
             await new Promise<void>((resolve) => setImmediate(resolve));
         }
         res.json({ deleted });
@@ -387,17 +387,17 @@ router.post("/bulk-action", async (req, res) => {
 
         switch (action) {
             case "ignore": {
-                const affected = await withDbWrite(() => unmappedFilesService.setIgnoredBulk(ids, true));
+                const affected = await withSqliteWriteGate(() => unmappedFilesService.setIgnoredBulk(ids, true), "route:unmapped");
                 res.json({ success: true, message: `Ignored ${affected} file${affected === 1 ? "" : "s"}` });
                 return;
             }
             case "unignore": {
-                const affected = await withDbWrite(() => unmappedFilesService.setIgnoredBulk(ids, false));
+                const affected = await withSqliteWriteGate(() => unmappedFilesService.setIgnoredBulk(ids, false), "route:unmapped");
                 res.json({ success: true, message: `Restored ${affected} file${affected === 1 ? "" : "s"}` });
                 return;
             }
             case "delete": {
-                const affected = await withDbWrite(() => unmappedFilesService.deleteFiles(ids));
+                const affected = await withSqliteWriteGate(() => unmappedFilesService.deleteFiles(ids), "route:unmapped");
                 res.json({ success: true, message: `Deleted ${affected} file${affected === 1 ? "" : "s"}` });
                 return;
             }

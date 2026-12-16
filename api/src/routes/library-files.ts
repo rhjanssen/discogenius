@@ -1,4 +1,3 @@
-import { withSqliteWriteGate } from "../database.js";
 import { queueDownloadMissingPass } from "../services/commands/scheduler.js";
 import { CommandPriority, CommandTrigger } from "../services/commands/command-trigger.js";
 import { Router } from "express";
@@ -6,7 +5,7 @@ import fs from "fs";
 import path from "path";
 import { pipeline } from "stream";
 import { promisify } from "util";
-import { db, withDbWrite } from "../database.js";
+import { db, withSqliteWriteGate } from "../database.js";
 import { findLibraryFileById, findTextLibraryFileByPath, listLibraryFiles, parseLibraryFilesQueryLimit, parseLibraryFilesQueryOffset } from "../services/mediafiles/library-files-query-service.js";
 import { resolveStoredLibraryPath } from "../services/mediafiles/library-paths.js";
 import { queueArtistWorkflow } from "../services/music/artist-workflow.js";
@@ -105,10 +104,10 @@ router.post("/cleanup/apply",async(req,res)=>{
     if (inventoryCommandId<1) throw new RequestValidationError("inventoryCommandId must be positive");
     const pruneEmptyFolders=getOptionalBoolean(body,"pruneEmptyFolders") ?? false;
     previewLibraryCleanup(inventoryCommandId,{limit:1});
-    const commandId=await withDbWrite(()=>{
+    const commandId=await withSqliteWriteGate(()=>{
       previewLibraryCleanup(inventoryCommandId,{limit:1});
       return CommandQueueManager.push(CommandNames.CleanupLibrary,{inventoryCommandId,pruneEmptyFolders});
-    });
+    }, "route:library-files");
     res.status(202).json({commandId});
   } catch(error) {
     res.status(isRequestValidationError(error) ? 400 : 409).json({detail:error instanceof Error ? error.message : String(error)});
@@ -162,13 +161,13 @@ router.get("/rename/dry-run", (req, res) => {
 
 router.post("/rename/library/preview", async (_req, res) => {
   try {
-    const commandId = await withDbWrite(() => CommandQueueManager.push(
+    const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
       CommandNames.RenameFiles,
       { library: true, dryRun: true, title: "Rename library preview" },
       "library-rename-preview",
       CommandPriority.Low,
       CommandTrigger.Manual,
-    ));
+    ), "route:library-files");
     res.status(202).json({ commandId });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
@@ -201,13 +200,13 @@ router.post("/rename/library/apply", async (req, res) => {
     if (!preview || preview.mode !== "preview" || preview.status !== "completed") {
       return res.status(400).json({ detail: "A completed library rename preview is required" });
     }
-    const commandId = await withDbWrite(() => CommandQueueManager.push(
+    const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
       CommandNames.RenameFiles,
       { library: true, dryRun: false, previewCommandId, title: "Rename library" },
       "library-rename-apply",
       CommandPriority.Low,
       CommandTrigger.Manual,
-    ));
+    ), "route:library-files");
     res.status(202).json({ commandId, previewCommandId });
   } catch (error: any) {
     res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: error.message });
@@ -299,7 +298,7 @@ router.post("/rename/apply", async (req, res) => {
         : `rename-files:${JSON.stringify({ artistId: artistId || null, albumId: albumId || null, editionId: editionId || null, releaseMbid: releaseMbid || null, libraryRoot: libraryRoot || null, fileTypes: fileTypes || [] })}`)
       : undefined;
 
-    const commandId = await withDbWrite(
+    const commandId = await withSqliteWriteGate(
       () => isArtistWideRename && artistIds && artistIds.length > 0
         ? CommandQueueManager.push(CommandNames.RenameArtist, {
           artistId: artistIds[0],
@@ -315,7 +314,7 @@ router.post("/rename/apply", async (req, res) => {
           libraryRoot,
           fileTypes,
         }, refId, CommandPriority.Interactive, CommandTrigger.Manual),
-    );
+     "route:library-files");
 
     res.json({
       success: true,
@@ -506,12 +505,12 @@ router.post("/scan/:artistId", async (req, res) => {
 
     // Through the write gate: a bare write failed with "database is locked"
     // whenever a curation or refresh pass held the writer.
-    const commandId = await withDbWrite(() => queueArtistWorkflow({
+    const commandId = await withSqliteWriteGate(() => queueArtistWorkflow({
       artistId,
       artistName: artist.name,
       workflow: "library-scan",
       trigger: CommandTrigger.Manual,
-    }));
+    }), "route:library-files");
 
     res.json({ success: true, commandId, message: `Library scan queued for ${artist.name}` });
   } catch (error: any) {
@@ -526,13 +525,13 @@ router.post("/scan/:artistId", async (req, res) => {
  */
 router.post("/scan-roots", async (req, res) => {
   try {
-    const commandId = await withDbWrite(() =>
+    const commandId = await withSqliteWriteGate(() =>
       rootScanRouteService.queueRootScan({
         trigger: CommandTrigger.Manual,
         fullProcessing: req.body?.fullProcessing,
         monitorArtist: req.body?.monitorArtist,
       }),
-    );
+     "route:library-files");
     res.json({ success: true, commandId, message: "Root folder scan queued" });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });

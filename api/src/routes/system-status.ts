@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { withDbWrite } from "../database.js";
+import { withSqliteWriteGate } from "../database.js";
 import path from "node:path";
 import { Router } from "express";
 import { HEALTH_SNAPSHOT_MAX_AGE_MS, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
@@ -79,7 +79,7 @@ router.post("/unmatched-artists/:provider/:providerId/match", async (req, res) =
 
 router.post("/unmatched-artists/:provider/:providerId/ignore", async (req, res) => {
   try {
-    const result = await withDbWrite(() => ignoreProviderArtist(String(req.params.provider), String(req.params.providerId)));
+    const result = await withSqliteWriteGate(() => ignoreProviderArtist(String(req.params.provider), String(req.params.providerId)), "route:system-status");
     recentUnmatched = null;
     res.json(result);
   } catch (error: any) {

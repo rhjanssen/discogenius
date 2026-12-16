@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, withDbWrite } from "../database.js";
+import { db, withSqliteWriteGate } from "../database.js";
 import { Config, updateConfig } from "../services/config/config.js";
 import { looksLikeMusicBrainzMbid } from "../services/metadata/provider-track-resolver.js";
 import { streamingProviderManager } from "../services/providers/index.js";
@@ -127,14 +127,14 @@ router.put("/priority", async (req, res) => {
       return res.status(400).json({ detail: "order must contain at least one registered provider id" });
     }
 
-    await withDbWrite(() => {
+    await withSqliteWriteGate(() => {
       updateConfig("streaming", {
         ...Config.getStreamingConfig(),
         provider_priority: order,
         default_provider: order[0],
       });
       markAcquisitionPlanningStale();
-    });
+    }, "route:providers");
 
     res.json({
       providerPriority: streamingProviderManager.getProviderPriority(),
@@ -286,14 +286,14 @@ router.post("/:providerId/logout", async (req, res) => {
     );
     let plansPendingCuration = false;
     if (repairedPreference) {
-      await withDbWrite(() => {
+      await withSqliteWriteGate(() => {
         updateConfig("streaming", {
           ...Config.getStreamingConfig(),
           provider_priority: repairedPreference.providerPriority,
           default_provider: repairedPreference.defaultProviderId,
         });
         markAcquisitionPlanningStale();
-      });
+      }, "route:providers");
       plansPendingCuration = true;
     }
 

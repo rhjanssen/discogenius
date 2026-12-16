@@ -37,7 +37,7 @@ function yearOf(date: string | null): number | null {
     const match = date ? /^(\d{4})/.exec(date) : null;
     return match ? Number(match[1]) : null;
 }
-import { db, withDbWrite } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { RequestValidationError } from "../../utils/request-validation.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
@@ -852,7 +852,7 @@ export class UnmappedFilesService {
             } else {
                 updatedFolders++;
             }
-            await withDbWrite(() => {
+            await withSqliteWriteGate(() => {
                 const stamp = db.prepare(`
                     UPDATE UnmappedFiles
                     SET file_size = ?, file_mtime_ms = ?, updated_at = CURRENT_TIMESTAMP
@@ -862,7 +862,7 @@ export class UnmappedFilesService {
                     const stats = statsById.get(file.id);
                     if (stats) stamp.run(stats.size, stats.mtimeMs, file.id);
                 }
-            });
+            }, "unmapped:write");
         }
 
         return { checkedFolders, skippedFolders, queuedFiles, updatedFolders };
@@ -883,16 +883,16 @@ export class UnmappedFilesService {
         const result = planned ?? await this.planAutoImportForFolder(anchorFile);
         if (result.plan.decision !== "import") {
             const reason = `Auto-import: ${result.plan.reason}`;
-            await withDbWrite(() => {
+            await withSqliteWriteGate(() => {
                 const update = db.prepare("UPDATE UnmappedFiles SET reason = ? WHERE id = ?");
                 for (const file of result.files) update.run(reason, file.id);
-            });
+            }, "unmapped:write");
             return 0;
         }
 
         const plan = result.plan;
         const sortedIds = plan.mappings.map((mapping) => mapping.unmappedFileId).sort((left, right) => left - right);
-        await withDbWrite(() =>
+        await withSqliteWriteGate(() =>
             CommandQueueManager.push(
                 CommandNames.ImportUnmappedFiles,
                 {
@@ -903,7 +903,7 @@ export class UnmappedFilesService {
                 },
                 `canonical-unmapped-import:${plan.libraryId}:${plan.editionId}:${sortedIds.join(",")}`,
             ),
-        );
+         "unmapped:write");
         return plan.mappings.length;
     }
 

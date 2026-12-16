@@ -36,7 +36,7 @@ test("new-file scan awaits a competing writer and excludes abandoned rewrite aud
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:index-competing-writer");
@@ -219,7 +219,7 @@ test("audio-fact backfill waits for the writer gate and does not count unchanged
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:backfill-competing-writer");
@@ -257,7 +257,7 @@ for (const competingChange of ["none", "path", "canonical", "edition"] as const)
         let release!: () => void;
         let acquired!: () => void;
         const ready = new Promise<void>(resolve => { acquired = resolve; });
-        const blocker = dbModule.withSqliteWriteGate(async () => {
+        const blocker = dbModule.withSqliteWriteGateAsyncForTests(async () => {
             acquired(); await new Promise<void>(resolve => { release = resolve; });
             // These mutations model the writer that already owns admission.
             if (competingChange === "path") db.prepare("UPDATE TrackFiles SET file_path=? WHERE file_path=?").run(file + ".moved", file);
@@ -372,7 +372,7 @@ test("tracked files reappearing during writer contention retain ownership", asyn
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:orphan-file-reappears");
@@ -393,7 +393,7 @@ test("review files reappearing during writer contention retain their ignore deci
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:review-file-reappears");
@@ -419,7 +419,7 @@ test("scan waits for an active database writer before updating changed and verif
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:import-writer");
@@ -568,7 +568,7 @@ test("orphan reconciliation awaits writer admission without blocking its release
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:competing-writer");

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, withDbWrite } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { CommandNames } from "../../services/commands/command-names.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { CommandTrigger } from "../../services/commands/command-trigger.js";
@@ -102,7 +102,7 @@ router.post("/", async (req, res) => {
     const providerId = getRequiredIdentifier(body, "id");
     const provider = getOptionalString(body, "provider");
 
-    const commandId = await withDbWrite(
+    const commandId = await withSqliteWriteGate(
       () => CommandQueueManager.push(
         CommandNames.SeedVideo,
         {
@@ -116,7 +116,7 @@ router.post("/", async (req, res) => {
         1,
         CommandTrigger.Manual,
       ),
-    );
+     "route:v1:video");
 
     res.status(202).json({
       success: true,
@@ -144,7 +144,7 @@ router.delete("/:videoId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await withDbWrite(() => deleteVideoLibraryFiles(req.params.videoId, scopeToOptions(scope)));
+    const result = await withSqliteWriteGate(() => deleteVideoLibraryFiles(req.params.videoId, scopeToOptions(scope)), "route:v1:video");
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (error?.status === 400) {
@@ -213,7 +213,7 @@ router.patch("/:videoId", async (req, res) => {
     // another. `monitored_lock` is the user saying "I chose this one", which is
     // recorded as a manual selection so curation leaves it alone.
     const videoLibraryIds = resolveVideoLibraryIds(db);
-    const applied = await withDbWrite(() => db.transaction(() => {
+    const applied = await withSqliteWriteGate(() => db.transaction(() => {
       for (const libraryId of videoLibraryIds) {
         const existing = db.prepare(`
           SELECT selection_mode FROM LibraryVideos
@@ -253,10 +253,10 @@ router.patch("/:videoId", async (req, res) => {
         return applyManualVideoPlacement(db, recording.id, placementInput);
       }
       return null;
-    })());
+    })(), "route:v1:video");
     const renameArtistId = applied?.artistId;
     if (renameArtistId) {
-      await withDbWrite(
+      await withSqliteWriteGate(
         () => CommandQueueManager.push(
           CommandNames.RenameFiles,
           { artistId: renameArtistId, fileTypes: ["video"], applyAll: true },
@@ -264,7 +264,7 @@ router.patch("/:videoId", async (req, res) => {
           1,
           CommandTrigger.Manual,
         ),
-      );
+       "route:v1:video");
     }
 
     emitLibraryUpdated({

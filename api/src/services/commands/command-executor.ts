@@ -12,7 +12,7 @@ import {
     resolveInfrastructureMaxAttempts,
 } from "./command-liveness-policy.js";
 import {CommandQueueManager} from "./command-queue-manager.js";
-import { db, isSqliteWriteGateContended, withDbWrite, withSqliteWriteGate } from "../../database.js";
+import { db, isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
 import { CommandManager } from "./command.js";
 import { readIntEnv } from "../../utils/env.js";
 import { executeCommand } from "./command-context.js";
@@ -376,7 +376,7 @@ export class CommandExecutor {
                         if (errors.length) console.error("[CommandExecutor] File recovery requires attention:", errors);
                     }
                     const reason = `worker stopped: ${message}`;
-                    const recovered = await withDbWrite(
+                    const recovered = await withSqliteWriteGate(
                         () => commandResumesFromFileCheckpoint(claimedJob.name)
                             ? CommandQueueManager.requeueFromCheckpoint({
                                 id: claimedJob.id,
@@ -398,7 +398,7 @@ export class CommandExecutor {
                                     COMMAND_RETRY_MAX_MS,
                                 ),
                             }),
-                    );
+                     "command:executor");
                     if (recovered.outcome === "requeued") {
                         console.warn(commandResumesFromFileCheckpoint(claimedJob.name)
                             ? `[CommandExecutor] Resumed command #${claimedJob.id} from its file checkpoint after worker interruption`

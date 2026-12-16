@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { withDbWrite } from "../../database.js";
+import { withSqliteWriteGate } from "../../database.js";
 import { deleteLibraryFilesByIds } from "../../services/mediafiles/library-file-delete-service.js";
 import {
   deletionScopeFromRequest,
@@ -24,7 +24,7 @@ router.delete("/:fileId", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await withDbWrite(() => deleteLibraryFilesByIds([fileId], scopeToOptions(scope)));
+    const result = await withSqliteWriteGate(() => deleteLibraryFilesByIds([fileId], scopeToOptions(scope)), "route:v1:trackfile");
     const accounted = result.deleted + result.missing + result.errors + result.skippedOutsideRoot;
     if (accounted === 0) {
       return res.status(404).json({ detail: "Track file not found" });
