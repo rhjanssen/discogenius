@@ -9,7 +9,7 @@ Status: **normative** for all UI work (issue #262 and later). Implementers and r
 
 ## Deliberate deviations from WinUI
 1. **UltraBlur replaces Mica** as the base layer. On artist/album/now-playing pages it is derived from artwork (crossfade on change). Everywhere else the base is a **neutral UltraBlur-free Fluent base** (`colorNeutralBackground1`-family / SolidBackground Base), which is our "Mica off" state.
-2. **Acrylic (glass) on chrome and transient surfaces** (nav pane, title/app bar, flyouts, menus, dialogs, toasts) via `backdrop-filter`.
+2. **Acrylic (glass) on chrome and light-dismiss transient surfaces** (nav pane, title/app bar, flyouts, menus, tooltips, toasts) via `backdrop-filter`. **Modal dialogs are not glass**: like WinUI ContentDialog they get an (near-)solid fill of their own plus a Smoke overlay that dims the page.
 3. Fluent 2 web shadows are used instead of XAML ThemeShadow depths.
 
 ## Layer model (bottom → top)
@@ -17,7 +17,7 @@ Status: **normative** for all UI work (issue #262 and later). Implementers and r
 2. **Layer**: the main content region / page panel that sits on the base (WinUI `LayerFill` / `LayerOnMicaBaseAlt`). Translucent so the base tint shows through.
 3. **Cards / containers**: content cards, list containers, settings groups (WinUI `CardBackgroundFill`). Translucent, graded. Only where grouping is useful; headers, hero text, artwork grids and simple lists may sit **directly on the base or layer** with no card.
 4. **Subtle fills**: hover/pressed states on list rows, subtle buttons (`SubtleFill`).
-5. **Transient**: flyouts, menus, dialogs, tooltips: Acrylic + overlay radius + higher shadow. Dialogs dim the page with **Smoke**.
+5. **Transient**: flyouts, menus, tooltips: Acrylic + overlay radius + higher shadow. **Modal dialogs**: solid/near-solid fill (ContentDialog), page dimmed with **Smoke**, `shadow64`.
 6. **Solid**: only where translucency would hurt legibility or performance (fallbacks, very dense tables, text over busy artwork without a layer).
 
 ## Token table
@@ -28,7 +28,7 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 |---|---|---|---|---|---|---|
 | Page base (library, home, settings, queue, status) | Neutral base | `#202020` (SolidBackground Base) | `#F3F3F3` | none | none | 0 |
 | Page base (artist, album, now playing) | UltraBlur from artwork, crossfade 300–400 ms | artwork blur + scrim to keep ≥4.5:1 text contrast | same | none | none | 0 |
-| Content region / main panel on base | Layer | `#3A3A3A` @30% (LayerFill Default) | `#FFFFFF` @50% | SurfaceStroke? no — 1px `CardStroke` only on the edge that meets chrome | none | 8px top-left where it meets nav (WinUI NavigationView content) |
+| Content region / main panel on base | Layer | `#3A3A3A` @30% (LayerFill Default) | `#FFFFFF` @50% | 1px `CardStroke` only on the edge that meets chrome | none | 8px top-left where it meets nav (WinUI NavigationView content) |
 | Panel on base where more opacity is needed (e.g. on UltraBlur) | LayerOnMicaBaseAlt | `#3A3A3A` @45% | `#FFFFFF` @70% | CardStroke | none | 8px |
 | Content card (default) | Card | `#FFFFFF` @5% (CardBackground Default) | `#FFFFFF` @70% | 1px `#000000` @10% D / @6% L (CardStroke Default) | Fluent `shadow2` or none | 4px controls/cards (`borderRadiusMedium`); 8px large cards (`borderRadiusXLarge`) |
 | Secondary card / nested group / list container | Card secondary | `#FFFFFF` @3% | `#F6F6F6` @50% | CardStroke | none | 4px |
@@ -36,8 +36,8 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 | List row hover / pressed, subtle buttons | Subtle | `#FFFFFF` @6% / @4% | `#000000` @3.7% / @2.4% | none | none | 4px |
 | Nav pane, app bar / title bar | Acrylic (in-app) | tint `#2C2C2C`, tint ~15%, luminosity ~96%, blur 30px, fallback `#2C2C2C` | tint `#FCFCFC`, luminosity ~85%, blur 30px, fallback `#F9F9F9` | 1px SurfaceStroke `#757575` @40% on the inner edge | none | 0 |
 | Flyout, menu, combobox popup, tooltip | Acrylic | as above | as above | 1px SurfaceStrokeFlyout `#000000` @20% D / @6% L | `shadow16` (tooltip `shadow8`) | 8px (overlay) |
-| Dialog | Acrylic or solid `SolidBackground Tertiary` (`#282828` / `#F9F9F9`) | | | SurfaceStroke | `shadow64` | 8px |
-| Dialog / panel backdrop | Smoke | `#000000` @30% | `#000000` @30% | — | — | — |
+| Dialog / modal (ContentDialog-style) | **Solid layer, not glass**: body `SolidBackground Base` `#202020` / `#F3F3F3`; content area may use LayerFill Alt (`#FFFFFF` @5% D / solid `#FFFFFF` L); command bar row `SolidBackground Base` | — | — | 1px SurfaceStroke `#757575` @40% | `shadow64` | 8px (overlay) |
+| Page behind an open dialog / modal | Smoke overlay (always with dialogs) | `#000000` @30% | `#000000` @30% | — | — | — |
 | Content on Acrylic (e.g. card inside a flyout) | LayerOnAcrylic | `#FFFFFF` @3.5% | `#FFFFFF` @25% | ControlStroke | none | 4px |
 | Fallback (reduced transparency, no backdrop-filter, low-end) | Solid | SolidBackground Base/Secondary/Tertiary `#202020/#1C1C1C/#282828` | `#F3F3F3/#EEEEEE/#F9F9F9` | same strokes | same | same |
 
