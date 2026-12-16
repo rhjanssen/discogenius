@@ -1,0 +1,86 @@
+name: Live provider smoke
+
+# Manual only. Uses Robert's real provider credentials (repo secrets DG_*), so keep runs
+# rare: GitHub runners are mostly in the US and providers can geo-block or flag the account.
+# Metadata only, never downloads. Agent jobs do not receive these secrets; an agent that
+# needs a live check runs: gh workflow run live-smoke.yml -f providers=tidal,deezer
+
+on:
+  workflow_dispatch:
+    inputs:
+      providers:
+        description: "Comma-separated providers to check (tidal,deezer,apple,youtube)"
+        required: true
+        default: "tidal,deezer"
+        type: string
+
+concurrency:
+  group: live-provider-smoke
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PROVIDERS: ${{ inputs.providers }}
+      DISCOGENIUS_CONFIG_DIR: ${{ runner.temp }}/dg-config
+      DB_PATH: ${{ runner.temp }}/dg-config/discogenius.db
+      DISCOGENIUS_DISABLE_DOWNLOADS: "true"
+      DISCOGENIUS_DISABLE_SCHEDULER: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+      - run: yarn install --frozen-lockfile
+
+      - name: Materialise provider credentials (never printed)
+        env:
+          DG_TIDAL_TOKEN_JSON: ${{ secrets.DG_TIDAL_TOKEN_JSON }}
+          DG_TIDDL_AUTH_JSON: ${{ secrets.DG_TIDDL_AUTH_JSON }}
+          DG_DEEZER_ARL: ${{ secrets.DG_DEEZER_ARL }}
+          DG_APPLE_MUSIC_TOKEN_JSON: ${{ secrets.DG_APPLE_MUSIC_TOKEN_JSON }}
+          DG_YTMUSIC_BROWSER_JSON: ${{ secrets.DG_YTMUSIC_BROWSER_JSON }}
+          DG_YTMUSIC_COOKIES_TXT: ${{ secrets.DG_YTMUSIC_COOKIES_TXT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          P="$DISCOGENIUS_CONFIG_DIR/providers"
+          mkdir -p "$P/tidal/.tiddl" "$P/deezer" "$P/apple-music" "$P/youtube-music"
+          printf '%s' "$DG_TIDAL_TOKEN_JSON" > "$P/tidal/token.json"
+          printf '%s' "$DG_TIDDL_AUTH_JSON" > "$P/tidal/.tiddl/auth.json"
+          python3 -c 'import json,os;print(json.dumps({"arl":os.environ["DG_DEEZER_ARL"]}),end="")' > "$P/deezer/auth.json"
+          printf '%s' "$DG_APPLE_MUSIC_TOKEN_JSON" > "$P/apple-music/token.json"
+          printf '%s' "$DG_YTMUSIC_BROWSER_JSON" > "$P/youtube-music/browser.json"
+          printf '%s' "$DG_YTMUSIC_COOKIES_TXT" > "$P/youtube-music/cookies.txt"
+          # Shape check only: prints key names and sizes, never values.
+          python3 - <<'PY'
+          import json, os
+          p = os.path.join(os.environ["DISCOGENIUS_CONFIG_DIR"], "providers")
+          for rel in ["tidal/token.json", "tidal/.tiddl/auth.json", "deezer/auth.json", "apple-music/token.json", "youtube-music/browser.json"]:
+              f = os.path.join(p, rel)
+              try:
+                  keys = sorted(json.load(open(f)).keys())
+                  print(f"{rel}: ok, keys={keys}")
+              except Exception as e:
+                  print(f"{rel}: MISSING/INVALID ({type(e).__name__})")
+          print("youtube-music/cookies.txt:", os.path.getsize(os.path.join(p, "youtube-music/cookies.txt")), "bytes")
+          PY
+
+      - name: Run live smoke suite
+        run: |
+          if node -e "process.exit(require('./api/package.json').scripts['test:live'] ? 0 : 1)"; then
+            yarn --cwd api test:live
+          else
+            echo "::notice::api has no test:live script yet (see the S3 issue); credentials were materialised and shape-checked only."
+          fi
+
+      - name: Remove credentials
+        if: always()
+        run: rm -rf "$DISCOGENIUS_CONFIG_DIR"
