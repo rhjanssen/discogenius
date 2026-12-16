@@ -1,17 +1,27 @@
 # Session Handoff
 
-- **Issue**: #251 (M1: end the download-worker watchdog → terminate → relay-kick loop), branch `agent/issue-251`.
+- **Issue**: #252 (M2: writer-gate hold budget: no I/O or await inside the gate, bounded batches, admission out of one long write), branch `agent/issue-252`.
 - **Done**:
-  - Download worker liveness is in memory: the worker posts `alive` from its heartbeat timer (no SQLite wait), so a lease that expired behind another thread's writer hold no longer gets the worker terminated. Lease expiry only counts when the worker has sent nothing for a lease period.
-  - "Progress stopped" leaves out watchdog ticks where the command was queued for the SQLite writer (`isSqliteWriteMutexWaiter`) or a folder lock / HDD permit (`diskAdmissionSnapshot().waits`).
-  - Each worker generation gets its own owner prefix (`DOWNLOAD_WORKER_GENERATION_KEY` → `importWorkerInstanceId`). The watchdog terminates only for rows the current generation owns. Rows still owned by a dead generation are settled in place (`recoverInterruptedDownloadAttempts(..., flagged, onlyFlagged)`). A flagged parked handoff now counts as a repark (`IMPORT_REPARK_MAX_ATTEMPTS`) and is no longer skipped.
-  - Queue kicks are fire-and-forget. While the worker is terminating or restarting they are merged into one kick sent after the replacement is up, so no more `Failed to relay queue kick` errors.
-  - Boot now takes the restart path: `DownloadProcessorWorkerProxy.initialize()` recovers before it spawns. The worker's own startup recovery (a duplicate path) is removed.
-  - Removed dead code: `parseProviderData`, `pickNestedString`, `isActivelyImporting` (×3) and the proxy's never-set `stopping` flag. `download-processor.ts` went from 4300 to 4298 lines.
-  - New `download-worker-watchdog-loop.test.ts` (4 tests). All 4 fail on `main` with only the `spawnWorker` test seam applied. Dead-owner scenario on `main`: 5 terminations in 5 ticks and 16 relay errors; on the branch: 0 and 0.
-- **Verified**: full `yarn ci` exit 0. API: 2,933 tests, 2,930 passed, 0 failed, 3 skipped, single TAP plan (no retry pass). That is `main`'s 2,929 (2,926 passed, 0 failed, 3 skipped) plus the 4 new tests, so no test fails that passed on `main`. App: 221/221 passed. The only lint warning was already there (`ProviderAuthBanner.tsx`).
+  - **Subtracted one write API (`withDbWrite`)**: folded all 69 call sites across 29 files into `withSqliteWriteGate(..., label)` with descriptive per-caller labels and deleted `withDbWrite` from `api/src/database.ts` (6 → 5 write APIs).
+  - **Synchronous-by-type write gate**: `withSqliteWriteGate` and `queueBatchedWrite` now require `SyncWriteWork<T>` (`() => T extends PromiseLike<unknown> ? never : T`), so an `await` or Promise-returning callback inside the gate cannot compile. This caught and fixed two production async-in-gate sites:
+    - `api/src/services/download/offer-availability.ts` (`releaseUnconfirmedDownloadUnavailability` made synchronous via static import; `runtime-maintenance.ts` gate callback is now synchronous).
+    - `api/src/routes/v1/artist.ts` (`queueArtistRefreshScan` no longer wraps its network `refreshArtistMetadata` call in a write gate; only `queueArtistWorkflow` is gated in `artist-monitoring.ts`).
+    - **Remaining async call sites**: **0 production call sites** on `withSqliteWriteGate`. Deliberate contention tests that hold the mutex across a Promise barrier use the test-only `withSqliteWriteGateAsyncForTests` (15 test files) or `withSqliteWriteMutexAsync` (mutex/fixture tests).
+  - **Per-label hold budget + `p95HoldMs`**: `api/src/database/sqlite-write-mutex.ts` enforces a 250 ms default hold budget (`DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS`), overridable per label with a required non-empty reason via `registerSqliteWriteHoldBudget`. Exceeding the budget releases the mutex first, then throws `SqliteWriteHoldBudgetError` in tests and logs `[SQLITE-WRITE] hold budget exceeded: ...` at most once per label per hour in production. Added a 16-bucket SAB histogram to expose `p95HoldMs` per label in `sqliteWriteMutexDiagnostics().byLabel`.
+  - **Single-statement `provider-auth` and `download:progress`**:
+    - `provider-auth-state.ts`: `provider-auth:needs-reauth` and `provider-auth:ok` now execute only `persistRow(row)`. `DownloadQueue` hold stamping/clearing reads matching IDs outside the gate and writes in 100-row chunks (`provider-auth:stamp-held`, `provider-auth:clear-held`).
+    - `download-processor.ts` + `command-queue-manager.ts`: `tryWriteDownloadState` (`download:progress`) reads, merges tracks, and prepares SQL parameters outside the mutex, executes a single synchronous `UPDATE` inside `tryAcquireSqliteWriteMutex('download:progress')`, and emits `AppEvent.COMMAND_UPDATED` only after releasing the mutex.
+  - **Row + ms cap on `write-batcher.ts`**: `flushBatchedWrites` now enforces both `MAX_BATCHED_WRITES = 100` and `MAX_BATCHED_FLUSH_MS = 50`; unexecuted tail items are unshifted back onto `pending` for the next bounded flush, and writes queued during a wait land in the next flush.
+  - **Read-first, chunked queue admission**: `DownloadWaitQueue.planNextPage` reads and evaluates candidate acquisition plans outside the write gate; `DownloadProcessor.processQueue` skips cleanup gates when `hasOrphanClaims()`/`hasUnclaimedDownloadCommands()` are false, writes reason updates in 25-row chunks (`download:admission-reasons`), commits the winning claim in a short `download:claim` gate, and dispatches `dispatchDownloadPhase` outside the gate.
+  - **Before/after `[SQLITE-WRITE]` stats** (on synthetic-load DB from `generate-synthetic-load.ts --seed 2800 --primary-artists 100 --credited-artists 400 --history-rows 10000` + 2,500 queued albums in `DownloadQueue`):
+    - Overall `longestHoldMs`: **401 ms → 53 ms**
+    - `batch:lyrics:index-sidecar` (150 writes × 4 ms): max **401 ms → 53 ms** (p95 **53 ms**, 2 → 12 bounded grants)
+    - `provider-auth:ok` (5 cycles, 2,500 queued rows): max **21 ms → 0 ms** (p95 **0 ms**; `provider-auth:clear-held` 120 chunks, max **5 ms**, p95 **1 ms**)
+    - `provider-auth:needs-reauth` (7 transitions, 2,500 queued rows): max **11 ms → 1 ms** (p95 **1 ms**; `provider-auth:stamp-held` 145 chunks, max **3 ms**, p95 **1 ms**)
+    - `download:progress` (20 updates): max **1 ms → 1 ms** (p95 **1 ms**, zero reads/events inside mutex)
+    - `download:schedule` (5 admission passes, 2,500 queued albums): **5 → 0 grants** (replaced by read-first admission + short `download:claim` <= 1 ms)
+- **Verified**: full `yarn ci` exit 0. API: 2,941 tests, 2,938 passed, 0 failed, 3 skipped, single TAP plan (no retry pass; 5 new M2 tests added across `sqlite-write-mutex.test.ts`, `write-batcher.test.ts`, `writer-gate-budget.test.ts`). App: 221/221 passed. ESLint: 0 errors (1 pre-existing warning in `ProviderAuthBanner.tsx`).
 - **Not done / open questions for PO**:
-  - We could not tell which exact row shape gave #49605 its 99 flags without the Primula DB. The fix guarantees convergence for any shape (generation scoping plus counted settlement). A read-only look at #49605's row (`worker_id`, `blocked_reason`, `progress_phase`, handoff) would confirm it.
-  - The `[HEALTH]` startup preflight in `server.ts` still runs before restart recovery, so it still reports the leases it inherited. They clear once recovery runs (covered by the boot test).
-  - The M2 writer-hold sources (`provider-auth:needs-reauth`, `download:progress`) are untouched.
+  - `tryShortSqliteWrite`, `runGatedChunkedWrite`, `queueBatchedWrite`, and `withSqliteWriteMutexSync` remain alongside `withSqliteWriteGate` (5 write APIs total; `withDbWrite` was folded in this PR). Further consolidation can follow in 3.0.
+  - **No deploy** (production remains stopped per downtime sprint).
 - **Live-verified**: not live-verified (cloud runner, no LAN, no production DB).

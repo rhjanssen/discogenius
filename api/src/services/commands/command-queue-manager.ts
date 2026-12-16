@@ -1157,14 +1157,14 @@ ${orderBy}
         blockedReason?: string | null;
         /** A long synchronous step cannot run the lease timer. A sub-phase tick renews it. */
         renewHeartbeat?: boolean;
-    }, currentOverride?: CommandModel<K> | null): {
+    }, currentOverride?: CommandModel | null): {
         id: number;
         workerId?: string;
         sql: string;
         params: unknown[];
-        current: CommandModel<K>;
+        current: CommandModel;
     } | null {
-        const current = (currentOverride !== undefined ? currentOverride : this.get(id)) as CommandModel<K> | null;
+        const current = currentOverride !== undefined ? currentOverride : this.get(id);
         if (!current) return null;
         if (TERMINAL_COMMAND_STATUSES.has(current.status)) return null;
         if (options.workerId && (current.status !== "started" || current.worker_id !== options.workerId)) {
@@ -1294,7 +1294,7 @@ ${orderBy}
         flushCommandOverlay(id, options.workerId);
         clearCommandOverlay(id);
 
-        const prepared = this.prepareStateUpdate(id, options, current as CommandModel<K>);
+        const prepared = this.prepareStateUpdate(id, options, current);
         if (!prepared) {
             return current;
         }
