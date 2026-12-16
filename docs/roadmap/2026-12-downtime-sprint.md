@@ -98,7 +98,7 @@ updated, and for M2/M3/S1 a before/after number from the measurement named in th
 | M1 (#251) | Merged, PR #258 |
 | M3 (#253) | Merged, PR #257 |
 | S1 (#254) | Merged, PR #260 (re-measured on the 168k-file fixture: all endpoints < 300 ms) |
-| S2 (#255) | PR #259, merged main twice, CI pending |
+| S2 (#255) | Merged, PR #259 |
 | M2 (#252) | First Gemini run hit the 120-minute job timeout without pushing; restarted on Gemini 23:3x with "push WIP early" |
 | S3 (#256) | Queued for Gemini after M2 |
 | S4 | Not started; after M2 (same write paths) |
