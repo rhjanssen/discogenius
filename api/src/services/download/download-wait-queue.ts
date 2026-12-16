@@ -764,29 +764,34 @@ export class DownloadWaitQueue {
     const provider = (current.provider || String(current.payload.provider || "")).toLowerCase();
     if (provider && providerNeedsReauth(provider)) return null;
 
-    const commandId = CommandQueueManager.push(
-      winner.commandName,
-      winner.body,
-      winner.refId,
-      current.priority,
-      current.trigger,
-    );
-    if (commandId <= 0) {
-      this.remove(current.id);
-      return null;
-    }
-
-    db.prepare(`
-      UPDATE DownloadQueue
-      SET command_id = ?, claimed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND command_id IS NULL
-    `).run(commandId, current.id);
+    // Push the command and link it to the wait row atomically: a crash or a
+    // lost race between the two statements must not leave an unlinked command.
+    const commandId = db.transaction((): number => {
+      const pushed = CommandQueueManager.push(
+        winner.commandName,
+        winner.body,
+        winner.refId,
+        current.priority,
+        current.trigger,
+      );
+      if (pushed <= 0) {
+        this.remove(current.id);
+        return 0;
+      }
+      const linked = db.prepare(`
+        UPDATE DownloadQueue
+        SET command_id = ?, claimed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND command_id IS NULL
+      `).run(pushed, current.id);
+      if (linked.changes !== 1) {
+        throw new Error("Wait row " + current.id + " was claimed concurrently");
+      }
+      return pushed;
+    })();
+    if (commandId <= 0) return null;
 
     const claimed = this.get(current.id);
-    if (!claimed?.command_id) {
-      return { wait: { ...current, command_id: commandId }, commandId };
-    }
-    return { wait: claimed, commandId: claimed.command_id };
+    return { wait: claimed ?? { ...current, command_id: commandId }, commandId };
   }
 
   private static readCandidatePage(
