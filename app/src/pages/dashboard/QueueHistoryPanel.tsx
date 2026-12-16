@@ -1,4 +1,4 @@
-import { useDashboardDesktop } from "@/hooks/useDashboardDesktop";
+import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { useEffect, useRef } from "react";
 import {
     Button,
@@ -38,7 +38,6 @@ import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { queueProviderOffers } from "@/utils/queueProviderOffers";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 import { useDashboardStyles } from "./dashboardStyles";
 import { formatRelativeTime } from "./dashboardUtils";
 import {
@@ -58,9 +57,6 @@ const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 
 const useFilterStyles = makeStyles({
-    triggerButton: {
-        ...glassButtonStyles,
-    },
     activeTriggerButton: {
         color: tokens.colorBrandForeground1,
     },
@@ -184,10 +180,7 @@ function QueueHistoryFilterMenu({
         <Menu checkedValues={checkedValues} onCheckedValueChange={handleCheckedValueChange}>
             <MenuTrigger disableButtonEnhancement>
                 <Button
-                    className={mergeClasses(
-                        styles.triggerButton,
-                        activeCount > 0 ? styles.activeTriggerButton : undefined,
-                    )}
+                    className={activeCount > 0 ? styles.activeTriggerButton : undefined}
                     appearance="subtle"
                     icon={<Filter24 />}
                     size="small"
@@ -249,7 +242,7 @@ export function QueueHistoryPanel({
     onFiltersChange,
 }: QueueHistoryPanelProps) {
     const styles = useDashboardStyles();
-    const desktopAutoLoad = useDashboardDesktop();
+    const desktopAutoLoad = useBreakpoint() === "expanded";
     const historySentinelRef = useRef<HTMLDivElement | null>(null);
     const hasHistoryRows = items.length > 0;
     const filtersActive = hasActiveQueueHistoryFilters(filters);

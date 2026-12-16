@@ -47,11 +47,11 @@ test.describe("Accessibility smoke", () => {
   test("client-side navigation announces and focuses the new page", async ({ page }) => {
     await page.goto(baseURL, { waitUntil: "domcontentloaded" });
 
-    await page.getByRole("link", { name: "Dashboard" }).click();
+    await page.getByRole("link", { name: "Settings" }).click();
 
-    const heading = page.getByRole("heading", { level: 1, name: "Dashboard" });
-    await expect(page).toHaveTitle("Dashboard | Discogenius");
+    const heading = page.getByRole("heading", { level: 1, name: "Settings" });
+    await expect(page).toHaveTitle("Settings | Discogenius");
     await expect(heading).toBeFocused();
-    await expect(page.locator('[role="status"][aria-atomic="true"]')).toHaveText("Dashboard page");
+    await expect(page.locator('[role="status"][aria-atomic="true"]')).toHaveText("Settings page");
   });
 });

@@ -81,7 +81,7 @@ function mulberry32(seed: number): () => number {
 function themeToneCorner(
   hex: string,
   isDarkMode: boolean,
-): { r: number; g: number; b: number } {
+): LinearRgb {
   const step = isDarkMode ? DARK_BRAND_STEP : LIGHT_BRAND_STEP;
   const key = hex.startsWith("#") ? hex : `#${hex}`;
   let remapped = key;
@@ -91,12 +91,47 @@ function themeToneCorner(
   } catch {
     remapped = key;
   }
-  const rgb = parseHex(remapped);
+  return toLinear(parseHex(remapped));
+}
+
+type LinearRgb = { r: number; g: number; b: number };
+
+function toLinear(rgb: { r: number; g: number; b: number }): LinearRgb {
+  return { r: srgbToLinear(rgb.r / 255), g: srgbToLinear(rgb.g / 255), b: srgbToLinear(rgb.b / 255) };
+}
+
+function washInputs(colors: UltraBlurColors, isDarkMode: boolean) {
   return {
-    r: srgbToLinear(rgb.r / 255),
-    g: srgbToLinear(rgb.g / 255),
-    b: srgbToLinear(rgb.b / 255),
+    tl: themeToneCorner(colors.topLeft, isDarkMode),
+    tr: themeToneCorner(colors.topRight, isDarkMode),
+    bl: themeToneCorner(colors.bottomLeft, isDarkMode),
+    br: themeToneCorner(colors.bottomRight, isDarkMode),
+    paper: toLinear(isDarkMode ? DARK_VOID : LIGHT_PAPER),
+    mix: isDarkMode ? DARK_MIX : LIGHT_MIX,
   };
+}
+
+/**
+ * The extreme pixels of a bake, as 8-bit sRGB. Every pixel is a weighted mean
+ * of the four corner washes (the blur only averages further), plus at most
+ * NOISE_AMP / 2 of linear noise, so these bound the colours text can land on.
+ */
+export function ultraBlurWashExtremes(
+  colors: UltraBlurColors,
+  isDarkMode: boolean,
+): Array<{ r: number; g: number; b: number }> {
+  const { tl, tr, bl, br, paper, mix } = washInputs(colors, isDarkMode);
+  const extremes: Array<{ r: number; g: number; b: number }> = [];
+  for (const corner of [tl, tr, bl, br]) {
+    for (const noise of [-NOISE_AMP / 2, NOISE_AMP / 2]) {
+      extremes.push({
+        r: linear01ToSrgb8(corner.r * mix + paper.r * (1 - mix) + noise),
+        g: linear01ToSrgb8(corner.g * mix + paper.g * (1 - mix) + noise),
+        b: linear01ToSrgb8(corner.b * mix + paper.b * (1 - mix) + noise),
+      });
+    }
+  }
+  return extremes;
 }
 
 const BAKE_CACHE_VERSION = "ub10";
@@ -114,22 +149,7 @@ export function renderUltraBlurDataUrl(colors: UltraBlurColors, isDarkMode: bool
   const cached = bakeCache.get(cacheKey);
   if (cached) return cached;
 
-  const tl = themeToneCorner(colors.topLeft, isDarkMode);
-  const tr = themeToneCorner(colors.topRight, isDarkMode);
-  const bl = themeToneCorner(colors.bottomLeft, isDarkMode);
-  const br = themeToneCorner(colors.bottomRight, isDarkMode);
-  const paper = isDarkMode
-    ? {
-        r: srgbToLinear(DARK_VOID.r / 255),
-        g: srgbToLinear(DARK_VOID.g / 255),
-        b: srgbToLinear(DARK_VOID.b / 255),
-      }
-    : {
-        r: srgbToLinear(LIGHT_PAPER.r / 255),
-        g: srgbToLinear(LIGHT_PAPER.g / 255),
-        b: srgbToLinear(LIGHT_PAPER.b / 255),
-      };
-  const mix = isDarkMode ? DARK_MIX : LIGHT_MIX;
+  const { tl, tr, bl, br, paper, mix } = washInputs(colors, isDarkMode);
   const rand = mulberry32(fnv1a32(cacheKey));
   const invW = BITMAP_W > 1 ? 1 / (BITMAP_W - 1) : 0;
   const invH = BITMAP_H > 1 ? 1 / (BITMAP_H - 1) : 0;

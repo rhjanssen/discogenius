@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppNavDrawer } from "./AppNavDrawer";
+import { AppNavDrawer, AppNavRail, type NavBadgeCounts } from "./AppNavDrawer";
 import { resolveActiveNav } from "./navRoutes";
 
 afterEach(() => {
@@ -17,15 +17,15 @@ function LocationProbe() {
 
 function renderNav({
   initialPath = "/",
+  type = "inline",
   open = true,
-  isDesktop = true,
-  queueCount = 0,
+  badges = { queue: 0, unmapped: 0, health: "healthy" },
   onOpenChange = vi.fn(),
 }: {
   initialPath?: string;
+  type?: "inline" | "overlay";
   open?: boolean;
-  isDesktop?: boolean;
-  queueCount?: number;
+  badges?: NavBadgeCounts;
   onOpenChange?: (open: boolean) => void;
 } = {}) {
   return {
@@ -33,12 +33,7 @@ function renderNav({
     ...render(
       <FluentProvider theme={webLightTheme}>
         <MemoryRouter initialEntries={[initialPath]}>
-          <AppNavDrawer
-            open={open}
-            isDesktop={isDesktop}
-            queueCount={queueCount}
-            onOpenChange={onOpenChange}
-          />
+          <AppNavDrawer type={type} open={open} badges={badges} onOpenChange={onOpenChange} />
           <Routes>
             <Route path="*" element={<LocationProbe />} />
           </Routes>
@@ -48,32 +43,37 @@ function renderNav({
   };
 }
 
+function renderRail(initialPath: string, badges: NavBadgeCounts = { queue: 0, unmapped: 0, health: "healthy" }) {
+  return render(
+    <FluentProvider theme={webLightTheme}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <AppNavRail badges={badges} />
+        <Routes>
+          <Route path="*" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>
+    </FluentProvider>,
+  );
+}
+
 describe("AppNavDrawer", () => {
-  it("renders the Lidarr-style Fluent NavDrawer IA without a Dashboard nav item", () => {
-    renderNav({ initialPath: "/", queueCount: 3 });
+  it("lists only destinations whose page exists", () => {
+    renderNav({ initialPath: "/" });
 
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
-    expect(screen.getByText("Library")).toBeTruthy();
-    expect(screen.getByText("Wanted")).toBeTruthy();
-    expect(screen.getByText("Activity")).toBeTruthy();
-    expect(screen.getByText("Discover")).toBeTruthy();
-    expect(screen.getByText("Playlists")).toBeTruthy();
-    expect(screen.getByText("Settings")).toBeTruthy();
-    expect(screen.getByText("System")).toBeTruthy();
-    expect(screen.queryByText("Dashboard")).toBeNull();
+    for (const label of ["Library", "Activity", "Settings", "System"]) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    for (const label of ["Wanted", "Discover", "Playlists", "Dashboard"]) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
   });
 
   it("navigates to top-level and sub-item routes when clicked", () => {
-    renderNav({ initialPath: "/", queueCount: 4 });
+    renderNav({ initialPath: "/", badges: { queue: 4, unmapped: 0, health: "healthy" } });
 
     fireEvent.click(screen.getByText("Unmapped Files"));
     expect(screen.getByTestId("current-path").textContent).toBe("/unmapped");
-
-    fireEvent.click(screen.getByText("Discover"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/discover");
-
-    fireEvent.click(screen.getByText("Playlists"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/playlists");
 
     fireEvent.click(screen.getByText("Settings"));
     expect(screen.getByTestId("current-path").textContent).toBe("/settings");
@@ -81,24 +81,34 @@ describe("AppNavDrawer", () => {
     fireEvent.click(screen.getByText("Activity"));
     fireEvent.click(screen.getByText("Queue"));
     expect(screen.getByTestId("current-path").textContent).toBe("/activity/queue");
-    expect(screen.getByText("4")).toBeTruthy();
 
     fireEvent.click(screen.getByText("History"));
     expect(screen.getByTestId("current-path").textContent).toBe("/activity/history");
-    expect(screen.queryByText("Tasks")).toBeNull();
 
     fireEvent.click(screen.getByText("System"));
     fireEvent.click(screen.getByText("Status"));
     expect(screen.getByTestId("current-path").textContent).toBe("/system/status");
-    expect(screen.queryByText("Scheduled Tasks")).toBeNull();
   });
 
-  it("closes the overlay drawer after selecting a destination on mobile", () => {
-    const onOpenChange = vi.fn();
-    renderNav({ initialPath: "/", isDesktop: false, open: true, onOpenChange });
+  it("shows the queue and unmapped counts and a health dot only when System needs attention", () => {
+    renderNav({ initialPath: "/activity/queue", badges: { queue: 4, unmapped: 12, health: "degraded" } });
 
-    fireEvent.click(screen.getByText("Discover"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/discover");
+    expect(screen.getByLabelText("4 in queue").textContent).toBe("4");
+    expect(screen.getByLabelText("12 unmapped").textContent).toBe("12");
+    expect(screen.getByRole("img", { name: "System health: needs attention" })).toBeTruthy();
+
+    cleanup();
+    renderNav({ initialPath: "/", badges: { queue: 0, unmapped: 0, health: "healthy" } });
+    expect(screen.queryByLabelText(/in queue|unmapped$/)).toBeNull();
+    expect(screen.queryByRole("img", { name: /System health/ })).toBeNull();
+  });
+
+  it("closes the overlay drawer after selecting a destination", () => {
+    const onOpenChange = vi.fn();
+    renderNav({ initialPath: "/", type: "overlay", open: true, onOpenChange });
+
+    fireEvent.click(screen.getByText("Settings"));
+    expect(screen.getByTestId("current-path").textContent).toBe("/settings");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
@@ -113,24 +123,36 @@ describe("AppNavDrawer", () => {
       selectedValue: "/activity/queue",
       selectedCategoryValue: "activity",
     });
-    expect(resolveActiveNav("/wanted/missing")).toEqual({
-      selectedValue: "/wanted/missing",
-      selectedCategoryValue: "wanted",
-    });
-    expect(resolveActiveNav("/wanted/upgrades")).toEqual({
-      selectedValue: "/wanted/upgrades",
-      selectedCategoryValue: "wanted",
-    });
     expect(resolveActiveNav("/activity/history")).toEqual({
       selectedValue: "/activity/history",
       selectedCategoryValue: "activity",
     });
-    expect(resolveActiveNav("/discover")).toEqual({ selectedValue: "/discover" });
-    expect(resolveActiveNav("/playlists")).toEqual({ selectedValue: "/playlists" });
     expect(resolveActiveNav("/settings")).toEqual({ selectedValue: "/settings" });
     expect(resolveActiveNav("/system/status")).toEqual({
       selectedValue: "/system/status",
       selectedCategoryValue: "system",
     });
+  });
+});
+
+describe("AppNavRail", () => {
+  it("shows one labelled icon per section and keeps the section selected on detail pages", () => {
+    renderRail("/album/456", { queue: 3, unmapped: 0, health: "unhealthy" });
+
+    const library = screen.getByRole("link", { name: "Library" });
+    expect(library.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Activity, 3 in queue" }).getAttribute("aria-current")).toBe("false");
+    expect(screen.getByRole("link", { name: "System, System health: unhealthy" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeTruthy();
+  });
+
+  it("opens the first page of a section", () => {
+    renderRail("/");
+
+    fireEvent.click(screen.getByRole("link", { name: "Activity" }));
+    expect(screen.getByTestId("current-path").textContent).toBe("/activity/queue");
+
+    fireEvent.click(screen.getByRole("link", { name: "System" }));
+    expect(screen.getByTestId("current-path").textContent).toBe("/system/status");
   });
 });

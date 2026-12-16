@@ -190,3 +190,8 @@ export interface SystemStatusContract {
     unmatchedArtistTotal: number;
   };
 }
+
+export interface NavBadgesContract {
+  health: HealthOverallStatusContract;
+  unmappedFiles: number;
+}

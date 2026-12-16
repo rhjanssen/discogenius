@@ -90,3 +90,18 @@ routing rule; it finishes there and Gemini reviews it.
 
 CI green, a regression test that fails on `main` and passes on the branch, HANDOFF.md
 updated, and for M2/M3/S1 a before/after number from the measurement named in the issue.
+
+## Status, 16 Dec 23:50
+
+| Item | State |
+|---|---|
+| M1 (#251) | Merged, PR #258 |
+| M3 (#253) | Merged, PR #257 |
+| S1 (#254) | Merged, PR #260 (re-measured on the 168k-file fixture: all endpoints < 300 ms) |
+| S2 (#255) | Merged, PR #259 |
+| M2 (#252) | First Gemini run hit the 120-minute job timeout without pushing; restarted on Gemini 23:3x with "push WIP early" |
+| S3 (#256) | Queued for Gemini after M2 |
+| S4 | Not started; after M2 (same write paths) |
+| #140 stray cleanup / reconciliation re-land | Kept open, queued after M2 and S4 (backend) |
+| Product vision (#218, PR #219) | Merged |
+| #235, #227 | Closed as completed; #230, #228 closed as superseded by #252 |

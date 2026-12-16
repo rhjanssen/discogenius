@@ -15,7 +15,6 @@ import {
 import type { ReactNode } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 import type { FilteringConfigContract } from "@contracts/config";
 
 const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDownLines24Regular);
@@ -139,7 +138,6 @@ const useStyles = makeStyles({
         },
     },
     fullWidthButton: {
-        ...glassButtonStyles,
         width: "100%",
         justifyContent: "center",
         minHeight: "36px",

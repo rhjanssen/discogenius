@@ -47,12 +47,12 @@ test.describe('App shell & navigation', () => {
     const settingsBtn = page.getByRole('link', { name: /settings/i }).first();
     await expect(settingsBtn).toBeVisible();
 
-    // Library, Activity, Discover, Playlists, and System should be in the drawer (no Dashboard link)
-    await expect(page.getByRole('button', { name: /^library$/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^activity$/i })).toBeVisible();
-    await expect(page.getByRole('link', { name: /^discover$/i })).toBeVisible();
-    await expect(page.getByRole('link', { name: /^playlists$/i })).toBeVisible();
-    await expect(page.getByRole('link', { name: /dashboard/i })).toHaveCount(0);
+    // Only sections whose page exists: no Dashboard, Wanted, Discover or Playlists placeholders.
+    await expect(page.getByRole('button', { name: /^library/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^activity/i })).toBeVisible();
+    for (const name of [/dashboard/i, /^wanted$/i, /^discover$/i, /^playlists$/i]) {
+      await expect(page.getByRole('link', { name })).toHaveCount(0);
+    }
   });
 
   test('navigates to activity queue page and redirects /dashboard', async ({ page }) => {
@@ -61,7 +61,7 @@ test.describe('App shell & navigation', () => {
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth$/);
 
-    await page.getByRole('button', { name: /^activity$/i }).click();
+    await page.getByRole('button', { name: /^activity/i }).click();
     await page.getByRole('link', { name: /^queue/i }).first().click();
     await expect(page).toHaveURL(/\/activity\/queue/);
     await expectNoRouteFallback(page);

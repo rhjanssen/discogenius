@@ -5,6 +5,7 @@ import {
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
+import { layerTokens } from "@/theme/theme";
 import {
   Pause24Filled,
   Play24Regular,
@@ -17,7 +18,6 @@ import {
 // that never opened the player.
 import Hls from "hls.js/dist/hls.light.mjs";
 import { formatDurationSeconds } from "@/utils/format";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 
 const Play24 = bundleIcon(Play24Filled, Play24Regular);
 
@@ -42,9 +42,7 @@ const useStyles = makeStyles({
         alignItems: "center",
         gap: tokens.spacingHorizontalS,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackgroundAlpha2} 82%, transparent)`,
-        backdropFilter: "blur(14px) saturate(115%)",
-        WebkitBackdropFilter: "blur(14px) saturate(115%)",
+        backgroundColor: layerTokens.colorLayerFill,
         borderRadius: tokens.borderRadiusMedium,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
         boxShadow: tokens.shadow4,
@@ -55,7 +53,6 @@ const useStyles = makeStyles({
         },
     },
     playButton: {
-        ...glassButtonStyles,
         flexShrink: 0,
         color: tokens.colorNeutralForeground1,
         ":hover": {

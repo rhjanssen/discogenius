@@ -66,6 +66,7 @@ import type {
 import type {
   ManualMatchCandidatesContract,
   ManualMatchResultContract,
+  NavBadgesContract,
   SystemStatusContract,
 } from '@contracts/system-status';
 import {
@@ -1521,6 +1522,10 @@ class ApiClient {
 
   async getSystemStatus(): Promise<SystemStatusContract> {
     return this.request('/v1/system/status');
+  }
+
+  async getNavBadges(): Promise<NavBadgesContract> {
+    return this.request('/v1/system/status/badges');
   }
 
   async getUnmatchedArtistCandidates(provider: string, providerId: string): Promise<ManualMatchCandidatesContract> {

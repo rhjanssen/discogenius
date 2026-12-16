@@ -1,4 +1,4 @@
-import { useDashboardDesktop } from "@/hooks/useDashboardDesktop";
+import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { useCallback, useMemo, useRef } from "react";
 import {
@@ -170,7 +170,7 @@ const ActivityTab = ({
         fetchNextPage: loadMoreInFlightActivity,
     } = useActivityInFlightFeed({ enabled: isActive });
 
-    const desktopAutoLoad = useDashboardDesktop();
+    const desktopAutoLoad = useBreakpoint() === "expanded";
     const activeSentinel = useRef<HTMLDivElement | null>(null);
     const historySentinel = useRef<HTMLDivElement | null>(null);
     useInfiniteScroll({

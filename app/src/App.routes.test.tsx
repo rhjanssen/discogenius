@@ -101,6 +101,7 @@ vi.mock("@/pages/NotFound", () => ({
 }));
 
 import { AppRoutes } from "./App";
+import { navDestinations } from "@/components/navRoutes";
 
 afterEach(() => {
   cleanup();
@@ -151,5 +152,23 @@ describe("AppRoutes", () => {
 
     renderRoute("/system/tasks");
     expect(await screen.findByTestId("not-found-page")).toBeTruthy();
+  });
+
+  it("serves no placeholder pages for unbuilt sections", async () => {
+    for (const path of ["/wanted/missing", "/wanted/upgrades", "/discover", "/playlists"]) {
+      renderRoute(path);
+      expect(await screen.findByTestId("not-found-page"), path).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("lands every nav destination on a real page", async () => {
+    expect(navDestinations).toEqual(["/", "/unmapped", "/activity/queue", "/activity/history", "/settings", "/system/status"]);
+    for (const path of ["/unmapped", "/activity/queue", "/activity/history"]) {
+      renderRoute(path);
+      await screen.findByTestId(/-tab-panel$/);
+      expect(screen.queryByTestId("not-found-page"), path).toBeNull();
+      cleanup();
+    }
   });
 });

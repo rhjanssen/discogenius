@@ -146,8 +146,6 @@ const useStyles = makeStyles({
         transition: `background-color ${tokens.durationFast} ${tokens.curveEasyEase}`,
         "&:hover": {
             backgroundColor: tokens.colorNeutralBackgroundAlpha,
-            backdropFilter: "blur(14px) saturate(140%)",
-            WebkitBackdropFilter: "blur(14px) saturate(140%)",
         },
         "@media (min-width: 768px)": {
             gap: tokens.spacingHorizontalS,

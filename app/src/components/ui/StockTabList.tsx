@@ -16,7 +16,6 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { ReactElement } from "react";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 
 const ChevronDown24 = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
 
@@ -31,7 +30,6 @@ const useResponsiveStyles = makeStyles({
     "@media (min-width: 640px)": { display: "block" },
   },
   menuButton: {
-    ...glassButtonStyles,
     minHeight: "40px",
     minWidth: "40px",
     paddingLeft: tokens.spacingHorizontalS,

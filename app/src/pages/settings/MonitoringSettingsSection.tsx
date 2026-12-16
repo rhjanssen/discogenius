@@ -14,7 +14,6 @@ import {
 import type { ReactNode } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 import type { MonitoringConfigContract } from "@contracts/config";
 
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
@@ -66,7 +65,6 @@ const useStyles = makeStyles({
         },
     },
     fullWidthButton: {
-        ...glassButtonStyles,
         width: "100%",
         justifyContent: "center",
         minHeight: "36px",

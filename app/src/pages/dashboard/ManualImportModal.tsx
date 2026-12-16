@@ -32,7 +32,6 @@ import {
 } from "@fluentui/react-icons";
 import { useMutation } from '@tanstack/react-query';
 import MediaCard from '@/components/cards/MediaCard';
-import { glassButtonStyles } from '@/components/ui/glassButtonStyles';
 import { useToast } from '@/hooks/useToast';
 import { api } from '@/services/api';
 import { mediaCoverProxySrc, mediaCoverSrc, renderableArtworkUrl } from '@/utils/artwork';
@@ -95,7 +94,6 @@ const useStyles = makeStyles({
         flex: 1,
     },
     searchButton: {
-        ...glassButtonStyles,
         '@media (max-width: 639px)': {
             width: '100%',
             justifyContent: 'center',
@@ -116,8 +114,6 @@ const useStyles = makeStyles({
         alignItems: 'center',
         justifyContent: 'space-between',
         backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground2} 78%, transparent)`,
-        backdropFilter: 'blur(16px)',
-        WebkitBackdropFilter: 'blur(16px)',
         padding: tokens.spacingHorizontalL,
         borderRadius: tokens.borderRadiusMedium,
         marginBottom: tokens.spacingVerticalM,

@@ -30,6 +30,7 @@ import {
   Tab,
   TabList,
 } from "@fluentui/react-components";
+import { layerTokens } from "@/theme/theme";
 import { MediaCard } from "@/components/cards/MediaCard";
 import {
   ArrowDownload24Regular,
@@ -93,10 +94,9 @@ import { formatDescriptiveTrackPosition } from "@/utils/trackPosition";
 import { readArtistViewMode, type ArtistViewMode } from "@/utils/artistViewMode";
 import {
   compactDetailActionButtonStyles,
-  detailActionGlassButtonStyles,
+  detailActionButtonRadiusStyles,
   detailActionMobileOverflowItemStyles,
   detailActionMobileOverflowRowStyles,
-  detailActionPrimaryButtonStyles,
 } from "@/components/media/detailActionStyles";
 import { ActionOverflowMenu, type OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import { getAlbumMonitorActionPresentation } from "@/pages/album/albumMonitorAction";
@@ -374,13 +374,13 @@ const useStyles = makeStyles({
       },
     },
   },
-  // Transparent button base style
+  // Secondary detail action
   transparentButton: {
-    ...detailActionGlassButtonStyles,
+    ...detailActionButtonRadiusStyles,
   },
   // Primary action button
   primaryButton: {
-    ...detailActionPrimaryButtonStyles,
+    ...detailActionButtonRadiusStyles,
   },
   actionButton: {
     ...compactDetailActionButtonStyles,
@@ -565,8 +565,7 @@ const useStyles = makeStyles({
   },
   albumFilesCard: {
     padding: tokens.spacingHorizontalM,
-    backgroundColor: tokens.colorNeutralBackgroundAlpha,
-    backdropFilter: "blur(10px)",
+    backgroundColor: layerTokens.colorLayerFill,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
   },
   albumFilesHeader: {

@@ -6,10 +6,75 @@ import { streamingProviderManager } from "../services/providers/index.js";
 import { getProviderDiagnostics } from "../services/providers/provider-diagnostics.js";
 import { providerSupportsAppAuthentication } from "../services/providers/provider-auth-support.js";
 import { listProviderAuthPublic } from "../services/providers/provider-auth-state.js";
-import type { ProviderImportSelection, StreamingProvider } from "../services/providers/streaming-provider.js";
+import type { ProviderAuthStatus, ProviderImportSelection, StreamingProvider } from "../services/providers/streaming-provider.js";
 import { markAcquisitionPlanningStale } from "../services/music/acquisition-planning-control.js";
+import { appEvents, AppEvent } from "../services/commands/app-events.js";
 
 const router = Router();
+
+const PROVIDER_AUTH_CACHE_TTL_MS = 30_000;
+const PROVIDER_AUTH_PROBE_BUDGET_MS = 150;
+
+type CachedAuthStatus = { status: ProviderAuthStatus; at: number };
+const providerAuthStatusCache = new Map<string, CachedAuthStatus>();
+const inFlightAuthProbes = new Map<string, Promise<ProviderAuthStatus>>();
+
+export function invalidateProviderRegistryCache(providerId?: string): void {
+  if (providerId) {
+    providerAuthStatusCache.delete(providerId);
+  } else {
+    providerAuthStatusCache.clear();
+  }
+}
+
+appEvents.on(AppEvent.CONFIG_UPDATED, () => invalidateProviderRegistryCache());
+
+function probeProviderAuthStatus(provider: StreamingProvider): Promise<ProviderAuthStatus> {
+  const existing = inFlightAuthProbes.get(provider.id);
+  if (existing) return existing;
+  const promise = provider.getAuthStatus()
+    .then((status) => {
+      providerAuthStatusCache.set(provider.id, { status, at: Date.now() });
+      return status;
+    })
+    .finally(() => {
+      inFlightAuthProbes.delete(provider.id);
+    });
+  inFlightAuthProbes.set(provider.id, promise);
+  return promise;
+}
+
+async function resolveCachedAuthStatus(
+  provider: StreamingProvider,
+  budgetMs?: number,
+): Promise<ProviderAuthStatus | null> {
+  const now = Date.now();
+  const cached = providerAuthStatusCache.get(provider.id);
+  if (cached) {
+    if (now - cached.at >= PROVIDER_AUTH_CACHE_TTL_MS) {
+      // Stale-while-revalidate: refresh in the background without blocking HTTP.
+      void probeProviderAuthStatus(provider).catch(() => undefined);
+    }
+    return cached.status;
+  }
+
+  const probe = probeProviderAuthStatus(provider);
+  if (!budgetMs || budgetMs <= 0) {
+    return await probe;
+  }
+
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      probe,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), budgetMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export type ProviderPreferenceRepair = {
   providerPriority: string[];
@@ -56,18 +121,26 @@ export async function providerConnectedForPreference(
   }
 }
 
-export async function serializeProvider(provider: StreamingProvider, isDefault: boolean) {
+export async function serializeProvider(
+  provider: StreamingProvider,
+  isDefault: boolean,
+  options: { useCache?: boolean; probeBudgetMs?: number } = {},
+) {
   const locallyAuthenticated = provider.isAuthenticated ? provider.isAuthenticated() : false;
   let authenticated = locallyAuthenticated;
   let remoteCatalogAvailable = locallyAuthenticated;
   let premium: boolean | undefined;
 
   try {
-    const authStatus = await provider.getAuthStatus();
-    authenticated = authStatus.connected;
-    remoteCatalogAvailable = authStatus.remoteCatalogAvailable;
-    if (typeof authStatus.premium === "boolean") {
-      premium = authStatus.premium;
+    const authStatus = options.useCache
+      ? await resolveCachedAuthStatus(provider, options.probeBudgetMs)
+      : await provider.getAuthStatus();
+    if (authStatus) {
+      authenticated = authStatus.connected;
+      remoteCatalogAvailable = authStatus.remoteCatalogAvailable;
+      if (typeof authStatus.premium === "boolean") {
+        premium = authStatus.premium;
+      }
     }
   } catch {
     // A provider status probe should not make the complete registry unavailable.
@@ -106,7 +179,10 @@ router.get("/", async (_, res) => {
     const providers = (await Promise.all(
       streamingProviderManager
         .getAllStreamingProviders()
-        .map((provider) => serializeProvider(provider, provider.id === defaultProvider.id)),
+        .map((provider) => serializeProvider(provider, provider.id === defaultProvider.id, {
+          useCache: true,
+          probeBudgetMs: PROVIDER_AUTH_PROBE_BUDGET_MS,
+        })),
     )).sort((left, right) => rank(left.id) - rank(right.id));
 
     res.json({ providers, defaultProviderId: defaultProvider.id, providerPriority: priority });
@@ -273,6 +349,7 @@ router.post("/:providerId/logout", async (req, res) => {
     }
 
     await provider.logout();
+    invalidateProviderRegistryCache(provider.id);
     const connectedByProvider = new Map(await Promise.all(
       streamingProviderManager.getAllStreamingProviders().map(async (candidate) => ([
         candidate.id,
