@@ -127,15 +127,24 @@ async function exitAfterFlush(code) {
   process.exit(status);
 }
 
-function collectTests(dir, root) {
+export function isLiveTestFile(name) {
+  const normalized = String(name || "").replace(/\\/g, "/");
+  return normalized.endsWith(".live.test.ts") || normalized.endsWith(".live.test.mjs");
+}
+
+export function collectTests(dir, root, { liveOnly = false } = {}) {
   const entries = readdirSync(dir).sort((left, right) => left.localeCompare(right));
   const files = [];
   for (const entry of entries) {
     const fullPath = join(dir, entry);
     const stat = statSync(fullPath);
     if (stat.isDirectory()) {
-      files.push(...collectTests(fullPath, root));
-    } else if (entry.endsWith(".test.ts") || entry.endsWith(".test.mjs")) {
+      files.push(...collectTests(fullPath, root, { liveOnly }));
+    } else if (liveOnly) {
+      if (entry.endsWith(".live.test.ts")) {
+        files.push(relative(root, fullPath).replace(/\\/g, "/"));
+      }
+    } else if ((entry.endsWith(".test.ts") || entry.endsWith(".test.mjs")) && !isLiveTestFile(entry)) {
       files.push(relative(root, fullPath).replace(/\\/g, "/"));
     }
   }
@@ -184,14 +193,18 @@ async function main() {
     process.env.DISCOGENIUS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "discogenius-test-config-"));
   }
 
-  const passthroughArgs = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const liveOnly = rawArgs.includes("--live");
+  const passthroughArgs = rawArgs.filter((arg) => arg !== "--live");
   const explicitTestFiles = passthroughArgs.filter((arg) => /\.test\.(?:ts|mjs)$/.test(arg));
   const runnerArgs = passthroughArgs.filter((arg) => !/\.test\.(?:ts|mjs)$/.test(arg));
   const testFiles = explicitTestFiles.length > 0
-    ? explicitTestFiles.map((file) => file.replace(/\\/g, "/"))
-    : collectTests(join(root, "src"), root);
+    ? explicitTestFiles
+      .map((file) => file.replace(/\\/g, "/"))
+      .filter((file) => (liveOnly ? file.endsWith(".live.test.ts") : true))
+    : collectTests(join(root, "src"), root, { liveOnly });
   if (testFiles.length === 0) {
-    console.error("No API test files found.");
+    console.error(liveOnly ? "No live API test files (*.live.test.ts) found." : "No API test files found.");
     await exitAfterFlush(1);
   }
 

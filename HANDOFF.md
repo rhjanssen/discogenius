@@ -1,14 +1,17 @@
 # Session Handoff
 
-- **Issue**: #255 (S2: UI foundations + shell, Fluent plan U1 + U2).
-- **Branch**: `agent/issue-255`
+- **Issue**: #256 (S3: metadata-only live provider smoke suite, `yarn --cwd api test:live`).
+- **Branch**: `agent/issue-256`
 - **Done**:
-  - U1: `hooks/useBreakpoint.ts` (WinUI 641 / 1008 px; replaces Layout's 1024 and `useDashboardDesktop`'s 960). One custom theme token `colorLayerFill` (`theme/theme.ts`, Background1 at 85 % light / 70 % dark) behind `components/ui/layerSurfaceStyles.ts`. `glassSurfaceStyles` / `glassButtonStyles` deleted (22 importing files → 0); `backdropFilter` 32 uses in 15 files → 0. The `UltraBlurBackground` in `Auth.tsx` is gone; Layout owns the only one. Reduced-transparency / forced-colors: bitmap hidden, flat Background2 base, layer token opaque (`index.css`). Contrast test `ultrablur/ultraBlurContrast.test.ts` uses the bake's own wash math (`ultraBlurWashExtremes`).
-  - U2: `AppNavDrawer.tsx` now holds the inline/overlay `NavDrawer` (280 px) and `AppNavRail` (52 px, icons + tooltips); `navRoutes.ts` has the single nav tree. Header: Back when `history.state.idx > 0`, search always visible from medium, icon + full-width search at compact, scrim over a fixed-attachment copy of the UltraBlur bitmap. Placeholder routes (Wanted, Discover, Playlists) and `PlaceholderPage.tsx` removed. Badges: queue count, unmapped count and a health dot from new `GET /api/v1/system/status/badges` (cached health snapshot + one COUNT).
-  - Screenshots: `docs/design-reference/shell-u2/` (light/dark × compact/medium/expanded, `/settings`).
-- **Verified**: `yarn ci`; Playwright `shell-navigation`, `navigation`, `accessibility` specs (18/18, incl. axe at three widths) against the built server with stubbed APIs.
+  - Added `"test:live": "node ./scripts/run-tests.mjs --live"` to `api/package.json` and updated `api/scripts/run-tests.mjs` so default `yarn test` / `yarn ci` excludes `*.live.test.ts` while `--live` runs only `*.live.test.ts`.
+  - Extracted shared recorded-shape provider fixtures (`deezer-fixtures.ts`, `tidal-fixtures.ts`, `youtube-music-fixtures.ts`, reusing `apple-music-fixtures.ts`) and wired unit tests (`deezer-provider.test.ts`, `tidal.test.ts`, `youtube-music-provider.test.ts`) to import them.
+  - Added `api/src/services/providers/live-smoke-harness.ts` (`PROVIDERS` comma-list + alias parser, 5-request per-provider budget wrapper, region/geo-block vs auth-failure classifier, secret redaction + log-leak assertion across all four provider credential layouts, recursive fixture shape-drift comparator that logs only paths/types, and metadata-only runners for TIDAL, Deezer, Apple Music, and YouTube Music).
+  - Added `api/src/services/providers/providers.live.test.ts` (reports geo-blocks via `t.skip("skipped (region): ...")`, fails on auth errors or breaking shape drift, never writes outside temp dir, never prints tokens/cookies/ARLs).
+  - Added unit/regression tests in `api/src/test-support/run-tests-guard.test.mjs` and `api/src/services/providers/live-smoke-harness.test.ts`.
+- **Verified**:
+  - Full `yarn ci` green (`eslint`: 0 errors; `tsc` api + app: 0 errors; `api` tests: 2954 total, 0 real failures after 2 clone-flake isolation retries passed 15/15 and 6/6, 0 `*.live.test.ts` executed; `app` tests: 60 files / 262 tests passed; `build` succeeded).
+  - Verified `PROVIDERS=tidal yarn --cwd api test:live` runs only `providers.live.test.ts` (1 test) and fails cleanly on missing credentials without leaking secrets.
 - **Not done / open for PO**:
-  - Custom `DataGrid` keeps its private 767 px query (U6 deletes the grid).
-  - Page title in the header on detail pages (doc §4.1) not added; not in the issue's criteria.
-  - Rail opens a section's first page; WinUI would show a flyout of sub-items. Decide if wanted.
-- **Live-verified**: not live-verified (cloud runner, no LAN container).
+  - Not live-verified against real provider accounts (cloud agent has no `DG_*` secrets; PO can trigger `gh workflow run live-smoke.yml -f providers=tidal,deezer` after merge or on branch).
+  - Note: `.github/workflows/live-smoke.yml` currently installs Node + Yarn only; if `providers=youtube` is run there, `ytmusicapi` Python package would need to be installed in that workflow step.
+- **Live-verified**: not live-verified (cloud runner, no `DG_*` secrets or LAN container).

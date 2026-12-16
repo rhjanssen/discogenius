@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   classifyTapFailures,
+  collectTests,
   describeRunnerStop,
   isCloneFlakeOnly,
+  isLiveTestFile,
   reporterSummary,
   runnerCompleted,
   runnerSucceeded,
@@ -130,4 +135,22 @@ not ok 8 - src/services/mediafiles/vorbis-removal-keys.test.ts
   assert.equal(flake.flaked, true);
   assert.deepEqual(flake.failedTests, []);
   assert.deepEqual(flake.failedFiles, ["src/services/mediafiles/vorbis-removal-keys.test.ts"]);
+});
+
+test("unit test collection excludes *.live.test.ts and test:live selects only *.live.test.ts", () => {
+  const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const srcDir = path.join(apiRoot, "src");
+
+  const unitFiles = collectTests(srcDir, apiRoot);
+  const liveFiles = collectTests(srcDir, apiRoot, { liveOnly: true });
+
+  assert.ok(unitFiles.length > 0, "expected unit test files");
+  assert.equal(unitFiles.some((file) => isLiveTestFile(file)), false, "yarn ci must never run *.live.test.ts");
+
+  assert.ok(liveFiles.length > 0, "expected at least one *.live.test.ts file");
+  assert.ok(liveFiles.every((file) => file.endsWith(".live.test.ts")), "test:live must run only *.live.test.ts");
+  assert.ok(liveFiles.includes("src/services/providers/providers.live.test.ts"));
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(apiRoot, "package.json"), "utf8"));
+  assert.equal(pkg.scripts["test:live"], "node ./scripts/run-tests.mjs --live");
 });
