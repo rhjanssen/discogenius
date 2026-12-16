@@ -17,7 +17,7 @@ import { applyTrackProgress } from '../../contracts/track-progress.js';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { db, withSqliteWriteGate } from '../../database.js';
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from '../../database.js';
 import { startExecutionHeartbeat } from '../commands/worker/execution-heartbeat.js';
 import {CommandModel, CommandModelOf} from "../commands/command-model.js";
 import { DOWNLOAD_COMMAND_NAMES, DOWNLOAD_OR_IMPORT_COMMAND_NAMES, CommandNames } from "../commands/command-names.js";
@@ -793,6 +793,8 @@ export class DownloadProcessor {
     private restartAdmissionQueued = false;
     private admissionVerificationRunning = false;
     private admissionEpoch = 0;
+    private queueProcessingPromise: Promise<void> | null = null;
+    private queuePendingRestart: boolean | null = null;
 
     /**
      * Active download slots keyed by command id. Up to MAX_CONCURRENT_DOWNLOADS
@@ -2059,12 +2061,141 @@ export class DownloadProcessor {
 
     async processQueue(restartAdmission = true): Promise<void> {
         if (this.suspended) return;
-        await this.probeDeezerQueueAuth();
-        return withSqliteWriteGate(() => {
-            if (restartAdmission) { this.admissionCursor = null; this.admissionEpoch++; }
-            this.scheduleQueueWithWriteLock();
-            this.armRetryWake();
-        }, 'download:schedule');
+        if (this.queueProcessingPromise) {
+            this.queuePendingRestart = this.queuePendingRestart === true || restartAdmission;
+            return this.queueProcessingPromise;
+        }
+        const run = (async () => {
+            let nextRestart: boolean | null = restartAdmission;
+            while (nextRestart !== null) {
+                const currentRestart = nextRestart;
+                nextRestart = null;
+                if (this.suspended) break;
+                await this.probeDeezerQueueAuth();
+                if (currentRestart) {
+                    this.admissionCursor = null;
+                    this.admissionEpoch++;
+                }
+                await this.scheduleQueueChunked();
+                this.armRetryWake();
+                if (this.queuePendingRestart !== null) {
+                    nextRestart = this.queuePendingRestart;
+                    this.queuePendingRestart = null;
+                }
+            }
+        })();
+        this.queueProcessingPromise = run;
+        try {
+            await run;
+        } finally {
+            if (this.queueProcessingPromise === run) {
+                this.queueProcessingPromise = null;
+            }
+        }
+    }
+
+    /**
+     * Read and decide queue admission outside the SQLite write gate, then
+     * commit only the required mutations in short, bounded write chunks.
+     */
+    private async scheduleQueueChunked(): Promise<void> {
+        if (process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') {
+            return;
+        }
+
+        const now = new Date();
+        const importHandoffs = listImportPendingHandoffs();
+        if (importHandoffs.length > 0 || this.pendingImports.length > 0) {
+            await withSqliteWriteGate(() => {
+                this.reconcileImportHandoffs(importHandoffs, now);
+                this.dispatchReadyImports(now);
+            }, 'download:schedule-imports');
+        }
+
+        if (this.isPaused) {
+            this.admissionCursor = null;
+            if (DownloadWaitQueue.hasUnstartedClaims()) {
+                await withSqliteWriteGate(() => {
+                    DownloadWaitQueue.releaseUnstartedClaims();
+                }, 'download:release-unstarted');
+            }
+            return;
+        }
+
+        const hasOrphans = DownloadWaitQueue.hasOrphanClaims();
+        const hasUnclaimed = DownloadWaitQueue.hasUnclaimedDownloadCommands();
+        if (hasOrphans || hasUnclaimed) {
+            await withSqliteWriteGate(() => {
+                if (hasOrphans) DownloadWaitQueue.recoverOrphanClaims();
+                if (hasUnclaimed) DownloadWaitQueue.dropUnclaimedDownloadCommands();
+            }, 'download:cleanup-orphans');
+        }
+
+        if (importHandoffs.length >= MAX_PENDING_IMPORTS) return;
+        if (this.admissionVerificationRunning) return;
+
+        while (this.activeDownloads.size < MAX_CONCURRENT_DOWNLOADS) {
+            const activeProviders = new Set<string>();
+            for (const provider of providersNeedingReauth()) activeProviders.add(provider.toLowerCase());
+            for (const entry of this.activeDownloads.values()) {
+                activeProviders.add(entry.provider.toLowerCase());
+            }
+
+            const candidates = CommandQueueManager.getTopPendingJobsByTypes(DOWNLOAD_COMMAND_NAMES, 20);
+            let job = candidates.find((candidate) => {
+                if (activeProviders.has(this.resolvePayloadProvider(candidate.payload as DownloadCommand).toLowerCase())) {
+                    return false;
+                }
+                return DownloadWaitQueue.getByCommandId(candidate.id) != null;
+            });
+
+            if (!job) {
+                const plan = DownloadWaitQueue.planNextPage(activeProviders, this.admissionCursor);
+                this.admissionCursor = plan.nextCursor;
+
+                if (plan.reasonUpdates.length > 0) {
+                    await runGatedChunkedWrite(
+                        plan.reasonUpdates,
+                        (update) => { DownloadWaitQueue.applyAdmissionReasonUpdate(update.wait, update.reason); },
+                        25,
+                        'download:admission-reasons',
+                    );
+                }
+
+                for (const satisfied of plan.satisfiedWaits) {
+                    await withSqliteWriteGate(() => {
+                        DownloadWaitQueue.commitSatisfiedWait(satisfied);
+                    }, 'download:admission-satisfied');
+                }
+
+                if (plan.winner) {
+                    const winner = plan.winner;
+                    const claimed = await withSqliteWriteGate(
+                        () => DownloadWaitQueue.commitPlannedClaim(winner),
+                        'download:claim',
+                    );
+                    if (claimed) {
+                        job = CommandQueueManager.get(claimed.commandId) ?? undefined;
+                    }
+                } else if (plan.verificationWait) {
+                    this.admissionVerificationRunning = true;
+                    const wait = plan.verificationWait;
+                    const epoch = this.admissionEpoch;
+                    setImmediate(() => { void this.verifyWaitingFiles(wait.id, epoch, plan.nextCursor); });
+                } else if (plan.nextCursor) {
+                    this.scheduleNext(false);
+                }
+            }
+
+            if (!job) {
+                if (candidates.length > 0) {
+                    this.logBusy();
+                }
+                break;
+            }
+
+            void this.dispatchDownloadPhase(job);
+        }
     }
 
     /** One indexed read. The Deezer network probe runs only when a wait row exists and the last probe is stale. */

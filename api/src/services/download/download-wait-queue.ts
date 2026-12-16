@@ -460,6 +460,21 @@ export class DownloadWaitQueue {
     return new Map(rows.map((row) => [row.name, Number(row.count)]));
   }
 
+  /** Cheap read-only check so callers skip the write gate when no unclaimed commands exist. */
+  static hasUnclaimedDownloadCommands(): boolean {
+    return db.prepare(`
+      SELECT 1
+      FROM commands
+      WHERE name IN ('DownloadTrack', 'DownloadVideo', 'DownloadAlbum')
+        AND status = 'queued'
+        AND (NOT json_valid(payload) OR json_type(payload, '$.downloadImportHandoff') IS NULL)
+        AND id NOT IN (
+          SELECT command_id FROM DownloadQueue WHERE command_id IS NOT NULL
+        )
+      LIMIT 1
+    `).get() != null;
+  }
+
   /**
    * Waiting work lives in DownloadQueue. A queued Download* command with no
    * wait-row claim is leftover cutover/pause debris and must not age /health
@@ -596,17 +611,191 @@ export class DownloadWaitQueue {
     return waitId;
   }
 
-  static claimNextPage(excludeProviders: ReadonlySet<string> = new Set(), after: QueueRankRow | null = null): {
-    claimed: { wait: DownloadWaitRow; commandId: number } | null;
+  /**
+   * Read-only admission planning for one bounded page. Evaluates candidate
+   * acquisition plans outside the SQLite write gate so the caller can persist
+   * reason updates and the single winning claim in short, bounded write chunks.
+   */
+  static planNextPage(
+    excludeProviders: ReadonlySet<string> = new Set(),
+    after: QueueRankRow | null = null,
+  ): {
+    winner: {
+      wait: DownloadWaitRow;
+      commandName: CommandName;
+      body: AnyCommandBody;
+      refId: string;
+    } | null;
+    reasonUpdates: Array<{ wait: DownloadWaitRow; reason: AcquisitionWaitReason | null }>;
+    satisfiedWaits: Array<{
+      wait: DownloadWaitRow;
+      command: { name: CommandName; body: AnyCommandBody; refId: string };
+    }>;
     nextCursor: QueueRankRow | null;
     verificationWait?: DownloadWaitRow;
   } {
-    // Each scheduling turn admits one bounded page. The worker releases its
-    // write gate before continuing, so blocked requests cannot stall the API.
-    // Busy providers are not read at all: a long run of one provider at the
-    // head of the queue must not hide the first row of an idle provider.
-    // Every free provider contributes its own ordered page, and the merge
-    // keeps global queue order across providers.
+    const { candidates, bound } = this.readCandidatePage(excludeProviders, after);
+    const reasonUpdates: Array<{ wait: DownloadWaitRow; reason: AcquisitionWaitReason | null }> = [];
+    const satisfiedWaits: Array<{
+      wait: DownloadWaitRow;
+      command: { name: CommandName; body: AnyCommandBody; refId: string };
+    }> = [];
+
+    for (const { raw } of candidates) {
+      const wait = hydrateWaitRow(raw);
+      const provider = (wait.provider || String(wait.payload.provider || "")).toLowerCase();
+      if (provider && (excludeProviders.has(provider) || providerNeedsReauth(provider))) {
+        continue;
+      }
+
+      if (wait.plan_id != null) {
+        const plan = evaluateWaitingAcquisitionPlan(db, wait.plan_id, wait.payload, wait.provider);
+        const result = plan.status === "blocked"
+          ? plan
+          : evaluateAcquisitionDownload(db, plan.planId, { trackIds: wait.track_ids });
+
+        if (result.status === "blocked") {
+          if ((wait.payload.acquisitionWaitReason ?? null) !== result.reason) {
+            reasonUpdates.push({ wait, reason: result.reason });
+          }
+          if (result.reason === "imported_files_need_verification") {
+            return {
+              winner: null,
+              reasonUpdates,
+              satisfiedWaits,
+              nextCursor: { id: wait.id, queue_order: wait.queue_order },
+              verificationWait: wait,
+            };
+          }
+          continue;
+        }
+
+        if ((wait.payload.acquisitionWaitReason ?? null) !== null) {
+          reasonUpdates.push({ wait, reason: null });
+        }
+
+        if (result.status === "satisfied") {
+          satisfiedWaits.push({ wait, command: result.command });
+          continue;
+        }
+
+        return {
+          winner: {
+            wait,
+            commandName: result.command.name,
+            body: result.command.body,
+            refId: result.command.refId,
+          },
+          reasonUpdates,
+          satisfiedWaits,
+          nextCursor: null,
+        };
+      }
+
+      const body = {
+        ...wait.payload,
+        type: wait.media_kind,
+        provider: wait.provider ?? wait.payload.provider,
+        providerId: wait.provider_id ?? wait.payload.providerId,
+        title: wait.title ?? wait.payload.title,
+        artist: wait.artist ?? wait.payload.artist,
+        cover: wait.cover ?? wait.payload.cover,
+        quality: wait.quality ?? wait.payload.quality,
+        slot: wait.slot ?? wait.payload.slot,
+        albumId: wait.album_id ?? wait.payload.albumId,
+        album_id: wait.album_id ?? wait.payload.album_id,
+      } as AnyCommandBody;
+
+      return {
+        winner: {
+          wait,
+          commandName: wait.command_name as CommandName,
+          body,
+          refId: wait.ref_key,
+        },
+        reasonUpdates,
+        satisfiedWaits,
+        nextCursor: null,
+      };
+    }
+
+    return { winner: null, reasonUpdates, satisfiedWaits, nextCursor: bound };
+  }
+
+  static applyAdmissionReasonUpdate(wait: DownloadWaitRow, reason: AcquisitionWaitReason | null): void {
+    this.setAdmissionReason(wait, reason);
+  }
+
+  static commitSatisfiedWait(item: {
+    wait: DownloadWaitRow;
+    command: { name: CommandName; body: AnyCommandBody; refId: string };
+  }): boolean {
+    const current = this.get(item.wait.id);
+    if (!current || current.command_id != null) return false;
+    db.transaction(() => {
+      const commandId = CommandQueueManager.push(item.command.name, {
+        ...item.command.body,
+        downloadState: {
+          ...item.command.body.downloadState,
+          state: "completed",
+          progress: 100,
+          statusMessage: "Already imported; files verified",
+        },
+      }, `verified-wait:${item.wait.id}`, item.wait.priority, item.wait.trigger);
+      if (!commandId || !CommandQueueManager.complete(commandId)) {
+        throw new Error("Could not record verified acquisition completion");
+      }
+      db.prepare("DELETE FROM DownloadQueue WHERE id = ? AND command_id IS NULL").run(item.wait.id);
+    })();
+    notifyQueueChanged();
+    return true;
+  }
+
+  static commitPlannedClaim(winner: {
+    wait: DownloadWaitRow;
+    commandName: CommandName;
+    body: AnyCommandBody;
+    refId: string;
+  }): { wait: DownloadWaitRow; commandId: number } | null {
+    const current = this.get(winner.wait.id);
+    if (!current || current.command_id != null) {
+      return current?.command_id != null ? { wait: current, commandId: current.command_id } : null;
+    }
+    const provider = (current.provider || String(current.payload.provider || "")).toLowerCase();
+    if (provider && providerNeedsReauth(provider)) return null;
+
+    const commandId = CommandQueueManager.push(
+      winner.commandName,
+      winner.body,
+      winner.refId,
+      current.priority,
+      current.trigger,
+    );
+    if (commandId <= 0) {
+      this.remove(current.id);
+      return null;
+    }
+
+    db.prepare(`
+      UPDATE DownloadQueue
+      SET command_id = ?, claimed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND command_id IS NULL
+    `).run(commandId, current.id);
+
+    const claimed = this.get(current.id);
+    if (!claimed?.command_id) {
+      return { wait: { ...current, command_id: commandId }, commandId };
+    }
+    return { wait: claimed, commandId: claimed.command_id };
+  }
+
+  private static readCandidatePage(
+    excludeProviders: ReadonlySet<string>,
+    after: QueueRankRow | null,
+  ): {
+    candidates: Array<{ raw: Record<string, unknown>; rank: QueueRankRow }>;
+    bound: QueueRankRow | null;
+  } {
     const groups = (db.prepare(`
       WITH RECURSIVE grouped(name) AS (
         SELECT (SELECT LOWER(provider) FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
@@ -645,6 +834,15 @@ export class DownloadWaitQueue {
       .map((raw) => ({ raw, rank: { id: Number(raw.id), queue_order: Number(raw.queue_order) } }))
       .filter(({ rank }) => !bound || compareRank(rank, bound) <= 0)
       .sort((left, right) => compareRank(left.rank, right.rank));
+    return { candidates, bound };
+  }
+
+  static claimNextPage(excludeProviders: ReadonlySet<string> = new Set(), after: QueueRankRow | null = null): {
+    claimed: { wait: DownloadWaitRow; commandId: number } | null;
+    nextCursor: QueueRankRow | null;
+    verificationWait?: DownloadWaitRow;
+  } {
+    const { candidates, bound } = this.readCandidatePage(excludeProviders, after);
 
     for (const { raw } of candidates) {
       const wait = hydrateWaitRow(raw);
@@ -978,16 +1176,30 @@ export class DownloadWaitQueue {
     return changed;
   }
 
-  static recoverOrphanClaims(): number {
-    const hasOrphans = db.prepare(`
+  static hasOrphanClaims(): boolean {
+    return db.prepare(`
       SELECT 1
       FROM DownloadQueue dq
       LEFT JOIN commands c ON c.id = dq.command_id
       WHERE dq.command_id IS NOT NULL
         AND (c.id IS NULL OR c.status IN ('completed', 'cancelled', 'failed'))
       LIMIT 1
-    `).get();
-    if (!hasOrphans) {
+    `).get() != null;
+  }
+
+  static hasUnstartedClaims(): boolean {
+    return db.prepare(`
+      SELECT 1
+      FROM DownloadQueue dq
+      INNER JOIN commands c ON c.id = dq.command_id
+      WHERE dq.command_id IS NOT NULL
+        AND c.status = 'queued'
+      LIMIT 1
+    `).get() != null;
+  }
+
+  static recoverOrphanClaims(): number {
+    if (!this.hasOrphanClaims()) {
       return 0;
     }
 
