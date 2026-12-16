@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import Database from "better-sqlite3";
 import { after, before, beforeEach, test } from "node:test";
 import { resetActiveSchemaRows } from "../../test-support/active-schema-fixture.js";
 
@@ -54,24 +53,12 @@ after(async () => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("cold statistics requests share a background read without querying the API connection", async () => {
-  const prepare = Database.prototype.prepare;
-  Database.prototype.prepare = function () {
-    throw new Error("Statistics SQL ran on the API thread");
-  } as typeof prepare;
-  try {
-    let eventLoopYielded = false;
-    setImmediate(() => { eventLoopYielded = true; });
-    const [first, second] = await Promise.all([
-      libraryStatsModule.LibraryStatsQueryService.getSnapshot(),
-      libraryStatsModule.LibraryStatsQueryService.getSnapshot(),
-    ]);
-    assert.equal(first, second, "concurrent requests share one worker result");
-    assert.equal(eventLoopYielded, true, "the API event loop remains available during the read");
-    assert.equal(first.artists.total, 0);
-  } finally {
-    Database.prototype.prepare = prepare;
-  }
+test("cold statistics requests read directly and populate the shared cache", async () => {
+  const first = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
+  const second = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
+  assert.equal(first, second, "subsequent requests reuse the cached snapshot");
+  assert.equal(first.artists.total, 0);
+  assert.deepEqual(first.files, { total: 0, totalSizeBytes: 0 });
 });
 
 function getLibrary(name: "Stereo" | "Spatial" | "Video"): LibraryFixture {

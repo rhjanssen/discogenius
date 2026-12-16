@@ -629,6 +629,67 @@ function ensureLibraryLookupIndexes(): void {
       ON LibraryVideos(inline_track_id);
     CREATE INDEX IF NOT EXISTS idx_provider_items_entity_title
       ON ProviderItems(entity_type, title COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS idx_track_files_artist_metadata
+      ON TrackFiles(artist_metadata_id);
+    CREATE INDEX IF NOT EXISTS idx_tracks_edition_recording
+      ON Tracks(album_edition_id, recording_id);
+    CREATE INDEX IF NOT EXISTS idx_tracks_title
+      ON Tracks(title, mbid);
+    CREATE INDEX IF NOT EXISTS idx_albums_release_date
+      ON Albums((first_release_date IS NULL), first_release_date DESC, id);
+    CREATE INDEX IF NOT EXISTS idx_download_queue_unclaimed_provider
+      ON DownloadQueue(LOWER(COALESCE(provider, ''))) WHERE command_id IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_commands_download_history
+      ON commands(REPLACE(SUBSTR(COALESCE(completed_at, updated_at, started_at, created_at), 1, 19), 'T', ' ') DESC, id DESC)
+      WHERE name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')
+        AND status IN ('completed', 'failed', 'cancelled');
+    CREATE INDEX IF NOT EXISTS idx_file_mutation_journal_recovery_error
+      ON FileMutationJournal(id) WHERE recovery_error IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_cleanup_journal_recovery_error
+      ON LibraryCleanupJournal(id) WHERE recovery_error IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_artwork_mutation_journal_recovery_error
+      ON ArtworkMutationJournal(id) WHERE recovery_error IS NOT NULL;
+  `);
+  ensureLibraryFileCounters(db);
+}
+
+export function ensureLibraryFileCounters(schemaDb: Database.Database): void {
+  schemaDb.exec(`
+    CREATE TABLE IF NOT EXISTS LibraryFileCounters (
+      singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+      file_count INTEGER NOT NULL DEFAULT 0,
+      total_size_bytes INTEGER NOT NULL DEFAULT 0
+    );
+
+    INSERT OR IGNORE INTO LibraryFileCounters (singleton_id, file_count, total_size_bytes)
+    SELECT 1, COUNT(*), COALESCE(SUM(file_size), 0) FROM TrackFiles;
+
+    CREATE TRIGGER IF NOT EXISTS trg_track_files_counter_insert
+    AFTER INSERT ON TrackFiles
+    BEGIN
+      UPDATE LibraryFileCounters
+      SET file_count = file_count + 1,
+          total_size_bytes = total_size_bytes + COALESCE(NEW.file_size, 0)
+      WHERE singleton_id = 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_track_files_counter_delete
+    AFTER DELETE ON TrackFiles
+    BEGIN
+      UPDATE LibraryFileCounters
+      SET file_count = MAX(0, file_count - 1),
+          total_size_bytes = MAX(0, total_size_bytes - COALESCE(OLD.file_size, 0))
+      WHERE singleton_id = 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_track_files_counter_update_size
+    AFTER UPDATE OF file_size ON TrackFiles
+    WHEN COALESCE(OLD.file_size, 0) != COALESCE(NEW.file_size, 0)
+    BEGIN
+      UPDATE LibraryFileCounters
+      SET total_size_bytes = MAX(0, total_size_bytes - COALESCE(OLD.file_size, 0) + COALESCE(NEW.file_size, 0))
+      WHERE singleton_id = 1;
+    END;
   `);
 }
 
@@ -930,6 +991,11 @@ export function createBaselineSchemaV41(schemaDb: Database.Database = db): void 
   // Foreign key and lookup performance indexes
   schemaDb.exec("CREATE INDEX idx_mb_releases_artist_mbid ON AlbumEditions(artist_mbid)");
   schemaDb.exec("CREATE INDEX idx_mb_tracks_recording_mbid ON Tracks(recording_mbid)");
+  schemaDb.exec("CREATE INDEX idx_track_files_artist_metadata ON TrackFiles(artist_metadata_id)");
+  schemaDb.exec("CREATE INDEX idx_tracks_edition_recording ON Tracks(album_edition_id, recording_id)");
+  schemaDb.exec("CREATE INDEX idx_tracks_title ON Tracks(title, mbid)");
+  schemaDb.exec("CREATE INDEX idx_albums_release_date ON Albums((first_release_date IS NULL), first_release_date DESC, id)");
+  ensureLibraryFileCounters(schemaDb);
 }
 
 function recordDatabaseVersionState() {

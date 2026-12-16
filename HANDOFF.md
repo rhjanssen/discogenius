@@ -1,17 +1,19 @@
 # Session Handoff
 
-- **Issue**: #251 (M1: end the download-worker watchdog → terminate → relay-kick loop), branch `agent/issue-251`.
-- **Done**:
-  - Download worker liveness is in memory: the worker posts `alive` from its heartbeat timer (no SQLite wait), so a lease that expired behind another thread's writer hold no longer gets the worker terminated. Lease expiry only counts when the worker has sent nothing for a lease period.
-  - "Progress stopped" leaves out watchdog ticks where the command was queued for the SQLite writer (`isSqliteWriteMutexWaiter`) or a folder lock / HDD permit (`diskAdmissionSnapshot().waits`).
-  - Each worker generation gets its own owner prefix (`DOWNLOAD_WORKER_GENERATION_KEY` → `importWorkerInstanceId`). The watchdog terminates only for rows the current generation owns. Rows still owned by a dead generation are settled in place (`recoverInterruptedDownloadAttempts(..., flagged, onlyFlagged)`). A flagged parked handoff now counts as a repark (`IMPORT_REPARK_MAX_ATTEMPTS`) and is no longer skipped.
-  - Queue kicks are fire-and-forget. While the worker is terminating or restarting they are merged into one kick sent after the replacement is up, so no more `Failed to relay queue kick` errors.
-  - Boot now takes the restart path: `DownloadProcessorWorkerProxy.initialize()` recovers before it spawns. The worker's own startup recovery (a duplicate path) is removed.
-  - Removed dead code: `parseProviderData`, `pickNestedString`, `isActivelyImporting` (×3) and the proxy's never-set `stopping` flag. `download-processor.ts` went from 4300 to 4298 lines.
-  - New `download-worker-watchdog-loop.test.ts` (4 tests). All 4 fail on `main` with only the `spawnWorker` test seam applied. Dead-owner scenario on `main`: 5 terminations in 5 ticks and 16 relay errors; on the branch: 0 and 0.
-- **Verified**: full `yarn ci` exit 0. API: 2,933 tests, 2,930 passed, 0 failed, 3 skipped, single TAP plan (no retry pass). That is `main`'s 2,929 (2,926 passed, 0 failed, 3 skipped) plus the 4 new tests, so no test fails that passed on `main`. App: 221/221 passed. The only lint warning was already there (`ProviderAuthBanner.tsx`).
-- **Not done / open questions for PO**:
-  - We could not tell which exact row shape gave #49605 its 99 flags without the Primula DB. The fix guarantees convergence for any shape (generation scoping plus counted settlement). A read-only look at #49605's row (`worker_id`, `blocked_reason`, `progress_phase`, handoff) would confirm it.
-  - The `[HEALTH]` startup preflight in `server.ts` still runs before restart recovery, so it still reports the leases it inherited. They clear once recovery runs (covered by the boot test).
-  - The M2 writer-hold sources (`provider-auth:needs-reauth`, `download:progress`) are untouched.
-- **Live-verified**: not live-verified (cloud runner, no LAN, no production DB).
+- **Issue**: #254 (S1: fast UI reads: stats, queue, queue/details, provider, artist, system/status, track under 300 ms).
+- **Branch**: `agent/issue-254` (based on `main` `211743a7`).
+- **Done in this session**:
+  - Added O(1) trigger-maintained `LibraryFileCounters` (`file_count`, `total_size_bytes`) and additive read-path indexes in `api/src/database.ts`: `idx_track_files_artist_metadata`, `idx_tracks_edition_recording`, `idx_tracks_title`, `idx_albums_release_date`, `idx_download_queue_unclaimed_provider`, `idx_commands_download_history`, and partial recovery-error indexes on `FileMutationJournal`, `LibraryCleanupJournal`, and `ArtworkMutationJournal`.
+  - Optimized `GET /api/v1/stats` (`library-stats-reader.ts`, `library-stats-query-service.ts`) to use `LibraryFileCounters`, covering indexes, and a single-pass missing-audio count; deleted `api/src/services/music/library-stats-worker.ts`.
+  - Optimized `GET /api/v1/queue` (`download-queue-reader.ts`, `download-queue-query-service.ts`) by splitting unclaimed vs queued indexed paths and removing `MATERIALIZED` CTEs; deleted `api/src/services/download/download-queue-read-worker.ts` and dead `WAIT_QUEUE_PAGE_SQL`/`countActiveWaitRows`.
+  - Optimized `GET /api/v1/queue/history` (`download-queue-query-service.ts`) with `idx_commands_download_history` (handling both ISO `T` and space-delimited timestamps), narrowed status predicates for outcome filters, and single-query batch row fetch.
+  - Noted `GET /api/v1/queue/details` was already removed prior to S1 (`CHANGELOG.md`).
+  - Optimized `GET /api/v1/provider` (`api/src/routes/providers.ts`) with a 30 s stale-while-revalidate auth-status cache and a 150 ms remote probe budget that falls back to local state while warming the cache in the background.
+  - Optimized `GET /api/v1/artist` (`artist-query-service.ts`, `artist-statistics-service.ts`) to drive from `LibraryArtists` instead of scanning `ArtistMetadata` and eliminated the `OR CAST(metadata.id AS TEXT)` full scan in `ArtistStatisticsService.getStatisticsMap`.
+  - Optimized `GET /api/v1/system/status` (`health.ts`) by replacing `supersededAlbumFailuresCte` (`MATERIALIZED` + `AUTOMATIC COVERING INDEX`) with short-circuiting `findSupersededAlbumFailureIds` and adding partial journal indexes.
+  - Optimized `GET /api/v1/track` (`track-query-service.ts`) by removing all `WITH candidate_track_ids AS MATERIALIZED` CTEs, driving default `releaseDate` paging via `idx_albums_release_date`, and reading unfiltered counts from `TrackLibraryProjectionState` / covering indexes.
+  - Added deterministic seeded scale generator (`api/src/test-support/scale-fixture.ts`), regression tests (`api/src/routes/fast-ui-reads.test.ts`), and expanded `api/src/database/hot-query-plans.test.ts` (14/14 passing, covering all S1 paths and asserting zero `MATERIALIZE` on `track list` and `download queue`).
+  - Verified all endpoints < 300 ms p95 cold/uncached on the 168k-TrackFiles / 50k-commands seeded fixture and ran full `yarn ci` (exit 0; API: 2,936 tests — 2,933 passed, 0 failed, 3 skipped; App: 59 files, 221 passed; lint/typecheck/build green).
+- **Not done / open questions**:
+  - None for #254. Production remains stopped per `docs/roadmap/2026-12-downtime-sprint.md` (no deploy).
+- **Live-verified**: not live-verified (cloud runner, no LAN, no production DB clone).
