@@ -105,3 +105,19 @@ updated, and for M2/M3/S1 a before/after number from the measurement named in th
 | #140 stray cleanup / reconciliation re-land | Kept open, queued after M2 and S4 (backend) |
 | Product vision (#218, PR #219) | Merged |
 | #235, #227 | Closed as completed; #230, #228 closed as superseded by #252 |
+
+## Exploratory pass 1 (17 Dec 00:50, local box, seeded 168k fixture, Playwright, Chrome; 13 routes × 390/1440 × light/dark)
+
+No page errors and no layout overflow; no API call slower than 800 ms in the UI. Findings:
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| E1 | Startup lock pass in `library-user-decisions.ts` held the writer 14–23 s on every boot (correlated EXISTS, O(n²)) | High | Fixed in #263 (22.9 s → 8 ms, same rows) |
+| E2 | Queue and history rows show broken-image icons when a cover is missing | Medium | Fixed in #264 |
+| E3 | Status: tiddl badge shows "Unavailable" in green | Low | #265 |
+| E4 | Artist/album 404 shows "Failed to load" + Retry | Low | #266 |
+
+Noise, not bugs: aborted SSE streams on navigation; cover 404s, because the fixture has no images.
+Next: interaction flows (search, add artist, import, settings save, queue reorder) and agent exploratory passes (Claude: UI, Gemini: backend), one at a time once #262 and #256 are done.
+
+Owner hold (17 Dec 00:46): live-smoke.yml is disabled; no live provider calls (especially YouTube Music) until Robert lifts the hold.
