@@ -67,8 +67,7 @@ import { ErrorState } from "@/components/ui/ContentState";
 
 import {
     compactDetailActionButtonStyles,
-    detailActionGlassButtonStyles,
-    detailActionPrimaryButtonStyles,
+    detailActionButtonRadiusStyles,
 } from "@/components/media/detailActionStyles";
 import {
     ACTIVITY_REFRESH_EVENT,
@@ -303,10 +302,10 @@ const useStyles = makeStyles({
         ...compactDetailActionButtonStyles,
     },
     primaryButton: {
-        ...detailActionPrimaryButtonStyles,
+        ...detailActionButtonRadiusStyles,
     },
     transparentButton: {
-        ...detailActionGlassButtonStyles,
+        ...detailActionButtonRadiusStyles,
     },
 });
 

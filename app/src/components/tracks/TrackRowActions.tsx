@@ -18,7 +18,6 @@ import {
   Play24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
@@ -53,9 +52,6 @@ const useStyles = makeStyles({
     alignItems: "center",
     gap: tokens.spacingHorizontalXS,
   },
-  actionButton: {
-    ...glassButtonStyles,
-  },
 });
 
 export function TrackRowActions({
@@ -85,7 +81,6 @@ export function TrackRowActions({
             icon={isPlaying ? <Stop24Filled /> : <Play24 />}
             size="small"
             onClick={onPlay}
-            className={styles.actionButton}
           />
         </AppTooltip>
       ) : null}
@@ -101,7 +96,6 @@ export function TrackRowActions({
             size="small"
             disabled={isLocked}
             onClick={onToggleMonitor}
-            className={styles.actionButton}
           />
         </AppTooltip>
       ) : null}
@@ -113,7 +107,6 @@ export function TrackRowActions({
             icon={isLocked ? <LockOpen24 /> : <LockClosed24 />}
             size="small"
             onClick={onToggleLock}
-            className={styles.actionButton}
           />
         </AppTooltip>
       ) : null}
@@ -127,7 +120,6 @@ export function TrackRowActions({
             icon={<Info24 />}
             size="small"
             onClick={onShowInfo}
-            className={styles.actionButton}
           />
         </AppTooltip>
       ) : showDownload ? (
@@ -139,7 +131,6 @@ export function TrackRowActions({
             size="small"
             disabled={isDownloading || !onDownload}
             onClick={onDownload}
-            className={styles.actionButton}
           />
         </AppTooltip>
       ) : null}

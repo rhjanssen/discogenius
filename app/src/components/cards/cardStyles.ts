@@ -14,7 +14,6 @@ export const useCardStyles = makeStyles({
         // WinUI CardBackgroundFill on Mica: light ~70% white, dark much more open.
         // Alpha (not Alpha2) lets UltraBlur tint read through the card chrome.
         backgroundColor: tokens.colorNeutralBackgroundAlpha,
-        backdropFilter: "blur(10px)",
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
@@ -37,7 +36,6 @@ export const useCardStyles = makeStyles({
         "@media (forced-colors: active)": {
             backgroundColor: "Canvas",
             border: "1px solid CanvasText",
-            backdropFilter: "none",
             boxShadow: "none",
         },
     },
@@ -49,7 +47,6 @@ export const useCardStyles = makeStyles({
         flexDirection: "column",
         height: "100%",
         backgroundColor: tokens.colorNeutralBackgroundAlpha,
-        backdropFilter: "blur(10px)",
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
@@ -69,7 +66,6 @@ export const useCardStyles = makeStyles({
         "@media (forced-colors: active)": {
             backgroundColor: "Canvas",
             border: "1px solid CanvasText",
-            backdropFilter: "none",
             boxShadow: "none",
         },
     },
@@ -290,7 +286,6 @@ export const useCardStyles = makeStyles({
         alignItems: "center",
         justifyContent: "center",
         borderRadius: tokens.borderRadiusCircular,
-        backdropFilter: "blur(20px)",
         backgroundColor: tokens.colorNeutralBackgroundAlpha,
         border: "none",
         padding: 0,

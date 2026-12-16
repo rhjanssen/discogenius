@@ -1,5 +1,5 @@
-import { makeStyles, shorthands } from "@fluentui/react-components";
-import { UltraBlurColors } from "@/ultrablur/colors";
+import { makeStyles, shorthands, tokens } from "@fluentui/react-components";
+import { UltraBlurColors, ultraBlurFallbackMedia } from "@/ultrablur/colors";
 import { renderUltraBlurDataUrl } from "@/ultrablur/renderUltraBlurBitmap";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -12,6 +12,7 @@ const useStyles = makeStyles({
     bottom: 0,
     zIndex: 0,
     pointerEvents: "none",
+    backgroundColor: tokens.colorNeutralBackground2,
     ...shorthands.overflow("hidden"),
   },
   layer: {
@@ -25,7 +26,7 @@ const useStyles = makeStyles({
     "@media (prefers-reduced-motion: reduce)": {
       willChange: "auto",
     },
-    "@media (forced-colors: active)": {
+    [ultraBlurFallbackMedia]: {
       display: "none",
     },
   },
@@ -139,10 +140,7 @@ export function UltraBlurBackground(props: UltraBlurBackgroundProps) {
   }, [imageUrl, reduceMotion, transitionMs]);
 
   return (
-    <div
-      className={styles.container}
-      style={{ backgroundColor: isDarkMode ? "#12151c" : "#ffffff" }}
-    >
+    <div className={styles.container}>
       {backUrl && (
         <div
           className={styles.layer}

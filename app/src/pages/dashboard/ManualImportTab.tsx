@@ -36,8 +36,7 @@ import { DataGrid, type DataGridColumn } from '@/components/DataGrid';
 import { MediaTypeBadge } from '@/components/ui/MediaTypeBadge';
 import { EmptyState } from '@/components/ui/ContentState';
 import { DataGridSkeleton } from '@/components/ui/LoadingSkeletons';
-import { glassButtonStyles, glassDangerButtonStyles, glassPrimaryButtonStyles } from '@/components/ui/glassButtonStyles';
-import { glassSurfaceStyles } from '@/components/ui/glassSurfaceStyles';
+import { layerSurfaceStyles } from '@/components/ui/layerSurfaceStyles';
 import { useDelayedVisible } from '@/hooks/useDelayedVisible';
 import { useGlobalEvents } from '@/hooks/useGlobalEvents';
 import { useSelectableCollection } from '@/hooks/useSelectableCollection';
@@ -128,7 +127,7 @@ const useStyles = makeStyles({
         gap: tokens.spacingHorizontalM,
         flexWrap: 'wrap',
         padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 72%, transparent)`,
         borderRadius: tokens.borderRadiusLarge,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
@@ -181,7 +180,7 @@ const useStyles = makeStyles({
         paddingRight: tokens.spacingHorizontalS,
     },
     tableShell: {
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 72%, transparent)`,
         borderRadius: tokens.borderRadiusLarge,
         width: '100%',
@@ -360,18 +359,12 @@ const useStyles = makeStyles({
         justifyContent: 'flex-end',
         flexWrap: 'nowrap',
     },
-    actionButton: {
-        ...glassButtonStyles,
-    },
-    primaryActionButton: {
-        ...glassPrimaryButtonStyles,
-    },
     actionCell: {
         minWidth: 0,
         overflow: 'hidden',
     },
     destructiveButton: {
-        ...glassDangerButtonStyles,
+        color: tokens.colorStatusDangerForeground1,
     },
 });
 
@@ -801,7 +794,6 @@ const ManualImportTab = () => {
                 icon={<Search24 />}
                 title={row.kind === 'group' ? 'Review grouped files' : 'Search mapping'}
                 aria-label={`Review ${row.title}`}
-                className={styles.actionButton}
                 disabled={row.ignored || mutationPending}
                 onClick={(event) => {
                     event.stopPropagation();
@@ -815,7 +807,6 @@ const ManualImportTab = () => {
                     icon={<Eye24 />}
                     title="Restore file"
                     aria-label={`Restore ${row.title}`}
-                    className={styles.actionButton}
                     disabled={mutationPending}
                     onClick={(event) => {
                         event.stopPropagation();
@@ -829,7 +820,6 @@ const ManualImportTab = () => {
                     icon={<EyeOff24 />}
                     title="Ignore file"
                     aria-label={`Ignore ${row.title}`}
-                    className={styles.actionButton}
                     disabled={mutationPending}
                     onClick={(event) => {
                         event.stopPropagation();
@@ -851,7 +841,7 @@ const ManualImportTab = () => {
                 }}
             />
         </div>
-    ), [mutationPending, runRowAction, styles.actionButton, styles.actionGroup, styles.destructiveButton]);
+    ), [mutationPending, runRowAction, styles.actionGroup, styles.destructiveButton]);
 
     const columns = useMemo<DataGridColumn<DisplayRow>[]>(() => [
         {
@@ -1074,7 +1064,6 @@ const ManualImportTab = () => {
                             <Button
                                 appearance={showIgnored ? 'primary' : 'outline'}
                                 size="small"
-                                className={showIgnored ? styles.primaryActionButton : styles.actionButton}
                                 onClick={() => setShowIgnored((current) => !current)}
                             >
                                 {showIgnored ? 'Hide Ignored' : `Show Ignored (${ignoredCount})`}
@@ -1090,7 +1079,6 @@ const ManualImportTab = () => {
                                         appearance="subtle"
                                         size="small"
                                         icon={<EyeOff24 />}
-                                        className={styles.actionButton}
                                         disabled={mutationPending}
                                         onClick={() => runBulkAction(selectedFileIds.filter((id) => selectedFiles.some((file) => file.id === id && !file.ignored)), 'ignore')}
                                     >
@@ -1102,7 +1090,6 @@ const ManualImportTab = () => {
                                         appearance="subtle"
                                         size="small"
                                         icon={<Eye24 />}
-                                        className={styles.actionButton}
                                         disabled={mutationPending}
                                         onClick={() => runBulkAction(selectedFileIds.filter((id) => selectedFiles.some((file) => file.id === id && file.ignored)), 'unignore')}
                                     >

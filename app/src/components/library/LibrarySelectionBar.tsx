@@ -1,8 +1,8 @@
 import type { ReactElement } from "react";
 import { Button, Badge, Overflow, OverflowItem, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { layerTokens } from "@/theme/theme";
 import { ActionOverflowMenu } from "@/components/overflow/ActionOverflowMenu";
 import { AppTooltip } from "@/components/ui/AppTooltip";
-import { glassButtonStyles, glassPrimaryButtonStyles } from "@/components/ui/glassButtonStyles";
 import { collectionActionSurfacePadding } from "@/components/ui/sharedLayoutStyles";
 
 export interface LibrarySelectionAction {
@@ -32,11 +32,9 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     flexWrap: "nowrap",
     padding: collectionActionSurfacePadding,
-    backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 72%, transparent)`,
+    backgroundColor: layerTokens.colorLayerFill,
     borderRadius: tokens.borderRadiusLarge,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    backdropFilter: "blur(18px)",
-    WebkitBackdropFilter: "blur(18px)",
     "@media (min-width: 600px)": {
       gap: tokens.spacingHorizontalM,
     },
@@ -82,12 +80,6 @@ const useStyles = makeStyles({
       display: "inline",
     },
   },
-  glassButton: {
-    ...glassButtonStyles,
-  },
-  primaryButton: {
-    ...glassPrimaryButtonStyles,
-  },
 });
 
 export function LibrarySelectionBar({
@@ -108,7 +100,7 @@ export function LibrarySelectionBar({
           {selectedCount}
         </Badge>
         <Button
-          className={mergeClasses(styles.metaButton, styles.glassButton)}
+          className={styles.metaButton}
           appearance="subtle"
           size="small"
           onClick={onSelectAllVisible}
@@ -117,7 +109,6 @@ export function LibrarySelectionBar({
           Select all
         </Button>
         <Button
-          className={styles.glassButton}
           appearance="subtle"
           size="small"
           onClick={onClearSelection}
@@ -138,7 +129,6 @@ export function LibrarySelectionBar({
               icon={action.icon}
               disabled={action.disabled}
               onClick={action.onClick}
-              className={action.appearance === "primary" ? styles.primaryButton : styles.glassButton}
             >
               <span className={styles.actionLabel}>{action.label}</span>
             </Button>

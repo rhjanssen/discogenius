@@ -47,7 +47,6 @@ import {
 } from "@fluentui/react-icons";
 import type { ReactElement } from "react";
 import FilterMenu, { type ProviderFilterOption } from "@/components/FilterMenu";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 import type { StatusFilters } from "@/utils/statusFilters";
 import type { StreamingProviderStatus } from "@/services/api";
 import { ResponsiveStockTabList } from "@/components/ui/StockTabList";
@@ -140,7 +139,6 @@ const useStyles = makeStyles({
     },
   },
   menuButtonIconOnly: {
-    ...glassButtonStyles,
     minHeight: "36px",
     "@media (max-width: 1199px)": {
       minHeight: "40px",

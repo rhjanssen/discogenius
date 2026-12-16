@@ -1,5 +1,6 @@
 import { createLightTheme, createDarkTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
+import { rgba } from "@/ultrablur/color";
 
 export const discogeniusLogoColor = {
     Orange: "#fc7134",
@@ -170,17 +171,32 @@ export const tidalBadgeColorLight = {
     SpatialBackground: "#ededed",
 } as const;
 
+/**
+ * WinUI LayerFillColorDefault over UltraBlur: `colorNeutralBackground1` at this
+ * opacity. The UltraBlur contrast test gates these values.
+ */
+export const layerFillAlpha = { light: 0.85, dark: 0.7 } as const;
+
+/** The one custom token: Fluent ships no alpha step of Background1 at layer opacity. */
+export type DiscogeniusTheme = Theme & { colorLayerFill: string };
+
+export const layerTokens = { colorLayerFill: "var(--colorLayerFill)" } as const;
+
+function withLayerFill(theme: Theme, mode: "light" | "dark"): DiscogeniusTheme {
+    return { ...theme, colorLayerFill: rgba(theme.colorNeutralBackground1, layerFillAlpha[mode]) };
+}
+
 // Keep Fluent's distinct text, fill and interaction steps. Making all of them
 // the bright logo color drops white button labels below readable contrast.
-export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "dark"): Theme {
-    if (mode === "light") return createLightTheme(brand);
-    return {
+export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "dark"): DiscogeniusTheme {
+    if (mode === "light") return withLayerFill(createLightTheme(brand), mode);
+    return withLayerFill({
         ...createDarkTheme(brand),
         colorBrandForeground1: brand[110],
         colorBrandForeground2: brand[120],
-    };
+    }, mode);
 }
 
-export const lightTheme: Theme = createDiscogeniusTheme(discogeniusOrangeTheme, "light");
+export const lightTheme: DiscogeniusTheme = createDiscogeniusTheme(discogeniusOrangeTheme, "light");
 
-export const darkTheme: Theme = createDiscogeniusTheme(discogeniusOrangeTheme, "dark");
+export const darkTheme: DiscogeniusTheme = createDiscogeniusTheme(discogeniusOrangeTheme, "dark");

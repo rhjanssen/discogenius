@@ -1,6 +1,5 @@
 import type { MouseEvent, ReactElement } from "react";
 import { Button, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 
 export interface LibraryRowActionItem {
@@ -29,9 +28,6 @@ const useStyles = makeStyles({
     width: "max-content",
     maxWidth: "100%",
   },
-  actionButton: {
-    ...glassButtonStyles,
-  },
 });
 
 export function LibraryRowActions({ actions, className }: LibraryRowActionsProps) {
@@ -47,7 +43,6 @@ export function LibraryRowActions({ actions, className }: LibraryRowActionsProps
             icon={action.icon}
             disabled={action.disabled}
             onClick={action.onClick}
-            className={styles.actionButton}
           />
         </AppTooltip>
       ))}

@@ -45,7 +45,6 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackgroundAlpha,
     color: tokens.colorNeutralForeground1,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-    backdropFilter: "blur(20px)",
     fontSize: tokens.fontSizeBase200,
     fontWeight: tokens.fontWeightSemibold,
   },
@@ -57,7 +56,6 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackgroundAlpha,
     color: tokens.colorNeutralForeground2,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-    backdropFilter: "blur(20px)",
   },
   placeholder: {
     width: "100%",

@@ -27,3 +27,9 @@ export function getThemeDefaultColors(isDarkMode: boolean): UltraBlurColors {
     bottomRight: "#00bddf",
   };
 }
+
+/**
+ * Users who ask for less transparency, or forced colours, get a flat
+ * `colorNeutralBackground2` base and opaque layers instead of the bitmap.
+ */
+export const ultraBlurFallbackMedia = "@media (prefers-reduced-transparency: reduce), (forced-colors: active)";

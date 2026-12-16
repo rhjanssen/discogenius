@@ -5,8 +5,6 @@ import {
   MenuList,
   MenuPopover,
   MenuTrigger,
-  makeStyles,
-  mergeClasses,
   useIsOverflowItemVisible,
   useOverflowMenu,
 } from "@fluentui/react-components";
@@ -15,7 +13,6 @@ import {
   MoreHorizontal24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 
 const MoreHorizontal24 = bundleIcon(MoreHorizontal24Filled, MoreHorizontal24Regular);
 
@@ -38,14 +35,7 @@ const OverflowMenuItem = ({ action }: { action: OverflowAction }) => {
   );
 };
 
-const useStyles = makeStyles({
-  moreButton: {
-    ...glassButtonStyles,
-  },
-});
-
 export const ActionOverflowMenu = ({ actions, className, iconOnly = false }: { actions: OverflowAction[]; className?: string; iconOnly?: boolean }) => {
-  const styles = useStyles();
   const { ref, isOverflowing } = useOverflowMenu<HTMLButtonElement>();
   if (!isOverflowing) return null;
   return (
@@ -56,7 +46,7 @@ export const ActionOverflowMenu = ({ actions, className, iconOnly = false }: { a
           appearance="subtle"
           icon={<MoreHorizontal24 />}
           aria-label="More actions"
-          className={mergeClasses(styles.moreButton, className)}
+          className={className}
         >
           {iconOnly ? undefined : "More"}
         </Button>

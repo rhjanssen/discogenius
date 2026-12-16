@@ -67,10 +67,10 @@ import { useProviderConnection } from "@/hooks/useProviderConnection";
 import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import {
     compactDetailActionButtonStyles,
-    detailActionGlassButtonStyles,
+    detailActionButtonRadiusStyles,
     detailActionMobileOverflowRowStyles,
 } from "@/components/media/detailActionStyles";
-import { glassSurfaceStyles } from "@/components/ui/glassSurfaceStyles";
+import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
 import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
 
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
@@ -198,7 +198,7 @@ const useStyles = makeStyles({
         color: "var(--dg-accent-videos)",
     },
     statCard: {
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
         display: "flex",
         flexDirection: "column",
@@ -224,7 +224,7 @@ const useStyles = makeStyles({
     },
     headerActionButton: {
         ...compactDetailActionButtonStyles,
-        ...detailActionGlassButtonStyles,
+        ...detailActionButtonRadiusStyles,
         minWidth: 0,
         "@media (min-width: 768px)": {
             ...compactDetailActionButtonStyles["@media (min-width: 768px)"],
@@ -287,7 +287,7 @@ const useStyles = makeStyles({
         gap: tokens.spacingVerticalM,
     },
     queueActionButton: {
-        ...detailActionGlassButtonStyles,
+        ...detailActionButtonRadiusStyles,
         flexShrink: 0,
         whiteSpace: "nowrap",
         "@media (max-width: 639px)": {
