@@ -8,10 +8,7 @@ import { encodeLosslessAsFlac, probeLosslessSource, readCarriedReplayGain } from
 import { AudioTagService, type RetagApplyResult } from "./audio-tag-service.js";
 import {
   assertUnchanged,
-  copyIntoPlace,
-  filePassScratchRoot,
   stampOf,
-  withJobScratch,
 } from "./file-pass-pool.js";
 import { readFlacStreamInfo } from "./flac-stream-info.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
@@ -173,39 +170,39 @@ export async function convertLibraryLosslessFile(
     if (owner) return { status: "skipped", reason: `${path.basename(target)} belongs to file #${owner.id}` };
   }
   const folder = path.dirname(source);
-  const passDir = options.scratchDir ?? path.join(filePassScratchRoot(), "lossless");
+  const stamp = stampOf(source);
+  const replayGain = recompress ? null : await readCarriedReplayGain(source);
+  // Encode directly to a hidden temp file next to `target` (same dataset) so
+  // replacement is an atomic same-filesystem rename with zero config/tmp churn.
+  const encoded = await encodeLosslessAsFlac(source, stream, {
+    isCancelled: options.isCancelled,
+    lowPriority: true,
+  });
 
-  const written = await withJobScratch(passDir, async (jobDir) => {
-    const scratchSource = path.join(jobDir, `source${path.extname(source).toLowerCase()}`);
-    const scratchTarget = path.join(jobDir, "output.flac");
-
-    const stamp = await withAlbumFolder(folder, meta, () => withHddIoPermit(meta, async () => {
-      const sourceStamp = stampOf(source);
-      fs.copyFileSync(source, scratchSource);
-      return sourceStamp;
-    }));
-
-    const replayGain = recompress ? null : await readCarriedReplayGain(scratchSource);
-    const encoded = await encodeLosslessAsFlac(scratchSource, stream, {
-      isCancelled: options.isCancelled,
-      outputPath: scratchTarget,
-      lowPriority: true,
-    });
+  let written: { filePath: string; savedBytes: number } | null = null;
+  try {
     const encodedSize = fs.statSync(encoded.temporaryPath).size;
 
     if (recompress && !recompressWorthIt(stamp.size, encodedSize)) {
+      fs.rmSync(encoded.temporaryPath, { force: true });
       await withSqliteWriteGate(() => db.prepare(`UPDATE TrackFiles SET flac_level8_checked = 1
         WHERE id = ? AND file_path = ? AND file_size IS ?`).run(fileId, row.file_path, stamp.size), "flac-level8:checked");
-      return null;
+      return { status: "skipped", reason: "level 8 saves less than the threshold" };
     }
 
-    return withAlbumFolder(folder, meta, async () => {
+    written = await withAlbumFolder(folder, meta, async () => {
       const stat = await withHddIoPermit(meta, async () => {
         assertUnchanged(source, stamp);
         if (!recompress && fs.existsSync(target) && readFlacStreamInfo(target).md5 !== encoded.md5) {
           throw new Error(`Refusing to overwrite ${target}: it holds different audio`);
         }
-        copyIntoPlace(encoded.temporaryPath, target);
+        const fd = fs.openSync(encoded.temporaryPath, "r+");
+        try {
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        fs.renameSync(encoded.temporaryPath, target);
         return fs.statSync(target);
       });
       const bitrate = row.duration && row.duration > 0 ? Math.round((stat.size * 8) / row.duration / 1000) : null;
@@ -259,7 +256,11 @@ export async function convertLibraryLosslessFile(
       await withHddIoPermit(meta, async () => fs.rmSync(source, { force: true }));
       return { filePath: target, savedBytes: stamp.size - stat.size };
     });
-  });
+  } finally {
+    if (fs.existsSync(encoded.temporaryPath)) {
+      fs.rmSync(encoded.temporaryPath, { force: true });
+    }
+  }
   if (!written) return { status: "skipped", reason: "level 8 saves less than the threshold" };
   if (recompress) return { status: "recompressed", ...written };
 
