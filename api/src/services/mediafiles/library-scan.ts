@@ -41,7 +41,7 @@ import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity
 import {
     queueArtistWorkflow,
 } from "../music/artist-workflow.js";
-import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
+import { computeFileSha256, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { libraryMetadataBackfillService, type MetadataFillResult } from "./library-metadata-backfill.js";
 import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurrent.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
@@ -1814,7 +1814,7 @@ export class DiskScanService {
      */
     private static async updateChangedFiles(artistId: string): Promise<{ updated: number }> {
         const rows = db.prepare(`
-      SELECT id, file_path, relative_path, library_root, file_size, modified_at, file_type
+      SELECT id, file_path, relative_path, library_root, file_size, modified_at, file_hash, file_type
       FROM TrackFiles
       WHERE artist_metadata_id = ?
     `).all(artistId) as Array<{
@@ -1824,6 +1824,7 @@ export class DiskScanService {
             library_root: string;
             file_size: number | null;
             modified_at: string | null;
+            file_hash: string | null;
             file_type: string;
         }>;
 
@@ -1842,24 +1843,39 @@ export class DiskScanService {
             const sizeChanged = row.file_size !== null && row.file_size !== stats.size;
             const mtimeChanged = row.modified_at !== null && row.modified_at !== currentMtime;
 
-            if (sizeChanged || mtimeChanged) {
-                await withSqliteWriteGate(() => db.prepare(`
+            if (!sizeChanged && !mtimeChanged) {
+                verifiedIds.push(row.id);
+                continue;
+            }
+
+            // If size is identical and a content hash was recorded at import,
+            // verify by hash before invalidating byte facts (e.g. mtime-only touch).
+            if (!sizeChanged && row.file_hash?.startsWith("sha256:")) {
+                const currentHash = await computeFileSha256(resolvedPath);
+                if (currentHash === row.file_hash) {
+                    await withSqliteWriteGate(() => db.prepare(`
           UPDATE TrackFiles
-          SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP, ${CLEAR_BYTE_FACTS_SQL}
+          SET modified_at = ?, verified_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(currentMtime, row.id), "scan:verified-file-facts");
+                    continue;
+                }
+            }
+
+            await withSqliteWriteGate(() => db.prepare(`
+          UPDATE TrackFiles
+          SET file_size = ?, modified_at = ?, file_hash = NULL, verified_at = CURRENT_TIMESTAMP, ${CLEAR_BYTE_FACTS_SQL}
           WHERE id = ?
         `).run(stats.size, currentMtime, row.id), "scan:changed-file-facts");
-                LibraryFilesService.emitFileUpgraded({
-                    libraryFileId: row.id,
-                    artistId,
-                    fileType: row.file_type,
-                    filePath: resolvedPath,
-                    libraryRoot: row.library_root,
-                    reason: "scan-file-changed",
-                });
-                updated++;
-            } else {
-                verifiedIds.push(row.id);
-            }
+            LibraryFilesService.emitFileUpgraded({
+                libraryFileId: row.id,
+                artistId,
+                fileType: row.file_type,
+                filePath: resolvedPath,
+                libraryRoot: row.library_root,
+                reason: "scan-file-changed",
+            });
+            updated++;
         }
 
         if (verifiedIds.length > 0) {

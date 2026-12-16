@@ -428,7 +428,12 @@ test("the compression report measures the real level-8 saving on a sample", need
   assert.ok(result.level8Bytes < result.sampleBytes, "level 8 is smaller than level 0");
   assert.match(result.summary, /Re-encoded \d+ of \d+ FLAC files at level 8/);
   assert.deepEqual(fs.readFileSync(light), before, "the report writes nothing to the library");
-  assert.deepEqual(fs.readdirSync(path.join(tempDir, "report-scratch")), [], "scratch is cleaned up");
+  assert.equal(fs.existsSync(path.join(tempDir, "report-scratch")), false, "no scratch dir churn is created");
+  assert.deepEqual(
+    fs.readdirSync(folder).filter((name) => name.startsWith(".discogenius-")),
+    [],
+    "sibling temp files are cleaned up",
+  );
 });
 
 test("a staged download repacks ALAC as <stem>.flac and returns the ReplayGain it carried", needsFlac, async () => {
@@ -572,7 +577,12 @@ test("an encoder that produces different audio leaves the original untouched and
     await assert.rejects(conversion.convertLibraryLosslessFile(victim.id, meta, { scratchDir }), /verification failed/);
 
     assert.deepEqual(fs.readFileSync(victim.file), bytes);
-    assert.deepEqual(fs.readdirSync(scratchDir), [], "the job scratch directory is removed after the failure");
+    assert.equal(fs.existsSync(scratchDir), false, "no scratch dir churn is created");
+    assert.deepEqual(
+      fs.readdirSync(path.dirname(victim.file)).filter((name) => name.startsWith(".discogenius-")),
+      [],
+      "sibling temp files are removed after the failure",
+    );
     assert.equal((db.prepare("SELECT flac_level8_checked AS c FROM TrackFiles WHERE id = ?").get(victim.id) as { c: number | null }).c, null);
   } finally {
     if (previous === undefined) delete process.env.FLAC_PATH;

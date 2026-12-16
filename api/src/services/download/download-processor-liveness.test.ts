@@ -87,7 +87,7 @@ test('a maintenance checkpoint relays disk availability to the dedicated downloa
     const proxy = new DownloadProcessorWorkerProxy() as any;
     proxy.initialized = true;
     let kicks = 0;
-    proxy.kickQueue = () => { kicks++; };
+    proxy.processQueue = async () => { kicks++; };
     const events = [AppEvent.COMMAND_UPDATED, AppEvent.COMMAND_ADDED, AppEvent.QUEUE_CLEARED];
     const before = new Map(events.map(event => [event, appEvents.listeners(event)]));
     try {
@@ -386,7 +386,7 @@ test("a tag-rule phase that ticks per file is not poisoned while the percent sta
 
 test("a stuck tag-rule phase is stopped and the import is resumed", async () => {
     const id = pushTrack("tag-stuck");
-    const owner = "download-attempt:tag-stuck";
+    const owner = "download-attempt:current:tag-stuck";
     claim(id, owner);
     CommandQueueManager.updateState(id, {
         workerId: owner,
@@ -421,6 +421,7 @@ test("a stuck tag-rule phase is stopped and the import is resumed", async () => 
 
     let terminations = 0;
     const proxy = new DownloadProcessorWorkerProxy() as any;
+    proxy.workerGeneration = 'current';
     proxy.worker = {
         terminate: async () => {
             terminations += 1;
@@ -545,7 +546,7 @@ test('heartbeats renew active download, import-pending, and active-import leases
 
 test('watchdog terminates a heartbeating worker whose command stopped making progress', async () => {
     const id = pushTrack('hung');
-    const owner = 'download-attempt:hung';
+    const owner = 'download-attempt:current:hung';
     claim(id, owner);
     db.prepare(`
         UPDATE commands
@@ -557,6 +558,7 @@ test('watchdog terminates a heartbeating worker whose command stopped making pro
 
     let terminations = 0;
     const proxy = new DownloadProcessorWorkerProxy() as any;
+    proxy.workerGeneration = 'current';
     proxy.worker = {
         terminate: async () => {
             terminations += 1;
@@ -767,7 +769,7 @@ test('watchdog does not kill a worker while another writer holds SQLite', async 
 
 test('watchdog does not kill a worker sitting out a provider rate-limit retry after', async () => {
     const id = pushTrack('rate-limit-watchdog');
-    const owner = 'download-attempt:rate-limit-watchdog';
+    const owner = 'download-attempt:current:rate-limit-watchdog';
     claim(id, owner);
     db.prepare(`
         UPDATE commands
@@ -780,6 +782,7 @@ test('watchdog does not kill a worker sitting out a provider rate-limit retry af
 
     let terminations = 0;
     const proxy = new DownloadProcessorWorkerProxy() as any;
+    proxy.workerGeneration = 'current';
     proxy.worker = {
         terminate: async () => {
             terminations += 1;
