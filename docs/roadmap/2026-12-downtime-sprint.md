@@ -56,11 +56,23 @@ and Gemini (`agent:gemini`), **one at a time**, medium effort. No Cursor cloud a
 | C3 | `history_events` retention/pruning and the lean provenance columns (#243 §7). |
 | C4 | Fold the executor pass-through wrappers and wake the executor on enqueue instead of polling every 250 ms. |
 
-## Order of work
+## Order of work and agent routing
 
-M1 → M2 → M3 run in sequence (they touch the same download/import code; one agent at a
-time). S1 and S2 can go to the other agent only after the current one has opened its PR.
-S3 is small and can be done by the PO directly. M4 closes the week.
+Robert (16 Dec): the UI feels clunky partly because the functionality under it is not there
+yet. Backend, DB and file-I/O work therefore comes first or runs in parallel, and UI polish
+builds on it.
+
+1. **Foundation (now, in parallel on separate code areas):** M1 worker liveness
+   (download processor), M3 write-once import (organizer/file I/O). Then M2 writer-gate
+   budget, then S1 fast reads (the UI's data layer). S4 sidecars follows M3.
+2. **UI on top (starts once S1's PR is open):** S2 (U1 foundations + U2 shell), then C1
+   (templates, Album page). Pages that depend on slow endpoints wait for S1.
+3. **M4 release gate** closes the week. No deploy until Robert says so.
+
+Routing: **Gemini** (Antigravity, medium) for backend/stability/efficiency issues and as
+second reviewer of UI PRs; **Claude** (Opus, medium) for GUI/Fluent issues. One agent per
+issue at a time; no Cursor. Exception: M1 was already started on Claude before the
+routing rule; it finishes there and Gemini reviews it.
 
 ## Test approach
 
