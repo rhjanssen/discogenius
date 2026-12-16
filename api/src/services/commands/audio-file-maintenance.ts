@@ -21,7 +21,7 @@ import {
 } from "../mediafiles/replaygain-backfill.js";
 import { countPendingLyricsFiles, listPendingLyricsFileIds, lyricsStateKey, reconcileLyricsBatch } from "../mediafiles/lyrics-reconcile.js";
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
-import { filePassWorkerCount, PassProgress, preparePassScratch, runPool } from "../mediafiles/file-pass-pool.js";
+import { filePassWorkerCount, PassProgress, runPool } from "../mediafiles/file-pass-pool.js";
 import { notifyMediaServersForPaths } from "../media-servers/media-server-notifier.js";
 import { hasPendingImportHandoff } from "./import-admission.js";
 
@@ -85,7 +85,6 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
     return;
   }
   const meta: DiskAdmissionMeta = { role: "other", commandId: job.id, reason: "store lossless as FLAC" };
-  const scratchDir = preparePassScratch("lossless");
   const workers = filePassWorkerCount(libraryRoots());
   const progress = new PassProgress(
     (convert ? countLosslessSourceFiles() : 0) + (recompress ? countUncheckedFlacFiles() : 0),
@@ -107,7 +106,7 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
     await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("Lossless storage pass cancelled");
     try {
-      const outcome = await convertLibraryLosslessFile(id, meta, { isCancelled: () => cancelled(job), scratchDir });
+      const outcome = await convertLibraryLosslessFile(id, meta, { isCancelled: () => cancelled(job) });
       if (outcome.status === "skipped") {
         skipped += 1;
       } else {
@@ -180,7 +179,6 @@ export async function runBackfillReplayGain(job: CommandModel, context: Schedule
     return;
   }
   const meta: DiskAdmissionMeta = { role: "other", commandId: job.id, reason: "measure ReplayGain" };
-  const scratchDir = preparePassScratch("replaygain");
   const workers = filePassWorkerCount(libraryRoots());
   const progress = new PassProgress(countPendingReplayGainAlbums(), "albums");
   let files = 0;
@@ -200,7 +198,7 @@ export async function runBackfillReplayGain(job: CommandModel, context: Schedule
     await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("ReplayGain backfill cancelled");
     try {
-      files += await backfillAlbumReplayGain(editionId, meta, () => cancelled(job), { scratchDir });
+      files += await backfillAlbumReplayGain(editionId, meta, () => cancelled(job));
     } catch (error) {
       if (cancelled(job)) throw error;
       failures.push(`edition ${editionId}: ${errorText(error)}`);
@@ -220,7 +218,6 @@ export async function runCheckFlacCompression(job: CommandModel, context: Schedu
   context.updateCommandDescription({ progress: 5, description: "Re-encoding a sample of library FLAC files at level 8" });
   const report = await buildFlacCompressionReport({
     meta: { role: "other", commandId: job.id, reason: "check FLAC compression" },
-    scratchDir: preparePassScratch("flac-report"),
     workers: filePassWorkerCount(libraryRoots()),
     isCancelled: () => cancelled(job),
   });

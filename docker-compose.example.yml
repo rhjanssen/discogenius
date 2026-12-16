@@ -34,10 +34,14 @@ services:
       - ./config:/config
       # SQLite database on Docker-managed storage; never a host bind mount.
       - db:/data
-      # Transient download/import workspace (optional but recommended)
+      # Optional fallback download workspace. Discogenius stages downloads in
+      # `<library>/.discogenius-staging` on the same filesystem as each target
+      # library root so ZFS/TrueNAS datasets rename atomically without
+      # cross-dataset copies. `/downloads` is only used if a library root is
+      # not writable.
       - ./downloads:/downloads
-      # Library directory
-      # You can map these individually to different NAS shares if needed
+      # Library directory — must be writable for same-filesystem staging & import.
+      # You can map these individually to different NAS shares / ZFS datasets if needed.
       - ./library:/library
       # - /path/to/nas/stereo:/library/stereo-music
       # - /path/to/nas/spatial:/library/spatial-music

@@ -690,6 +690,8 @@ interface PreparedImportQuality {
     importedQuality: string;
     /** ReplayGain the ALAC source carried before its FLAC repack. */
     replayGain?: CarriedReplayGain | null;
+    /** True when the staged file was encoded as level-8 FLAC during import prep. */
+    repackedToFlac?: boolean;
 }
 
 async function prepareWorkspaceForLibraryProfile(
@@ -773,6 +775,7 @@ async function prepareWorkspaceForLibraryProfile(
             sourceQuality: decision.sourceQuality,
             importedQuality: decision.importedQuality,
             replayGain: repacked?.replayGain ?? null,
+            repackedToFlac: repacked !== null,
         });
     }
     return outcomes;
@@ -1602,6 +1605,11 @@ export class DownloadedTracksImportService {
                 statusMessage: "Importing downloaded files",
                 state: "importing",
             });
+            const repackedFlacTrackKeys = new Set<string>(
+                [...preparedImportQuality.entries()]
+                    .filter(([, outcome]) => outcome.repackedToFlac)
+                    .map(([key]) => key),
+            );
             organizeResult = await OrganizerService.organizeDownload({
                 type,
                 libraryId: job.payload.libraryId ?? null,
@@ -1618,6 +1626,7 @@ export class DownloadedTracksImportService {
                 volumeNumber: job.payload.volumeNumber ?? null,
                 trackOffers: Array.isArray(job.payload.trackOffers) ? job.payload.trackOffers : undefined,
                 downloadPath,
+                repackedFlacTrackKeys: repackedFlacTrackKeys.size > 0 ? repackedFlacTrackKeys : undefined,
                 onProgress: (progress) => {
                     // Organizer progress is emitted before each album track move
                     // and after a completed track. Those are safe boundaries:
@@ -2059,9 +2068,13 @@ export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): 
         console.warn(`[ImportEnrichment] Lyrics failed for ${fileIds.length} imported file(s):`, error);
     }
     const metadataConfig = Config.getMetadataConfig();
-    if (isAudioTagMaintenanceEnabled(metadataConfig, Config.getQualityConfig())) {
+    const qualityConfig = Config.getQualityConfig();
+    if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)) {
+        const hasNewLyricsToEmbed = qualityConfig.embed_lyrics === true
+            && lyricResult !== null
+            && lyricResult.lyricsByProviderMedia.size > 0;
         const retagResult = await AudioTagService.apply(fileIds, {
-            includeExternalLyrics: lyricResult !== null,
+            includeExternalLyrics: hasNewLyricsToEmbed,
             lyricsByProviderMedia: lyricResult?.lyricsByProviderMedia,
         });
         assertImportedAudioTagsApplied(retagResult, `${fileIds.length} imported file(s)`);

@@ -134,6 +134,35 @@ is synchronous). It copies the part that actually prevents `database is locked`:
   curation and download-candidate generation.
 - `api/src/services/mediafiles/organizer.ts` — stage-to-library organization;
   `library-files.ts` tracks/prunes managed files.
+
+### Write-once staging and single-dataset file passes
+
+To avoid cross-dataset copy churn on NAS/TrueNAS setups where `/downloads` and
+each library root (`stereo`, `spatial`, `videos`) live on separate ZFS datasets:
+
+- **Same-filesystem staging**: downloads stage inside a hidden directory under
+  the target library root (`<library>/.discogenius-staging/<type>/<provider>/<id>/job_<cmdId>`),
+  verified by `stat().dev`. Final placement is an atomic `rename` with zero
+  bytes copied. If a library root is not writable, Discogenius logs one warning
+  per root and falls back to `/downloads`. Because staging lives inside the
+  library roots, the library mounts must be writable and `/downloads` is
+  optional (fallback only).
+- **Finalize before rename**: cover art, ReplayGain measurements, embedded tags,
+  and staged lyric sidecars are finalized in staging before the final rename so
+  an imported audio file is never rewritten after it enters the library.
+- **Skip unchanged follow-up passes**: `TrackFiles` records `file_size`,
+  `modified_at`, `file_hash` (`sha256:...`), `managed_tag_fingerprint`,
+  ReplayGain values, and `flac_level8_checked` at import time. Follow-up scans
+  and retag/ReplayGain passes skip freshly imported albums without re-reading,
+  re-hashing, or rewriting them.
+- **Same-dataset maintenance passes**: FLAC level-8 conversion/re-compression
+  writes to a hidden temp file beside the target file and renames atomically;
+  ReplayGain backfill reads files in place. Neither pass creates temp copies
+  under `config/tmp/file-passes`.
+- **Crash safety at boot**: startup recovery resumes active/parked staging
+  workspaces and prunes finished jobs plus unreferenced staging orphans older
+  than 24 hours without prompting. `.discogenius-staging` is ignored by disk
+  scans.
 - `api/src/services/config/naming.ts` — Lidarr-compatible naming renderer.
   Supports Discogenius camelCase tokens plus Lidarr-style aliases (normalized
   space/underscore/dot/dash-insensitive), the `CleanTitle`/`TitleThe`/

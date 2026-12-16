@@ -254,6 +254,40 @@ export type RetagFileFact = {
   fingerprint: string | null;
 };
 
+export type StagedAudioTagInput = {
+  stagedPath: string;
+  destPath: string;
+  libraryRoot: string;
+  artistMetadataId: number;
+  artistMbid?: string | null;
+  releaseGroupMbid?: string | null;
+  releaseMbid?: string | null;
+  trackMbid?: string | null;
+  recordingMbid?: string | null;
+  provider?: string | null;
+  providerEntityType?: string | null;
+  providerId?: string | null;
+  librarySlot?: string | null;
+  quality?: string | null;
+  codec?: string | null;
+  channels?: number | null;
+  replayGain?: {
+    trackGain: number;
+    trackPeak: number;
+    albumGain: number;
+    albumPeak: number;
+  } | null;
+  coverPath?: string | null;
+};
+
+export type StagedAudioTagResult = {
+  stagedPath: string;
+  managedTagFingerprint: string | null;
+  retagged: boolean;
+  skipped: boolean;
+  error?: string;
+};
+
 export type RetagApplyResult = {
   retagged: number;
   skipped: number;
@@ -1885,7 +1919,11 @@ export class AudioTagService {
     });
   }
 
-  private static buildTrackRowsSql(whereClause: string, includePaging = false): string {
+  private static buildTrackRowsSql(
+    whereClause: string,
+    includePaging = false,
+    fromClause = "TrackFiles lf",
+  ): string {
     return `
       SELECT
         lf.id,
@@ -2000,7 +2038,7 @@ export class AudioTagService {
         COALESCE(lf.canonical_recording_mbid, canonical_recording.mbid) AS canonical_recording_mbid,
         canonical_recording.artist_credit AS recording_artist_credit,
         canonical_recording.credits AS recording_data
-      FROM TrackFiles lf
+      FROM ${fromClause}
       JOIN ArtistMetadata artist ON artist.id = lf.artist_metadata_id
       LEFT JOIN Tracks canonical_track
         ON canonical_track.id = lf.track_id
@@ -2065,6 +2103,254 @@ export class AudioTagService {
     return this.attachRelationshipCredits(
       db.prepare(this.buildTrackRowsSql(`lf.id IN ${SQL_JSON_LIST}`, false)).all(jsonList(ids)) as RetagTrackRow[],
     );
+  }
+
+  private static getStagedTrackRow(item: StagedAudioTagInput, syntheticId: number): RetagTrackRow | null {
+    const catalogIds = db.prepare(`
+      SELECT
+        (SELECT id FROM Albums WHERE mbid = ?) AS release_group_id,
+        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
+        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
+        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id,
+        (SELECT id FROM ProviderItems WHERE provider = ? AND entity_type = ? AND provider_id = ? LIMIT 1) AS provider_item_id
+    `).get(
+      item.releaseGroupMbid ?? null,
+      item.releaseMbid ?? null,
+      item.trackMbid ?? null,
+      item.recordingMbid ?? null,
+      item.provider ?? null,
+      item.providerEntityType ?? "track",
+      item.providerId ?? null,
+    ) as {
+      release_group_id: number | null;
+      album_edition_id: number | null;
+      track_id: number | null;
+      recording_id: number | null;
+      provider_item_id: number | null;
+    };
+
+    const extension = path.extname(item.stagedPath).replace(".", "");
+    const relativePath = path.relative(item.libraryRoot, item.destPath);
+    const stat = fs.existsSync(item.stagedPath) ? fs.statSync(item.stagedPath) : null;
+    const sql = `
+      WITH staged_lf AS (
+        SELECT
+          ? AS id,
+          ? AS artist_metadata_id,
+          ? AS release_group_id,
+          ? AS album_edition_id,
+          ? AS track_id,
+          ? AS recording_id,
+          ? AS provider_item_id,
+          ? AS file_path,
+          ? AS relative_path,
+          ? AS library_root,
+          ? AS extension,
+          ? AS library_slot,
+          ? AS quality,
+          ? AS codec,
+          ? AS channels,
+          ? AS provider,
+          ? AS provider_entity_type,
+          ? AS provider_id,
+          NULL AS fingerprint,
+          NULL AS acoustid_id,
+          NULL AS fingerprint_duration,
+          NULL AS file_hash,
+          NULL AS managed_tag_fingerprint,
+          ? AS file_size,
+          ? AS modified_at,
+          ? AS replaygain_track_gain,
+          ? AS replaygain_track_peak,
+          ? AS replaygain_album_gain,
+          ? AS replaygain_album_peak,
+          ? AS canonical_artist_mbid,
+          ? AS canonical_release_group_mbid,
+          ? AS canonical_release_mbid,
+          ? AS canonical_track_mbid,
+          ? AS canonical_recording_mbid
+      )
+      ${this.buildTrackRowsSql("1 = 1", false, "staged_lf lf")}
+    `;
+    const rows = db.prepare(sql).all(
+      syntheticId,
+      item.artistMetadataId,
+      catalogIds.release_group_id,
+      catalogIds.album_edition_id,
+      catalogIds.track_id,
+      catalogIds.recording_id,
+      catalogIds.provider_item_id,
+      item.destPath,
+      relativePath,
+      item.libraryRoot,
+      extension,
+      item.librarySlot ?? null,
+      item.quality ?? null,
+      item.codec ?? null,
+      item.channels ?? null,
+      item.provider ?? null,
+      item.providerEntityType ?? "track",
+      item.providerId ?? null,
+      stat?.size ?? null,
+      stat ? stat.mtime.toISOString() : null,
+      item.replayGain?.trackGain ?? null,
+      item.replayGain?.trackPeak ?? null,
+      item.replayGain?.albumGain ?? null,
+      item.replayGain?.albumPeak ?? null,
+      item.artistMbid ?? null,
+      item.releaseGroupMbid ?? null,
+      item.releaseMbid ?? null,
+      item.trackMbid ?? null,
+      item.recordingMbid ?? null,
+    ) as RetagTrackRow[];
+    if (rows.length === 0) return null;
+    return this.attachRelationshipCredits(rows)[0] ?? null;
+  }
+
+  /**
+   * Finalize audio tags, embedded cover art, ReplayGain tags, and sibling
+   * lyrics directly on staged files BEFORE the final rename into the library.
+   * Returns each file's resulting `managed_tag_fingerprint` so the follow-up
+   * import/retag pass skips already-finalized files without rewriting them.
+   */
+  static async applyToStagedFiles(
+    items: StagedAudioTagInput[],
+  ): Promise<Map<string, StagedAudioTagResult>> {
+    const results = new Map<string, StagedAudioTagResult>();
+    if (items.length === 0) return results;
+
+    const config = getConfigSection("metadata") as MetadataConfig;
+    const quality = getConfigSection("quality");
+    if (!isAudioTagMaintenanceEnabled(config, quality)) {
+      return results;
+    }
+
+    const embeddedCoverContext: EmbeddedCoverContext = {
+      byAlbum: new Map(),
+      temporaryDirectories: [],
+      warnings: [],
+      repair: true,
+    };
+    const emptyLyricsMap = new Map<string, ResolvedLyrics | null>();
+
+    try {
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index];
+        if (!fs.existsSync(item.stagedPath)) continue;
+
+        const row = this.getStagedTrackRow(item, -(index + 1));
+        if (!row) continue;
+
+        const desiredTagsArr = this.buildDesiredTags(row, config);
+        const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
+
+        if (quality.embed_lyrics) {
+          const lyrics = await resolveLyricsForRetagRow(row, item.stagedPath, false, emptyLyricsMap);
+          const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
+          if (lyricTag) desiredTagsArr.push(lyricTag);
+        }
+
+        const removals = this.buildRowManagedTagRemovals(row, config);
+        const stagedRowForEval: RetagTrackRow = {
+          ...row,
+          file_path: item.stagedPath,
+          relative_path: null,
+          library_root: path.dirname(item.stagedPath),
+        };
+        try {
+          const preview = await this.evaluateRow(stagedRowForEval, config, {
+            desiredTags: desiredTagsArr,
+            removals,
+            embeddedCoverContext,
+          });
+          if (!preview.missing && preview.changes.length === 0) {
+            results.set(item.stagedPath, {
+              stagedPath: item.stagedPath,
+              managedTagFingerprint: fingerprint,
+              retagged: false,
+              skipped: true,
+            });
+            continue;
+          }
+
+          if (shouldSkipEmbeddedAudioTagWrite(row)) {
+            results.set(item.stagedPath, {
+              stagedPath: item.stagedPath,
+              managedTagFingerprint: null,
+              retagged: false,
+              skipped: false,
+              error: `${row.extension || "file"} cannot store Picard multi-value tags`,
+            });
+            continue;
+          }
+
+          const desiredTags = this.buildAudioTagWriteMap(desiredTagsArr, row.extension);
+          const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(removals, row.extension);
+
+          let combinedCover: string | null = null;
+          if (quality.embed_cover !== false) {
+            const coverPath = item.coverPath && fs.existsSync(item.coverPath)
+              ? item.coverPath
+              : await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext);
+            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath))) {
+              combinedCover = coverPath;
+            }
+          }
+
+          const write = await writeMetadataWithCover(item.stagedPath, desiredTags, removalKeys, combinedCover);
+          if (!write.success) {
+            results.set(item.stagedPath, {
+              stagedPath: item.stagedPath,
+              managedTagFingerprint: null,
+              retagged: false,
+              skipped: false,
+              error: write.error || "Metadata write failed",
+            });
+            continue;
+          }
+
+          if (!write.coverEmbedded && combinedCover) {
+            const coverOutcome = await this.syncEmbeddedCoverForRow(
+              row,
+              config,
+              item.stagedPath,
+              embeddedCoverContext,
+            );
+            if (coverOutcome === "failed") {
+              results.set(item.stagedPath, {
+                stagedPath: item.stagedPath,
+                managedTagFingerprint: null,
+                retagged: false,
+                skipped: false,
+                error: "Embedded cover write failed",
+              });
+              continue;
+            }
+          }
+
+          results.set(item.stagedPath, {
+            stagedPath: item.stagedPath,
+            managedTagFingerprint: fingerprint,
+            retagged: true,
+            skipped: false,
+          });
+        } catch (error) {
+          results.set(item.stagedPath, {
+            stagedPath: item.stagedPath,
+            managedTagFingerprint: null,
+            retagged: false,
+            skipped: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } finally {
+      for (const tempDir of embeddedCoverContext.temporaryDirectories) {
+        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+      }
+    }
+
+    return results;
   }
 
   /**
