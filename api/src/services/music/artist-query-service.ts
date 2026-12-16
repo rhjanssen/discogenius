@@ -684,67 +684,10 @@ export class ArtistQueryService {
         const includeDownloadStats = input.includeDownloadStats !== false;
         const includeCounts = input.includeCounts !== false;
 
-        let query = `
-      SELECT
-        a.mbid AS id,
-        a.id AS artist_metadata_id,
-        a.mbid,
-        a.name,
-        a.sort_name,
-        a.picture,
-        a.cover_image_url,
-        a.popularity,
-        a.overview,
-        a.type,
-        NULL AS path,
-        (
-          SELECT MAX(membership.metadata_last_checked_at)
-          FROM LibraryArtists membership
-          JOIN Libraries library
-            ON library.id = membership.library_id AND library.enabled = 1
-          WHERE membership.artist_metadata_id = a.id
-        ) AS last_scanned,
-        (
-          SELECT MIN(membership.added_at)
-          FROM LibraryArtists membership
-          JOIN Libraries library
-            ON library.id = membership.library_id AND library.enabled = 1
-          WHERE membership.artist_metadata_id = a.id
-        ) AS user_date_added,
-        NULL AS policy,
-        CASE WHEN ${managedArtistPredicate} THEN 1 ELSE 0 END as effective_monitor
-      FROM ArtistMetadata a
-    `;
-        let countQuery = "SELECT COUNT(*) as total FROM ArtistMetadata a";
         const params: Array<string | number> = [];
         const countParams: Array<string | number> = [];
-        // Library list defaults to membership; catalog search/add is a separate path.
-        const where: string[] = [
-          duplicateProviderArtistPredicate,
-          unhydratedArtistShellPredicate,
-          managedArtistPredicate,
-        ];
-
-        if (search) {
-            where.push("a.name LIKE ?");
-            const searchParam = `%${search}%`;
-            params.push(searchParam);
-            countParams.push(searchParam);
-        }
-
-        if (monitoredFilter === false) {
-            // Pause (policy none) still has a LibraryArtists row; unmonitor is absence.
-            where.length = 0;
-            where.push(duplicateProviderArtistPredicate, unhydratedArtistShellPredicate, `NOT ${managedArtistPredicate}`);
-        } else if (monitoredFilter === true) {
-            // already requiring managedArtistPredicate
-        }
-
-        if (where.length) {
-            const whereClause = ` WHERE ${where.join(" AND ")}`;
-            query += whereClause;
-            countQuery += whereClause;
-        }
+        let query: string;
+        let countQuery: string;
 
         const orderBy = (() => {
             switch (sortParam) {
@@ -761,7 +704,99 @@ export class ArtistQueryService {
             }
         })();
 
-        query += `${orderBy} LIMIT ? OFFSET ?`;
+        if (monitoredFilter === false) {
+            // Pause (policy none) still has a LibraryArtists row; unmonitor is absence.
+            const where: string[] = [
+                duplicateProviderArtistPredicate,
+                unhydratedArtistShellPredicate,
+                `NOT ${managedArtistPredicate}`,
+            ];
+            if (search) {
+                where.push("a.name LIKE ?");
+                const searchParam = `%${search}%`;
+                params.push(searchParam);
+                countParams.push(searchParam);
+            }
+            const whereClause = ` WHERE ${where.join(" AND ")}`;
+            query = `
+      SELECT
+        a.mbid AS id,
+        a.id AS artist_metadata_id,
+        a.mbid,
+        a.name,
+        a.sort_name,
+        a.picture,
+        a.cover_image_url,
+        a.popularity,
+        a.overview,
+        a.type,
+        NULL AS path,
+        NULL AS last_scanned,
+        NULL AS user_date_added,
+        NULL AS policy,
+        0 AS effective_monitor
+      FROM ArtistMetadata a
+      ${whereClause}
+      ${orderBy} LIMIT ? OFFSET ?
+    `;
+            countQuery = `SELECT COUNT(*) as total FROM ArtistMetadata a${whereClause}`;
+        } else {
+            // Drive library artist queries from LibraryArtists so ArtistMetadata
+            // credit rows (tens of thousands) are never scanned.
+            const where: string[] = [duplicateProviderArtistPredicate];
+            if (search) {
+                where.push("a.name LIKE ?");
+                const searchParam = `%${search}%`;
+                params.push(searchParam);
+                countParams.push(searchParam);
+            }
+            const whereClause = ` WHERE ${where.join(" AND ")}`;
+            query = `
+      WITH managed AS (
+        SELECT
+          membership.artist_metadata_id,
+          MAX(membership.metadata_last_checked_at) AS last_scanned,
+          MIN(membership.added_at) AS user_date_added
+        FROM LibraryArtists membership
+        JOIN Libraries library
+          ON library.id = membership.library_id AND library.enabled = 1
+        GROUP BY membership.artist_metadata_id
+      )
+      SELECT
+        a.mbid AS id,
+        a.id AS artist_metadata_id,
+        a.mbid,
+        a.name,
+        a.sort_name,
+        a.picture,
+        a.cover_image_url,
+        a.popularity,
+        a.overview,
+        a.type,
+        NULL AS path,
+        managed.last_scanned,
+        managed.user_date_added,
+        NULL AS policy,
+        1 AS effective_monitor
+      FROM managed
+      JOIN ArtistMetadata a ON a.id = managed.artist_metadata_id
+      ${whereClause}
+      ${orderBy} LIMIT ? OFFSET ?
+    `;
+            countQuery = `
+      WITH managed AS (
+        SELECT DISTINCT membership.artist_metadata_id
+        FROM LibraryArtists membership
+        JOIN Libraries library
+          ON library.id = membership.library_id AND library.enabled = 1
+      )
+      SELECT COUNT(*) as total
+      FROM managed
+      JOIN ArtistMetadata a ON a.id = managed.artist_metadata_id
+      ${whereClause}
+    `;
+        }
+
         params.push(limit, offset);
 
         const artists = db.prepare(query).all(...params) as any[];

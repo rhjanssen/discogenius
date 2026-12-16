@@ -323,9 +323,17 @@ export class ArtistStatisticsService {
       return new Map();
     }
 
-    // Per-library rows stamp the same artist-level totals; MAX collapses them.
-    // SUM would multiply counts by LibraryArtists membership count.
-    const rows = db.prepare(`
+    const numericIds: number[] = [];
+    const mbids: string[] = [];
+    for (const id of normalizedArtistIds) {
+      if (/^\d+$/.test(id)) {
+        numericIds.push(Number(id));
+      } else {
+        mbids.push(id);
+      }
+    }
+
+    const selectSql = `
       SELECT
         metadata.mbid AS artist_id,
         metadata.mbid AS artist_mbid,
@@ -339,12 +347,27 @@ export class ArtistStatisticsService {
         MAX(stats.video_count) AS video_count,
         MAX(stats.size_on_disk) AS size_on_disk,
         MAX(stats.updated_at) AS updated_at
-      FROM ArtistStatistics stats
-      JOIN ArtistMetadata metadata ON metadata.id = stats.artist_metadata_id
-      WHERE metadata.mbid IN (${normalizedArtistIds.map(() => "?").join(",")})
-         OR CAST(metadata.id AS TEXT) IN (${normalizedArtistIds.map(() => "?").join(",")})
-      GROUP BY metadata.id, metadata.mbid
-    `).all(...normalizedArtistIds, ...normalizedArtistIds) as ArtistStatisticsRow[];
+      FROM ArtistMetadata metadata
+      JOIN ArtistStatistics stats ON stats.artist_metadata_id = metadata.id
+    `;
+
+    // Per-library rows stamp the same artist-level totals; MAX collapses them.
+    // SUM would multiply counts by LibraryArtists membership count.
+    const rows: ArtistStatisticsRow[] = [];
+    if (mbids.length > 0) {
+      rows.push(...(db.prepare(`
+        ${selectSql}
+        WHERE metadata.mbid IN (${mbids.map(() => "?").join(",")})
+        GROUP BY metadata.id, metadata.mbid
+      `).all(...mbids) as ArtistStatisticsRow[]));
+    }
+    if (numericIds.length > 0) {
+      rows.push(...(db.prepare(`
+        ${selectSql}
+        WHERE metadata.id IN (${numericIds.map(() => "?").join(",")})
+        GROUP BY metadata.id, metadata.mbid
+      `).all(...numericIds) as ArtistStatisticsRow[]));
+    }
 
     const map = new Map<string, ArtistStatisticsRow>();
     for (const row of rows) {

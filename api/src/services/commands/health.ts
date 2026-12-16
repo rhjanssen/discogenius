@@ -399,37 +399,92 @@ const SUPERSEDED_AFTER_SQL = `(
   )
 )`;
 
+type AlbumCommandWindowRow = {
+  id: number;
+  at: number;
+  completed_at: string | null;
+  rg: string | null;
+  al: string | null;
+  lib: number;
+};
+
 /**
  * Failed DownloadAlbum commands inside `window` that a later completed
- * DownloadAlbum for the same album and library replaced. Album keys are read
- * from each payload once (payloads reach hundreds of KB) and compared as plain
- * columns, so the cost grows with commands in the window, not with failures
- * times every completed download ever.
+ * DownloadAlbum for the same album and library replaced. Short-circuits when
+ * no DownloadAlbum failed in the window, avoiding payload reads over completed
+ * downloads and eliminating SQLite automatic covering indexes.
  */
-function supersededAlbumFailuresCte(window: string): string {
-  const albumKeys = (status: string) => `
+function findSupersededAlbumFailureIds(window: string): number[] {
+  const failures = (db.prepare(`
+    SELECT id,
+      COALESCE(julianday(COALESCE(completed_at, updated_at)), 0) AS at,
+      completed_at,
+      NULLIF(CAST(json_extract(payload, '$.releaseGroupMbid') AS TEXT), '') AS rg,
+      NULLIF(CAST(json_extract(payload, '$.albumId') AS TEXT), '') AS al,
+      COALESCE(json_extract(payload, '$.libraryId'), 0) AS lib
+    FROM commands INDEXED BY idx_commands_status_name_completed
+    WHERE status = 'failed'
+      AND name = 'DownloadAlbum'
+      AND completed_at >= datetime('now', ?)
+  `).all(window) as AlbumCommandWindowRow[]).filter((row) => row.rg !== null || row.al !== null);
+
+  if (failures.length === 0) {
+    return [];
+  }
+
+  // Only completions at or after the oldest failure can supersede a failure.
+  let earliestCompletedAt: string | null = null;
+  for (const row of failures) {
+    if (row.completed_at && (earliestCompletedAt === null || row.completed_at < earliestCompletedAt)) {
+      earliestCompletedAt = row.completed_at;
+    }
+  }
+
+  const completions = db.prepare(`
     SELECT id,
       COALESCE(julianday(COALESCE(completed_at, updated_at)), 0) AS at,
       NULLIF(CAST(json_extract(payload, '$.releaseGroupMbid') AS TEXT), '') AS rg,
       NULLIF(CAST(json_extract(payload, '$.albumId') AS TEXT), '') AS al,
       COALESCE(json_extract(payload, '$.libraryId'), 0) AS lib
     FROM commands INDEXED BY idx_commands_status_name_completed
-    WHERE status = '${status}' AND name = 'DownloadAlbum' AND completed_at >= datetime('now', '${window}')`;
-  return `WITH album_failures AS MATERIALIZED (${albumKeys("failed")}),
-    album_completions AS MATERIALIZED (${albumKeys("completed")}),
-    superseded_album_failures AS MATERIALIZED (
-      SELECT f.id FROM album_failures f
-      WHERE COALESCE(f.rg, f.al) IS NOT NULL
-        AND EXISTS (
-          SELECT 1 FROM album_completions s
-          WHERE s.lib = f.lib
-            AND (s.rg = f.rg OR s.al = f.al OR s.rg = f.al OR s.al = f.rg)
-            AND (s.at > f.at OR (s.at = f.at AND s.id > f.id))
-        )
-    )`;
-}
+    WHERE status = 'completed'
+      AND name = 'DownloadAlbum'
+      AND completed_at >= COALESCE(?, datetime('now', ?))
+  `).all(earliestCompletedAt, window) as Array<Omit<AlbumCommandWindowRow, "completed_at">>;
 
-const DOWNLOAD_ALBUM_SUPERSEDED_SQL = "f.id IN (SELECT id FROM superseded_album_failures)";
+  if (completions.length === 0) {
+    return [];
+  }
+
+  const latestByKey = new Map<string, { at: number; id: number }>();
+  const recordCompletion = (lib: number, key: string | null, at: number, id: number) => {
+    if (!key) return;
+    const mapKey = `${lib}\0${key}`;
+    const prev = latestByKey.get(mapKey);
+    if (!prev || at > prev.at || (at === prev.at && id > prev.id)) {
+      latestByKey.set(mapKey, { at, id });
+    }
+  };
+  for (const row of completions) {
+    recordCompletion(row.lib, row.rg, row.at, row.id);
+    if (row.al && row.al !== row.rg) {
+      recordCompletion(row.lib, row.al, row.at, row.id);
+    }
+  }
+
+  const superseded: number[] = [];
+  const isLater = (hit: { at: number; id: number } | undefined, f: AlbumCommandWindowRow) =>
+    hit !== undefined && (hit.at > f.at || (hit.at === f.at && hit.id > f.id));
+  for (const f of failures) {
+    if (
+      (f.rg && isLater(latestByKey.get(`${f.lib}\0${f.rg}`), f))
+      || (f.al && isLater(latestByKey.get(`${f.lib}\0${f.al}`), f))
+    ) {
+      superseded.push(f.id);
+    }
+  }
+  return superseded;
+}
 
 function parseSqliteTimestamp(value: string | null): number | null {
   if (!value) return null;
@@ -456,8 +511,11 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
       oldest_eligible_created_at: string | null;
     };
     const commandNames = Object.values(CommandNames);
+    const supersededIds24h = findSupersededAlbumFailureIds("-24 hours");
+    const supersededClause24h = supersededIds24h.length > 0
+      ? `OR f.id IN (${supersededIds24h.map(() => "?").join(", ")})`
+      : "";
     const failed = db.prepare(`
-      ${supersededAlbumFailuresCte("-24 hours")}
       SELECT COUNT(*) AS count
       FROM commands f INDEXED BY idx_commands_status_name_completed
       WHERE f.status = 'failed'
@@ -475,9 +533,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
                 AND ${SUPERSEDED_AFTER_SQL}
             )
           )
-          OR ${DOWNLOAD_ALBUM_SUPERSEDED_SQL}
+          ${supersededClause24h}
         )
-    `).get(...commandNames) as { count: number };
+    `).get(...commandNames, ...supersededIds24h) as { count: number };
 
     const queued = Number(active.queued) || 0;
     const started = Number(active.started) || 0;
@@ -686,8 +744,11 @@ function collectImportCheck(): HealthCheckResult {
   const placeholders = importCommandNames.map(() => "?").join(", ");
 
   try {
+    const supersededIds7d = findSupersededAlbumFailureIds("-7 days");
+    const supersededClause7d = supersededIds7d.length > 0
+      ? `OR f.id IN (${supersededIds7d.map(() => "?").join(", ")})`
+      : "";
     const failed = db.prepare(`
-      ${supersededAlbumFailuresCte("-7 days")}
       SELECT COUNT(*) AS count, MAX(f.completed_at) AS latest
       FROM commands f INDEXED BY idx_commands_status_name_completed
       WHERE f.status = 'failed'
@@ -709,9 +770,9 @@ function collectImportCheck(): HealthCheckResult {
                 AND ${SUPERSEDED_AFTER_SQL}
             )
           )
-          OR ${DOWNLOAD_ALBUM_SUPERSEDED_SQL}
+          ${supersededClause7d}
         )
-    `).get(...importCommandNames, ...importCommandNames) as { count: number; latest: string | null };
+    `).get(...importCommandNames, ...importCommandNames, ...supersededIds7d) as { count: number; latest: string | null };
     const active = db.prepare(`
       SELECT id, name, started_at, last_progress_at,
              json_extract(payload, '$.downloadState.state') AS import_state

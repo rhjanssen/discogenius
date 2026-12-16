@@ -28,6 +28,10 @@ const { catalogProviderRegistry } = await import("../services/catalog/index.js")
 const { listTracks } = await import("../services/music/track-query-service.js");
 const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
 const { replayMatcherVersionBatch, resetStoredMatcherReplayForTests } = await import("../services/music/matcher-replay-service.js");
+const { readLibraryStats } = await import("../services/music/library-stats-reader.js");
+const { DownloadQueueQueryService } = await import("../services/download/download-queue-query-service.js");
+const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
+const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
 
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
@@ -40,8 +44,18 @@ db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, 
 db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.release_group_id);
 db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.id);
 
-/** Per-library configuration rows; scanning them is cheaper than an index. */
-const SMALL_TABLES = new Set(["Libraries", "config", "quality_profiles"]);
+/** Per-library configuration and singleton state rows; scanning them is cheaper than an index. */
+const SMALL_TABLES = new Set([
+  "Libraries",
+  "config",
+  "quality_profiles",
+  "scheduled_tasks",
+  "ProviderAuthState",
+  "AlbumLibraryProjectionState",
+  "TrackLibraryProjectionState",
+  "LibraryFileCounters",
+  "sqlite_master",
+]);
 
 /**
  * Full scans these hot paths do today, measured for issue #208. Each is a
@@ -50,7 +64,6 @@ const SMALL_TABLES = new Set(["Libraries", "config", "quality_profiles"]);
  */
 const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: string }> = [
   ...([
-    ["TrackFiles", "ArtistMetadata"],
     ["ArtistReleaseGroupCuration", "Albums"],
     ["LibraryCurationOutcomes", "Albums"],
     ["LibraryUserExclusions", "AlbumEditions"],
@@ -59,8 +72,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: `The ${parent} upsert compiles the ${table} foreign-key child check, and that child column has no leading index. `
       + "SQLite runs a parent-insert child check only while deferred FK violations are outstanding, so this one is in the plan but not run today.",
   })),
-  { path: "scan", table: "TrackFiles", sql: /FROM TrackFiles WHERE artist_metadata_id = \?/,
-    why: "The active schema has no TrackFiles(artist_metadata_id) index. Each per-artist scan reads every file row three times." },
   { path: "artist statistics", table: "LibraryAlbums", sql: /library_state AS \( SELECT library_group\.release_group_id/,
     why: "library_state groups every LibraryAlbums row before it joins the one artist's scope." },
   { path: "tags and credits", table: "ArtistMetadata", sql: /CAST\(artist\.id AS TEXT\) IN/,
@@ -71,10 +82,36 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "The same optional artist filter, on every current plan." },
   { path: "queue", table: "commands", sql: /GROUP BY name, status/,
     why: "Queue stats count every command row, history included." },
-  { path: "track list", table: "LibraryEditions", sql: /WITH candidate_track_ids\(id\) AS MATERIALIZED \( SELECT selected_track\.id FROM LibraryEditions/,
-    why: "Without TrackLibraryIndex the monitored scope is every monitored edition by definition." },
+  { path: "track list", table: "Albums", sql: /FROM Albums release_group INDEXED BY idx_albums_release_date.*LIMIT \? OFFSET \?/,
+    why: "Ordered top-K index walk over idx_albums_release_date stops as soon as LIMIT rows are produced." },
+  { path: "track list", table: "LibraryEditions", sql: /SELECT COUNT\(\*\) AS total FROM \( SELECT DISTINCT library_release\.edition_id FROM LibraryEditions/,
+    why: "Without TrackLibraryIndex, unfiltered monitored total counts distinct selected editions via covering index." },
+  { path: "track list", table: "LibraryAlbums", sql: /SELECT COUNT\(DISTINCT available_file\.track_id\) AS total FROM LibraryAlbums/,
+    why: "Without TrackLibraryIndex, unfiltered monitored total checks extra audio TrackFiles on monitored albums via covering index." },
   { path: "matcher replay", table: "ProviderEditionMatches", sql: /SELECT DISTINCT edition_match\.provider_edition_item_id AS release_item_id/,
     why: "The priority list walks every accepted edition match once per process and is cached." },
+  { path: "library stats", table: "ArtistMetadata", sql: /SELECT COUNT\(\*\) FROM ArtistMetadata/,
+    why: "Global stats total counts via covering index." },
+  { path: "library stats", table: "LibraryArtists", sql: /FROM LibraryArtists library_artist/,
+    why: "Global stats monitored/downloaded artists via covering index." },
+  { path: "library stats", table: "Albums", sql: /SELECT COUNT\(\*\) FROM Albums/,
+    why: "Global stats album total via covering index." },
+  { path: "library stats", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_album/,
+    why: "Global stats monitored/incomplete albums via covering index." },
+  { path: "library stats", table: "LibraryEditions", sql: /FROM LibraryAlbums library_album.*JOIN LibraryEditions library_edition/,
+    why: "Global stats distinct monitored editions via covering index." },
+  { path: "library stats", table: "Tracks", sql: /SELECT COUNT\(\*\) FROM Tracks/,
+    why: "Global stats track total via covering index." },
+  { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
+    why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
+  { path: "system status", table: "ArtistStatistics", sql: /EXISTS \(SELECT 1 FROM ArtistStatistics\)/,
+    why: "Existence probe stops at the first row of ArtistStatistics covering index." },
+  ...(["FileMutationJournal", "LibraryCleanupJournal", "ArtworkMutationJournal"] as const).map((table) => ({
+    path: "system status",
+    table,
+    sql: /recovery_error IS NOT NULL/,
+    why: `Partial index on ${table}(id) WHERE recovery_error IS NOT NULL only contains unresolved errors (0 rows when healthy).`,
+  })),
 ];
 
 /** Refresh writes the catalogue it fetched; the stub stands in for the network fetch only. */
@@ -133,6 +170,22 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   { path: "matcher replay", run: async () => {
     resetStoredMatcherReplayForTests();
     await replayMatcherVersionBatch({ limit: 1 });
+  } },
+  { path: "library stats", run: () => {
+    readLibraryStats(db);
+  } },
+  { path: "download queue", run: () => {
+    DownloadQueueQueryService.invalidateSnapshots();
+    DownloadQueueQueryService.getQueue({ limit: 50, offset: 0 });
+    DownloadQueueQueryService.getQueueHistory({ limit: 50, offset: 0 });
+    DownloadQueueQueryService.getQueueHistory({ limit: 50, offset: 0, outcomes: ["failed"] });
+  } },
+  { path: "artist list", run: () => {
+    ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "name", dir: "asc" });
+    ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "addedAt", dir: "desc" });
+  } },
+  { path: "system status", run: () => {
+    collectHealthDiagnosticsSnapshot();
   } },
 ];
 
@@ -207,6 +260,12 @@ for (const { path: hotPath, run } of HOT_PATHS) {
       if (/^SELECT 1 FROM \w+ LIMIT 1$/i.test(flat)) continue;
       const plan = explain(sql);
       assert.deepEqual(automaticIndexes(sql, plan), [], `${hotPath}: automatic index\n${plan.join("\n")}\n${flat}`);
+      if (hotPath === "track list" || hotPath === "download queue") {
+        assert.ok(
+          !plan.some((step) => step.startsWith("MATERIALIZE ")),
+          `${hotPath}: unexpected MATERIALIZE\n${plan.join("\n")}\n${flat}`,
+        );
+      }
       for (const table of fullScans(sql, plan)) {
         const entry = known.find((candidate) => candidate.table === table && candidate.sql.test(flat));
         assert.ok(entry, `${hotPath}: new full scan of ${table}\n${plan.join("\n")}\n${flat}`);

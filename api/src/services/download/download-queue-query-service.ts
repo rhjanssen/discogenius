@@ -1,7 +1,5 @@
-import { Worker } from "node:worker_threads";
 import { presentFailure } from "../commands/failure-presentation.js";
 import { db } from "../../database.js";
-import { DB_PATH } from "../config/bootstrap.js";
 import {
   readQueuePage,
   type QueuePageQuery,
@@ -776,46 +774,6 @@ const WAIT_QUEUE_ORDER_SQL = `
     dq.id ASC
 `;
 
-// Running rows precede pending rows, but sorting their joined payloads across
-// the entire waiting catalogue blocks HTTP. Select page identities with the
-// command/status and queue/order indexes, then load only that page's details.
-// One statement keeps both portions of the page in the same read snapshot.
-const WAIT_QUEUE_PAGE_SQL = `
-  WITH running AS MATERIALIZED (
-    SELECT dq.id FROM commands c
-    JOIN DownloadQueue dq ON dq.command_id = c.id
-    WHERE c.status = 'started'
-    ORDER BY dq.queue_order, dq.id LIMIT @limit OFFSET @offset
-  ), running_count AS MATERIALIZED (
-    SELECT COUNT(*) AS n FROM commands c
-    JOIN DownloadQueue dq ON dq.command_id = c.id
-    WHERE c.status = 'started'
-  ), pending AS MATERIALIZED (
-    SELECT dq.id FROM DownloadQueue dq
-    WHERE dq.command_id IS NULL
-       OR dq.command_id IN (SELECT id FROM commands WHERE status = 'queued')
-    ORDER BY dq.queue_order, dq.id
-    LIMIT MAX(0, @limit - (SELECT COUNT(*) FROM running))
-    OFFSET MAX(0, @offset - (SELECT n FROM running_count))
-  )
-  ${WAIT_QUEUE_LIST_SQL}
-  WHERE dq.id IN (SELECT id FROM running UNION ALL SELECT id FROM pending)
-  ${WAIT_QUEUE_ORDER_SQL}
-`;
-
-function countActiveWaitRows(): number {
-  // qBittorrent/Tidarr keep the live list as waiting+running only. Counting
-  // through a LEFT JOIN of every finished command row is what made GET /queue
-  // time out after a mass-cancel of thousands of albums.
-  const row = db.prepare(`
-    SELECT COUNT(*) AS count
-    FROM DownloadQueue dq
-    WHERE dq.command_id IS NULL
-       OR dq.command_id IN (SELECT id FROM commands WHERE status IN ('queued', 'started'))
-  `).get() as { count?: number };
-  return Number(row.count || 0);
-}
-
 function attachStartedCommandPayloads(rows: WaitQueueJoinedRow[]): void {
   const commandIds = [...new Set(
     rows
@@ -883,15 +841,26 @@ function queueHistoryMediaKindSql(): string {
 function buildLogicalHistoryQuery(
   filters: QueueHistoryQueryFilters = {},
 ): { whereSql: string; params: unknown[] } {
+  const outcomes = filters.outcomes ?? [];
+  const wantsFailed = outcomes.includes("failed");
+  const wantsCompleted = outcomes.includes("completed");
+  const wantsWarning = outcomes.includes("warning");
+  const statuses: Array<"completed" | "failed" | "cancelled"> = outcomes.length === 0
+    ? QUEUE_HISTORY_STATUSES
+    : [
+      ...(wantsCompleted || wantsWarning ? ["completed" as const] : []),
+      ...(wantsFailed ? ["failed" as const] : []),
+    ];
+
   const typeSql = placeholders(DOWNLOAD_OR_IMPORT_COMMAND_NAMES);
-  const statusSql = placeholders(QUEUE_HISTORY_STATUSES);
+  const statusSql = placeholders(statuses);
   const clauses: string[] = [
     `jq.name IN (${typeSql})`,
     `jq.status IN (${statusSql})`,
   ];
   const params: unknown[] = [
     ...DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
-    ...QUEUE_HISTORY_STATUSES,
+    ...statuses,
   ];
   // The current single-command download→import lifecycle creates no separate
   // ImportDownload rows. Avoid 100k redundant anti-join probes in that common
@@ -917,8 +886,9 @@ function buildLogicalHistoryQuery(
     params.push(...DOWNLOAD_COMMAND_NAMES, CommandNames.ImportDownload);
   }
 
-  const outcomes = filters.outcomes ?? [];
-  if (outcomes.length > 0) {
+  // Only inspect JSON payload when distinguishing clean completed vs warning.
+  const needsOutcomePayloadCheck = outcomes.length > 0 && !(wantsCompleted && wantsWarning) && (wantsCompleted || wantsWarning);
+  if (needsOutcomePayloadCheck) {
     clauses.push(`(${queueHistoryOutcomeBucketSql()}) IN (${placeholders(outcomes)})`);
     params.push(...outcomes);
   }
@@ -1084,80 +1054,6 @@ export class DownloadQueueQueryService {
     };
   }
 
-  private static readWorker: Worker | null = null;
-  private static readWorkerRequestId = 0;
-  private static readWorkerPending = new Map<number, {
-    resolve: (value: QueuePageRawResult) => void;
-    reject: (error: Error) => void;
-    timer: NodeJS.Timeout;
-  }>();
-
-  private static getOrCreateReadWorker(): Worker {
-    if (this.readWorker) return this.readWorker;
-    const source = import.meta.url.endsWith(".ts");
-    const entry = new URL(source
-      ? "../commands/worker/command-worker-bootstrap.mjs"
-      : "./download-queue-read-worker.js", import.meta.url);
-    const worker = new Worker(entry, {
-      execArgv: [],
-      workerData: source
-        ? { __entry: new URL("./download-queue-read-worker.ts", import.meta.url).href }
-        : undefined,
-    });
-    worker.unref();
-    worker.on("message", (msg: { requestId: number; value?: QueuePageRawResult; error?: string }) => {
-      const pending = this.readWorkerPending.get(msg.requestId);
-      if (!pending) return;
-      this.readWorkerPending.delete(msg.requestId);
-      if (this.readWorkerPending.size === 0) {
-        worker.unref();
-      }
-      clearTimeout(pending.timer);
-      if (msg.error || !msg.value) {
-        pending.reject(new Error(msg.error || "Queue read worker returned no result"));
-        return;
-      }
-      pending.resolve(msg.value);
-    });
-    const rejectAll = (err: Error) => {
-      for (const [id, pending] of this.readWorkerPending.entries()) {
-        clearTimeout(pending.timer);
-        pending.reject(err);
-        this.readWorkerPending.delete(id);
-      }
-      if (this.readWorker === worker) {
-        this.readWorker = null;
-      }
-    };
-    worker.on("error", (err) => rejectAll(err instanceof Error ? err : new Error(String(err))));
-    worker.on("exit", (code) => {
-      if (code !== 0) rejectAll(new Error(`Queue read worker exited with code ${code}`));
-      else if (this.readWorker === worker) this.readWorker = null;
-    });
-    this.readWorker = worker;
-    return worker;
-  }
-
-  private static readQueuePageInWorker(params: QueuePageQuery): Promise<QueuePageRawResult> {
-    if (!DB_PATH || DB_PATH === ":memory:") {
-      return Promise.resolve(readQueuePage(db, params));
-    }
-    const worker = this.getOrCreateReadWorker();
-    const requestId = ++this.readWorkerRequestId;
-    return new Promise<QueuePageRawResult>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.readWorkerPending.delete(requestId);
-        if (this.readWorkerPending.size === 0) {
-          worker.unref();
-        }
-        reject(new Error("Queue read worker timed out"));
-      }, 15_000);
-      this.readWorkerPending.set(requestId, { resolve, reject, timer });
-      worker.ref();
-      worker.postMessage({ requestId, dbPath: DB_PATH, params });
-    });
-  }
-
   private static mapRawQueuePage(raw: QueuePageRawResult): QueueListResponseContract {
     const jobs = raw.rows.map((row) => waitRowToQueueJob(row));
     const queuePositionById = new Map<number, number>(raw.queuePositionEntries);
@@ -1179,20 +1075,7 @@ export class DownloadQueueQueryService {
   }
 
   static async getQueueAsync(params: QueuePageQuery): Promise<QueueListResponseContract> {
-    this.ensureSnapshotInvalidation();
-    const key = `queue:${params.limit}:${params.offset ?? 0}:${params.cursor ?? ""}:${params.status ?? ""}:${params.provider ?? ""}:${params.album ?? ""}`;
-    const hit = this.snapshotCache.get(key);
-    const now = Date.now();
-    if (hit && (now - hit.at) < this.SNAPSHOT_TTL_MS) {
-      return hit.value as QueueListResponseContract;
-    }
-    const raw = await this.readQueuePageInWorker(params);
-    const value = this.mapRawQueuePage(raw);
-    if (this.snapshotCache.size > 32) {
-      this.snapshotCache.clear();
-    }
-    this.snapshotCache.set(key, { value, at: Date.now() });
-    return value;
+    return this.getQueue(params);
   }
 
   static getQueueHistory(params: {
@@ -1231,13 +1114,31 @@ export class DownloadQueueQueryService {
       FROM commands jq
       WHERE ${logicalHistory.whereSql}
       ORDER BY
-        datetime(COALESCE(jq.completed_at, jq.updated_at, jq.started_at, jq.created_at)) DESC,
+        REPLACE(SUBSTR(COALESCE(jq.completed_at, jq.updated_at, jq.started_at, jq.created_at), 1, 19), 'T', ' ') DESC,
         jq.id DESC
       LIMIT ? OFFSET ?
     `).all(...logicalHistory.params, params.limit, params.offset) as Array<{ id: number }>;
-    const jobs = rows
-      .map((row) => CommandQueueManager.get(row.id))
-      .filter((job) => job !== null) as unknown as QueueJobRow[];
+
+    let jobs: QueueJobRow[] = [];
+    if (rows.length > 0) {
+      const ids = rows.map((row) => Number(row.id));
+      const fetched = db.prepare(`
+        SELECT id, name, ref_id, payload, status, progress, error,
+               created_at, updated_at, started_at, completed_at
+        FROM commands
+        WHERE id IN (${placeholders(ids)})
+      `).all(...ids) as Array<Omit<QueueJobRow, "payload"> & { payload: unknown }>;
+      const byId = new Map<number, QueueJobRow>();
+      for (const row of fetched) {
+        byId.set(Number(row.id), {
+          ...row,
+          payload: parseProviderData(row.payload),
+        });
+      }
+      jobs = ids
+        .map((id) => byId.get(id))
+        .filter((job): job is QueueJobRow => job != null);
+    }
 
     return {
       items: jobs.map((job) => this.mapDownloadQueueJob(job)),
