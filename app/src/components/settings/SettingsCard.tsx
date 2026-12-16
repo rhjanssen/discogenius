@@ -1,6 +1,6 @@
 import { Card, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import type { ReactNode } from "react";
-import { glassSurfaceStyles } from "@/components/ui/glassSurfaceStyles";
+import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
 
 interface SettingsCardProps {
     children: ReactNode;
@@ -9,7 +9,7 @@ interface SettingsCardProps {
 
 const useStyles = makeStyles({
     card: {
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         // Row dividers live inside; zero padding so Settings rows edge-align.
         padding: tokens.spacingVerticalNone,
         overflow: "hidden",

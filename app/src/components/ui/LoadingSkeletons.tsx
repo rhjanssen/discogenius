@@ -262,7 +262,6 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
     backgroundColor: tokens.colorNeutralBackgroundAlpha,
-    backdropFilter: "blur(10px)",
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
     boxShadow: tokens.shadow8,
   },
@@ -319,7 +318,6 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
     backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 60%, transparent)`,
-    backdropFilter: "blur(20px)",
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
   },
   dataGridHeader: {
@@ -427,7 +425,6 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
     backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 60%, transparent)`,
-    backdropFilter: "blur(20px)",
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
   },
   // Mirrors dashboardStyles.downloadItem (Active queue rows).
@@ -489,7 +486,6 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
     backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 60%, transparent)`,
-    backdropFilter: "blur(20px)",
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
   },
   // Mirrors dashboardStyles.activityItem (centered row, compact padding).

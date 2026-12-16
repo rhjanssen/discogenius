@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  Button,
   Hamburger,
   Tooltip,
   makeStyles,
@@ -8,13 +9,18 @@ import {
   mergeClasses,
   useRestoreFocusTarget,
 } from "@fluentui/react-components";
+import { ArrowLeft20Regular, Search20Regular } from "@fluentui/react-icons";
 const logo = "/assets/images/logo.png";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
+import { useNavBadges } from "@/hooks/useNavBadges";
+import { breakpointMedia, useBreakpoint } from "@/hooks/useBreakpoint";
 import GlobalSearch from "./GlobalSearch";
 import ScrollRestoration from "./ScrollRestoration";
-import { AppNavDrawer } from "./AppNavDrawer";
+import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
 import { routeLabel } from "./navRoutes";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
+import { renderUltraBlurDataUrl } from "@/ultrablur/renderUltraBlurBitmap";
+import { ultraBlurFallbackMedia } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
@@ -26,13 +32,12 @@ import {
   pageInsetTopDesktop,
 } from "@/components/ui/sharedLayoutStyles";
 
-const DESKTOP_BREAKPOINT_QUERY = "(min-width: 1024px)";
+const ultraBlurImageVariable = "--dg-ultrablur-image";
 
-function getInitialIsDesktop(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return true;
-  }
-  return window.matchMedia(DESKTOP_BREAKPOINT_QUERY).matches;
+/** React Router's BrowserRouter keeps the history index in `history.state.idx`. */
+function hasInAppHistory(): boolean {
+  const state = window.history.state as { idx?: number } | null;
+  return typeof state?.idx === "number" && state.idx > 0;
 }
 
 function isStandaloneDisplayMode(): boolean {
@@ -82,24 +87,27 @@ function deriveStatusBarColor(
 }
 
 const useStyles = makeStyles({
+  // Content scrolls under the sticky header, so it cannot be see-through.
+  // Instead it repaints the same UltraBlur bitmap, fixed to the viewport, so
+  // it reads as transparent (WinUI Mica Alt) with a top scrim for contrast.
   header: {
     position: "sticky",
     top: 0,
     zIndex: 50,
-    backdropFilter: "blur(30px) saturate(125%)",
-    WebkitBackdropFilter: "blur(30px) saturate(125%)",
-    boxShadow: tokens.shadow4,
-    borderBottom: "none",
     paddingTop: "env(safe-area-inset-top)",
     paddingLeft: "env(safe-area-inset-left)",
     paddingRight: "env(safe-area-inset-right)",
     display: "block",
-    backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+    backgroundColor: tokens.colorNeutralBackground2,
+    backgroundImage: `linear-gradient(to bottom, color-mix(in srgb, ${tokens.colorNeutralBackground1} 40%, transparent), transparent), var(${ultraBlurImageVariable}, none)`,
+    backgroundAttachment: "scroll, fixed",
+    backgroundSize: "100% 100%, cover",
+    backgroundPosition: "center",
+    [ultraBlurFallbackMedia]: {
+      backgroundImage: "none",
+    },
     "@media (forced-colors: active)": {
-      backdropFilter: "none",
-      WebkitBackdropFilter: "none",
       borderBottom: "1px solid CanvasText",
-      boxShadow: "none",
     },
   },
   headerInner: {
@@ -110,7 +118,7 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     boxSizing: "border-box",
     width: "100%",
-    "@media (min-width: 640px)": {
+    [breakpointMedia.medium]: {
       gap: tokens.spacingHorizontalM,
       padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
     },
@@ -127,7 +135,7 @@ const useStyles = makeStyles({
     alignItems: "center",
     gap: tokens.spacingHorizontalXS,
     minWidth: 0,
-    "@media (min-width: 640px)": {
+    [breakpointMedia.medium]: {
       gap: tokens.spacingHorizontalS,
     },
   },
@@ -141,7 +149,7 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
     maxWidth: "100%",
     textDecorationLine: "none",
-    "@media (min-width: 640px)": {
+    [breakpointMedia.medium]: {
       padding: tokens.spacingVerticalNone,
       minHeight: "40px",
     },
@@ -152,7 +160,7 @@ const useStyles = makeStyles({
     width: "30px",
     objectFit: "contain",
     flexShrink: 0,
-    "@media (min-width: 640px)": {
+    [breakpointMedia.medium]: {
       height: "36px",
       width: "36px",
     },
@@ -165,11 +173,14 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase300,
     lineHeight: tokens.lineHeightBase300,
     fontWeight: tokens.fontWeightSemibold,
-    "@media (min-width: 640px)": {
+    [breakpointMedia.medium]: {
       display: "block",
       fontSize: tokens.fontSizeBase500,
       lineHeight: tokens.lineHeightBase500,
     },
+  },
+  compactSearchTrigger: {
+    marginLeft: "auto",
   },
   searchSection: {
     display: "flex",
@@ -181,7 +192,7 @@ const useStyles = makeStyles({
     width: "100%",
     maxWidth: "560px",
     minWidth: 0,
-    "@media (max-width: 639px)": {
+    [breakpointMedia.compactOnly]: {
       maxWidth: "none",
     },
   },
@@ -200,20 +211,22 @@ const useStyles = makeStyles({
     marginBottom: tokens.spacingVerticalNone,
     marginLeft: "auto",
     marginRight: "auto",
-    padding: `${pageInsetTop} ${tokens.spacingHorizontalS}`,
-    paddingLeft: `max(${tokens.spacingHorizontalS}, env(safe-area-inset-left))`,
-    paddingRight: `max(${tokens.spacingHorizontalS}, env(safe-area-inset-right))`,
+    // NavigationView page margins: 16 px compact, 24 px medium, 32 px expanded.
+    paddingLeft: `max(${tokens.spacingHorizontalL}, env(safe-area-inset-left))`,
+    paddingRight: `max(${tokens.spacingHorizontalL}, env(safe-area-inset-right))`,
     paddingBottom: `max(${tokens.spacingVerticalM}, env(safe-area-inset-bottom))`,
     paddingTop: pageInsetTop,
     boxSizing: "border-box",
     width: "100%",
     overflowX: "clip",
-    "@media (min-width: 640px)": {
-      padding: `${pageInsetTopDesktop} ${tokens.spacingHorizontalM}`,
-      paddingLeft: `max(${tokens.spacingHorizontalM}, env(safe-area-inset-left))`,
-      paddingRight: `max(${tokens.spacingHorizontalM}, env(safe-area-inset-right))`,
-      paddingBottom: `max(${tokens.spacingVerticalM}, env(safe-area-inset-bottom))`,
+    [breakpointMedia.medium]: {
+      paddingLeft: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-left))`,
+      paddingRight: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-right))`,
       paddingTop: pageInsetTopDesktop,
+    },
+    [breakpointMedia.expanded]: {
+      paddingLeft: tokens.spacingHorizontalXXXL,
+      paddingRight: tokens.spacingHorizontalXXXL,
     },
   },
   authMain: {
@@ -225,7 +238,7 @@ const useStyles = makeStyles({
     paddingLeft: "env(safe-area-inset-left)",
     display: "flex",
     alignItems: "stretch",
-    "@media (min-width: 640px)": {
+    [breakpointMedia.medium]: {
       paddingTop: "env(safe-area-inset-top)",
       paddingRight: "env(safe-area-inset-right)",
       paddingBottom: "env(safe-area-inset-bottom)",
@@ -286,28 +299,56 @@ const Layout = () => {
   const mainRef = useRef<HTMLElement | null>(null);
   const previousPathRef = useRef<string | null>(null);
   const [routeAnnouncement, setRouteAnnouncement] = useState("");
-  const [isDesktop, setIsDesktop] = useState<boolean>(getInitialIsDesktop);
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(getInitialIsDesktop);
+  const navigate = useNavigate();
+  const breakpoint = useBreakpoint();
+  // Expanded width: the inline pane collapses to the rail. Narrower: the
+  // pane opens as an overlay over the rail (medium) or the content (compact).
+  const [paneExpanded, setPaneExpanded] = useState(true);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [canGoBack, setCanGoBack] = useState(false);
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
   const { colors, isDarkMode: ultraBlurIsDarkMode } = useUltraBlurContext();
   const { isDarkMode } = useTheme();
   const { stats } = useQueueStatus();
+  const { unmappedFiles, health } = useNavBadges();
   const isAuthRoute = location.pathname === "/auth";
-  const showNavSearch = !isAuthRoute;
-  const queueCount = stats.downloading + stats.pending;
+  const badges = useMemo(
+    () => ({ queue: stats.downloading + stats.pending, unmapped: unmappedFiles, health }),
+    [stats.downloading, stats.pending, unmappedFiles, health],
+  );
+  const ultraBlurUrl = useMemo(
+    () => renderUltraBlurDataUrl(colors, ultraBlurIsDarkMode),
+    [colors, ultraBlurIsDarkMode],
+  );
+  const inlinePane = breakpoint === "expanded" && paneExpanded;
+  const showRail = breakpoint !== "compact" && !inlinePane;
+  const compactSearch = breakpoint === "compact";
+  const navExpanded = inlinePane || overlayOpen;
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
+    const root = document.documentElement;
+    if (ultraBlurUrl) root.style.setProperty(ultraBlurImageVariable, `url("${ultraBlurUrl}")`);
+    else root.style.removeProperty(ultraBlurImageVariable);
+  }, [ultraBlurUrl]);
+
+  useEffect(() => {
+    setOverlayOpen(false);
+    if (breakpoint !== "compact") setSearchOpen(false);
+  }, [breakpoint]);
+
+  useEffect(() => {
+    setCanGoBack(hasInAppHistory());
+    setSearchOpen(false);
+  }, [location.key]);
+
+  const toggleNavigation = () => {
+    if (breakpoint === "expanded") {
+      setPaneExpanded((prev) => !prev);
+    } else {
+      setOverlayOpen((prev) => !prev);
     }
-    const mql = window.matchMedia(DESKTOP_BREAKPOINT_QUERY);
-    const handleChange = (event: MediaQueryListEvent) => {
-      setIsDesktop(event.matches);
-      setDrawerOpen(event.matches);
-    };
-    mql.addEventListener("change", handleChange);
-    return () => mql.removeEventListener("change", handleChange);
-  }, []);
+  };
 
   useEffect(() => {
     if (!isStandaloneDisplayMode()) return;
@@ -396,31 +437,58 @@ const Layout = () => {
         {!isAuthRoute ? (
           <header ref={appBarRef} className={styles.header}>
             <div className={styles.headerInner}>
-              <div className={styles.headerRow}>
-                <Tooltip content="Toggle navigation" relationship="label">
-                  <Hamburger
-                    onClick={() => setDrawerOpen((prev) => !prev)}
-                    aria-label="Toggle navigation"
-                    aria-expanded={drawerOpen}
-                    {...restoreFocusTargetAttributes}
-                  />
-                </Tooltip>
-                <NavLink
-                  to="/"
-                  end
-                  className={mergeClasses(styles.logoSection, styles.logoLink)}
-                  aria-label="Discogenius library"
-                >
-                  <img src={logo} alt="" className={styles.logo} />
-                  <span className={styles.logoTitle}>Discogenius</span>
-                </NavLink>
-              </div>
+              {compactSearch && searchOpen ? (
+                <>
+                  <Tooltip content="Close search" relationship="label">
+                    <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => setSearchOpen(false)} />
+                  </Tooltip>
+                  <div className={styles.searchSection}>
+                    <div className={styles.searchContainer}>
+                      <GlobalSearch />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className={styles.headerRow}>
+                    <Tooltip content="Toggle navigation" relationship="label">
+                      <Hamburger
+                        onClick={toggleNavigation}
+                        aria-expanded={navExpanded}
+                        {...restoreFocusTargetAttributes}
+                      />
+                    </Tooltip>
+                    {canGoBack ? (
+                      <Tooltip content="Back" relationship="label">
+                        <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => navigate(-1)} />
+                      </Tooltip>
+                    ) : null}
+                    <NavLink
+                      to="/"
+                      end
+                      className={mergeClasses(styles.logoSection, styles.logoLink)}
+                      aria-label="Discogenius library"
+                    >
+                      <img src={logo} alt="" className={styles.logo} />
+                      <span className={styles.logoTitle}>Discogenius</span>
+                    </NavLink>
+                  </div>
 
-              <div className={styles.searchSection}>
-                <div className={styles.searchContainer}>
-                  {showNavSearch ? <GlobalSearch /> : null}
-                </div>
-              </div>
+                  {compactSearch ? (
+                    <div className={styles.compactSearchTrigger}>
+                      <Tooltip content="Search" relationship="label">
+                        <Button appearance="subtle" icon={<Search20Regular />} onClick={() => setSearchOpen(true)} />
+                      </Tooltip>
+                    </div>
+                  ) : (
+                    <div className={styles.searchSection}>
+                      <div className={styles.searchContainer}>
+                        <GlobalSearch />
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </header>
         ) : null}
@@ -437,12 +505,12 @@ const Layout = () => {
           </main>
         ) : (
           <div className={styles.bodyShell}>
-            <AppNavDrawer
-              open={drawerOpen}
-              isDesktop={isDesktop}
-              queueCount={queueCount}
-              onOpenChange={setDrawerOpen}
-            />
+            {inlinePane ? (
+              <AppNavDrawer type="inline" open badges={badges} onOpenChange={setPaneExpanded} />
+            ) : (
+              <AppNavDrawer type="overlay" open={overlayOpen} badges={badges} onOpenChange={setOverlayOpen} />
+            )}
+            {showRail ? <AppNavRail badges={badges} /> : null}
             <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
               <ProviderAuthNotice />
               <Outlet />

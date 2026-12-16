@@ -93,10 +93,9 @@ import { navigateToVideo } from "@/utils/videoNavigation";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
 import {
   compactDetailActionButtonStyles,
-  detailActionGlassButtonStyles,
+  detailActionButtonRadiusStyles,
   detailActionMobileOverflowItemStyles,
   detailActionMobileOverflowRowStyles,
-  detailActionPrimaryButtonStyles,
 } from "@/components/media/detailActionStyles";
 import { ActionOverflowMenu, type OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import { buildArtistOverflowActions } from "@/pages/artist/artistOverflowActions";
@@ -341,13 +340,13 @@ const useStyles = makeStyles({
       },
     },
   },
-  // Transparent button base style
+  // Secondary detail action
   transparentButton: {
-    ...detailActionGlassButtonStyles,
+    ...detailActionButtonRadiusStyles,
   },
   // Primary action button (Monitor when not monitored, Scan when not scanned)
   primaryButton: {
-    ...detailActionPrimaryButtonStyles,
+    ...detailActionButtonRadiusStyles,
   },
   actionButton: {
     ...compactDetailActionButtonStyles,

@@ -96,3 +96,11 @@ h6 {
     color: LinkText;
   }
 }
+
+/* UltraBlur fallback: the base is flat, so the content layer goes opaque. */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root,
+  .fui-FluentProvider {
+    --colorLayerFill: var(--colorNeutralBackground1) !important;
+  }
+}

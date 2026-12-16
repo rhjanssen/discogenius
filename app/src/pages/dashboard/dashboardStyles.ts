@@ -1,6 +1,6 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
 import { collectionRowPadding } from "@/components/ui/sharedLayoutStyles";
-import { glassSurfaceStyles } from "@/components/ui/glassSurfaceStyles";
+import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
 
 export const useDashboardStyles = makeStyles({
     brandHeader: {
@@ -25,7 +25,7 @@ export const useDashboardStyles = makeStyles({
         color: tokens.colorBrandForeground1,
     },
     emptyState: {
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         textAlign: "center",
         padding: tokens.spacingVerticalXXL,
         color: tokens.colorNeutralForeground3,
@@ -138,7 +138,7 @@ export const useDashboardStyles = makeStyles({
 
     // Queue styles
     queueCard: {
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
         display: "flex",
         flexDirection: "column",
@@ -147,7 +147,7 @@ export const useDashboardStyles = makeStyles({
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     },
     downloadList: {
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         display: "flex",
         flexDirection: "column",
         borderRadius: tokens.borderRadiusMedium,
@@ -535,7 +535,7 @@ export const useDashboardStyles = makeStyles({
 
     // Activity styles
     activityList: {
-        ...glassSurfaceStyles,
+        ...layerSurfaceStyles,
         display: "flex",
         flexDirection: "column",
         borderRadius: tokens.borderRadiusMedium,

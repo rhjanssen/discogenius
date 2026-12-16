@@ -1,10 +1,12 @@
 import fs from "node:fs";
-import { withDbWrite } from "../database.js";
+import { db, withDbWrite } from "../database.js";
 import path from "node:path";
 import { Router } from "express";
 import { HEALTH_SNAPSHOT_MAX_AGE_MS, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
 import { executeDatabaseBackup } from "../services/commands/runtime-maintenance.js";
 import { CONFIG_DIR } from "../services/config/config.js";
+import { UnmappedFileRepository } from "../repositories/mediafiles/UnmappedFileRepository.js";
+import type { NavBadgesContract } from "../contracts/system-status.js";
 import { ProviderArtistIdentityService } from "../services/metadata/provider-artist-identity-service.js";
 import {
   applyManualArtistMatch,
@@ -43,6 +45,20 @@ router.get("/", (_req, res) => {
       ...getRecentHealthDiagnosticsSnapshot(),
       imports: unmatchedArtistsSummary(),
     });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+// Nav badge counters. Polled by the shell, so it reuses the cached health
+// snapshot and one COUNT; never the full status overview.
+router.get("/badges", (_req, res) => {
+  try {
+    const badges: NavBadgesContract = {
+      health: getRecentHealthDiagnosticsSnapshot().status,
+      unmappedFiles: new UnmappedFileRepository(db).count(),
+    };
+    res.json(badges);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

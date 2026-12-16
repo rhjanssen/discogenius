@@ -1,19 +1,8 @@
 import { tokens } from "@fluentui/react-components";
-import { glassButtonStyles, glassPrimaryButtonStyles } from "@/components/ui/glassButtonStyles";
 
 export const detailActionButtonRadiusStyles = {
   borderRadius: tokens.borderRadiusXLarge,
 };
-
-export const detailActionGlassButtonStyles = {
-  ...detailActionButtonRadiusStyles,
-  ...glassButtonStyles,
-} as const;
-
-export const detailActionPrimaryButtonStyles = {
-  ...detailActionButtonRadiusStyles,
-  ...glassPrimaryButtonStyles,
-} as const;
 
 /** Three action slots plus a reserved More control. Keep in lockstep with the row gap. */
 export const detailActionMobileRowGap = tokens.spacingHorizontalXS;
@@ -25,7 +14,7 @@ export const detailActionMobileOverflowRowStyles = {
   minWidth: 0,
   gap: detailActionMobileRowGap,
   // Hidden overflow is required for Fluent Overflow to measure. Pad so the
-  // glass hover shadow is not sliced off the top/bottom of the row.
+  // button focus ring is not sliced off the top/bottom of the row.
   paddingTop: tokens.spacingVerticalXXS,
   paddingBottom: tokens.spacingVerticalS,
   // More must stay narrower than an action slot, or four actions "fit" before

@@ -23,7 +23,6 @@ const Dashboard = lazyWithRetry(() => import("@/pages/dashboard"));
 const VideoPage = lazyWithRetry(() => import("@/pages/VideoPage"));
 const SettingsPage = lazyWithRetry(() => import("@/pages/SettingsPage"));
 const StatusPage = lazyWithRetry(() => import("@/pages/StatusPage"));
-const PlaceholderPage = lazyWithRetry(() => import("@/pages/PlaceholderPage"));
 const NotFound = lazyWithRetry(() => import("@/pages/NotFound"));
 
 const queryClient = new QueryClient({
@@ -122,28 +121,6 @@ export function AppRoutes() {
             }
           />
 
-          <Route
-            path="/wanted/missing"
-            element={
-              <SuspendedPage pageName="Wanted Missing">
-                <PlaceholderPage
-                  title="Wanted: Missing"
-                  description="Monitored albums, tracks, and videos that are not yet in your library will appear here."
-                />
-              </SuspendedPage>
-            }
-          />
-          <Route
-            path="/wanted/upgrades"
-            element={
-              <SuspendedPage pageName="Wanted Upgrades">
-                <PlaceholderPage
-                  title="Wanted: Upgrades"
-                  description="Owned media below your quality cutoff will appear here."
-                />
-              </SuspendedPage>
-            }
-          />
 
           <Route
             path="/dashboard"
@@ -166,28 +143,6 @@ export function AppRoutes() {
             }
           />
 
-          <Route
-            path="/discover"
-            element={
-              <SuspendedPage pageName="Discover">
-                <PlaceholderPage
-                  title="Discover"
-                  description="Fresh releases, genres, and followable lists will appear here."
-                />
-              </SuspendedPage>
-            }
-          />
-          <Route
-            path="/playlists"
-            element={
-              <SuspendedPage pageName="Playlists">
-                <PlaceholderPage
-                  title="Playlists"
-                  description="Followable playlists and sync status will appear here."
-                />
-              </SuspendedPage>
-            }
-          />
 
           <Route
             path="/settings"

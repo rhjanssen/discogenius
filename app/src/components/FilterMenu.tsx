@@ -40,7 +40,6 @@ import {
 } from "@fluentui/react-icons";
 import type { ReactElement } from "react";
 import type { StatusFilters } from "@/utils/statusFilters";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 
 const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 const Checkmark24 = bundleIcon(Checkmark24Filled, Checkmark24Regular);
@@ -98,7 +97,6 @@ interface FilterMenuProps {
 
 const useStyles = makeStyles({
     triggerButton: {
-        ...glassButtonStyles,
         flex: "0 0 auto",
         minWidth: "max-content",
         whiteSpace: "nowrap",

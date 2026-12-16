@@ -24,7 +24,6 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { glassButtonStyles } from "@/components/ui/glassButtonStyles";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
@@ -333,7 +332,6 @@ const useStyles = makeStyles({
         minWidth: 0,
     },
     templateHelpButton: {
-        ...glassButtonStyles,
         flexShrink: 0,
         minWidth: "32px",
         minHeight: "32px",
@@ -447,7 +445,6 @@ const useStyles = makeStyles({
         },
     },
     tokenItem: {
-        ...glassButtonStyles,
         display: "flex",
         flexDirection: "column",
         alignItems: "stretch",

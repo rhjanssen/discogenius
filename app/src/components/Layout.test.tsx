@@ -43,6 +43,16 @@ vi.mock("@/hooks/useQueueStatus", () => ({
   }),
 }));
 
+vi.mock("@/hooks/useNavBadges", () => ({
+  useNavBadges: () => ({ unmappedFiles: 5, health: "healthy" }),
+}));
+
+let breakpoint: "compact" | "medium" | "expanded" = "expanded";
+vi.mock("@/hooks/useBreakpoint", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useBreakpoint")>()),
+  useBreakpoint: () => breakpoint,
+}));
+
 import Layout from "./Layout";
 
 afterEach(() => {
@@ -50,29 +60,76 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Layout shell", () => {
-  it("keeps UltraBlurBackground and renders the Fluent NavDrawer IA with Library as home", () => {
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <MemoryRouter initialEntries={["/"]}>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route path="/" element={<h1>Library Home</h1>} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </FluentProvider>,
-    );
+function renderLayout(path = "/") {
+  return render(
+    <FluentProvider theme={webLightTheme}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="*" element={<h1>Library Home</h1>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </FluentProvider>,
+  );
+}
 
-    expect(screen.getByTestId("ultrablur-background")).toBeTruthy();
+describe("Layout shell", () => {
+  afterEach(() => {
+    breakpoint = "expanded";
+    window.history.replaceState(null, "");
+  });
+
+  it("owns the single UltraBlurBackground and renders the inline pane at expanded width", () => {
+    renderLayout();
+
+    expect(screen.getAllByTestId("ultrablur-background")).toHaveLength(1);
     expect(screen.getByTestId("global-search")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
+    expect(screen.getByText("Unmapped Files")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Library Home" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /dashboard/i })).toBeNull();
+  });
+
+  it("collapses the expanded pane to the compact rail", () => {
+    renderLayout();
 
     const toggle = screen.getByRole("button", { name: "Toggle navigation" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Unmapped Files")).toBeNull();
+    expect(screen.getByRole("link", { name: "Library, 5 unmapped" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Activity, 3 in queue" })).toBeTruthy();
+  });
+
+  it("shows the rail and the search box at medium width", () => {
+    breakpoint = "medium";
+    renderLayout();
+
+    expect(screen.getByRole("link", { name: "Settings" })).toBeTruthy();
+    expect(screen.getByTestId("global-search")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Toggle navigation" }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("collapses search to an icon at compact width and hides the rail", () => {
+    breakpoint = "compact";
+    renderLayout();
+
+    expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
+    expect(screen.queryByTestId("global-search")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByTestId("global-search")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+    expect(screen.queryByTestId("global-search")).toBeNull();
+  });
+
+  it("shows Back only when there is in-app history", () => {
+    renderLayout("/album/1");
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+
+    cleanup();
+    window.history.replaceState({ idx: 2 }, "");
+    renderLayout("/album/1");
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
   });
 });

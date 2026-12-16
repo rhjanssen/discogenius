@@ -1,5 +1,5 @@
 import { mergeTrackProgress } from "@contracts/track-progress";
-import { useDashboardDesktop } from "@/hooks/useDashboardDesktop";
+import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from "react";
 import {
     Badge,
@@ -542,7 +542,7 @@ const QueueTab = () => {
     const [activeBulkAction, setActiveBulkAction] = useState<string | null>(null);
     const [isSelectionMode, setIsSelectionMode] = useState(false);
     const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const desktopAutoLoad = useDashboardDesktop();
+    const desktopAutoLoad = useBreakpoint() === "expanded";
     const activeSentinelRef = useRef<HTMLDivElement | null>(null);
 
     const liveQueueItems = useMemo(

@@ -34,8 +34,7 @@ import {
 import { useToast } from "@/hooks/useToast";
 import { useTheme } from "@/providers/themeContext";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
-import { darkTheme, lightTheme } from "@/theme/theme";
-import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
+import { darkTheme, layerTokens, lightTheme } from "@/theme/theme";
 import type { AuthStatusContract } from "@contracts/auth";
 import { ProviderMark } from "@/components/ui/ProviderMark";
 
@@ -198,11 +197,9 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalL,
     padding: `clamp(${tokens.spacingVerticalXL}, 4vw, 48px)`,
     borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 75%, transparent)',
+    backgroundColor: layerTokens.colorLayerFill,
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
     boxShadow: tokens.shadow16,
-    backdropFilter: 'blur(28px)',
-    WebkitBackdropFilter: 'blur(28px)',
     textAlign: 'center',
     '@media (max-width: 900px)': {
       padding: tokens.spacingVerticalL,
@@ -255,11 +252,9 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalM,
     padding: `clamp(${tokens.spacingVerticalXL}, 4vw, 48px)`,
     borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 75%, transparent)',
+    backgroundColor: layerTokens.colorLayerFill,
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
     boxShadow: tokens.shadow16,
-    backdropFilter: 'blur(28px)',
-    WebkitBackdropFilter: 'blur(28px)',
     '@media (max-width: 900px)': {
       padding: tokens.spacingVerticalL,
     },
@@ -327,7 +322,6 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
     boxShadow: tokens.shadow2,
-    backdropFilter: 'blur(10px)',
     transition: 'background-color 0.2s',
     '&:hover': {
       backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1Hover) 80%, transparent)',
@@ -362,7 +356,6 @@ const useStyles = makeStyles({
     backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 52%, transparent)',
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 42%, transparent)`,
     color: tokens.colorNeutralForeground2,
-    backdropFilter: 'blur(12px)',
   },
   manualTokenList: {
     margin: 0,
@@ -522,7 +515,7 @@ const Auth = () => {
   const isAddingProvider = authNavigationState?.mode === "add-provider";
   const { toast } = useToast();
   const { theme, setTheme, setBrandKeyColor } = useTheme();
-  const { setArtwork, colors, isDarkMode } = useUltraBlurContext();
+  const { setArtwork, isDarkMode } = useUltraBlurContext();
 
   const isLikelyNavigationAbort = (error: any) => {
     const failedFetch = String(error?.message || '').includes('Failed to fetch');
@@ -1263,7 +1256,6 @@ const Auth = () => {
 
   return (
     <>
-      <UltraBlurBackground colors={colors} isDarkMode={isDarkMode} />
       <div className={styles.container}>
         <div className={styles.themeToggle} role="group" aria-label="Theme">
           <Button
