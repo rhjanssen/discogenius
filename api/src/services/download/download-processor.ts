@@ -1448,8 +1448,8 @@ export class DownloadProcessor {
             : undefined;
     }
 
-    /** Unconditionally write download state to the database. */
-    private writeDownloadState(commandId: number, state: {
+    /** Compute the next state update outside the SQLite write gate. */
+    private buildDownloadStateUpdate(commandId: number, state: {
         progress?: number | null;
         description?: string;
         currentFileNum?: number;
@@ -1597,18 +1597,31 @@ export class DownloadProcessor {
                         ? 'failed'
                         : undefined;
 
-        CommandQueueManager.updateState(commandId, {
-            progress: progressChanged ? nextProgress : undefined,
-            payloadPatch,
-            workerId,
-            progressPhase: phaseChanged ? phase : undefined,
-            progressCurrent: positionChanged
-                ? (typeof nextProgress === 'number' ? nextProgress : currentJob?.progress ?? 0)
-                : undefined,
-            progressTotal: positionChanged ? 100 : undefined,
-            blockedReason,
-            renewHeartbeat: subphaseTick,
-        });
+        return {
+            currentJob,
+            options: {
+                progress: progressChanged ? nextProgress : undefined,
+                payloadPatch,
+                workerId,
+                progressPhase: phaseChanged ? phase : undefined,
+                progressCurrent: positionChanged
+                    ? (typeof nextProgress === 'number' ? nextProgress : currentJob?.progress ?? 0)
+                    : undefined,
+                progressTotal: positionChanged ? 100 : undefined,
+                blockedReason,
+                renewHeartbeat: subphaseTick,
+            },
+        };
+    }
+
+    /** Unconditionally write download state to the database. */
+    private writeDownloadState(
+        commandId: number,
+        state: Parameters<DownloadProcessor['buildDownloadStateUpdate']>[1],
+        workerId?: string,
+    ) {
+        const { options } = this.buildDownloadStateUpdate(commandId, state, workerId);
+        CommandQueueManager.updateState(commandId, options);
     }
 
     private tryWriteDownloadState(
@@ -1616,13 +1629,22 @@ export class DownloadProcessor {
         state: Parameters<DownloadProcessor['writeDownloadState']>[1],
         workerId?: string,
     ): boolean {
+        // Compute reads, track merges, and SQL parameters outside the write gate so
+        // the gated section is a single synchronous UPDATE and event listeners run
+        // only after releasing the mutex.
+        const { currentJob, options } = this.buildDownloadStateUpdate(commandId, state, workerId);
+        const prepared = CommandQueueManager.prepareStateUpdate(commandId, options, currentJob);
+        if (!prepared) return true;
+
         // Progress callbacks must never synchronously wait behind catalogue work.
         // Acquire atomically; checking whether the lock is free races other workers.
         if (!tryAcquireSqliteWriteMutex('download:progress')) return false;
+        let changes = 0;
+        let writeFailed = false;
         try {
-            this.writeDownloadState(commandId, state, workerId);
-            return true;
+            changes = CommandQueueManager.applyPreparedStateUpdate(prepared);
         } catch (error) {
+            writeFailed = true;
             if (!isSqliteBusyError(error)) {
                 throw error;
             }
@@ -1634,8 +1656,11 @@ export class DownloadProcessor {
             }
             return false;
         } finally {
-            releaseSqliteWriteMutex();
+            releaseSqliteWriteMutex({ suppressBudgetThrow: writeFailed });
         }
+
+        CommandQueueManager.finalizeStateUpdate(commandId, changes);
+        return true;
     }
 
     /** Start the periodic flush timer if not already running. */
