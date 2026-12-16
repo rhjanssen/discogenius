@@ -33,18 +33,18 @@ and Gemini (`agent:gemini`), **one at a time**, medium effort. No Cursor cloud a
 
 | # | Item | Why first |
 |---|---|---|
-| M1 | **Download/import worker liveness**: end the watchdog → terminate → relay-kick failure loop; a stuck command converges once (finish, repark with cap, or fail visibly) without manual DB edits. | Stability. It is the top error in prod on the current release and it makes the queue look dead. |
-| M2 | **Writer gate hold budget**: no network, file or `await` work inside the write gate; cap batch size; take queue admission out of one long write; a hold-budget test that fails CI when a label holds > 250 ms. | Stability and efficiency. Long holds are what expire leases and feed M1. |
-| M3 | **Write each album once, into its final place**: stage downloads on the same dataset as the target library (rename, not copy); write tags, art and lyrics before the final rename; no rescan or re-tag of an album Discogenius just imported. Measure bytes written per imported album. | Efficiency, Robert's explicit ask: stop hammering the HDDs. |
+| M1 (#251) | **Download/import worker liveness**: end the watchdog → terminate → relay-kick failure loop; a stuck command converges once (finish, repark with cap, or fail visibly) without manual DB edits. | Stability. It is the top error in prod on the current release and it makes the queue look dead. |
+| M2 (#252) | **Writer gate hold budget**: no network, file or `await` work inside the write gate; cap batch size; take queue admission out of one long write; a hold-budget test that fails CI when a label holds > 250 ms. | Stability and efficiency. Long holds are what expire leases and feed M1. |
+| M3 (#253) | **Write each album once, into its final place**: stage downloads on the same dataset as the target library (rename, not copy); write tags, art and lyrics before the final rename; no rescan or re-tag of an album Discogenius just imported. Measure bytes written per imported album. | Efficiency, Robert's explicit ask: stop hammering the HDDs. |
 | M4 | **Release candidate gate**: 2.31.0 built and tested on a copy of the production DB (taken only while the app is stopped, never the live file), with a boot + migration + queue-drain check. Not deployed until Robert says so. | Deploy day must be boring. |
 
 ## Should
 
 | # | Item | Why |
 |---|---|---|
-| S1 | **Fast UI reads**: `/stats`, `/queue`, `/queue/details`, `/provider`, `/artist`, `/system/status` under 300 ms p95 on the 168k-file clone (paginated, slim DTOs, counters). | The UI feels broken mostly because it waits. Also a prerequisite for U4–U6. |
-| S2 | **UI U1 + U2 from the Fluent plan**: one UltraBlur background owned by the shell, no glass/`backdropFilter` hacks (15 files today), contrast test; NavigationView-style adaptive nav, header with back + search, **no placeholder routes**. | Fixes the "clusterfuck" feel across every page at once, before page rewrites. |
-| S3 | **Live smoke tests (manual only)**: `yarn --cwd api test:live` that does a handful of metadata calls per provider with the real tokens; run only via the `Live provider smoke` workflow. | Real-provider confidence without hammering accounts. |
+| S1 (#254) | **Fast UI reads**: `/stats`, `/queue`, `/queue/details`, `/provider`, `/artist`, `/system/status` under 300 ms p95 on the 168k-file clone (paginated, slim DTOs, counters). | The UI feels broken mostly because it waits. Also a prerequisite for U4–U6. |
+| S2 (#255) | **UI U1 + U2 from the Fluent plan**: one UltraBlur background owned by the shell, no glass/`backdropFilter` hacks (15 files today), contrast test; NavigationView-style adaptive nav, header with back + search, **no placeholder routes**. | Fixes the "clusterfuck" feel across every page at once, before page rewrites. |
+| S3 (#256) | **Live smoke tests (manual only)**: `yarn --cwd api test:live` that does a handful of metadata calls per provider with the real tokens; run only via the `Live provider smoke` workflow. | Real-provider confidence without hammering accounts. |
 | S4 | **Sidecar and lyrics writes**: write `.lrc`/sidecars once per album, skip unchanged files by hash; bounded `lyrics:index-sidecar` batches. | Many small scattered writes today. |
 
 ## Could
