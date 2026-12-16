@@ -2018,6 +2018,19 @@ export class DownloadProcessor {
             console.error('[DOWNLOAD-PROCESSOR] Error during restart recovery:', error);
         }
 
+        // Clean up finished/aged staging orphans across library staging roots
+        // and the fallback download directory after recovery has claimed active
+        // jobs. Orphans older than 24 h are removed without asking.
+        try {
+            const { pruneOrphanDownloadFolders } = await import('../commands/runtime-maintenance.js');
+            const pruned = pruneOrphanDownloadFolders({ orphanMaxAgeMs: 24 * 60 * 60 * 1000 });
+            if (pruned > 0) {
+                console.log(`[DOWNLOAD-PROCESSOR] Boot staging cleanup removed ${pruned} orphaned folder(s)`);
+            }
+        } catch (error) {
+            console.warn('[DOWNLOAD-PROCESSOR] Boot staging cleanup failed:', error);
+        }
+
         // Initialize download backends with current settings
         try {
             await streamingProviderManager.syncProviderCredentials();
@@ -2805,7 +2818,10 @@ export class DownloadProcessor {
                     continue;
                 }
 
-                const baseDownloadPath = getDownloadWorkspacePath(type, activeProviderItemId, activeProvider);
+                const baseDownloadPath = getDownloadWorkspacePath(type, activeProviderItemId, activeProvider, {
+                    libraryId: workingPayload.libraryId ?? null,
+                    slot: workingPayload.slot ?? null,
+                });
                 const downloadPath = path.join(baseDownloadPath, `job_${commandId}`);
                 entry.downloadPath = downloadPath;
                 entry.provider = activeProvider;
@@ -3124,7 +3140,10 @@ export class DownloadProcessor {
         validateExecutionManifest(db, currentPayload);
         const defaultProvider = currentPayload.provider || getDefaultStreamingSource();
         const workspaceKey = String(payload.releaseGroupMbid || payload.providerId || commandId);
-        const baseDownloadPath = getDownloadWorkspacePath("album", workspaceKey, defaultProvider);
+        const baseDownloadPath = getDownloadWorkspacePath("album", workspaceKey, defaultProvider, {
+            libraryId: currentPayload.libraryId ?? null,
+            slot: currentPayload.slot ?? null,
+        });
         const downloadPath = path.join(baseDownloadPath, `job_${commandId}`);
         entry.downloadPath = downloadPath;
         fs.mkdirSync(downloadPath, { recursive: true });

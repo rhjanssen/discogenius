@@ -56,10 +56,14 @@ services:
       # database is rebuildable from the catalog and providers, everything you
       # would miss lives in ./config and ./library.
       - db:/data
-      # Temporary download/import workspace
+      # Optional fallback download workspace. By default Discogenius stages
+      # downloads in `<library>/.discogenius-staging` on the same filesystem
+      # as each target library root (so TrueNAS/ZFS datasets rename atomically
+      # without cross-dataset copies). `/downloads` is only used as a fallback
+      # if a library root is not writable.
       - ./downloads:/downloads
-      # Library directory (organized music)
-      # You can map these individually to different NAS shares if needed
+      # Library directory (organized music) — must be writable for staging & import.
+      # You can map these individually to different NAS shares / ZFS datasets if needed.
       - ./library:/library
       # - /path/to/nas/stereo:/library/stereo-music
       # - /path/to/nas/spatial:/library/spatial-music

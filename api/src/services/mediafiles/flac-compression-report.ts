@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { db } from "../../database.js";
-import { withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
-import { runPool, withJobScratch } from "./file-pass-pool.js";
+import { type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import { runPool } from "./file-pass-pool.js";
 import { readFlacStreamInfo } from "./flac-stream-info.js";
 import { encodeLosslessAsFlac, probeLosslessSource } from "./lossless-flac-encoder.js";
 import { recompressWorthIt } from "./lossless-library-conversion.js";
@@ -65,7 +65,7 @@ function sampleRows(filePaths: Array<{ id: number; path: string }>, sampleSize: 
  */
 export async function buildFlacCompressionReport(options: {
   meta: DiskAdmissionMeta;
-  scratchDir: string;
+  scratchDir?: string;
   workers: number;
   sampleSize?: number;
   isCancelled?: () => boolean;
@@ -105,19 +105,14 @@ export async function buildFlacCompressionReport(options: {
   await runPool(sample, options.workers, async (row) => {
     if (options.isCancelled?.()) throw new Error("FLAC compression check cancelled");
     try {
-      await withJobScratch(options.scratchDir, async (jobDir) => {
-        const scratch = path.join(jobDir, "source.flac");
-        await withAlbumFolder(path.dirname(row.path), options.meta, () => withHddIoPermit(options.meta, async () => {
-          fs.copyFileSync(row.path, scratch);
-        }));
-        const stream = await probeLosslessSource(scratch, { includeFlac: true });
-        if (!stream) throw new Error("not stereo 16/24-bit FLAC");
-        const encoded = await encodeLosslessAsFlac(scratch, stream, {
-          outputPath: path.join(jobDir, "level8.flac"),
-          lowPriority: true,
-          isCancelled: options.isCancelled,
-        });
-        const before = fs.statSync(scratch).size;
+      const stream = await probeLosslessSource(row.path, { includeFlac: true });
+      if (!stream) throw new Error("not stereo 16/24-bit FLAC");
+      const before = fs.statSync(row.path).size;
+      const encoded = await encodeLosslessAsFlac(row.path, stream, {
+        lowPriority: true,
+        isCancelled: options.isCancelled,
+      });
+      try {
         const after = fs.statSync(encoded.temporaryPath).size;
         report.sampled += 1;
         report.sampleBytes += before;
@@ -126,7 +121,9 @@ export async function buildFlacCompressionReport(options: {
           report.overThreshold += 1;
           worthItSaving += before - after;
         }
-      });
+      } finally {
+        fs.rmSync(encoded.temporaryPath, { force: true });
+      }
     } catch (error) {
       if (options.isCancelled?.()) throw error;
       report.failed += 1;

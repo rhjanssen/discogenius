@@ -3,13 +3,11 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
-import { withAlbumFolders, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import { withAlbumFolders, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import {
   assertUnchanged,
   backgroundCommand,
-  filePassScratchRoot,
   stampOf,
-  withJobScratch,
 } from "./file-pass-pool.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 import { retagUnderDiskAdmission } from "./lossless-library-conversion.js";
@@ -126,8 +124,6 @@ export async function backfillAlbumReplayGain(
   `).all(editionId) as AlbumFile[];
   const byLibrary = new Map<number, AlbumFile[]>();
   for (const row of rows) byLibrary.set(row.library_key, [...(byLibrary.get(row.library_key) ?? []), row]);
-  const passDir = options.scratchDir ?? path.join(filePassScratchRoot(), "replaygain");
-
   let measured = 0;
   for (const files of byLibrary.values()) {
     const paths = files.map((file) => resolveStoredLibraryPath({
@@ -136,18 +132,12 @@ export async function backfillAlbumReplayGain(
       relativePath: file.relative_path,
     }));
     const folders = [...new Set(paths.map((file) => path.dirname(file)))];
-    const { results, stamps } = await withJobScratch(passDir, async (jobDir) => {
-      const scratchPaths = paths.map((file, index) => path.join(jobDir, `${String(index).padStart(4, "0")}-${path.basename(file)}`));
-      const sourceStamps = await withAlbumFolders(folders, meta, () => withHddIoPermit(meta, async () => {
-        const missing = paths.find((file) => !fs.existsSync(file));
-        if (missing) throw new Error(`Library file is missing: ${missing}`);
-        const collected = paths.map((file) => stampOf(file));
-        paths.forEach((file, index) => fs.copyFileSync(file, scratchPaths[index]));
-        return collected;
-      }));
-      const measurements = await measureReplayGain(scratchPaths, isCancelled);
-      return { results: measurements, stamps: sourceStamps };
+    const stamps = await withAlbumFolders(folders, meta, async () => {
+      const missing = paths.find((file) => !fs.existsSync(file));
+      if (missing) throw new Error(`Library file is missing: ${missing}`);
+      return paths.map((file) => stampOf(file));
     });
+    const results = await measureReplayGain(paths, isCancelled);
     paths.forEach((file, index) => assertUnchanged(file, stamps[index]));
     await withSqliteWriteGate(() => db.transaction(() => {
       const update = db.prepare(`UPDATE TrackFiles SET replaygain_track_gain = ?, replaygain_track_peak = ?,
