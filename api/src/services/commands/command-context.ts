@@ -1,4 +1,4 @@
-import { isSqliteBusyError, withDbWrite } from "../../database.js";
+import { isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import {CommandQueueManager, type CommandModel} from "./command-queue-manager.js";
 import { commandExecutors } from "./executors/registry.js";
 import type { CommandHandlerContext } from "./handlers/handler-context.js";
@@ -126,26 +126,26 @@ export async function persistCommandOutcome(
     handlerError: unknown,
 ): Promise<"completed" | "failed" | "requeued" | "cancelled" | false> {
     if (CommandQueueManager.get(job.id)?.payload.cancelRequested === true) {
-        const cancelled = await withDbWrite(() => CommandQueueManager.cancel(job.id, job.worker_id ?? undefined));
+        const cancelled = await withSqliteWriteGate(() => CommandQueueManager.cancel(job.id, job.worker_id ?? undefined), "command:context");
         return cancelled ? "cancelled" : false;
     }
     if (handlerError instanceof CommandContinuation && job.worker_id) {
-        const continued = await withDbWrite(() => CommandQueueManager.continueOwnedCommand(
+        const continued = await withSqliteWriteGate(() => CommandQueueManager.continueOwnedCommand(
             job.id, job.worker_id!, handlerError.payloadPatch,
-        ));
+        ), "command:context");
         return continued ? "requeued" : false;
     }
     if (handlerError instanceof AcquisitionPlanInUseError && job.worker_id && isInfrastructureRetrySafe(job.name)) {
-        const deferred = await withDbWrite(() => CommandQueueManager.continueOwnedCommand(
+        const deferred = await withSqliteWriteGate(() => CommandQueueManager.continueOwnedCommand(
             job.id, job.worker_id!, {},
             { blockedReason: handlerError.message, progressPhase: "waiting for download or import", retryDelayMs: 60_000 },
-        ));
+        ), "command:context");
         return deferred ? "requeued" : false;
     }
     if (!handlerError) {
-        const completed = await withDbWrite(
+        const completed = await withSqliteWriteGate(
             () => CommandQueueManager.complete(job.id, job.worker_id ?? undefined),
-        );
+         "command:context");
         if (completed) {
             console.log(`[Queue] Command #${job.id} completed`);
             return "completed";
@@ -160,17 +160,17 @@ export async function persistCommandOutcome(
     // The write gate is held by other work for seconds at a time on a large
     // library. Waiting for it is not a failed attempt, so it never poisons.
     if (isSqliteBusyError(handlerError) && job.worker_id && isInfrastructureRetrySafe(job.name)) {
-        const deferred = await withDbWrite(() => CommandQueueManager.continueOwnedCommand(
+        const deferred = await withSqliteWriteGate(() => CommandQueueManager.continueOwnedCommand(
             job.id, job.worker_id!, {},
             { blockedReason: `sqlite busy: ${message}`, progressPhase: "waiting for database", retryDelayMs: SQLITE_BUSY_RETRY_MS },
-        ));
+        ), "command:context");
         if (deferred) console.warn(`[Queue] Command #${job.id} waits for the database after SQLITE_BUSY`);
         return deferred ? "requeued" : false;
     }
 
-    const failed = await withDbWrite(
+    const failed = await withSqliteWriteGate(
         () => CommandQueueManager.fail(job.id, message, job.worker_id ?? undefined),
-    );
+     "command:context");
     return failed ? "failed" : false;
 }
 
@@ -209,7 +209,7 @@ export async function executeCommand(job: CommandModel): Promise<void> {
 
     if (outcome === "completed" || outcome === "failed") {
         try {
-            await withDbWrite(() => queueNextMonitoringPass(job));
+            await withSqliteWriteGate(() => queueNextMonitoringPass(job), "command:context");
         } catch (chainError) {
             console.error(`[Queue] Failed to queue next monitoring pass after command #${job.id}:`, chainError);
         }

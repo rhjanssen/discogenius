@@ -77,11 +77,12 @@ export function isDatabaseOpen(): boolean {
   return _db != null;
 }
 
-/** Wait for writer admission without blocking HTTP. The callback runs once;
- * retrying a callback can repeat filesystem or event side effects. */
-export function withDbWrite<T>(fn: () => T): Promise<T> {
-  return withSqliteWriteMutexAsync(fn);
-}
+/**
+ * Compile-time guard ensuring callbacks passed to the SQLite write gate are
+ * synchronous. Returning a Promise (or using `async () => ...`) is a type error
+ * so no caller can hold the writer mutex across an `await`.
+ */
+export type SyncWriteWork<T> = () => T extends PromiseLike<unknown> ? never : T;
 
 const SQLITE_BUSY_RETRY_WAITS_MS = [0, 25, 50, 100, 200, 400, 800];
 
@@ -430,7 +431,7 @@ export async function runGatedChunkedWrite<T>(
 }
 
 export async function withSqliteWriteGate<T>(
-  work: () => T | Promise<T>,
+  work: SyncWriteWork<T>,
   /** Names this write section in the write-lock diagnostics. Always pass one. */
   label = "unlabelled",
 ): Promise<T> {
@@ -439,6 +440,17 @@ export async function withSqliteWriteGate<T>(
   );
   // Folder lock, then HDD permit, then this gate. enterWriteGate refuses the
   // gate while a permit is held.
+  return enterWriteGate(() => withGlobalSqliteWriteLock(work, undefined, label));
+}
+
+/** Test-only helper for simulating a held write gate across an await barrier. */
+export async function withSqliteWriteGateAsyncForTests<T>(
+  work: () => Promise<T>,
+  label = "test:async-gate-hold",
+): Promise<T> {
+  const { withGlobalSqliteWriteLock } = await import(
+    "./services/commands/worker/sqlite-write-lock.js"
+  );
   return enterWriteGate(() => withGlobalSqliteWriteLock(work, undefined, label));
 }
 

@@ -1,14 +1,27 @@
 # Session Handoff
 
-- **Issue**: #255 (S2: UI foundations + shell, Fluent plan U1 + U2).
-- **Branch**: `agent/issue-255`
+- **Issue**: #252 (M2: writer-gate hold budget: no I/O or await inside the gate, bounded batches, admission out of one long write), branch `agent/issue-252`.
 - **Done**:
-  - U1: `hooks/useBreakpoint.ts` (WinUI 641 / 1008 px; replaces Layout's 1024 and `useDashboardDesktop`'s 960). One custom theme token `colorLayerFill` (`theme/theme.ts`, Background1 at 85 % light / 70 % dark) behind `components/ui/layerSurfaceStyles.ts`. `glassSurfaceStyles` / `glassButtonStyles` deleted (22 importing files → 0); `backdropFilter` 32 uses in 15 files → 0. The `UltraBlurBackground` in `Auth.tsx` is gone; Layout owns the only one. Reduced-transparency / forced-colors: bitmap hidden, flat Background2 base, layer token opaque (`index.css`). Contrast test `ultrablur/ultraBlurContrast.test.ts` uses the bake's own wash math (`ultraBlurWashExtremes`).
-  - U2: `AppNavDrawer.tsx` now holds the inline/overlay `NavDrawer` (280 px) and `AppNavRail` (52 px, icons + tooltips); `navRoutes.ts` has the single nav tree. Header: Back when `history.state.idx > 0`, search always visible from medium, icon + full-width search at compact, scrim over a fixed-attachment copy of the UltraBlur bitmap. Placeholder routes (Wanted, Discover, Playlists) and `PlaceholderPage.tsx` removed. Badges: queue count, unmapped count and a health dot from new `GET /api/v1/system/status/badges` (cached health snapshot + one COUNT).
-  - Screenshots: `docs/design-reference/shell-u2/` (light/dark × compact/medium/expanded, `/settings`).
-- **Verified**: `yarn ci`; Playwright `shell-navigation`, `navigation`, `accessibility` specs (18/18, incl. axe at three widths) against the built server with stubbed APIs.
-- **Not done / open for PO**:
-  - Custom `DataGrid` keeps its private 767 px query (U6 deletes the grid).
-  - Page title in the header on detail pages (doc §4.1) not added; not in the issue's criteria.
-  - Rail opens a section's first page; WinUI would show a flyout of sub-items. Decide if wanted.
-- **Live-verified**: not live-verified (cloud runner, no LAN container).
+  - **Subtracted one write API (`withDbWrite`)**: folded all 69 call sites across 29 files into `withSqliteWriteGate(..., label)` with descriptive per-caller labels and deleted `withDbWrite` from `api/src/database.ts` (6 → 5 write APIs).
+  - **Synchronous-by-type write gate**: `withSqliteWriteGate` and `queueBatchedWrite` now require `SyncWriteWork<T>` (`() => T extends PromiseLike<unknown> ? never : T`), so an `await` or Promise-returning callback inside the gate cannot compile. This caught and fixed two production async-in-gate sites:
+    - `api/src/services/download/offer-availability.ts` (`releaseUnconfirmedDownloadUnavailability` made synchronous via static import; `runtime-maintenance.ts` gate callback is now synchronous).
+    - `api/src/routes/v1/artist.ts` (`queueArtistRefreshScan` no longer wraps its network `refreshArtistMetadata` call in a write gate; only `queueArtistWorkflow` is gated in `artist-monitoring.ts`).
+    - **Remaining async call sites**: **0 production call sites** on `withSqliteWriteGate`. Deliberate contention tests that hold the mutex across a Promise barrier use the test-only `withSqliteWriteGateAsyncForTests` (15 test files) or `withSqliteWriteMutexAsync` (mutex/fixture tests).
+  - **Per-label hold budget + `p95HoldMs`**: `api/src/database/sqlite-write-mutex.ts` enforces a 250 ms default hold budget (`DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS`), overridable per label with a required non-empty reason via `registerSqliteWriteHoldBudget`. Exceeding the budget releases the mutex first, then throws `SqliteWriteHoldBudgetError` in tests and logs `[SQLITE-WRITE] hold budget exceeded: ...` at most once per label per hour in production. Added a 16-bucket SAB histogram to expose `p95HoldMs` per label in `sqliteWriteMutexDiagnostics().byLabel`.
+  - **Single-statement `provider-auth` and `download:progress`**:
+    - `provider-auth-state.ts`: `provider-auth:needs-reauth` and `provider-auth:ok` now execute only `persistRow(row)`. `DownloadQueue` hold stamping/clearing reads matching IDs outside the gate and writes in 100-row chunks (`provider-auth:stamp-held`, `provider-auth:clear-held`).
+    - `download-processor.ts` + `command-queue-manager.ts`: `tryWriteDownloadState` (`download:progress`) reads, merges tracks, and prepares SQL parameters outside the mutex, executes a single synchronous `UPDATE` inside `tryAcquireSqliteWriteMutex('download:progress')`, and emits `AppEvent.COMMAND_UPDATED` only after releasing the mutex.
+  - **Row + ms cap on `write-batcher.ts`**: `flushBatchedWrites` now enforces both `MAX_BATCHED_WRITES = 100` and `MAX_BATCHED_FLUSH_MS = 50`; unexecuted tail items are unshifted back onto `pending` for the next bounded flush, and writes queued during a wait land in the next flush.
+  - **Read-first, chunked queue admission**: `DownloadWaitQueue.planNextPage` reads and evaluates candidate acquisition plans outside the write gate; `DownloadProcessor.processQueue` skips cleanup gates when `hasOrphanClaims()`/`hasUnclaimedDownloadCommands()` are false, writes reason updates in 25-row chunks (`download:admission-reasons`), commits the winning claim in a short `download:claim` gate, and dispatches `dispatchDownloadPhase` outside the gate.
+  - **Before/after `[SQLITE-WRITE]` stats** (on synthetic-load DB from `generate-synthetic-load.ts --seed 2800 --primary-artists 100 --credited-artists 400 --history-rows 10000` + 2,500 queued albums in `DownloadQueue`):
+    - Overall `longestHoldMs`: **401 ms → 53 ms**
+    - `batch:lyrics:index-sidecar` (150 writes × 4 ms): max **401 ms → 53 ms** (p95 **53 ms**, 2 → 12 bounded grants)
+    - `provider-auth:ok` (5 cycles, 2,500 queued rows): max **21 ms → 0 ms** (p95 **0 ms**; `provider-auth:clear-held` 120 chunks, max **5 ms**, p95 **1 ms**)
+    - `provider-auth:needs-reauth` (7 transitions, 2,500 queued rows): max **11 ms → 1 ms** (p95 **1 ms**; `provider-auth:stamp-held` 145 chunks, max **3 ms**, p95 **1 ms**)
+    - `download:progress` (20 updates): max **1 ms → 1 ms** (p95 **1 ms**, zero reads/events inside mutex)
+    - `download:schedule` (5 admission passes, 2,500 queued albums): **5 → 0 grants** (replaced by read-first admission + short `download:claim` <= 1 ms)
+- **Verified**: full `yarn ci` exit 0. API: 2,941 tests, 2,938 passed, 0 failed, 3 skipped, single TAP plan (no retry pass; 5 new M2 tests added across `sqlite-write-mutex.test.ts`, `write-batcher.test.ts`, `writer-gate-budget.test.ts`). App: 221/221 passed. ESLint: 0 errors (1 pre-existing warning in `ProviderAuthBanner.tsx`).
+- **Not done / open questions for PO**:
+  - `tryShortSqliteWrite`, `runGatedChunkedWrite`, `queueBatchedWrite`, and `withSqliteWriteMutexSync` remain alongside `withSqliteWriteGate` (5 write APIs total; `withDbWrite` was folded in this PR). Further consolidation can follow in 3.0.
+  - **No deploy** (production remains stopped per downtime sprint).
+- **Live-verified**: not live-verified (cloud runner, no LAN, no production DB).

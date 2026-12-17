@@ -1,4 +1,4 @@
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { appEvents, AppEvent } from "../commands/app-events.js";
 import { normalizeProviderId, TIDAL_SESSION_WAIT_MESSAGE } from "./provider-auth-error.js";
 
@@ -230,16 +230,12 @@ function heldCount(provider: string): number {
   }
 }
 
-function stampHeld(provider: string, message: string): void {
-  const payload = JSON.stringify({ provider, message });
-  db.prepare(`
-    UPDATE DownloadQueue
-    SET payload = json_set(
-          CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
-          '$.authHold',
-          json(?)
-        ),
-        updated_at = CURRENT_TIMESTAMP
+const AUTH_HOLD_QUEUE_CHUNK_SIZE = 100;
+
+async function stampHeld(provider: string, message: string): Promise<void> {
+  const rows = db.prepare(`
+    SELECT id
+    FROM DownloadQueue
     WHERE command_id IS NULL
       AND lower(COALESCE(provider, '')) = ?
       AND (
@@ -247,21 +243,55 @@ function stampHeld(provider: string, message: string): void {
         OR json_extract(payload, '$.authHold.message') IS NULL
         OR json_extract(payload, '$.authHold.message') != ?
       )
-  `).run(payload, provider, message);
+  `).all(provider, message) as Array<{ id: number }>;
+  if (rows.length === 0) return;
+
+  const payload = JSON.stringify({ provider, message });
+  const stmt = db.prepare(`
+    UPDATE DownloadQueue
+    SET payload = json_set(
+          CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
+          '$.authHold',
+          json(?)
+        ),
+        updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+      AND command_id IS NULL
+  `);
+  await runGatedChunkedWrite(
+    rows,
+    (row) => { stmt.run(payload, row.id); },
+    AUTH_HOLD_QUEUE_CHUNK_SIZE,
+    "provider-auth:stamp-held",
+  );
 }
 
-function clearHeld(provider: string): void {
-  db.prepare(`
+async function clearHeld(provider: string): Promise<void> {
+  const rows = db.prepare(`
+    SELECT id
+    FROM DownloadQueue
+    WHERE command_id IS NULL
+      AND json_valid(payload)
+      AND json_extract(payload, '$.authHold.provider') = ?
+  `).all(provider) as Array<{ id: number }>;
+  if (rows.length === 0) return;
+
+  const stmt = db.prepare(`
     UPDATE DownloadQueue
     SET payload = json_remove(
           CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
           '$.authHold'
         ),
         updated_at = CURRENT_TIMESTAMP
-    WHERE command_id IS NULL
-      AND json_valid(payload)
-      AND json_extract(payload, '$.authHold.provider') = ?
-  `).run(provider);
+    WHERE id = ?
+      AND command_id IS NULL
+  `);
+  await runGatedChunkedWrite(
+    rows,
+    (row) => { stmt.run(row.id); },
+    AUTH_HOLD_QUEUE_CHUNK_SIZE,
+    "provider-auth:clear-held",
+  );
 }
 
 function emitTransition(row: ProviderAuthRow): void {
@@ -343,12 +373,9 @@ export async function recordProviderAuthFailure(
     updated_at: now,
   };
   await withSqliteWriteGate(() => {
-    const write = db.transaction(() => {
-      persistRow(row);
-      stampHeld(id, copy.queueMessage);
-    });
-    write();
+    persistRow(row);
   }, "provider-auth:needs-reauth");
+  await stampHeld(id, copy.queueMessage);
   emitTransition(row);
   return { provider: id, status: "needs_reauth", transitioned: current?.status !== "needs_reauth", persisted: true };
 }
@@ -395,12 +422,9 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
     updated_at: now,
   };
   await withSqliteWriteGate(() => {
-    const write = db.transaction(() => {
-      persistRow(row);
-      if (transitioned) clearHeld(id);
-    });
-    write();
+    persistRow(row);
   }, "provider-auth:ok");
+  if (transitioned) await clearHeld(id);
   if (notify) emitTransition(row);
   return { provider: id, status: "ok", transitioned, persisted: true };
 }

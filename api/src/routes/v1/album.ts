@@ -8,7 +8,7 @@ import {
 import { deleteReleaseGroupLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
 import { LibraryReleaseSelectionService } from "../../services/music/library-release-selection-service.js";
 import { getAlbumAssociatedVideos } from "../../services/music/video-query-service.js";
-import { db, isSqliteBusyError, withDbWrite } from "../../database.js";
+import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import {
   getObjectBody,
   getOptionalBoolean,
@@ -25,8 +25,8 @@ import {
 const router = Router();
 
 /** Same yield-and-retry budget as rename/retag enqueue: main-thread writes fail fast on SQLITE_BUSY. */
-function runAlbumUserWrite<T>(operation: () => T): Promise<T> {
-  return withDbWrite(operation);
+function runAlbumUserWrite<T>(operation: SyncWriteWork<T>): Promise<T> {
+  return withSqliteWriteGate(operation, "route:v1:album");
 }
 
 export function albumMutationHttpStatus(error: unknown): number {
@@ -391,11 +391,11 @@ router.delete("/:albumId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await withDbWrite(() => deleteReleaseGroupLibraryFiles(albumId, {
+    const result = await withSqliteWriteGate(() => deleteReleaseGroupLibraryFiles(albumId, {
       ...scopeToOptions(scope),
       slot,
       unmonitor,
-    }));
+    }), "route:v1:album");
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (error?.status === 400) {

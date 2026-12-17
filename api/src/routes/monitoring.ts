@@ -1,6 +1,6 @@
 import { CommandTrigger } from "../services/commands/command-trigger.js";
 import { Router } from "express";
-import { isSqliteBusyError, withDbWrite } from "../database.js";
+import { isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../database.js";
 import { parseMonitoringConfigUpdate } from "../contracts/config-updates.js";
 import { LibraryFilesService } from "../services/mediafiles/library-files.js";
 import { getObjectBody, isRequestValidationError } from "../utils/request-validation.js";
@@ -18,8 +18,8 @@ import {
 
 const router = Router();
 
-function runMonitoringUserWrite<T>(operation: () => T): Promise<T> {
-  return withDbWrite(operation);
+function runMonitoringUserWrite<T>(operation: SyncWriteWork<T>): Promise<T> {
+  return withSqliteWriteGate(operation, "route:monitoring");
 }
 
 function monitoringMutationHttpStatus(error: unknown): number {

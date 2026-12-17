@@ -12,15 +12,21 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import Database from "better-sqlite3";
 import {
+  DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS,
   DEFAULT_WRITE_GATE_SHIELD_CAP_MS,
   SQLITE_WRITE_MUTEX_OWNER_WORKER_DATA_KEY,
   SQLITE_WRITE_MUTEX_WORKER_DATA_KEY,
+  SqliteWriteHoldBudgetError,
+  clearSqliteWriteHoldBudgetOverride,
   forceReleaseSqliteWriteMutexOwner,
   getOrCreateSqliteWriteMutexSab,
   isSqliteWriteGateContended,
   isSqliteWriteMutexHeld,
+  registerSqliteWriteHoldBudget,
   resetSqliteWriteGateContentionForTests,
+  resetSqliteWriteHoldBudgetWarningsForTests,
   resetSqliteWriteMutexStatsForTests,
+  setSqliteWriteHoldBudgetTestModeForTests,
   sqliteWriteMutexDiagnostics,
   sqliteWriteMutexWorkerData,
   withSqliteWriteMutexAsync,
@@ -61,6 +67,10 @@ test("production writers receive the lock in arrival order across worker threads
   const names = ["first writer", "second writer", "third writer"];
   const order: string[] = [];
   const holders: ReturnType<typeof holdWorker>[] = [];
+  registerSqliteWriteHoldBudget("test:hold-until-writers-queue", {
+    maxHoldMs: 5_000,
+    reason: "test holds mutex while spawning three worker threads",
+  });
   try {
     await withSqliteWriteMutexAsync(async () => {
       for (const name of names) {
@@ -73,6 +83,7 @@ test("production writers receive the lock in arrival order across worker threads
     await Promise.all(holders.map(holder => holder.acquired));
     assert.deepEqual(order, names);
   } finally {
+    clearSqliteWriteHoldBudgetOverride("test:hold-until-writers-queue");
     for (const holder of holders) {
       await holder.worker.terminate();
       forceReleaseSqliteWriteMutexOwner(holder.token);
@@ -393,6 +404,10 @@ test("a writer that waits more than five seconds logs its wait and the holder th
   const warnings: string[] = [];
   const actualWarn = console.warn;
   console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+  registerSqliteWriteHoldBudget("retag:album-apply", {
+    maxHoldMs: 10_000,
+    reason: "test simulates a 6s hold via clock jump to verify slow-wait logging",
+  });
   try {
     const holder = withSqliteWriteMutexAsync(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -404,6 +419,7 @@ test("a writer that waits more than five seconds logs its wait and the holder th
     await holder;
     await quick;
   } finally {
+    clearSqliteWriteHoldBudgetOverride("retag:album-apply");
     Date.now = actualNow;
     console.warn = actualWarn;
   }
@@ -480,6 +496,10 @@ test("a queued heartbeat on a busy thread does not hold a free mutex back from a
 test("lease heartbeats are granted before ordinary writers that queued earlier", { timeout: 10_000 }, async () => {
   const order: string[] = [];
   const holders: ReturnType<typeof holdWorker>[] = [];
+  registerSqliteWriteHoldBudget("test:hold-until-writers-queue", {
+    maxHoldMs: 5_000,
+    reason: "test holds mutex while spawning four worker threads",
+  });
   try {
     await withSqliteWriteMutexAsync(async () => {
       for (const name of ["test:ordinary-write", "download:heartbeat", "test:later-write", "command:heartbeat"]) {
@@ -491,9 +511,72 @@ test("lease heartbeats are granted before ordinary writers that queued earlier",
     await Promise.all(holders.map((holder) => holder.acquired));
     assert.deepEqual(order, ["download:heartbeat", "command:heartbeat", "test:ordinary-write", "test:later-write"]);
   } finally {
+    clearSqliteWriteHoldBudgetOverride("test:hold-until-writers-queue");
     for (const holder of holders) {
       await holder.worker.terminate();
       forceReleaseSqliteWriteMutexOwner(holder.token);
     }
+  }
+});
+
+test("hold budget fails tests by default at 250ms, supports per-label override with reason, and logs once per hour in prod", async () => {
+  const actualNow = Date.now;
+  let now = 1_900_000_000_000;
+  Date.now = () => now;
+  const warnings: string[] = [];
+  const actualWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+  resetSqliteWriteMutexStatsForTests();
+  resetSqliteWriteHoldBudgetWarningsForTests();
+  try {
+    assert.throws(
+      () => withSqliteWriteMutexSync(() => { now += DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS + 10; }, "test:budget-exceeded"),
+      (error: unknown) => error instanceof SqliteWriteHoldBudgetError
+        && error.label === "test:budget-exceeded"
+        && error.heldMs === DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS + 10
+        && error.budgetMs === DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS,
+    );
+    assert.equal(isSqliteWriteMutexHeld(), false);
+
+    assert.throws(
+      () => registerSqliteWriteHoldBudget("test:budget-override", { maxHoldMs: 500, reason: "   " }),
+      /requires a non-empty reason/,
+    );
+    registerSqliteWriteHoldBudget("test:budget-override", {
+      maxHoldMs: 500,
+      reason: "unit test verifies per-label budget override",
+    });
+    withSqliteWriteMutexSync(() => { now += 400; }, "test:budget-override");
+    assert.throws(
+      () => withSqliteWriteMutexSync(() => { now += 550; }, "test:budget-override"),
+      SqliteWriteHoldBudgetError,
+    );
+
+    setSqliteWriteHoldBudgetTestModeForTests(false);
+    withSqliteWriteMutexSync(() => { now += 300; }, "test:prod-budget");
+    withSqliteWriteMutexSync(() => { now += 350; }, "test:prod-budget");
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /^\[SQLITE-WRITE\] hold budget exceeded: test:prod-budget held 300ms \(budget 250ms\)$/);
+
+    now += 60 * 60 * 1000 + 1;
+    withSqliteWriteMutexSync(() => { now += 260; }, "test:prod-budget");
+    assert.equal(warnings.length, 2);
+
+    resetSqliteWriteMutexStatsForTests();
+    for (let i = 0; i < 19; i += 1) {
+      withSqliteWriteMutexSync(() => { now += 2; }, "test:p95-label");
+    }
+    withSqliteWriteMutexSync(() => { now += 120; }, "test:p95-label");
+    const entry = sqliteWriteMutexDiagnostics().byLabel.find((item) => item.label === "test:p95-label");
+    assert.ok(entry);
+    assert.equal(entry.grants, 20);
+    assert.equal(entry.maxHoldMs, 120);
+    assert.ok(entry.p95HoldMs >= 2 && entry.p95HoldMs <= 5, `expected p95 around 2-5ms, got ${entry.p95HoldMs}`);
+  } finally {
+    clearSqliteWriteHoldBudgetOverride("test:budget-override");
+    setSqliteWriteHoldBudgetTestModeForTests(null);
+    resetSqliteWriteHoldBudgetWarningsForTests();
+    Date.now = actualNow;
+    console.warn = actualWarn;
   }
 });

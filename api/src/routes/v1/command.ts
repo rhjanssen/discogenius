@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { isSqliteBusyError, withDbWrite } from "../../database.js";
+import { isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import { getCommandHistory, mapJob } from "../../services/commands/command-history.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { DOWNLOAD_OR_IMPORT_COMMAND_NAMES } from "../../services/commands/command-names.js";
@@ -10,8 +10,8 @@ import { downloadProcessor } from "../../services/download/download-processor.js
 
 const router = Router();
 
-function runCommandUserWrite<T>(operation: () => T): Promise<T> {
-  return withDbWrite(operation);
+function runCommandUserWrite<T>(operation: SyncWriteWork<T>): Promise<T> {
+  return withSqliteWriteGate(operation, "route:v1:command");
 }
 
 function commandMutationHttpStatus(error: unknown): number {

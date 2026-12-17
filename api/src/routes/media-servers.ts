@@ -3,7 +3,7 @@ import { reconcileMediaServers } from "../services/media-servers/media-server-re
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../services/commands/command-trigger.js";
-import { withDbWrite } from "../database.js";
+import { withSqliteWriteGate } from "../database.js";
 
 const router = Router();
 
@@ -17,7 +17,7 @@ router.post("/reconcile", async (req, res) => {
     const queue = body.queue === true;
 
     if (queue && !dryRun) {
-      const commandId = await withDbWrite(() =>
+      const commandId = await withSqliteWriteGate(() =>
         CommandQueueManager.push(
           CommandNames.ReconcileMediaServers,
           { dryRun: false },
@@ -25,7 +25,7 @@ router.post("/reconcile", async (req, res) => {
           CommandPriority.Interactive,
           CommandTrigger.Manual,
         ),
-      );
+       "route:media-servers");
       return res.json({ success: true, queued: commandId !== -1, commandId });
     }
 

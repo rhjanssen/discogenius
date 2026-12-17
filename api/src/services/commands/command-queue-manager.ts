@@ -1,7 +1,7 @@
 import { CommandPriority, CommandTrigger } from "./command-trigger.js";
 import { commandDiskScope } from "./command-registry.js";
 import { CommandManager } from "./command.js";
-import { db, isSqliteWriteGateContended, withDbWrite } from "../../database.js";
+import { db, isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
 import { describeSqliteWriter, SLOW_SQLITE_WRITE_WAIT_MS } from "../../database/sqlite-write-mutex.js";
 import { providerRequestState } from "../providers/provider-request-state.js";
 import { CommandWorkerPool } from "./worker/command-worker-pool.js";
@@ -315,9 +315,9 @@ function scheduleCommandOverlay(id: number, overlay: CommandOverlay): void {
     const delay = Math.max(0, COMMAND_PERSIST_THROTTLE_MS - (Date.now() - overlay.lastWrittenAt));
     overlay.pendingTimer = setTimeout(() => {
         overlay.pendingTimer = undefined;
-        overlay.pendingFlush = withDbWrite(() => {
+        overlay.pendingFlush = withSqliteWriteGate(() => {
             if (commandOverlays.get(id) === overlay) flushCommandOverlay(id, overlay.workerId);
-        }).catch(error => {
+        }, "command:overlay-flush").catch(error => {
             console.warn(`[CommandQueue] Progress checkpoint failed for command #${id}:`, error);
             overlay.lastWrittenAt = Date.now();
             // Keep the latest snapshot and retry after the normal interval.
@@ -1147,7 +1147,7 @@ ${orderBy}
         scheduleCommandOverlay(id, overlay);
     }
 
-    static updateState<K extends CommandName = CommandName>(id: number, options: {
+    static prepareStateUpdate<K extends CommandName = CommandName>(id: number, options: {
         progress?: number | null;
         payloadPatch?: Partial<CommandBodyMap[K]>;
         workerId?: string;
@@ -1157,16 +1157,19 @@ ${orderBy}
         blockedReason?: string | null;
         /** A long synchronous step cannot run the lease timer. A sub-phase tick renews it. */
         renewHeartbeat?: boolean;
-    }) {
-        const current = this.get(id);
+    }, currentOverride?: CommandModel | null): {
+        id: number;
+        workerId?: string;
+        sql: string;
+        params: unknown[];
+        current: CommandModel;
+    } | null {
+        const current = currentOverride !== undefined ? currentOverride : this.get(id);
         if (!current) return null;
-        if (TERMINAL_COMMAND_STATUSES.has(current.status)) return options.workerId ? null : current;
+        if (TERMINAL_COMMAND_STATUSES.has(current.status)) return null;
         if (options.workerId && (current.status !== "started" || current.worker_id !== options.workerId)) {
             return null;
         }
-
-        flushCommandOverlay(id, options.workerId);
-        clearCommandOverlay(id);
 
         const updates: string[] = ["updated_at = CURRENT_TIMESTAMP"];
         const params: unknown[] = [];
@@ -1229,7 +1232,7 @@ ${orderBy}
         }
 
         if (updates.length === 1) {
-            return current;
+            return null;
         }
 
         params.push(id);
@@ -1238,9 +1241,25 @@ ${orderBy}
             ownershipClause = " AND status = 'started' AND worker_id = ?";
             params.push(options.workerId);
         }
-        const result = db.prepare(`UPDATE commands SET ${updates.join(", ")} WHERE id = ?${ownershipClause}`).run(...params);
-        if (result.changes === 0) return null;
 
+        return {
+            id,
+            workerId: options.workerId,
+            sql: `UPDATE commands SET ${updates.join(", ")} WHERE id = ?${ownershipClause}`,
+            params,
+            current,
+        };
+    }
+
+    /** Execute a prepared state update as a single synchronous SQLite statement. */
+    static applyPreparedStateUpdate(prepared: { sql: string; params: unknown[] }): number {
+        return db.prepare(prepared.sql).run(...prepared.params).changes;
+    }
+
+    /** Post-write overlay cleanup and event emission. Run outside the write gate. */
+    static finalizeStateUpdate(id: number, changes: number): CommandModel | null {
+        clearCommandOverlay(id);
+        if (changes === 0) return null;
         const updated = this.get(id);
         if (updated) {
             emitThrottledCommandUpdate({
@@ -1251,8 +1270,37 @@ ${orderBy}
                 payload: updated.payload,
             } as CommandEventPayload);
         }
-
         return updated;
+    }
+
+    static updateState<K extends CommandName = CommandName>(id: number, options: {
+        progress?: number | null;
+        payloadPatch?: Partial<CommandBodyMap[K]>;
+        workerId?: string;
+        progressPhase?: string | null;
+        progressCurrent?: number | null;
+        progressTotal?: number | null;
+        blockedReason?: string | null;
+        /** A long synchronous step cannot run the lease timer. A sub-phase tick renews it. */
+        renewHeartbeat?: boolean;
+    }) {
+        const current = this.get(id);
+        if (!current) return null;
+        if (TERMINAL_COMMAND_STATUSES.has(current.status)) return options.workerId ? null : current;
+        if (options.workerId && (current.status !== "started" || current.worker_id !== options.workerId)) {
+            return null;
+        }
+
+        flushCommandOverlay(id, options.workerId);
+        clearCommandOverlay(id);
+
+        const prepared = this.prepareStateUpdate(id, options, current);
+        if (!prepared) {
+            return current;
+        }
+
+        const changes = this.applyPreparedStateUpdate(prepared);
+        return this.finalizeStateUpdate(id, changes);
     }
 
     static complete(id: number, workerId?: string): boolean {

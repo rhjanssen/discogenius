@@ -1,4 +1,4 @@
-import { db, withDbWrite } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import type { LidarrArtist } from "./servarr-metadata.js";
 import { catalogProviderRegistry } from "../catalog/index.js";
 import {
@@ -208,7 +208,7 @@ export async function applyManualArtistMatch(provider: string, providerId: strin
   }
 
   const localArtistId = result.localArtistId;
-  await withDbWrite(() => ProviderArtistIdentityService.store(provider, {
+  await withSqliteWriteGate(() => ProviderArtistIdentityService.store(provider, {
     providerId,
     name: artistName,
     picture: stored.picture,
@@ -220,11 +220,11 @@ export async function applyManualArtistMatch(provider: string, providerId: strin
     status: "verified",
     confidence: 1,
     method: "manual",
-  }, localArtistId));
+  }, localArtistId), "provider-artist:manual-match");
 
   let intakeQueued = false;
   try {
-    intakeQueued = await withDbWrite(() => queueArtistMonitoringIntake({ artistId: localArtistId, artistName })) !== -1;
+    intakeQueued = await withSqliteWriteGate(() => queueArtistMonitoringIntake({ artistId: localArtistId, artistName }), "provider-artist:manual-match") !== -1;
   } catch (error) {
     console.warn(`[ManualMatch] Could not queue intake for ${artistName}:`, error);
   }

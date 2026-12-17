@@ -157,7 +157,7 @@ test("identity writes yield while another worker owns SQLite and resume without 
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:refresh-writer");

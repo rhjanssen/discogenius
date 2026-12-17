@@ -53,7 +53,7 @@ test("queue/history queries and sparse reorder stay bounded at 100k command rows
             ?, '2026-01-01 00:00:00', '2026-01-01 00:00:00', ?
         )
     `);
-    const seedRange = dbModule.db.transaction((
+    const seedChunk = dbModule.db.transaction((
         fromInclusive: number,
         toExclusive: number,
         status: "queued" | "completed",
@@ -68,6 +68,15 @@ test("queue/history queries and sparse reorder stay bounded at 100k command rows
             );
         }
     });
+    const seedRange = (
+        fromInclusive: number,
+        toExclusive: number,
+        status: "queued" | "completed",
+    ) => {
+        for (let start = fromInclusive; start < toExclusive; start += 5_000) {
+            seedChunk(start, Math.min(toExclusive, start + 5_000), status);
+        }
+    };
 
     const seedOneThousand = elapsed(() => seedRange(0, 1_000, "queued"));
     const pageAtOneThousand = elapsed(() => (
