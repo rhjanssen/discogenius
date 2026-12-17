@@ -18,15 +18,15 @@ import GlobalSearch from "./GlobalSearch";
 import ScrollRestoration from "./ScrollRestoration";
 import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
 import { routeLabel } from "./navRoutes";
-import { UltraBlurBackground, UltraBlurLayers } from "@/ultrablur/UltraBlurBackground";
+import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
 import { useTheme } from "@/providers/themeContext";
-import { darkTheme, lightTheme } from "@/theme/theme";
-import { baseLayerColor, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
+import { getMaterialPalette, materialTokens } from "@/theme/theme";
+import { acrylicChromeAttribute, acrylicSurfaceStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
 import {
   appBarHeightCssVariable,
   pageInsetTop,
@@ -75,17 +75,15 @@ function mixHex(a: string, b: string, t: number): string {
 }
 
 function deriveStatusBarColor(colors: UltraBlurColors | null, isDark: boolean): string {
-  const baseSurface = (isDark ? darkTheme : lightTheme).colorNeutralBackground3;
+  const baseSurface = getMaterialPalette(isDark ? "dark" : "light").fillBase.color;
   if (!colors) return baseSurface;
   return mixHex(mixHex(colors.topLeft, colors.topRight, 0.5), baseSurface, 0.65);
 }
 
 const useStyles = makeStyles({
-  // Content scrolls under the sticky header, so it cannot be see-through.
-  // It repaints the base layer instead (WinUI Mica Alt): the neutral canvas
-  // plus the same crossfading UltraBlur layers, viewport-fixed and clipped to
-  // the header, with a top scrim for contrast. No backdrop blur, so a menu or
-  // search flyout opened over it is the only blur at that point.
+  // Title bar: Acrylic chrome over the content scrolling beneath it. The
+  // material sits on a backdrop child, not the header, so the search flyout
+  // inside the header is not nested in a backdrop root and blurs the page.
   header: {
     position: "sticky",
     top: 0,
@@ -94,23 +92,18 @@ const useStyles = makeStyles({
     paddingLeft: "env(safe-area-inset-left)",
     paddingRight: "env(safe-area-inset-right)",
     display: "block",
-    backgroundColor: baseLayerColor,
-    [forcedColorsMedia]: {
-      borderBottom: "1px solid CanvasText",
-    },
   },
   headerBackdrop: {
     position: "absolute",
     inset: 0,
     zIndex: -1,
     pointerEvents: "none",
-    // clip-path, unlike overflow, also clips the viewport-fixed layers inside.
-    clipPath: "inset(0)",
-  },
-  headerScrim: {
-    position: "absolute",
-    inset: 0,
-    backgroundImage: `linear-gradient(to bottom, color-mix(in srgb, ${tokens.colorNeutralBackground1} 40%, transparent), transparent)`,
+    ...acrylicSurfaceStyles,
+    borderBottom: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
+    [forcedColorsMedia]: {
+      backgroundColor: "Canvas",
+      borderBottom: "1px solid CanvasText",
+    },
   },
   headerInner: {
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
@@ -204,6 +197,16 @@ const useStyles = makeStyles({
     minHeight: `calc(100vh - var(${appBarHeightCssVariable}, 56px))`,
     width: "100%",
     minWidth: 0,
+  },
+  contentLayer: {
+    ...contentLayerStyles,
+    flex: "1 1 auto",
+    minWidth: 0,
+    display: "flex",
+  },
+  // WinUI NavigationView: the content region rounds where it meets the pane.
+  contentLayerBesidePane: {
+    borderTopLeftRadius: tokens.borderRadiusXLarge,
   },
   main: {
     flex: "1 1 auto",
@@ -428,10 +431,7 @@ const Layout = () => {
       <div className={mergeClasses(styles.wrapper, isAuthRoute && styles.authWrapper)}>
         {!isAuthRoute ? (
           <header ref={appBarRef} className={styles.header}>
-            <div className={styles.headerBackdrop} aria-hidden="true">
-              <UltraBlurLayers layers={ultraBlurLayers} />
-              <div className={styles.headerScrim} />
-            </div>
+            <div className={styles.headerBackdrop} aria-hidden="true" {...acrylicChromeAttribute} />
             <div className={styles.headerInner}>
               {compactSearch && searchOpen ? (
                 <>
@@ -507,10 +507,12 @@ const Layout = () => {
               <AppNavDrawer type="overlay" open={overlayOpen} badges={badges} onOpenChange={setOverlayOpen} />
             )}
             {showRail ? <AppNavRail badges={badges} /> : null}
-            <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
-              <ProviderAuthNotice />
-              <Outlet />
-            </main>
+            <div className={mergeClasses(styles.contentLayer, (inlinePane || showRail) && styles.contentLayerBesidePane)}>
+              <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
+                <ProviderAuthNotice />
+                <Outlet />
+              </main>
+            </div>
           </div>
         )}
 

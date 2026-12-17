@@ -4,7 +4,7 @@
 
 body {
   margin: var(--spacingVerticalNone);
-  background-color: var(--colorNeutralBackground3);
+  background-color: var(--dg-fill-base);
   color: var(--colorNeutralForeground1);
   font-family: var(--fontFamilyBase);
   font-feature-settings: "rlig" 1, "calt" 1;

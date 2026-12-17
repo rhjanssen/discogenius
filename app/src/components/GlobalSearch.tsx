@@ -36,7 +36,8 @@ import { navigateToVideo } from "@/utils/videoNavigation";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { OPEN_SEARCH_EVENT, dispatchActivityRefresh, dispatchLibraryUpdated } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
-import { acrylicSurfaceStyles } from "@/theme/materials";
+import { acrylicTransientAttribute } from "@/theme/materials";
+import { materialTokens } from "@/theme/theme";
 
 const Add24 = bundleIcon(Add24Filled, Add24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
@@ -140,9 +141,10 @@ const useStyles = makeStyles({
     },
     resultsContainer: {
         position: "fixed",
-        ...acrylicSurfaceStyles,
+        // Acrylic comes from the transient-surface rule in theme/materials.ts.
+        border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeFlyout}`,
         boxShadow: tokens.shadow16,
-        borderRadius: tokens.borderRadiusLarge,
+        borderRadius: tokens.borderRadiusXLarge,
         zIndex: 1000,
         display: "flex",
         flexDirection: "column",
@@ -931,6 +933,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
 
             {isOpen && (
                 <Card
+                    {...acrylicTransientAttribute}
                     className={styles.resultsContainer}
                     role="dialog"
                     aria-label="Search results"

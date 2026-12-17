@@ -69,7 +69,7 @@ import {
     detailActionButtonRadiusStyles,
     detailActionMobileOverflowRowStyles,
 } from "@/components/media/detailActionStyles";
-import { layerSurfaceStyles } from "@/theme/materials";
+import { cardSurfaceStyles } from "@/theme/materials";
 import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
 
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
@@ -197,12 +197,11 @@ const useStyles = makeStyles({
         color: "var(--dg-accent-videos)",
     },
     statCard: {
-        ...layerSurfaceStyles,
+        ...cardSurfaceStyles,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalXXS,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
     },
     statValue: {
         fontSize: tokens.fontSizeBase600,

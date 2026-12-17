@@ -33,7 +33,8 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
-import { acrylicSurfaceStyles } from "@/theme/materials";
+import { acrylicChromeAttribute, acrylicSurfaceStyles, forcedColorsMedia } from "@/theme/materials";
+import { materialTokens } from "@/theme/theme";
 import { navTree, resolveActiveNav, type NavBadgeKey, type NavEntry, type NavLeaf } from "./navRoutes";
 
 const LibraryIcon = bundleIcon(Library20Filled, Library20Regular);
@@ -59,9 +60,17 @@ const healthLabel: Record<HealthOverallStatusContract, string> = {
   unhealthy: "unhealthy",
 };
 
-// The inline pane and rail sit on the base layer, so they and their rest-state
-// items are transparent (WinUI: the Left-mode pane is on Mica). The overlay
-// pane is a light-dismiss surface over content, so it is Acrylic.
+// The inline pane and rail are Acrylic chrome with a surface stroke on the
+// inner edge; the overlay pane is a transient surface (theme/materials.ts).
+const paneChrome = {
+  ...acrylicSurfaceStyles,
+  borderRight: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
+  [forcedColorsMedia]: {
+    backgroundColor: "Canvas",
+    borderRight: "1px solid CanvasText",
+  },
+} as const;
+
 const useStyles = makeStyles({
   inlineDrawer: {
     width: "280px",
@@ -70,19 +79,15 @@ const useStyles = makeStyles({
     top: "var(--dg-app-bar-height, 48px)",
     height: "calc(100vh - var(--dg-app-bar-height, 48px))",
     alignSelf: "flex-start",
-    backgroundColor: tokens.colorTransparentBackground,
-    "@media (forced-colors: active)": {
-      borderRight: "1px solid CanvasText",
-    },
+    ...paneChrome,
   },
   overlayDrawer: {
     width: "280px",
-    ...acrylicSurfaceStyles,
   },
   transparentItem: {
     backgroundColor: tokens.colorTransparentBackground,
-    ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
-    ":active": { backgroundColor: tokens.colorSubtleBackgroundPressed },
+    ":hover": { backgroundColor: materialTokens.fillSubtleHover },
+    ":active": { backgroundColor: materialTokens.fillSubtlePressed },
   },
   drawerBody: {
     paddingTop: tokens.spacingVerticalXS,
@@ -105,13 +110,10 @@ const useStyles = makeStyles({
     alignSelf: "flex-start",
     boxSizing: "border-box",
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
-    backgroundColor: tokens.colorTransparentBackground,
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalXXS,
-    "@media (forced-colors: active)": {
-      borderRight: "1px solid CanvasText",
-    },
+    ...paneChrome,
   },
   railItem: {
     paddingLeft: tokens.spacingHorizontalM,
@@ -294,6 +296,7 @@ export function AppNavDrawer({ type, open, badges, onOpenChange }: AppNavDrawerP
       onNavCategoryItemToggle={handleNavCategoryToggle}
       onOpenChange={(_, data) => onOpenChange(data.open)}
       className={type === "inline" ? styles.inlineDrawer : styles.overlayDrawer}
+      {...(type === "inline" ? acrylicChromeAttribute : {})}
     >
       {type === "overlay" ? (
         <NavDrawerHeader>
@@ -320,7 +323,7 @@ export function AppNavRail({ badges }: { badges: NavBadgeCounts }) {
 
   return (
     <nav aria-label="Primary navigation">
-      <Nav selectedValue={railSelected} className={styles.rail}>
+      <Nav selectedValue={railSelected} className={styles.rail} {...acrylicChromeAttribute}>
         {navTree.map((entry, index) => {
           if (entry.kind === "divider") return <NavDivider key={`divider-${index}`} />;
           const href = entry.kind === "category" ? entry.items[0].value : entry.value;

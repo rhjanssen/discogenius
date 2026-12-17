@@ -1,5 +1,6 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
-import { baseLayerColor, reducedTransparencyMedia } from "@/theme/materials";
+import { reducedTransparencyMedia } from "@/theme/materials";
+import { materialTokens } from "@/theme/theme";
 import { ULTRABLUR_FADE_MS, type UltraBlurLayer } from "@/ultrablur/useUltraBlurLayers";
 
 const useStyles = makeStyles({
@@ -8,7 +9,7 @@ const useStyles = makeStyles({
     inset: 0,
     zIndex: 0,
     pointerEvents: "none",
-    backgroundColor: baseLayerColor,
+    backgroundColor: materialTokens.fillBase,
     overflow: "hidden",
   },
   layer: {
@@ -32,10 +33,11 @@ const useStyles = makeStyles({
   },
 });
 
-export function UltraBlurLayers({ layers }: { layers: UltraBlurLayer[] }) {
+/** The base layer: the neutral base, with the artwork UltraBlur fading over it. */
+export function UltraBlurBackground({ layers }: { layers: UltraBlurLayer[] }) {
   const styles = useStyles();
   return (
-    <>
+    <div className={styles.base} data-testid="app-base-layer" aria-hidden="true">
       {layers.map((layer) => (
         <div
           key={layer.id}
@@ -44,16 +46,6 @@ export function UltraBlurLayers({ layers }: { layers: UltraBlurLayer[] }) {
           style={{ backgroundImage: `url("${layer.url}")`, opacity: layer.visible ? 1 : 0 }}
         />
       ))}
-    </>
-  );
-}
-
-/** The base layer: the neutral Fluent canvas, with the artwork UltraBlur fading over it. */
-export function UltraBlurBackground({ layers }: { layers: UltraBlurLayer[] }) {
-  const styles = useStyles();
-  return (
-    <div className={styles.base} data-testid="app-base-layer" aria-hidden="true">
-      <UltraBlurLayers layers={layers} />
     </div>
   );
 }

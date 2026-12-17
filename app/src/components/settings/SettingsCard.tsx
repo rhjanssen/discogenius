@@ -1,6 +1,6 @@
 import { Card, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import type { ReactNode } from "react";
-import { layerSurfaceStyles } from "@/theme/materials";
+import { cardSurfaceStyles } from "@/theme/materials";
 
 interface SettingsCardProps {
     children: ReactNode;
@@ -9,7 +9,7 @@ interface SettingsCardProps {
 
 const useStyles = makeStyles({
     card: {
-        ...layerSurfaceStyles,
+        ...cardSurfaceStyles,
         // Row dividers live inside; zero padding so Settings rows edge-align.
         padding: tokens.spacingVerticalNone,
         overflow: "hidden",
@@ -19,7 +19,7 @@ const useStyles = makeStyles({
 });
 
 /**
- * Fluent Card shell for settings groups, on the shared solid content layer.
+ * Fluent Card shell for settings groups: a translucent WinUI card.
  */
 export const SettingsCard = ({ children, className }: SettingsCardProps) => {
     const styles = useStyles();

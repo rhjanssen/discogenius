@@ -5,6 +5,7 @@ import {
   mergeClasses,
   tokens,
 } from "@fluentui/react-components";
+import { materialTokens } from "@/theme/theme";
 
 type ThumbnailAspect = "square" | "video" | "videoWide";
 type DetailSkeletonArtShape = "circle" | "rounded";
@@ -261,9 +262,9 @@ const useStyles = makeStyles({
     // Match useCardStyles `card` chrome (not a heavier custom glass mix).
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    boxShadow: tokens.shadow8,
+    backgroundColor: materialTokens.fillCard,
+    border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
+    boxShadow: tokens.shadow2,
   },
   mediaCardPreview: {
     position: "relative",
@@ -317,8 +318,8 @@ const useStyles = makeStyles({
     width: "100%",
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: materialTokens.fillCardSecondary,
+    border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
   },
   dataGridHeader: {
     display: "grid",
@@ -424,8 +425,8 @@ const useStyles = makeStyles({
     flexDirection: "column",
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: materialTokens.fillCardSecondary,
+    border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
   },
   // Mirrors dashboardStyles.downloadItem (Active queue rows).
   queueItem: {
@@ -485,8 +486,8 @@ const useStyles = makeStyles({
     flexDirection: "column",
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: materialTokens.fillCardSecondary,
+    border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
   },
   // Mirrors dashboardStyles.activityItem (centered row, compact padding).
   activityItem: {

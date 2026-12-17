@@ -1,64 +1,79 @@
 import { makeStaticStyles, shorthands, tokens } from "@fluentui/react-components";
+import { materialTokens } from "@/theme/theme";
 
 /**
- * The one material system (Fluent 2 / WinUI 3 layering):
- * - base: the neutral Mica-like canvas, or UltraBlur on artwork pages (`UltraBlurBackground`);
- * - content layer: solid cards and lists (`layerSurfaceStyles`);
- * - transient surfaces: Acrylic (`acrylicSurfaceStyles`) on menus, popovers,
- *   listboxes and the overlay nav pane. Dialogs stay solid, as WinUI's ContentDialog.
+ * The one material system (docs/design/materials-and-layering.md):
+ * - base: the neutral SolidBackground Base, or UltraBlur on artwork pages (`UltraBlurBackground`);
+ * - layer: the content region beside the nav pane (`contentLayerStyles`);
+ * - cards: translucent WinUI card fills (`cardSurfaceStyles`, `cardSecondarySurfaceStyles`);
+ * - Acrylic: chrome (header, nav pane, rail) and light-dismiss transient surfaces.
+ *   Dialogs are solid, as WinUI's ContentDialog, over Smoke.
+ * Fill values live in `theme.ts` (`getMaterialPalette`) as `--dg-*` custom properties.
  */
 
-/** Users who ask for less transparency, or forced colours, get solid tokens and no bitmap or blur. */
+/** Users who ask for less transparency, or forced colours, get solid fills and no bitmap or blur. */
 export const reducedTransparencyMedia = "@media (prefers-reduced-transparency: reduce), (forced-colors: active)";
 export const forcedColorsMedia = "@media (forced-colors: active)";
+const noBackdropFilterSupport = "@supports not (backdrop-filter: blur(1px))";
 
-/** Base layer behind the shell on neutral pages (and under UltraBlur while it fades). */
-export const baseLayerColor = tokens.colorNeutralBackground3;
-
-/**
- * WinUI Acrylic recipe. The luminosity and tint fills are theme tokens
- * (`colorAcrylicLuminosity`, `colorAcrylicTint`) built from `acrylicOpacity`;
- * `ultraBlurContrast.test.ts` gates text contrast over a worst-case backdrop.
- */
 export const acrylicTokens = {
   blurRadius: "30px",
   saturation: "125%",
   noiseOpacity: 0.02,
 } as const;
 
-/** WinUI AcrylicInAppFillColorDefault, with luminosity raised until secondary text passes 4.5:1. */
-export const acrylicOpacity = {
-  light: { luminosity: 0.96, tint: 0 },
-  dark: { luminosity: 0.92, tint: 0.15 },
-} as const;
-
 const acrylicNoise = `url("data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 ${acrylicTokens.noiseOpacity}'/></filter><rect width='128' height='128' filter='url(#n)'/></svg>`,
 )}")`;
 
+const acrylicFallback = {
+  backgroundColor: materialTokens.acrylicFallback,
+  backgroundImage: "none",
+  backdropFilter: "none",
+} as const;
+
+/** WinUI in-app Acrylic: blur + saturation, luminosity fill, tint, grain. Solid where it cannot or should not blur. */
 export const acrylicSurfaceStyles = {
-  backgroundColor: "var(--colorAcrylicLuminosity)",
-  backgroundImage: `${acrylicNoise}, linear-gradient(var(--colorAcrylicTint), var(--colorAcrylicTint))`,
+  backgroundColor: materialTokens.acrylicLuminosity,
+  backgroundImage: `${acrylicNoise}, linear-gradient(${materialTokens.acrylicTint}, ${materialTokens.acrylicTint})`,
   backdropFilter: `blur(${acrylicTokens.blurRadius}) saturate(${acrylicTokens.saturation})`,
-  [reducedTransparencyMedia]: {
-    backgroundColor: tokens.colorNeutralBackground1,
-    backgroundImage: "none",
-    backdropFilter: "none",
-  },
+  [noBackdropFilterSupport]: acrylicFallback,
+  [reducedTransparencyMedia]: acrylicFallback,
   [forcedColorsMedia]: {
     backgroundColor: "Canvas",
     ...shorthands.border("1px", "solid", "CanvasText"),
   },
 } as const;
 
-/** Content layer: solid fill, 1 px card stroke, no shadow. */
-export const layerSurfaceStyles = {
-  backgroundColor: tokens.colorNeutralBackground1,
-  ...shorthands.border(tokens.strokeWidthThin, "solid", tokens.colorNeutralStroke2),
+/** Card (CardBackgroundFillColorDefault + CardStrokeColorDefault). Large cards: 8 px. */
+export const cardSurfaceStyles = {
+  backgroundColor: materialTokens.fillCard,
+  ...shorthands.border(tokens.strokeWidthThin, "solid", materialTokens.strokeCard),
   ...shorthands.borderRadius(tokens.borderRadiusXLarge),
 } as const;
 
-const transientSurfaces = ":is(.fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox)";
+/** Secondary card: list containers, tables and nested groups. */
+export const cardSecondarySurfaceStyles = {
+  ...cardSurfaceStyles,
+  backgroundColor: materialTokens.fillCardSecondary,
+} as const;
+
+/** Content region on the base (LayerFillColorDefault); 8 px where it meets the nav pane. */
+export const contentLayerStyles = {
+  backgroundColor: materialTokens.fillLayer,
+} as const;
+
+/**
+ * Acrylic chrome and transient surfaces carry this attribute so one rule can
+ * keep a single backdrop blur on screen (see `useMaterialStaticStyles`).
+ */
+export const acrylicChromeAttribute = { "data-dg-acrylic": "chrome" } as const;
+export const acrylicTransientAttribute = { "data-dg-acrylic": "transient" } as const;
+
+const fluentTransients = ".fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox, .fui-Tooltip__content, .fui-Toast, .fui-OverlayDrawer";
+const transientSurfaces = `:is(${fluentTransients}, [data-dg-acrylic="transient"])`;
+const chromeSurfaces = `[data-dg-acrylic="chrome"]`;
+const menuItems = ":is(.fui-MenuItem, .fui-MenuItemCheckbox, .fui-MenuItemRadio)";
 
 type StyleTree = { readonly [key: string]: unknown };
 
@@ -67,33 +82,44 @@ const declarations = (style: StyleTree) => Object.entries(style)
   .map(([property, value]) => `${property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}:${value};`)
   .join("");
 
-/** One rule with its nested `@media` blocks; Griffel's object form drops those for static styles. */
-const staticRule = (selector: string, style: StyleTree) => `${selector}{${declarations(style)}${Object.entries(style)
+/** One rule with its nested `@media` / `@supports` blocks; Griffel's object form drops those for static styles. */
+const staticRule = (selector: string, style: StyleTree) => `${selector}{${declarations(style)}}${Object.entries(style)
   .filter((entry): entry is [string, StyleTree] => typeof entry[1] === "object" && entry[1] !== null)
-  .map(([media, nested]) => `${media}{${declarations(nested)}}`)
-  .join("")}}`;
+  .map(([condition, nested]) => `${condition}{${selector}{${declarations(nested)}}}`)
+  .join("")}`;
 
 /**
- * Fluent's transient surfaces render in portals, so Acrylic is applied once by
- * their static class names. `:root` outranks Fluent's single-class atomic fill.
- * A transient surface opened over another one (a submenu, a listbox in a
- * popover) goes solid so no screen point stacks two backdrop blurs.
+ * Fluent's transient surfaces render in portals, so their materials are
+ * applied once by static class name. `:root` outranks Fluent's atomic classes.
+ *
+ * One blur per stack: while any transient surface is open, chrome keeps its
+ * fills but drops its backdrop blur, and a transient opened over another one
+ * (a submenu, a tooltip over the overlay pane) is solid. So the page has at
+ * most one `backdrop-filter` at any time.
  */
 export const useMaterialStaticStyles = makeStaticStyles([
-  staticRule(`:root ${transientSurfaces}`, acrylicSurfaceStyles),
+  staticRule(`:root ${transientSurfaces}`, {
+    ...acrylicSurfaceStyles,
+    borderColor: materialTokens.strokeFlyout,
+  }),
+  staticRule(`:root :is(.fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox, .fui-Tooltip__content, .fui-Toast)`, {
+    borderRadius: tokens.borderRadiusXLarge,
+  }),
+  staticRule(`:root .fui-Tooltip__content`, { boxShadow: tokens.shadow8 }),
+  staticRule(`:root .fui-OverlayDrawer`, { borderRight: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}` }),
+  staticRule(`:root :is(.fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox)`, { boxShadow: tokens.shadow16 }),
   // Items sit on the Acrylic, as WinUI MenuFlyoutItem: transparent at rest.
-  staticRule(`:root .fui-MenuPopover :is(.fui-MenuItem, .fui-MenuItemCheckbox, .fui-MenuItemRadio)`, {
-    backgroundColor: tokens.colorSubtleBackground,
+  staticRule(`:root .fui-MenuPopover ${menuItems}`, { backgroundColor: tokens.colorTransparentBackground }),
+  staticRule(`:root .fui-MenuPopover ${menuItems}:hover`, { backgroundColor: materialTokens.fillSubtleHover }),
+  staticRule(`:root .fui-MenuPopover ${menuItems}:active`, { backgroundColor: materialTokens.fillSubtlePressed }),
+  staticRule(`:root:has(${transientSurfaces}) ${chromeSurfaces}`, { backdropFilter: "none" }),
+  staticRule(`:root [data-portal-node]:has(${transientSurfaces}) ~ [data-portal-node] ${transientSurfaces}`, acrylicFallback),
+  staticRule(`:root:has([data-dg-acrylic="transient"]) [data-portal-node] ${transientSurfaces}`, acrylicFallback),
+  // ContentDialog: solid SolidBackground Base with a surface stroke, over Smoke.
+  staticRule(`:root .fui-DialogSurface`, {
+    backgroundColor: materialTokens.fillSolidBase,
+    ...shorthands.border(tokens.strokeWidthThin, "solid", materialTokens.strokeSurface),
+    [forcedColorsMedia]: { backgroundColor: "Canvas", borderColor: "CanvasText" },
   }),
-  staticRule(`:root .fui-MenuPopover :is(.fui-MenuItem, .fui-MenuItemCheckbox, .fui-MenuItemRadio):hover`, {
-    backgroundColor: tokens.colorSubtleBackgroundHover,
-  }),
-  staticRule(`:root .fui-MenuPopover :is(.fui-MenuItem, .fui-MenuItemCheckbox, .fui-MenuItemRadio):active`, {
-    backgroundColor: tokens.colorSubtleBackgroundPressed,
-  }),
-  staticRule(`:root [data-portal-node]:has(${transientSurfaces}) ~ [data-portal-node] ${transientSurfaces}`, {
-    backgroundColor: tokens.colorNeutralBackground1,
-    backgroundImage: "none",
-    backdropFilter: "none",
-  }),
+  staticRule(`:root .fui-DialogSurface__backdrop`, { backgroundColor: materialTokens.fillSmoke }),
 ]);

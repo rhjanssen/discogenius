@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 import { renderUltraBlurDataUrl } from "@/ultrablur/renderUltraBlurBitmap";
 
-/** Fluent `durationUltraSlow`; the cleanup timer needs it as a number. */
-export const ULTRABLUR_FADE_MS = 500;
+/** Fluent `durationSlower` (spec: 300–400 ms); the cleanup timer needs it as a number. */
+export const ULTRABLUR_FADE_MS = 400;
 
 export interface UltraBlurLayer {
   id: number;

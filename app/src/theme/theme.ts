@@ -1,7 +1,6 @@
 import { createLightTheme, createDarkTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
-import { rgba } from "@/ultrablur/color";
-import { acrylicOpacity } from "@/theme/materials";
+import { hexToRgb, rgba } from "@/ultrablur/color";
 
 export const discogeniusLogoColor = {
     Orange: "#fc7134",
@@ -172,31 +171,146 @@ export const tidalBadgeColorLight = {
     SpatialBackground: "#ededed",
 } as const;
 
-/** Custom theme tokens: Fluent ships no Acrylic fills for web. See `theme/materials.ts`. */
-export type DiscogeniusTheme = Theme & { colorAcrylicLuminosity: string; colorAcrylicTint: string };
+/**
+ * Material fills from docs/design/materials-and-layering.md: WinUI 3
+ * `Common_themeresources_any.xaml` values, emitted per theme as `--dg-*`
+ * custom properties. Fluent v9 has no Mica, Layer, Card or Acrylic fills.
+ */
+export const materialVariables = {
+    fillBase: "--dg-fill-base",
+    fillLayer: "--dg-fill-layer",
+    fillLayerAlt: "--dg-fill-layer-alt",
+    fillCard: "--dg-fill-card",
+    fillCardSecondary: "--dg-fill-card-secondary",
+    fillCardTertiary: "--dg-fill-card-tertiary",
+    fillSubtleHover: "--dg-fill-subtle-hover",
+    fillSubtlePressed: "--dg-fill-subtle-pressed",
+    fillLayerOnAcrylic: "--dg-fill-layer-on-acrylic",
+    fillSmoke: "--dg-fill-smoke",
+    fillSolidBase: "--dg-fill-solid-base",
+    acrylicLuminosity: "--dg-material-acrylic-luminosity",
+    acrylicTint: "--dg-material-acrylic-tint",
+    acrylicFallback: "--dg-material-acrylic-fallback",
+    strokeCard: "--dg-stroke-card",
+    strokeSurface: "--dg-stroke-surface",
+    strokeFlyout: "--dg-stroke-flyout",
+} as const;
 
-function withAcrylic(theme: Theme, mode: "light" | "dark"): DiscogeniusTheme {
-    const opacity = acrylicOpacity[mode];
-    return {
-        ...theme,
-        colorAcrylicLuminosity: rgba(theme.colorNeutralBackground1, opacity.luminosity),
-        colorAcrylicTint: rgba(theme.colorNeutralBackground3, opacity.tint),
+export type MaterialToken = keyof typeof materialVariables;
+
+/** `var(--dg-…)` references for styles, as Fluent's `tokens`. */
+export const materialTokens = Object.fromEntries(
+    Object.entries(materialVariables).map(([key, name]) => [key, `var(${name})`]),
+) as Record<MaterialToken, string>;
+
+/** A fill as colour + alpha, so tests can composite it exactly as the browser does. */
+export interface MaterialFill {
+    color: string;
+    alpha: number;
+}
+
+const fill = (color: string, alpha = 1): MaterialFill => ({ color, alpha });
+
+/**
+ * WinUI AcrylicInAppFillColorDefault. Light luminosity is 89 % rather than
+ * WinUI's 85 %: at 85 % Foreground3 over a black poster measures 4.09:1, at
+ * 89 % 4.51:1 (`ultraBlurContrast.test.ts`).
+ */
+export const acrylicRecipe = {
+    light: { tint: "#FCFCFC", tintOpacity: 0, luminosityOpacity: 0.89, fallback: "#F9F9F9" },
+    dark: { tint: "#2C2C2C", tintOpacity: 0.15, luminosityOpacity: 0.96, fallback: "#2C2C2C" },
+} as const;
+
+export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken, MaterialFill> {
+    const acrylic = acrylicRecipe[mode];
+    const shared = {
+        fillSmoke: fill("#000000", 0.3),
+        strokeSurface: fill("#757575", 0.4),
+        acrylicLuminosity: fill(acrylic.tint, acrylic.luminosityOpacity),
+        acrylicTint: fill(acrylic.tint, acrylic.tintOpacity),
+        acrylicFallback: fill(acrylic.fallback),
     };
+    if (mode === "dark") {
+        return {
+            ...shared,
+            fillBase: fill("#202020"),
+            fillSolidBase: fill("#202020"),
+            fillLayer: fill("#3A3A3A", 0.3),
+            fillLayerAlt: fill("#3A3A3A", 0.45),
+            fillCard: fill("#FFFFFF", 0.05),
+            fillCardSecondary: fill("#FFFFFF", 0.03),
+            fillCardTertiary: fill("#FFFFFF", 0.07),
+            fillSubtleHover: fill("#FFFFFF", 0.06),
+            fillSubtlePressed: fill("#FFFFFF", 0.04),
+            fillLayerOnAcrylic: fill("#FFFFFF", 0.035),
+            strokeCard: fill("#000000", 0.1),
+            strokeFlyout: fill("#000000", 0.2),
+        };
+    }
+    return {
+        ...shared,
+        fillBase: fill("#F3F3F3"),
+        fillSolidBase: fill("#F3F3F3"),
+        fillLayer: fill("#FFFFFF", 0.5),
+        fillLayerAlt: fill("#FFFFFF", 0.7),
+        fillCard: fill("#FFFFFF", 0.7),
+        fillCardSecondary: fill("#F6F6F6", 0.5),
+        fillCardTertiary: fill("#FFFFFF"),
+        fillSubtleHover: fill("#000000", 0.037),
+        fillSubtlePressed: fill("#000000", 0.024),
+        fillLayerOnAcrylic: fill("#FFFFFF", 0.25),
+        strokeCard: fill("#000000", 0.06),
+        strokeFlyout: fill("#000000", 0.06),
+    };
+}
+
+/** Source-over compositing in sRGB, as browsers paint an rgba() fill. */
+export function compositeFill(top: MaterialFill, bottom: string): string {
+    const a = hexToRgb(top.color);
+    const b = hexToRgb(bottom);
+    const mix = (x: number, y: number) => Math.round(x * top.alpha + y * (1 - top.alpha)).toString(16).padStart(2, "0");
+    return `#${mix(a.r, b.r)}${mix(a.g, b.g)}${mix(a.b, b.b)}`.toUpperCase();
+}
+
+const fillCss = ({ color, alpha }: MaterialFill) => (alpha === 1 ? color : rgba(color, alpha));
+
+/** Fills that let the base show through; reduced transparency flattens them onto the solid base. */
+const translucentFills: MaterialToken[] = [
+    "fillLayer", "fillLayerAlt", "fillCard", "fillCardSecondary", "fillCardTertiary", "fillLayerOnAcrylic",
+];
+
+/**
+ * The `:root` rule for one theme. Under `prefers-reduced-transparency` each
+ * translucent fill becomes the colour it already shows over the solid base,
+ * so hierarchy is kept without anything showing through.
+ */
+export function buildMaterialCss(mode: "light" | "dark"): string {
+    const palette = getMaterialPalette(mode);
+    const base = palette.fillSolidBase.color;
+    const declare = (entries: [MaterialToken, string][]) =>
+        entries.map(([key, value]) => `${materialVariables[key]}:${value};`).join("");
+    const all = declare((Object.keys(palette) as MaterialToken[]).map((key) => [key, fillCss(palette[key])]));
+    const solid = declare([
+        ...translucentFills.map((key): [MaterialToken, string] => [key, compositeFill(palette[key], base)]),
+        ["acrylicLuminosity", palette.acrylicFallback.color],
+        ["acrylicTint", "transparent"],
+    ]);
+    return `:root{${all}}@media (prefers-reduced-transparency: reduce){:root{${solid}}}`;
 }
 
 // Keep Fluent's distinct text, fill and interaction steps. Making all of them
 // the bright logo color drops white button labels below readable contrast.
-// Light brand text sits on the neutral base (Background3) and on Acrylic, not
-// only on white, so it takes one step darker than Fluent's brand[80].
-export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "dark"): DiscogeniusTheme {
-    if (mode === "light") return withAcrylic({ ...createLightTheme(brand), colorBrandForeground1: brand[70] }, mode);
-    return withAcrylic({
+// Light brand text sits on the neutral base (#F3F3F3) and translucent cards,
+// not only on white, so it takes one step darker than Fluent's brand[80].
+export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "dark"): Theme {
+    if (mode === "light") return { ...createLightTheme(brand), colorBrandForeground1: brand[70] };
+    return {
         ...createDarkTheme(brand),
-        colorBrandForeground1: brand[110],
-        colorBrandForeground2: brand[120],
-    }, mode);
+        colorBrandForeground1: brand[120],
+        colorBrandForeground2: brand[130],
+    };
 }
 
-export const lightTheme: DiscogeniusTheme = createDiscogeniusTheme(discogeniusOrangeTheme, "light");
+export const lightTheme: Theme = createDiscogeniusTheme(discogeniusOrangeTheme, "light");
 
-export const darkTheme: DiscogeniusTheme = createDiscogeniusTheme(discogeniusOrangeTheme, "dark");
+export const darkTheme: Theme = createDiscogeniusTheme(discogeniusOrangeTheme, "dark");

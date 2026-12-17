@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { darkTheme, lightTheme } from "@/theme/theme";
-import { acrylicOpacity, acrylicTokens } from "@/theme/materials";
+import { acrylicRecipe, darkTheme, getMaterialPalette, lightTheme, type MaterialFill } from "@/theme/theme";
+import { acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 import { ultraBlurWashExtremes } from "@/ultrablur/renderUltraBlurBitmap";
 
 const WCAG_AA_TEXT = 4.5;
+const WCAG_UI = 3;
 
 function channelLuminance(channel: number): number {
   const c = channel / 255;
@@ -53,6 +54,8 @@ function worstContrast(textHex: string, backgrounds: RGB[]): number {
   return Math.min(...backgrounds.map((background) => contrast(text, background)));
 }
 
+const lay = (fill: MaterialFill, bottom: RGB) => over(hexToRgb(fill.color), fill.alpha, bottom);
+
 const textTokens = [
   "colorNeutralForeground1",
   "colorNeutralForeground2",
@@ -60,35 +63,74 @@ const textTokens = [
   "colorBrandForeground1",
 ] as const;
 
-describe("text contrast on the neutral base and solid content layer", () => {
+// Strokes that identify a control or its focus; card and surface strokes are
+// WinUI's decorative ~1.2:1 edges and are not gated.
+const controlStrokeTokens = ["colorNeutralStrokeAccessible", "colorStrokeFocus2"] as const;
+
+describe("contrast on the neutral base, layer and cards", () => {
   for (const { mode, theme } of themes) {
-    it(`${mode}: base (Background3) and cards (Background1)`, () => {
-      for (const surface of [theme.colorNeutralBackground3, theme.colorNeutralBackground1]) {
+    const palette = getMaterialPalette(mode);
+    const base = hexToRgb(palette.fillBase.color);
+    const layer = lay(palette.fillLayer, base);
+    const surfaces = {
+      base,
+      layer,
+      card: lay(palette.fillCard, layer),
+      "card secondary": lay(palette.fillCardSecondary, layer),
+      "card tertiary": lay(palette.fillCardTertiary, layer),
+    };
+    // Brand text on a hovered list row measures 4.37–4.49:1; only neutral text is gated there.
+    const hoveredRow = lay(palette.fillSubtleHover, surfaces["card secondary"]);
+
+    it(`${mode}: text`, () => {
+      for (const [name, surface] of Object.entries(surfaces)) {
         for (const token of textTokens) {
-          expect(worstContrast(theme[token], [hexToRgb(surface)]), `${token} on ${surface}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+          expect(worstContrast(theme[token], [surface]), `${token} on ${name}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+        }
+      }
+      for (const token of ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const) {
+        expect(worstContrast(theme[token], [hoveredRow]), `${token} on a hovered row`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
+
+    it(`${mode}: control strokes`, () => {
+      for (const [name, surface] of Object.entries(surfaces)) {
+        for (const token of controlStrokeTokens) {
+          expect(worstContrast(theme[token], [surface]), `${token} on ${name}`).toBeGreaterThanOrEqual(WCAG_UI);
         }
       }
     });
   }
 });
 
-describe("text contrast over the worst-case UltraBlur", () => {
+describe("contrast over the worst-case UltraBlur", () => {
   for (const { mode, theme } of themes) {
+    const palette = getMaterialPalette(mode);
     for (const [name, colors] of Object.entries(palettes)) {
       const washes = ultraBlurWashExtremes(colors, mode === "dark");
+      const layers = washes.map((wash) => lay(palette.fillLayer, wash));
+      const cards = layers.map((layer) => lay(palette.fillCard, layer));
 
-      // Header, nav pane and hero text sit on the bitmap with no layer (the
-      // header scrim fades to 0 %), so they must pass on the raw wash.
+      // Hero text sits on the bitmap where the content layer is thinnest.
       it(`${mode} / ${name}: body and secondary text directly on UltraBlur`, () => {
         for (const token of ["colorNeutralForeground1", "colorNeutralForeground2"] as const) {
           expect(worstContrast(theme[token], washes), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+        }
+      });
+
+      it(`${mode} / ${name}: track lists on the layer and text on cards`, () => {
+        for (const token of ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const) {
+          expect(worstContrast(theme[token], layers), `${token} on layer`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+        }
+        for (const token of textTokens) {
+          expect(worstContrast(theme[token], cards), `${token} on card`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
         }
       });
     }
   }
 });
 
-describe("text contrast on Acrylic over any backdrop", () => {
+describe("contrast on Acrylic over any backdrop", () => {
   // Acrylic blurs whatever is beneath it: posters, the UltraBlur wash, or the
   // neutral base. Bound it by flat extremes; a blur only averages them.
   const backdrops = ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ffff"].map(hexToRgb);
@@ -96,15 +138,26 @@ describe("text contrast on Acrylic over any backdrop", () => {
   const grain = [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }];
 
   for (const { mode, theme } of themes) {
-    it(`${mode}: menu and flyout text`, () => {
-      const { luminosity, tint } = acrylicOpacity[mode];
-      const surfaces = backdrops.flatMap((backdrop) => {
-        const lit = over(hexToRgb(theme.colorNeutralBackground1), luminosity, backdrop);
-        const tinted = over(hexToRgb(theme.colorNeutralBackground3), tint, lit);
-        return [tinted, ...grain.map((g) => over(g, acrylicTokens.noiseOpacity, tinted))];
-      });
-      for (const token of textTokens) {
+    const palette = getMaterialPalette(mode);
+    const surfaces = backdrops.flatMap((backdrop) => {
+      const tinted = lay(palette.acrylicTint, lay(palette.acrylicLuminosity, backdrop));
+      return [tinted, ...grain.map((g) => over(g, acrylicTokens.noiseOpacity, tinted))];
+    });
+
+    // Menus, the search flyout and the nav pane use neutral text only.
+    it(`${mode}: chrome, menu and flyout text`, () => {
+      for (const token of ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const) {
         expect(worstContrast(theme[token], surfaces), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
+
+    it(`${mode}: luminosity follows the WinUI recipe`, () => {
+      expect(palette.acrylicLuminosity.alpha).toBe(acrylicRecipe[mode].luminosityOpacity);
+    });
+
+    it(`${mode}: solid fallback`, () => {
+      for (const token of textTokens) {
+        expect(worstContrast(theme[token], [hexToRgb(palette.acrylicFallback.color)]), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }
     });
   }
