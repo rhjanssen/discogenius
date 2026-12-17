@@ -17,6 +17,11 @@ test.describe("Accessibility smoke", () => {
       await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
       await expect(page.getByRole("main")).toBeVisible();
       await expect(page.getByRole("heading", { level: 1, name: route.heading, includeHidden: true })).toBeAttached();
+      // Content fades in on load; measured mid-fade, text contrast is the
+      // animation's, not the page's. Spinners loop forever, so wait for finite ones.
+      await page.evaluate(() => Promise.all(document.getAnimations()
+        .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+        .map((animation) => animation.finished)));
 
       const results = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
