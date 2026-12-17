@@ -33,7 +33,7 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
-import { acrylicChromeAttribute, acrylicSurfaceStyles, forcedColorsMedia } from "@/theme/materials";
+import { acrylicFillStyles, forcedColorsMedia } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 import { navTree, resolveActiveNav, type NavBadgeKey, type NavEntry, type NavLeaf } from "./navRoutes";
 
@@ -61,9 +61,10 @@ const healthLabel: Record<HealthOverallStatusContract, string> = {
 };
 
 // The inline pane and rail are Acrylic chrome with a surface stroke on the
-// inner edge; the overlay pane is a transient surface (theme/materials.ts).
+// inner edge, unblurred because only the base is beneath them; the overlay
+// pane is a transient surface (theme/materials.ts).
 const paneChrome = {
-  ...acrylicSurfaceStyles,
+  ...acrylicFillStyles,
   borderRight: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
   [forcedColorsMedia]: {
     backgroundColor: "Canvas",
@@ -296,7 +297,6 @@ export function AppNavDrawer({ type, open, badges, onOpenChange }: AppNavDrawerP
       onNavCategoryItemToggle={handleNavCategoryToggle}
       onOpenChange={(_, data) => onOpenChange(data.open)}
       className={type === "inline" ? styles.inlineDrawer : styles.overlayDrawer}
-      {...(type === "inline" ? acrylicChromeAttribute : {})}
     >
       {type === "overlay" ? (
         <NavDrawerHeader>
@@ -323,7 +323,7 @@ export function AppNavRail({ badges }: { badges: NavBadgeCounts }) {
 
   return (
     <nav aria-label="Primary navigation">
-      <Nav selectedValue={railSelected} className={styles.rail} {...acrylicChromeAttribute}>
+      <Nav selectedValue={railSelected} className={styles.rail}>
         {navTree.map((entry, index) => {
           if (entry.kind === "divider") return <NavDivider key={`divider-${index}`} />;
           const href = entry.kind === "category" ? entry.items[0].value : entry.value;

@@ -6,7 +6,8 @@ import { materialTokens } from "@/theme/theme";
  * - base: the neutral SolidBackground Base, or UltraBlur on artwork pages (`UltraBlurBackground`);
  * - layer: the content region beside the nav pane (`contentLayerStyles`);
  * - cards: translucent WinUI card fills (`cardSurfaceStyles`, `cardSecondarySurfaceStyles`);
- * - Acrylic: chrome (header, nav pane, rail) and light-dismiss transient surfaces.
+ * - Acrylic: chrome (header blurred; nav pane and rail unblurred over the base) and
+ *   light-dismiss transient surfaces.
  *   Dialogs are solid, as WinUI's ContentDialog, over Smoke.
  * Fill values live in `theme.ts` (`getMaterialPalette`) as `--dg-*` custom properties.
  */
@@ -32,17 +33,27 @@ const acrylicFallback = {
   backdropFilter: "none",
 } as const;
 
-/** WinUI in-app Acrylic: blur + saturation, luminosity fill, tint, grain. Solid where it cannot or should not blur. */
-export const acrylicSurfaceStyles = {
+/**
+ * Acrylic's fills without the blur: for chrome that never has content beneath
+ * it (the inline pane and rail sit beside the content), so its backdrop is the
+ * base, which is already flat or pre-blurred. Blurring it again changes
+ * nothing visible and cost ~3 ms a frame on scroll (software compositing).
+ */
+export const acrylicFillStyles = {
   backgroundColor: materialTokens.acrylicLuminosity,
   backgroundImage: `${acrylicNoise}, linear-gradient(${materialTokens.acrylicTint}, ${materialTokens.acrylicTint})`,
-  backdropFilter: `blur(${acrylicTokens.blurRadius}) saturate(${acrylicTokens.saturation})`,
-  [noBackdropFilterSupport]: acrylicFallback,
   [reducedTransparencyMedia]: acrylicFallback,
   [forcedColorsMedia]: {
     backgroundColor: "Canvas",
     ...shorthands.border("1px", "solid", "CanvasText"),
   },
+} as const;
+
+/** WinUI in-app Acrylic: blur + saturation, luminosity fill, tint, grain. Solid where it cannot or should not blur. */
+export const acrylicSurfaceStyles = {
+  ...acrylicFillStyles,
+  backdropFilter: `blur(${acrylicTokens.blurRadius}) saturate(${acrylicTokens.saturation})`,
+  [noBackdropFilterSupport]: acrylicFallback,
 } as const;
 
 /** Card (CardBackgroundFillColorDefault + CardStrokeColorDefault). Large cards: 8 px. */

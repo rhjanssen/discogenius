@@ -275,7 +275,8 @@ Normative spec: `docs/design/materials-and-layering.md`. S5 (#262) implements it
 | Download/activity lists, import table, list skeletons | Card secondary | `--dg-fill-card-secondary` | `#FFFFFF` @3 % / `#F6F6F6` @50 % | CardStroke | none | 4–8 px |
 | Poster hover | Card tertiary | `--dg-fill-card-tertiary` | `#FFFFFF` @7 % / `#FFFFFF` | CardStroke | `shadow8` | 4 px |
 | Row hover, nav items, menu items | Subtle | `--dg-fill-subtle-hover` / `-pressed` | `#FFFFFF` @6 / 4 % / `#000000` @3.7 / 2.4 % | none | none | 4 px |
-| Header, inline nav pane, rail | Acrylic chrome | `--dg-material-acrylic-*` | tint `#2C2C2C` 15 %, lum 96 % / tint `#FCFCFC` 0 %, lum 89 % | `--dg-stroke-surface` `#757575` @40 % on the inner edge | none | 0 |
+| Header | Acrylic chrome, `blur(30px) saturate(125%)` | `--dg-material-acrylic-*` | tint `#2C2C2C` 15 %, lum 96 % / tint `#FCFCFC` 0 %, lum 89 % | `--dg-stroke-surface` `#757575` @40 % on the inner edge | none | 0 |
+| Inline nav pane, rail | Acrylic chrome fills, no blur (deviation) | same | same | SurfaceStroke on the inner edge | none | 0 |
 | Overlay pane, menus, popovers, listboxes, toasts, search flyout | Acrylic transient | same, `blur(30px) saturate(125%)`, 2 % grain | as above | `--dg-stroke-flyout` `#000000` @20 % / @6 % (overlay pane: SurfaceStroke) | `shadow16` | 8 px |
 | Tooltips | Acrylic fallback (deviation) | `--dg-material-acrylic-fallback` | `#2C2C2C` / `#F9F9F9` | SurfaceStrokeFlyout | `shadow8` | 8 px |
 | Dialogs | ContentDialog | `--dg-fill-solid-base` | `#202020` / `#F3F3F3` | SurfaceStroke | `shadow64` | 8 px |
@@ -291,12 +292,15 @@ Rules:
 - **No default palette.** `UltraBlurContext.colors` is `null` unless an artwork page has claimed the
   ambience (`useArtworkBrandColor` → `claimAmbience`) and its artwork palette is known. Artist →
   album holds the artist palette until the album's is ready; leaving for a neutral page fades out.
-- **One blur per stack, enforced page-wide.** While any transient surface is open, chrome keeps
+- **One blur per stack, enforced page-wide.** While any transient surface is open, the header keeps
   its fills and drops its `backdrop-filter`. A transient opened over another one is solid. So
   the page has at most one `backdrop-filter` at any time (`e2e/tests/materials.spec.ts`).
   The header's Acrylic sits on a backdrop child, not on `<header>`, so the search flyout inside
   the header is not nested in a backdrop root.
-- **Deviations from the spec**: tooltips use the solid Acrylic fallback, because Fluent keeps
+- **Deviations from the spec**: the inline pane and rail take the Acrylic fills without
+  `backdrop-filter`. Only the base is ever beneath them, and it is already flat or pre-blurred,
+  so a blur changes nothing visible. Measured, the blur cost the scroll ~3 ms a frame alone and
+  ~9 ms together with the header's. Tooltips use the solid Acrylic fallback, because Fluent keeps
   label/description tooltips in the DOM while hidden, so `:has` cannot tell an open one, and
   most tooltips sit on Acrylic chrome. Light Acrylic luminosity is 89 %, not ~85 %, because at
   85 % `colorNeutralForeground3` over a black poster is 4.09:1 (89 %: 4.51:1). The content

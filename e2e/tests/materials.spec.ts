@@ -40,8 +40,9 @@ function blurredElements(page: Page) {
       ?? `${el.tagName}[${el.dataset.dgAcrylic ?? ''}]`));
 }
 
-// At 1280 px the header backdrop and the inline nav pane are the Acrylic chrome.
-const restingChrome = ['DIV[chrome]', 'fui-InlineDrawer'];
+// The header backdrop is the one blurred chrome surface: content scrolls under
+// it. The inline pane only has the base beneath it, so it takes Acrylic fills unblurred.
+const restingChrome = ['DIV[chrome]'];
 
 async function openSortMenu(page: Page) {
   await page.goto(`${baseURL}/`);
@@ -62,6 +63,7 @@ test.describe('Material system', () => {
     await expect(layers(page)).toHaveCount(0);
     await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(243, 243, 243)');
     expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
+    await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('background-color', 'rgba(252, 252, 252, 0.89)');
 
     const popover = await openSortMenu(page);
     await expect(popover).toHaveCSS('backdrop-filter', /blur\(30px\)/);
