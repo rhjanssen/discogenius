@@ -10,8 +10,9 @@
     an 8 px top-left corner.
   - Cards (posters, settings groups, stat/queue cards, Status) use Card fills; lists, tables and
     list skeletons use Card secondary; poster hover uses Card tertiary; row hover uses Subtle.
-  - Acrylic chrome: header (on a backdrop child), inline pane and rail, each with a SurfaceStroke
-    inner edge. Chrome drops its blur while any transient is open, so at most one
+  - Acrylic chrome: the header (on a backdrop child) is blurred; the inline pane and rail take the
+    Acrylic fills without a blur, because only the base is beneath them. Each has a SurfaceStroke
+    inner edge. The header drops its blur while any transient is open, so at most one
     `backdrop-filter` is on the page at any time.
   - Transients: menus, popovers, listboxes, toasts, overlay pane and search use Acrylic with
     SurfaceStrokeFlyout, 8 px radius and shadow16, plus an `@supports` fallback. Tooltips are
@@ -22,6 +23,9 @@
 - **Verified**: see PR #270 body (yarn ci, vitest contrast/material tests, Playwright
   `materials.spec.ts`, failing e2e names compared with `main`, scroll sample, screenshots).
 - **Open for PO**:
+  - Album/artist scroll: the header blur over UltraBlur costs ~2.6 ms a frame in headless
+    software compositing (album p95 16.8 → 33.4 ms; the library page is at parity). This was not
+    measured on a GPU. If it shows on hardware, the header can take unblurred fills like the pane.
   - Tooltips are not Acrylic (reason above). The alternative is a per-tooltip visible class.
   - Brand text on a hovered list row is 4.37–4.49:1 (not gated).
   - Card and surface strokes are WinUI's decorative ~1.2:1 edges; only control strokes are gated at 3:1.
