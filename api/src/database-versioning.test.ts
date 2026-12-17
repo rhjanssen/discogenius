@@ -386,3 +386,29 @@ test("fresh Tracks schema avoids indexes covered by canonical composite keys", (
   assert.equal(indexes.includes("idx_tracks_album_release_id"), false);
   assert.equal(indexes.includes("idx_mb_tracks_release_position"), false);
 });
+
+test("baseline schema creation uses an explicit hold-budget override without relaxing regular writes", async () => {
+  const {
+    DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS,
+    listSqliteWriteHoldBudgetOverrides,
+    sqliteWriteHoldBudgetMs,
+    sqliteWriteMutexDiagnostics,
+  } = await import("./database/sqlite-write-mutex.js");
+  const label = dbModule.BASELINE_SCHEMA_WRITE_LABEL;
+  const overrides = listSqliteWriteHoldBudgetOverrides();
+
+  assert.ok(overrides[label], `Expected hold-budget override for ${label}`);
+  assert.ok(overrides[label].maxHoldMs > DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS);
+  assert.ok(overrides[label].reason.length > 0);
+  assert.ok(sqliteWriteHoldBudgetMs(label) > sqliteWriteHoldBudgetMs("sql:CREATE TABLE"));
+  assert.equal(
+    overrides["sql:CREATE TABLE"],
+    undefined,
+    "Regular CREATE TABLE writes must keep the default hold budget",
+  );
+  const stats = sqliteWriteMutexDiagnostics();
+  assert.ok(
+    stats.byLabel.some((entry) => entry.label === label && entry.grants >= 1),
+    `Expected initDatabase/createBaselineSchemaV41 to record a grant under ${label}`,
+  );
+});
