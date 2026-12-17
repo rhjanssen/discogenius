@@ -31,8 +31,8 @@ import { cardSurfaceStyles } from "@/theme/materials";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
+import { backendBadge } from "@/pages/backendBadge";
 import type {
-    BackendCapabilitySnapshotContract,
     HealthCheckResultContract,
     HealthCheckStatusContract,
     HealthOverallStatusContract,
@@ -185,16 +185,6 @@ function overallBadgeColor(status: HealthOverallStatusContract): "success" | "wa
     if (status === "healthy") return "success";
     if (status === "degraded") return "warning";
     return "danger";
-}
-
-export function backendBadge(backend: BackendCapabilitySnapshotContract): {
-    label: string;
-    color: "informative" | "success" | "warning" | "danger";
-} {
-    if (!backend.required) return { label: "Not required", color: "informative" };
-    if (!backend.available) return { label: "Unavailable", color: "danger" };
-    if (!backend.ready) return { label: "Not ready", color: "warning" };
-    return { label: "Available", color: "success" };
 }
 
 function CheckRow({

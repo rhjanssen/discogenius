@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HealthCheckResultContract, SystemStatusContract } from "@contracts/system-status";
 import { api } from "@/services/api";
-import StatusPage, { CheckList, backendBadge } from "./StatusPage";
+import StatusPage, { CheckList } from "./StatusPage";
+import { backendBadge } from "./backendBadge";
 
 afterEach(() => {
   cleanup();
