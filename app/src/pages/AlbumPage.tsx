@@ -51,7 +51,8 @@ import {
   bundleIcon
 } from "@fluentui/react-icons";
 import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
-import { api } from "@/services/api";
+import { api, isNotFoundError } from "@/services/api";
+import { NotFoundState } from "@/components/ui/NotFoundState";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import {
   ProviderQualityRow,
@@ -1592,7 +1593,16 @@ const AlbumPage = () => {
     );
   }
 
-  if (error) {
+  if (isNotFoundError(error) || (!error && !album)) {
+    return (
+      <div className={styles.stateShell}>
+        <h1 className="visually-hidden">Album</h1>
+        <NotFoundState title="Album not found" description="This album isn't in your library or the catalog." />
+      </div>
+    );
+  }
+
+  if (error || !album) {
     return (
       <div className={styles.stateShell}>
         <h1 className="visually-hidden">Album</h1>
@@ -1606,19 +1616,6 @@ const AlbumPage = () => {
     );
   }
 
-  if (!album) {
-    return (
-      <div className={styles.stateShell}>
-        <h1 className="visually-hidden">Album</h1>
-        <EmptyState
-          title="Album not found"
-          description="This album may not be in your library yet."
-          actions={<Button appearance="primary" onClick={() => navigate('/')}>Return to Library</Button>}
-          minHeight="320px"
-        />
-      </div>
-    );
-  }
 
 
   return (

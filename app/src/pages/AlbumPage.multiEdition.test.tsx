@@ -39,7 +39,8 @@ const getAlbumPage = vi.fn();
 const getAlbumLibraryAvailability = vi.fn();
 const getAlbumEditionTracks = vi.fn();
 
-vi.mock("@/services/api", () => ({
+vi.mock("@/services/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/api")>()),
   api: {
     getAlbumPage: (...args: unknown[]) => getAlbumPage(...args),
     getAlbumLibraryAvailability: (...args: unknown[]) => getAlbumLibraryAvailability(...args),

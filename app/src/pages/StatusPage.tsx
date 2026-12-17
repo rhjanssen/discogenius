@@ -31,6 +31,7 @@ import { cardSurfaceStyles } from "@/theme/materials";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
+import { backendBadge } from "@/pages/backendBadge";
 import type {
     HealthCheckResultContract,
     HealthCheckStatusContract,
@@ -581,8 +582,8 @@ const StatusPage = () => {
                         title="Download Backend"
                         description="tiddl: the TIDAL download and tagging backend."
                         actions={status ? (
-                            <Badge appearance="filled" color={overallBadgeColor(status.backends.tiddl.status)}>
-                                {status.backends.tiddl.available ? "Available" : "Unavailable"}
+                            <Badge appearance="filled" color={backendBadge(status.backends.tiddl).color}>
+                                {backendBadge(status.backends.tiddl).label}
                             </Badge>
                         ) : undefined}
                     >

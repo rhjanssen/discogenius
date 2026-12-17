@@ -160,6 +160,7 @@ function disabledDownloadCheck(
 function markBackendDisabled(snapshot: BackendCapabilitySnapshot): BackendCapabilitySnapshot {
   return {
     ...snapshot,
+    required: false,
     status: "healthy",
     available: false,
     ready: false,

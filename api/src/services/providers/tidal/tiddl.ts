@@ -323,6 +323,7 @@ export function getTiddlCapabilitySnapshot(): BackendCapabilitySnapshot {
 
     return {
         name: "tiddl",
+        required: true,
         status,
         available,
         ready,

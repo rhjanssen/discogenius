@@ -1218,20 +1218,27 @@ const Library = () => {
     },
   ], [addToQueue, dgCell, renderVideoQuality, styles.compactIcon, styles.durationText, toggleVideoLock, toggleVideoMonitor]);
 
+  const activeFirstPageLoaded = selectedTab === "albums"
+    ? albumsIsPopulated
+    : selectedTab === "tracks"
+      ? tracksIsPopulated
+      : selectedTab === "videos"
+        ? videosIsPopulated
+        : artistsIsPopulated;
+  // Stats are served stale-while-revalidate, so zero totals alone can predate
+  // the library. The active tab's own first page must also have come back empty.
   const isLibraryEmpty = Boolean(
     stats
     && stats.artists.total === 0
     && stats.albums.total === 0
     && stats.tracks.total === 0
-    && stats.videos.total === 0,
+    && stats.videos.total === 0
+    && activeFirstPageLoaded
+    && activeInfiniteScroll.itemCount === 0,
   );
 
-  // Empty state - only show when not loading and the overall library is truly empty.
   if (
     isLibraryEmpty
-    && !loading
-    && !tracksLoading
-    && !videosLoading
     && !artistsHasRefreshError
     && !albumsHasRefreshError
     && !tracksHasRefreshError

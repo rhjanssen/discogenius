@@ -236,7 +236,7 @@ test.describe('Content state surfaces', () => {
 
     await page.goto(`${baseURL}/artist/artist-loading`, { waitUntil: 'domcontentloaded' });
 
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.getByRole('status', { name: 'Loading artist details...' })).toBeVisible();
 
     releaseArtistPage?.();
@@ -279,29 +279,66 @@ test.describe('Content state surfaces', () => {
 
     await page.goto(`${baseURL}/album/album-empty`, { waitUntil: 'domcontentloaded' });
 
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.getByText('No tracks found')).toBeVisible();
     await expect(page.getByText("This album doesn't have any surfaced tracks yet.")).toBeVisible();
   });
 
-  test('video page shows the shared error state when the item is missing', async ({ page }) => {
-    await stubShellApis(page);
-
-    await page.route('**/api/v1/video/video-missing', async (route) => {
-      await route.fulfill({
-        status: 404,
-        contentType: 'application/json',
-        body: JSON.stringify({ detail: 'Video not found' }),
+  for (const { kind, path, apiPrefix, title } of [
+    { kind: 'artist', path: '/artist/does-not-exist', apiPrefix: '/api/v1/artist/does-not-exist', title: 'Artist not found' },
+    { kind: 'album', path: '/album/999999999', apiPrefix: '/api/v1/album/999999999', title: 'Album not found' },
+    { kind: 'video', path: '/video/999999999', apiPrefix: '/api/v1/video/999999999', title: 'Video not found' },
+  ]) {
+    test(`${kind} page shows a not-found state without Retry when the API answers 404`, async ({ page }) => {
+      await stubShellApis(page);
+      const consoleErrors: string[] = [];
+      page.on('console', (message) => {
+        if (message.type() === 'error') consoleErrors.push(message.text());
       });
+
+      let detailRequests = 0;
+      await page.route((url) => url.pathname.startsWith(apiPrefix), async (route) => {
+        detailRequests += 1;
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: title }),
+        });
+      });
+
+      await page.goto(`${baseURL}${path}`, { waitUntil: 'domcontentloaded' });
+
+      await expect(page.getByText(title, { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Back to Library' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(consoleErrors.filter((text) => !text.includes('404'))).toEqual([]);
+      const requestsAfterRender = detailRequests;
+      await page.waitForTimeout(2_500);
+      expect(detailRequests).toBe(requestsAfterRender);
+
+      await page.getByRole('button', { name: 'Back to Library' }).click();
+      await expect(page).toHaveURL(`${baseURL}/`);
     });
 
-    await page.goto(`${baseURL}/video/video-missing`, { waitUntil: 'domcontentloaded' });
+    test(`${kind} page keeps Retry for a server error`, async ({ page }) => {
+      await stubShellApis(page);
 
-    await expect(page.locator('nav')).toBeVisible();
-    await expect(page.getByRole('alert')).toContainText('Video not found');
-    await expect(page.getByRole('alert')).toContainText("This video doesn't exist in your library.");
-    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
-  });
+      await page.route((url) => url.pathname.startsWith(apiPrefix), async (route) => {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Internal error' }),
+        });
+      });
+
+      await page.goto(`${baseURL}${path}`, { waitUntil: 'domcontentloaded' });
+
+      await expect(page.getByRole('alert')).toContainText(`Failed to load ${kind}`);
+      await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Back to Library' })).toHaveCount(0);
+    });
+  }
 
   test('library empty state uses the shared empty view instead of an ad hoc layout', async ({ page }) => {
     await stubShellApis(page);
@@ -353,8 +390,52 @@ test.describe('Content state surfaces', () => {
 
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
 
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.getByText('Your library is empty')).toBeVisible();
     await expect(page.getByRole('button', { name: /Import artists/i })).toBeVisible();
+  });
+
+  test('library keeps the loading state, not the empty state, until the first page loads', async ({ page }) => {
+    await stubShellApis(page);
+
+    // Stats are served stale-while-revalidate and can still read zero.
+    await page.route('**/api/v1/stats', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          artists: { total: 0, monitored: 0, downloaded: 0 },
+          albums: { total: 0, monitored: 0, downloaded: 0 },
+          tracks: { total: 0, monitored: 0, downloaded: 0 },
+          videos: { total: 0, monitored: 0, downloaded: 0 },
+        }),
+      });
+    });
+
+    let releaseArtists!: () => void;
+    const artistsReleased = new Promise<void>((resolve) => { releaseArtists = resolve; });
+    await page.route('**/api/v1/artist?*', async (route) => {
+      await artistsReleased;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          items: [{ id: 'artist-0042', name: 'Artist 0042', is_monitored: true, last_scanned: null }],
+          limit: 50,
+          offset: 0,
+          hasMore: false,
+          total: 1,
+        }),
+      });
+    });
+
+    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+    await page.waitForTimeout(1_500);
+    await expect(page.getByText('Your library is empty')).toHaveCount(0);
+
+    releaseArtists();
+    await expect(page.getByText('Artist 0042').first()).toBeVisible();
+    await expect(page.getByText('Your library is empty')).toHaveCount(0);
   });
 });
