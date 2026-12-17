@@ -295,7 +295,7 @@ const ActivityTab = ({
                 <div className={styles.activityLeading}>
                     <div className={source === "history" ? styles.activityLeadingContent : styles.activityLeadingContentCompact}>
                         {source === "running"
-                            ? <Spinner size="extra-tiny" />
+                            ? <Spinner size="extra-tiny" aria-label="Running" />
                             : getStatusIcon(level, job.status)}
                         <span className={styles.activityIconOffset}>{getActivityTypeIcon(job)}</span>
                     </div>

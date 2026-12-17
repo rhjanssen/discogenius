@@ -1337,6 +1337,7 @@ const QueueTab = () => {
                                                             <ProgressBar
                                                                 thickness="medium"
                                                                 color="brand"
+                                                                aria-label={`Download progress for ${group.title}`}
                                                                 value={typeof prog.progress === "number" ? prog.progress / 100 : undefined}
                                                             />
                                                         </div>

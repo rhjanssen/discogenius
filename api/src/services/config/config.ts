@@ -1,4 +1,12 @@
-import { COMPILATION_POLICY_CONTRACT_VALUES as COMPILATION_POLICY_VALUES, type CompilationPolicyContract as CompilationPolicy, type LosslessStorageValue } from "../../contracts/config.js";
+import {
+  COMPILATION_POLICY_CONTRACT_VALUES as COMPILATION_POLICY_VALUES,
+  LIBRARY_PATH_ENV_VARIABLES,
+  LIBRARY_PATH_KEYS,
+  type CompilationPolicyContract as CompilationPolicy,
+  type LibraryPathKey,
+  type LosslessStorageValue,
+  type PathSettingsContract,
+} from "../../contracts/config.js";
 const DEFAULT_COMPILATION_POLICY: CompilationPolicy = "original_discography";
 import { db } from "../../database.js";
 import path from "path";
@@ -715,6 +723,12 @@ export function updateConfig<K extends keyof DiscoGeniusConfig>(
   writeConfig(config);
 }
 
+const LIBRARY_PATH_DEFAULT_NAMES: Record<LibraryPathKey, string> = {
+  music_path: "library/stereo-music",
+  spatial_path: "library/spatial-music",
+  video_path: "library/music-videos",
+};
+
 export class Config {
   /**
    * Resolve a path - handles relative paths by resolving to REPO_ROOT,
@@ -746,34 +760,35 @@ export class Config {
     return Config.resolvePath(configuredPath, 'downloads');
   }
 
-  /**
-   * Get resolved music library path
-   */
+  private static libraryPath(key: LibraryPathKey, pathConfig?: PathConfig): string {
+    const defaultName = LIBRARY_PATH_DEFAULT_NAMES[key];
+    const envOverride = process.env[LIBRARY_PATH_ENV_VARIABLES[key]]?.trim();
+    if (envOverride) return Config.resolvePath(envOverride, defaultName);
+    const configuredPath = (pathConfig ?? getConfigSection("path"))[key] || `/${defaultName}`;
+    return Config.resolvePath(configuredPath, defaultName);
+  }
+
   static getMusicPath(pathConfig?: PathConfig): string {
-    const envOverride = process.env.MUSIC_PATH?.trim();
-    if (envOverride) return Config.resolvePath(envOverride, 'library/stereo-music');
-    const configuredPath = (pathConfig ?? getConfigSection("path")).music_path || '/library/stereo-music';
-    return Config.resolvePath(configuredPath, 'library/stereo-music');
+    return Config.libraryPath("music_path", pathConfig);
   }
 
-  /**
-   * Get resolved spatial library path
-   */
   static getSpatialPath(pathConfig?: PathConfig): string {
-    const envOverride = process.env.SPATIAL_PATH?.trim();
-    if (envOverride) return Config.resolvePath(envOverride, 'library/spatial-music');
-    const configuredPath = (pathConfig ?? getConfigSection("path")).spatial_path || '/library/spatial-music';
-    return Config.resolvePath(configuredPath, 'library/spatial-music');
+    return Config.libraryPath("spatial_path", pathConfig);
   }
 
-  /**
-   * Get resolved video library path
-   */
   static getVideoPath(pathConfig?: PathConfig): string {
-    const envOverride = process.env.VIDEO_PATH?.trim();
-    if (envOverride) return Config.resolvePath(envOverride, 'library/music-videos');
-    const configuredPath = (pathConfig ?? getConfigSection("path")).video_path || '/library/music-videos';
-    return Config.resolvePath(configuredPath, 'library/music-videos');
+    return Config.libraryPath("video_path", pathConfig);
+  }
+
+  static getLibraryPathEnvOverrides(): PathSettingsContract["env_overrides"] {
+    const overrides: PathSettingsContract["env_overrides"] = {};
+    for (const key of LIBRARY_PATH_KEYS) {
+      const variable = LIBRARY_PATH_ENV_VARIABLES[key];
+      if (process.env[variable]?.trim()) {
+        overrides[key] = { variable, effective_path: Config.libraryPath(key) };
+      }
+    }
+    return overrides;
   }
 
   static getAppConfig(): AppConfig {
