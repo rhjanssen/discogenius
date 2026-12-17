@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { expectNoAxeViolations } from "../utils/axe";
 import { baseURL, stubShellApis } from "../utils/mockShell";
 
 // One width inside each NavigationView mode: minimal, compact rail, expanded pane.
@@ -16,15 +16,6 @@ async function stubBadges(page: Page) {
   await page.route((url) => url.pathname === "/api/v1/system/status/badges", (route) =>
     route.fulfill({ json: { unmappedFiles: 7, health: "degraded" } }),
   );
-}
-
-async function expectNoAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-    // Fluent's Tabster focus sentinels are intentionally aria-hidden and focusable.
-    .exclude("[data-tabster-dummy]")
-    .analyze();
-  expect(results.violations).toEqual([]);
 }
 
 const primaryNav = (page: Page) => page.getByRole("navigation", { name: "Primary navigation" });
