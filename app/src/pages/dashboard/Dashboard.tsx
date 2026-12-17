@@ -311,36 +311,24 @@ const useStyles = makeStyles({
     },
 });
 
-const DASHBOARD_TAB_STORAGE_KEY = "discogenius:dashboard-tab";
-let hasConsumedDashboardReloadState = false;
-
-function getInitialDashboardTab(): "queue" | "activity" | "manualImport" {
-    if (hasConsumedDashboardReloadState) {
-        return "queue";
-    }
-
-    hasConsumedDashboardReloadState = true;
-
-    const navigationEntry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    if (navigationEntry?.type !== "reload") {
-        return "queue";
-    }
-
-    const storedTab = sessionStorage.getItem(DASHBOARD_TAB_STORAGE_KEY);
-    return storedTab === "activity" || storedTab === "manualImport" || storedTab === "queue"
-        ? storedTab
-        : "queue";
-}
+const DOWNLOADS_DISABLED_REASON = "This server runs with DISCOGENIUS_DISABLE_DOWNLOADS=1, so the queue never starts and cannot be paused.";
 
 export type DashboardTab = "queue" | "activity" | "manualImport";
 
-const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
+const DASHBOARD_TAB_PATHS: Record<DashboardTab, string> = {
+    queue: "/activity/queue",
+    activity: "/activity/history",
+    manualImport: "/unmapped",
+};
+
+const Dashboard = ({ tab: mobileTab }: { tab: DashboardTab }) => {
     const styles = useStyles();
     const { toast } = useToast();
     const navigate = useNavigate();
     const { setBrandKeyColor } = useTheme();
     const {
         isPaused: queueIsPaused,
+        downloadsDisabled,
         pauseQueue,
         resumeQueue,
     } = useQueueStatus();
@@ -349,25 +337,12 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
     const [scanningRoots, setScanningRoots] = useState(false);
     const [searchingMissingAlbums, setSearchingMissingAlbums] = useState(false);
     const { runnableTasks, isRunningTaskId, runTask } = useSystemTasks();
-    const [mobileTab, setMobileTab] = useState<DashboardTab>(
-        () => initialTab ?? getInitialDashboardTab(),
-    );
     const [activityFilter, setActivityFilter] = useState<string>('all');
     const { canAccessShell, remoteCatalogAvailable, isSessionExpired } = useProviderConnection();
 
     useEffect(() => {
-        if (initialTab) {
-            setMobileTab(initialTab);
-        }
-    }, [initialTab]);
-
-    useEffect(() => {
         setBrandKeyColor(null);
     }, [setBrandKeyColor]);
-
-    useEffect(() => {
-        sessionStorage.setItem(DASHBOARD_TAB_STORAGE_KEY, mobileTab);
-    }, [mobileTab]);
 
     const {
         taskQueueStats,
@@ -543,8 +518,8 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
 
     const dashboardTabs = [
         { key: 'queue', label: 'Queue', icon: <ArrowDownload24 /> },
-        { key: 'activity', label: 'Activity', icon: <Pulse24 /> },
-        { key: 'manualImport', label: 'Unmapped', icon: <FolderSearch24 /> },
+        { key: 'activity', label: 'History', icon: <Pulse24 /> },
+        { key: 'manualImport', label: 'Unmapped Files', icon: <FolderSearch24 /> },
     ] as const;
     // Three actions plus More: four equal slots, labels wrap inside them.
     const hasMobileOverflowActions = actions.length > 3;
@@ -567,7 +542,9 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
             {/* Header */}
             <div className={styles.header}>
                 <div className={styles.headerTitleWrap}>
-                    <Title1 as="h1" className={styles.headerTitle}>Dashboard</Title1>
+                    <Title1 as="h1" className={styles.headerTitle}>
+                        {mobileTab === "manualImport" ? "Unmapped Files" : "Activity"}
+                    </Title1>
                 </div>
                 <div className={styles.desktopActions}>
                     <div className={styles.headerActionRow}>
@@ -674,7 +651,7 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
                             ariaLabel="Dashboard view"
                             items={dashboardTabs}
                             selectedValue={mobileTab}
-                            onSelect={(value) => setMobileTab(value as "queue" | "activity" | "manualImport")}
+                            onSelect={(value) => navigate(DASHBOARD_TAB_PATHS[value as DashboardTab])}
                         />
                     </div>
                     {mobileTab === "queue" && !queueIsPaused && (
@@ -684,8 +661,10 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
                             icon={<Pause24 />}
                             onClick={handlePauseResume}
                             size="small"
-                            title="Pause downloads"
+                            disabledFocusable={downloadsDisabled}
+                            title={downloadsDisabled ? DOWNLOADS_DISABLED_REASON : "Pause downloads"}
                             aria-label="Pause downloads"
+                            aria-describedby={downloadsDisabled ? "dashboard-downloads-disabled" : undefined}
                         >
                             <span className={styles.queueActionButtonLabel}>Pause downloads</span>
                         </Button>
@@ -727,6 +706,14 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
                         aria-labelledby="dashboard-tab-queue"
                         className={styles.tabContentPanel}
                     >
+                        {downloadsDisabled ? (
+                            <MessageBar intent="info" className={styles.surfaceNotice}>
+                                <MessageBarBody id="dashboard-downloads-disabled">
+                                    <MessageBarTitle>Downloads are disabled</MessageBarTitle>
+                                    {DOWNLOADS_DISABLED_REASON}
+                                </MessageBarBody>
+                            </MessageBar>
+                        ) : null}
                         {queueIsPaused ? (
                             <MessageBar intent="warning" className={styles.surfaceNotice}>
                                 <MessageBarBody>

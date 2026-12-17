@@ -136,6 +136,8 @@ export interface TaskQueueStatContract {
 
 export interface QueueStatusContract {
   isPaused: boolean;
+  /** True when this runtime never downloads (DISCOGENIUS_DISABLE_DOWNLOADS=1); pause and resume are refused. */
+  downloadsDisabled: boolean;
   recoveryMessage?: string;
   processing: boolean;
   currentJobId?: number;
@@ -500,6 +502,7 @@ export function parseQueueStatusContract(value: unknown): QueueStatusContract {
   const record = expectRecord(value, "queueStatus");
   return {
     isPaused: expectBoolean(record.isPaused, "queueStatus.isPaused"),
+    downloadsDisabled: expectBoolean(record.downloadsDisabled, "queueStatus.downloadsDisabled"),
     recoveryMessage: expectOptionalString(record.recoveryMessage, "queueStatus.recoveryMessage"),
     processing: expectBoolean(record.processing, "queueStatus.processing"),
     currentJobId: expectOptionalNumber(record.currentJobId, "queueStatus.currentJobId"),

@@ -14,7 +14,7 @@ test.describe('Restart resilience', () => {
 
     // App should be loaded
     await expect(page.locator('main')).toBeVisible();
-    const searchBox = page.getByRole('searchbox', { name: /search/i });
+    const searchBox = page.getByRole('combobox', { name: /search/i });
     await expect(searchBox).toBeVisible();
 
     // Simulate a search to verify the app works
@@ -66,6 +66,23 @@ test.describe('Restart resilience', () => {
     expect(criticalErrors.length).toBeLessThanOrEqual(1);
   });
 
+  test('loading the app makes no request outside its own origin', async ({ page }) => {
+    const origin = new URL(baseURL).origin;
+    const foreignRequests: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.protocol.startsWith('http') && url.origin !== origin) {
+        foreignRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`${baseURL}/`, { waitUntil: 'load' });
+    await expect(page.getByRole('main')).toBeVisible();
+    await page.waitForTimeout(1_000);
+
+    expect(foreignRequests).toEqual([]);
+  });
+
   test('mobile bottom tab navigation works', async ({ page }) => {
     // Set mobile viewport
     await page.setViewportSize({ width: 375, height: 812 });
@@ -107,8 +124,8 @@ test.describe('Restart resilience', () => {
     const dashboardViewPicker = page.getByRole('button', { name: /^Queue$/i }).first();
     await expect(dashboardViewPicker).toBeVisible({ timeout: 5_000 });
     await dashboardViewPicker.click();
-    await page.getByRole('menuitemradio', { name: /^Activity$/i }).click();
-    await expect(page.getByRole('button', { name: /^Activity$/i }).first()).toBeVisible();
+    await page.getByRole('menuitemradio', { name: /^History$/i }).click();
+    await expect(page.getByRole('button', { name: /^History$/i }).first()).toBeVisible();
 
     await expect(page.getByRole('button', { name: /^Filter$/i })).toBeVisible();
   });
@@ -176,7 +193,7 @@ test.describe('Restart resilience', () => {
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
     await expect(page.locator('main')).toBeVisible();
 
-    const searchBox = page.getByRole('searchbox', { name: /search/i }).first();
+    const searchBox = page.getByRole('combobox', { name: /search/i }).first();
     await searchBox.fill(artistName);
     await page.waitForResponse((res) => {
       try {

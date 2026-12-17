@@ -155,7 +155,7 @@ async function stubPopulatedLibraryShell(page: Page) {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ isPaused: false, processing: false, stats: [] }),
+      body: JSON.stringify({ isPaused: false, downloadsDisabled: false, processing: false, stats: [] }),
     });
   });
 
@@ -241,7 +241,7 @@ test.describe('Library page tabs & filtering', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ isPaused: false, processing: false, stats: [] }),
+        body: JSON.stringify({ isPaused: false, downloadsDisabled: false, processing: false, stats: [] }),
       });
     });
 
@@ -446,7 +446,7 @@ test.describe('Library page tabs & filtering', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ isPaused: false, processing: false, stats: [] }),
+        body: JSON.stringify({ isPaused: false, downloadsDisabled: false, processing: false, stats: [] }),
       });
     });
 

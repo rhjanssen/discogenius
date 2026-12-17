@@ -11,6 +11,7 @@ import {
     tokens,
 } from "@fluentui/react-components";
 import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { useWindowListVirtualizer } from "@/hooks/useWindowListVirtualizer";
 
 export interface DataGridColumn<T = any> {
     key: string;
@@ -59,9 +60,14 @@ export interface DataGridProps<T = any> {
      * content-sized columns (max-content) resolve to the SAME width across every
      * row and the header and stay aligned. Without this each row is its own grid
      * and a max-content column sizes to that row's content, misaligning columns.
-     * Requires all rows to be in the DOM (no windowing) — true for the track list.
+     * With `virtualized`, content-sized columns size to the mounted rows only.
      */
     sharedColumns?: boolean;
+    /**
+     * Mount only the rows near the viewport of the page scroll. For unbounded,
+     * page-scrolled lists such as the library tabs.
+     */
+    virtualized?: boolean;
     compact?: boolean;
     disableResponsiveColumnHiding?: boolean;
     resizableColumns?: boolean;
@@ -110,6 +116,11 @@ const useStyles = makeStyles({
     },
     sharedFullWidthRow: {
         gridColumn: "1 / -1",
+    },
+    sharedRowGroup: {
+        gridColumn: "1 / -1",
+        display: "grid",
+        gridTemplateColumns: "subgrid",
     },
     header: {
         display: "grid",
@@ -307,6 +318,7 @@ function DataGridInner<T>(
         ariaLabel,
         disableStickyHeader,
         sharedColumns,
+        virtualized = false,
         compact,
         disableResponsiveColumnHiding,
         resizableColumns,
@@ -368,6 +380,21 @@ function DataGridInner<T>(
         () => new Set(selectedRowIds),
         [selectedRowIds]
     );
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const setRootRef = useCallback((element: HTMLDivElement | null) => {
+        rootRef.current = element;
+        if (typeof ref === "function") {
+            ref(element);
+        } else if (ref) {
+            (ref as React.MutableRefObject<HTMLDivElement | null>).current = element;
+        }
+    }, [ref]);
+    const windowed = useWindowListVirtualizer({
+        listRef: rootRef,
+        count: items?.length ?? 0,
+        estimateSize: compact ? 48 : 64,
+        enabled: virtualized && !loading && (items?.length ?? 0) > 0,
+    });
     const lastToggledRowIdRef = useRef<string | number | null>(null);
     const pendingRangeSelectionRef = useRef(false);
 
@@ -508,6 +535,107 @@ function DataGridInner<T>(
         window.addEventListener("pointercancel", handleUp);
     }, [isMobile, resizableColumns]);
 
+    // A windowed item is wrapped so its before-row, row and detail are measured as one.
+    const renderItem = (item: T, index: number, measured: boolean) => {
+        const rowId = keyFn(item);
+        const rowSelected = selectedRowIdSet.has(rowId);
+        const beforeRow = renderBeforeRow?.(item, index, index > 0 ? items[index - 1] : undefined) ?? null;
+        const rowDetail = renderRowDetail?.(item, index) ?? null;
+        const rowProps = getRowProps?.(item, index);
+
+        const content = (
+            <>
+                {beforeRow ? (
+                    <div className={mergeClasses(styles.rowBefore, sharedColumns ? styles.sharedFullWidthRow : undefined)} role="row">
+                        <div role="gridcell">{beforeRow}</div>
+                    </div>
+                ) : null}
+                <div
+                    {...rowProps}
+                    role="row"
+                    className={mergeClasses(
+                        styles.row,
+                        onRowClick ? styles.rowClickable : undefined,
+                        compact ? styles.rowCompact : undefined,
+                        rowSelected ? styles.rowSelected : undefined,
+                        sharedColumns ? styles.sharedGridRow : undefined,
+                        getRowClassName?.(item, index)
+                    )}
+                    style={sharedColumns ? undefined : gridStyle}
+                    tabIndex={onRowClick ? 0 : rowProps?.tabIndex}
+                    onClick={onRowClick ? (event) => handleRowClick(item, event) : undefined}
+                    onKeyDown={onRowClick
+                        ? (event) => handleRowKeyDown(item, event, rowProps)
+                        : rowProps?.onKeyDown}
+                >
+                    {selection ? (
+                        <div className={styles.selectionCell} role="gridcell">
+                            <Checkbox
+                                checked={rowSelected}
+                                disabled={!(selection.isRowSelectable?.(item) ?? true)}
+                                aria-label={selection.getSelectionLabel?.(item) || `Select row ${index + 1}`}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    pendingRangeSelectionRef.current = event.shiftKey;
+                                }}
+                                onChange={(event, data) => toggleRow(
+                                    rowId,
+                                    Boolean(data.checked),
+                                    pendingRangeSelectionRef.current
+                                        || Boolean((event.nativeEvent as MouseEvent).shiftKey),
+                                )}
+                            />
+                        </div>
+                    ) : null}
+                    {visibleColumns.map((column) => (
+                        <div
+                            key={column.key}
+                            role="gridcell"
+                            className={mergeClasses(
+                                column.media || column.key === "thumb" || column.key === "cover"
+                                    ? styles.cellMedia
+                                    : column.wrap
+                                        ? styles.cellWrap
+                                        : styles.cell,
+                                column.align === "center"
+                                    ? styles.cellCenter
+                                    : column.align === "right"
+                                        ? styles.cellRight
+                                        : styles.cellLeft,
+                                column.className
+                            )}
+                            data-dg-min={column.minWidth}
+                        >
+                            {column.render(item, index)}
+                        </div>
+                    ))}
+                </div>
+                {rowDetail ? (
+                    <div
+                        className={mergeClasses(styles.rowDetail, sharedColumns ? styles.sharedFullWidthRow : undefined)}
+                        role="row"
+                    >
+                        <div role="gridcell">{rowDetail}</div>
+                    </div>
+                ) : null}
+            </>
+        );
+
+        return measured ? (
+            <div
+                key={rowId}
+                ref={windowed.virtualizer.measureElement}
+                data-index={index}
+                role="presentation"
+                className={sharedColumns ? styles.sharedRowGroup : undefined}
+            >
+                {content}
+            </div>
+        ) : (
+            <React.Fragment key={rowId}>{content}</React.Fragment>
+        );
+    };
+
     if (loading) {
         return (
             <div className={mergeClasses(styles.root, className)}>
@@ -534,7 +662,7 @@ function DataGridInner<T>(
     return (
         <div
             className={mergeClasses(styles.root, sharedColumns ? styles.rootSharedColumns : undefined, className)}
-            ref={ref}
+            ref={setRootRef}
             role="grid"
             aria-label={ariaLabel}
             style={sharedColumns ? gridStyle : undefined}
@@ -589,91 +717,13 @@ function DataGridInner<T>(
                 ))}
             </div>
 
-            {items.map((item, index) => {
-                const rowId = keyFn(item);
-                const rowSelected = selectedRowIdSet.has(rowId);
-                const beforeRow = renderBeforeRow?.(item, index, index > 0 ? items[index - 1] : undefined) ?? null;
-                const rowDetail = renderRowDetail?.(item, index) ?? null;
-                const rowProps = getRowProps?.(item, index);
-
-                return (
-                    <React.Fragment key={rowId}>
-                        {beforeRow ? (
-                            <div className={mergeClasses(styles.rowBefore, sharedColumns ? styles.sharedFullWidthRow : undefined)} role="row">
-                                <div role="gridcell">{beforeRow}</div>
-                            </div>
-                        ) : null}
-                        <div
-                            {...rowProps}
-                            role="row"
-                            className={mergeClasses(
-                                styles.row,
-                                onRowClick ? styles.rowClickable : undefined,
-                                compact ? styles.rowCompact : undefined,
-                                rowSelected ? styles.rowSelected : undefined,
-                                sharedColumns ? styles.sharedGridRow : undefined,
-                                getRowClassName?.(item, index)
-                            )}
-                            style={sharedColumns ? undefined : gridStyle}
-                            tabIndex={onRowClick ? 0 : rowProps?.tabIndex}
-                            onClick={onRowClick ? (event) => handleRowClick(item, event) : undefined}
-                            onKeyDown={onRowClick
-                                ? (event) => handleRowKeyDown(item, event, rowProps)
-                                : rowProps?.onKeyDown}
-                        >
-                            {selection ? (
-                                <div className={styles.selectionCell} role="gridcell">
-                                    <Checkbox
-                                        checked={rowSelected}
-                                        disabled={!(selection.isRowSelectable?.(item) ?? true)}
-                                        aria-label={selection.getSelectionLabel?.(item) || `Select row ${index + 1}`}
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            pendingRangeSelectionRef.current = event.shiftKey;
-                                        }}
-                                        onChange={(event, data) => toggleRow(
-                                            rowId,
-                                            Boolean(data.checked),
-                                            pendingRangeSelectionRef.current
-                                                || Boolean((event.nativeEvent as MouseEvent).shiftKey),
-                                        )}
-                                    />
-                                </div>
-                            ) : null}
-                            {visibleColumns.map((column) => (
-                                <div
-                                    key={column.key}
-                                    role="gridcell"
-                                    className={mergeClasses(
-                                        column.media || column.key === "thumb" || column.key === "cover"
-                                            ? styles.cellMedia
-                                            : column.wrap
-                                                ? styles.cellWrap
-                                                : styles.cell,
-                                        column.align === "center"
-                                            ? styles.cellCenter
-                                            : column.align === "right"
-                                                ? styles.cellRight
-                                                : styles.cellLeft,
-                                        column.className
-                                    )}
-                                    data-dg-min={column.minWidth}
-                                >
-                                    {column.render(item, index)}
-                                </div>
-                            ))}
-                        </div>
-                        {rowDetail ? (
-                            <div
-                                className={mergeClasses(styles.rowDetail, sharedColumns ? styles.sharedFullWidthRow : undefined)}
-                                role="row"
-                            >
-                                <div role="gridcell">{rowDetail}</div>
-                            </div>
-                        ) : null}
-                    </React.Fragment>
-                );
-            })}
+            {virtualized ? (
+                <>
+                    <div aria-hidden className={sharedColumns ? styles.sharedFullWidthRow : undefined} style={{ height: windowed.paddingTop }} />
+                    {windowed.virtualItems.map((virtualItem) => renderItem(items[virtualItem.index], virtualItem.index, true))}
+                    <div aria-hidden className={sharedColumns ? styles.sharedFullWidthRow : undefined} style={{ height: windowed.paddingBottom }} />
+                </>
+            ) : items.map((item, index) => renderItem(item, index, false))}
         </div>
     );
 }

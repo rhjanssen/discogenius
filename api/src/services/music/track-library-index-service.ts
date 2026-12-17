@@ -28,7 +28,15 @@ export const TRACK_LIBRARY_INDEX_INSERT_SQL = `
     track.id,
     track.album_edition_id,
     track.recording_id,
-    COALESCE(recording.popularity, 0),
+    -- The Tracks list sorts by this value: the catalog recording's popularity
+    -- or, when higher, the selected provider track's.
+    MAX(
+      COALESCE(recording.popularity, 0),
+      COALESCE(MAX(CASE
+        WHEN plan.state = 'current' AND popularity_match.match_state = 'accepted'
+        THEN selected_track_item.popularity
+      END), 0)
+    ),
     EXISTS (
       SELECT 1 FROM TrackFiles file
       WHERE file.track_id = track.id AND file.file_class = 'audio'
@@ -65,6 +73,12 @@ export const TRACK_LIBRARY_INDEX_INSERT_SQL = `
   LEFT JOIN AcquisitionPlanTracks plan_track
     ON plan_track.plan_id = plan.id
    AND plan_track.track_id = track.id
+  LEFT JOIN ProviderTrackMatches popularity_match
+    ON popularity_match.id = plan_track.provider_track_match_id
+  LEFT JOIN ProviderEditionMembers popularity_member
+    ON popularity_member.id = popularity_match.provider_edition_member_id
+  LEFT JOIN ProviderItems selected_track_item
+    ON selected_track_item.id = popularity_member.member_item_id
 `;
 
 const TRACK_INDEX_EDITION_CHUNK = 75;

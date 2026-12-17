@@ -29,6 +29,7 @@ import {
   mergeClasses,
   Tab,
   TabList,
+  createFocusOutlineStyle,
 } from "@fluentui/react-components";
 import { MediaCard } from "@/components/cards/MediaCard";
 import {
@@ -301,6 +302,8 @@ const useStyles = makeStyles({
     color: "inherit",
     font: "inherit",
     cursor: "pointer",
+    borderRadius: tokens.borderRadiusSmall,
+    ...createFocusOutlineStyle(),
     "&:hover": {
       opacity: 0.8,
     },

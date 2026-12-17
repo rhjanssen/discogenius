@@ -832,7 +832,7 @@ test.describe('Dashboard queue and activity tabs', () => {
     await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^Activity$/i }).click();
+    await page.getByRole('tab', { name: /^History$/i }).click();
     await expect(page.getByText('No active jobs')).toBeVisible();
   });
 
@@ -842,8 +842,8 @@ test.describe('Dashboard queue and activity tabs', () => {
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     const queueTab = page.getByRole('tab', { name: /^Queue$/i });
-    const activityTab = page.getByRole('tab', { name: /^Activity$/i });
-    const manualImportTab = page.getByRole('tab', { name: /^Unmapped$/i });
+    const activityTab = page.getByRole('tab', { name: /^History$/i });
+    const manualImportTab = page.getByRole('tab', { name: /^Unmapped Files$/i });
 
     await activityTab.click();
     await expect(page.getByText('No active jobs')).toBeVisible();
@@ -878,7 +878,7 @@ test.describe('Dashboard queue and activity tabs', () => {
     await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^Activity$/i }).click();
+    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.getByText('Import Album').first()).toBeVisible();
     await expect(page.getByText('Download Album').first()).toBeVisible();
@@ -894,7 +894,7 @@ test.describe('Dashboard queue and activity tabs', () => {
     await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^Activity$/i }).click();
+    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.locator('section[aria-label="Running"]')).toContainText('Import Album');
     await expect(page.locator('section[aria-label="Queued"]')).toContainText('Download Album');
@@ -913,7 +913,7 @@ test.describe('Dashboard queue and activity tabs', () => {
     await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^Activity$/i }).click();
+    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.getByText('Import Album').first()).toBeVisible();
     await expect(page.getByText('Around the World by Daft Punk')).toBeVisible();
@@ -953,7 +953,7 @@ test.describe('Dashboard queue and activity tabs', () => {
     await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^Activity$/i }).click();
+    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.getByText('Import Album').first()).toBeVisible();
     await expect(page.getByText('Error: Failed to move files into the library')).toBeVisible();
@@ -1014,7 +1014,7 @@ test.describe('Dashboard queue and activity tabs', () => {
     await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^Activity$/i }).click();
+    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.getByText('Import Album').first()).toBeVisible();
     await expect(page.getByText('Error: Failed to move files into the library')).toBeVisible();
@@ -1497,3 +1497,33 @@ for (const width of [1440, 390]) {
     await expect(page.getByText('Importing', { exact: true })).toHaveCount(0);
   });
 }
+
+test('removing a running download asks first and only deletes after confirming', async ({ page }) => {
+  await stubDashboardApis(page, { queue: { total: 1, items: [{
+    id: 8400, provider: 'tidal', providerId: '248852092', type: 'album',
+    status: 'downloading', progress: 40, title: 'Bad Blood', artist: 'Bastille',
+    album_id: 'album-bad-blood', quality: 'LOSSLESS',
+    created_at: '2026-12-17T10:00:00Z', updated_at: '2026-12-17T10:01:00Z',
+  }] } });
+  const deletes: string[] = [];
+  await page.route('**/api/v1/queue/8400', async (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    deletes.push(route.request().url());
+    await route.fulfill({ status: 204 });
+  });
+
+  await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
+  const removeButton = page.getByRole('button', { name: 'Remove Bad Blood from queue' });
+  await removeButton.click();
+
+  const dialog = page.getByRole('dialog', { name: /Stop and remove Bad Blood/ });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(removeButton).toBeFocused();
+  expect(deletes).toEqual([]);
+
+  await removeButton.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect.poll(() => deletes.length).toBe(1);
+});

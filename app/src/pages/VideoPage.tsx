@@ -19,6 +19,7 @@ import {
     DialogContent,
     DialogActions,
     Spinner,
+    useRestoreFocusTarget,
 } from "@fluentui/react-components";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { VideoDetailSkeleton } from "@/components/ui/LoadingSkeletons";
@@ -316,6 +317,7 @@ const useStyles = makeStyles({
 
 const VideoPage = () => {
     const styles = useStyles();
+    const restoreFocusTarget = useRestoreFocusTarget();
     const { videoId } = useParams<{ videoId: string }>();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -907,6 +909,7 @@ const VideoPage = () => {
                                         icon={<Delete24 />}
                                         onClick={() => setDeleteFilesOpen(true)}
                                         disabled={deleteFilesApplying}
+                                        {...restoreFocusTarget}
                                         className={mergeClasses(styles.actionButton, styles.transparentButton)}
                                     >
                                         Delete files

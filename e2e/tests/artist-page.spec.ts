@@ -45,7 +45,7 @@ test.describe('Artist page', () => {
 
     await page.goto(`${baseURL}/search`, { waitUntil: 'domcontentloaded' });
 
-    const searchBox = page.getByRole('searchbox', { name: 'Search artists, albums, tracks, or videos' });
+    const searchBox = page.getByRole('combobox', { name: 'Search artists, albums, tracks, or videos' });
     await searchBox.fill(artistName);
 
     await page.waitForResponse((res) => {

@@ -4,6 +4,12 @@ import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from "react";
 import {
     Badge,
+    Dialog,
+    DialogActions,
+    DialogBody,
+    DialogContent,
+    DialogSurface,
+    DialogTitle,
     MessageBar,
     MessageBarBody,
     Button,
@@ -18,6 +24,7 @@ import {
     Subtitle2,
     Spinner,
     Text,
+    useRestoreFocusTarget,
 } from "@fluentui/react-components";
 import {
   ArrowClockwise24Regular,
@@ -526,6 +533,9 @@ const QueueTab = () => {
         deleteItem,
         reorderItems,
     } = useQueueStatus();
+    // Removing a download that is already running throws away its progress, so it asks first.
+    const [pendingRemoval, setPendingRemoval] = useState<{ title: string; remove: () => Promise<void> } | null>(null);
+    const restoreFocusTarget = useRestoreFocusTarget();
     const [historyFilters, setHistoryFilters] = useState<QueueHistoryFilters>(defaultQueueHistoryFilters);
     const {
         queueHistoryItems,
@@ -1478,7 +1488,14 @@ const QueueTab = () => {
                                                     appearance="subtle"
                                                     icon={<Delete24 />}
                                                     aria-label={`Remove ${group.title} from queue`}
-                                                    onClick={() => { void handleDeleteAction(group); }}
+                                                    onClick={() => {
+                                                        if (group.status === 'downloading') {
+                                                            setPendingRemoval({ title: group.title, remove: () => handleDeleteAction(group) });
+                                                        } else {
+                                                            void handleDeleteAction(group);
+                                                        }
+                                                    }}
+                                                    {...restoreFocusTarget}
                                                 />
                                             </div>
                                             {isFailed && groupError ? (
@@ -1558,7 +1575,16 @@ const QueueTab = () => {
                                                         {isItemFailed && (
                                                             <Button size="small" appearance="subtle" icon={<ArrowClockwise24 />} aria-label={`Retry ${item.title || "track"}`} onClick={() => retryItem(item.id)} />
                                                         )}
-                                                        <Button size="small" appearance="subtle" icon={<Delete24 />} aria-label={`Remove ${item.title || "track"} from queue`} onClick={() => deleteItem(item.id)} />
+                                                        <Button size="small" appearance="subtle" icon={<Delete24 />} aria-label={`Remove ${item.title || "track"} from queue`}
+                                                            onClick={() => {
+                                                                if (isItemDownloading) {
+                                                                    setPendingRemoval({ title: item.title || "this track", remove: () => deleteItem(item.id) });
+                                                                } else {
+                                                                    void deleteItem(item.id);
+                                                                }
+                                                            }}
+                                                            {...restoreFocusTarget}
+                                                        />
                                                     </div>
                                                 </div>
                                             );
@@ -1679,6 +1705,30 @@ const QueueTab = () => {
                     onFiltersChange={setHistoryFilters}
                 />
             </div>
+
+            <Dialog open={pendingRemoval !== null} onOpenChange={(_, data) => { if (!data.open) setPendingRemoval(null); }}>
+                <DialogSurface>
+                    <DialogBody>
+                        <DialogTitle>Stop and remove {pendingRemoval?.title}?</DialogTitle>
+                        <DialogContent>
+                            This download is in progress. Removing it stops the download and discards what has been fetched so far.
+                        </DialogContent>
+                        <DialogActions>
+                            <Button appearance="secondary" onClick={() => setPendingRemoval(null)}>Cancel</Button>
+                            <Button
+                                appearance="primary"
+                                onClick={() => {
+                                    const removal = pendingRemoval;
+                                    setPendingRemoval(null);
+                                    void removal?.remove();
+                                }}
+                            >
+                                Remove
+                            </Button>
+                        </DialogActions>
+                    </DialogBody>
+                </DialogSurface>
+            </Dialog>
         </div>
     );
 };

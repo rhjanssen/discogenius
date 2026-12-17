@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { Button, Badge, Overflow, OverflowItem, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ActionOverflowMenu } from "@/components/overflow/ActionOverflowMenu";
 import { AppTooltip } from "@/components/ui/AppTooltip";
-import { collectionActionSurfacePadding } from "@/components/ui/sharedLayoutStyles";
+import { collectionActionSurfacePadding, visuallyHiddenStyle } from "@/components/ui/sharedLayoutStyles";
 
 export interface LibrarySelectionAction {
   key: string;
@@ -24,6 +24,7 @@ interface LibrarySelectionBarProps {
 }
 
 const useStyles = makeStyles({
+  visuallyHidden: visuallyHiddenStyle,
   root: {
     display: "flex",
     alignItems: "center",
@@ -97,6 +98,7 @@ export function LibrarySelectionBar({
       <div className={styles.meta}>
         <Badge appearance="filled" color={selectedCount > 0 ? "brand" : "subtle"} size="medium">
           {selectedCount}
+          <span className={styles.visuallyHidden}> selected</span>
         </Badge>
         <Button
           className={styles.metaButton}

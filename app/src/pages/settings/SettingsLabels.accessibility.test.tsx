@@ -76,6 +76,7 @@ describe("Settings control labels", () => {
         />
         <NamingSettingsSection
           pathSettings={null}
+          pathErrors={{}}
           updatePathSettings={vi.fn()}
           namingSettings={null}
           updateNamingSettings={vi.fn()}

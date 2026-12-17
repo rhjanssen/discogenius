@@ -263,7 +263,7 @@ test.describe('Album scroll behavior', () => {
         });
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
 
-        const searchBox = page.getByRole('searchbox', { name: 'Search artists, albums, tracks, or videos' });
+        const searchBox = page.getByRole('combobox', { name: 'Search artists, albums, tracks, or videos' });
         await searchBox.fill(relatedAlbumTitle);
         const searchResults = page.getByRole('dialog', { name: 'Search results' });
         await expect(searchResults).toBeVisible();
@@ -309,7 +309,7 @@ test.describe('Album scroll behavior', () => {
 
         await page.goto(`${baseURL}/search`, { waitUntil: 'domcontentloaded' });
 
-        const searchBox = page.getByRole('searchbox', { name: 'Search artists, albums, tracks, or videos' });
+        const searchBox = page.getByRole('combobox', { name: 'Search artists, albums, tracks, or videos' });
         await searchBox.fill(searchQuery);
 
         const searchResults = page.getByRole('dialog', { name: 'Search results' });
