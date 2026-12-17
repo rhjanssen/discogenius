@@ -41,6 +41,21 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   on top of a path that should not exist. Delete what your change makes dead,
   migrate every caller and drop the old path in the same PR. No speculative
   wrappers or abstractions.
+- **Subtract before you add (standing rule, Robert 17 Dec 2026).** First remove or
+  adapt the existing code, and only then write new code. Never replace a working
+  feature (for example the Acrylic nav pane) with a new parallel implementation:
+  adapt what is there. No dead code, no duplicate code paths, no parallel
+  implementations; delete legacy paths once their callers have migrated. Before
+  opening a PR, check the diff for code your change made unused and delete it.
+- **Stay inside native Fluent UI React v9.** Use Fluent components, tokens and
+  theming. Only small, deliberate deviations are allowed, to make UltraBlur and
+  the Acrylic/Mica/WinUI 3 materials cohesive, as specified in
+  `docs/design/materials-and-layering.md`. Do not custom-build what Fluent
+  already provides (dialogs, menus, tooltips, buttons, inputs, focus handling).
+- **Reuse material and token code before styling UI.** Before adding any UI
+  styling, search for existing material/token code (`app/src/theme/materials.ts`,
+  `app/src/theme/theme.ts`, the `--dg-*` custom properties) and reuse or extend
+  it instead of adding new CSS, tokens or blur components.
 - **Fix root causes.** Reproduce first, then fix where the system first went
   wrong. A guard, retry, fallback or swallowed error is a fix only if the state
   it handles is legitimate; otherwise find what produced it. `rg` for every
