@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { cleanPathSegment, previewNamingConfig, renderFileStem, renderRelativePath, validateNamingConfig } from "./naming.js";
+import { cleanPathSegment, previewNamingConfig, renderFileStem, renderRelativePath, validateNamingConfig, validateNamingTemplate } from "./naming.js";
 
 test("existing Discogenius naming tokens continue to render", () => {
   const rendered = renderFileStem(
@@ -643,3 +643,31 @@ test("Lidarr tokens: MediaInfo, Medium, Original and Quality aliases render corr
   assert.equal(orig, "Scene.Release.Title - LOL");
 });
 
+
+test("naming validation rejects unterminated and unknown tokens", () => {
+  const unterminated = validateNamingTemplate("{Artist Name} {Bogus Token", "artist_folder");
+  assert.equal(unterminated.valid, false);
+  assert.deepEqual(unterminated.errors, ["Template has an unmatched { or }."]);
+
+  const stray = validateNamingTemplate("{Album Title}} - {track:00} - {Track Title}", "track");
+  assert.deepEqual(stray.errors, ["Template has an unmatched { or }."]);
+
+  const unknown = validateNamingTemplate("{Artist Name} {Bogus Token}", "artist_folder");
+  assert.equal(unknown.valid, false);
+  assert.deepEqual(unknown.unknownTokens, ["Bogus Token"]);
+  assert.deepEqual(unknown.errors, ["Unknown token: Bogus Token."]);
+
+  assert.deepEqual(validateNamingTemplate("{Artist Name} {mbid-{Artist MbId}}", "artist_folder").errors, []);
+});
+
+test("artist folder template is one folder name, track templates may nest folders", () => {
+  assert.deepEqual(
+    validateNamingTemplate("{Artist Name}/{Album Title}", "artist_folder").errors,
+    ["Artist folder must be a single folder name without / or \\."],
+  );
+  assert.deepEqual(
+    validateNamingTemplate("{Artist Name}\\Extra", "artist_folder").errors,
+    ["Artist folder must be a single folder name without / or \\."],
+  );
+  assert.deepEqual(validateNamingTemplate("{Album Title}/{track:00} - {Track Title}", "track").errors, []);
+});

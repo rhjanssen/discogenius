@@ -186,10 +186,10 @@ test("video list and detail use canonical video recordings with provider offers"
   dbModule.db.prepare(`
     INSERT INTO TrackFiles (
       artist_metadata_id, recording_id, provider, provider_entity_type, provider_id,
-      library_slot, file_path, relative_path, library_root, filename, extension, file_type
+      library_slot, library_id, file_path, relative_path, library_root, filename, extension, file_type
     ) VALUES (
       ?, ?, 'apple-music', 'video', 'apple-video-4k',
-      'video', 'C:/library/Canonical Video.mp4', 'Canonical Video.mp4', 'C:/library',
+      'video', (SELECT id FROM Libraries WHERE name = 'Video'), 'C:/library/Canonical Video.mp4', 'Canonical Video.mp4', 'C:/library',
       'Canonical Video.mp4', '.mp4', 'video'
     )
   `).run(artist.id, recording.id);
@@ -400,6 +400,39 @@ test("video downloaded state treats provider ids as provider-scoped", () => {
   const list = videoQueryModule.listVideos({ limit: 10, offset: 0 });
   assert.equal(list.items[0]?.provider, 'apple-music');
   assert.equal(list.items[0]?.is_downloaded, false);
+});
+
+test("a video file in a disabled library does not read as downloaded", () => {
+  const artist = dbModule.db.prepare(`
+    INSERT INTO ArtistMetadata (mbid, name)
+    VALUES ('disabled-video-artist', 'Bakermat')
+    RETURNING id
+  `).get() as { id: number };
+  const recording = dbModule.db.prepare(`
+    INSERT INTO Recordings (
+      foreign_recording_id, mbid, artist_metadata_id, artist_mbid, title, is_video, metadata_status
+    ) VALUES ('mb-disabled-video', 'mb-disabled-video', ?, 'disabled-video-artist', 'Vandaag', 1, 'musicbrainz')
+    RETURNING id
+  `).get(artist.id) as { id: number };
+  const videoLibrary = dbModule.db.prepare("SELECT id, root_path FROM Libraries WHERE name = 'Video'")
+    .get() as { id: number; root_path: string };
+  dbModule.db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, recording_id, library_slot, library_id,
+      file_path, relative_path, library_root, filename, extension, file_type, file_class
+    ) VALUES (?, ?, 'video', ?, ?, 'Vandaag.mp4', ?, 'Vandaag.mp4', '.mp4', 'video', 'video')
+  `).run(artist.id, recording.id, videoLibrary.id, `${videoLibrary.root_path}/Vandaag.mp4`, videoLibrary.root_path);
+
+  assert.equal(videoQueryModule.listVideos({ limit: 10, offset: 0 }).items[0]?.is_downloaded, true);
+
+  dbModule.db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(videoLibrary.id);
+  try {
+    assert.equal(videoQueryModule.listVideos({ limit: 10, offset: 0 }).items[0]?.is_downloaded, false);
+    assert.equal(videoQueryModule.listVideos({ limit: 10, offset: 0, downloaded: true }).items.length, 0);
+    assert.equal(videoQueryModule.getVideoDetail(String(recording.id))?.is_downloaded, false);
+  } finally {
+    enableVideoLibraryForTests(dbModule.db);
+  }
 });
 
 test("video detail appears-on follows related audio via provider_video_for, not provider album id stamps", () => {
@@ -935,9 +968,9 @@ test("album associated videos honor monitored state and music-video type filters
   // A downloaded file keeps its video visible even when unmonitored / type-off.
   dbModule.db.prepare(`
     INSERT INTO TrackFiles (
-      artist_metadata_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, recording_id
+      artist_metadata_id, library_slot, library_id, file_path, relative_path, library_root, filename, extension, file_type, recording_id
     ) VALUES (
-      ?, 'video', '/library/music-videos/Downloaded Lyric.mp4', 'Downloaded Lyric.mp4',
+      ?, 'video', (SELECT id FROM Libraries WHERE name = 'Video'), '/library/music-videos/Downloaded Lyric.mp4', 'Downloaded Lyric.mp4',
       '/library/music-videos', 'Downloaded Lyric', '.mp4', 'video', ?
     )
   `).run(artist.id, downloadedUnmonitored);

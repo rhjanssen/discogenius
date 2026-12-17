@@ -34,7 +34,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DataGrid, type DataGridColumn } from '@/components/DataGrid';
 import { MediaTypeBadge } from '@/components/ui/MediaTypeBadge';
-import { EmptyState } from '@/components/ui/ContentState';
+import { EmptyState, ErrorState } from '@/components/ui/ContentState';
 import { DataGridSkeleton } from '@/components/ui/LoadingSkeletons';
 import { cardSecondarySurfaceStyles, cardSurfaceStyles } from '@/theme/materials';
 import { useDelayedVisible } from '@/hooks/useDelayedVisible';
@@ -604,7 +604,7 @@ const ManualImportTab = () => {
     const [sortKey, setSortKey] = useState<SortKey>('created_at');
     const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
-    const { data: unmappedData, isLoading } = useQuery<{ files: UnmappedFile[]; candidates: Record<number, any> }>({
+    const { data: unmappedData, isLoading, error: unmappedError, refetch: refetchUnmapped } = useQuery<{ files: UnmappedFile[]; candidates: Record<number, any> }>({
         queryKey: ['unmapped-files'],
         queryFn: async () => {
             const allFiles: UnmappedFile[] = [];
@@ -1031,6 +1031,17 @@ const ManualImportTab = () => {
                   actionColumns={[4]}
                 />
             </div>
+        );
+    }
+
+    if (unmappedError && !unmappedData) {
+        return (
+            <ErrorState
+                className={styles.emptyState}
+                title="Failed to load unmapped files"
+                error={unmappedError as Error}
+                actions={<Button onClick={() => void refetchUnmapped()}>Retry</Button>}
+            />
         );
     }
 

@@ -83,6 +83,12 @@ function loadRowsByMbid<T>(selectPrefix: string, mbids: Array<string | null | un
     return db.prepare(`${selectPrefix} (${unique.map(() => "?").join(", ")})`).all(...unique) as T[];
 }
 
+class CatalogSearchUnavailableError extends Error {
+    constructor(cause: unknown) {
+        super("Catalog search failed", { cause });
+    }
+}
+
 router.get("/", async (req, res) => {
     try {
         const query = String(req.query.query ?? "").trim();
@@ -94,14 +100,6 @@ router.get("/", async (req, res) => {
             .includes(String(req.query.remote || "").trim().toLowerCase());
         const includeLocalLibrary = !["0", "false", "no", "off"]
             .includes(String(req.query.local || "").trim().toLowerCase());
-        // Keep established-library search local and indexed, but give a fresh
-        // installation the same canonical discovery path as the add-artist flow.
-        const libraryIsEmpty = !db.prepare("SELECT 1 FROM ArtistMetadata LIMIT 1").get();
-        // Remote only when explicitly requested, or when a local search on an
-        // empty library needs discovery (Lidarr Add New). A remote-only follow-up
-        // must not re-run local enrichment.
-        const includeRemoteCatalog = remoteRequested || (libraryIsEmpty && includeLocalLibrary);
-
         if (!query || query.length < 2) {
             return res.status(400).json({ detail: "Query must be at least 2 characters" });
         }
@@ -119,7 +117,7 @@ router.get("/", async (req, res) => {
         // Start the remote catalog request before synchronous SQLite work. The
         // network round trip then overlaps local matching instead of making
         // global search pay both costs serially.
-        const remoteSearchPromise = includeRemoteCatalog
+        const remoteSearchPromise = remoteRequested
             && query.length >= 2
             && (requestedTypeSet.has("artists") || requestedTypeSet.has("albums"))
             ? catalogProviderRegistry.getActive().search(query, { limit })
@@ -599,7 +597,9 @@ router.get("/", async (req, res) => {
         // Results render with whatever artwork the search payload carries; the
         // response never waits on per-artist artwork lookups.
         if (remoteSearchPromise) {
-            const remoteItems = await remoteSearchPromise;
+            const remoteItems = await remoteSearchPromise.catch((error: unknown) => {
+                throw new CatalogSearchUnavailableError(error);
+            });
             const remoteArtists = requestedTypeSet.has("artists") ? (remoteItems.artists || []) : [];
             const remoteReleaseGroups = requestedTypeSet.has("albums") ? (remoteItems.releaseGroups || []) : [];
             const localArtistsByMbid = new Map(loadRowsByMbid<{ id: number; mbid: string; picture: string | null; cover_image_url: string | null }>(
@@ -703,10 +703,13 @@ router.get("/", async (req, res) => {
         const payload: SearchResponseContract = {
             success: true,
             results,
-            remoteCatalogAvailable: true,
         };
         res.json(payload);
     } catch (error: any) {
+        if (error instanceof CatalogSearchUnavailableError) {
+            console.warn('[search] Catalog search failed:', error.cause);
+            return res.status(503).json({ detail: "The music catalog is unavailable" });
+        }
         console.error('[search] Error:', error);
         res.status(500).json({ detail: "Search request failed" });
     }

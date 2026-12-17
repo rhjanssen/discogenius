@@ -140,13 +140,13 @@ function queryReleaseGroup(releaseGroupMbid: string): any | null {
           SELECT 1
           FROM LibraryAlbums library_group
           WHERE library_group.release_group_id = rg.id
-            AND library_group.library_id IN (${ENABLED_LIBRARY_IDS_SQL})
+            AND library_group.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
         ) THEN 1 ELSE 0 END AS wanted,
         CASE WHEN EXISTS (
           SELECT 1
           FROM LibraryAlbums library_group
           WHERE library_group.release_group_id = rg.id
-            AND library_group.library_id IN (${ENABLED_LIBRARY_IDS_SQL})
+            AND library_group.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
             AND library_group.locked = 1
         ) THEN 1 ELSE 0 END AS monitored_lock,
         COALESCE(stereo.provider, spatial.provider) AS selected_provider,

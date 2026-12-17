@@ -254,7 +254,6 @@ export function createSearchResponse(options?: {
       tracks: options?.tracks || [],
       videos: options?.videos || [],
     },
-    remoteCatalogAvailable: true,
   };
 }
 

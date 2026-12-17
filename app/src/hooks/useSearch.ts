@@ -32,6 +32,16 @@ export interface SearchResults {
     topResult?: SearchResultItem;
 }
 
+/** The library leg reads the local index; the catalog leg asks the remote catalog. */
+export type SearchLeg = 'library' | 'catalog';
+
+function isIgnorableSearchError(error: any): boolean {
+    const isHidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
+    const isFailedFetch = String(error?.message || '').includes('Failed to fetch');
+    // Intentional aborts: a new query was typed, the panel unmounted, or the tab closed.
+    return error?.name === 'AbortError' || (isFailedFetch && isHidden);
+}
+
 export const useSearch = () => {
     const queryClient = useQueryClient();
     const [searchResults, setSearchResults] = useState<SearchResults>({
@@ -41,6 +51,7 @@ export const useSearch = () => {
         videos: [],
     });
     const [isSearching, setIsSearching] = useState(false);
+    const [failedLegs, setFailedLegs] = useState<SearchLeg[]>([]);
     const { toast } = useToast();
     const toastRef = useRef(toast);
     const searchAbortRef = useRef<AbortController | null>(null);
@@ -89,6 +100,7 @@ export const useSearch = () => {
         if (!query.trim()) {
             searchAbortRef.current?.abort();
             setSearchResults({ artists: [], albums: [], tracks: [], videos: [] });
+            setFailedLegs([]);
             setIsSearching(false);
             return;
         }
@@ -100,6 +112,7 @@ export const useSearch = () => {
         const searchId = ++latestSearchIdRef.current;
 
         setIsSearching(true);
+        setFailedLegs([]);
         try {
             const formatItem = (item: SearchResultContract, type: 'artist' | 'album' | 'track' | 'video'): SearchResultItem => {
                 const getYear = (date?: string | null) => {
@@ -199,31 +212,15 @@ export const useSearch = () => {
             });
 
             const [localResult, remoteResult] = await Promise.allSettled([localLeg, remoteLeg]);
-            if (localResult.status === 'rejected') throw localResult.reason;
-            if (remoteResult.status === 'rejected') {
-                const reason = remoteResult.reason as { name?: string } | undefined;
-                if (reason?.name !== 'AbortError' && searchId === latestSearchIdRef.current) {
-                    console.warn('Remote catalog search failed; keeping local results:', reason);
-                }
-            }
-        } catch (error: any) {
-            const isHidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
-            const isFailedFetch = String(error?.message || '').includes('Failed to fetch');
-
-            // Ignore intentional aborts (new query typed, component unmount, navigation/tab close).
-            if (error?.name === 'AbortError' || (isFailedFetch && isHidden)) {
-                return;
-            }
-
             if (searchId !== latestSearchIdRef.current) return;
-
-            console.error('Search error:', error);
-            toastRef.current({
-                title: "Search failed",
-                description: error.message || "Failed to perform search",
-                variant: "destructive",
-            });
-            setSearchResults({ artists: [], albums: [], tracks: [], videos: [] });
+            const failed: SearchLeg[] = [];
+            if (localResult.status === 'rejected' && !isIgnorableSearchError(localResult.reason)) failed.push('library');
+            if (remoteResult.status === 'rejected' && !isIgnorableSearchError(remoteResult.reason)) failed.push('catalog');
+            // Neither leg painted, so drop the previous query's results.
+            if (localResult.status === 'rejected' && remoteResult.status === 'rejected') {
+                setSearchResults({ artists: [], albums: [], tracks: [], videos: [] });
+            }
+            setFailedLegs(failed);
         } finally {
             if (searchId === latestSearchIdRef.current) {
                 setIsSearching(false);
@@ -441,6 +438,7 @@ export const useSearch = () => {
     return {
         searchResults,
         isSearching,
+        failedLegs,
         search,
         addItem,
         removeItem,

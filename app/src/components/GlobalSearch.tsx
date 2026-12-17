@@ -16,6 +16,9 @@ import {
     Subtitle2,
     Tooltip,
     mergeClasses,
+    MessageBar,
+    MessageBarActions,
+    MessageBarBody,
 } from "@fluentui/react-components";
 import {
   Add24Regular,
@@ -26,7 +29,8 @@ import {
   ArrowDownload24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { useSearch, SearchResultItem } from "@/hooks/useSearch";
+import { useSearch, SearchResultItem, type SearchLeg } from "@/hooks/useSearch";
+import { ErrorState } from "@/components/ui/ContentState";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { api } from "@/services/api";
@@ -405,7 +409,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
     const [searchQuery, setSearchQuery] = useState(initialQuery.trim());
     const [isOpen, setIsOpen] = useState(false);
     const [activeTab, setActiveTab] = useState<TabType>('top');
-    const { searchResults, isSearching, search, addItem, removeItem } = useSearch();
+    const { searchResults, isSearching, failedLegs, search, addItem, removeItem } = useSearch();
     const [processingItems, setProcessingItems] = useState<Set<string>>(new Set());
     const [downloadingItems, setDownloadingItems] = useState<Set<string>>(new Set());
     const [resultsLayout, setResultsLayout] = useState<{ maxHeight: number; top: number; left: number; width: number } | null>(null);
@@ -646,6 +650,16 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
         </div>
     );
 
+    const failureMessage = (legs: SearchLeg[]) => legs.includes('library')
+        ? legs.includes('catalog')
+            ? "Search failed. Neither your library nor the music catalog answered."
+            : "Library search failed. Catalog results are shown."
+        : "The music catalog is unavailable. Only library results are shown.";
+
+    const retryButton = (
+        <Button appearance="secondary" size="small" onClick={() => search(searchQuery.trim())}>Retry</Button>
+    );
+
     const renderMonitorButton = (
         item: SearchResultItem,
         options: { size?: "small" | "medium"; showLabel?: boolean } = {},
@@ -824,7 +838,19 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
             );
         }
 
-        if (!hasResults) return renderEmpty();
+        if (!hasResults) {
+            if (failedLegs.length === 0) return renderEmpty();
+            return (
+                <ErrorState
+                    title={failedLegs.includes('library') ? "Search failed" : "Music catalog unavailable"}
+                    description={failedLegs.includes('library')
+                        ? failureMessage(failedLegs)
+                        : `Your library has no match for "${searchQuery}", and the music catalog could not be reached.`}
+                    minHeight="auto"
+                    actions={retryButton}
+                />
+            );
+        }
 
         // Top Results Logic: Pick 1 best match
         let topItem: SearchResultItem | undefined;
@@ -834,6 +860,12 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
 
         return (
             <div className={styles.scrollableContent}>
+                {failedLegs.length > 0 && (
+                    <MessageBar intent="warning" layout="multiline">
+                        <MessageBarBody>{failureMessage(failedLegs)}</MessageBarBody>
+                        <MessageBarActions>{retryButton}</MessageBarActions>
+                    </MessageBar>
+                )}
                 {isSearching && (
                     <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: tokens.spacingVerticalS }}>
                         <Spinner size="small" label={searchActivityLabel} />

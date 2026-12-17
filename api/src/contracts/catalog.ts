@@ -219,7 +219,6 @@ export interface SearchResultsContract {
 export interface SearchResponseContract {
   success: boolean;
   results: SearchResultsContract;
-  remoteCatalogAvailable: boolean;
 }
 
 export type ArtistsListResponseContract = PaginatedListResponseContract<ArtistContract>;
@@ -500,7 +499,6 @@ export function parseSearchResponseContract(value: unknown): SearchResponseContr
       videos: expectArray(results.videos, "search.results.videos", (item, index) =>
         parseSearchResultContract(item, index, "videos")),
     },
-    remoteCatalogAvailable: expectBoolean(record.remoteCatalogAvailable, "search.remoteCatalogAvailable"),
   };
 }
 
