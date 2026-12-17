@@ -18,9 +18,11 @@
     The header keeps its blur on artwork pages.
   - Screenshots retaken (`docs/design-reference/materials-s5/{before,after,after-reduced-transparency}`).
     Plan doc §6.1 updated.
+  - Both axe e2e specs share `e2e/utils/axe.ts`, which waits for finite animations first. With
+    plain fills, axe now resolves backgrounds and was reading text mid-fade.
 - **Verified**: `yarn ci`, vitest contrast gate (filter model checked against Chromium pixels),
-  Playwright `materials.spec.ts` 10 tests × 3 repeats, scroll probe `main` vs branch at 4 and 1
-  CPUs. Numbers are in the PR body.
+  Playwright `materials.spec.ts` 10 tests × 3 repeats, full e2e vs `main` by failing name
+  (0 newly failing), scroll probe `main` vs branch at 4 and 1 CPUs. Numbers are in the PR body.
 - **Open for PO**:
   - Light Acrylic is unchanged (89 % luminosity). Light UltraBlur washes are pale (≥ ~227),
     so there is little hue for it to carry.
