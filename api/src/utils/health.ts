@@ -14,6 +14,8 @@ export interface HealthCheckResult {
 
 export interface BackendCapabilitySnapshot {
   name: "tiddl";
+  /** False when this runtime never downloads (DISCOGENIUS_DISABLE_DOWNLOADS=1). */
+  required: boolean;
   status: HealthOverallStatus;
   available: boolean;
   ready: boolean;

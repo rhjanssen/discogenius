@@ -109,6 +109,14 @@ test("lightweight diagnostics expose schema, WAL, storage, queue, and configured
   assert.equal(snapshot.subsystems.database.deep.status, "warning");
 });
 
+test("a runtime with downloads disabled reports the tiddl backend as not required", () => {
+  const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
+
+  assert.equal(snapshot.backends.tiddl.required, false);
+  assert.equal(snapshot.backends.tiddl.available, false);
+  assert.equal(snapshot.backends.tiddl.status, "healthy");
+});
+
 test("runtime diagnostics retain bounded API latency percentiles and exclude streams", () => {
   const before = runtimeDiagnosticsModule.getRuntimeDiagnosticsSnapshot();
 

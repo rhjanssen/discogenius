@@ -186,6 +186,16 @@ function overallBadgeColor(status: HealthOverallStatusContract): "success" | "wa
     return "danger";
 }
 
+export function backendBadge(backend: BackendCapabilitySnapshotContract): {
+    label: string;
+    color: "informative" | "success" | "warning" | "danger";
+} {
+    if (!backend.required) return { label: "Not required", color: "informative" };
+    if (!backend.available) return { label: "Unavailable", color: "danger" };
+    if (!backend.ready) return { label: "Not ready", color: "warning" };
+    return { label: "Available", color: "success" };
+}
+
 function CheckRow({
     check,
     styles,
@@ -581,8 +591,8 @@ const StatusPage = () => {
                         title="Download Backend"
                         description="tiddl: the TIDAL download and tagging backend."
                         actions={status ? (
-                            <Badge appearance="filled" color={overallBadgeColor(status.backends.tiddl.status)}>
-                                {status.backends.tiddl.available ? "Available" : "Unavailable"}
+                            <Badge appearance="filled" color={backendBadge(status.backends.tiddl).color}>
+                                {backendBadge(status.backends.tiddl).label}
                             </Badge>
                         ) : undefined}
                     >
