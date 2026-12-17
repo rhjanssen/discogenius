@@ -9,7 +9,7 @@ process.env.DB_PATH = path.join(root, "test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = root;
 const database = await import("../../database.js");
 database.initDatabase();
-const { db, withSqliteWriteGate } = database;
+const { db, withSqliteWriteGate, withSqliteWriteGateAsyncForTests } = database;
 const { ArtistStatisticsService } = await import("./artist-statistics-service.js");
 const { seedTestLibrary } = await import("../../test-support/library-fixtures.js");
 const libraryId = seedTestLibrary(db, { name: "Statistics test", rootPath: root });
@@ -33,7 +33,7 @@ for (const change of ["album", "deleted artist"] as const) test(`async statistic
   db.prepare("INSERT INTO Albums(mbid,artist_mbid,title) VALUES('album-one','artist','One')").run();
   let acquired!: () => void; let release!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = withSqliteWriteGate(async () => {
+  const blocker = withSqliteWriteGateAsyncForTests(async () => {
     acquired(); await new Promise<void>(resolve => { release = resolve; });
     if (change === "album") db.prepare("INSERT INTO Albums(mbid,artist_mbid,title) VALUES('album-two','artist','Two')").run();
     else db.prepare("DELETE FROM ArtistMetadata WHERE id=?").run(id);

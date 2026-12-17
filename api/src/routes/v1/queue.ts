@@ -1,5 +1,5 @@
 import { CommandTrigger } from "../../services/commands/command-trigger.js";
-import { db, isSqliteBusyError, withDbWrite } from "../../database.js";
+import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import express, { Request, Response, Router } from 'express';
 import {AnyCommandBody, CommandStatus} from "../../services/commands/command-model.js";
 import {NON_DOWNLOAD_COMMAND_NAMES, CommandNames, CommandName} from "../../services/commands/command-names.js";
@@ -33,8 +33,8 @@ import {
 const router: Router = express.Router();
 
 /** Same yield-and-retry budget as album/retag writes: ride out worker ingest locks. */
-function runQueueUserWrite<T>(operation: () => T): Promise<T> {
-  return withDbWrite(operation);
+function runQueueUserWrite<T>(operation: SyncWriteWork<T>): Promise<T> {
+  return withSqliteWriteGate(operation, "route:v1:queue");
 }
 
 function queueMutationHttpStatus(error: unknown): number {
@@ -825,12 +825,12 @@ router.post('/tasks/process-monitored', async (req: Request, res: Response) => {
   try {
     const body = getObjectBody(req.body ?? {});
     const artistId = getOptionalIdentifier(body, 'artistId');
-    const commandId = await withDbWrite(() =>
+    const commandId = await withSqliteWriteGate(() =>
       queueDownloadMissingPass({
         trigger: CommandTrigger.Manual,
         artistIds: artistId ? [artistId] : undefined,
       }),
-    );
+     "route:v1:queue");
     res.json({
       message: 'Queued a download-missing command.',
       commandId,

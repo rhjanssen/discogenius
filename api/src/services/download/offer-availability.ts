@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { readIntEnv } from "../../utils/env.js";
 import { presentFailure } from "../commands/failure-presentation.js";
+import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
 import { getYouTubeMusicCredentialState } from "../providers/youtube-music/youtube-music-auth.js";
 
 export const REPEATED_OFFER_FAILURE_THRESHOLD = readIntEnv(
@@ -414,9 +415,9 @@ export function countDownloadBugOffers(database: Database.Database): number {
   return Number(row?.count) || 0;
 }
 
-export async function releaseUnconfirmedDownloadUnavailability(
+export function releaseUnconfirmedDownloadUnavailability(
   database: Database.Database,
-): Promise<{ items: number; streaks: number }> {
+): { items: number; streaks: number } {
   const items = database.prepare(`
     UPDATE ProviderItems
     SET availability = 'available', availability_reason = NULL, checked_at = ?
@@ -440,7 +441,6 @@ export async function releaseUnconfirmedDownloadUnavailability(
     "DELETE FROM config WHERE key LIKE 'download.offer_failure.%'",
   ).run().changes;
   if (items > 0) {
-    const { markAcquisitionPlanningStale } = await import("../music/acquisition-planning-control.js");
     markAcquisitionPlanningStale();
   }
   return { items, streaks };

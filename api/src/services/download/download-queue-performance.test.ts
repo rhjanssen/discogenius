@@ -40,8 +40,10 @@ before(() => {
       0,
       1,
     );
+  })();
 
-    for (let i = 1; i < TOTAL_ROWS; i++) {
+  const seedChunk = db.transaction((start: number, end: number) => {
+    for (let i = start; i < end; i++) {
       const provider = i % 3 === 0 ? "apple-music" : "tidal";
       const albumId = i % 500 === 0 ? "rg-target-album" : `rg-${i}`;
       insertQueue.run(
@@ -56,7 +58,10 @@ before(() => {
         null,
       );
     }
-  })();
+  });
+  for (let start = 1; start < TOTAL_ROWS; start += 5_000) {
+    seedChunk(start, Math.min(TOTAL_ROWS, start + 5_000));
+  }
 });
 
 test("DownloadQueue keyset cursor pagination, filters, and fields meet <500ms p95 at 150k rows (#77)", async () => {

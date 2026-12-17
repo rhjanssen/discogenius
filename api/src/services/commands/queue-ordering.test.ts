@@ -134,7 +134,7 @@ function enqueueLive(input: {
 async function runWhilePeerWriteIsLocked<T>(
     sql: string,
     params: unknown[],
-    operation: () => T,
+    operation: () => T extends PromiseLike<unknown> ? never : T,
 ): Promise<T> {
     const worker = new Worker(new URL("./worker/command-worker-bootstrap.mjs", import.meta.url), {
         workerData: {
@@ -163,7 +163,7 @@ async function runWhilePeerWriteIsLocked<T>(
 
     let result: T;
     try {
-        result = await dbModule.withDbWrite(operation);
+        result = await dbModule.withSqliteWriteGate(operation, "test:queue-ordering");
     } finally {
         await workerExit;
     }

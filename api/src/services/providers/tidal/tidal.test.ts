@@ -9,6 +9,7 @@ import {
   tidalSquareImageUrl,
   withRetry,
 } from "./tidal.js";
+import { TIDAL_OPENAPI_TRACK_FIXTURE } from "./tidal-fixtures.js";
 
 test("explicitness keeps the provider's three answers apart", () => {
   assert.equal(nullableExplicit(true), true);
@@ -57,28 +58,11 @@ test("deriveQuality checks mediaMetadata.tags priority", () => {
 
 test("bulk JSON:API tracks preserve artist identity and normalize copyright", () => {
   const includedArtists = new Map([
-    ["4781900", {
-      id: "4781900",
-      type: "artists",
-      attributes: { name: "Bakermat" },
-    }],
+    [TIDAL_OPENAPI_TRACK_FIXTURE.includedArtist.id, TIDAL_OPENAPI_TRACK_FIXTURE.includedArtist],
   ]);
   const row = mapTidalOpenApiTrack(
-    { id: "track-21", type: "tracks", meta: { trackNumber: 21, volumeNumber: 1 } },
-    {
-      id: "track-21",
-      type: "tracks",
-      attributes: {
-        title: "Track 21",
-        duration: "PT3M5S",
-        copyright: { text: "(P) Example Records" },
-        isrc: "DEE861400339",
-        mediaTags: ["LOSSLESS"],
-      },
-      relationships: {
-        artists: { data: [{ id: "4781900", type: "artists" }] },
-      },
-    },
+    TIDAL_OPENAPI_TRACK_FIXTURE.ref,
+    TIDAL_OPENAPI_TRACK_FIXTURE.resource,
     includedArtists,
   );
 

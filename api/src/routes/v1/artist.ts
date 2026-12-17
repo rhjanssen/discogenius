@@ -1,6 +1,6 @@
 import { CommandTrigger } from "../../services/commands/command-trigger.js";
 import { Router } from "express";
-import { db, withDbWrite } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import {
   queueArtistWorkflow,
 } from "../../services/music/artist-workflow.js";
@@ -297,7 +297,7 @@ const IMPORT_CATEGORIES = new Set(["library-artists", "followed-artists", "playl
 const MANUAL_IMPORT_PRIORITY = 1000;
 
 function enqueueProviderArtistImport(payload: ImportProviderArtistsCommand): Promise<number> {
-  return withDbWrite(
+  return withSqliteWriteGate(
     () => CommandQueueManager.push(
       CommandNames.ImportProviderArtists,
       payload,
@@ -305,7 +305,7 @@ function enqueueProviderArtistImport(payload: ImportProviderArtistsCommand): Pro
       MANUAL_IMPORT_PRIORITY,
       CommandTrigger.Manual,
     ),
-  );
+   "route:v1:artist");
 }
 
 router.get("/import-stream", (req, res) => {
@@ -383,9 +383,9 @@ router.post("/:artistId/scan", async (req, res) => {
     // fetch — a refresh that looked like it ran and changed nothing. Scheduled
     // refreshes enqueue RefreshArtist directly and still honour staleness.
     const requested = (req.body as any)?.forceUpdate;
-    const queued = await withDbWrite(() => queueArtistRefreshScan(artistId, {
+    const queued = await queueArtistRefreshScan(artistId, {
       forceUpdate: requested == null ? true : Boolean(requested),
-    }));
+    });
 
     if (!queued) {
       return res.status(404).json({ detail: "Artist not found" });
@@ -414,12 +414,12 @@ router.post("/:artistId/path", async (req, res) => {
     const applyNamingTemplate = getOptionalBoolean(body, "applyNamingTemplate") ?? false;
     rejectUnknownKeys(body, ["path", "moveFiles", "applyNamingTemplate"], "Artist path update");
 
-    const result = await withDbWrite(() => MoveArtistService.moveArtist({
+    const result = await withSqliteWriteGate(() => MoveArtistService.moveArtist({
       artistId,
       path: requestedPath,
       moveFiles,
       applyNamingTemplate,
-    }));
+    }), "route:v1:artist");
 
     if (!result) {
       return res.status(404).json({ detail: "Artist not found" });
@@ -562,10 +562,10 @@ router.delete("/:artistId/files", async (req, res) => {
       libraryId: body.libraryId ?? req.query.libraryId,
       allLibraries: body.allLibraries ?? req.query.allLibraries,
     });
-    const result = await withDbWrite(() => deleteArtistLibraryFiles(req.params.artistId, {
+    const result = await withSqliteWriteGate(() => deleteArtistLibraryFiles(req.params.artistId, {
       ...scopeToOptions(scope),
       unmonitor,
-    }));
+    }), "route:v1:artist");
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (isRequestValidationError(error)) {
@@ -588,7 +588,7 @@ router.delete("/:artistId", async (req, res) => {
     rejectUnknownKeys(body, ["deleteFiles"], "Artist delete");
     const deleteFiles = getOptionalBoolean(body, "deleteFiles") === true
       || parseOptionalQueryBoolean(req.query.deleteFiles) === true;
-    const result = await withDbWrite(() => deleteArtistFromLibrary(req.params.artistId, { deleteFiles }));
+    const result = await withSqliteWriteGate(() => deleteArtistFromLibrary(req.params.artistId, { deleteFiles }), "route:v1:artist");
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (isRequestValidationError(error)) {
@@ -680,13 +680,13 @@ router.post("/:artistId/curate", async (req, res) => {
     }
 
     const artistName = String(artist.name || "").trim() || requireArtistName(artistId);
-    const commandId = await withDbWrite(() => queueArtistWorkflow({
+    const commandId = await withSqliteWriteGate(() => queueArtistWorkflow({
       artistId,
       artistName,
       workflow: "curation",
       priority: 1,
       trigger: CommandTrigger.Manual,
-    }));
+    }), "route:v1:artist");
 
     res.json({
       success: true,

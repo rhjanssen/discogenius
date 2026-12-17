@@ -34,45 +34,11 @@ const {
 const { ProviderUnavailableError } = await import("../../download/provider-unavailable-error.js");
 const { classifyDownloadFailure } = await import("../../download/download-failure-policy.js");
 
-const artist = {
-  id: 1352097,
-  name: "Bastille",
-  link: "https://www.deezer.com/artist/1352097",
-  picture_xl: "https://images.test/bastille.jpg",
-  nb_fan: 2_000_000,
-};
-const album = {
-  id: 658386461,
-  title: "& (Ampersand)",
-  link: "https://www.deezer.com/album/658386461",
-  cover_xl: "https://images.test/album.jpg",
-  release_date: "2024-10-25",
-  nb_tracks: 2,
-  duration: 420,
-  record_type: "album",
-  explicit_lyrics: true,
-  upc: "123456789012",
-  artist,
-  contributors: [artist],
-};
-const track = {
-  id: 3103033041,
-  title: "Eurydice (Dan's Demo)",
-  title_short: "Eurydice",
-  title_version: "(Dan's Demo)",
-  duration: 209,
-  track_position: 1,
-  disk_number: 1,
-  release_date: "2024-10-25",
-  explicit_lyrics: false,
-  isrc: "QZ8BZ2411232",
-  preview: "https://preview.test/track.mp3",
-  rank: 500_000,
-  gain: -8.4,
-  artist,
-  contributors: [artist],
-  album,
-};
+const {
+  DEEZER_ALBUM_FIXTURE: album,
+  DEEZER_ARTIST_FIXTURE: artist,
+  DEEZER_TRACK_FIXTURE: track,
+} = await import("./deezer-fixtures.js");
 
 function fixtureFetch(input: string) {
   const url = new URL(input);

@@ -889,7 +889,7 @@ test("refreshCanonicalAlbumReview gates review and empty-attempt writes against 
   let releaseGate!: () => void;
   let gateAcquired!: () => void;
   const gateReady = new Promise<void>((resolve) => { gateAcquired = resolve; });
-  const holdGate = dbModule.withSqliteWriteGate(async () => {
+  const holdGate = dbModule.withSqliteWriteGateAsyncForTests(async () => {
     gateAcquired();
     await new Promise<void>((resolve) => { releaseGate = resolve; });
   }, "test:competing-writer");

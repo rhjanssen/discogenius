@@ -369,7 +369,7 @@ test("bulk artist retag waits for a catalog writer, verifies tags and cover, and
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:catalog-writer");

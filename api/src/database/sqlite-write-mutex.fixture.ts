@@ -1,11 +1,15 @@
 import { parentPort, workerData } from "node:worker_threads";
 import Database from "better-sqlite3";
-import { withSqliteWriteMutexAsync } from "./sqlite-write-mutex.js";
+import { registerSqliteWriteHoldBudget, withSqliteWriteMutexAsync } from "./sqlite-write-mutex.js";
 
 const port = parentPort!;
 // Production workers keep their command message listener while awaiting a lock.
 port.on("message", () => {});
 if (workerData.mode === "hold") {
+  registerSqliteWriteHoldBudget(String(workerData.name || "test:hold"), {
+    maxHoldMs: 60_000,
+    reason: "test fixture deliberately holds writer mutex until parent signals release",
+  });
   const released = new Promise<void>((resolve) => port.once("message", () => resolve()));
   const run = withSqliteWriteMutexAsync(async () => {
     port.postMessage({ kind: "acquired", name: workerData.name });

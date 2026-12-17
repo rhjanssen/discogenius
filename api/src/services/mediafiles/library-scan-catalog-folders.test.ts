@@ -163,7 +163,7 @@ test("root review waits for a competing importer and rechecks ownership before i
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
   let timerFired = false;
-  const importer = dbModule.withSqliteWriteGate(() => new Promise<void>(resolve => {
+  const importer = dbModule.withSqliteWriteGateAsyncForTests(() => new Promise<void>(resolve => {
     acquired();
     setTimeout(() => {
       db.prepare(`INSERT INTO TrackFiles (artist_metadata_id,library_slot,file_path,relative_path,library_root,filename,extension,file_type)

@@ -1273,7 +1273,7 @@ test("planned video repair removes a stale studio link and commits its live repl
     recordingId: transientVideoId, title: "Flaws", durationMs: 218000,
   });
   const refresh = refreshVideoModule.RefreshVideoService.upsertArtistVideosInBatches("artist-mbid", []);
-  await dbModule.withSqliteWriteGate(async () => {
+  await dbModule.withSqliteWriteGateAsyncForTests(async () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     dbModule.db.prepare("DELETE FROM Recordings WHERE id = ?").run(transientVideoId);
   }, "test:delete-transient-video");
