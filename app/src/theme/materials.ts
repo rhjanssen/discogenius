@@ -70,7 +70,7 @@ export const contentLayerStyles = {
 export const acrylicChromeAttribute = { "data-dg-acrylic": "chrome" } as const;
 export const acrylicTransientAttribute = { "data-dg-acrylic": "transient" } as const;
 
-const fluentTransients = ".fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox, .fui-Tooltip__content, .fui-Toast, .fui-OverlayDrawer";
+const fluentTransients = ".fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox, .fui-Toast, .fui-OverlayDrawer";
 const transientSurfaces = `:is(${fluentTransients}, [data-dg-acrylic="transient"])`;
 const chromeSurfaces = `[data-dg-acrylic="chrome"]`;
 const menuItems = ":is(.fui-MenuItem, .fui-MenuItemCheckbox, .fui-MenuItemRadio)";
@@ -94,7 +94,7 @@ const staticRule = (selector: string, style: StyleTree) => `${selector}{${declar
  *
  * One blur per stack: while any transient surface is open, chrome keeps its
  * fills but drops its backdrop blur, and a transient opened over another one
- * (a submenu, a tooltip over the overlay pane) is solid. So the page has at
+ * (a submenu, a listbox in a popover) is solid. So the page has at
  * most one `backdrop-filter` at any time.
  */
 export const useMaterialStaticStyles = makeStaticStyles([
@@ -105,7 +105,14 @@ export const useMaterialStaticStyles = makeStaticStyles([
   staticRule(`:root :is(.fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox, .fui-Tooltip__content, .fui-Toast)`, {
     borderRadius: tokens.borderRadiusXLarge,
   }),
-  staticRule(`:root .fui-Tooltip__content`, { boxShadow: tokens.shadow8 }),
+  // Fluent keeps every label/description tooltip in the DOM while hidden, so
+  // `:has` cannot tell an open one, and most sit on Acrylic chrome: tooltips
+  // take the Acrylic fallback fill instead of a second blur.
+  staticRule(`:root .fui-Tooltip__content`, {
+    backgroundColor: materialTokens.acrylicFallback,
+    ...shorthands.border(tokens.strokeWidthThin, "solid", materialTokens.strokeFlyout),
+    boxShadow: tokens.shadow8,
+  }),
   staticRule(`:root .fui-OverlayDrawer`, { borderRight: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}` }),
   staticRule(`:root :is(.fui-MenuPopover, .fui-PopoverSurface, .fui-Listbox)`, { boxShadow: tokens.shadow16 }),
   // Items sit on the Acrylic, as WinUI MenuFlyoutItem: transparent at rest.

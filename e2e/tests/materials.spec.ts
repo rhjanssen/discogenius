@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { baseURL, stubShellApis } from '../utils/mockShell';
+import { baseURL, createSearchResponse, stubShellApis } from '../utils/mockShell';
 
 // Two-colour cover so UltraBlur has a palette to extract (same-origin SVG keeps the canvas untainted).
 const cover = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d4380d"/><stop offset="1" stop-color="#13c2c2"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/></svg>`;
@@ -23,16 +23,25 @@ async function stubMaterials(page: Page) {
     }
     return route.fulfill({ json: { album: { ...album, track_count: 0 }, tracks: [], otherVersions: [], associatedVideos: [], artistPicture: null, artistCoverImageUrl: null } });
   });
+  await page.route('**/api/v1/search?*', (route) => route.fulfill({
+    json: createSearchResponse({
+      artists: [{ id: 'artist-1', type: 'artist', name: 'Bastille', subtitle: 'Artist', imageId: null, monitored: false, in_library: false }],
+    }),
+  }));
 }
 
 const layers = (page: Page) => page.locator('[data-ultrablur-layer]');
 
-/** Every element whose computed backdrop-filter is not `none`. */
+/** Every element whose computed backdrop-filter is not `none`: its Fluent class, or its material role. */
 function blurredElements(page: Page) {
   return page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('body *'))
     .filter((el) => getComputedStyle(el).backdropFilter !== 'none')
-    .map((el) => el.className.split(' ').find((name) => name.startsWith('fui-')) ?? el.tagName));
+    .map((el) => el.className.split(' ').find((name) => name.startsWith('fui-'))
+      ?? `${el.tagName}[${el.dataset.dgAcrylic ?? ''}]`));
 }
+
+// At 1280 px the header backdrop and the inline nav pane are the Acrylic chrome.
+const restingChrome = ['DIV[chrome]', 'fui-InlineDrawer'];
 
 async function openSortMenu(page: Page) {
   await page.goto(`${baseURL}/`);
@@ -47,22 +56,74 @@ test.describe('Material system', () => {
     await stubMaterials(page);
   });
 
-  test('neutral pages show only the Fluent base, and an open menu is the one Acrylic blur', async ({ page }) => {
-    const popover = await openSortMenu(page);
+  test('neutral pages show the solid base with Acrylic chrome; an open menu is the one blur', async ({ page }) => {
+    await page.goto(`${baseURL}/`);
+    await expect(page.getByRole('button', { name: 'Sort library' }).first()).toBeVisible();
     await expect(layers(page)).toHaveCount(0);
-    await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(245, 245, 245)');
+    await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(243, 243, 243)');
+    expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
 
+    const popover = await openSortMenu(page);
     await expect(popover).toHaveCSS('backdrop-filter', /blur\(30px\)/);
+    await expect(popover).toHaveCSS('border-top-left-radius', '8px');
+    expect(await blurredElements(page)).toEqual(['fui-MenuPopover']);
+
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+    expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
+  });
+
+  test('dark base is SolidBackground Base #202020', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(`${baseURL}/`);
+    await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(32, 32, 32)');
+  });
+
+  test('the search flyout is the one blur while it is open, over the Acrylic header', async ({ page }) => {
+    await page.goto(`${baseURL}/`);
+    await page.getByRole('searchbox', { name: /search/i }).fill('Bastille');
+    const results = page.getByRole('dialog', { name: 'Search results' });
+    await expect(results).toBeVisible();
+    await expect(results).toHaveCSS('backdrop-filter', /blur\(30px\)/);
+    expect(await blurredElements(page)).toEqual(['fui-Card']);
+  });
+
+  test('a tooltip over the overlay nav pane is solid; the pane is the one blur', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.goto(`${baseURL}/`);
+    await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    const drawer = page.locator('.fui-OverlayDrawer');
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveCSS('backdrop-filter', /blur\(30px\)/);
+
+    await drawer.getByRole('button', { name: 'Close navigation' }).hover();
+    const tooltip = page.locator('.fui-Tooltip__content', { hasText: 'Close navigation' });
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveCSS('backdrop-filter', 'none');
+    await expect(tooltip).toHaveCSS('background-color', 'rgb(249, 249, 249)');
+    expect(await blurredElements(page)).toEqual(['fui-OverlayDrawer']);
+  });
+
+  test('a transient opened over another transient is solid', async ({ page }) => {
+    await openSortMenu(page);
+    // No screen in the app nests menus yet; add a second Fluent portal as a submenu would.
+    await page.evaluate(() => {
+      const portal = document.createElement('div');
+      portal.setAttribute('data-portal-node', 'true');
+      portal.innerHTML = '<div class="fui-MenuPopover" id="nested-surface">Submenu</div>';
+      document.body.appendChild(portal);
+    });
+    await expect(page.locator('#nested-surface')).toHaveCSS('backdrop-filter', 'none');
+    await expect(page.locator('#nested-surface')).toHaveCSS('background-color', 'rgb(249, 249, 249)');
     expect(await blurredElements(page)).toEqual(['fui-MenuPopover']);
   });
 
   test('artwork UltraBlur fades in on the album page and out on a neutral page', async ({ page }) => {
     await page.goto(`${baseURL}/album/album-1`);
     await expect(page.getByRole('heading', { name: 'Material Album' })).toBeVisible();
-    // One base copy plus the clipped header copy, both fully faded in.
-    await expect(layers(page)).toHaveCount(2);
+    await expect(layers(page)).toHaveCount(1);
     await expect(layers(page).first()).toHaveCSS('opacity', '1');
-    expect(await blurredElements(page)).toEqual([]);
+    expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
 
     // Sample the base layer's computed opacity every frame until it is removed.
     const samples = page.evaluate(() => new Promise<number[]>((resolve) => {
@@ -81,13 +142,20 @@ test.describe('Material system', () => {
     await expect(layers(page)).toHaveCount(0);
   });
 
-  test('reduced transparency: solid Acrylic fallback and no UltraBlur bitmap', async ({ page }) => {
+  test('reduced transparency: solid fills, no blur and no UltraBlur bitmap', async ({ page }) => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
 
+    await page.goto(`${baseURL}/`);
+    await expect(page.getByRole('button', { name: 'Sort library' }).first()).toBeVisible();
+    expect(await blurredElements(page)).toEqual([]);
+    // LayerFill (#FFFFFF at 50 %) flattened onto #F3F3F3.
+    await expect(page.locator('#main-content').locator('..')).toHaveCSS('background-color', 'rgb(249, 249, 249)');
+
     const popover = await openSortMenu(page);
     await expect(popover).toHaveCSS('backdrop-filter', 'none');
-    await expect(popover).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    // AcrylicInAppFillColorDefault fallback.
+    await expect(popover).toHaveCSS('background-color', 'rgb(249, 249, 249)');
     await expect(popover).toHaveCSS('background-image', 'none');
     await page.keyboard.press('Escape');
 
@@ -102,6 +170,7 @@ test.describe('Material system', () => {
     const popover = await openSortMenu(page);
     await expect(popover).toHaveCSS('backdrop-filter', 'none');
     await expect(popover).toHaveCSS('border-top-style', 'solid');
+    await page.keyboard.press('Escape');
     expect(await blurredElements(page)).toEqual([]);
   });
 });
