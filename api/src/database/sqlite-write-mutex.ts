@@ -112,10 +112,17 @@ export function clearSqliteWriteHoldBudgetOverride(label: string): void {
   holdBudgetOverrides.delete(statsLabel(label));
 }
 
+/**
+ * Test runtimes default to 2x the budget: slow or loaded CI runners stretch
+ * test-setup writes to ~250-300 ms and made CI flaky (#274). Holds that are
+ * genuinely long still fail. Set the env var to 1 to assert the exact default.
+ */
+export const DEFAULT_TEST_HOLD_BUDGET_MULTIPLIER = 2;
+
 function testHoldBudgetMultiplier(): number {
   if (!isTestRuntime()) return 1;
   const raw = process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER;
-  if (!raw) return 1;
+  if (!raw) return DEFAULT_TEST_HOLD_BUDGET_MULTIPLIER;
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 }
