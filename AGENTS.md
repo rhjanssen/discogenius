@@ -27,7 +27,11 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 - `e2e/` — Playwright tests
 - `config/` — runtime state (TOML config, SQLite DB, provider tokens) — never commit
 - `.ref_*` — read-only reference checkouts (from `install.sh`, not this repo).
-  Check them first when copying an approach; never import from them:
+  Check them first when copying an approach; never import from them. When
+  comparing our behaviour, code or UI against reference apps, look at every
+  `.ref_*` clone, not just a few (most relevant: Lidarr, Aurral, Picard and
+  Jellyfin; Kodi and Tidarr can help for specific aspects). If a clone is
+  missing, say so in your report:
   `.ref_apple-music-downloader`,
   `.ref_arr_scripts`, `.ref_aurral`, `.ref_fluentui`, `.ref_immich`, `.ref_jellyfin`,
   `.ref_kodi`, `.ref_lidarr`, `.ref_musicbrainz-docker`, `.ref_picard`,
@@ -36,11 +40,21 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 
 ## How to work (every change)
 - **Smallest change that meets the issue's acceptance criteria.** Subtract
-  before you add: first remove or rewrite the existing faulty or duplicate
-  path, and only then write new code. Do not add a guard, option or fallback
-  on top of a path that should not exist. Delete what your change makes dead,
-  migrate every caller and drop the old path in the same PR. No speculative
+  before you add: first remove, rewrite or adapt the existing faulty, duplicate
+  or working code, and only then write new code. Never replace a working
+  feature (for example the Acrylic nav pane) with a new parallel implementation.
+  Do not add a guard, option or fallback
+  on top of a path that should not exist. No dead code, duplicate code paths or
+  parallel implementations: delete what your change makes dead, migrate every
+  caller and drop the old path in the same PR. No speculative
   wrappers or abstractions.
+- **UI: native Fluent UI React v9 first** (`skills/frontend-dev/SKILL.md`).
+  Only small, deliberate deviations are allowed, to make UltraBlur and the
+  Acrylic/Mica/WinUI 3 materials cohesive per
+  `docs/design/materials-and-layering.md`; no custom re-implementations of
+  what Fluent already provides. Before adding UI styling, search for existing
+  material/token code (`app/src/theme/materials.ts`, `app/src/theme/theme.ts`,
+  the `--dg-*` custom properties) and reuse or extend it.
 - **Fix root causes.** Reproduce first, then fix where the system first went
   wrong. A guard, retry, fallback or swallowed error is a fix only if the state
   it handles is legitimate; otherwise find what produced it. `rg` for every
