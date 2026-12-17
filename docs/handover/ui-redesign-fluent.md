@@ -270,14 +270,14 @@ Normative spec: `docs/design/materials-and-layering.md`. S5 (#262) implements it
 |---|---|---|---|---|---|---|
 | Base: Library, Activity, Settings, System, Auth | Page base (neutral) | `--dg-fill-base` | `#202020` / `#F3F3F3` | none | none | 0 |
 | Base: artist, album, video | Page base (artwork) | UltraBlur over `--dg-fill-base`, 400 ms crossfade | bake | none | none | 0 |
-| Content region beside the pane | Layer | `--dg-fill-layer` | `#3A3A3A` @30 % / `#FFFFFF` @50 % | none (chrome stroke marks the edge) | none | 8 px top-left beside pane/rail |
+| Content region beside the pane | Layer | `--dg-fill-layer` | `#3A3A3A` @30 % / `#FFFFFF` @50 % | CardStroke top and left, where it meets the chrome | none | 8 px top-left beside pane/rail (the cut-out takes the pane's fill) |
 | Poster cards, settings groups, stat/queue cards, empty states, Status card | Card | `--dg-fill-card`, `--dg-stroke-card` | `#FFFFFF` @5 % / @70 % | `#000000` @10 % / @6 % | `shadow2` on posters | posters 4 px, groups 8 px |
 | Download/activity lists, import table, list skeletons | Card secondary | `--dg-fill-card-secondary` | `#FFFFFF` @3 % / `#F6F6F6` @50 % | CardStroke | none | 4–8 px |
 | Poster hover | Card tertiary | `--dg-fill-card-tertiary` | `#FFFFFF` @7 % / `#FFFFFF` | CardStroke | `shadow8` | 4 px |
 | Row hover, nav items, menu items | Subtle | `--dg-fill-subtle-hover` / `-pressed` | `#FFFFFF` @6 / 4 % / `#000000` @3.7 / 2.4 % | none | none | 4 px |
-| Header | Acrylic chrome, `blur(30px) saturate(125%)` | `--dg-material-acrylic-*` | tint `#2C2C2C` 15 %, lum 96 % / tint `#FCFCFC` 0 %, lum 89 % | `--dg-stroke-surface` `#757575` @40 % on the inner edge | none | 0 |
-| Inline nav pane, rail | Acrylic chrome fills, no blur (deviation) | same | same | SurfaceStroke on the inner edge | none | 0 |
-| Overlay pane, menus, popovers, listboxes, toasts, search flyout | Acrylic transient | same, `blur(30px) saturate(125%)`, 2 % grain | as above | `--dg-stroke-flyout` `#000000` @20 % / @6 % (overlay pane: SurfaceStroke) | `shadow16` | 8 px |
+| Header | Acrylic chrome | `--dg-material-acrylic-filter`, `-luminosity`, `-tint` | D: `blur(30px) contrast(50%) brightness(35%) saturate(300%)`, lum `#2C2C2C` 38 %, tint 15 % / L: `blur(30px) saturate(125%)`, lum `#FCFCFC` 89 %, tint 0 % | none beside the pane (the content layer's CardStroke is the edge); compact: `--dg-stroke-surface` `#757575` @40 % bottom | none | 0 |
+| Inline nav pane, rail | Acrylic chrome, no backdrop filter (deviation) | `--dg-material-acrylic-pane-luminosity`, `-tint` | lum `#2C2C2C` 50 %, tint 15 % / lum `#FCFCFC` 50 % | none (content layer's CardStroke) | none | 0 |
+| Overlay pane, menus, popovers, listboxes, toasts, search flyout | Acrylic transient | as the header, 2 % grain | as the header | `--dg-stroke-flyout` `#000000` @20 % / @6 % (overlay pane: SurfaceStroke) | `shadow16` | 8 px |
 | Tooltips | Acrylic fallback (deviation) | `--dg-material-acrylic-fallback` | `#2C2C2C` / `#F9F9F9` | SurfaceStrokeFlyout | `shadow8` | 8 px |
 | Dialogs | ContentDialog | `--dg-fill-solid-base` | `#202020` / `#F3F3F3` | SurfaceStroke | `shadow64` | 8 px |
 | Behind a dialog | Smoke | `--dg-fill-smoke` | `#000000` @30 % | — | — | — |
@@ -292,8 +292,19 @@ Rules:
 - **No default palette.** `UltraBlurContext.colors` is `null` unless an artwork page has claimed the
   ambience (`useArtworkBrandColor` → `claimAmbience`) and its artwork palette is known. Artist →
   album holds the artist palette until the album's is ready; leaving for a neutral page fades out.
-- **One blur per stack, enforced page-wide.** While any transient surface is open, the header keeps
-  its fills and drops its `backdrop-filter`. A transient opened over another one is solid. So
+- **Acrylic keeps the backdrop hue.** WinUI's luminosity layer is a luminosity *blend*: it sets
+  the backdrop's luminance and keeps its hue. A `mix-blend-mode: luminosity` layer cannot do that
+  here: the header is sticky, so it is its own stacking context, and a blend inside it only sees
+  the header itself (checked in Chromium: the result was the plain fill). Dark Acrylic does the
+  same work with backdrop filters instead: `contrast(50%) brightness(35%)` pins any backdrop into
+  sRGB 26–76 and `saturate(300%)` gives back its hue, so the luminosity fill can be 38 % rather
+  than 96 %. Over a blue UltraBlur (rgb(20, 52, 80)) the chrome is about rgb(26, 38, 48), not
+  grey. Light Acrylic keeps WinUI's plain recipe; its light backdrops have little hue to keep.
+  The unblurred pane has only the base or the bounded UltraBlur wash beneath it, so it takes a
+  50 % luminosity fill gated over every wash.
+- **One blur per stack, enforced page-wide.** While any transient surface is open, the header
+  turns solid (Acrylic fallback), because its thin luminosity fill needs the filter to keep text
+  legible over content. A transient opened over another one is solid. So
   the page has at most one `backdrop-filter` at any time (`e2e/tests/materials.spec.ts`).
   The header's Acrylic sits on a backdrop child, not on `<header>`, so the search flyout inside
   the header is not nested in a backdrop root.
@@ -303,13 +314,21 @@ Rules:
   ~9 ms together with the header's. Tooltips use the solid Acrylic fallback, because Fluent keeps
   label/description tooltips in the DOM while hidden, so `:has` cannot tell an open one, and
   most tooltips sit on Acrylic chrome. Light Acrylic luminosity is 89 %, not ~85 %, because at
-  85 % `colorNeutralForeground3` over a black poster is 4.09:1 (89 %: 4.51:1). The content
-  layer has no own stroke, because the chrome's inner-edge SurfaceStroke already draws that edge.
+  85 % `colorNeutralForeground3` over a black poster is 4.09:1 (89 %: 4.51:1).
+- **Content edge** (WinUI NavigationView): beside the pane or rail the content layer has CardStroke
+  on its top and left edges and an 8 px top-left corner. The header and pane are one chrome
+  surface with no inner strokes there; in compact (no pane) the header keeps its SurfaceStroke.
+- **UltraBlur rasters once.** A layer whose only paint is one image is composited as that image, so
+  the compositor rescaled the 480 × 270 bitmap to the viewport on every frame the header's
+  backdrop was re-read: album p95 16.8 → 33.4 ms on one CPU in software compositing. Each
+  UltraBlur layer carries a second, empty background (`linear-gradient(transparent, transparent)`)
+  so Chromium rasters the scaled bitmap into tiles once.
 - **One `UltraBlurBackground`**, owned by the shell. Pages only declare their artwork.
 - **Contrast gate** (`ultraBlurContrast.test.ts`, `theme.test.ts`): Foreground1–3 and
   BrandForeground1 ≥ 4.5:1 on the base, the layer and every card fill, over the neutral base and
-  over worst-case UltraBlur palettes. Foreground1–3 also on Acrylic over black, white and
-  saturated backdrops, including the grain. Control strokes (`colorNeutralStrokeAccessible`,
+  over worst-case UltraBlur palettes. Foreground1–3 also on blurred Acrylic (modelled filters)
+  over black, white and saturated backdrops, and on the unblurred pane over the base and every
+  UltraBlur wash, including the grain. Dark chrome over a blue wash must keep the hue. Control strokes (`colorNeutralStrokeAccessible`,
   `colorStrokeFocus2`) ≥ 3:1 on the base, the layer and the cards. Card and surface strokes are
   WinUI's decorative edges (~1.2:1) and are not gated. Brand text on a hovered list row is
   4.37–4.49:1 and is not gated. Dark `colorBrandForeground1` is `brand[120]`, one step lighter

@@ -1,32 +1,31 @@
 # Session Handoff
 
 - **Issue**: #262 (S5: neutral base, artwork-only UltraBlur with crossfade, one material system).
-- **Branch**: `agent/issue-262` (PR #270), `main` merged in (spec `docs/design/materials-and-layering.md`).
-- **Done (spec conformance round, PO + Gemini review on #270)**:
-  - Token layer: `getMaterialPalette` / `buildMaterialCss` in `theme/theme.ts` emit `--dg-fill-*`,
-    `--dg-material-acrylic-*`, `--dg-stroke-*` per theme (WinUI values). They are flattened onto
-    the solid base under `prefers-reduced-transparency`. Components use `materialTokens`.
-  - Neutral base `#202020` / `#F3F3F3`. The content region beside the pane is LayerFill, with
-    an 8 px top-left corner.
-  - Cards (posters, settings groups, stat/queue cards, Status) use Card fills; lists, tables and
-    list skeletons use Card secondary; poster hover uses Card tertiary; row hover uses Subtle.
-  - Acrylic chrome: the header (on a backdrop child) is blurred; the inline pane and rail take the
-    Acrylic fills without a blur, because only the base is beneath them. Each has a SurfaceStroke
-    inner edge. The header drops its blur while any transient is open, so at most one
-    `backdrop-filter` is on the page at any time.
-  - Transients: menus, popovers, listboxes, toasts, overlay pane and search use Acrylic with
-    SurfaceStrokeFlyout, 8 px radius and shadow16, plus an `@supports` fallback. Tooltips are
-    solid Acrylic fallback (Fluent keeps hidden tooltips in the DOM). Dialogs are solid
-    SolidBackground Base over 30 % Smoke.
-  - Crossfade 400 ms. Light Acrylic luminosity 89 % (85 % fails Foreground3 over black). Dark
-    `colorBrandForeground1` is `brand[120]`.
-- **Verified**: see PR #270 body (yarn ci, vitest contrast/material tests, Playwright
-  `materials.spec.ts`, failing e2e names compared with `main`, scroll sample, screenshots).
+- **Branch**: `agent/issue-262` (PR #270). `main` was merged in as f44b400c.
+- **Done (PO review round 2 on #270)**:
+  - Acrylic keeps the artwork hue. CSS cannot do WinUI's luminosity blend from inside sticky
+    chrome (a blend inside a stacking context only sees that context). Dark Acrylic uses
+    backdrop filters `contrast(50%) brightness(35%) saturate(300%)` under a 38 % luminosity
+    fill. The unblurred pane and rail take a 50 % fill (`--dg-material-acrylic-pane-luminosity`).
+    Light keeps WinUI's plain recipe (89 %). While a transient holds the one blur, the header
+    turns solid.
+  - Content layer beside the pane or rail: CardStroke top and left, 8 px top-left corner (the
+    cut-out takes the pane fill). The header and pane drop their inner strokes there. The compact
+    header keeps its SurfaceStroke.
+  - Artwork-page scroll cost found and fixed. The compositor rescaled the 480 × 270 UltraBlur
+    bitmap on every header backdrop read. A second, empty background layer makes Chromium
+    raster it once. Album p95 on 1 CPU: 33.4 ms (previous commit) → 16.7–16.8 ms (`main` 16.8).
+    The header keeps its blur on artwork pages.
+  - Screenshots retaken (`docs/design-reference/materials-s5/{before,after,after-reduced-transparency}`).
+    Plan doc §6.1 updated.
+- **Verified**: `yarn ci`, vitest contrast gate (filter model checked against Chromium pixels),
+  Playwright `materials.spec.ts` 10 tests × 3 repeats, scroll probe `main` vs branch at 4 and 1
+  CPUs. Numbers are in the PR body.
 - **Open for PO**:
-  - Album/artist scroll: the header blur over UltraBlur costs ~2.6 ms a frame in headless
-    software compositing (album p95 16.8 → 33.4 ms; the library page is at parity). This was not
-    measured on a GPU. If it shows on hardware, the header can take unblurred fills like the pane.
-  - Tooltips are not Acrylic (reason above). The alternative is a per-tooltip visible class.
-  - Brand text on a hovered list row is 4.37–4.49:1 (not gated).
-  - Card and surface strokes are WinUI's decorative ~1.2:1 edges; only control strokes are gated at 3:1.
-- **Live-verified**: not live-verified (cloud runner, no LAN container).
+  - Light Acrylic is unchanged (89 % luminosity). Light UltraBlur washes are pale (≥ ~227),
+    so there is little hue for it to carry.
+  - The header goes solid while a menu or flyout is open, so on artwork pages it loses its
+    hue for that time. The pane is unaffected.
+  - Brand text on a hovered list row is 4.37–4.49:1 and is not gated (PO accepted, noted).
+  - Tooltips stay solid (PO accepted).
+- **Live-verified**: no. Cloud runner, no LAN container, stubbed APIs only.
