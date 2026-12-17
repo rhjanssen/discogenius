@@ -1,13 +1,11 @@
 # Session Handoff
 
-- **Issue**: #277 (exploratory UI pass, findings only), branch `agent/issue-277`.
+- **Issue**: #287 (P1 batch: #278, #279, #281 + CI hold-budget flake), branch `agent/issue-287`, rebased on `main` (4b43ce6a). PR #291.
 - **Done**:
-  - Ran the pass on the built app against two throwaway runtimes: the seeded 168k fixture (`seedScaleFixture()`) and an empty first-run DB. A `--require` preload blocked all non-loopback sockets and DNS in the API; Playwright aborted non-loopback browser requests.
-  - Report, coverage table, measurements and finding screenshots are in `docs/exploratory/2026-12-17-issue-277/`. No product code changed.
-  - Filed issues: #278 (P1, album monitor contradiction / disabled-library readers), #279 (P1, naming template validation), #281 (P1, false-empty states, empty-library search double catalog call), #280 (P2, library path validation / env override), #282 (P2, offline + reconnect), #283 (P2, Tracks/Videos scroll perf), #284 (P2, accessibility), #285 (P3, batch of low-severity items).
-  - Commented on #277 with what was covered, what was stubbed and the issue links.
-- **Stubbed**: remote catalog unreachable; `/media-cover` answered with SVGs for the materials and contrast checks only; 5xx via route interception; offline via `setOffline`; no providers or tiddl.
-- **Live-verified**: not live-verified (cloud runner, no LAN, no provider tokens).
+  - Hold-budget flake: `createBaselineSchemaV41` runs under one write-mutex grant labelled `database:create-baseline-schema-v41` with a stated 5 s budget; every other `sql:CREATE TABLE` keeps the 250 ms default (`database-versioning.test.ts`).
+  - #278: disabled libraries count nowhere. Album `wanted`/`monitored_lock`, `albumDecisionView`, and track/video "downloaded" now read enabled libraries only (inline `Libraries.enabled = 1`, the rule the other ~140 readers already use). Route test `routes/v1/album-disabled-library.test.ts`; video test in `video-query-service.test.ts`.
+  - #279: validator rejects unmatched `{`/`}`; artist folder rejects `/` and `\` (one folder name). Save already 400s on invalid. Naming saves are immediate (no cancellable debounce, dead `flushNamingSettings` removed); a blur no longer waits for the preview, and dirty fields are sent on unmount. Tests: `naming.test.ts`, `routes/v1/config-naming.test.ts`, `NamingSettingsSection.test.tsx`.
+  - #281: local search leg never calls the catalog (one catalog call per query); catalog failure is 503 on the remote leg only; `remoteCatalogAvailable` removed from the search response. Search panel shows per-leg failure (ErrorState / MessageBar + Retry); Unmapped shows ErrorState + Retry. Tests: `search.test.ts`, `e2e/tests/false-empty-states.spec.ts`.
+- **Live-verified**: not live-verified (cloud runner, no LAN, no provider tokens). UI checked with Playwright route stubs only.
 - **Open questions for PO**:
-  - #278: should rows in a *disabled* library count toward monitored or downloaded anywhere? The readers disagree today.
-  - #285 item 7: should removing an in-progress queue item ask for confirmation?
+  - Rejecting `/` in the artist-folder template is a product rule; an existing config with a nested artist folder now fails validation on the next save.

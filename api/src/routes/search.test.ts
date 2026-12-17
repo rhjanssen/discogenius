@@ -327,29 +327,60 @@ test("local search returns canonical videos", async () => {
   assert.equal(res.body.results.videos[0].monitored, true);
 });
 
-test("empty-library search automatically includes canonical catalog discovery", async () => {
+test("empty-library search calls the catalog once per query, from the remote leg only", async () => {
   const { catalogProviderRegistry } = await import("../services/catalog/index.js");
   const provider = catalogProviderRegistry.getActive();
   const originalSearch = provider.search;
-  provider.search = async () => ({
-    artists: [{
-      id: "bastille-mbid",
-      artistname: "Bastille",
-      disambiguation: "British indie pop band",
-      Albums: [],
-      Images: [{ CoverType: "Poster", Url: "https://images.example/bastille.jpg" }],
-    }] as any,
-    releaseGroups: [],
-  });
+  let catalogCalls = 0;
+  provider.search = async () => {
+    catalogCalls += 1;
+    return {
+      artists: [{
+        id: "bastille-mbid",
+        artistname: "Bastille",
+        disambiguation: "British indie pop band",
+        Albums: [],
+        Images: [],
+      }] as any,
+      releaseGroups: [],
+    };
+  };
 
   try {
-    const res = createMockResponse();
-    await getSearchHandler()({ query: { query: "Bastille", type: "artists", limit: "10" } }, res);
+    // The search panel sends these two legs for every settled query.
+    const local = createMockResponse();
+    await getSearchHandler()({ query: { query: "Bastille", type: "artists,albums,tracks,videos", limit: "10" } }, local);
+    const remote = createMockResponse();
+    await getSearchHandler()({ query: { query: "Bastille", type: "artists,albums", limit: "10", remote: "1", local: "0" } }, remote);
 
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.results.artists.length, 1);
-    assert.equal(res.body.results.artists[0].id, "bastille-mbid");
-    assert.equal(res.body.results.artists[0].in_library, false);
+    assert.equal(catalogCalls, 1);
+    assert.equal(local.statusCode, 200);
+    assert.deepEqual(local.body.results.artists, []);
+    assert.equal(remote.statusCode, 200);
+    assert.equal(remote.body.results.artists[0].id, "bastille-mbid");
+    assert.equal(remote.body.results.artists[0].in_library, false);
+  } finally {
+    provider.search = originalSearch;
+  }
+});
+
+test("a catalog outage fails only the remote leg, as 503", async () => {
+  const { catalogProviderRegistry } = await import("../services/catalog/index.js");
+  const provider = catalogProviderRegistry.getActive();
+  const originalSearch = provider.search;
+  provider.search = async () => {
+    throw new Error("connect ECONNREFUSED");
+  };
+
+  try {
+    const local = createMockResponse();
+    await getSearchHandler()({ query: { query: "Bastille", type: "artists,albums,tracks,videos", limit: "10" } }, local);
+    assert.equal(local.statusCode, 200);
+
+    const remote = createMockResponse();
+    await getSearchHandler()({ query: { query: "Bastille", type: "artists,albums", limit: "10", remote: "1", local: "0" } }, remote);
+    assert.equal(remote.statusCode, 503);
+    assert.deepEqual(remote.body, { detail: "The music catalog is unavailable" });
   } finally {
     provider.search = originalSearch;
   }

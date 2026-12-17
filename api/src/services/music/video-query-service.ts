@@ -244,6 +244,7 @@ function getCanonicalVideoSelectSql(whereClause: string): string {
         SELECT 1
         FROM TrackFiles lf
         WHERE lf.file_type = 'video'
+          AND lf.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
           AND (
             lf.recording_id = recording.id
             OR
@@ -347,6 +348,7 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
       SELECT 1
       FROM TrackFiles candidate_file
       WHERE candidate_file.file_type = 'video'
+        AND candidate_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
         AND (
           candidate_file.recording_id = recording.id
           OR (
@@ -666,6 +668,7 @@ function associatedVideoSelectSql(input: {
       CASE WHEN EXISTS (
         SELECT 1 FROM TrackFiles lf
         WHERE lf.file_type = 'video'
+          AND lf.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
           AND (
             lf.recording_id = video.id
             OR (video.mbid IS NOT NULL AND lf.canonical_recording_mbid = video.mbid)

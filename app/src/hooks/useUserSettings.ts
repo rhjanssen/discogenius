@@ -28,8 +28,9 @@ export const useUserSettings = () => {
   const [accountSettings, setAccountSettings] = useState<AccountSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
-  const namingSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingNamingRef = useRef<NamingSettings | null>(null);
+  // Saves compose on the latest requested templates, so two fields committed
+  // back to back do not overwrite each other with a stale render's state.
+  const namingRequestRef = useRef<NamingSettings | null>(null);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -46,6 +47,7 @@ export const useUserSettings = () => {
       setAppSettings(appData);
       setMetadataSettings(metadataData);
       setPathSettings(pathData);
+      namingRequestRef.current = namingData;
       setNamingSettings(namingData);
       setAccountSettings(accountData);
     } catch (error: any) {
@@ -62,28 +64,6 @@ export const useUserSettings = () => {
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
-
-  useEffect(() => {
-    return () => {
-      if (namingSaveTimeoutRef.current) {
-        clearTimeout(namingSaveTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const saveNamingSettings = useCallback(async (toSave: NamingSettings, notifySuccess: boolean) => {
-    await api.updateNamingConfig(toSave);
-    if (pendingNamingRef.current === toSave) {
-      pendingNamingRef.current = null;
-    }
-
-    if (notifySuccess) {
-      toast({
-        title: "Naming saved",
-        description: "Naming templates updated.",
-      });
-    }
-  }, [toast]);
 
   const updateQualitySettings = async (updates: Partial<QualitySettings>) => {
     try {
@@ -170,55 +150,25 @@ export const useUserSettings = () => {
   };
 
   const updateNamingSettings = async (updates: Partial<NamingSettings>) => {
-    const base = pendingNamingRef.current ?? namingSettings;
+    const base = namingRequestRef.current;
     if (!base) return;
 
     const next = { ...base, ...updates };
-    pendingNamingRef.current = next;
-    setNamingSettings(next);
-
-    if (namingSaveTimeoutRef.current) {
-      clearTimeout(namingSaveTimeoutRef.current);
-    }
-
-    namingSaveTimeoutRef.current = setTimeout(async () => {
-      const toSave = pendingNamingRef.current;
-      if (!toSave) return;
-
-      try {
-        await saveNamingSettings(toSave, true);
-      } catch (error: any) {
-        toast({
-          variant: "destructive",
-          title: "Error saving naming settings",
-          description: error.message,
-        });
-      }
-    }, 600);
-  };
-
-  const flushNamingSettings = useCallback(async (updates?: Partial<NamingSettings>) => {
-    if (namingSaveTimeoutRef.current) {
-      clearTimeout(namingSaveTimeoutRef.current);
-      namingSaveTimeoutRef.current = null;
-    }
-
-    const base = pendingNamingRef.current ?? namingSettings;
-    const toSave = base && updates ? { ...base, ...updates } : pendingNamingRef.current;
-    if (!toSave) {
-      return namingSettings;
-    }
-
+    namingRequestRef.current = next;
     try {
-      pendingNamingRef.current = toSave;
-      await saveNamingSettings(toSave, false);
-      setNamingSettings(toSave);
-      return toSave;
-    } catch (error) {
-      pendingNamingRef.current = toSave;
-      throw error;
+      await api.updateNamingConfig(next);
+      setNamingSettings((current) => current ? { ...current, ...updates } : next);
+    } catch (error: any) {
+      if (namingRequestRef.current === next) {
+        namingRequestRef.current = base;
+      }
+      toast({
+        variant: "destructive",
+        title: "Naming not saved",
+        description: error.message,
+      });
     }
-  }, [namingSettings, saveNamingSettings]);
+  };
 
   const updateAccountSettings = async (updates: Partial<AccountSettings>) => {
     try {
@@ -247,7 +197,6 @@ export const useUserSettings = () => {
     updateMetadataSettings,
     updatePathSettings,
     updateNamingSettings,
-    flushNamingSettings,
     updateAccountSettings,
     reload: loadSettings,
   };

@@ -12,6 +12,7 @@ const canonicalTrackDownloadedPredicate = `
     SELECT 1
     FROM TrackFiles downloaded_file
     WHERE downloaded_file.track_id = track.id
+      AND downloaded_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
       AND (downloaded_file.file_class = 'audio' OR downloaded_file.file_type = 'track')
   )
 `;
@@ -508,6 +509,7 @@ function getTrackSelectSql(whereClause: string): string {
         SELECT 1
         FROM TrackFiles detail_downloaded_file
         WHERE detail_downloaded_file.track_id = track.id
+          AND detail_downloaded_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
           AND (detail_downloaded_file.file_class = 'audio' OR detail_downloaded_file.file_type = 'track')
       ) THEN 1 ELSE 0 END AS is_downloaded
     `, `

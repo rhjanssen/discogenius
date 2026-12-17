@@ -1109,6 +1109,16 @@ function extractTemplateTokens(template: string): string[] {
   return tokens;
 }
 
+/** Literal wrappers such as `{mbid-{Artist MbId}}` nest, so balance is checked by depth. */
+function hasBalancedBraces(template: string): boolean {
+  let depth = 0;
+  for (const char of template) {
+    if (char === "{") depth += 1;
+    else if (char === "}" && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
 function normalizeTemplateToken(token: string): string {
   return normalizeTokenName(String(token || "").split(":")[0] || "");
 }
@@ -1152,8 +1162,18 @@ export function validateNamingTemplate(
     errors.push("Template cannot contain parent-directory segments.");
   }
 
+  if (!hasBalancedBraces(rawTemplate)) {
+    errors.push("Template has an unmatched { or }.");
+  }
+
   if (unknownTokens.length > 0) {
     errors.push(`Unknown token${unknownTokens.length === 1 ? "" : "s"}: ${unknownTokens.join(", ")}.`);
+  }
+
+  // The artist folder is one directory under the library root; scans and
+  // moves address it by that single name. Sub-folders belong in the track templates.
+  if (kind === "artist_folder" && /[\\/]/.test(literalTemplateText)) {
+    errors.push("Artist folder must be a single folder name without / or \\.");
   }
 
   if (kind === "artist_folder" && !hasAnyToken(tokens, [

@@ -32,11 +32,13 @@ import type { NamingConfigContract, PathConfigContract } from "@contracts/config
 const QuestionCircle24 = bundleIcon(QuestionCircle24Filled, QuestionCircle24Regular);
 const Dismiss24 = bundleIcon(Dismiss24Filled, Dismiss24Regular);
 
-type NamingFieldKey =
-    | "artist_folder"
-    | "album_track_path_single"
-    | "album_track_path_multi"
-    | "video_file";
+const NAMING_FIELD_KEYS = [
+    "artist_folder",
+    "album_track_path_single",
+    "album_track_path_multi",
+    "video_file",
+] as const;
+type NamingFieldKey = typeof NAMING_FIELD_KEYS[number];
 
 type NamingToken = {
     token: string;
@@ -546,15 +548,6 @@ export const NamingSettingsSection = ({
             return;
         }
 
-        if (localNaming[key] !== namingSettings[key] && !namingPreviewResponse) {
-            toast({
-                title: "Naming not saved",
-                description: "Wait for the preview to finish before saving.",
-                variant: "destructive",
-            });
-            return;
-        }
-
         if (namingPreviewResponse?.valid === false) {
             toast({
                 title: "Naming not saved",
@@ -568,6 +561,19 @@ export const NamingSettingsSection = ({
             void updateNamingSettings({ [key]: localNaming[key] });
         }
     };
+
+    // Leaving Settings unmounts the inputs without a blur, so an edit that was
+    // never committed is sent here; the server refuses an invalid one with an error toast.
+    const uncommittedRef = useRef({ localNaming, namingSettings, updateNamingSettings });
+    uncommittedRef.current = { localNaming, namingSettings, updateNamingSettings };
+    useEffect(() => () => {
+        const { localNaming: local, namingSettings: saved, updateNamingSettings: save } = uncommittedRef.current;
+        if (!saved) return;
+        const dirty = NAMING_FIELD_KEYS.filter((key) => local[key] !== undefined && local[key] !== saved[key]);
+        if (dirty.length > 0) {
+            void save(Object.fromEntries(dirty.map((key) => [key, local[key]])));
+        }
+    }, []);
 
     const effectiveNamingSettings = useMemo(
         () => namingSettings ? { ...namingSettings, ...localNaming } : null,

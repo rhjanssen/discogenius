@@ -151,6 +151,7 @@ export function albumDecisionView(
   const excluded = db.prepare(`
     SELECT 1 FROM LibraryUserExclusions
     WHERE release_group_id = ? AND edition_id IS NULL
+      AND library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
     LIMIT 1
   `).get(album.id);
   if (excluded) {
@@ -160,6 +161,7 @@ export function albumDecisionView(
   const chosen = db.prepare(`
     SELECT 1 FROM LibraryAlbums
     WHERE release_group_id = ? AND locked = 1
+      AND library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
     LIMIT 1
   `).get(album.id);
   if (chosen) {
@@ -168,7 +170,9 @@ export function albumDecisionView(
 
   const curationOn = getConfigSection("filtering").enable_redundancy_filter !== false;
   const monitored = db.prepare(`
-    SELECT locked FROM LibraryAlbums WHERE release_group_id = ? LIMIT 1
+    SELECT locked FROM LibraryAlbums
+    WHERE release_group_id = ? AND library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
+    LIMIT 1
   `).get(album.id) as { locked: number } | undefined;
   if (!curationOn) {
     return monitored
@@ -190,6 +194,7 @@ export function albumDecisionView(
     SELECT replacement_title
     FROM LibraryCurationOutcomes
     WHERE release_group_id = ? AND outcome = 'replaced'
+      AND library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
     ORDER BY updated_at DESC
     LIMIT 1
   `).get(album.id) as { replacement_title: string | null } | undefined;
@@ -234,6 +239,7 @@ function waitingCoverage(
       ON monitored.library_id = file.library_id
      AND monitored.edition_id = file.album_edition_id
     WHERE edition.release_group_id = ?
+      AND file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
       AND monitored.id IS NULL
       AND (
         file.recording_id IS NOT NULL

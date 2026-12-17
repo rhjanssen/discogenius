@@ -292,7 +292,6 @@ test("catalog contract parsers validate list, stats, and search payloads", () =>
 
   const search = parseSearchResponseContract({
     success: true,
-    remoteCatalogAvailable: false,
     results: {
       artists: [
         {

@@ -103,7 +103,6 @@ test.describe('Manual import flow', () => {
             videos: [],
           },
           mode: 'mock',
-          remoteCatalogAvailable: false,
         },
       });
     });

@@ -62,9 +62,16 @@ import { clearConfigCache, getConfigSection } from "./services/config/config.js"
 import {
   isSqliteWriteGateContended,
   isSqliteWriteMutexHeld,
+  registerSqliteWriteHoldBudget,
   withSqliteWriteMutexAsync,
   withSqliteWriteMutexSync,
 } from "./database/sqlite-write-mutex.js";
+
+export const BASELINE_SCHEMA_WRITE_LABEL = "database:create-baseline-schema-v41";
+registerSqliteWriteHoldBudget(BASELINE_SCHEMA_WRITE_LABEL, {
+  maxHoldMs: 5_000,
+  reason: "One-time baseline schema creation runs dozens of DDL statements in a single pass; slow CI runners can exceed the default 250ms per-write budget.",
+});
 
 export {
   isSqliteWriteGateContended,
@@ -796,6 +803,12 @@ function pruneStaleArtistIdCommandFailures(): void {
  * Parents are created before children where trigger/index bodies depend on them.
  */
 export function createBaselineSchemaV41(schemaDb: Database.Database = db): void {
+  withSqliteWriteMutexSync(() => {
+    createBaselineSchemaV41Body(schemaDb);
+  }, BASELINE_SCHEMA_WRITE_LABEL);
+}
+
+function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   // ====================================================================
   // TRACKFILES TABLE (Local file tracking; file inventory)
   // Catalog identity is ArtistMetadata (created below). Membership is
