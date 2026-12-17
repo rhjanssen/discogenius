@@ -27,7 +27,11 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 - `e2e/` — Playwright tests
 - `config/` — runtime state (TOML config, SQLite DB, provider tokens) — never commit
 - `.ref_*` — read-only reference checkouts (from `install.sh`, not this repo).
-  Check them first when copying an approach; never import from them:
+  Check them first when copying an approach; never import from them. When
+  comparing our behaviour, code or UI against reference apps, look at every
+  `.ref_*` clone, not just a few (most relevant: Lidarr, Aurral, Picard and
+  Jellyfin; Kodi and Tidarr can help for specific aspects). If a clone is
+  missing, say so in your report:
   `.ref_apple-music-downloader`,
   `.ref_arr_scripts`, `.ref_aurral`, `.ref_fluentui`, `.ref_immich`, `.ref_jellyfin`,
   `.ref_kodi`, `.ref_lidarr`, `.ref_musicbrainz-docker`, `.ref_picard`,
@@ -36,31 +40,21 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 
 ## How to work (every change)
 - **Smallest change that meets the issue's acceptance criteria.** Subtract
-  before you add: first remove or rewrite the existing faulty or duplicate
-  path, and only then write new code. Do not add a guard, option or fallback
-  on top of a path that should not exist. Delete what your change makes dead,
-  migrate every caller and drop the old path in the same PR. No speculative
+  before you add: first remove, rewrite or adapt the existing faulty, duplicate
+  or working code, and only then write new code. Never replace a working
+  feature (for example the Acrylic nav pane) with a new parallel implementation.
+  Do not add a guard, option or fallback
+  on top of a path that should not exist. No dead code, duplicate code paths or
+  parallel implementations: delete what your change makes dead, migrate every
+  caller and drop the old path in the same PR. No speculative
   wrappers or abstractions.
-- **Subtract before you add (standing rule, Robert 17 Dec 2026).** First remove or
-  adapt the existing code, and only then write new code. Never replace a working
-  feature (for example the Acrylic nav pane) with a new parallel implementation:
-  adapt what is there. No dead code, no duplicate code paths, no parallel
-  implementations; delete legacy paths once their callers have migrated. Before
-  opening a PR, check the diff for code your change made unused and delete it.
-- **Stay inside native Fluent UI React v9.** Use Fluent components, tokens and
-  theming. Only small, deliberate deviations are allowed, to make UltraBlur and
-  the Acrylic/Mica/WinUI 3 materials cohesive, as specified in
-  `docs/design/materials-and-layering.md`. Do not custom-build what Fluent
-  already provides (dialogs, menus, tooltips, buttons, inputs, focus handling).
-- **Reuse material and token code before styling UI.** Before adding any UI
-  styling, search for existing material/token code (`app/src/theme/materials.ts`,
-  `app/src/theme/theme.ts`, the `--dg-*` custom properties) and reuse or extend
-  it instead of adding new CSS, tokens or blur components.
-- **Compare against ALL reference clones (standing rule, Robert 17 Dec 2026).**
-  Whenever you compare our behaviour, code or UI against reference apps, look at
-  every `.ref_*` clone in the workspace, not just a few: .ref_apple-music-downloader, .ref_arr_scripts, .ref_aurral, .ref_fluentui, .ref_immich, .ref_jellyfin, .ref_kodi, .ref_lidarr, .ref_musicbrainz-docker, .ref_picard, .ref_qbittorrent, .ref_tidarr, .ref_tiddl, .ref_yt-dlp.
-  Most relevant are Lidarr, Aurral, Picard and Jellyfin; Kodi and Tidarr can give
-  useful insights for specific aspects. If a clone is missing, say so in your report.
+- **UI: native Fluent UI React v9 first** (`skills/frontend-dev/SKILL.md`).
+  Only small, deliberate deviations are allowed, to make UltraBlur and the
+  Acrylic/Mica/WinUI 3 materials cohesive per
+  `docs/design/materials-and-layering.md`; no custom re-implementations of
+  what Fluent already provides. Before adding UI styling, search for existing
+  material/token code (`app/src/theme/materials.ts`, `app/src/theme/theme.ts`,
+  the `--dg-*` custom properties) and reuse or extend it.
 - **Fix root causes.** Reproduce first, then fix where the system first went
   wrong. A guard, retry, fallback or swallowed error is a fix only if the state
   it handles is legitimate; otherwise find what produced it. `rg` for every

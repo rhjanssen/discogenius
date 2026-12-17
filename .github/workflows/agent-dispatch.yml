@@ -278,7 +278,7 @@ jobs:
           BODY=$(echo "$ISSUE_JSON" | jq -r .body)
           URL=$(echo "$ISSUE_JSON" | jq -r .url)
 
-          PROMPT="Read AGENTS.md and HANDOFF.md first. Standing principles: subtract before you add (first remove or adapt existing code, then write new code; no dead code, duplicate paths or parallel implementations; delete legacy paths once callers migrated). Stay inside native Fluent UI React v9 components, tokens and theming; only small deliberate deviations for cohesive UltraBlur/Acrylic/Mica/WinUI 3 materials per docs/design/materials-and-layering.md; no custom re-implementations of Fluent features. Before adding UI styling, search for and reuse existing material/token code. When comparing against reference apps, check ALL .ref_* clones (.ref_apple-music-downloader, .ref_arr_scripts, .ref_aurral, .ref_fluentui, .ref_immich, .ref_jellyfin, .ref_kodi, .ref_lidarr, .ref_musicbrainz-docker, .ref_picard, .ref_qbittorrent, .ref_tidarr, .ref_tiddl, .ref_yt-dlp); most relevant: Lidarr, Aurral, Picard, Jellyfin; Kodi and Tidarr for specific aspects. You are working on GitHub Issue #${ISSUE_NUMBER}: ${TITLE} (${URL}).
+          PROMPT="Read AGENTS.md and HANDOFF.md first. You are working on GitHub Issue #${ISSUE_NUMBER}: ${TITLE} (${URL}).
           If HANDOFF.md or existing commits on branch agent/issue-${ISSUE_NUMBER} show prior work from another agent, continue right where it left off.
           Implement the requested changes, run 'yarn ci' to verify, update HANDOFF.md with your status, commit and push branch agent/issue-${ISSUE_NUMBER}, and open or update a Pull Request using 'gh pr create' or 'gh pr edit'.
 
@@ -353,7 +353,7 @@ jobs:
           # Events created with GITHUB_TOKEN never trigger workflows, so start the next agent explicitly.
           gh workflow run agent-dispatch.yml --repo "${{ github.repository }}" \
             -f agent="${NEXT_LABEL#agent:}" -f issue_number="$ISSUE_NUMBER" \
-            -f prompt="Continue from branch ${BRANCH} (WIP saved by Gemini after quota exhaustion). Follow AGENTS.md and HANDOFF.md. Standing principles: subtract before you add (first remove or adapt existing code, then write new code; no dead code, duplicate paths or parallel implementations; delete legacy paths once callers migrated). Stay inside native Fluent UI React v9 components, tokens and theming; only small deliberate deviations for cohesive UltraBlur/Acrylic/Mica/WinUI 3 materials per docs/design/materials-and-layering.md; no custom re-implementations of Fluent features. Before adding UI styling, search for and reuse existing material/token code. When comparing against reference apps, check ALL .ref_* clones (.ref_apple-music-downloader, .ref_arr_scripts, .ref_aurral, .ref_fluentui, .ref_immich, .ref_jellyfin, .ref_kodi, .ref_lidarr, .ref_musicbrainz-docker, .ref_picard, .ref_qbittorrent, .ref_tidarr, .ref_tiddl, .ref_yt-dlp); most relevant: Lidarr, Aurral, Picard, Jellyfin; Kodi and Tidarr for specific aspects." || true
+            -f prompt="Continue from branch ${BRANCH} (WIP saved by Gemini after quota exhaustion). Follow AGENTS.md and HANDOFF.md." || true
 
       # The agent step uses continue-on-error so the quota failover above can run;
       # without this step an auth error (e.g. expired OAuth token) or a rejected push
@@ -460,7 +460,7 @@ jobs:
           BODY=$(echo "$ITEM_JSON" | jq -r .body)
           URL=$(echo "$ITEM_JSON" | jq -r .url)
 
-          PROMPT="Read AGENTS.md and HANDOFF.md first. Standing principles: subtract before you add (first remove or adapt existing code, then write new code; no dead code, duplicate paths or parallel implementations; delete legacy paths once callers migrated). Stay inside native Fluent UI React v9 components, tokens and theming; only small deliberate deviations for cohesive UltraBlur/Acrylic/Mica/WinUI 3 materials per docs/design/materials-and-layering.md; no custom re-implementations of Fluent features. Before adding UI styling, search for and reuse existing material/token code. When comparing against reference apps, check ALL .ref_* clones (.ref_apple-music-downloader, .ref_arr_scripts, .ref_aurral, .ref_fluentui, .ref_immich, .ref_jellyfin, .ref_kodi, .ref_lidarr, .ref_musicbrainz-docker, .ref_picard, .ref_qbittorrent, .ref_tidarr, .ref_tiddl, .ref_yt-dlp); most relevant: Lidarr, Aurral, Picard, Jellyfin; Kodi and Tidarr for specific aspects. You are working on GitHub ${KIND} #${ISSUE_NUMBER}: ${TITLE} (${URL}) on branch ${BRANCH}.
+          PROMPT="Read AGENTS.md and HANDOFF.md first. You are working on GitHub ${KIND} #${ISSUE_NUMBER}: ${TITLE} (${URL}) on branch ${BRANCH}.
           If HANDOFF.md or existing commits on branch ${BRANCH} show prior work from another agent, continue right where it left off.
           Implement the requested changes, run 'yarn ci' to verify, update HANDOFF.md with your status, commit and push branch ${BRANCH}, and open or update a Pull Request using 'gh pr create' or 'gh pr edit'.
 
@@ -514,7 +514,7 @@ jobs:
           # Events created with GITHUB_TOKEN never trigger workflows, so start the next agent explicitly.
           gh workflow run agent-dispatch.yml --repo "${{ github.repository }}" \
             -f agent="${NEXT_LABEL#agent:}" -f issue_number="$ISSUE_NUMBER" \
-            -f prompt="Continue from branch ${BRANCH} (WIP saved by Claude after quota exhaustion). Follow AGENTS.md and HANDOFF.md. Standing principles: subtract before you add (first remove or adapt existing code, then write new code; no dead code, duplicate paths or parallel implementations; delete legacy paths once callers migrated). Stay inside native Fluent UI React v9 components, tokens and theming; only small deliberate deviations for cohesive UltraBlur/Acrylic/Mica/WinUI 3 materials per docs/design/materials-and-layering.md; no custom re-implementations of Fluent features. Before adding UI styling, search for and reuse existing material/token code. When comparing against reference apps, check ALL .ref_* clones (.ref_apple-music-downloader, .ref_arr_scripts, .ref_aurral, .ref_fluentui, .ref_immich, .ref_jellyfin, .ref_kodi, .ref_lidarr, .ref_musicbrainz-docker, .ref_picard, .ref_qbittorrent, .ref_tidarr, .ref_tiddl, .ref_yt-dlp); most relevant: Lidarr, Aurral, Picard, Jellyfin; Kodi and Tidarr for specific aspects." || true
+            -f prompt="Continue from branch ${BRANCH} (WIP saved by Claude after quota exhaustion). Follow AGENTS.md and HANDOFF.md." || true
 
       # The agent step uses continue-on-error so the quota failover above can run;
       # without this step an auth error (e.g. expired OAuth token) or a rejected push
