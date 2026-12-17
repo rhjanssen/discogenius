@@ -317,4 +317,74 @@ test.describe('Search → monitor → navigate flow', () => {
     await expect(page.locator('main')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start monitoring' })).toBeVisible();
   });
+
+  test('library matches render before the remote lookup, typing is debounced, and stale lookups are cancelled', async ({ page }) => {
+    await stubShellApis(page);
+    const searchRequests: Array<{ query: string; remote: boolean }> = [];
+    const abortedRemoteQueries: string[] = [];
+    let remoteAnswered = false;
+
+    page.on('requestfailed', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/search' && url.searchParams.get('remote') === '1') {
+        abortedRemoteQueries.push(url.searchParams.get('query') ?? '');
+      }
+    });
+
+    await page.route((url) => url.pathname === '/api/v1/search', async (route) => {
+      const url = new URL(route.request().url());
+      const query = url.searchParams.get('query') ?? '';
+      const remote = url.searchParams.get('remote') === '1';
+      searchRequests.push({ query, remote });
+      if (remote) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        remoteAnswered = true;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(createSearchResponse({
+            artists: [{ id: 'remote-poet', name: 'Artist Vs Poet', type: 'artist', monitored: false, in_library: false }],
+          })),
+        }).catch(() => undefined);
+        return;
+      }
+      const digits = query.replace(/^Artist\s*/, '');
+      const artists = Array.from({ length: 10 }, (_, index) => `Artist 004${index}`)
+        .filter((name) => digits.length >= 3 && name.startsWith(`Artist ${digits}`))
+        .map((name) => ({ id: name, name, type: 'artist', monitored: true, in_library: true }));
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(createSearchResponse({ artists })),
+      });
+    });
+
+    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
+    const searchBox = page.getByRole('searchbox', { name: /search/i });
+
+    await searchBox.pressSequentially('Artist 00', { delay: 40 });
+    await expect.poll(() => searchRequests.length).toBe(2);
+    expect(searchRequests).toEqual([
+      { query: 'Artist 00', remote: false },
+      { query: 'Artist 00', remote: true },
+    ]);
+
+    await searchBox.pressSequentially('4', { delay: 40 });
+    await expect.poll(() => searchRequests.length).toBe(4);
+    await expect(page.getByText('Artist 0040').first()).toBeVisible();
+    await page.getByRole('tab', { name: /^Artists$/i }).first().click();
+    await expect(page.getByText('Artist 0042').first()).toBeVisible();
+    expect(remoteAnswered).toBe(false);
+    expect(searchRequests.slice(2)).toEqual([
+      { query: 'Artist 004', remote: false },
+      { query: 'Artist 004', remote: true },
+    ]);
+    await expect.poll(() => abortedRemoteQueries).toEqual(['Artist 00']);
+
+    await expect(page.getByText('Artist Vs Poet')).toBeVisible();
+    const results = page.getByLabel('Search results');
+    const text = (await results.innerText()).replace(/\s+/g, ' ');
+    expect(text.indexOf('Artist 0040')).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf('Artist 0040')).toBeLessThan(text.indexOf('Artist Vs Poet'));
+  });
 });

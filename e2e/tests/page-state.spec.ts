@@ -236,7 +236,7 @@ test.describe('Content state surfaces', () => {
 
     await page.goto(`${baseURL}/artist/artist-loading`, { waitUntil: 'domcontentloaded' });
 
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.getByRole('status', { name: 'Loading artist details...' })).toBeVisible();
 
     releaseArtistPage?.();
@@ -279,7 +279,7 @@ test.describe('Content state surfaces', () => {
 
     await page.goto(`${baseURL}/album/album-empty`, { waitUntil: 'domcontentloaded' });
 
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.getByText('No tracks found')).toBeVisible();
     await expect(page.getByText("This album doesn't have any surfaced tracks yet.")).toBeVisible();
   });
@@ -390,8 +390,52 @@ test.describe('Content state surfaces', () => {
 
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
 
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.getByText('Your library is empty')).toBeVisible();
     await expect(page.getByRole('button', { name: /Import artists/i })).toBeVisible();
+  });
+
+  test('library keeps the loading state, not the empty state, until the first page loads', async ({ page }) => {
+    await stubShellApis(page);
+
+    // Stats are served stale-while-revalidate and can still read zero.
+    await page.route('**/api/v1/stats', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          artists: { total: 0, monitored: 0, downloaded: 0 },
+          albums: { total: 0, monitored: 0, downloaded: 0 },
+          tracks: { total: 0, monitored: 0, downloaded: 0 },
+          videos: { total: 0, monitored: 0, downloaded: 0 },
+        }),
+      });
+    });
+
+    let releaseArtists!: () => void;
+    const artistsReleased = new Promise<void>((resolve) => { releaseArtists = resolve; });
+    await page.route('**/api/v1/artist?*', async (route) => {
+      await artistsReleased;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          items: [{ id: 'artist-0042', name: 'Artist 0042', is_monitored: true, last_scanned: null }],
+          limit: 50,
+          offset: 0,
+          hasMore: false,
+          total: 1,
+        }),
+      });
+    });
+
+    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+    await page.waitForTimeout(1_500);
+    await expect(page.getByText('Your library is empty')).toHaveCount(0);
+
+    releaseArtists();
+    await expect(page.getByText('Artist 0042').first()).toBeVisible();
+    await expect(page.getByText('Your library is empty')).toHaveCount(0);
   });
 });
