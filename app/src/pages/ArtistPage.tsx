@@ -59,7 +59,8 @@ import {
   FolderSync24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { api, type ArtistPolicy } from "@/services/api";
+import { api, isNotFoundError, type ArtistPolicy } from "@/services/api";
+import { NotFoundState } from "@/components/ui/NotFoundState";
 import { useArtistPage } from "@/hooks/useArtistPage";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import type { TrackListItem } from "@/types/track-list";
@@ -1594,6 +1595,15 @@ const ArtistPage = () => {
         actionWidths={["112px", "142px", "92px", "154px", "88px", "72px"]}
         label={showIngestSkeleton ? "Syncing artist details from MusicBrainz..." : "Loading artist details..."}
       />
+    );
+  }
+
+  if (isNotFoundError(pageError)) {
+    return (
+      <div className={styles.stateShell}>
+        <h1 className="visually-hidden">Artist</h1>
+        <NotFoundState title="Artist not found" description="This artist isn't in your library or the catalog." />
+      </div>
     );
   }
 

@@ -38,7 +38,8 @@ import {
   Delete24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { api } from "@/services/api";
+import { api, isNotFoundError, retryOnceUnlessNotFound } from "@/services/api";
+import { NotFoundState } from "@/components/ui/NotFoundState";
 import { mediaCoverSrc } from "@/utils/artwork";
 import { formatDurationSeconds } from "@/utils/format";
 import {
@@ -343,11 +344,13 @@ const VideoPage = () => {
         data: video,
         isLoading: isVideoLoading,
         error,
+        refetch: refetchVideo,
     } = useQuery<VideoDetailContract>({
         queryKey: ["video", videoId],
         queryFn: () => api.getVideo(videoId!),
         enabled: !!videoId,
         refetchOnWindowFocus: false,
+        retry: retryOnceUnlessNotFound,
     });
     const isDownloaded = Boolean(video?.is_downloaded ?? video?.downloaded);
 
@@ -586,11 +589,6 @@ const VideoPage = () => {
     const isMonitored = Boolean(video?.is_monitored);
     const isLocked = Boolean(video?.monitored_lock);
     const year = video?.release_date ? new Date(video.release_date).getFullYear() : null;
-    const videoErrorDescription = error instanceof Error && error.message === "Video not found"
-        ? "This video doesn't exist in your library."
-        : error instanceof Error
-            ? error.message
-            : "This video doesn't exist in your library.";
 
     const streamUrl = isDownloaded && videoFile
         ? api.getStreamUrl(videoFile.id)
@@ -697,15 +695,24 @@ const VideoPage = () => {
         );
     }
 
+    if (isNotFoundError(error) || (!error && !video)) {
+        return (
+            <div className={styles.stateShell}>
+                <h1 className="visually-hidden">Video</h1>
+                <NotFoundState title="Video not found" description="This video isn't in your library or the catalog." />
+            </div>
+        );
+    }
+
     if (error || !video) {
         return (
             <div className={styles.stateShell}>
                 <h1 className="visually-hidden">Video</h1>
                 <ErrorState
-                    title="Video not found"
-                    description={videoErrorDescription}
+                    title="Failed to load video"
+                    error={error as Error}
                     minHeight="320px"
-                    actions={<Button appearance="primary" onClick={() => navigate(-1)}>Go Back</Button>}
+                    actions={<Button onClick={() => void refetchVideo()}>Retry</Button>}
                 />
             </div>
         );

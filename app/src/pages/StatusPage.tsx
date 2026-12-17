@@ -32,6 +32,7 @@ import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import type {
+    BackendCapabilitySnapshotContract,
     HealthCheckResultContract,
     HealthCheckStatusContract,
     HealthOverallStatusContract,

@@ -393,6 +393,22 @@ export type QueueDownloadRequest = {
   description?: string | null;
 };
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export function isNotFoundError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/** A 404 will not change on retry; anything else gets one more attempt. */
+export function retryOnceUnlessNotFound(failureCount: number, error: unknown): boolean {
+  return failureCount < 1 && !isNotFoundError(error);
+}
+
 class ApiClient {
   private baseUrl: string;
   private authToken: string | null = null;
@@ -481,7 +497,7 @@ class ApiClient {
         // Response body is not JSON
         errorMessage = `Request failed with status ${response.status}`;
       }
-      throw new Error(errorMessage);
+      throw new ApiError(errorMessage, response.status);
     }
 
     if (response.status === 204) {

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/services/api";
+import { api, retryOnceUnlessNotFound } from "@/services/api";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
 import { LIBRARY_UPDATED_EVENT } from "@/utils/appEvents";
 
@@ -35,7 +35,7 @@ export function useArtistPage(artistId: string | undefined) {
         enabled: Boolean(artistId),
         refetchOnWindowFocus: false,
         staleTime: 30_000,
-        retry: 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     const albumsQuery = useQuery<any>({
@@ -48,7 +48,7 @@ export function useArtistPage(artistId: string | undefined) {
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
-        retry: 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     // Albums, tracks, and videos all wait on identity so the header paints
@@ -65,7 +65,7 @@ export function useArtistPage(artistId: string | undefined) {
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
-        retry: 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     const videosQuery = useQuery<any>({
@@ -78,7 +78,7 @@ export function useArtistPage(artistId: string | undefined) {
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
-        retry: 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     const data = summaryQuery.data

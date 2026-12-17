@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Album } from '@/hooks/useLibrary';
-import { api } from '@/services/api';
+import { api, retryOnceUnlessNotFound } from '@/services/api';
 import { useDebouncedQueryInvalidation } from '@/hooks/useDebouncedQueryInvalidation';
 import {
     LIBRARY_UPDATED_EVENT,
@@ -76,7 +76,7 @@ export function useAlbumPage(albumId: string | undefined) {
         enabled: !!albumId,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
-        retry: 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     const availabilityQuery = useQuery({
@@ -93,7 +93,7 @@ export function useAlbumPage(albumId: string | undefined) {
         enabled: !!albumId,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
-        retry: 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     const data: AlbumPageData | undefined = pageQuery.data
