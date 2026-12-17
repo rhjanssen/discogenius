@@ -1,4 +1,5 @@
 import { useBreakpoint } from "@/hooks/useBreakpoint";
+import { CoverThumb } from "@/components/ui/CoverThumb";
 import { useEffect, useRef } from "react";
 import {
     Button,
@@ -307,15 +308,17 @@ export function QueueHistoryPanel({
                                     styles.queueHistoryItemStatic,
                                 )}
                             >
-                                {row.coverUrl ? (
-                                    <img src={row.coverUrl} alt="" className={isVideo ? styles.downloadCoverVideo : styles.downloadCover} />
-                                ) : (
-                                    <div className={isVideo ? styles.downloadCoverPlaceholderVideo : styles.downloadCoverPlaceholder}>
+                                <CoverThumb
+    src={row.coverUrl}
+    className={isVideo ? styles.downloadCoverVideo : styles.downloadCover}
+    fallback={(
+        <div className={isVideo ? styles.downloadCoverPlaceholderVideo : styles.downloadCoverPlaceholder}>
                                         {isVideo
                                             ? <Video24 style={{ width: 16, height: 16 }} />
                                             : <MusicNote224 style={{ width: 16, height: 16 }} />}
                                     </div>
-                                )}
+    )}
+/>
                                 <div className={styles.downloadInfo}>
                                     <div className={mergeClasses(styles.downloadHeaderRow, styles.downloadHeaderRowInline)}>
                                         <div className={mergeClasses(styles.downloadTitleRow, styles.downloadTitleRowInline)}>
