@@ -521,6 +521,8 @@ test("lease heartbeats are granted before ordinary writers that queued earlier",
 
 test("hold budget fails tests by default at 250ms, supports per-label override with reason, and logs once per hour in prod", async () => {
   const actualNow = Date.now;
+  const prevMultiplier = process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER;
+  process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER = "1";
   let now = 1_900_000_000_000;
   Date.now = () => now;
   const warnings: string[] = [];
@@ -575,6 +577,8 @@ test("hold budget fails tests by default at 250ms, supports per-label override w
   } finally {
     clearSqliteWriteHoldBudgetOverride("test:budget-override");
     setSqliteWriteHoldBudgetTestModeForTests(null);
+    if (prevMultiplier === undefined) delete process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER;
+    else process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER = prevMultiplier;
     resetSqliteWriteHoldBudgetWarningsForTests();
     Date.now = actualNow;
     console.warn = actualWarn;

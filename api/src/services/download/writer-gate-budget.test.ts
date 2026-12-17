@@ -392,6 +392,8 @@ test("SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER scales the hold budget in test runtime
   const prev = process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER;
   try {
     delete process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER;
+    assert.equal(sqliteWriteHoldBudgetMs("test:multiplier"), DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS * 2);
+    process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER = "1";
     assert.equal(sqliteWriteHoldBudgetMs("test:multiplier"), DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS);
     process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER = "3";
     assert.equal(sqliteWriteHoldBudgetMs("test:multiplier"), DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS * 3);
