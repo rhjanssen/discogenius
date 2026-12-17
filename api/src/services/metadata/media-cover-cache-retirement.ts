@@ -292,25 +292,31 @@ export async function retireLegacyArtworkOrigin(commandId: number, identity: Art
     }
     const snapshot = JSON.stringify({source,owners,master:master?.row ?? null,proxies:proxySnapshot});
     if (previous?.phase === "prepared" && previous.source_snapshot !== snapshot) throw new Error("Prepared retirement ownership or source changed");
-    const check = () => {
+    const checkFiles = () => {
       if (ancestors(origin,root)!==directories || (original ? stat(origin)!==original.stat : stat(origin)!==null)
-        || JSON.stringify(getSelectedArtworkSource(identity.entityId,identity.coverEntity,identity.coverType))!==JSON.stringify(source)
-        || JSON.stringify(ownership(identity))!==JSON.stringify(owners)
-        || JSON.stringify(proxyRows())!==proxySnapshot
         || proxies.some((file,index)=>stat(proxyPaths[index])!==file!.stat)) throw new Error("Artwork retirement witnesses changed");
       if (master && (stat(master.row.file_path)!==master.file.stat
-        || ancestors(master.row.file_path,path.resolve(master.row.library_root))!==master.ancestors
-        || !artworkLinkOwnsTrackedPath(identity,master.row.file_path,master.row.metadata_file_id)
+        || ancestors(master.row.file_path,path.resolve(master.row.library_root))!==master.ancestors)) throw new Error("Library master ownership changed");
+    };
+    const checkDb = () => {
+      if (JSON.stringify(getSelectedArtworkSource(identity.entityId,identity.coverEntity,identity.coverType))!==JSON.stringify(source)
+        || JSON.stringify(ownership(identity))!==JSON.stringify(owners)
+        || JSON.stringify(proxyRows())!==proxySnapshot) throw new Error("Artwork retirement witnesses changed");
+      if (master && (!artworkLinkOwnsTrackedPath(identity,master.row.file_path,master.row.metadata_file_id)
         || JSON.stringify(links(identity).find(row=>row.metadata_file_id===master!.row.metadata_file_id))!==JSON.stringify(master.row))) throw new Error("Library master ownership changed");
     };
-    if (!previous) await withSqliteWriteGate(()=>{
-      check();
-      db.prepare(`INSERT INTO ArtworkCacheRetirement(command_id,source_path,file_identity,source_snapshot,byte_size,phase)
-        VALUES (?,?,?,?,?,'prepared')`).run(commandId,origin,JSON.stringify(original),snapshot,original!.size);
-    },"artwork cache retirement intent");
+    if (!previous) {
+      checkFiles();
+      await withSqliteWriteGate(()=>{
+        checkDb();
+        db.prepare(`INSERT INTO ArtworkCacheRetirement(command_id,source_path,file_identity,source_snapshot,byte_size,phase)
+          VALUES (?,?,?,?,?,'prepared')`).run(commandId,origin,JSON.stringify(original),snapshot,original!.size);
+      },"artwork cache retirement intent");
+    }
+    checkFiles();
+    if (original) await fsp.unlink(origin);
     await withSqliteWriteGate(()=>{
-      check();
-      if (original) fs.unlinkSync(origin);
+      checkDb();
       outcome(commandId,origin,"retired",original,null);
     },"retire witnessed artwork origin");
   } catch (error) {

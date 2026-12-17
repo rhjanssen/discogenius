@@ -525,7 +525,7 @@ function bargingTurns(
 async function spawnedAfter<T>(section: (spawn: () => void) => Promise<unknown> | unknown, work: () => Promise<T>): Promise<T> {
   let spawned!: Promise<T>;
   await section(() => {
-    spawned = new Promise<T>((resolve, reject) => setImmediate(() => work().then(resolve, reject)));
+    spawned = new Promise<T>((resolve, reject) => setImmediate(() => { void work().then(resolve, reject); }));
   });
   return spawned;
 }

@@ -204,7 +204,19 @@ test("a TIDAL album job whose token is inside the handoff margin ends queued or 
       notify: false,
     });
 
-    const claimed = DownloadWaitQueue.claimNextPage();
+function admitNextPage() {
+  const plan = DownloadWaitQueue.planNextPage();
+  for (const update of plan.reasonUpdates) {
+    DownloadWaitQueue.applyAdmissionReasonUpdate(update.wait, update.reason);
+  }
+  for (const satisfied of plan.satisfiedWaits) {
+    DownloadWaitQueue.commitSatisfiedWait(satisfied);
+  }
+  const claimed = plan.winner ? DownloadWaitQueue.commitPlannedClaim(plan.winner) : null;
+  return { claimed, nextCursor: plan.nextCursor };
+}
+
+    const claimed = admitNextPage();
     assert.ok(claimed.claimed);
     assert.equal(claimed.claimed.wait.id, queued.id);
     const commandId = claimed.claimed.commandId;
@@ -238,7 +250,7 @@ test("a TIDAL album job whose token is inside the handoff margin ends queued or 
     assert.equal(payload.authHold?.message, "Waiting for Tidal token refresh");
     assert.equal(auth.providerNeedsReauth("tidal"), true);
 
-    assert.equal(DownloadWaitQueue.claimNextPage().claimed, null);
+    assert.equal(admitNextPage().claimed, null);
 
     fs.rmSync(path.join(tokenDir, "refresh-pause.json"), { force: true });
     await saveStoredTidalToken({
@@ -254,7 +266,7 @@ test("a TIDAL album job whose token is inside the handoff margin ends queued or 
     };
     assert.equal(JSON.parse(waitRowAfterFresh.payload).authHold, undefined, "authHold should be cleared after fresh token is saved");
 
-    const resumed = DownloadWaitQueue.claimNextPage();
+    const resumed = admitNextPage();
     assert.ok(resumed.claimed);
     assert.equal(resumed.claimed.wait.id, queued.id);
     assert.equal(resumed.claimed.wait.provider, "tidal");

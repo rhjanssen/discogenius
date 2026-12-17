@@ -603,6 +603,39 @@ export class ManualImportService {
             }
         }
 
+        // Pre-check disk existence for any existing tracked files outside the SQLite write gate.
+        const existingPathPresence = new Map<string, boolean>();
+        for (const c of collected) {
+            const existingLibraryFile = (c.canonicalRecordingId
+                ? db.prepare(`
+                    SELECT file_path, relative_path, library_root
+                    FROM TrackFiles
+                    WHERE file_path = ?
+                `).get(c.file.file_path)
+                : db.prepare(`
+                    SELECT file_path, relative_path, library_root FROM TrackFiles
+                    WHERE provider = ?
+                      AND provider_entity_type = ?
+                      AND provider_id = ?
+                      AND file_type = ?
+                      AND library_slot = ?
+                    ORDER BY CASE WHEN file_path = ? THEN 0 ELSE 1 END, verified_at DESC, id DESC
+                    LIMIT 1
+                `).get(provider.id, c.fileType, c.providerId, c.fileType, c.libraryRootKey === "spatial" ? "spatial" : c.isVideo ? "video" : "stereo", c.file.file_path)) as {
+                file_path: string; relative_path: string | null; library_root: string | null;
+            } | undefined;
+            if (existingLibraryFile) {
+                const resolved = resolveStoredLibraryPath({
+                    filePath: existingLibraryFile.file_path,
+                    libraryRoot: existingLibraryFile.library_root,
+                    relativePath: existingLibraryFile.relative_path,
+                });
+                if (resolved && !existingPathPresence.has(resolved)) {
+                    existingPathPresence.set(resolved, fs.existsSync(resolved));
+                }
+            }
+        }
+
         await withSqliteWriteGate(() => db.transaction(() => {
             for (const c of collected) {
                 // Ensure catalog artist shell exists (unmonitored — no LibraryArtists row).
@@ -722,7 +755,9 @@ export class ManualImportService {
                 const sameTrackedPath = existingLibraryFilePath
                     ? normalizeResolvedPath(existingLibraryFilePath) === normalizeResolvedPath(c.file.file_path)
                     : false;
-                const existingTrackedFilePresent = existingLibraryFilePath ? fs.existsSync(existingLibraryFilePath) : false;
+                const existingTrackedFilePresent = existingLibraryFilePath
+                    ? (existingPathPresence.get(existingLibraryFilePath) ?? false)
+                    : false;
 
                 if (existingLibraryFile && existingTrackedFilePresent && !sameTrackedPath) {
                     db.prepare(`

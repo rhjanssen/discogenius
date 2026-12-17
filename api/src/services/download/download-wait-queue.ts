@@ -722,6 +722,10 @@ export class DownloadWaitQueue {
     return { winner: null, reasonUpdates, satisfiedWaits, nextCursor: bound };
   }
 
+  static notifyQueueChanged(): void {
+    notifyQueueChanged();
+  }
+
   static applyAdmissionReasonUpdate(wait: DownloadWaitRow, reason: AcquisitionWaitReason | null): void {
     this.setAdmissionReason(wait, reason);
   }
@@ -731,23 +735,31 @@ export class DownloadWaitQueue {
     command: { name: CommandName; body: AnyCommandBody; refId: string };
   }): boolean {
     const current = this.get(item.wait.id);
-    if (!current || current.command_id != null) return false;
+    if (!current || current.command_id != null || current.plan_id == null) return false;
+    const provider = (current.provider || String(current.payload.provider || "")).toLowerCase();
+    if (provider && providerNeedsReauth(provider)) return false;
+
+    const plan = evaluateWaitingAcquisitionPlan(db, current.plan_id, current.payload, current.provider);
+    const result = plan.status === "blocked"
+      ? plan
+      : evaluateAcquisitionDownload(db, plan.planId, { trackIds: current.track_ids });
+    if (result.status !== "satisfied") return false;
+
     db.transaction(() => {
-      const commandId = CommandQueueManager.push(item.command.name, {
-        ...item.command.body,
+      const commandId = CommandQueueManager.push(result.command.name, {
+        ...result.command.body,
         downloadState: {
-          ...item.command.body.downloadState,
+          ...result.command.body.downloadState,
           state: "completed",
           progress: 100,
           statusMessage: "Already imported; files verified",
         },
-      }, `verified-wait:${item.wait.id}`, item.wait.priority, item.wait.trigger);
+      }, `verified-wait:${current.id}`, current.priority, current.trigger);
       if (!commandId || !CommandQueueManager.complete(commandId)) {
         throw new Error("Could not record verified acquisition completion");
       }
-      db.prepare("DELETE FROM DownloadQueue WHERE id = ? AND command_id IS NULL").run(item.wait.id);
+      db.prepare("DELETE FROM DownloadQueue WHERE id = ? AND command_id IS NULL").run(current.id);
     })();
-    notifyQueueChanged();
     return true;
   }
 
@@ -764,13 +776,51 @@ export class DownloadWaitQueue {
     const provider = (current.provider || String(current.payload.provider || "")).toLowerCase();
     if (provider && providerNeedsReauth(provider)) return null;
 
+    let commandName = winner.commandName;
+    let body = winner.body;
+    let refId = winner.refId;
+
+    if (current.plan_id != null) {
+      if (
+        winner.wait.plan_id !== current.plan_id
+        || (current.provider ?? null) !== (winner.wait.provider ?? null)
+        || JSON.stringify(current.track_ids) !== JSON.stringify(winner.wait.track_ids)
+      ) {
+        return null;
+      }
+      const plan = evaluateWaitingAcquisitionPlan(db, current.plan_id, current.payload, current.provider);
+      const result = plan.status === "blocked"
+        ? plan
+        : evaluateAcquisitionDownload(db, plan.planId, { trackIds: current.track_ids });
+      if (result.status !== "ready") return null;
+      commandName = result.command.name;
+      body = result.command.body;
+      refId = result.command.refId;
+    } else {
+      if (
+        winner.wait.plan_id != null
+        || current.updated_at !== winner.wait.updated_at
+        || current.command_name !== winner.wait.command_name
+        || current.ref_key !== winner.wait.ref_key
+        || current.media_kind !== winner.wait.media_kind
+        || current.provider !== winner.wait.provider
+        || current.provider_id !== winner.wait.provider_id
+        || current.quality !== winner.wait.quality
+        || current.slot !== winner.wait.slot
+        || current.album_id !== winner.wait.album_id
+        || JSON.stringify(current.payload) !== JSON.stringify(winner.wait.payload)
+      ) {
+        return null;
+      }
+    }
+
     // Push the command and link it to the wait row atomically: a crash or a
     // lost race between the two statements must not leave an unlinked command.
     const commandId = db.transaction((): number => {
       const pushed = CommandQueueManager.push(
-        winner.commandName,
-        winner.body,
-        winner.refId,
+        commandName,
+        body,
+        refId,
         current.priority,
         current.trigger,
       );
@@ -840,32 +890,6 @@ export class DownloadWaitQueue {
       .filter(({ rank }) => !bound || compareRank(rank, bound) <= 0)
       .sort((left, right) => compareRank(left.rank, right.rank));
     return { candidates, bound };
-  }
-
-  static claimNextPage(excludeProviders: ReadonlySet<string> = new Set(), after: QueueRankRow | null = null): {
-    claimed: { wait: DownloadWaitRow; commandId: number } | null;
-    nextCursor: QueueRankRow | null;
-    verificationWait?: DownloadWaitRow;
-  } {
-    const { candidates, bound } = this.readCandidatePage(excludeProviders, after);
-
-    for (const { raw } of candidates) {
-      const wait = hydrateWaitRow(raw);
-      const provider = (wait.provider || String(wait.payload.provider || "")).toLowerCase();
-      if (provider && (excludeProviders.has(provider) || providerNeedsReauth(provider))) {
-        continue;
-      }
-
-      const claimed = this.claim(wait.id);
-      if (claimed) {
-        return { claimed, nextCursor: null };
-      }
-      if (this.get(wait.id)?.payload.acquisitionWaitReason === 'imported_files_need_verification') {
-        return { claimed:null, nextCursor:{id:wait.id,queue_order:wait.queue_order}, verificationWait:wait };
-      }
-    }
-
-    return { claimed: null, nextCursor: bound };
   }
 
   /** Put a started download back on its wait row without failing it or burning a retry. */
@@ -974,11 +998,30 @@ export class DownloadWaitQueue {
 
   private static setAdmissionReason(wait: DownloadWaitRow, reason: AcquisitionWaitReason | null): void {
     if ((wait.payload.acquisitionWaitReason ?? null) === reason) return;
-    const payload = { ...wait.payload };
-    if (reason) payload.acquisitionWaitReason = reason;
-    else delete payload.acquisitionWaitReason;
-    db.prepare("UPDATE DownloadQueue SET payload=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND command_id IS NULL")
-      .run(JSON.stringify(payload), wait.id);
+    if (reason) {
+      db.prepare(`
+        UPDATE DownloadQueue
+        SET payload = json_set(
+              CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
+              '$.acquisitionWaitReason',
+              ?
+            ),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+          AND command_id IS NULL
+      `).run(reason, wait.id);
+    } else {
+      db.prepare(`
+        UPDATE DownloadQueue
+        SET payload = json_remove(
+              CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
+              '$.acquisitionWaitReason'
+            ),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+          AND command_id IS NULL
+      `).run(wait.id);
+    }
     // Do not emit a queue kick here. A blocked pass must finish, not restart
     // itself indefinitely while reporting the same dependency.
   }

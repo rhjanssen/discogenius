@@ -42,7 +42,7 @@ export async function commitArtworkProxies(options: {
   }));
   try {
     for(const file of files) fs.writeFileSync(file.temp,file.buffer);
-    return await withSqliteWriteGate(()=>{
+    const published = await withSqliteWriteGate(()=>{
       if (!options.preferenceIsCurrent() || JSON.stringify(readArtworkSource(identity,folder))!==JSON.stringify(options.expectedSource)) return false;
       db.transaction(()=>{
         storeArtworkSource(identity,source);
@@ -50,10 +50,13 @@ export async function commitArtworkProxies(options: {
         const insert=db.prepare(`INSERT INTO ArtworkProxyVariants
           (cover_entity,entity_id,cover_type,height,source_hash,content_hash,byte_size) VALUES (?,?,?,?,?,?,?)`);
         for(const file of files) insert.run(...artworkKey(identity),file.height,source.contentHash,file.contentHash,file.buffer.length);
-        for(const file of files) fs.renameSync(file.temp,file.target);
       })();
       return true;
     },"publish artwork display proxies");
+    if (published) {
+      for(const file of files) await fs.promises.rename(file.temp,file.target);
+    }
+    return published;
   } finally {
     for(const file of files) fs.rmSync(file.temp,{force:true});
   }

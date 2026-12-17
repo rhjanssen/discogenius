@@ -62,6 +62,12 @@ export interface SqliteWriteHoldBudgetOverride {
   reason: string;
 }
 
+/**
+ * Thrown in test runtimes after a SQLite write-gate section exceeds its hold
+ * budget. The throw happens strictly *after* the gated work has already
+ * committed and the mutex has been released — it is a post-commit diagnostic
+ * guard, never a transaction rollback.
+ */
 export class SqliteWriteHoldBudgetError extends Error {
   readonly label: string;
   readonly heldMs: number;
@@ -106,8 +112,17 @@ export function clearSqliteWriteHoldBudgetOverride(label: string): void {
   holdBudgetOverrides.delete(statsLabel(label));
 }
 
+function testHoldBudgetMultiplier(): number {
+  if (!isTestRuntime()) return 1;
+  const raw = process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER;
+  if (!raw) return 1;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
 export function sqliteWriteHoldBudgetMs(label: string): number {
-  return holdBudgetOverrides.get(statsLabel(label))?.maxHoldMs ?? DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS;
+  const base = holdBudgetOverrides.get(statsLabel(label))?.maxHoldMs ?? DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS;
+  return Math.round(base * testHoldBudgetMultiplier());
 }
 
 export function setSqliteWriteHoldBudgetTestModeForTests(enabled: boolean | null): void {
@@ -122,6 +137,11 @@ export function listSqliteWriteHoldBudgetOverrides(): Record<string, SqliteWrite
   return Object.fromEntries(holdBudgetOverrides.entries());
 }
 
+/**
+ * Evaluate the hold budget *after* the write mutex has been released and any
+ * SQLite transaction has already committed. In tests, returns an error to
+ * throw to the caller; in production, logs a rate-limited warning.
+ */
 function checkHoldBudget(label: string, heldMs: number, exited: boolean): SqliteWriteHoldBudgetError | null {
   if (exited) return null;
   const budgetMs = sqliteWriteHoldBudgetMs(label);

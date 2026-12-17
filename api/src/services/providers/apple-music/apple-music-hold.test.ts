@@ -39,6 +39,18 @@ after(() => {
   closeActiveSchemaDb(dbModule, tempDir);
 });
 
+function admitNextPage() {
+  const plan = DownloadWaitQueue.planNextPage();
+  for (const update of plan.reasonUpdates) {
+    DownloadWaitQueue.applyAdmissionReasonUpdate(update.wait, update.reason);
+  }
+  for (const satisfied of plan.satisfiedWaits) {
+    DownloadWaitQueue.commitSatisfiedWait(satisfied);
+  }
+  const claimed = plan.winner ? DownloadWaitQueue.commitPlannedClaim(plan.winner) : null;
+  return { claimed, nextCursor: plan.nextCursor };
+}
+
 function enqueueAppleJob(providerId: string, title: string, type: "album" | "track" = "album"): number {
   const queued = DownloadWaitQueue.enqueue({
     refKey: providerId,
@@ -102,7 +114,7 @@ test("wrapper unreachable sets Apple to non-ok, holds jobs, and reports in /api/
   assert.equal(appleRow.held, 2);
 
   // Jobs are held and cannot be claimed
-  const claimed = DownloadWaitQueue.claimNextPage();
+  const claimed = admitNextPage();
   assert.equal(claimed.claimed, null);
 
   const heldRow = dbModule.db.prepare("SELECT payload FROM DownloadQueue WHERE id = ?").get(albumWaitId) as { payload: string };
@@ -136,7 +148,7 @@ test("recovery when wrapper answers again clears hold, updates lastOkAt, and res
   }
 
   // Held payload is cleared and job can now be claimed
-  const claimed = DownloadWaitQueue.claimNextPage();
+  const claimed = admitNextPage();
   assert.ok(claimed.claimed);
   assert.equal(claimed.claimed.wait.provider, "apple-music");
   assert.equal(claimed.claimed.wait.ref_key, "1440904699");
@@ -166,7 +178,7 @@ test("repeated decrypt failures in a short window set Apple to non-ok and hold j
   assert.match(row?.lastError || "", /decryption failed repeatedly \(2 failures in 10m\)/);
 
   // Jobs are held
-  const claimed = DownloadWaitQueue.claimNextPage();
+  const claimed = admitNextPage();
   assert.equal(claimed.claimed, null);
 
   // Successful decrypt clears failures and marks auth ok

@@ -84,12 +84,12 @@ export function shouldHardFailIncompleteAlbumImport(options: {
   return false;
 }
 
-function rememberImportTouchedFiles(commandId: number, fileIds: readonly number[]): void {
+async function rememberImportTouchedFiles(commandId: number, fileIds: readonly number[]): Promise<void> {
     const ids = Array.from(new Set(
         fileIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0),
     ));
     if (ids.length === 0) return;
-    withSqliteWriteGate(() => {
+    await withSqliteWriteGate(() => {
         const current = CommandQueueManager.get(commandId);
         if (!current || current.status !== "started") return;
         const payload = (current.payload ?? {}) as Record<string, any>;
@@ -111,8 +111,8 @@ function rememberImportTouchedFiles(commandId: number, fileIds: readonly number[
 /** Durable point of no return: from here the import changes the staged files or
  * the library. A worker killed before this mark is replayed on restart instead
  * of failed closed. */
-function markImportLibraryMutationStarted(commandId: number): void {
-    withSqliteWriteGate(() => {
+async function markImportLibraryMutationStarted(commandId: number): Promise<void> {
+    await withSqliteWriteGate(() => {
         const current = CommandQueueManager.get(commandId);
         if (!current || current.status !== "started") return;
         const payload = (current.payload ?? {}) as Record<string, any>;
@@ -1574,7 +1574,7 @@ export class DownloadedTracksImportService {
                     }
                 }
             }
-            markImportLibraryMutationStarted(job.id);
+            await markImportLibraryMutationStarted(job.id);
             if (type !== "video" && job.payload.libraryId != null) {
                 options.updateState({
                     progress: 10,
@@ -1734,7 +1734,7 @@ export class DownloadedTracksImportService {
                     `[ImportDownload] Organizer reported ${organizeResult.processedTrackIds.length} processed audio item(s) without exact TrackFiles row identity`,
                 );
             }
-            rememberImportTouchedFiles(job.id, importedFileIds);
+            await rememberImportTouchedFiles(job.id, importedFileIds);
             const reportFile = (index: number, total: number, progress: number, description: string): void => {
                 options.updateState({
                     progress,
@@ -1798,7 +1798,7 @@ export class DownloadedTracksImportService {
             });
             const videoFileIds = importedLibraryFileIds(organizeResult);
             if (videoFileIds.length === 0) throw new Error("Video importer did not report exact TrackFiles identities");
-            rememberImportTouchedFiles(job.id, videoFileIds);
+            await rememberImportTouchedFiles(job.id, videoFileIds);
             const retagResult = await VideoTagService.apply(videoFileIds, {
                 onFileStart: (index, total) => options.updateState({
                     progress: 94,

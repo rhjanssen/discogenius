@@ -191,7 +191,7 @@ function importJob(fixture: AlbumFixture, staging: string) {
 async function startFromQueueWake<T>(work: () => Promise<T>): Promise<T> {
   let woken!: Promise<T>;
   const wake = () => {
-    woken = new Promise<T>((resolve, reject) => setImmediate(() => work().then(resolve, reject)));
+    woken = new Promise<T>((resolve, reject) => setImmediate(() => { void work().then(resolve, reject); }));
   };
   eventsModule.appEvents.once(eventsModule.AppEvent.COMMAND_UPDATED, wake);
   await dbModule.withSqliteWriteGate(() => {
