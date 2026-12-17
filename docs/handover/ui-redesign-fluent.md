@@ -259,30 +259,57 @@ in `StatusPage`).
 
 ## 6. Surface plane
 
-### 6.1 Materials: neutral base, artwork UltraBlur, one Acrylic
+### 6.1 Materials: neutral base, artwork UltraBlur, graded translucency, Acrylic chrome
 
-Revised by S5 (#262, PO direction 17 Dec): neutral by default, UltraBlur only from artwork,
-and Acrylic back for transient surfaces. Code: `app/src/theme/materials.ts`.
+Normative spec: `docs/design/materials-and-layering.md`. S5 (#262) implements it. The
+`--dg-*` custom properties are generated per theme in `theme/theme.ts`
+(`getMaterialPalette`, `buildMaterialCss`), and the shared styles and rules are in
+`theme/materials.ts`. Values are WinUI's, written as colour @ alpha (D = dark, L = light).
 
-| Surface | Material | Tokens | Reduced transparency / forced colors |
-|---|---|---|---|
-| Base (Library, Activity, Settings, System, Auth) | Neutral Mica-like canvas | `colorNeutralBackground3` | Same (already solid) / `Canvas` |
-| Base (artist, album, video pages) | UltraBlur baked from the page's artwork, crossfading over the neutral base (Fluent `durationUltraSlow`, `curveEasyEase`); instant under reduced motion | Bake in `renderUltraBlurBitmap.ts` | Bitmap hidden, neutral base only |
-| Header (title bar) | Mica Alt: repaints the base (neutral + the same crossfading UltraBlur layers, clipped) with a 40 % `colorNeutralBackground1` top scrim. No blur. | `colorNeutralBackground3`, scrim | Bitmap hidden / `Canvas` + bottom stroke |
-| Inline nav pane and rail | Transparent on the base (WinUI Left-mode pane on Mica) | `colorTransparentBackground`, `colorSubtleBackgroundHover` | Base shows / `Canvas` + right stroke |
-| Overlay nav pane, menus, popovers, listboxes, search flyout | Acrylic: `blur(30px) saturate(125%)`, luminosity fill, tint, 2 % grain | `colorAcrylicLuminosity`, `colorAcrylicTint`, `acrylicTokens`, `shadow16` | `colorNeutralBackground1`, no blur / `Canvas` + `CanvasText` stroke |
-| Dialogs | Solid (WinUI ContentDialog) over the Fluent smoke | `colorNeutralBackground1`, `shadow64` | Fluent defaults |
-| Cards, settings groups, tables, skeletons | Solid content layer | `colorNeutralBackground1`, `colorNeutralStroke2`, `borderRadiusXLarge` | Fluent defaults |
+| Surface | Spec row | Token | Fill D / L | Stroke | Shadow | Radius |
+|---|---|---|---|---|---|---|
+| Base: Library, Activity, Settings, System, Auth | Page base (neutral) | `--dg-fill-base` | `#202020` / `#F3F3F3` | none | none | 0 |
+| Base: artist, album, video | Page base (artwork) | UltraBlur over `--dg-fill-base`, 400 ms crossfade | bake | none | none | 0 |
+| Content region beside the pane | Layer | `--dg-fill-layer` | `#3A3A3A` @30 % / `#FFFFFF` @50 % | none (chrome stroke marks the edge) | none | 8 px top-left beside pane/rail |
+| Poster cards, settings groups, stat/queue cards, empty states, Status card | Card | `--dg-fill-card`, `--dg-stroke-card` | `#FFFFFF` @5 % / @70 % | `#000000` @10 % / @6 % | `shadow2` on posters | posters 4 px, groups 8 px |
+| Download/activity lists, import table, list skeletons | Card secondary | `--dg-fill-card-secondary` | `#FFFFFF` @3 % / `#F6F6F6` @50 % | CardStroke | none | 4–8 px |
+| Poster hover | Card tertiary | `--dg-fill-card-tertiary` | `#FFFFFF` @7 % / `#FFFFFF` | CardStroke | `shadow8` | 4 px |
+| Row hover, nav items, menu items | Subtle | `--dg-fill-subtle-hover` / `-pressed` | `#FFFFFF` @6 / 4 % / `#000000` @3.7 / 2.4 % | none | none | 4 px |
+| Header, inline nav pane, rail | Acrylic chrome | `--dg-material-acrylic-*` | tint `#2C2C2C` 15 %, lum 96 % / tint `#FCFCFC` 0 %, lum 89 % | `--dg-stroke-surface` `#757575` @40 % on the inner edge | none | 0 |
+| Overlay pane, menus, popovers, listboxes, toasts, search flyout | Acrylic transient | same, `blur(30px) saturate(125%)`, 2 % grain | as above | `--dg-stroke-flyout` `#000000` @20 % / @6 % (overlay pane: SurfaceStroke) | `shadow16` | 8 px |
+| Tooltips | Acrylic fallback (deviation) | `--dg-material-acrylic-fallback` | `#2C2C2C` / `#F9F9F9` | SurfaceStrokeFlyout | `shadow8` | 8 px |
+| Dialogs | ContentDialog | `--dg-fill-solid-base` | `#202020` / `#F3F3F3` | SurfaceStroke | `shadow64` | 8 px |
+| Behind a dialog | Smoke | `--dg-fill-smoke` | `#000000` @30 % | — | — | — |
+
+Fallbacks: `prefers-reduced-transparency: reduce` flattens every translucent fill onto
+the solid base (for example Card D becomes `#2B2B2B`), hides the UltraBlur bitmap, and
+gives Acrylic its fallback colour. `@supports not (backdrop-filter: blur(1px))` also gives
+Acrylic its fallback colour. `forced-colors: active` uses `Canvas` with a `CanvasText`
+stroke and no blur.
 
 Rules:
 - **No default palette.** `UltraBlurContext.colors` is `null` unless an artwork page has claimed the
   ambience (`useArtworkBrandColor` → `claimAmbience`) and its artwork palette is known. Artist →
   album holds the artist palette until the album's is ready; leaving for a neutral page fades out.
-- **At most one backdrop blur under any point.** Only transient surfaces blur; chrome does not.
-  A transient surface opened over another one goes solid (`:has` rule in `materials.ts`).
+- **One blur per stack, enforced page-wide.** While any transient surface is open, chrome keeps
+  its fills and drops its `backdrop-filter`. A transient opened over another one is solid. So
+  the page has at most one `backdrop-filter` at any time (`e2e/tests/materials.spec.ts`).
+  The header's Acrylic sits on a backdrop child, not on `<header>`, so the search flyout inside
+  the header is not nested in a backdrop root.
+- **Deviations from the spec**: tooltips use the solid Acrylic fallback, because Fluent keeps
+  label/description tooltips in the DOM while hidden, so `:has` cannot tell an open one, and
+  most tooltips sit on Acrylic chrome. Light Acrylic luminosity is 89 %, not ~85 %, because at
+  85 % `colorNeutralForeground3` over a black poster is 4.09:1 (89 %: 4.51:1). The content
+  layer has no own stroke, because the chrome's inner-edge SurfaceStroke already draws that edge.
 - **One `UltraBlurBackground`**, owned by the shell. Pages only declare their artwork.
-- **Contrast gate**: `ultraBlurContrast.test.ts` checks text tokens on the neutral base, on
-  cards, on raw UltraBlur (extreme palettes) and on Acrylic over a worst-case backdrop.
+- **Contrast gate** (`ultraBlurContrast.test.ts`, `theme.test.ts`): Foreground1–3 and
+  BrandForeground1 ≥ 4.5:1 on the base, the layer and every card fill, over the neutral base and
+  over worst-case UltraBlur palettes. Foreground1–3 also on Acrylic over black, white and
+  saturated backdrops, including the grain. Control strokes (`colorNeutralStrokeAccessible`,
+  `colorStrokeFocus2`) ≥ 3:1 on the base, the layer and the cards. Card and surface strokes are
+  WinUI's decorative edges (~1.2:1) and are not gated. Brand text on a hovered list row is
+  4.37–4.49:1 and is not gated. Dark `colorBrandForeground1` is `brand[120]`, one step lighter
+  than before, so it passes on the lighter WinUI card fills.
 
 ### 6.2 Colour and accent
 
@@ -345,12 +372,13 @@ The Fluent 2 type ramp through the v9 text components, with no custom font sizes
 - A page entrance is a 4 px slide-up with a fade.
 - Poster to hero uses a connected animation through the View Transitions API where it is
   supported, and an instant change elsewhere.
-- UltraBlur cross-fades in from and out to the neutral base, and between artworks.
+- UltraBlur cross-fades in from and out to the neutral base, and between artworks, in 400 ms
+  (`durationSlower`, `curveEasyEase`; spec: 300–400 ms).
 - Under `prefers-reduced-motion`, nothing moves (already respected in `index.css`).
 
 ### 6.7 Performance budget (surface)
 
-- `backdrop-filter` only on transient Acrylic surfaces, never two stacked (§6.1).
+- `backdrop-filter` only on Acrylic chrome and transient surfaces, and only one at a time (§6.1).
 - Virtualize any list or grid that can pass 200 items: library grids, tracks, queue, history.
 - Images use the existing `/media-cover` size variants: grid 250 px, hero 500–1000 px.
 - The UltraBlur bake stays at most one per artwork per theme (it is memoised today).

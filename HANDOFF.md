@@ -1,16 +1,28 @@
 # Session Handoff
 
-- **Issue**: #262 (S5: neutral Fluent base, artwork-only UltraBlur with crossfade, one Mica/Acrylic material system).
-- **Branch**: `agent/issue-262` (PR #270)
-- **Done**:
-  - No default palette: `getThemeDefaultColors` deleted. `UltraBlurContext.colors` is `null` unless an artwork page (artist, album, video, via `useArtworkBrandColor`) has claimed the ambience (`claimAmbience`). Pages no longer call `setArtwork(undefined)`. Neutral pages show `colorNeutralBackground3`.
-  - Crossfade: `ultrablur/useUltraBlurLayers.ts` keeps a layer stack. A new palette fades in over the old one (artist → album holds the artist bake until the album's is ready); `null` fades out to neutral; reduced motion swaps instantly. The header repaints the same layers clipped (`clip-path`), so it fades with the base. The `background-attachment: fixed` header copy is gone.
-  - Materials in `theme/materials.ts`: `layerSurfaceStyles` (solid Background1 + stroke; `components/ui/layerSurfaceStyles.ts` deleted, `colorLayerFill` token removed), `acrylicSurfaceStyles` + `acrylicTokens` + theme tokens `colorAcrylicLuminosity` / `colorAcrylicTint`. Acrylic is applied to menus, popovers and listboxes (static rules by `fui-` class), the overlay nav pane and the search flyout. A transient surface opened over another one goes solid (`:has` rule). Dialogs stay solid. Poster cards, skeletons and the manual-import shells are solid now.
-  - Light `colorBrandForeground1` is `brand[70]` (orange `brand[80]` was 4.26:1 on Background3).
-  - Plan doc §6.1 / §6.6 / §6.7 rewritten with the per-surface table.
-- **Verified**: `yarn ci`; vitest `ultrablur/ambience.test.tsx` (crossfade, hold, no stale palette, reduced motion) and the extended `ultraBlurContrast.test.ts`; Playwright `materials.spec.ts` (one blur with a menu open, fade-out sampled per frame, reduced-transparency and forced-colors fallbacks) against the built server with stubbed APIs. Scroll sample before/after and screenshots in `docs/design-reference/materials-s5/` (numbers in the PR).
-- **Not done / open for PO**:
-  - Video detail pages also show UltraBlur (they claimed it before). The issue lists artist/album only; drop the claim in `VideoPage` if that is wanted.
-  - Album track lists still sit directly on the UltraBlur (Plexamp style), not on a card; Foreground1/2 are contrast-gated there.
-  - Acrylic on `PopoverSurface` also covers Fluent popovers used inline in pages; check for any that should stay solid.
+- **Issue**: #262 (S5: neutral base, artwork-only UltraBlur with crossfade, one material system).
+- **Branch**: `agent/issue-262` (PR #270), `main` merged in (spec `docs/design/materials-and-layering.md`).
+- **Done (spec conformance round, PO + Gemini review on #270)**:
+  - Token layer: `getMaterialPalette` / `buildMaterialCss` in `theme/theme.ts` emit `--dg-fill-*`,
+    `--dg-material-acrylic-*`, `--dg-stroke-*` per theme (WinUI values). They are flattened onto
+    the solid base under `prefers-reduced-transparency`. Components use `materialTokens`.
+  - Neutral base `#202020` / `#F3F3F3`. The content region beside the pane is LayerFill, with
+    an 8 px top-left corner.
+  - Cards (posters, settings groups, stat/queue cards, Status) use Card fills; lists, tables and
+    list skeletons use Card secondary; poster hover uses Card tertiary; row hover uses Subtle.
+  - Acrylic chrome: header (on a backdrop child), inline pane and rail, each with a SurfaceStroke
+    inner edge. Chrome drops its blur while any transient is open, so at most one
+    `backdrop-filter` is on the page at any time.
+  - Transients: menus, popovers, listboxes, toasts, overlay pane and search use Acrylic with
+    SurfaceStrokeFlyout, 8 px radius and shadow16, plus an `@supports` fallback. Tooltips are
+    solid Acrylic fallback (Fluent keeps hidden tooltips in the DOM). Dialogs are solid
+    SolidBackground Base over 30 % Smoke.
+  - Crossfade 400 ms. Light Acrylic luminosity 89 % (85 % fails Foreground3 over black). Dark
+    `colorBrandForeground1` is `brand[120]`.
+- **Verified**: see PR #270 body (yarn ci, vitest contrast/material tests, Playwright
+  `materials.spec.ts`, failing e2e names compared with `main`, scroll sample, screenshots).
+- **Open for PO**:
+  - Tooltips are not Acrylic (reason above). The alternative is a per-tooltip visible class.
+  - Brand text on a hovered list row is 4.37–4.49:1 (not gated).
+  - Card and surface strokes are WinUI's decorative ~1.2:1 edges; only control strokes are gated at 3:1.
 - **Live-verified**: not live-verified (cloud runner, no LAN container).
