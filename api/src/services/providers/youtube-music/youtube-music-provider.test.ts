@@ -43,11 +43,16 @@ const {
   YOUTUBE_MUSIC_AUTH_REQUIRED_MESSAGE,
 } = await import("./ytmusicapi-bridge.js");
 
-const ARTIST_ID = "UCbastille00000000000001";
-const ALBUM_ID = "MPREb_badblood_test";
-const TRACK_ID = "F90Cw4l-8NY";
-const SECOND_TRACK_ID = "4JjXAZlaelA";
-const VIDEO_ID = "VgXOPeobPcI";
+const {
+  YOUTUBE_MUSIC_ALBUM_FIXTURE: albumFixture,
+  YOUTUBE_MUSIC_ALBUM_ID: ALBUM_ID,
+  YOUTUBE_MUSIC_ARTIST_FIXTURE: artistFixture,
+  YOUTUBE_MUSIC_ARTIST_ID: ARTIST_ID,
+  YOUTUBE_MUSIC_SECOND_TRACK_ID: SECOND_TRACK_ID,
+  YOUTUBE_MUSIC_TRACK_ID: TRACK_ID,
+  YOUTUBE_MUSIC_VIDEO_FIXTURE: videoFixture,
+  YOUTUBE_MUSIC_VIDEO_ID: VIDEO_ID,
+} = await import("./youtube-music-fixtures.js");
 
 test("YouTube Music origin artwork requests uncapped Google and max-res video sources", async () => {
   const googleSource = "https://lh3.googleusercontent.com/music-cover=w544-h544-l90-rj";
@@ -87,47 +92,6 @@ test("YouTube video cover is the watch-id still, not a related-video thumbnail",
   });
   assert.equal(mapped.cover, "https://i.ytimg.com/vi/08AUS7lfXCU/hq720.jpg");
 });
-
-const artistFixture = {
-  channelId: ARTIST_ID,
-  name: "Bastille",
-  thumbnails: [
-    { url: "https://img.test/artist-120.jpg", width: 120, height: 120 },
-    { url: "https://img.test/artist-750.jpg", width: 750, height: 750 },
-  ],
-};
-
-const albumFixture = {
-  browseId: ALBUM_ID,
-  title: "Bad Blood",
-  type: "Album",
-  year: 2013,
-  trackCount: 2,
-  artists: [{ id: ARTIST_ID, name: "Bastille" }],
-  thumbnails: [{ url: "https://img.test/bad-blood.jpg", width: 544, height: 544 }],
-  tracks: [
-    {
-      videoId: TRACK_ID,
-      title: "Pompeii",
-      duration: "3:34",
-      artists: [{ id: ARTIST_ID, name: "Bastille" }],
-    },
-    {
-      videoId: SECOND_TRACK_ID,
-      title: "Things We Lost in the Fire",
-      duration_seconds: 241,
-      artists: [{ id: ARTIST_ID, name: "Bastille" }],
-    },
-  ],
-};
-
-const videoFixture = {
-  videoId: VIDEO_ID,
-  title: "Pompeii (Official Music Video)",
-  duration: "3:53",
-  artists: [{ id: ARTIST_ID, name: "Bastille" }],
-  thumbnails: [{ url: "https://img.test/pompeii-video.jpg", width: 1280, height: 720 }],
-};
 
 class FixtureBridge implements YtMusicBridge {
   readonly calls: Array<{ operation: YtMusicBridgeOperation; payload: Record<string, unknown> }> = [];
