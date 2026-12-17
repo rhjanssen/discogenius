@@ -2098,6 +2098,22 @@ export class DownloadProcessor {
      * Read and decide queue admission outside the SQLite write gate, then
      * commit only the required mutations in short, bounded write chunks.
      */
+    /**
+     * Pause/suspend may land while admission awaits a write gate. Stop admitting
+     * and hand claimed-but-unstarted rows back to the wait queue, as the paused
+     * branch at the top of admission does.
+     */
+    private async stopAdmissionIfHalted(): Promise<boolean> {
+        if (!this.isPaused && !this.suspended) return false;
+        this.admissionCursor = null;
+        if (DownloadWaitQueue.hasUnstartedClaims()) {
+            await withSqliteWriteGate(() => {
+                DownloadWaitQueue.releaseUnstartedClaims();
+            }, 'download:release-unstarted');
+        }
+        return true;
+    }
+
     private async scheduleQueueChunked(): Promise<void> {
         if (process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') {
             return;
@@ -2129,6 +2145,7 @@ export class DownloadProcessor {
                 if (hasOrphans) DownloadWaitQueue.recoverOrphanClaims();
                 if (hasUnclaimed) DownloadWaitQueue.dropUnclaimedDownloadCommands();
             }, 'download:cleanup-orphans');
+            if (await this.stopAdmissionIfHalted()) return;
         }
 
         if (importHandoffs.length >= MAX_PENDING_IMPORTS) return;
@@ -2160,12 +2177,14 @@ export class DownloadProcessor {
                         25,
                         'download:admission-reasons',
                     );
+                    if (await this.stopAdmissionIfHalted()) return;
                 }
 
                 for (const satisfied of plan.satisfiedWaits) {
                     await withSqliteWriteGate(() => {
                         DownloadWaitQueue.commitSatisfiedWait(satisfied);
                     }, 'download:admission-satisfied');
+                    if (await this.stopAdmissionIfHalted()) return;
                 }
 
                 if (plan.winner) {
@@ -2174,6 +2193,7 @@ export class DownloadProcessor {
                         () => DownloadWaitQueue.commitPlannedClaim(winner),
                         'download:claim',
                     );
+                    if (await this.stopAdmissionIfHalted()) return;
                     if (claimed) {
                         job = CommandQueueManager.get(claimed.commandId) ?? undefined;
                     }
@@ -2194,6 +2214,11 @@ export class DownloadProcessor {
                 break;
             }
 
+            // Synchronous re-check: no await between here and dispatch.
+            if (this.isPaused || this.suspended) {
+                await this.stopAdmissionIfHalted();
+                return;
+            }
             void this.dispatchDownloadPhase(job);
         }
     }

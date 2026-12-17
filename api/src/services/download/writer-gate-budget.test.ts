@@ -24,6 +24,7 @@ const {
   recordProviderAuthOk,
 } = await import("../providers/provider-auth-state.js");
 const { DownloadProcessor } = await import("./download-processor.js");
+const { DownloadWaitQueue } = await import("./download-wait-queue.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -169,4 +170,37 @@ test("processQueue admits from 2,500 queued albums outside one long write gate a
     diag.longestHoldMs <= DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS,
     `expected max hold <= ${DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS}ms on 2,500 queued albums, got ${diag.longestHoldMs}ms (${diag.longestHoldLabel})`,
   );
+});
+
+test("pause that lands during the admission claim does not dispatch and releases the claim", async () => {
+  seedQueuedAlbums(3);
+  const processor = new DownloadProcessor();
+  (processor as any).suspended = false;
+  (processor as any).isPaused = false;
+  (processor as any).probeDeezerQueueAuth = async () => {};
+
+  let dispatchCount = 0;
+  (processor as any).dispatchDownloadPhase = async () => { dispatchCount += 1; };
+
+  const original = DownloadWaitQueue.commitPlannedClaim.bind(DownloadWaitQueue);
+  let pausedDuringClaim = false;
+  (DownloadWaitQueue as any).commitPlannedClaim = (winner: unknown) => {
+    const result = original(winner as never);
+    // Operator pauses while admission is inside the download:claim gate.
+    (processor as any).isPaused = true;
+    pausedDuringClaim = true;
+    return result;
+  };
+  try {
+    await processor.processQueue(true);
+  } finally {
+    (DownloadWaitQueue as any).commitPlannedClaim = original;
+  }
+
+  assert.equal(pausedDuringClaim, true, "expected admission to reach the claim");
+  assert.equal(dispatchCount, 0, "no provider download may start after a pause");
+  const started = Number((db.prepare("SELECT count(*) AS n FROM commands WHERE name LIKE 'Download%'").get() as { n: number }).n);
+  assert.equal(started, 0, "claimed-but-unstarted commands are released back to the wait queue");
+  const waiting = Number((db.prepare("SELECT count(*) AS n FROM DownloadQueue WHERE command_id IS NULL").get() as { n: number }).n);
+  assert.equal(waiting, 3, "all wait rows stay queued");
 });
