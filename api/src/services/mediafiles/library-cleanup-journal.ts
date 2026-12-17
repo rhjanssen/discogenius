@@ -140,11 +140,16 @@ export class LibraryCleanupJournal {
         return intent.staged_path;
     }
     static async commit(id: string, onCommitted?:()=>void): Promise<void> {
+        const preflight = this.get(id);
+        this.assertRoot(preflight);
+        if (preflight.phase !== "prepared" || fs.existsSync(preflight.source_path)
+            || cleanupFileIdentity(preflight.staged_path, preflight.root_path) !== preflight.source_identity) {
+            throw new Error("Cleanup staged file changed before commit");
+        }
         await withSqliteWriteGate(() => db.transaction(() => {
             const intent=this.get(id); this.assertRoot(intent); this.assertClaims(intent);
             this.inventoryWitness(intent.inventory_command_id,intent.root_path);
-            if (intent.phase !== "prepared" || fs.existsSync(intent.source_path)
-                || cleanupFileIdentity(intent.staged_path,intent.root_path) !== intent.source_identity) throw new Error("Cleanup staged file changed before commit");
+            if (intent.phase !== "prepared") throw new Error("Cleanup staged file changed before commit");
             if (intent.review_id !== null) db.prepare("DELETE FROM UnmappedFiles WHERE id=? AND file_path=?").run(intent.review_id,intent.source_path);
             db.prepare("UPDATE LibraryCleanupJournal SET phase='committed' WHERE id=?").run(id);
             onCommitted?.();

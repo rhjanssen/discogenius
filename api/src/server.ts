@@ -406,33 +406,35 @@ const server = app.listen(port, () => {
     });
   }
 
-  setTimeout(async () => {
-    if (process.env.DISCOGENIUS_DISABLE_MONITORING === "1") {
-      console.log("[APP] Monitoring disabled via DISCOGENIUS_DISABLE_MONITORING=1");
-    } else {
-      try {
-        await withSqliteWriteGate(() => startMonitoring(), "server:startup");
-      } catch (error) {
-        console.error("Failed to start monitoring:", error);
-      }
-    }
-
-    if (process.env.DISCOGENIUS_DISABLE_SCHEDULER === "1") {
-      console.log("[APP] Command executor disabled via DISCOGENIUS_DISABLE_SCHEDULER=1");
-    } else {
-      try {
-        await CommandExecutor.start();
-        if (
-          AlbumLibraryIndexService.needsRebuild()
-          || TrackLibraryIndexService.needsRebuild()
-          || ArtistTopTrackService.countMissingMonitoredArtists() > 0
-        ) {
-          await withSqliteWriteGate(() => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled }), "server:startup");
+  setTimeout(() => {
+    void (async () => {
+      if (process.env.DISCOGENIUS_DISABLE_MONITORING === "1") {
+        console.log("[APP] Monitoring disabled via DISCOGENIUS_DISABLE_MONITORING=1");
+      } else {
+        try {
+          await withSqliteWriteGate(() => startMonitoring(), "server:startup");
+        } catch (error) {
+          console.error("Failed to start monitoring:", error);
         }
-      } catch (error) {
-        console.error("Failed to start command executor:", error);
       }
-    }
+
+      if (process.env.DISCOGENIUS_DISABLE_SCHEDULER === "1") {
+        console.log("[APP] Command executor disabled via DISCOGENIUS_DISABLE_SCHEDULER=1");
+      } else {
+        try {
+          await CommandExecutor.start();
+          if (
+            AlbumLibraryIndexService.needsRebuild()
+            || TrackLibraryIndexService.needsRebuild()
+            || ArtistTopTrackService.countMissingMonitoredArtists() > 0
+          ) {
+            await withSqliteWriteGate(() => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled }), "server:startup");
+          }
+        } catch (error) {
+          console.error("Failed to start command executor:", error);
+        }
+      }
+    })();
   }, 1000);
 });
 

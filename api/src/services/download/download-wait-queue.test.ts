@@ -188,9 +188,21 @@ test("reorder moves a waiting item to the top like qBittorrent", () => {
   assert.equal(live.items[0]?.queuePosition, 1);
 });
 
+function admitNextPage(excludeProviders: ReadonlySet<string> = new Set(), after: { id: number; queue_order: number } | null = null) {
+  const plan = waitQueueModule.DownloadWaitQueue.planNextPage(excludeProviders, after);
+  for (const update of plan.reasonUpdates) {
+    waitQueueModule.DownloadWaitQueue.applyAdmissionReasonUpdate(update.wait, update.reason);
+  }
+  for (const satisfied of plan.satisfiedWaits) {
+    waitQueueModule.DownloadWaitQueue.commitSatisfiedWait(satisfied);
+  }
+  const claimed = plan.winner ? waitQueueModule.DownloadWaitQueue.commitPlannedClaim(plan.winner) : null;
+  return { claimed, nextCursor: plan.nextCursor };
+}
+
 test("failed claimed wait rows stay off the live queue page", () => {
   enqueueTrack("fail-1", "Failed Album");
-  const claimed = waitQueueModule.DownloadWaitQueue.claimNextPage().claimed;
+  const claimed = admitNextPage().claimed;
   assert.ok(claimed);
   queueModule.CommandQueueManager.fail(claimed.commandId, "provider error");
   enqueueTrack("wait-1", "Waiting Album");
@@ -227,7 +239,7 @@ test("Download* commands without a wait row stay off the live queue", () => {
 test("claim creates a Download* command and leaves other wait rows unclaimed", () => {
   enqueueTrack("c-1", "First");
   enqueueTrack("c-2", "Second");
-  const claimed = waitQueueModule.DownloadWaitQueue.claimNextPage().claimed;
+  const claimed = admitNextPage().claimed;
   assert.ok(claimed);
   assert.ok(claimed.commandId > 0);
 
@@ -271,13 +283,13 @@ test("bounded admission reaches runnable work beyond two blocked pages without d
     });
   }
   const ready = enqueueTrack("ready-after-blocked", "Pompeii");
-  const first = waitQueueModule.DownloadWaitQueue.claimNextPage();
+  const first = admitNextPage();
   assert.equal(first.claimed, null);
   assert.ok(first.nextCursor);
-  const second = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(), first.nextCursor);
+  const second = admitNextPage(new Set(), first.nextCursor);
   assert.equal(second.claimed, null);
   assert.ok(second.nextCursor);
-  const third = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(), second.nextCursor);
+  const third = admitNextPage(new Set(), second.nextCursor);
   assert.equal(third.claimed?.wait.id, ready.id);
   assert.equal(third.nextCursor, null);
   assert.equal(waitQueueModule.DownloadWaitQueue.countUnclaimed(), 81);
@@ -294,8 +306,8 @@ function enqueueProviderTrack(provider: string, ref: string) {
 test("bounded admission never reads a busy provider's rows", () => {
   for (let i = 0; i < 40; i++) enqueueTrack(`busy-${i}`, `Busy ${i}`);
   const busy = new Set(["tidal"]);
-  assert.deepEqual(waitQueueModule.DownloadWaitQueue.claimNextPage(busy), { claimed: null, nextCursor: null });
-  const recovered = waitQueueModule.DownloadWaitQueue.claimNextPage();
+  assert.deepEqual(admitNextPage(busy), { claimed: null, nextCursor: null });
+  const recovered = admitNextPage();
   assert.equal(recovered.claimed?.wait.provider_id, "busy-0");
   assert.equal(waitQueueModule.DownloadWaitQueue.countUnclaimed(), 39);
 });
@@ -307,9 +319,9 @@ test("a free slot claims an idle provider's first row behind thousands of a busy
   for (let i = 0; i < 50; i++) enqueueProviderTrack("deezer", `deezer-${i}`);
   enqueueProviderTrack("youtube", "youtube-first");
 
-  const tidal = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["apple", "deezer", "youtube"]));
+  const tidal = admitNextPage(new Set(["apple", "deezer", "youtube"]));
   assert.equal(tidal.claimed?.wait.provider_id, "tidal-first");
-  const youtube = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["apple", "deezer", "tidal"]));
+  const youtube = admitNextPage(new Set(["apple", "deezer", "tidal"]));
   assert.equal(youtube.claimed?.wait.provider_id, "youtube-first");
 });
 
@@ -318,9 +330,9 @@ test("admission across free providers keeps global queue order", () => {
   const earlier = enqueueProviderTrack("tidal", "tidal-earlier");
   dbModule.db.prepare("UPDATE DownloadQueue SET queue_order = -1 WHERE id = ?").run(earlier.id);
   for (let i = 0; i < 45; i++) enqueueProviderTrack("apple", `apple-${i}`);
-  assert.equal(waitQueueModule.DownloadWaitQueue.claimNextPage().claimed?.wait.provider_id, "tidal-earlier");
-  assert.equal(waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["tidal"])).claimed?.wait.provider_id, "deezer-later");
-  assert.equal(waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(["tidal", "deezer"])).claimed?.wait.provider_id, "apple-0");
+  assert.equal(admitNextPage().claimed?.wait.provider_id, "tidal-earlier");
+  assert.equal(admitNextPage(new Set(["tidal"])).claimed?.wait.provider_id, "deezer-later");
+  assert.equal(admitNextPage(new Set(["tidal", "deezer"])).claimed?.wait.provider_id, "apple-0");
 });
 
 test("admission cursor traverses equal ranks by exact row identity using the provider index", () => {
@@ -332,10 +344,10 @@ test("admission cursor traverses equal ranks by exact row identity using the pro
   }
   const ready = enqueueTrack("equal-ready", "Ready");
   dbModule.db.prepare("UPDATE DownloadQueue SET queue_order=0").run();
-  const first = waitQueueModule.DownloadWaitQueue.claimNextPage();
+  const first = admitNextPage();
   assert.equal(first.claimed, null);
   assert.ok(first.nextCursor);
-  const last = waitQueueModule.DownloadWaitQueue.claimNextPage(new Set(), first.nextCursor);
+  const last = admitNextPage(new Set(), first.nextCursor);
   assert.equal(last.claimed?.wait.id, ready.id);
   const details = dbModule.db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
     WHERE LOWER(provider) IS ? AND command_id IS NULL AND (queue_order,id)>(?,?) ORDER BY queue_order,id LIMIT 40`)
@@ -402,7 +414,7 @@ test("releaseUnstartedClaims returns a claimed-but-never-started wait row to the
 
 test("dropUnclaimedDownloadCommands removes queued Download* with no wait claim", () => {
   enqueueTrack("claimed-ref", "Claimed");
-  const claimed = waitQueueModule.DownloadWaitQueue.claimNextPage().claimed;
+  const claimed = admitNextPage().claimed;
   assert.ok(claimed);
 
   const strayId = queueModule.CommandQueueManager.push(
@@ -490,7 +502,7 @@ test("a failed fallback is explained in terms of the provider that failed", () =
 
 test("recoverOrphanClaims drops wait rows whose command already failed", () => {
   enqueueTrack("fail-orphan", "Stuck Album");
-  const claimed = waitQueueModule.DownloadWaitQueue.claimNextPage().claimed;
+  const claimed = admitNextPage().claimed;
   assert.ok(claimed);
   queueModule.CommandQueueManager.fail(claimed.commandId, "import failed");
   assert.equal(waitQueueModule.DownloadWaitQueue.count(), 1);
@@ -645,7 +657,7 @@ test("a missing download is queued ahead of waiting upgrades", () => {
 
   const order = dbModule.db.prepare("SELECT ref_key FROM DownloadQueue ORDER BY queue_order, id").all() as Array<{ ref_key: string }>;
   assert.deepEqual(order.map((row) => row.ref_key), ["missing-1", "missing-2", "upgrade-1", "upgrade-2", "upgrade-3"]);
-  const claimed = waitQueueModule.DownloadWaitQueue.claimNextPage().claimed;
+  const claimed = admitNextPage().claimed;
   assert.equal(claimed?.wait.ref_key, "missing-1");
 });
 
@@ -683,7 +695,7 @@ test("hundreds of missing downloads stay ahead of waiting upgrades in FIFO order
   ).all() as Array<{ ref_key: string }>).map((row) => row.ref_key);
   assert.deepEqual(order, [...missing, "upgrade-1", "upgrade-2", "upgrade-3"]);
 
-  const claimed = waitQueueModule.DownloadWaitQueue.claimNextPage().claimed;
+  const claimed = admitNextPage().claimed;
   assert.equal(claimed?.wait.ref_key, "missing-0");
 });
 

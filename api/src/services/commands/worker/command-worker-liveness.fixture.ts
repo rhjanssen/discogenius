@@ -52,55 +52,59 @@ function startHeartbeats(
     });
 }
 
-port.on("message", async (message: MainToWorkerMessage) => {
-    if (message.kind === "shutdown") {
+port.on("message", (message: MainToWorkerMessage) => {
+    void (async () => {
+        if (message.kind === "shutdown") {
+            await clearTimers();
+            port.close();
+            return;
+        }
+        if (message.kind !== "run") return;
+
         await clearTimers();
-        port.close();
-        return;
-    }
-    if (message.kind !== "run") return;
+        const behavior = String(
+            (message.job.payload as Record<string, unknown>).testBehavior ?? "complete",
+        );
 
-    await clearTimers();
-    const behavior = String(
-        (message.job.payload as Record<string, unknown>).testBehavior ?? "complete",
-    );
+        if (behavior === "crash") {
+            process.exit(19);
+        }
+        if (behavior === "exit-zero") {
+            process.exit(0);
+        }
+        if (behavior === "hang") {
+            return;
+        }
+        if (behavior === "hang-ipc-heartbeat-no-db") {
+            const interval = setInterval(() => {
+                post({
+                    kind: "heartbeat",
+                    commandId: message.job.id,
+                    workerId: message.job.worker_id!,
+                    physicalWorkerId: getCommandWorkerId(),
+                    renewed: false,
+                    sentAt: new Date().toISOString(),
+                });
+            }, Math.max(5, message.heartbeatMs ?? 20));
+            stopHeartbeat = async () => clearInterval(interval);
+            return;
+        }
 
-    if (behavior === "crash") {
-        process.exit(19);
-    }
-    if (behavior === "exit-zero") {
-        process.exit(0);
-    }
-    if (behavior === "hang") {
-        return;
-    }
-    if (behavior === "hang-ipc-heartbeat-no-db") {
-        const interval = setInterval(() => {
-            post({
-                kind: "heartbeat",
-                commandId: message.job.id,
-                workerId: message.job.worker_id!,
-                physicalWorkerId: getCommandWorkerId(),
-                renewed: false,
-                sentAt: new Date().toISOString(),
-            });
-        }, Math.max(5, message.heartbeatMs ?? 20));
-        stopHeartbeat = async () => clearInterval(interval);
-        return;
-    }
+        startHeartbeats(message);
+        if (behavior === "hang-heartbeat") {
+            return;
+        }
 
-    startHeartbeats(message);
-    if (behavior === "hang-heartbeat") {
-        return;
-    }
-
-    const durationMs = Number(
-        (message.job.payload as Record<string, unknown>).testDurationMs ?? 25,
-    );
-    completionTimer = setTimeout(async () => {
-        await clearTimers();
-        post({ kind: "done", commandId: message.job.id });
-    }, Math.max(0, durationMs));
+        const durationMs = Number(
+            (message.job.payload as Record<string, unknown>).testDurationMs ?? 25,
+        );
+        completionTimer = setTimeout(() => {
+            void (async () => {
+                await clearTimers();
+                post({ kind: "done", commandId: message.job.id });
+            })();
+        }, Math.max(0, durationMs));
+    })();
 });
 
 post({ kind: "ready", physicalWorkerId: getCommandWorkerId() });

@@ -107,7 +107,7 @@ router.post("/cleanup/apply",async(req,res)=>{
     const commandId=await withSqliteWriteGate(()=>{
       previewLibraryCleanup(inventoryCommandId,{limit:1});
       return CommandQueueManager.push(CommandNames.CleanupLibrary,{inventoryCommandId,pruneEmptyFolders});
-    }, "route:library-files");
+    }, "route:library-files:cleanup");
     res.status(202).json({commandId});
   } catch(error) {
     res.status(isRequestValidationError(error) ? 400 : 409).json({detail:error instanceof Error ? error.message : String(error)});
@@ -167,7 +167,7 @@ router.post("/rename/library/preview", async (_req, res) => {
       "library-rename-preview",
       CommandPriority.Low,
       CommandTrigger.Manual,
-    ), "route:library-files");
+    ), "route:library-files:rename-preview");
     res.status(202).json({ commandId });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
@@ -206,7 +206,7 @@ router.post("/rename/library/apply", async (req, res) => {
       "library-rename-apply",
       CommandPriority.Low,
       CommandTrigger.Manual,
-    ), "route:library-files");
+    ), "route:library-files:rename-apply");
     res.status(202).json({ commandId, previewCommandId });
   } catch (error: any) {
     res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: error.message });
@@ -314,7 +314,7 @@ router.post("/rename/apply", async (req, res) => {
           libraryRoot,
           fileTypes,
         }, refId, CommandPriority.Interactive, CommandTrigger.Manual),
-     "route:library-files");
+     "route:library-files:rename");
 
     res.json({
       success: true,
@@ -510,7 +510,7 @@ router.post("/scan/:artistId", async (req, res) => {
       artistName: artist.name,
       workflow: "library-scan",
       trigger: CommandTrigger.Manual,
-    }), "route:library-files");
+    }), "route:library-files:artist-scan");
 
     res.json({ success: true, commandId, message: `Library scan queued for ${artist.name}` });
   } catch (error: any) {
@@ -531,7 +531,7 @@ router.post("/scan-roots", async (req, res) => {
         fullProcessing: req.body?.fullProcessing,
         monitorArtist: req.body?.monitorArtist,
       }),
-     "route:library-files");
+     "route:library-files:root-scan");
     res.json({ success: true, commandId, message: "Root folder scan queued" });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });

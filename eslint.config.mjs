@@ -33,11 +33,24 @@ export default tseslint.config(
     languageOptions: {
       ecmaVersion: 2022,
       globals: globals.node,
+      parserOptions: {
+        project: ["./api/tsconfig.json"],
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     rules: {
       "@typescript-eslint/no-unused-vars": "off",
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-require-imports": "off",
+      "@typescript-eslint/no-misused-promises": "error",
+      "@typescript-eslint/no-floating-promises": "error",
+    },
+  },
+  {
+    // node:test's test()/describe()/after() return Promises that are intentionally unawaited at top level.
+    files: ["api/**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-floating-promises": "off",
     },
   },
   {
