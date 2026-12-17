@@ -4,7 +4,7 @@ import express, { Express } from "express";
 import fs from "fs";
 import path from "path";
 
-import { closeDatabase, initDatabase, withDbWrite } from "./database.js";
+import { closeDatabase, initDatabase, withSqliteWriteGate } from "./database.js";
 import { startWalMaintenance, stopWalMaintenance } from "./services/database/wal-maintenance.js";
 import { authMiddleware } from "./middleware/auth.js";
 import albumsRouter from "./routes/v1/album.js";
@@ -411,7 +411,7 @@ const server = app.listen(port, () => {
       console.log("[APP] Monitoring disabled via DISCOGENIUS_DISABLE_MONITORING=1");
     } else {
       try {
-        await withDbWrite(() => startMonitoring());
+        await withSqliteWriteGate(() => startMonitoring(), "server:startup");
       } catch (error) {
         console.error("Failed to start monitoring:", error);
       }
@@ -427,7 +427,7 @@ const server = app.listen(port, () => {
           || TrackLibraryIndexService.needsRebuild()
           || ArtistTopTrackService.countMissingMonitoredArtists() > 0
         ) {
-          await withDbWrite(() => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled }));
+          await withSqliteWriteGate(() => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled }), "server:startup");
         }
       } catch (error) {
         console.error("Failed to start command executor:", error);

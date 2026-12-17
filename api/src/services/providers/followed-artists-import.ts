@@ -1,4 +1,4 @@
-import { db, withDbWrite } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { queueArtistMonitoringIntake } from "../music/artist-monitoring.js";
 import {
     isArtistLibraryMonitored,
@@ -103,7 +103,7 @@ export async function ensureMonitoredArtist(
     });
     // Also called from the manual-match route on the HTTP thread, where a bare
     // write fails at once while a worker holds the writer.
-    await withDbWrite(() => {
+    await withSqliteWriteGate(() => {
         syncLibraryArtistMonitoring(localArtistId, true);
         const metadataId = canonicalIdentity?.id ?? Number(localArtistId);
         if (Number.isFinite(metadataId) && metadataId > 0) {
@@ -119,7 +119,7 @@ export async function ensureMonitoredArtist(
                 WHERE id = ?
             `).run(artist.picture || null, artist.popularity || 0, metadataId);
         }
-    });
+    }, "provider:followed-artists");
     return { status, localArtistId };
 }
 

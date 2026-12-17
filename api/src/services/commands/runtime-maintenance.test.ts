@@ -27,7 +27,7 @@ test("housekeeping waits for the writer before pruning stale tracked assets", as
   let release!: () => void;
   const admitted = new Promise<void>(resolve => { admit = resolve; });
   const blocked = new Promise<void>(resolve => { release = resolve; });
-  const writer = database.withSqliteWriteGate(async () => { admit(); await blocked; }, "test:held-writer");
+  const writer = database.withSqliteWriteGateAsyncForTests(async () => { admit(); await blocked; }, "test:held-writer");
   await admitted;
   let settled = false;
   const run = maintenance.runRuntimeMaintenance().then(result => { settled = true; return result; });
@@ -203,7 +203,7 @@ test("task-schedule PATCH goes through SQLite write gate without database is loc
   let release!: () => void;
   const admitted = new Promise<void>(resolve => { admit = resolve; });
   const blocked = new Promise<void>(resolve => { release = resolve; });
-  const writer = database.withSqliteWriteGate(async () => {
+  const writer = database.withSqliteWriteGateAsyncForTests(async () => {
     admit();
     await blocked;
   }, "test:held-writer-for-patch");

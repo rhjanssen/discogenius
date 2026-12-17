@@ -364,7 +364,7 @@ test("cancelling an active import waits for a safe boundary before releasing its
 
     let signalDbWriterEntered!: () => void;
     const dbWriterEntered = new Promise<void>((resolve) => { signalDbWriterEntered = resolve; });
-    const dbWriter = dbModule.withSqliteWriteGate(async () => {
+    const dbWriter = dbModule.withSqliteWriteGateAsyncForTests(async () => {
       signalDbWriterEntered();
       await dbWriterBoundary;
     }, "test:busy-import-cancel");

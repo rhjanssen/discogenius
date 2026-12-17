@@ -1,7 +1,7 @@
 import { parentPort } from "node:worker_threads";
 
 import { CommandQueueManager } from "../command-queue-manager.js";
-import { withDbWrite } from "../../../database.js";
+import { withSqliteWriteGate } from "../../../database.js";
 import { startExecutionHeartbeat } from "./execution-heartbeat.js";
 import {
     getCommandWorkerId,
@@ -39,7 +39,7 @@ function startHeartbeats(
     const heartbeatMs = Math.max(5, message.heartbeatMs ?? 20);
     stopHeartbeat = startExecutionHeartbeat({
         intervalMs: heartbeatMs,
-        renew: () => withDbWrite(() => CommandQueueManager.renewLease(job.id, job.worker_id!, leaseMs)),
+        renew: () => withSqliteWriteGate(() => CommandQueueManager.renewLease(job.id, job.worker_id!, leaseMs), "command:heartbeat"),
         onError: error => console.warn("Fixture lease renewal failed", error),
         onHeartbeat: () => post({
             kind: "heartbeat",

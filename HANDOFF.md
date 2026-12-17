@@ -1,17 +1,27 @@
 # Session Handoff
 
-- **Issue**: #256 (S3: metadata-only live provider smoke suite, `yarn --cwd api test:live`).
-- **Branch**: `agent/issue-256`
+- **Issue**: #252 (M2: writer-gate hold budget: no I/O or await inside the gate, bounded batches, admission out of one long write), branch `agent/issue-252`.
 - **Done**:
-  - Added `"test:live": "node ./scripts/run-tests.mjs --live"` to `api/package.json` and updated `api/scripts/run-tests.mjs` so default `yarn test` / `yarn ci` excludes `*.live.test.ts` while `--live` runs only `*.live.test.ts`.
-  - Extracted shared recorded-shape provider fixtures (`deezer-fixtures.ts`, `tidal-fixtures.ts`, `youtube-music-fixtures.ts`, reusing `apple-music-fixtures.ts`) and wired unit tests (`deezer-provider.test.ts`, `tidal.test.ts`, `youtube-music-provider.test.ts`) to import them.
-  - Added `api/src/services/providers/live-smoke-harness.ts` (`PROVIDERS` comma-list + alias parser, 5-request per-provider budget wrapper, region/geo-block vs auth-failure classifier, secret redaction + log-leak assertion across all four provider credential layouts, recursive fixture shape-drift comparator that logs only paths/types, and metadata-only runners for TIDAL, Deezer, Apple Music, and YouTube Music).
-  - Added `api/src/services/providers/providers.live.test.ts` (reports geo-blocks via `t.skip("skipped (region): ...")`, fails on auth errors or breaking shape drift, never writes outside temp dir, never prints tokens/cookies/ARLs).
-  - Added unit/regression tests in `api/src/test-support/run-tests-guard.test.mjs` and `api/src/services/providers/live-smoke-harness.test.ts`.
-- **Verified**:
-  - Full `yarn ci` green (`eslint`: 0 errors; `tsc` api + app: 0 errors; `api` tests: 2954 total, 0 real failures after 2 clone-flake isolation retries passed 15/15 and 6/6, 0 `*.live.test.ts` executed; `app` tests: 60 files / 262 tests passed; `build` succeeded).
-  - Verified `PROVIDERS=tidal yarn --cwd api test:live` runs only `providers.live.test.ts` (1 test) and fails cleanly on missing credentials without leaking secrets.
-- **Not done / open for PO**:
-  - Not live-verified against real provider accounts (cloud agent has no `DG_*` secrets; PO can trigger `gh workflow run live-smoke.yml -f providers=tidal,deezer` after merge or on branch).
-  - Note: `.github/workflows/live-smoke.yml` currently installs Node + Yarn only; if `providers=youtube` is run there, `ytmusicapi` Python package would need to be installed in that workflow step.
-- **Live-verified**: not live-verified (cloud runner, no `DG_*` secrets or LAN container).
+  - **Subtracted one write API (`withDbWrite`)**: folded all 69 call sites across 29 files into `withSqliteWriteGate(..., label)` with descriptive per-caller labels and deleted `withDbWrite` from `api/src/database.ts` (6 → 5 write APIs).
+  - **Synchronous-by-type write gate**: `withSqliteWriteGate` and `queueBatchedWrite` now require `SyncWriteWork<T>` (`() => T extends PromiseLike<unknown> ? never : T`), so an `await` or Promise-returning callback inside the gate cannot compile. This caught and fixed two production async-in-gate sites:
+    - `api/src/services/download/offer-availability.ts` (`releaseUnconfirmedDownloadUnavailability` made synchronous via static import; `runtime-maintenance.ts` gate callback is now synchronous).
+    - `api/src/routes/v1/artist.ts` (`queueArtistRefreshScan` no longer wraps its network `refreshArtistMetadata` call in a write gate; only `queueArtistWorkflow` is gated in `artist-monitoring.ts`).
+    - **Remaining async call sites**: **0 production call sites** on `withSqliteWriteGate`. Deliberate contention tests that hold the mutex across a Promise barrier use the test-only `withSqliteWriteGateAsyncForTests` (15 test files) or `withSqliteWriteMutexAsync` (mutex/fixture tests).
+  - **Per-label hold budget + `p95HoldMs`**: `api/src/database/sqlite-write-mutex.ts` enforces a 250 ms default hold budget (`DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS`), overridable per label with a required non-empty reason via `registerSqliteWriteHoldBudget`. Exceeding the budget releases the mutex first, then throws `SqliteWriteHoldBudgetError` in tests and logs `[SQLITE-WRITE] hold budget exceeded: ...` at most once per label per hour in production. Added a 16-bucket SAB histogram to expose `p95HoldMs` per label in `sqliteWriteMutexDiagnostics().byLabel`.
+  - **Single-statement `provider-auth` and `download:progress`**:
+    - `provider-auth-state.ts`: `provider-auth:needs-reauth` and `provider-auth:ok` now execute only `persistRow(row)`. `DownloadQueue` hold stamping/clearing reads matching IDs outside the gate and writes in 100-row chunks (`provider-auth:stamp-held`, `provider-auth:clear-held`).
+    - `download-processor.ts` + `command-queue-manager.ts`: `tryWriteDownloadState` (`download:progress`) reads, merges tracks, and prepares SQL parameters outside the mutex, executes a single synchronous `UPDATE` inside `tryAcquireSqliteWriteMutex('download:progress')`, and emits `AppEvent.COMMAND_UPDATED` only after releasing the mutex.
+  - **Row + ms cap on `write-batcher.ts`**: `flushBatchedWrites` now enforces both `MAX_BATCHED_WRITES = 100` and `MAX_BATCHED_FLUSH_MS = 50`; unexecuted tail items are unshifted back onto `pending` for the next bounded flush, and writes queued during a wait land in the next flush.
+  - **Read-first, chunked queue admission**: `DownloadWaitQueue.planNextPage` reads and evaluates candidate acquisition plans outside the write gate; `DownloadProcessor.processQueue` skips cleanup gates when `hasOrphanClaims()`/`hasUnclaimedDownloadCommands()` are false, writes reason updates in 25-row chunks (`download:admission-reasons`), commits the winning claim in a short `download:claim` gate, and dispatches `dispatchDownloadPhase` outside the gate.
+  - **Before/after `[SQLITE-WRITE]` stats** (on synthetic-load DB from `generate-synthetic-load.ts --seed 2800 --primary-artists 100 --credited-artists 400 --history-rows 10000` + 2,500 queued albums in `DownloadQueue`):
+    - Overall `longestHoldMs`: **401 ms → 53 ms**
+    - `batch:lyrics:index-sidecar` (150 writes × 4 ms): max **401 ms → 53 ms** (p95 **53 ms**, 2 → 12 bounded grants)
+    - `provider-auth:ok` (5 cycles, 2,500 queued rows): max **21 ms → 0 ms** (p95 **0 ms**; `provider-auth:clear-held` 120 chunks, max **5 ms**, p95 **1 ms**)
+    - `provider-auth:needs-reauth` (7 transitions, 2,500 queued rows): max **11 ms → 1 ms** (p95 **1 ms**; `provider-auth:stamp-held` 145 chunks, max **3 ms**, p95 **1 ms**)
+    - `download:progress` (20 updates): max **1 ms → 1 ms** (p95 **1 ms**, zero reads/events inside mutex)
+    - `download:schedule` (5 admission passes, 2,500 queued albums): **5 → 0 grants** (replaced by read-first admission + short `download:claim` <= 1 ms)
+- **Verified**: full `yarn ci` exit 0. API: 2,941 tests, 2,938 passed, 0 failed, 3 skipped, single TAP plan (no retry pass; 5 new M2 tests added across `sqlite-write-mutex.test.ts`, `write-batcher.test.ts`, `writer-gate-budget.test.ts`). App: 221/221 passed. ESLint: 0 errors (1 pre-existing warning in `ProviderAuthBanner.tsx`).
+- **Not done / open questions for PO**:
+  - `tryShortSqliteWrite`, `runGatedChunkedWrite`, `queueBatchedWrite`, and `withSqliteWriteMutexSync` remain alongside `withSqliteWriteGate` (5 write APIs total; `withDbWrite` was folded in this PR). Further consolidation can follow in 3.0.
+  - **No deploy** (production remains stopped per downtime sprint).
+- **Live-verified**: not live-verified (cloud runner, no LAN, no production DB).

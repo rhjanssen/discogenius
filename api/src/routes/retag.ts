@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, withDbWrite } from "../database.js";
+import { db, withSqliteWriteGate } from "../database.js";
 import { AudioTagService, isAudioTagMaintenanceEnabled } from "../services/mediafiles/audio-tag-service.js";
 import { getConfigSection } from "../services/config/config.js";
 import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
@@ -51,13 +51,13 @@ router.get("/status", async (req, res) => {
 
 router.post("/library/preview", async (_req, res) => {
   try {
-    const commandId = await withDbWrite(() => CommandQueueManager.push(
+    const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
       CommandNames.RetagFiles,
       { library: true, dryRun: true, title: "Retag library preview" },
       "library-retag-preview",
       CommandPriority.Low,
       CommandTrigger.Manual,
-    ));
+    ), "route:retag");
     res.status(202).json({ commandId });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
@@ -94,13 +94,13 @@ router.post("/library/apply", async (req, res) => {
     if (!isAudioTagMaintenanceEnabled(getConfigSection("metadata"))) {
       return res.status(400).json({ detail: "Enable fingerprinting, imported audio tag correction, or ReplayGain tagging before applying retag operations." });
     }
-    const commandId = await withDbWrite(() => CommandQueueManager.push(
+    const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
       CommandNames.RetagFiles,
       { library: true, dryRun: false, previewCommandId, title: "Retag library" },
       "library-retag-apply",
       CommandPriority.Low,
       CommandTrigger.Manual,
-    ));
+    ), "route:retag");
     res.status(202).json({ commandId, previewCommandId });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
@@ -151,7 +151,7 @@ router.post("/apply", async (req, res) => {
         ? { artistId: artistId || null, albumId: albumId || null, editionId: editionId || null, releaseMbid: releaseMbid || null }
         : { ids: normalizedIds || [] })}`;
 
-    const commandId = await withDbWrite(
+    const commandId = await withSqliteWriteGate(
       () => isArtistWideRetag
         ? CommandQueueManager.push(CommandNames.RetagArtist, {
           artistId: artistIds.length === 1 ? artistIds[0] : undefined,
@@ -165,7 +165,7 @@ router.post("/apply", async (req, res) => {
           editionId,
           releaseMbid,
         }, refId, CommandPriority.Interactive, CommandTrigger.Manual),
-    );
+     "route:retag");
 
     res.json({
       success: true,
@@ -205,7 +205,7 @@ router.post("/strip", async (req, res) => {
       ? { artistId: artistId || null, albumId: albumId || null, editionId: editionId || null, releaseMbid: releaseMbid || null }
       : { ids: normalizedIds || [] })}`;
 
-    const commandId = await withDbWrite(
+    const commandId = await withSqliteWriteGate(
       () => CommandQueueManager.push(CommandNames.RetagFiles, {
         ids: normalizedIds,
         applyAll,
@@ -215,7 +215,7 @@ router.post("/strip", async (req, res) => {
         releaseMbid,
         stripOnly: true,
       }, refId, CommandPriority.Interactive, CommandTrigger.Manual),
-    );
+     "route:retag");
 
     res.json({
       success: true,

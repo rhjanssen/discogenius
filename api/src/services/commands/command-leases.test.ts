@@ -804,7 +804,7 @@ test("executor startup waits for a writer before recovering interrupted commands
     let release!: () => void;
     let acquired!: () => void;
     const ready = new Promise<void>(resolve => { acquired = resolve; });
-    const blocker = dbModule.withSqliteWriteGate(() => {
+    const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
         acquired();
         return new Promise<void>(resolve => { release = resolve; });
     }, "test:startup-writer");
@@ -961,7 +961,7 @@ test("watchdog does not recover non-download commands while SQLite write gate is
     let release!: () => void;
     let acquired!: () => void;
     const ready = new Promise<void>((resolve) => { acquired = resolve; });
-    const blocker = dbModule.withSqliteWriteGate(() => {
+    const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
         acquired();
         return new Promise<void>((resolve) => { release = resolve; });
     }, "servarr:relationship-credits");
@@ -1012,7 +1012,7 @@ test("watchdog recovers commands once SQLite write gate hold exceeds shield cap"
     let release!: () => void;
     let acquired!: () => void;
     const ready = new Promise<void>((resolve) => { acquired = resolve; });
-    const blocker = dbModule.withSqliteWriteGate(() => {
+    const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
         acquired();
         return new Promise<void>((resolve) => { release = resolve; });
     }, "servarr:relationship-credits");

@@ -750,7 +750,7 @@ test('watchdog does not kill a worker while another writer holds SQLite', async 
     let release!: () => void;
     let acquired!: () => void;
     const ready = new Promise<void>((resolve) => { acquired = resolve; });
-    const blocker = databaseModule.withSqliteWriteGate(() => {
+    const blocker = databaseModule.withSqliteWriteGateAsyncForTests(() => {
         acquired();
         return new Promise<void>((resolve) => { release = resolve; });
     }, 'test:rename-writer');

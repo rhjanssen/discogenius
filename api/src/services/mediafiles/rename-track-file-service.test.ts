@@ -1811,7 +1811,7 @@ test("rename waits for another database writer without failing or blocking timer
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
-  const blocker = dbModule.withSqliteWriteGate(() => {
+  const blocker = dbModule.withSqliteWriteGateAsyncForTests(() => {
     acquired();
     return new Promise<void>(resolve => { release = resolve; });
   }, "test:catalog-writer");

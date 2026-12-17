@@ -109,6 +109,7 @@ export interface RuntimeDiagnosticsContract {
         grants: number;
         totalHoldMs: number;
         maxHoldMs: number;
+        p95HoldMs?: number;
         averageHoldMs: number;
         totalWaitMs: number;
         maxWaitMs: number;

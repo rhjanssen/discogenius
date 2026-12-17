@@ -424,11 +424,16 @@ test("health stays fast with many large completed DownloadAlbum payloads and rec
       const payload = JSON.stringify({ albumId: `fail-${i}`, libraryId: 1, downloadState: { state: "importFailed" } });
       insert.run(`fail:${i}`, payload, "failed", "-2 hours", "-2 hours");
     }
-    for (let i = 0; i < 1200; i++) {
-      const payload = JSON.stringify({ albumId: `done-${i}`, libraryId: 1, padding: filler });
-      insert.run(`done:${i}`, payload, "completed", "-1 hour", "-1 hour");
-    }
   })();
+  for (let start = 0; start < 1200; start += 200) {
+    const end = Math.min(1200, start + 200);
+    dbModule.db.transaction(() => {
+      for (let i = start; i < end; i++) {
+        const payload = JSON.stringify({ albumId: `done-${i}`, libraryId: 1, padding: filler });
+        insert.run(`done:${i}`, payload, "completed", "-1 hour", "-1 hour");
+      }
+    })();
+  }
 
   const started = performance.now();
   const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
