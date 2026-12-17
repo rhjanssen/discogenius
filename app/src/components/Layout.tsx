@@ -19,20 +19,19 @@ import ScrollRestoration from "./ScrollRestoration";
 import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
 import { routeLabel } from "./navRoutes";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
-import { renderUltraBlurDataUrl } from "@/ultrablur/renderUltraBlurBitmap";
-import { ultraBlurFallbackMedia } from "@/ultrablur/colors";
+import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
+import type { UltraBlurColors } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
 import { useTheme } from "@/providers/themeContext";
-import { darkTheme, lightTheme } from "@/theme/theme";
+import { getMaterialPalette, materialTokens } from "@/theme/theme";
+import { acrylicChromeAttribute, acrylicFillStyles, acrylicSurfaceStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
 import {
   appBarHeightCssVariable,
   pageInsetTop,
   pageInsetTopDesktop,
 } from "@/components/ui/sharedLayoutStyles";
-
-const ultraBlurImageVariable = "--dg-ultrablur-image";
 
 /** React Router's BrowserRouter keeps the history index in `history.state.idx`. */
 function hasInAppHistory(): boolean {
@@ -75,21 +74,16 @@ function mixHex(a: string, b: string, t: number): string {
   });
 }
 
-function deriveStatusBarColor(
-  colors: { topLeft: string; topRight: string },
-  isDark: boolean,
-): string {
-  const top = mixHex(colors.topLeft, colors.topRight, 0.5);
-  const baseSurface = isDark
-    ? darkTheme.colorNeutralBackground3
-    : lightTheme.colorNeutralBackground1;
-  return mixHex(top, baseSurface, 0.65);
+function deriveStatusBarColor(colors: UltraBlurColors | null, isDark: boolean): string {
+  const baseSurface = getMaterialPalette(isDark ? "dark" : "light").fillBase.color;
+  if (!colors) return baseSurface;
+  return mixHex(mixHex(colors.topLeft, colors.topRight, 0.5), baseSurface, 0.65);
 }
 
 const useStyles = makeStyles({
-  // Content scrolls under the sticky header, so it cannot be see-through.
-  // Instead it repaints the same UltraBlur bitmap, fixed to the viewport, so
-  // it reads as transparent (WinUI Mica Alt) with a top scrim for contrast.
+  // Title bar: Acrylic chrome over the content scrolling beneath it. The
+  // material sits on a backdrop child, not the header, so the search flyout
+  // inside the header is not nested in a backdrop root and blurs the page.
   header: {
     position: "sticky",
     top: 0,
@@ -98,17 +92,23 @@ const useStyles = makeStyles({
     paddingLeft: "env(safe-area-inset-left)",
     paddingRight: "env(safe-area-inset-right)",
     display: "block",
-    backgroundColor: tokens.colorNeutralBackground2,
-    backgroundImage: `linear-gradient(to bottom, color-mix(in srgb, ${tokens.colorNeutralBackground1} 40%, transparent), transparent), var(${ultraBlurImageVariable}, none)`,
-    backgroundAttachment: "scroll, fixed",
-    backgroundSize: "100% 100%, cover",
-    backgroundPosition: "center",
-    [ultraBlurFallbackMedia]: {
-      backgroundImage: "none",
-    },
-    "@media (forced-colors: active)": {
+  },
+  headerBackdrop: {
+    position: "absolute",
+    inset: 0,
+    zIndex: -1,
+    pointerEvents: "none",
+    ...acrylicSurfaceStyles,
+    borderBottom: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
+    [forcedColorsMedia]: {
+      backgroundColor: "Canvas",
       borderBottom: "1px solid CanvasText",
     },
+  },
+  // Beside the pane, the header and pane are one chrome surface and the
+  // content layer's own stroke draws the edge (WinUI NavigationView).
+  headerBackdropBesidePane: {
+    borderBottomStyle: "none",
   },
   headerInner: {
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
@@ -203,6 +203,33 @@ const useStyles = makeStyles({
     width: "100%",
     minWidth: 0,
   },
+  contentLayer: {
+    ...contentLayerStyles,
+    position: "relative",
+    flex: "1 1 auto",
+    minWidth: 0,
+    display: "flex",
+  },
+  // WinUI NavigationView content: CardStroke on the edges that meet the
+  // chrome and an 8 px top-left corner. The corner's cut-out shows the base,
+  // so it takes the pane's fill there, masked to the outside of the arc.
+  contentLayerBesidePane: {
+    borderTop: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
+    borderLeft: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
+    borderTopLeftRadius: tokens.borderRadiusXLarge,
+    "::before": {
+      ...acrylicFillStyles,
+      content: '""',
+      position: "absolute",
+      top: `calc(-1 * ${tokens.strokeWidthThin})`,
+      left: `calc(-1 * ${tokens.strokeWidthThin})`,
+      width: tokens.borderRadiusXLarge,
+      height: tokens.borderRadiusXLarge,
+      pointerEvents: "none",
+      maskImage: `radial-gradient(circle at 100% 100%, transparent calc(${tokens.borderRadiusXLarge} - 0.5px), #000 ${tokens.borderRadiusXLarge})`,
+      [forcedColorsMedia]: { display: "none" },
+    },
+  },
   main: {
     flex: "1 1 auto",
     minWidth: 0,
@@ -293,6 +320,7 @@ const useStyles = makeStyles({
 });
 
 const Layout = () => {
+  useMaterialStaticStyles();
   const styles = useStyles();
   const location = useLocation();
   const appBarRef = useRef<HTMLElement | null>(null);
@@ -308,8 +336,9 @@ const Layout = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
-  const { colors, isDarkMode: ultraBlurIsDarkMode } = useUltraBlurContext();
+  const { colors } = useUltraBlurContext();
   const { isDarkMode } = useTheme();
+  const ultraBlurLayers = useUltraBlurLayers(colors, isDarkMode);
   const { stats } = useQueueStatus();
   const { unmappedFiles, health } = useNavBadges();
   const isAuthRoute = location.pathname === "/auth";
@@ -317,20 +346,11 @@ const Layout = () => {
     () => ({ queue: stats.downloading + stats.pending, unmapped: unmappedFiles, health }),
     [stats.downloading, stats.pending, unmappedFiles, health],
   );
-  const ultraBlurUrl = useMemo(
-    () => renderUltraBlurDataUrl(colors, ultraBlurIsDarkMode),
-    [colors, ultraBlurIsDarkMode],
-  );
   const inlinePane = breakpoint === "expanded" && paneExpanded;
   const showRail = breakpoint !== "compact" && !inlinePane;
+  const paneBeside = inlinePane || showRail;
   const compactSearch = breakpoint === "compact";
   const navExpanded = inlinePane || overlayOpen;
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (ultraBlurUrl) root.style.setProperty(ultraBlurImageVariable, `url("${ultraBlurUrl}")`);
-    else root.style.removeProperty(ultraBlurImageVariable);
-  }, [ultraBlurUrl]);
 
   useEffect(() => {
     setOverlayOpen(false);
@@ -353,13 +373,11 @@ const Layout = () => {
   useEffect(() => {
     if (!isStandaloneDisplayMode()) return;
     try {
-      setThemeColor(
-        deriveStatusBarColor({ topLeft: colors.topLeft, topRight: colors.topRight }, isDarkMode),
-      );
+      setThemeColor(deriveStatusBarColor(colors, isDarkMode));
     } catch (e) {
       console.warn("Failed to update theme-color:", e);
     }
-  }, [colors.topLeft, colors.topRight, isDarkMode]);
+  }, [colors, isDarkMode]);
 
   useEffect(() => {
     const el = appBarRef.current;
@@ -427,7 +445,7 @@ const Layout = () => {
   return (
     <>
       <ScrollRestoration />
-      <UltraBlurBackground colors={colors} isDarkMode={ultraBlurIsDarkMode} />
+      <UltraBlurBackground layers={ultraBlurLayers} />
       {!isAuthRoute ? (
         <a className={styles.skipLink} href="#main-content">
           Skip to main content
@@ -436,6 +454,7 @@ const Layout = () => {
       <div className={mergeClasses(styles.wrapper, isAuthRoute && styles.authWrapper)}>
         {!isAuthRoute ? (
           <header ref={appBarRef} className={styles.header}>
+            <div className={mergeClasses(styles.headerBackdrop, paneBeside && styles.headerBackdropBesidePane)} aria-hidden="true" {...acrylicChromeAttribute} />
             <div className={styles.headerInner}>
               {compactSearch && searchOpen ? (
                 <>
@@ -511,10 +530,12 @@ const Layout = () => {
               <AppNavDrawer type="overlay" open={overlayOpen} badges={badges} onOpenChange={setOverlayOpen} />
             )}
             {showRail ? <AppNavRail badges={badges} /> : null}
-            <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
-              <ProviderAuthNotice />
-              <Outlet />
-            </main>
+            <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
+              <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
+                <ProviderAuthNotice />
+                <Outlet />
+              </main>
+            </div>
           </div>
         )}
 

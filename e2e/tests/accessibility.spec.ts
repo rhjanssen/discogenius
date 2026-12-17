@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { expectNoAxeViolations } from "../utils/axe";
 import { baseURL, stubShellApis } from "../utils/mockShell";
 
 test.describe("Accessibility smoke", () => {
@@ -17,15 +17,7 @@ test.describe("Accessibility smoke", () => {
       await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
       await expect(page.getByRole("main")).toBeVisible();
       await expect(page.getByRole("heading", { level: 1, name: route.heading, includeHidden: true })).toBeAttached();
-
-      const results = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-        // Fluent's Tabster focus sentinels are intentionally aria-hidden and
-        // focusable. Exclude only those generated nodes, not the rule itself.
-        .exclude("[data-tabster-dummy]")
-        .analyze();
-
-      expect(results.violations).toEqual([]);
+      await expectNoAxeViolations(page);
     });
   }
 

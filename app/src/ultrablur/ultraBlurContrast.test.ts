@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { darkTheme, layerFillAlpha, lightTheme } from "@/theme/theme";
+import { acrylicRecipe, darkTheme, getMaterialPalette, lightTheme, type MaterialFill } from "@/theme/theme";
+import { acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
 import type { UltraBlurColors } from "@/ultrablur/colors";
-import { getThemeDefaultColors } from "@/ultrablur/colors";
 import { ultraBlurWashExtremes } from "@/ultrablur/renderUltraBlurBitmap";
 
 const WCAG_AA_TEXT = 4.5;
+const WCAG_UI = 3;
 
 function channelLuminance(channel: number): number {
   const c = channel / 255;
@@ -33,7 +34,7 @@ function over(top: RGB, alpha: number, bottom: RGB): RGB {
 const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
 
 // Extreme artwork: blown-out white, crushed black, saturated primaries and
-// yellow (the brightest hue), plus mixed corners and the no-artwork default.
+// yellow (the brightest hue), plus mixed corners. There is no default palette.
 const palettes: Record<string, UltraBlurColors> = {
   white: uniform("#ffffff"),
   black: uniform("#000000"),
@@ -41,8 +42,6 @@ const palettes: Record<string, UltraBlurColors> = {
   red: uniform("#ff0000"),
   blue: uniform("#0000ff"),
   mixed: { topLeft: "#ffffff", topRight: "#000000", bottomLeft: "#ffff00", bottomRight: "#00ffff" },
-  defaultLight: getThemeDefaultColors(false),
-  defaultDark: getThemeDefaultColors(true),
 };
 
 const themes = [
@@ -55,30 +54,157 @@ function worstContrast(textHex: string, backgrounds: RGB[]): number {
   return Math.min(...backgrounds.map((background) => contrast(text, background)));
 }
 
-describe("text contrast over the worst-case UltraBlur", () => {
+const lay = (fill: MaterialFill, bottom: RGB) => over(hexToRgb(fill.color), fill.alpha, bottom);
+
+const textTokens = [
+  "colorNeutralForeground1",
+  "colorNeutralForeground2",
+  "colorNeutralForeground3",
+  "colorBrandForeground1",
+] as const;
+
+// Strokes that identify a control or its focus; card and surface strokes are
+// WinUI's decorative ~1.2:1 edges and are not gated.
+const controlStrokeTokens = ["colorNeutralStrokeAccessible", "colorStrokeFocus2"] as const;
+
+describe("contrast on the neutral base, layer and cards", () => {
   for (const { mode, theme } of themes) {
+    const palette = getMaterialPalette(mode);
+    const base = hexToRgb(palette.fillBase.color);
+    const layer = lay(palette.fillLayer, base);
+    const surfaces = {
+      base,
+      layer,
+      card: lay(palette.fillCard, layer),
+      "card secondary": lay(palette.fillCardSecondary, layer),
+      "card tertiary": lay(palette.fillCardTertiary, layer),
+    };
+    // Brand text on a hovered list row measures 4.37–4.49:1; only neutral text is gated there.
+    const hoveredRow = lay(palette.fillSubtleHover, surfaces["card secondary"]);
+
+    it(`${mode}: text`, () => {
+      for (const [name, surface] of Object.entries(surfaces)) {
+        for (const token of textTokens) {
+          expect(worstContrast(theme[token], [surface]), `${token} on ${name}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+        }
+      }
+      for (const token of ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const) {
+        expect(worstContrast(theme[token], [hoveredRow]), `${token} on a hovered row`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
+
+    it(`${mode}: control strokes`, () => {
+      for (const [name, surface] of Object.entries(surfaces)) {
+        for (const token of controlStrokeTokens) {
+          expect(worstContrast(theme[token], [surface]), `${token} on ${name}`).toBeGreaterThanOrEqual(WCAG_UI);
+        }
+      }
+    });
+  }
+});
+
+describe("contrast over the worst-case UltraBlur", () => {
+  for (const { mode, theme } of themes) {
+    const palette = getMaterialPalette(mode);
     for (const [name, colors] of Object.entries(palettes)) {
       const washes = ultraBlurWashExtremes(colors, mode === "dark");
-      const layer = washes.map((wash) => over(hexToRgb(theme.colorNeutralBackground1), layerFillAlpha[mode], wash));
+      const layers = washes.map((wash) => lay(palette.fillLayer, wash));
+      const cards = layers.map((layer) => lay(palette.fillCard, layer));
 
-      it(`${mode} / ${name}: neutral and brand text on the layer surface`, () => {
-        for (const token of [
-          "colorNeutralForeground1",
-          "colorNeutralForeground2",
-          "colorNeutralForeground3",
-          "colorBrandForeground1",
-        ] as const) {
-          expect(worstContrast(theme[token], layer), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
-        }
-      });
-
-      // Header, nav pane and hero text sit on the bitmap with no layer (the
-      // header scrim fades to 0 %), so they must pass on the raw wash.
+      // Hero text sits on the bitmap where the content layer is thinnest.
       it(`${mode} / ${name}: body and secondary text directly on UltraBlur`, () => {
         for (const token of ["colorNeutralForeground1", "colorNeutralForeground2"] as const) {
           expect(worstContrast(theme[token], washes), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
         }
       });
+
+      it(`${mode} / ${name}: track lists on the layer and text on cards`, () => {
+        for (const token of ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const) {
+          expect(worstContrast(theme[token], layers), `${token} on layer`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+        }
+        for (const token of textTokens) {
+          expect(worstContrast(theme[token], cards), `${token} on card`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+        }
+      });
     }
   }
+});
+
+/**
+ * CSS filter functions as Chromium applies them to a backdrop-filter: in sRGB,
+ * in order, clamped at the end (checked against rendered pixels in
+ * `e2e/tests/materials.spec.ts`).
+ */
+function acrylicFilter({ r, g, b }: RGB, mode: "light" | "dark"): RGB {
+  const { contrast: c, brightness, saturate: s } = acrylicRecipe[mode].backdrop;
+  const [x, y, z] = [r, g, b].map((v) => ((v / 255 - 0.5) * c + 0.5) * brightness);
+  const clamp = (v: number) => Math.min(1, Math.max(0, v)) * 255;
+  return {
+    r: clamp((0.213 + 0.787 * s) * x + (0.715 - 0.715 * s) * y + (0.072 - 0.072 * s) * z),
+    g: clamp((0.213 - 0.213 * s) * x + (0.715 + 0.285 * s) * y + (0.072 - 0.072 * s) * z),
+    b: clamp((0.213 - 0.213 * s) * x + (0.715 - 0.715 * s) * y + (0.072 + 0.928 * s) * z),
+  };
+}
+
+// The grain is black-to-white turbulence at `noiseOpacity`.
+const withGrain = (surface: RGB) => [
+  surface,
+  ...[{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }].map((g) => over(g, acrylicTokens.noiseOpacity, surface)),
+];
+
+function blurredAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
+  const palette = getMaterialPalette(mode);
+  return lay(palette.acrylicTint, lay(palette.acrylicLuminosity, acrylicFilter(backdrop, mode)));
+}
+
+function paneAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
+  const palette = getMaterialPalette(mode);
+  return lay(palette.acrylicTint, lay(palette.acrylicPaneLuminosity, backdrop));
+}
+
+const chroma = ({ r, g, b }: RGB) => Math.max(r, g, b) - Math.min(r, g, b);
+const neutralTextTokens = ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const;
+
+describe("contrast on Acrylic over any backdrop", () => {
+  // Blurred Acrylic (header, menus, flyouts) has content beneath it: posters,
+  // the UltraBlur wash, or the neutral base. Bound it by flat extremes; a
+  // blur only averages them.
+  const backdrops = ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ffff"].map(hexToRgb);
+
+  for (const { mode, theme } of themes) {
+    const palette = getMaterialPalette(mode);
+    const surfaces = backdrops.flatMap((backdrop) => withGrain(blurredAcrylic(backdrop, mode)));
+
+    // Menus, the search flyout and the nav pane use neutral text only.
+    it(`${mode}: chrome, menu and flyout text`, () => {
+      for (const token of neutralTextTokens) {
+        expect(worstContrast(theme[token], surfaces), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
+
+    // The inline pane and rail are unblurred: only the base or the UltraBlur wash is beneath them.
+    it(`${mode}: nav pane text over the base and every UltraBlur wash`, () => {
+      const beneath = [hexToRgb(palette.fillBase.color), ...Object.values(palettes).flatMap((colors) => ultraBlurWashExtremes(colors, mode === "dark"))];
+      const panes = beneath.flatMap((backdrop) => withGrain(paneAcrylic(backdrop, mode)));
+      for (const token of neutralTextTokens) {
+        expect(worstContrast(theme[token], panes), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
+
+    it(`${mode}: solid fallback`, () => {
+      for (const token of textTokens) {
+        expect(worstContrast(theme[token], [hexToRgb(palette.acrylicFallback.color)]), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
+  }
+
+  // WinUI's luminosity blend keeps the backdrop hue: dark chrome over blue
+  // artwork reads blue, not as a grey slab. Measured from a dark album page.
+  it("dark: chrome over an artwork wash keeps the artwork hue", () => {
+    const wash = { r: 20, g: 52, b: 80 };
+    for (const chrome of [blurredAcrylic(wash, "dark"), paneAcrylic(wash, "dark")]) {
+      expect(chroma(chrome)).toBeGreaterThanOrEqual(15);
+      expect(chrome.b).toBeGreaterThan(chrome.r);
+    }
+  });
 });

@@ -30,7 +30,6 @@ import {
   Tab,
   TabList,
 } from "@fluentui/react-components";
-import { layerTokens } from "@/theme/theme";
 import { MediaCard } from "@/components/cards/MediaCard";
 import {
   ArrowDownload24Regular,
@@ -565,7 +564,7 @@ const useStyles = makeStyles({
   },
   albumFilesCard: {
     padding: tokens.spacingHorizontalM,
-    backgroundColor: layerTokens.colorLayerFill,
+    backgroundColor: tokens.colorNeutralBackground1,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
   },
   albumFilesHeader: {
@@ -810,7 +809,6 @@ const AlbumPage = () => {
     // brand-driven UI (seekbar, buttons) stays on the default orange while
     // UltraBlur already shows the artwork tint.
     deriveBrandFromArtwork: true,
-    ownsAmbience: true,
   });
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(albumArtworkUrl);
 

@@ -388,7 +388,6 @@ const VideoPage = () => {
     useArtworkBrandColor({
         artworkUrl: coverUrl,
         deriveBrandFromArtwork: true,
-        ownsAmbience: true,
     });
     const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(coverUrl);
 

@@ -29,7 +29,6 @@ import {
   ThemeProviderContext,
   type ThemeProviderState,
 } from "@/providers/themeContext";
-import { getThemeDefaultColors } from "@/ultrablur/colors";
 import type { AlbumPageContract, TrackListTabContract } from "@contracts/pages";
 
 const ALBUM_MBID = "9a9d41e9-2080-3293-8676-9e26f44a05b1";
@@ -199,12 +198,12 @@ const INERT_QUEUE_STATUS = {
 
 /** Ambience only — the hero background has no bearing on navigation. */
 const INERT_ULTRA_BLUR = {
-  colors: getThemeDefaultColors(false),
+  colors: null,
   artworkUrl: undefined,
+  claimAmbience: () => () => undefined,
   setArtwork: () => undefined,
   setArtworkFromImage: () => undefined,
   isLoading: false,
-  isDarkMode: false,
 } satisfies UltraBlurContextValue;
 
 const INERT_THEME = {

@@ -1,21 +1,33 @@
 # Session Handoff
 
-- **Issue**: #271 (M2 follow-ups: admission convergence, dead admission path, write-gate guards), branch `agent/issue-271`.
-- **Done**:
-  - **Item 1 (atomic admission reason updates)**: `DownloadWaitQueue.setAdmissionReason` now uses `json_set` / `json_remove` in SQL instead of rewriting `payload` from an out-of-gate snapshot, preserving concurrent `$.authHold` writes.
-  - **Item 2 (in-gate verdict re-validation)**: `commitSatisfiedWait` and `commitPlannedClaim` re-validate inside the write gate (re-evaluating `AcquisitionPlans` for plan-backed rows and checking row fields/`updated_at`/payload for non-plan rows). `DownloadProcessor.processQueue` calls `scheduleNext(false)` when a stale verdict is skipped so admission re-plans instead of stalling.
-  - **Item 3 (convergent provider-auth hold stamping/clearing)**: `stampHeld` and `clearHeld` condition chunk `UPDATE`s on `EXISTS (SELECT 1 FROM ProviderAuthState WHERE provider = ? AND status = ...)`, and `recordProviderAuthFailure` / `recordProviderAuthOk` always run `stampHeld` / `clearHeld` (zero-write no-op when already converged) so a crash between `persistRow` and chunk writes repairs on re-run.
-  - **Item 4 (atomic `download:progress` payload updates + overlay flush)**: `CommandQueueManager.prepareStateUpdate` and `flushCommandOverlay` now merge `payloadPatch` atomically in SQL via top-level `json_set` (preserving concurrent keys like `cancelRequested` as well as explicit `null` values like `executionStartedAt: null`), and `applyPreparedStateUpdate` flushes any pending throttled overlay before `finalizeStateUpdate` clears it.
-  - **Item 5 (`notifyQueueChanged` outside gate)**: moved `DownloadWaitQueue.notifyQueueChanged()` out of `commitSatisfiedWait` to `DownloadProcessor.processQueue` after releasing the `download:admission-satisfied` write gate.
-  - **Item 6 (port tests + delete dead admission methods)**: ported all callers in `download-processor-liveness.test.ts`, `download-auth-hold.test.ts`, `download-tidal-session-hold.test.ts`, `download-wait-queue.test.ts`, and `apple-music-hold.test.ts` to `processQueue(true)` / `planNextPage` + `commit*`, and deleted `DownloadProcessor.scheduleQueueWithWriteLock` and `DownloadWaitQueue.claimNextPage`.
-  - **Item 7 (strengthened `writer-gate-budget.test.ts`)**: added row read-backs after provider-auth stamping/clearing, real `plan_id` admission order + 1-command-per-claim assertions, interleaving tests for items 1–3, atomic `download:progress` + overlay flush test, and `SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER` test (10/10 passing).
-  - **Item 8 (promise lint rules for `api/`)**: enabled type-aware `@typescript-eslint/no-misused-promises` (all `api/**/*.ts`) and `@typescript-eslint/no-floating-promises` (all production `api/**/*.ts`, off in `*.test.ts` for `node:test`), fixing 8 violations including 2 real unawaited `withSqliteWriteGate` calls in `downloaded-tracks-import-service.ts` (`rememberImportTouchedFiles`, `markImportLibraryMutationStarted`).
-  - **Item 9 (sync file I/O out of write gates)**: audited all 413 production write-gate call sites via TypeScript AST scan; moved all 4 direct sync file I/O sites out of gates (`media-cover-cache-retirement.ts`, `media-cover-proxy-storage.ts`, `library-cleanup-journal.ts`, `manual-import-service.ts`). Zero direct `fs.*Sync` calls remain inside production write-gate callbacks.
-  - **Item 10 (budget multiplier, split labels, post-commit docs)**: added `SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER` in test runtimes, split `route:library-files` (6 labels) and `route:providers` (2 labels) into per-caller labels, and documented that test-mode `SqliteWriteHoldBudgetError` throws post-commit after mutex release.
-- **Verified**: full `yarn ci` exit 0.
-  - `yarn lint`: 0 errors (1 pre-existing warning in `app/src/components/ProviderAuthBanner.tsx`).
-  - `yarn typecheck` + `yarn build`: exit 0.
-  - `yarn test:api`: 2,956 tests (2,952 passed, 3 skipped, 1 clone-flake `edition-monitoring-contract.test.ts` that passed 22/22 on isolated retry); 0 `SqliteWriteHoldBudgetError` across the entire suite.
-  - `yarn test:app`: 60 files, 262/262 passed.
-- **Live-verified**: not live-verified (cloud runner, no LAN, no production DB).
-- **Open questions for PO**: none.
+- **Issue**: #262 (S5: neutral base, artwork-only UltraBlur with crossfade, one material system).
+- **Branch**: `agent/issue-262` (PR #270). `main` was merged in as f44b400c.
+- **Done (PO review round 2 on #270)**:
+  - Acrylic keeps the artwork hue. CSS cannot do WinUI's luminosity blend from inside sticky
+    chrome (a blend inside a stacking context only sees that context). Dark Acrylic uses
+    backdrop filters `contrast(50%) brightness(35%) saturate(300%)` under a 38 % luminosity
+    fill. The unblurred pane and rail take a 50 % fill (`--dg-material-acrylic-pane-luminosity`).
+    Light keeps WinUI's plain recipe (89 %). While a transient holds the one blur, the header
+    turns solid.
+  - Content layer beside the pane or rail: CardStroke top and left, 8 px top-left corner (the
+    cut-out takes the pane fill). The header and pane drop their inner strokes there. The compact
+    header keeps its SurfaceStroke.
+  - Artwork-page scroll cost found and fixed. The compositor rescaled the 480 × 270 UltraBlur
+    bitmap on every header backdrop read. A second, empty background layer makes Chromium
+    raster it once. Album p95 on 1 CPU: 33.4 ms (previous commit) → 16.7–16.8 ms (`main` 16.8).
+    The header keeps its blur on artwork pages.
+  - Screenshots retaken (`docs/design-reference/materials-s5/{before,after,after-reduced-transparency}`).
+    Plan doc §6.1 updated.
+  - Both axe e2e specs share `e2e/utils/axe.ts`, which waits for finite animations first. With
+    plain fills, axe now resolves backgrounds and was reading text mid-fade.
+- **Verified**: `yarn ci`, vitest contrast gate (filter model checked against Chromium pixels),
+  Playwright `materials.spec.ts` 10 tests × 3 repeats, full e2e vs `main` by failing name
+  (0 newly failing), scroll probe `main` vs branch at 4 and 1 CPUs. Numbers are in the PR body.
+- **Open for PO**:
+  - Light Acrylic is unchanged (89 % luminosity). Light UltraBlur washes are pale (≥ ~227),
+    so there is little hue for it to carry.
+  - The header goes solid while a menu or flyout is open, so on artwork pages it loses its
+    hue for that time. The pane is unaffected.
+  - Brand text on a hovered list row is 4.37–4.49:1 and is not gated (PO accepted, noted).
+  - Tooltips stay solid (PO accepted).
+- **Live-verified**: no. Cloud runner, no LAN container, stubbed APIs only.

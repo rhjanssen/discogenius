@@ -1,7 +1,6 @@
 import { useLocation } from "react-router-dom";
 import { useEffect } from "react";
 import { Link, Title1, Body1, makeStyles, tokens } from "@fluentui/react-components";
-import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { useTheme } from "@/providers/themeContext";
 
 const useStyles = makeStyles({
@@ -36,14 +35,12 @@ const useStyles = makeStyles({
 
 const NotFound = () => {
   const location = useLocation();
-  const { setArtwork } = useUltraBlurContext();
   const { setBrandKeyColor } = useTheme();
   const styles = useStyles();
 
   useEffect(() => {
-    setArtwork(undefined);
     setBrandKeyColor(null);
-  }, [location.pathname, setArtwork, setBrandKeyColor]);
+  }, [location.pathname, setBrandKeyColor]);
 
   return (
     <div className={styles.root}>

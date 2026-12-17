@@ -33,8 +33,7 @@ import {
 } from "@fluentui/react-icons";
 import { useToast } from "@/hooks/useToast";
 import { useTheme } from "@/providers/themeContext";
-import { useUltraBlurContext } from "@/providers/UltraBlurContext";
-import { darkTheme, layerTokens, lightTheme } from "@/theme/theme";
+import { darkTheme, lightTheme } from "@/theme/theme";
 import type { AuthStatusContract } from "@contracts/auth";
 import { ProviderMark } from "@/components/ui/ProviderMark";
 
@@ -197,7 +196,7 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalL,
     padding: `clamp(${tokens.spacingVerticalXL}, 4vw, 48px)`,
     borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: layerTokens.colorLayerFill,
+    backgroundColor: tokens.colorNeutralBackground1,
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
     boxShadow: tokens.shadow16,
     textAlign: 'center',
@@ -252,7 +251,7 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalM,
     padding: `clamp(${tokens.spacingVerticalXL}, 4vw, 48px)`,
     borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: layerTokens.colorLayerFill,
+    backgroundColor: tokens.colorNeutralBackground1,
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
     boxShadow: tokens.shadow16,
     '@media (max-width: 900px)': {
@@ -514,8 +513,7 @@ const Auth = () => {
   } | null;
   const isAddingProvider = authNavigationState?.mode === "add-provider";
   const { toast } = useToast();
-  const { theme, setTheme, setBrandKeyColor } = useTheme();
-  const { setArtwork, isDarkMode } = useUltraBlurContext();
+  const { theme, setTheme, setBrandKeyColor, isDarkMode } = useTheme();
 
   const isLikelyNavigationAbort = (error: any) => {
     const failedFetch = String(error?.message || '').includes('Failed to fetch');
@@ -561,11 +559,10 @@ const Auth = () => {
     }
   }, []);
 
-  // Clear artwork and brand color on auth page (use logo colors)
+  // Use the logo brand colour on the auth page.
   useEffect(() => {
-    setArtwork(undefined);
     setBrandKeyColor(null);
-  }, [setArtwork, setBrandKeyColor]);
+  }, [setBrandKeyColor]);
 
   useEffect(() => {
     void loadStreamingProviders();

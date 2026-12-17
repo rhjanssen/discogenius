@@ -4,7 +4,7 @@
 
 body {
   margin: var(--spacingVerticalNone);
-  background-color: var(--colorNeutralBackground1);
+  background-color: var(--dg-fill-base);
   color: var(--colorNeutralForeground1);
   font-family: var(--fontFamilyBase);
   font-feature-settings: "rlig" 1, "calt" 1;
@@ -94,13 +94,5 @@ h6 {
 
   a {
     color: LinkText;
-  }
-}
-
-/* UltraBlur fallback: the base is flat, so the content layer goes opaque. */
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  :root,
-  .fui-FluentProvider {
-    --colorLayerFill: var(--colorNeutralBackground1) !important;
   }
 }

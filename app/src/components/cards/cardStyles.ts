@@ -3,6 +3,7 @@
  * Single source of truth for card visual design.
  */
 import { makeStyles, tokens } from "@fluentui/react-components";
+import { materialTokens } from "@/theme/theme";
 
 export const useCardStyles = makeStyles({
     // Card container
@@ -11,14 +12,13 @@ export const useCardStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        // WinUI CardBackgroundFill on Mica: light ~70% white, dark much more open.
-        // Alpha (not Alpha2) lets UltraBlur tint read through the card chrome.
-        backgroundColor: tokens.colorNeutralBackgroundAlpha,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
+        // WinUI card: translucent so the base tint (neutral or UltraBlur) shows.
+        backgroundColor: materialTokens.fillCard,
+        border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
         cursor: "default",
-        boxShadow: tokens.shadow4,
+        boxShadow: tokens.shadow2,
         transitionProperty: "background-color, border-color, box-shadow, transform",
         transitionDuration: tokens.durationFast,
         transitionTimingFunction: tokens.curveEasyEase,
@@ -46,8 +46,8 @@ export const useCardStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        backgroundColor: tokens.colorNeutralBackgroundAlpha,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
+        backgroundColor: materialTokens.fillCard,
+        border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
         cursor: "default",
@@ -74,8 +74,7 @@ export const useCardStyles = makeStyles({
         cursor: "pointer",
         "&:hover": {
             boxShadow: tokens.shadow8,
-            backgroundColor: tokens.colorNeutralBackgroundAlpha2,
-            border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke1Hover}`,
+            backgroundColor: materialTokens.fillCardTertiary,
             transform: "translateY(-2px)",
         },
         "&:active": {

@@ -705,7 +705,6 @@ const ArtistPage = () => {
   useArtworkBrandColor({
     artworkUrl: artistPictureFailed ? null : artistPictureUrl,
     deriveBrandFromArtwork: true,
-    ownsAmbience: true,
   });
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(
     artistPictureFailed ? null : artistPictureUrl,

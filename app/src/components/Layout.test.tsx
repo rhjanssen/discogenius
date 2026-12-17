@@ -15,7 +15,8 @@ vi.mock("@/components/ProviderAuthNotice", () => ({
   ProviderAuthNotice: () => null,
 }));
 
-vi.mock("@/ultrablur/UltraBlurBackground", () => ({
+vi.mock("@/ultrablur/UltraBlurBackground", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/ultrablur/UltraBlurBackground")>()),
   UltraBlurBackground: () => <div data-testid="ultrablur-background" />,
 }));
 
@@ -27,7 +28,6 @@ vi.mock("@/providers/UltraBlurContext", () => ({
       bottomLeft: "#334455",
       bottomRight: "#445566",
     },
-    isDarkMode: false,
   }),
 }));
 

@@ -3,6 +3,7 @@ import { FluentProvider, createCSSRuleFromTheme } from "@fluentui/react-componen
 import type { Theme, BrandVariants } from "@fluentui/react-components";
 import {
     buildDiscogeniusSearchUnderlineGradient,
+    buildMaterialCss,
     createDiscogeniusTheme,
     darkTheme,
     discogeniusAccentKeys,
@@ -101,7 +102,7 @@ export function FluentThemeProvider({
     };
 
     useEffect(() => {
-        const cssRule = createCSSRuleFromTheme(":root", fluentTheme);
+        const cssRule = createCSSRuleFromTheme(":root", fluentTheme) + buildMaterialCss(isDarkMode ? "dark" : "light");
         const styleId = "discogenius-fluent-theme";
         let styleTag = document.getElementById(styleId) as HTMLStyleElement | null;
         if (!styleTag) {
@@ -110,7 +111,7 @@ export function FluentThemeProvider({
             document.head.appendChild(styleTag);
         }
         styleTag.textContent = cssRule;
-    }, [fluentTheme]);
+    }, [fluentTheme, isDarkMode]);
 
     useEffect(() => {
         const root = document.documentElement;

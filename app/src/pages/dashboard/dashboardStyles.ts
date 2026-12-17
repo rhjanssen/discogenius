@@ -1,6 +1,7 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
 import { collectionRowPadding } from "@/components/ui/sharedLayoutStyles";
-import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
+import { cardSecondarySurfaceStyles, cardSurfaceStyles } from "@/theme/materials";
+import { materialTokens } from "@/theme/theme";
 
 export const useDashboardStyles = makeStyles({
     brandHeader: {
@@ -25,7 +26,7 @@ export const useDashboardStyles = makeStyles({
         color: tokens.colorBrandForeground1,
     },
     emptyState: {
-        ...layerSurfaceStyles,
+        ...cardSurfaceStyles,
         textAlign: "center",
         padding: tokens.spacingVerticalXXL,
         color: tokens.colorNeutralForeground3,
@@ -34,7 +35,6 @@ export const useDashboardStyles = makeStyles({
         alignItems: "center",
         gap: tokens.spacingVerticalM,
         borderRadius: tokens.borderRadiusMedium,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         overflow: "hidden",
     },
     emptyStateIcon: {
@@ -138,20 +138,18 @@ export const useDashboardStyles = makeStyles({
 
     // Queue styles
     queueCard: {
-        ...layerSurfaceStyles,
+        ...cardSurfaceStyles,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalS,
         borderRadius: tokens.borderRadiusMedium,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     },
     downloadList: {
-        ...layerSurfaceStyles,
+        ...cardSecondarySurfaceStyles,
         display: "flex",
         flexDirection: "column",
         borderRadius: tokens.borderRadiusMedium,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         // `overflow: hidden` makes this tall, growing list its own scroll
         // container even though it has no scrollbars. When another queue page
         // is appended, Chromium may anchor that inner container and clamp the
@@ -176,7 +174,7 @@ export const useDashboardStyles = makeStyles({
         transitionProperty: "background-color",
         transitionDuration: tokens.durationFaster,
         ":hover": {
-            backgroundColor: tokens.colorNeutralBackground1Hover,
+            backgroundColor: materialTokens.fillSubtleHover,
         },
         ":last-child": {
             borderBottom: "none",
@@ -214,7 +212,7 @@ export const useDashboardStyles = makeStyles({
         transitionProperty: "background-color",
         transitionDuration: tokens.durationFaster,
         ":hover": {
-            backgroundColor: tokens.colorNeutralBackground1Hover,
+            backgroundColor: materialTokens.fillSubtleHover,
         },
         ":last-child": {
             borderBottom: "none",
@@ -535,11 +533,10 @@ export const useDashboardStyles = makeStyles({
 
     // Activity styles
     activityList: {
-        ...layerSurfaceStyles,
+        ...cardSecondarySurfaceStyles,
         display: "flex",
         flexDirection: "column",
         borderRadius: tokens.borderRadiusMedium,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         overflow: "hidden",
     },
     activitySection: {
@@ -576,7 +573,7 @@ export const useDashboardStyles = makeStyles({
         transitionProperty: "background-color",
         transitionDuration: tokens.durationFaster,
         ":hover": {
-            backgroundColor: tokens.colorSubtleBackgroundHover,
+            backgroundColor: materialTokens.fillSubtleHover,
         },
         ":last-child": {
             borderBottom: "none",

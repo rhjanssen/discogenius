@@ -1,55 +1,57 @@
-import { useState, useMemo, ReactNode, useCallback, useRef } from 'react';
-import { getThemeDefaultColors, type UltraBlurColors } from '@/ultrablur/colors';
+import { useState, useMemo, ReactNode, useCallback, useEffect, useRef } from 'react';
+import type { UltraBlurColors } from '@/ultrablur/colors';
 import { useUltraBlur, seedUltraBlurColorCache } from '@/ultrablur/useUltraBlur';
 import { extractUltraBlurColorsFromImage, ultrablurSourceUrl } from '@/ultrablur/extractColorsFromImage';
 import { UltraBlurContext, type UltraBlurContextValue } from '@/providers/UltraBlurContext';
-import { useTheme } from '@/providers/themeContext';
 
 interface UltraBlurProviderProps {
   children: ReactNode;
 }
 
 /**
- * Provider for global UltraBlur background state
- * Manages the current artwork and extracted colors for the app background
- * Uses theme-aware default colors when no artwork is provided
+ * Global UltraBlur state. Only artwork pages show it: they claim the ambience
+ * while mounted (`claimAmbience`); with no claim the palette is `null` and the
+ * shell shows the neutral base.
  */
 export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
+  const [claims, setClaims] = useState(0);
   const [artworkUrl, setArtworkUrl] = useState<string | undefined>(undefined);
   // Hero onLoad can seed a palette for the same URL while useUltraBlur is still
   // loading cover-250 (or holding the previous page). Prefer the hero sample so
   // video thumbnails don't keep an artist/album blue ambience.
   const [heroOverride, setHeroOverride] = useState<{ url: string; colors: UltraBlurColors } | null>(null);
-  const { isDarkMode } = useTheme();
 
-  // Get theme-aware default colors — memoised so the reference stays stable
-  // and downstream effects don't re-fire on every render.
-  const defaultColors = useMemo(() => getThemeDefaultColors(isDarkMode), [isDarkMode]);
+  const { colors: extractedColors, isLoading } = useUltraBlur({ imageUrl: artworkUrl });
 
-  // Extract colors from current artwork (cache hit is instant after hero onLoad seeds it)
-  const { colors: extractedColors, isLoading } = useUltraBlur({
-    imageUrl: artworkUrl,
-    enabled: !!artworkUrl,
-  });
+  // Artist → album unmounts one claimant and mounts the next in the same
+  // commit, so `claims` never renders as 0 there and the artist palette holds
+  // until the album's is ready. Leaving for a neutral page drops the artwork,
+  // so the next artwork page starts from the neutral base, not a stale palette.
+  // Only on a drop to 0: on mount this effect runs after the page's own claim.
+  const previousClaimsRef = useRef(claims);
+  useEffect(() => {
+    const released = previousClaimsRef.current > 0 && claims === 0;
+    previousClaimsRef.current = claims;
+    if (!released) return;
+    setArtworkUrl(undefined);
+    setHeroOverride(null);
+  }, [claims]);
 
-  // Hold the last good palette across navigations while the next cover extracts
-  // (artist → album must not dip to theme-neutral defaults mid-flight).
-  const stickyColorsRef = useRef<UltraBlurColors>(defaultColors);
+  const heldColorsRef = useRef<UltraBlurColors | null>(null);
   const colors = useMemo(() => {
-    if (!artworkUrl) {
-      stickyColorsRef.current = defaultColors;
-      return defaultColors;
-    }
-    if (heroOverride && heroOverride.url === artworkUrl) {
-      stickyColorsRef.current = heroOverride.colors;
-      return heroOverride.colors;
-    }
-    if (isLoading) {
-      return stickyColorsRef.current;
-    }
-    stickyColorsRef.current = extractedColors;
-    return extractedColors;
-  }, [artworkUrl, extractedColors, defaultColors, heroOverride, isLoading]);
+    let next: UltraBlurColors | null;
+    if (claims === 0 || !artworkUrl) next = null;
+    else if (heroOverride && heroOverride.url === artworkUrl) next = heroOverride.colors;
+    else if (isLoading) next = heldColorsRef.current;
+    else next = extractedColors;
+    heldColorsRef.current = next;
+    return next;
+  }, [claims, artworkUrl, extractedColors, heroOverride, isLoading]);
+
+  const claimAmbience = useCallback(() => {
+    setClaims((count) => count + 1);
+    return () => setClaims((count) => count - 1);
+  }, []);
 
   const setArtwork = useCallback((url?: string) => {
     setHeroOverride((prev) => (prev && prev.url === url ? prev : null));
@@ -86,10 +88,10 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
   const value: UltraBlurContextValue = {
     colors,
     artworkUrl,
+    claimAmbience,
     setArtwork,
     setArtworkFromImage,
     isLoading,
-    isDarkMode,
   };
 
   return (

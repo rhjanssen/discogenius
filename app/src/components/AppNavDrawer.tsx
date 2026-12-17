@@ -33,6 +33,8 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
+import { acrylicFillStyles } from "@/theme/materials";
+import { materialTokens } from "@/theme/theme";
 import { navTree, resolveActiveNav, type NavBadgeKey, type NavEntry, type NavLeaf } from "./navRoutes";
 
 const LibraryIcon = bundleIcon(Library20Filled, Library20Regular);
@@ -58,8 +60,9 @@ const healthLabel: Record<HealthOverallStatusContract, string> = {
   unhealthy: "unhealthy",
 };
 
-// The pane sits on the UltraBlur base, so it and its rest-state items are
-// transparent (Mica-style). The overlay pane keeps Fluent's solid surface.
+// The inline pane and rail are Acrylic chrome, unblurred because only the
+// base is beneath them; the content layer's stroke draws their inner edge.
+// The overlay pane is a transient surface (theme/materials.ts).
 const useStyles = makeStyles({
   inlineDrawer: {
     width: "280px",
@@ -68,18 +71,15 @@ const useStyles = makeStyles({
     top: "var(--dg-app-bar-height, 48px)",
     height: "calc(100vh - var(--dg-app-bar-height, 48px))",
     alignSelf: "flex-start",
-    backgroundColor: tokens.colorTransparentBackground,
-    "@media (forced-colors: active)": {
-      borderRight: "1px solid CanvasText",
-    },
+    ...acrylicFillStyles,
   },
   overlayDrawer: {
     width: "280px",
   },
   transparentItem: {
     backgroundColor: tokens.colorTransparentBackground,
-    ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
-    ":active": { backgroundColor: tokens.colorSubtleBackgroundPressed },
+    ":hover": { backgroundColor: materialTokens.fillSubtleHover },
+    ":active": { backgroundColor: materialTokens.fillSubtlePressed },
   },
   drawerBody: {
     paddingTop: tokens.spacingVerticalXS,
@@ -102,13 +102,10 @@ const useStyles = makeStyles({
     alignSelf: "flex-start",
     boxSizing: "border-box",
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
-    backgroundColor: tokens.colorTransparentBackground,
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalXXS,
-    "@media (forced-colors: active)": {
-      borderRight: "1px solid CanvasText",
-    },
+    ...acrylicFillStyles,
   },
   railItem: {
     paddingLeft: tokens.spacingHorizontalM,
@@ -209,7 +206,7 @@ export function AppNavDrawer({ type, open, badges, onOpenChange }: AppNavDrawerP
   const styles = useStyles();
   const { selectedValue, selectedCategoryValue } = useActiveNav();
   const navigateTo = useNavigateTo(type === "overlay" ? () => onOpenChange(false) : undefined);
-  const itemClass = type === "inline" ? styles.transparentItem : undefined;
+  const itemClass = styles.transparentItem;
 
   const [openCategories, setOpenCategories] = useState<NavItemValue[]>(() =>
     selectedCategoryValue ? [selectedCategoryValue] : ["library"],

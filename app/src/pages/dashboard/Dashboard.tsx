@@ -49,7 +49,6 @@ import { LIBRARY_STATS_QUERY_KEY } from "@/hooks/useLibrary";
 import { useToast } from "@/hooks/useToast";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
-import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { useTheme } from "@/providers/themeContext";
 import {
     ACTIVITY_REFRESH_EVENT,
@@ -70,7 +69,7 @@ import {
     detailActionButtonRadiusStyles,
     detailActionMobileOverflowRowStyles,
 } from "@/components/media/detailActionStyles";
-import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
+import { cardSurfaceStyles } from "@/theme/materials";
 import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
 
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
@@ -198,12 +197,11 @@ const useStyles = makeStyles({
         color: "var(--dg-accent-videos)",
     },
     statCard: {
-        ...layerSurfaceStyles,
+        ...cardSurfaceStyles,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalXXS,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
     },
     statValue: {
         fontSize: tokens.fontSizeBase600,
@@ -340,7 +338,6 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
     const styles = useStyles();
     const { toast } = useToast();
     const navigate = useNavigate();
-    const { setArtwork } = useUltraBlurContext();
     const { setBrandKeyColor } = useTheme();
     const {
         isPaused: queueIsPaused,
@@ -364,11 +361,9 @@ const Dashboard = ({ initialTab }: { initialTab?: DashboardTab }) => {
         }
     }, [initialTab]);
 
-    // Match Library: default chromatic wash, not the previous artist/album UltraBlur.
     useEffect(() => {
-        setArtwork(undefined);
         setBrandKeyColor(null);
-    }, [setArtwork, setBrandKeyColor]);
+    }, [setBrandKeyColor]);
 
     useEffect(() => {
         sessionStorage.setItem(DASHBOARD_TAB_STORAGE_KEY, mobileTab);

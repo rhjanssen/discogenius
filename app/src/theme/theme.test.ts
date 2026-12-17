@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDiscogeniusSearchUnderlineGradient,
+  buildMaterialCss,
+  compositeFill,
   createDiscogeniusTheme,
+  getMaterialPalette,
   discogeniusAccentKeys,
   discogeniusAuxiliaryThemes,
   discogeniusOrangeTheme,
@@ -35,6 +38,15 @@ describe("Discogenius theme semantics", () => {
         expect(contrastRatio(theme.colorNeutralForegroundOnBrand, background)).toBeGreaterThanOrEqual(4.5);
       }
       expect(contrastRatio(theme.colorBrandForeground1, theme.colorNeutralBackground1)).toBeGreaterThanOrEqual(4.5);
+      // The neutral base, the content layer, cards and a hovered poster.
+      const palette = getMaterialPalette(mode);
+      const layer = compositeFill(palette.fillLayer, palette.fillBase.color);
+      const card = compositeFill(palette.fillCard, layer);
+      const hoveredPoster = compositeFill(palette.fillCardTertiary, layer);
+      const listContainer = compositeFill(palette.fillCardSecondary, layer);
+      for (const surface of [palette.fillBase.color, layer, card, listContainer, hoveredPoster]) {
+        expect(contrastRatio(theme.colorBrandForeground1, surface), `${theme.colorBrandForeground1} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 
@@ -76,5 +88,50 @@ describe("Discogenius theme semantics", () => {
     const theme = createDiscogeniusTheme(discogeniusOrangeTheme, mode);
     expect(theme.colorBrandBackgroundPressed).not.toBe(theme.colorBrandBackground);
     expect(theme.colorBrandBackgroundHover).not.toBe(theme.colorBrandBackground);
+  });
+});
+
+describe("material custom properties", () => {
+  const declarations = (css: string) =>
+    Object.fromEntries([...css.matchAll(/(--dg-[\w-]+):([^;]+);/g)].map((match) => [match[1], match[2]]));
+
+  it("emits the spec's WinUI fills per theme", () => {
+    const [dark] = buildMaterialCss("dark").split("@media");
+    const [light] = buildMaterialCss("light").split("@media");
+    expect(declarations(dark)).toMatchObject({
+      "--dg-fill-base": "#202020",
+      "--dg-fill-layer": "rgba(58, 58, 58, 0.3)",
+      "--dg-fill-card": "rgba(255, 255, 255, 0.05)",
+      "--dg-fill-card-secondary": "rgba(255, 255, 255, 0.03)",
+      "--dg-fill-smoke": "rgba(0, 0, 0, 0.3)",
+      "--dg-stroke-card": "rgba(0, 0, 0, 0.1)",
+      "--dg-stroke-surface": "rgba(117, 117, 117, 0.4)",
+      "--dg-material-acrylic-luminosity": "rgba(44, 44, 44, 0.38)",
+      "--dg-material-acrylic-pane-luminosity": "rgba(44, 44, 44, 0.5)",
+      "--dg-material-acrylic-filter": "blur(30px) contrast(50%) brightness(35%) saturate(300%)",
+    });
+    expect(declarations(light)).toMatchObject({
+      "--dg-fill-base": "#F3F3F3",
+      "--dg-fill-layer": "rgba(255, 255, 255, 0.5)",
+      "--dg-fill-card": "rgba(255, 255, 255, 0.7)",
+      "--dg-fill-card-secondary": "rgba(246, 246, 246, 0.5)",
+      "--dg-material-acrylic-luminosity": "rgba(252, 252, 252, 0.89)",
+      "--dg-material-acrylic-pane-luminosity": "rgba(252, 252, 252, 0.5)",
+      "--dg-material-acrylic-filter": "blur(30px) saturate(125%)",
+    });
+  });
+
+  it("flattens every translucent fill onto the solid base under reduced transparency", () => {
+    const [, reduced] = buildMaterialCss("dark").split("@media (prefers-reduced-transparency: reduce)");
+    expect(declarations(reduced)).toMatchObject({
+      // #FFFFFF at 5 % over #202020.
+      "--dg-fill-card": "#2B2B2B",
+      // #3A3A3A at 30 % over #202020.
+      "--dg-fill-layer": "#282828",
+      "--dg-material-acrylic-luminosity": "#2C2C2C",
+      "--dg-material-acrylic-pane-luminosity": "#2C2C2C",
+      "--dg-material-acrylic-tint": "transparent",
+    });
+    for (const value of Object.values(declarations(reduced))) expect(value).not.toMatch(/rgba/);
   });
 });

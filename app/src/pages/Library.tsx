@@ -60,7 +60,6 @@ import type { DataGridColumn } from "@/components/DataGrid";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { useTheme } from "@/providers/themeContext";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { api, type ArtistPolicy, type StreamingProviderStatus } from "@/services/api";
@@ -291,7 +290,6 @@ const Library = () => {
   const musicVideosEnabled = curationConfig?.include_videos === true;
   const { addToQueue, getProgressByProviderId } = useQueueStatus();
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const { setArtwork } = useUltraBlurContext();
   const activeSentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Filters - load from persisted settings
@@ -738,11 +736,10 @@ const Library = () => {
 
   const { setBrandKeyColor } = useTheme();
 
-  // Clear artwork and brand color when on library view (use logo colors)
+  // Leaving an artwork page restores the logo brand colour.
   useEffect(() => {
-    setArtwork(undefined);
     setBrandKeyColor(null);
-  }, [setArtwork, setBrandKeyColor]);
+  }, [setBrandKeyColor]);
 
   const activeInfiniteScroll = useMemo(() => {
     if (selectedTab === "albums") {

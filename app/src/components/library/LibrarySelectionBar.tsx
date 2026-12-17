@@ -1,6 +1,5 @@
 import type { ReactElement } from "react";
 import { Button, Badge, Overflow, OverflowItem, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { layerTokens } from "@/theme/theme";
 import { ActionOverflowMenu } from "@/components/overflow/ActionOverflowMenu";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { collectionActionSurfacePadding } from "@/components/ui/sharedLayoutStyles";
@@ -32,7 +31,7 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     flexWrap: "nowrap",
     padding: collectionActionSurfacePadding,
-    backgroundColor: layerTokens.colorLayerFill,
+    backgroundColor: tokens.colorNeutralBackground1,
     borderRadius: tokens.borderRadiusLarge,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     "@media (min-width: 600px)": {
