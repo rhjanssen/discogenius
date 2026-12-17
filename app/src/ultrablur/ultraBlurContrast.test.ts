@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { darkTheme, layerFillAlpha, lightTheme } from "@/theme/theme";
+import { darkTheme, lightTheme } from "@/theme/theme";
+import { acrylicOpacity, acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
 import type { UltraBlurColors } from "@/ultrablur/colors";
-import { getThemeDefaultColors } from "@/ultrablur/colors";
 import { ultraBlurWashExtremes } from "@/ultrablur/renderUltraBlurBitmap";
 
 const WCAG_AA_TEXT = 4.5;
@@ -33,7 +33,7 @@ function over(top: RGB, alpha: number, bottom: RGB): RGB {
 const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
 
 // Extreme artwork: blown-out white, crushed black, saturated primaries and
-// yellow (the brightest hue), plus mixed corners and the no-artwork default.
+// yellow (the brightest hue), plus mixed corners. There is no default palette.
 const palettes: Record<string, UltraBlurColors> = {
   white: uniform("#ffffff"),
   black: uniform("#000000"),
@@ -41,8 +41,6 @@ const palettes: Record<string, UltraBlurColors> = {
   red: uniform("#ff0000"),
   blue: uniform("#0000ff"),
   mixed: { topLeft: "#ffffff", topRight: "#000000", bottomLeft: "#ffff00", bottomRight: "#00ffff" },
-  defaultLight: getThemeDefaultColors(false),
-  defaultDark: getThemeDefaultColors(true),
 };
 
 const themes = [
@@ -55,22 +53,29 @@ function worstContrast(textHex: string, backgrounds: RGB[]): number {
   return Math.min(...backgrounds.map((background) => contrast(text, background)));
 }
 
+const textTokens = [
+  "colorNeutralForeground1",
+  "colorNeutralForeground2",
+  "colorNeutralForeground3",
+  "colorBrandForeground1",
+] as const;
+
+describe("text contrast on the neutral base and solid content layer", () => {
+  for (const { mode, theme } of themes) {
+    it(`${mode}: base (Background3) and cards (Background1)`, () => {
+      for (const surface of [theme.colorNeutralBackground3, theme.colorNeutralBackground1]) {
+        for (const token of textTokens) {
+          expect(worstContrast(theme[token], [hexToRgb(surface)]), `${token} on ${surface}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+        }
+      }
+    });
+  }
+});
+
 describe("text contrast over the worst-case UltraBlur", () => {
   for (const { mode, theme } of themes) {
     for (const [name, colors] of Object.entries(palettes)) {
       const washes = ultraBlurWashExtremes(colors, mode === "dark");
-      const layer = washes.map((wash) => over(hexToRgb(theme.colorNeutralBackground1), layerFillAlpha[mode], wash));
-
-      it(`${mode} / ${name}: neutral and brand text on the layer surface`, () => {
-        for (const token of [
-          "colorNeutralForeground1",
-          "colorNeutralForeground2",
-          "colorNeutralForeground3",
-          "colorBrandForeground1",
-        ] as const) {
-          expect(worstContrast(theme[token], layer), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
-        }
-      });
 
       // Header, nav pane and hero text sit on the bitmap with no layer (the
       // header scrim fades to 0 %), so they must pass on the raw wash.
@@ -80,5 +85,27 @@ describe("text contrast over the worst-case UltraBlur", () => {
         }
       });
     }
+  }
+});
+
+describe("text contrast on Acrylic over any backdrop", () => {
+  // Acrylic blurs whatever is beneath it: posters, the UltraBlur wash, or the
+  // neutral base. Bound it by flat extremes; a blur only averages them.
+  const backdrops = ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ffff"].map(hexToRgb);
+  // The grain is black-to-white turbulence at `noiseOpacity`.
+  const grain = [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }];
+
+  for (const { mode, theme } of themes) {
+    it(`${mode}: menu and flyout text`, () => {
+      const { luminosity, tint } = acrylicOpacity[mode];
+      const surfaces = backdrops.flatMap((backdrop) => {
+        const lit = over(hexToRgb(theme.colorNeutralBackground1), luminosity, backdrop);
+        const tinted = over(hexToRgb(theme.colorNeutralBackground3), tint, lit);
+        return [tinted, ...grain.map((g) => over(g, acrylicTokens.noiseOpacity, tinted))];
+      });
+      for (const token of textTokens) {
+        expect(worstContrast(theme[token], surfaces), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
   }
 });

@@ -2,10 +2,12 @@ import { createContext, useContext } from "react";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 
 export interface UltraBlurContextValue {
-  /** Current background colors */
-  colors: UltraBlurColors;
+  /** Artwork palette, or `null` for the neutral base (no artwork page, no artwork, or extraction failed). */
+  colors: UltraBlurColors | null;
   /** Optional artwork URL for blurred background layer */
   artworkUrl?: string;
+  /** An artwork page claims the ambience while mounted; returns the release. */
+  claimAmbience: () => () => void;
   /** Set the current artwork (triggers color extraction; uses cache when seeded) */
   setArtwork: (url?: string) => void;
   /**
@@ -15,8 +17,6 @@ export interface UltraBlurContextValue {
   setArtworkFromImage: (url: string, image: HTMLImageElement) => void;
   /** Loading state for color extraction */
   isLoading: boolean;
-  /** Whether the app is in dark mode */
-  isDarkMode: boolean;
 }
 
 export const UltraBlurContext = createContext<UltraBlurContextValue | undefined>(undefined);

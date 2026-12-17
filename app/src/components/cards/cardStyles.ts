@@ -11,10 +11,10 @@ export const useCardStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        // WinUI CardBackgroundFill on Mica: light ~70% white, dark much more open.
-        // Alpha (not Alpha2) lets UltraBlur tint read through the card chrome.
-        backgroundColor: tokens.colorNeutralBackgroundAlpha,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
+        // Content layer: a solid fill, so poster titles read the same on the
+        // neutral base and on UltraBlur (see theme/materials.ts).
+        backgroundColor: tokens.colorNeutralBackground1,
+        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
         cursor: "default",
@@ -46,8 +46,8 @@ export const useCardStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        backgroundColor: tokens.colorNeutralBackgroundAlpha,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
+        backgroundColor: tokens.colorNeutralBackground1,
+        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
         cursor: "default",
@@ -74,7 +74,7 @@ export const useCardStyles = makeStyles({
         cursor: "pointer",
         "&:hover": {
             boxShadow: tokens.shadow8,
-            backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+            backgroundColor: tokens.colorNeutralBackground1Hover,
             border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke1Hover}`,
             transform: "translateY(-2px)",
         },

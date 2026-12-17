@@ -5,7 +5,6 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { layerTokens } from "@/theme/theme";
 import { Edit20Regular } from "@fluentui/react-icons";
 import type { ReleaseGroupAvailability } from "@/hooks/useAlbumPage";
 import {
@@ -32,7 +31,7 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalM,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
     marginBottom: tokens.spacingVerticalM,
-    backgroundColor: layerTokens.colorLayerFill,
+    backgroundColor: tokens.colorNeutralBackground1,
     borderRadius: tokens.borderRadiusLarge,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha}`,
     boxShadow: tokens.shadow4,

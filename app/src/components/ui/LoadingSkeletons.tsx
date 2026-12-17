@@ -261,8 +261,8 @@ const useStyles = makeStyles({
     // Match useCardStyles `card` chrome (not a heavier custom glass mix).
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackgroundAlpha,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     boxShadow: tokens.shadow8,
   },
   mediaCardPreview: {
@@ -317,7 +317,7 @@ const useStyles = makeStyles({
     width: "100%",
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 60%, transparent)`,
+    backgroundColor: tokens.colorNeutralBackground1,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
   },
   dataGridHeader: {
@@ -424,7 +424,7 @@ const useStyles = makeStyles({
     flexDirection: "column",
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 60%, transparent)`,
+    backgroundColor: tokens.colorNeutralBackground1,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
   },
   // Mirrors dashboardStyles.downloadItem (Active queue rows).
@@ -485,7 +485,7 @@ const useStyles = makeStyles({
     flexDirection: "column",
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",
-    backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 60%, transparent)`,
+    backgroundColor: tokens.colorNeutralBackground1,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
   },
   // Mirrors dashboardStyles.activityItem (centered row, compact padding).

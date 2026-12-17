@@ -18,21 +18,20 @@ import GlobalSearch from "./GlobalSearch";
 import ScrollRestoration from "./ScrollRestoration";
 import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
 import { routeLabel } from "./navRoutes";
-import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
-import { renderUltraBlurDataUrl } from "@/ultrablur/renderUltraBlurBitmap";
-import { ultraBlurFallbackMedia } from "@/ultrablur/colors";
+import { UltraBlurBackground, UltraBlurLayers } from "@/ultrablur/UltraBlurBackground";
+import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
+import type { UltraBlurColors } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
 import { useTheme } from "@/providers/themeContext";
 import { darkTheme, lightTheme } from "@/theme/theme";
+import { baseLayerColor, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
 import {
   appBarHeightCssVariable,
   pageInsetTop,
   pageInsetTopDesktop,
 } from "@/components/ui/sharedLayoutStyles";
-
-const ultraBlurImageVariable = "--dg-ultrablur-image";
 
 /** React Router's BrowserRouter keeps the history index in `history.state.idx`. */
 function hasInAppHistory(): boolean {
@@ -75,21 +74,18 @@ function mixHex(a: string, b: string, t: number): string {
   });
 }
 
-function deriveStatusBarColor(
-  colors: { topLeft: string; topRight: string },
-  isDark: boolean,
-): string {
-  const top = mixHex(colors.topLeft, colors.topRight, 0.5);
-  const baseSurface = isDark
-    ? darkTheme.colorNeutralBackground3
-    : lightTheme.colorNeutralBackground1;
-  return mixHex(top, baseSurface, 0.65);
+function deriveStatusBarColor(colors: UltraBlurColors | null, isDark: boolean): string {
+  const baseSurface = (isDark ? darkTheme : lightTheme).colorNeutralBackground3;
+  if (!colors) return baseSurface;
+  return mixHex(mixHex(colors.topLeft, colors.topRight, 0.5), baseSurface, 0.65);
 }
 
 const useStyles = makeStyles({
   // Content scrolls under the sticky header, so it cannot be see-through.
-  // Instead it repaints the same UltraBlur bitmap, fixed to the viewport, so
-  // it reads as transparent (WinUI Mica Alt) with a top scrim for contrast.
+  // It repaints the base layer instead (WinUI Mica Alt): the neutral canvas
+  // plus the same crossfading UltraBlur layers, viewport-fixed and clipped to
+  // the header, with a top scrim for contrast. No backdrop blur, so a menu or
+  // search flyout opened over it is the only blur at that point.
   header: {
     position: "sticky",
     top: 0,
@@ -98,17 +94,23 @@ const useStyles = makeStyles({
     paddingLeft: "env(safe-area-inset-left)",
     paddingRight: "env(safe-area-inset-right)",
     display: "block",
-    backgroundColor: tokens.colorNeutralBackground2,
-    backgroundImage: `linear-gradient(to bottom, color-mix(in srgb, ${tokens.colorNeutralBackground1} 40%, transparent), transparent), var(${ultraBlurImageVariable}, none)`,
-    backgroundAttachment: "scroll, fixed",
-    backgroundSize: "100% 100%, cover",
-    backgroundPosition: "center",
-    [ultraBlurFallbackMedia]: {
-      backgroundImage: "none",
-    },
-    "@media (forced-colors: active)": {
+    backgroundColor: baseLayerColor,
+    [forcedColorsMedia]: {
       borderBottom: "1px solid CanvasText",
     },
+  },
+  headerBackdrop: {
+    position: "absolute",
+    inset: 0,
+    zIndex: -1,
+    pointerEvents: "none",
+    // clip-path, unlike overflow, also clips the viewport-fixed layers inside.
+    clipPath: "inset(0)",
+  },
+  headerScrim: {
+    position: "absolute",
+    inset: 0,
+    backgroundImage: `linear-gradient(to bottom, color-mix(in srgb, ${tokens.colorNeutralBackground1} 40%, transparent), transparent)`,
   },
   headerInner: {
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
@@ -293,6 +295,7 @@ const useStyles = makeStyles({
 });
 
 const Layout = () => {
+  useMaterialStaticStyles();
   const styles = useStyles();
   const location = useLocation();
   const appBarRef = useRef<HTMLElement | null>(null);
@@ -308,8 +311,9 @@ const Layout = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
-  const { colors, isDarkMode: ultraBlurIsDarkMode } = useUltraBlurContext();
+  const { colors } = useUltraBlurContext();
   const { isDarkMode } = useTheme();
+  const ultraBlurLayers = useUltraBlurLayers(colors, isDarkMode);
   const { stats } = useQueueStatus();
   const { unmappedFiles, health } = useNavBadges();
   const isAuthRoute = location.pathname === "/auth";
@@ -317,20 +321,10 @@ const Layout = () => {
     () => ({ queue: stats.downloading + stats.pending, unmapped: unmappedFiles, health }),
     [stats.downloading, stats.pending, unmappedFiles, health],
   );
-  const ultraBlurUrl = useMemo(
-    () => renderUltraBlurDataUrl(colors, ultraBlurIsDarkMode),
-    [colors, ultraBlurIsDarkMode],
-  );
   const inlinePane = breakpoint === "expanded" && paneExpanded;
   const showRail = breakpoint !== "compact" && !inlinePane;
   const compactSearch = breakpoint === "compact";
   const navExpanded = inlinePane || overlayOpen;
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (ultraBlurUrl) root.style.setProperty(ultraBlurImageVariable, `url("${ultraBlurUrl}")`);
-    else root.style.removeProperty(ultraBlurImageVariable);
-  }, [ultraBlurUrl]);
 
   useEffect(() => {
     setOverlayOpen(false);
@@ -353,13 +347,11 @@ const Layout = () => {
   useEffect(() => {
     if (!isStandaloneDisplayMode()) return;
     try {
-      setThemeColor(
-        deriveStatusBarColor({ topLeft: colors.topLeft, topRight: colors.topRight }, isDarkMode),
-      );
+      setThemeColor(deriveStatusBarColor(colors, isDarkMode));
     } catch (e) {
       console.warn("Failed to update theme-color:", e);
     }
-  }, [colors.topLeft, colors.topRight, isDarkMode]);
+  }, [colors, isDarkMode]);
 
   useEffect(() => {
     const el = appBarRef.current;
@@ -427,7 +419,7 @@ const Layout = () => {
   return (
     <>
       <ScrollRestoration />
-      <UltraBlurBackground colors={colors} isDarkMode={ultraBlurIsDarkMode} />
+      <UltraBlurBackground layers={ultraBlurLayers} />
       {!isAuthRoute ? (
         <a className={styles.skipLink} href="#main-content">
           Skip to main content
@@ -436,6 +428,10 @@ const Layout = () => {
       <div className={mergeClasses(styles.wrapper, isAuthRoute && styles.authWrapper)}>
         {!isAuthRoute ? (
           <header ref={appBarRef} className={styles.header}>
+            <div className={styles.headerBackdrop} aria-hidden="true">
+              <UltraBlurLayers layers={ultraBlurLayers} />
+              <div className={styles.headerScrim} />
+            </div>
             <div className={styles.headerInner}>
               {compactSearch && searchOpen ? (
                 <>

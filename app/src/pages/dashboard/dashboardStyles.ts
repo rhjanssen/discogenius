@@ -1,6 +1,6 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
 import { collectionRowPadding } from "@/components/ui/sharedLayoutStyles";
-import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
+import { layerSurfaceStyles } from "@/theme/materials";
 
 export const useDashboardStyles = makeStyles({
     brandHeader: {

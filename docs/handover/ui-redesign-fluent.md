@@ -259,31 +259,30 @@ in `StatusPage`).
 
 ## 6. Surface plane
 
-### 6.1 Material: UltraBlur in place of Mica and Acrylic
+### 6.1 Materials: neutral base, artwork UltraBlur, one Acrylic
 
-WinUI uses three materials. In 3.0 each gets an UltraBlur-era replacement:
+Revised by S5 (#262, PO direction 17 Dec): neutral by default, UltraBlur only from artwork,
+and Acrylic back for transient surfaces. Code: `app/src/theme/materials.ts`.
 
-| WinUI material | Role | 3.0 replacement | Why |
+| Surface | Material | Tokens | Reduced transparency / forced colors |
 |---|---|---|---|
-| **Mica** (base layer, tinted by the desktop wallpaper) | Window background behind nav and content | **UltraBlur** bitmap, tinted by the current artwork, full-viewport behind everything | Same job: a personal, low-detail base that tells you "where you are". It is already a static baked bitmap with no live blur (`renderUltraBlurBitmap.ts`), so like Mica it costs nothing per frame. |
-| **Mica Alt** (title bar / tabs) | Slightly stronger base under the header | Header and nav pane are transparent over UltraBlur, with a top scrim gradient (`colorNeutralBackground1` from 0 % to about 40 %) for search and logo contrast | Plexamp's header sits directly on the blur. A scrim makes it readable in light theme too. |
-| **Content layer fill** (LayerFillColorDefault + card stroke) | Lists, tables, settings | One "layer" surface: `colorNeutralBackground1` at about 70–85 % alpha (light) or 60–75 % (dark), with a `colorNeutralStroke2` 1 px stroke and an 8 px top radius. Use v9's alpha neutral tokens where they exist; otherwise add exactly one custom token in `theme/theme.ts`. | Text needs a predictable background. This replaces the 22 ad-hoc glass styles with one token. |
-| **Acrylic** (transient: menus, flyouts, drawers) | Surfaces above content | **Solid** Fluent surfaces (`colorNeutralBackground1`, shadow16/shadow28). **No `backdrop-filter`.** | A live blur over a full-viewport bitmap costs GPU time on every scroll frame and adds nothing over an already blurred base. Solid flyouts are always readable. |
-| **Smoke** (modal dim) | Behind dialogs | The Fluent `Dialog` backdrop, unchanged | Native. |
+| Base (Library, Activity, Settings, System, Auth) | Neutral Mica-like canvas | `colorNeutralBackground3` | Same (already solid) / `Canvas` |
+| Base (artist, album, video pages) | UltraBlur baked from the page's artwork, crossfading over the neutral base (Fluent `durationUltraSlow`, `curveEasyEase`); instant under reduced motion | Bake in `renderUltraBlurBitmap.ts` | Bitmap hidden, neutral base only |
+| Header (title bar) | Mica Alt: repaints the base (neutral + the same crossfading UltraBlur layers, clipped) with a 40 % `colorNeutralBackground1` top scrim. No blur. | `colorNeutralBackground3`, scrim | Bitmap hidden / `Canvas` + bottom stroke |
+| Inline nav pane and rail | Transparent on the base (WinUI Left-mode pane on Mica) | `colorTransparentBackground`, `colorSubtleBackgroundHover` | Base shows / `Canvas` + right stroke |
+| Overlay nav pane, menus, popovers, listboxes, search flyout | Acrylic: `blur(30px) saturate(125%)`, luminosity fill, tint, 2 % grain | `colorAcrylicLuminosity`, `colorAcrylicTint`, `acrylicTokens`, `shadow16` | `colorNeutralBackground1`, no blur / `Canvas` + `CanvasText` stroke |
+| Dialogs | Solid (WinUI ContentDialog) over the Fluent smoke | `colorNeutralBackground1`, `shadow64` | Fluent defaults |
+| Cards, settings groups, tables, skeletons | Solid content layer | `colorNeutralBackground1`, `colorNeutralStroke2`, `borderRadiusXLarge` | Fluent defaults |
 
 Rules:
-- **UltraBlur is visible on the hero area, the header, the nav pane and the player.**
-  Collection pages show it only as the base tint behind the layer surface. Settings and System
-  use the default palette via `setArtwork(undefined)`. `SettingsPage` already does this;
-  `StatusPage` does not yet.
-- **One `UltraBlurBackground`**, owned by the shell. Pages only declare their artwork via
-  `useUltraBlurHero`.
-- **Reduced transparency and forced colors**: under `prefers-reduced-transparency` or
-  `forced-colors: active`, skip the bitmap and use `colorNeutralBackground2` as the base. The
-  layer surface becomes opaque.
-- **Contrast gate**: every text token over UltraBlur must meet 4.5:1 against the worst-case
-  corner colour. Add a unit test that bakes extreme palettes (white, black, saturated yellow)
-  and checks the scrim and layer alpha.
+- **No default palette.** `UltraBlurContext.colors` is `null` unless an artwork page has claimed the
+  ambience (`useArtworkBrandColor` → `claimAmbience`) and its artwork palette is known. Artist →
+  album holds the artist palette until the album's is ready; leaving for a neutral page fades out.
+- **At most one backdrop blur under any point.** Only transient surfaces blur; chrome does not.
+  A transient surface opened over another one goes solid (`:has` rule in `materials.ts`).
+- **One `UltraBlurBackground`**, owned by the shell. Pages only declare their artwork.
+- **Contrast gate**: `ultraBlurContrast.test.ts` checks text tokens on the neutral base, on
+  cards, on raw UltraBlur (extreme palettes) and on Acrylic over a worst-case backdrop.
 
 ### 6.2 Colour and accent
 
@@ -346,12 +345,12 @@ The Fluent 2 type ramp through the v9 text components, with no custom font sizes
 - A page entrance is a 4 px slide-up with a fade.
 - Poster to hero uses a connected animation through the View Transitions API where it is
   supported, and an instant change elsewhere.
-- UltraBlur cross-fades (already implemented).
+- UltraBlur cross-fades in from and out to the neutral base, and between artworks.
 - Under `prefers-reduced-motion`, nothing moves (already respected in `index.css`).
 
 ### 6.7 Performance budget (surface)
 
-- No `backdrop-filter` anywhere (§6.1).
+- `backdrop-filter` only on transient Acrylic surfaces, never two stacked (§6.1).
 - Virtualize any list or grid that can pass 200 items: library grids, tracks, queue, history.
 - Images use the existing `/media-cover` size variants: grid 250 px, hero 500–1000 px.
 - The UltraBlur bake stays at most one per artwork per theme (it is memoised today).

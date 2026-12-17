@@ -7,48 +7,44 @@ interface UseArtworkBrandColorOptions {
   /**
    * Cover URL for ambience.
    * - string: apply this artwork
-   * - null: page resolved and has no cover — clear to theme defaults when ownsAmbience
-   * - undefined: still loading — hold the previous page's ultrablur (no neutral dip)
+   * - null: page resolved and has no cover — fade to the neutral base
+   * - undefined: still loading — hold the previous artwork page's UltraBlur (no neutral dip)
    */
   artworkUrl?: string | null;
   brandKeyColor?: string | null;
   deriveBrandFromArtwork?: boolean;
-  /**
-   * When true (album/artist/video detail), clear ambience only once artwork is
-   * known missing (`null`). While `artworkUrl` is `undefined` (data still
-   * loading), keep the previous blur so artist→album does not flash neutral.
-   * List/dashboard pages leave this false.
-   */
-  ownsAmbience?: boolean;
 }
 
+/**
+ * For artwork pages (artist, album, video): claims the UltraBlur ambience while
+ * mounted and drives it and the brand colour from the page's artwork.
+ */
 export function useArtworkBrandColor({
   artworkUrl,
   brandKeyColor,
   deriveBrandFromArtwork = false,
-  ownsAmbience = false,
 }: UseArtworkBrandColorOptions): string | null {
-  const { setArtwork, colors } = useUltraBlurContext();
+  const { claimAmbience, setArtwork, colors } = useUltraBlurContext();
   const { setBrandKeyColor } = useTheme();
+
+  useEffect(() => claimAmbience(), [claimAmbience]);
 
   useEffect(() => {
     if (artworkUrl) {
       setArtwork(artworkUrl);
       return;
     }
-    // Only clear when the page has settled with no cover. `undefined` means
-    // still loading — hold the prior page's ultrablur until the new cover is ready.
-    if (ownsAmbience && artworkUrl === null) {
+    if (artworkUrl === null) {
       setArtwork(undefined);
     }
-  }, [artworkUrl, ownsAmbience, setArtwork]);
+  }, [artworkUrl, setArtwork]);
 
   const resolvedBrandColor = useMemo(() => {
     if (brandKeyColor) {
       return brandKeyColor;
     }
 
-    if (deriveBrandFromArtwork && artworkUrl) {
+    if (deriveBrandFromArtwork && artworkUrl && colors) {
       return dominantUltraBlurColor(colors);
     }
 
@@ -56,11 +52,11 @@ export function useArtworkBrandColor({
   }, [artworkUrl, brandKeyColor, colors, deriveBrandFromArtwork]);
 
   useEffect(() => {
-    if (!ownsAmbience || artworkUrl === undefined) {
+    if (artworkUrl === undefined) {
       return;
     }
     setBrandKeyColor(resolvedBrandColor);
-  }, [artworkUrl, ownsAmbience, resolvedBrandColor, setBrandKeyColor]);
+  }, [artworkUrl, resolvedBrandColor, setBrandKeyColor]);
 
   return resolvedBrandColor;
 }

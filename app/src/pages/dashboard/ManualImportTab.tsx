@@ -36,7 +36,7 @@ import { DataGrid, type DataGridColumn } from '@/components/DataGrid';
 import { MediaTypeBadge } from '@/components/ui/MediaTypeBadge';
 import { EmptyState } from '@/components/ui/ContentState';
 import { DataGridSkeleton } from '@/components/ui/LoadingSkeletons';
-import { layerSurfaceStyles } from '@/components/ui/layerSurfaceStyles';
+import { layerSurfaceStyles } from '@/theme/materials';
 import { useDelayedVisible } from '@/hooks/useDelayedVisible';
 import { useGlobalEvents } from '@/hooks/useGlobalEvents';
 import { useSelectableCollection } from '@/hooks/useSelectableCollection';
@@ -128,7 +128,6 @@ const useStyles = makeStyles({
         flexWrap: 'wrap',
         padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
         ...layerSurfaceStyles,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 72%, transparent)`,
         borderRadius: tokens.borderRadiusLarge,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     },
@@ -181,7 +180,6 @@ const useStyles = makeStyles({
     },
     tableShell: {
         ...layerSurfaceStyles,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 72%, transparent)`,
         borderRadius: tokens.borderRadiusLarge,
         width: '100%',
         maxWidth: '100%',

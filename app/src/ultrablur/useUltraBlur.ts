@@ -1,14 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
-import { UltraBlurColors, getThemeDefaultColors } from '@/ultrablur/colors';
+import type { UltraBlurColors } from '@/ultrablur/colors';
 import { extractUltraBlurColorsFromImage, ultrablurSourceUrl } from '@/ultrablur/extractColorsFromImage';
 
 interface UseUltraBlurOptions {
   imageUrl?: string;
-  enabled?: boolean;
 }
 
 interface UseUltraBlurResult {
-  colors: UltraBlurColors;
+  /** `null` until a palette is extracted, and when there is no artwork or extraction fails. */
+  colors: UltraBlurColors | null;
   isLoading: boolean;
   error: Error | null;
 }
@@ -35,51 +35,17 @@ export function seedUltraBlurColorCache(imageUrl: string, colors: UltraBlurColor
  * Prefer seeding via setArtworkFromImage on hero onLoad (and complete-ref);
  * this hook only loads the image when only a URL is available.
  */
-export function useUltraBlur({
-  imageUrl,
-  enabled = true,
-}: UseUltraBlurOptions = {}): UseUltraBlurResult {
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    return document.documentElement.classList.contains('dark') ||
-      (!document.documentElement.classList.contains('light') &&
-       window.matchMedia('(prefers-color-scheme: dark)').matches);
-  });
-
-  const [colors, setColors] = useState<UltraBlurColors>(() => getThemeDefaultColors(isDarkMode));
+export function useUltraBlur({ imageUrl }: UseUltraBlurOptions = {}): UseUltraBlurResult {
+  const [colors, setColors] = useState<UltraBlurColors | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const abortRef = useRef(0);
 
   useEffect(() => {
-    const checkTheme = () => {
-      const isDark = document.documentElement.classList.contains('dark') ||
-        (!document.documentElement.classList.contains('light') &&
-         window.matchMedia('(prefers-color-scheme: dark)').matches);
-      setIsDarkMode(isDark);
-    };
-
-    const observer = new MutationObserver(checkTheme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-    });
-
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    mediaQuery.addEventListener('change', checkTheme);
-
-    return () => {
-      observer.disconnect();
-      mediaQuery.removeEventListener('change', checkTheme);
-    };
-  }, []);
-
-  useEffect(() => {
-    const defaultColors = getThemeDefaultColors(isDarkMode);
     const generation = ++abortRef.current;
 
-    if (!imageUrl || !enabled) {
-      setColors(defaultColors);
+    if (!imageUrl) {
+      setColors(null);
       setIsLoading(false);
       setError(null);
       return;
@@ -88,15 +54,14 @@ export function useUltraBlur({
     // Same URL as the hero so a cache/HTTP hit is shared (no cover-250 detour).
     const loadUrl = ultrablurSourceUrl(imageUrl);
 
-    if (colorCache.has(cacheKey(imageUrl)) || colorCache.has(cacheKey(loadUrl))) {
-      setColors(colorCache.get(cacheKey(imageUrl)) ?? colorCache.get(cacheKey(loadUrl))!);
+    const cached = colorCache.get(cacheKey(imageUrl)) ?? colorCache.get(cacheKey(loadUrl));
+    if (cached) {
+      setColors(cached);
       setIsLoading(false);
       setError(null);
       return;
     }
 
-    // Keep the previous palette visible while the new cover loads — do not
-    // snap to theme defaults between artist/album/video navigations.
     setIsLoading(true);
     setError(null);
 
@@ -111,12 +76,11 @@ export function useUltraBlur({
       if (extracted) {
         colorCache.set(cacheKey(imageUrl), extracted);
         colorCache.set(cacheKey(loadUrl), extracted);
-        setColors(extracted);
         setError(null);
       } else {
-        setColors(defaultColors);
         setError(err || new Error("Failed to extract UltraBlur colors"));
       }
+      setColors(extracted);
       setIsLoading(false);
     };
 
@@ -135,7 +99,7 @@ export function useUltraBlur({
       img.onload = null;
       img.onerror = null;
     };
-  }, [imageUrl, enabled, isDarkMode]);
+  }, [imageUrl]);
 
   return { colors, isLoading, error };
 }

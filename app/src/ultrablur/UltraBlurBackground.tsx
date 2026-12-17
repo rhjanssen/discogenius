@@ -1,168 +1,59 @@
-import { makeStyles, shorthands, tokens } from "@fluentui/react-components";
-import { UltraBlurColors, ultraBlurFallbackMedia } from "@/ultrablur/colors";
-import { renderUltraBlurDataUrl } from "@/ultrablur/renderUltraBlurBitmap";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { makeStyles, tokens } from "@fluentui/react-components";
+import { baseLayerColor, reducedTransparencyMedia } from "@/theme/materials";
+import { ULTRABLUR_FADE_MS, type UltraBlurLayer } from "@/ultrablur/useUltraBlurLayers";
 
 const useStyles = makeStyles({
-  container: {
+  base: {
     position: "fixed",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    inset: 0,
     zIndex: 0,
     pointerEvents: "none",
-    backgroundColor: tokens.colorNeutralBackground2,
-    ...shorthands.overflow("hidden"),
+    backgroundColor: baseLayerColor,
+    overflow: "hidden",
   },
   layer: {
-    position: "absolute",
+    position: "fixed",
     inset: 0,
+    pointerEvents: "none",
     backgroundSize: "cover",
     backgroundPosition: "center",
-    // No CSS filter/vignette — blur + smoked dim are baked into the bitmap.
-    // No overscale: that was only hiding transparent bake edges and exaggerated the edge halo.
+    // Blur and the smoked dim are baked into the bitmap: no CSS filter here.
+    transitionProperty: "opacity",
+    transitionDuration: `${ULTRABLUR_FADE_MS}ms`,
+    transitionTimingFunction: tokens.curveEasyEase,
     willChange: "opacity",
     "@media (prefers-reduced-motion: reduce)": {
+      transitionDuration: "0ms",
       willChange: "auto",
     },
-    [ultraBlurFallbackMedia]: {
+    [reducedTransparencyMedia]: {
       display: "none",
     },
   },
 });
 
-interface UltraBlurBackgroundProps {
-  colors: UltraBlurColors;
-  isDarkMode: boolean;
-  transitionDuration?: number;
+export function UltraBlurLayers({ layers }: { layers: UltraBlurLayer[] }) {
+  const styles = useStyles();
+  return (
+    <>
+      {layers.map((layer) => (
+        <div
+          key={layer.id}
+          data-ultrablur-layer=""
+          className={styles.layer}
+          style={{ backgroundImage: `url("${layer.url}")`, opacity: layer.visible ? 1 : 0 }}
+        />
+      ))}
+    </>
+  );
 }
 
-export function UltraBlurBackground(props: UltraBlurBackgroundProps) {
+/** The base layer: the neutral Fluent canvas, with the artwork UltraBlur fading over it. */
+export function UltraBlurBackground({ layers }: { layers: UltraBlurLayer[] }) {
   const styles = useStyles();
-
-  const [frontUrl, setFrontUrl] = useState<string | null>(null);
-  const [backUrl, setBackUrl] = useState<string | null>(null);
-  const [frontVisible, setFrontVisible] = useState(true);
-  const [skipTransition, setSkipTransition] = useState(false);
-
-  const frontRef = useRef<string | null>(null);
-  const cleanupTimerRef = useRef<number | null>(null);
-  const reduceMotion = typeof window !== "undefined"
-    && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-  useEffect(() => {
-    frontRef.current = frontUrl;
-  }, [frontUrl]);
-
-  useEffect(() => {
-    return () => {
-      if (cleanupTimerRef.current) {
-        window.clearTimeout(cleanupTimerRef.current);
-      }
-    };
-  }, []);
-
-  const { colors, isDarkMode } = props;
-  const transitionMs = props.transitionDuration ?? 500;
-
-  // One-shot bake: static PNG with blur + smoked dim already in the pixels.
-  const imageUrl = useMemo(
-    () => renderUltraBlurDataUrl(colors, isDarkMode),
-    [colors, isDarkMode],
-  );
-
-  useEffect(() => {
-    if (!imageUrl) return;
-    let cancelled = false;
-    const previousFront = frontRef.current;
-
-    function startCrossfade() {
-      if (cancelled || !imageUrl) return;
-
-      if (previousFront && previousFront !== imageUrl) {
-        setBackUrl(previousFront);
-      }
-
-      if (reduceMotion) {
-        setBackUrl(null);
-        setFrontUrl(imageUrl);
-        setFrontVisible(true);
-        setSkipTransition(true);
-        return;
-      }
-
-      setSkipTransition(true);
-      setFrontVisible(false);
-      setFrontUrl(imageUrl);
-
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (cancelled) return;
-          setSkipTransition(false);
-          setFrontVisible(true);
-        });
-      });
-
-      if (cleanupTimerRef.current) {
-        window.clearTimeout(cleanupTimerRef.current);
-      }
-      cleanupTimerRef.current = window.setTimeout(() => {
-        if (!cancelled) setBackUrl(null);
-      }, transitionMs + 50);
-    }
-
-    // Data URLs from our bake are already in memory — skip Image.decode latency.
-    if (imageUrl.startsWith("data:")) {
-      startCrossfade();
-    } else {
-      const img = new Image();
-      img.src = imageUrl;
-      if (typeof img.decode === "function") {
-        img.decode().then(startCrossfade).catch(() => {
-          if (img.complete) startCrossfade();
-          else {
-            img.onload = startCrossfade;
-            img.onerror = startCrossfade;
-          }
-        });
-      } else if (img.complete) {
-        startCrossfade();
-      } else {
-        img.onload = startCrossfade;
-        img.onerror = startCrossfade;
-      }
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [imageUrl, reduceMotion, transitionMs]);
-
   return (
-    <div className={styles.container}>
-      {backUrl && (
-        <div
-          className={styles.layer}
-          style={{
-            backgroundImage: `url("${backUrl}")`,
-            opacity: 1,
-          }}
-        />
-      )}
-
-      {frontUrl && (
-        <div
-          className={styles.layer}
-          style={{
-            backgroundImage: `url("${frontUrl}")`,
-            opacity: frontVisible ? 1 : 0,
-            transition: skipTransition
-              ? "none"
-              : `opacity ${transitionMs}ms ease-in-out`,
-          }}
-        />
-      )}
+    <div className={styles.base} data-testid="app-base-layer" aria-hidden="true">
+      <UltraBlurLayers layers={layers} />
     </div>
   );
 }

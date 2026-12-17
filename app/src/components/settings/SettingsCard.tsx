@@ -1,6 +1,6 @@
 import { Card, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import type { ReactNode } from "react";
-import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
+import { layerSurfaceStyles } from "@/theme/materials";
 
 interface SettingsCardProps {
     children: ReactNode;
@@ -19,8 +19,7 @@ const useStyles = makeStyles({
 });
 
 /**
- * Fluent Card shell for settings groups. Uses the shared glass surface so
- * cards sit consistently over UltraBlur / page chrome.
+ * Fluent Card shell for settings groups, on the shared solid content layer.
  */
 export const SettingsCard = ({ children, className }: SettingsCardProps) => {
     const styles = useStyles();

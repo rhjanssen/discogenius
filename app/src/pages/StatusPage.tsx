@@ -27,7 +27,7 @@ import {
   bundleIcon
 } from "@fluentui/react-icons";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { layerSurfaceStyles } from "@/components/ui/layerSurfaceStyles";
+import { layerSurfaceStyles } from "@/theme/materials";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";

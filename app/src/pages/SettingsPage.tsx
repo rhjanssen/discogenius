@@ -22,7 +22,6 @@ import { useProviderConnection } from "@/hooks/useProviderConnection";
 import { useUserSettings } from "@/hooks/useUserSettings";
 import { useAppAuth } from "@/providers/appAuthContext";
 import { useTheme } from "@/providers/themeContext";
-import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/services/api";
@@ -245,7 +244,6 @@ const SettingsPage = () => {
     });
     const { isAuthActive, signOut } = useAppAuth();
     const { theme, setTheme, setBrandKeyColor } = useTheme();
-    const { setArtwork } = useUltraBlurContext();
     const [monitoringConfig, setMonitoringConfig] = useState<MonitoringConfigContract | null>(null);
     const [monitoringStatus, setMonitoringStatus] = useState<Pick<MonitoringStatusResponseContract, "running" | "checking">>({
         running: false,
@@ -313,11 +311,9 @@ const SettingsPage = () => {
         }
     }, [contentReady]);
 
-    // Match Library: default chromatic wash, not the artist/album UltraBlur.
     useEffect(() => {
-        setArtwork(undefined);
         setBrandKeyColor(null);
-    }, [setArtwork, setBrandKeyColor]);
+    }, [setBrandKeyColor]);
 
     useEffect(() => {
         void fetchConfigs();

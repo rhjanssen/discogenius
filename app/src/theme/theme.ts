@@ -1,6 +1,7 @@
 import { createLightTheme, createDarkTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
 import { rgba } from "@/ultrablur/color";
+import { acrylicOpacity } from "@/theme/materials";
 
 export const discogeniusLogoColor = {
     Orange: "#fc7134",
@@ -171,26 +172,25 @@ export const tidalBadgeColorLight = {
     SpatialBackground: "#ededed",
 } as const;
 
-/**
- * WinUI LayerFillColorDefault over UltraBlur: `colorNeutralBackground1` at this
- * opacity. The UltraBlur contrast test gates these values.
- */
-export const layerFillAlpha = { light: 0.85, dark: 0.7 } as const;
+/** Custom theme tokens: Fluent ships no Acrylic fills for web. See `theme/materials.ts`. */
+export type DiscogeniusTheme = Theme & { colorAcrylicLuminosity: string; colorAcrylicTint: string };
 
-/** The one custom token: Fluent ships no alpha step of Background1 at layer opacity. */
-export type DiscogeniusTheme = Theme & { colorLayerFill: string };
-
-export const layerTokens = { colorLayerFill: "var(--colorLayerFill)" } as const;
-
-function withLayerFill(theme: Theme, mode: "light" | "dark"): DiscogeniusTheme {
-    return { ...theme, colorLayerFill: rgba(theme.colorNeutralBackground1, layerFillAlpha[mode]) };
+function withAcrylic(theme: Theme, mode: "light" | "dark"): DiscogeniusTheme {
+    const opacity = acrylicOpacity[mode];
+    return {
+        ...theme,
+        colorAcrylicLuminosity: rgba(theme.colorNeutralBackground1, opacity.luminosity),
+        colorAcrylicTint: rgba(theme.colorNeutralBackground3, opacity.tint),
+    };
 }
 
 // Keep Fluent's distinct text, fill and interaction steps. Making all of them
 // the bright logo color drops white button labels below readable contrast.
+// Light brand text sits on the neutral base (Background3) and on Acrylic, not
+// only on white, so it takes one step darker than Fluent's brand[80].
 export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "dark"): DiscogeniusTheme {
-    if (mode === "light") return withLayerFill(createLightTheme(brand), mode);
-    return withLayerFill({
+    if (mode === "light") return withAcrylic({ ...createLightTheme(brand), colorBrandForeground1: brand[70] }, mode);
+    return withAcrylic({
         ...createDarkTheme(brand),
         colorBrandForeground1: brand[110],
         colorBrandForeground2: brand[120],

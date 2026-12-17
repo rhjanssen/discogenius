@@ -33,6 +33,7 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
+import { acrylicSurfaceStyles } from "@/theme/materials";
 import { navTree, resolveActiveNav, type NavBadgeKey, type NavEntry, type NavLeaf } from "./navRoutes";
 
 const LibraryIcon = bundleIcon(Library20Filled, Library20Regular);
@@ -58,8 +59,9 @@ const healthLabel: Record<HealthOverallStatusContract, string> = {
   unhealthy: "unhealthy",
 };
 
-// The pane sits on the UltraBlur base, so it and its rest-state items are
-// transparent (Mica-style). The overlay pane keeps Fluent's solid surface.
+// The inline pane and rail sit on the base layer, so they and their rest-state
+// items are transparent (WinUI: the Left-mode pane is on Mica). The overlay
+// pane is a light-dismiss surface over content, so it is Acrylic.
 const useStyles = makeStyles({
   inlineDrawer: {
     width: "280px",
@@ -75,6 +77,7 @@ const useStyles = makeStyles({
   },
   overlayDrawer: {
     width: "280px",
+    ...acrylicSurfaceStyles,
   },
   transparentItem: {
     backgroundColor: tokens.colorTransparentBackground,
@@ -209,7 +212,7 @@ export function AppNavDrawer({ type, open, badges, onOpenChange }: AppNavDrawerP
   const styles = useStyles();
   const { selectedValue, selectedCategoryValue } = useActiveNav();
   const navigateTo = useNavigateTo(type === "overlay" ? () => onOpenChange(false) : undefined);
-  const itemClass = type === "inline" ? styles.transparentItem : undefined;
+  const itemClass = styles.transparentItem;
 
   const [openCategories, setOpenCategories] = useState<NavItemValue[]>(() =>
     selectedCategoryValue ? [selectedCategoryValue] : ["library"],

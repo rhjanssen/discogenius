@@ -5,7 +5,6 @@ import {
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
-import { layerTokens } from "@/theme/theme";
 import {
   Pause24Filled,
   Play24Regular,
@@ -42,7 +41,7 @@ const useStyles = makeStyles({
         alignItems: "center",
         gap: tokens.spacingHorizontalS,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-        backgroundColor: layerTokens.colorLayerFill,
+        backgroundColor: tokens.colorNeutralBackground1,
         borderRadius: tokens.borderRadiusMedium,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
         boxShadow: tokens.shadow4,

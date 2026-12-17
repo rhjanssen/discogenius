@@ -36,6 +36,7 @@ import { navigateToVideo } from "@/utils/videoNavigation";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { OPEN_SEARCH_EVENT, dispatchActivityRefresh, dispatchLibraryUpdated } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
+import { acrylicSurfaceStyles } from "@/theme/materials";
 
 const Add24 = bundleIcon(Add24Filled, Add24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
@@ -139,7 +140,7 @@ const useStyles = makeStyles({
     },
     resultsContainer: {
         position: "fixed",
-        backgroundColor: tokens.colorNeutralBackground2,
+        ...acrylicSurfaceStyles,
         boxShadow: tokens.shadow16,
         borderRadius: tokens.borderRadiusLarge,
         zIndex: 1000,

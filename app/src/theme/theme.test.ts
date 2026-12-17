@@ -35,6 +35,7 @@ describe("Discogenius theme semantics", () => {
         expect(contrastRatio(theme.colorNeutralForegroundOnBrand, background)).toBeGreaterThanOrEqual(4.5);
       }
       expect(contrastRatio(theme.colorBrandForeground1, theme.colorNeutralBackground1)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.colorBrandForeground1, theme.colorNeutralBackground3)).toBeGreaterThanOrEqual(4.5);
     }
   });
 
