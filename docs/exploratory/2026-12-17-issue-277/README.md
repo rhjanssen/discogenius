@@ -4,6 +4,18 @@ Findings only; no product code was changed. Each finding is filed as its own
 follow-up issue (linked from the #277 comment). Screenshots in this folder are
 referenced by those issues.
 
+## Filed issues
+| # | Severity | Finding |
+|---|---|---|
+| #278 | P1 | Album page shows "Monitored" and "Unmonitored by you"; disabled-library rows count in some readers (also Videos tab vs `/stats`) |
+| #279 | P1 | Naming template accepts unterminated tokens and saves them; unsaved edits dropped on navigation |
+| #281 | P1 | False-empty states: catalog failure → "No results"; empty-library local search 500s and double-calls the catalog; unmapped 500 → empty |
+| #280 | P2 | Relative library paths accepted; env path overrides invisible in Settings |
+| #282 | P2 | Offline skeletons forever; Settings no recovery / no Retry |
+| #283 | P2 | Tracks/Videos scroll jank, unbounded DOM, 250–300 ms per Tracks page |
+| #284 | P2 | Unnamed progress bars (axe), dialog focus not restored, no arrow-key search navigation |
+| #285 | P3 | Batch: Google Fonts request, pause no-op, broken search image, naming, icon semantics, console warning, remove without confirm |
+
 ## Environment
 - Build: `yarn build` at `b07594c5` (main at the time). API served the built
   app (`node api/dist/index.js`) with `DISCOGENIUS_DISABLE_DOWNLOADS=1`,
@@ -17,7 +29,7 @@ referenced by those issues.
   refuses every non-loopback socket and DNS lookup and logs the attempt. During
   the pass it blocked `api.lidarr.audio:443` (catalog search, 30 attempts)
   and `api.github.com:443` (update check, 2). In the browser, Playwright aborted
-  every non-loopback request; the only one was `fonts.googleapis.com` (see #H).
+  every non-loopback request; the only one was `fonts.googleapis.com` (see #285).
   No live provider or metadata call succeeded. `live-smoke.yml` was not touched.
 - Playwright 1.58 headless Chromium on a shared CI runner (no GPU), widths
   400 / 1280 / 1440 px, light and dark (`discogenius-theme` localStorage key +
