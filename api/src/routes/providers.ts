@@ -210,7 +210,7 @@ router.put("/priority", async (req, res) => {
         default_provider: order[0],
       });
       markAcquisitionPlanningStale();
-    }, "route:providers");
+    }, "route:providers:priority");
 
     res.json({
       providerPriority: streamingProviderManager.getProviderPriority(),
@@ -370,7 +370,7 @@ router.post("/:providerId/logout", async (req, res) => {
           default_provider: repairedPreference.defaultProviderId,
         });
         markAcquisitionPlanningStale();
-      }, "route:providers");
+      }, "route:providers:disconnect");
       plansPendingCuration = true;
     }
 

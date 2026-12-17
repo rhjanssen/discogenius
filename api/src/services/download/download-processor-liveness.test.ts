@@ -105,7 +105,7 @@ test('a maintenance checkpoint relays disk availability to the dedicated downloa
     }
 });
 
-test('a full durable import backlog stops new download claims', () => {
+test('a full durable import backlog stops new download claims', async () => {
     const wait = DownloadWaitQueue.enqueue({
         refKey: 'backpressure-track',
         mediaKind: 'track',
@@ -131,7 +131,7 @@ test('a full durable import backlog stops new download claims', () => {
               ('DownloadTrack', '{"downloadState":{"state":"importPending"}}', 'started', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         `).run();
         const processor = new DownloadProcessor() as any;
-        processor.scheduleQueueWithWriteLock();
+        await processor.processQueue(true);
         assert.equal(DownloadWaitQueue.get(wait.id)?.command_id, null);
         assert.equal(processor.activeDownloads.size, 0);
     } finally {
@@ -448,7 +448,7 @@ test("a stuck tag-rule phase is stopped and the import is resumed", async () => 
     assert.equal(repairs.count, 0, "the resumed import tags the files itself");
 });
 
-test('a durable import-pending handoff is resumed on the same attempt without re-downloading', () => {
+test('a durable import-pending handoff is resumed on the same attempt without re-downloading', async () => {
     const id = pushTrack('pending-import');
     const firstOwner = 'download-attempt:pending';
     claim(id, firstOwner);
@@ -493,7 +493,7 @@ test('a durable import-pending handoff is resumed on the same attempt without re
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [id]);
     const replacement = CommandQueueManager.get(id)!;
@@ -576,7 +576,7 @@ test('watchdog terminates a heartbeating worker whose command stopped making pro
     assert.equal(CommandQueueManager.get(id)?.worker_id, owner);
 });
 
-test('an import killed before its first file change is reparked and resumed on the same attempt', () => {
+test('an import killed before its first file change is reparked and resumed on the same attempt', async () => {
     const id = pushTrack('untouched-import');
     const owner = 'download-attempt:untouched';
     claim(id, owner);
@@ -606,7 +606,7 @@ test('an import killed before its first file change is reparked and resumed on t
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [id]);
     assert.equal(CommandQueueManager.get(id)!.attempt, 2);
 });
@@ -637,7 +637,7 @@ test('an import killed after its first file change is reparked for another impor
     assert.equal(resumed.attempt, 1);
 });
 
-test('a parked import-pending download keeps its attempt across restart recovery', () => {
+test('a parked import-pending download keeps its attempt across restart recovery', async () => {
     const id = pushTrack('parked-import');
     const owner = 'download-attempt:parked';
     claim(id, owner);
@@ -682,7 +682,7 @@ test('a parked import-pending download keeps its attempt across restart recovery
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [id]);
     assert.equal(CommandQueueManager.get(id)!.attempt, 3);
@@ -984,13 +984,13 @@ function stubImportDispatch(processor: any, dispatched: Array<{ commandId: numbe
     };
 }
 
-test('a started importPending handoff missing from memory starts on the next tick without a new attempt', () => {
+test('a started importPending handoff missing from memory starts on the next tick without a new attempt', async () => {
     const row = seedImportHandoff('incident-missing');
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
 
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [row.id]);
     assert.equal(dispatched[0]?.workerId, row.owner);
@@ -1001,7 +1001,7 @@ test('a started importPending handoff missing from memory starts on the next tic
     assert.equal(processor.activeDownloads.size, 0);
 });
 
-test('a stranded import does not block a queued RetagArtist', () => {
+test('a stranded import does not block a queued RetagArtist', async () => {
     const row = seedImportHandoff('retag-after-import');
     const retag = CommandQueueManager.push(CommandNames.RetagArtist, { artistId: 'bastille' } as any, 'bastille');
     const retagStart = CommandManager.canStartCommand(CommandNames.RetagArtist, { artistId: 'bastille' }, 'bastille');
@@ -1018,7 +1018,7 @@ test('a stranded import does not block a queued RetagArtist', () => {
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [row.id]);
     assert.equal(CommandQueueManager.complete(row.id, row.owner), true);
@@ -1026,8 +1026,8 @@ test('a stranded import does not block a queued RetagArtist', () => {
     assert.equal(CommandQueueManager.get(retag)?.status, 'queued');
 });
 
-test('an unclaimable import head does not block the next handoff', () => {
-    // scheduleQueueWithWriteLock used to break() when claimImportForExecution
+test('an unclaimable import head does not block the next handoff', async () => {
+    // Admission used to break() when claimImportForExecution
     // returned false, so every handoff behind that head stayed unscheduled.
     const head = seedImportHandoff('unclaimable-head', { lease: 'live' });
     const next = seedImportHandoff('claimable-next', { lease: 'live' });
@@ -1059,7 +1059,7 @@ test('an unclaimable import head does not block the next handoff', () => {
         return claimImport(id, workerId);
     };
     try {
-        processor.scheduleQueueWithWriteLock();
+        await processor.processQueue(true);
     } finally {
         CommandQueueManager.claimImportForExecution = claimImport;
     }
@@ -1077,8 +1077,8 @@ test('an unclaimable import head does not block the next handoff', () => {
     );
 });
 
-test('an owner mismatch keeps the replayable handoff and imports it on the same attempt', () => {
-    // scheduleQueueWithWriteLock used to shift() this entry when isExecutionOwner
+test('an owner mismatch keeps the replayable handoff and imports it on the same attempt', async () => {
+    // Admission used to shift() this entry when isExecutionOwner
     // failed (download-processor.ts) and wrote no terminal or requeue state.
     const row = seedImportHandoff('owner-shift');
     const processor = new DownloadProcessor() as any;
@@ -1093,7 +1093,7 @@ test('an owner mismatch keeps the replayable handoff and imports it on the same 
         resolved: { title: 'owner-shift', artist: 'Lease Fixture', cover: null },
     });
 
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [row.id]);
     const current = CommandQueueManager.get(row.id)!;
@@ -1103,7 +1103,7 @@ test('an owner mismatch keeps the replayable handoff and imports it on the same 
     assert.equal(current.payload.downloadState?.state, 'importPending');
 });
 
-test('a same-boot import token is resumed without compare-and-swap', () => {
+test('a same-boot import token is resumed without compare-and-swap', async () => {
     const row = seedImportHandoff('same-boot');
     assert.match(row.owner, new RegExp(`^download-attempt:${importWorkerInstanceId}:`));
     const processor = new DownloadProcessor() as any;
@@ -1111,7 +1111,7 @@ test('a same-boot import token is resumed without compare-and-swap', () => {
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
 
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched, [{ commandId: row.id, workerId: row.owner }]);
     const current = CommandQueueManager.get(row.id)!;
@@ -1120,7 +1120,7 @@ test('a same-boot import token is resumed without compare-and-swap', () => {
     assert.equal(current.status, 'started');
 });
 
-test('a previous-boot pid token with a live lease is left alone', () => {
+test('a previous-boot pid token with a live lease is left alone', async () => {
     const row = seedImportHandoff('previous-boot-live', {
         owner: `download-attempt:${process.pid}:previous:live`,
         lease: 'live',
@@ -1129,7 +1129,7 @@ test('a previous-boot pid token with a live lease is left alone', () => {
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
 
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched, []);
     const current = CommandQueueManager.get(row.id)!;
@@ -1139,7 +1139,7 @@ test('a previous-boot pid token with a live lease is left alone', () => {
     assert.equal(current.payload.downloadState?.state, 'importPending');
 });
 
-test('an expired previous-boot pid token is adopted by compare-and-swap', () => {
+test('an expired previous-boot pid token is adopted by compare-and-swap', async () => {
     const row = seedImportHandoff('previous-boot-expired', {
         owner: `download-attempt:${process.pid}:previous:expired`,
         lease: 'dead',
@@ -1148,7 +1148,7 @@ test('an expired previous-boot pid token is adopted by compare-and-swap', () => 
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
 
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.equal(dispatched.length, 1);
     assert.equal(dispatched[0]?.commandId, row.id);
@@ -1160,7 +1160,7 @@ test('an expired previous-boot pid token is adopted by compare-and-swap', () => 
     assert.equal(dispatched[0]?.workerId, current.worker_id);
 });
 
-test('a dead-owner import handoff is adopted once when two schedulers run', () => {
+test('a dead-owner import handoff is adopted once when two schedulers run', async () => {
     const row = seedImportHandoff('dead-owner', {
         owner: 'download-attempt:1:dead-owner',
         lease: 'dead',
@@ -1171,8 +1171,8 @@ test('a dead-owner import handoff is adopted once when two schedulers run', () =
     stubImportDispatch(first, dispatched);
     stubImportDispatch(second, dispatched);
 
-    first.scheduleQueueWithWriteLock();
-    second.scheduleQueueWithWriteLock();
+    await first.processQueue(true);
+    await second.processQueue(true);
 
     assert.equal(dispatched.length, 1);
     assert.equal(dispatched[0]?.commandId, row.id);
@@ -1188,10 +1188,10 @@ function totalChanges(): number {
     return Number(row.n);
 }
 
-test('a scheduling pass does not write when every handoff is already in memory', () => {
+test('a scheduling pass does not write when every handoff is already in memory', async () => {
     const processor = new DownloadProcessor() as any;
     const empty = totalChanges();
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
     assert.equal(totalChanges(), empty, 'an empty import pass is a read');
 
     const row = seedImportHandoff('steady-memory');
@@ -1221,7 +1221,7 @@ test('a scheduling pass does not write when every handoff is already in memory',
         promise: Promise.resolve(),
     });
     const held = totalChanges();
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
     assert.equal(totalChanges(), held, 'reconcile does not write while the handoff is already queued');
     assert.equal(processor.pendingImports.some((entry: { commandId: number }) => entry.commandId === row.id), true);
     const current = CommandQueueManager.get(row.id)!;
@@ -1291,7 +1291,7 @@ test('import progress counts organized files rather than previously completed do
     assert.equal(CommandQueueManager.get(id)!.progress, 86, 'metadata finalization must not turn into 100% before completion');
 });
 
-test('claiming or adopting an old import handoff refreshes last_progress_at so the watchdog does not kill it', () => {
+test('claiming or adopting an old import handoff refreshes last_progress_at so the watchdog does not kill it', async () => {
     const staleProgressAt = new Date(Date.now() - 45 * 60_000).toISOString();
     const row = seedImportHandoff('stale-progress-claim', {
         owner: 'download-attempt:dead-worker:1',
@@ -1303,7 +1303,7 @@ test('claiming or adopting an old import handoff refreshes last_progress_at so t
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];
     stubImportDispatch(processor, dispatched);
-    processor.scheduleQueueWithWriteLock();
+    await processor.processQueue(true);
 
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [row.id]);
     const claimed = CommandQueueManager.get(row.id)!;
@@ -1385,7 +1385,7 @@ test('interrupted imports hit the repark cap and fail cleanly instead of looping
     assert.match(String(failed.error || ''), /interrupted 3 time\(s\)/);
 });
 
-test('a claimed import that fails to dispatch releases its reservation immediately', () => {
+test('a claimed import that fails to dispatch releases its reservation immediately', async () => {
     const row = seedImportHandoff('dispatch-throws');
     const processor = new DownloadProcessor() as any;
     processor.dispatchImportPhase = () => {
@@ -1396,7 +1396,7 @@ test('a claimed import that fails to dispatch releases its reservation immediate
     const originalError = console.error;
     console.error = (...args: unknown[]) => { errors.push(args.map(String).join(' ')); };
     try {
-        processor.scheduleQueueWithWriteLock();
+        await processor.processQueue(true);
     } finally {
         console.error = originalError;
     }

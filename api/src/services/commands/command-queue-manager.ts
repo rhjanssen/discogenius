@@ -257,6 +257,24 @@ function clearCommandOverlay(commandId: number): void {
     }
 }
 
+function buildPayloadPatchSql(payloadPatch: Record<string, unknown>): { sql: string; params: unknown[] } | null {
+    const entries = Object.entries(payloadPatch).filter(([, value]) => value !== undefined);
+    if (entries.length === 0) return null;
+    const args: string[] = [];
+    const params: unknown[] = [];
+    for (const [key, value] of entries) {
+        if (!/^[A-Za-z0-9_]+$/.test(key)) {
+            throw new Error(`Invalid command payload patch key: ${key}`);
+        }
+        args.push(`'$."${key}"', json(?)`);
+        params.push(JSON.stringify(value));
+    }
+    return {
+        sql: `payload = json_set(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, ${args.join(", ")})`,
+        params,
+    };
+}
+
 function flushCommandOverlay(id: number, workerId?: string): void {
     const overlay = commandOverlays.get(id);
     if (!overlay || overlay.workerId !== workerId) return;
@@ -291,11 +309,11 @@ function flushCommandOverlay(id: number, workerId?: string): void {
         params.push(overlay.blockedReason);
     }
     if (overlay.payloadPatch) {
-        const current = db.prepare("SELECT payload FROM commands WHERE id = ?").get(id) as { payload?: string } | undefined;
-        const currentPayload = safeParsePayload(current?.payload);
-        const nextPayload = { ...currentPayload, ...overlay.payloadPatch };
-        updates.push("payload = ?");
-        params.push(JSON.stringify(nextPayload));
+        const patched = buildPayloadPatchSql(overlay.payloadPatch as Record<string, unknown>);
+        if (patched) {
+            updates.push(patched.sql);
+            params.push(...patched.params);
+        }
     }
 
     if (updates.length > 1) {
@@ -1185,13 +1203,11 @@ ${orderBy}
         }
 
         if (options.payloadPatch) {
-            const basePayload = current.payload;
-            const nextPayload = {
-                ...basePayload,
-                ...options.payloadPatch,
-            };
-            updates.push("payload = ?");
-            params.push(JSON.stringify(nextPayload));
+            const patched = buildPayloadPatchSql(options.payloadPatch as Record<string, unknown>);
+            if (patched) {
+                updates.push(patched.sql);
+                params.push(...patched.params);
+            }
         }
 
         if (options.progressPhase !== undefined) {
@@ -1252,7 +1268,8 @@ ${orderBy}
     }
 
     /** Execute a prepared state update as a single synchronous SQLite statement. */
-    static applyPreparedStateUpdate(prepared: { sql: string; params: unknown[] }): number {
+    static applyPreparedStateUpdate(prepared: { id: number; workerId?: string; sql: string; params: unknown[] }): number {
+        flushCommandOverlay(prepared.id, prepared.workerId);
         return db.prepare(prepared.sql).run(...prepared.params).changes;
     }
 

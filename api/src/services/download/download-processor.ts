@@ -2181,9 +2181,15 @@ export class DownloadProcessor {
                 }
 
                 for (const satisfied of plan.satisfiedWaits) {
-                    await withSqliteWriteGate(() => {
-                        DownloadWaitQueue.commitSatisfiedWait(satisfied);
-                    }, 'download:admission-satisfied');
+                    const committed = await withSqliteWriteGate(
+                        () => DownloadWaitQueue.commitSatisfiedWait(satisfied),
+                        'download:admission-satisfied',
+                    );
+                    if (committed) {
+                        DownloadWaitQueue.notifyQueueChanged();
+                    } else {
+                        this.scheduleNext(false);
+                    }
                     if (await this.stopAdmissionIfHalted()) return;
                 }
 
@@ -2196,6 +2202,8 @@ export class DownloadProcessor {
                     if (await this.stopAdmissionIfHalted()) return;
                     if (claimed) {
                         job = CommandQueueManager.get(claimed.commandId) ?? undefined;
+                    } else {
+                        this.scheduleNext(false);
                     }
                 } else if (plan.verificationWait) {
                     this.admissionVerificationRunning = true;
@@ -2235,90 +2243,6 @@ export class DownloadProcessor {
             await probeDeezerBeforeDownloadBatch();
         } catch (error) {
             console.error("[DOWNLOAD-PROCESSOR] Deezer auth probe failed:", error instanceof Error ? error.message : "unknown");
-        }
-    }
-
-    private scheduleQueueWithWriteLock(): void {
-        if (process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') {
-            return;
-        }
-
-        // ── Import slot: imports run alongside downloads (Lidarr/Tidarr pattern) ──
-        // Downloads and imports use separate slots so importing never blocks the
-        // next download from starting. Import phases belong to download commands
-        // that finished downloading. The durable handoff, not this.pendingImports,
-        // decides what is waiting.
-        const now = new Date();
-        const importHandoffs = listImportPendingHandoffs();
-        this.reconcileImportHandoffs(importHandoffs, now);
-        this.dispatchReadyImports(now);
-
-        // Pausing blocks new provider downloads, but a download that already
-        // reached the safe import handoff may still import. Active imports also
-        // finish. This keeps completed bytes from being stranded while the
-        // provider-facing queue is paused.
-        if (this.isPaused) {
-            this.admissionCursor = null;
-            DownloadWaitQueue.releaseUnstartedClaims();
-            return;
-        }
-
-        DownloadWaitQueue.recoverOrphanClaims();
-        DownloadWaitQueue.dropUnclaimedDownloadCommands();
-
-        // A completed download keeps its durable handoff until an import slot
-        // opens. Let that backlog drain before claiming more provider work;
-        // otherwise fast downloads can strand dozens of finished albums behind
-        // slow file moves and retags. Count queued handoffs too, so a worker
-        // restart cannot bypass the limit by emptying the in-memory list.
-        if (importHandoffs.length >= MAX_PENDING_IMPORTS) return;
-        if (this.admissionVerificationRunning) return;
-
-        // ── Download slots: up to MAX_CONCURRENT_DOWNLOADS in parallel, but at
-        // most one per provider (same-provider downloads stay serialized). ──
-        // Waiting work lives in DownloadQueue (Lidarr Queue / qBittorrent
-        // transfer list). A free slot claims the next wait row into a
-        // Download* command (Tidarr). Already-queued Download* commands are
-        // only those claimed wait rows; never start a command with no wait row.
-        while (this.activeDownloads.size < MAX_CONCURRENT_DOWNLOADS) {
-            const activeProviders = new Set<string>();
-            for (const provider of providersNeedingReauth()) activeProviders.add(provider.toLowerCase());
-            for (const entry of this.activeDownloads.values()) {
-                activeProviders.add(entry.provider.toLowerCase());
-            }
-
-            const candidates = CommandQueueManager.getTopPendingJobsByTypes(DOWNLOAD_COMMAND_NAMES, 20);
-            let job = candidates.find((candidate) => {
-                if (activeProviders.has(this.resolvePayloadProvider(candidate.payload as DownloadCommand).toLowerCase())) {
-                    return false;
-                }
-                return DownloadWaitQueue.getByCommandId(candidate.id) != null;
-            });
-
-            if (!job) {
-                const page = DownloadWaitQueue.claimNextPage(activeProviders, this.admissionCursor);
-                this.admissionCursor = page.nextCursor;
-                const claimed = page.claimed;
-                if (claimed) {
-                    job = CommandQueueManager.get(claimed.commandId) ?? undefined;
-                } else if (page.verificationWait) {
-                    this.admissionVerificationRunning = true;
-                    const wait = page.verificationWait;
-                    const epoch = this.admissionEpoch;
-                    setImmediate(() => { void this.verifyWaitingFiles(wait.id, epoch, page.nextCursor); });
-                } else if (page.nextCursor) {
-                    this.scheduleNext(false);
-                }
-            }
-
-            if (!job) {
-                if (candidates.length > 0) {
-                    this.logBusy();
-                }
-                break;
-            }
-
-            void this.dispatchDownloadPhase(job);
         }
     }
 

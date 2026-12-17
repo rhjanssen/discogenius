@@ -14,6 +14,18 @@ const { appEvents } = await import("../commands/app-events.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
+function admitNextPage() {
+  const plan = DownloadWaitQueue.planNextPage();
+  for (const update of plan.reasonUpdates) {
+    DownloadWaitQueue.applyAdmissionReasonUpdate(update.wait, update.reason);
+  }
+  for (const satisfied of plan.satisfiedWaits) {
+    DownloadWaitQueue.commitSatisfiedWait(satisfied);
+  }
+  const claimed = plan.winner ? DownloadWaitQueue.commitPlannedClaim(plan.winner) : null;
+  return { claimed, nextCursor: plan.nextCursor };
+}
+
 function enqueueAlbum(provider: string, providerId: string, title: string): number {
   const queued = DownloadWaitQueue.enqueue({
     refKey: providerId,
@@ -41,7 +53,7 @@ test("a Tidal auth failure holds its queue while Deezer still starts, in the ori
     await auth.recordProviderAuthFailure("tidal", "token has expired");
     assert.equal(events.length, 1);
 
-    const claimed = DownloadWaitQueue.claimNextPage();
+    const claimed = admitNextPage();
     assert.equal(claimed.claimed?.wait.id, deezer);
     assert.equal(claimed.claimed?.wait.provider, "deezer");
     const deezerCommand = dbModule.db.prepare("SELECT status, attempts FROM commands WHERE id = ?").get(
@@ -66,9 +78,9 @@ test("a Tidal auth failure holds its queue while Deezer still starts, in the ori
 
     await auth.recordProviderAuthOk("tidal");
     assert.equal(events.length, 2);
-    const resumedFirst = DownloadWaitQueue.claimNextPage();
+    const resumedFirst = admitNextPage();
     assert.equal(resumedFirst.claimed?.wait.id, first);
-    const resumedSecond = DownloadWaitQueue.claimNextPage();
+    const resumedSecond = admitNextPage();
     assert.equal(resumedSecond.claimed?.wait.id, second);
     const held = dbModule.db.prepare("SELECT payload FROM DownloadQueue WHERE id = ?").get(first) as { payload: string };
     assert.equal(JSON.parse(held.payload).authHold, undefined);

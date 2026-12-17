@@ -257,10 +257,14 @@ async function stampHeld(provider: string, message: string): Promise<void> {
         updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
       AND command_id IS NULL
+      AND EXISTS (
+        SELECT 1 FROM ProviderAuthState
+        WHERE provider = ? AND status = 'needs_reauth'
+      )
   `);
   await runGatedChunkedWrite(
     rows,
-    (row) => { stmt.run(payload, row.id); },
+    (row) => { stmt.run(payload, row.id, provider); },
     AUTH_HOLD_QUEUE_CHUNK_SIZE,
     "provider-auth:stamp-held",
   );
@@ -285,10 +289,14 @@ async function clearHeld(provider: string): Promise<void> {
         updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
       AND command_id IS NULL
+      AND EXISTS (
+        SELECT 1 FROM ProviderAuthState
+        WHERE provider = ? AND status = 'ok'
+      )
   `);
   await runGatedChunkedWrite(
     rows,
-    (row) => { stmt.run(row.id); },
+    (row) => { stmt.run(row.id, provider); },
     AUTH_HOLD_QUEUE_CHUNK_SIZE,
     "provider-auth:clear-held",
   );
@@ -355,6 +363,8 @@ export async function recordProviderAuthFailure(
       isTidalSessionWait(current.last_error) && !isTidalSessionWait(truncatedMessage)
     );
     if (!isAppleStuckUpdate && !isTidalEscalation) {
+      // Re-run stamping so a crash between persistRow and stampHeld converges.
+      await stampHeld(id, providerAuthCopy(id, current.last_error).queueMessage);
       return { provider: id, status: "needs_reauth", transitioned: false, persisted: false };
     }
   }
@@ -404,6 +414,8 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
   // Steady state: a healthy provider refreshes often. Touch the row at most
   // every 6h unless the account label, saved credential, or probe time changed.
   if (!options.force && alreadyOk && !labelChanged && !credentialChanged && !probeChanged && recentOk(current)) {
+    // Re-run clearing so a crash between persistRow and clearHeld converges.
+    await clearHeld(id);
     return { provider: id, status: "ok", transitioned: false, persisted: false };
   }
   const transitioned = !alreadyOk;
@@ -424,7 +436,7 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
   await withSqliteWriteGate(() => {
     persistRow(row);
   }, "provider-auth:ok");
-  if (transitioned) await clearHeld(id);
+  await clearHeld(id);
   if (notify) emitTransition(row);
   return { provider: id, status: "ok", transitioned, persisted: true };
 }
