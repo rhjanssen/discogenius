@@ -33,7 +33,7 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
-import { acrylicFillStyles, forcedColorsMedia } from "@/theme/materials";
+import { acrylicFillStyles } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 import { navTree, resolveActiveNav, type NavBadgeKey, type NavEntry, type NavLeaf } from "./navRoutes";
 
@@ -60,18 +60,9 @@ const healthLabel: Record<HealthOverallStatusContract, string> = {
   unhealthy: "unhealthy",
 };
 
-// The inline pane and rail are Acrylic chrome with a surface stroke on the
-// inner edge, unblurred because only the base is beneath them; the overlay
-// pane is a transient surface (theme/materials.ts).
-const paneChrome = {
-  ...acrylicFillStyles,
-  borderRight: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
-  [forcedColorsMedia]: {
-    backgroundColor: "Canvas",
-    borderRight: "1px solid CanvasText",
-  },
-} as const;
-
+// The inline pane and rail are Acrylic chrome, unblurred because only the
+// base is beneath them; the content layer's stroke draws their inner edge.
+// The overlay pane is a transient surface (theme/materials.ts).
 const useStyles = makeStyles({
   inlineDrawer: {
     width: "280px",
@@ -80,7 +71,7 @@ const useStyles = makeStyles({
     top: "var(--dg-app-bar-height, 48px)",
     height: "calc(100vh - var(--dg-app-bar-height, 48px))",
     alignSelf: "flex-start",
-    ...paneChrome,
+    ...acrylicFillStyles,
   },
   overlayDrawer: {
     width: "280px",
@@ -114,7 +105,7 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalXXS,
-    ...paneChrome,
+    ...acrylicFillStyles,
   },
   railItem: {
     paddingLeft: tokens.spacingHorizontalM,

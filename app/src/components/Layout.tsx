@@ -26,7 +26,7 @@ import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
 import { useTheme } from "@/providers/themeContext";
 import { getMaterialPalette, materialTokens } from "@/theme/theme";
-import { acrylicChromeAttribute, acrylicSurfaceStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
+import { acrylicChromeAttribute, acrylicFillStyles, acrylicSurfaceStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
 import {
   appBarHeightCssVariable,
   pageInsetTop,
@@ -104,6 +104,11 @@ const useStyles = makeStyles({
       backgroundColor: "Canvas",
       borderBottom: "1px solid CanvasText",
     },
+  },
+  // Beside the pane, the header and pane are one chrome surface and the
+  // content layer's own stroke draws the edge (WinUI NavigationView).
+  headerBackdropBesidePane: {
+    borderBottomStyle: "none",
   },
   headerInner: {
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
@@ -200,13 +205,30 @@ const useStyles = makeStyles({
   },
   contentLayer: {
     ...contentLayerStyles,
+    position: "relative",
     flex: "1 1 auto",
     minWidth: 0,
     display: "flex",
   },
-  // WinUI NavigationView: the content region rounds where it meets the pane.
+  // WinUI NavigationView content: CardStroke on the edges that meet the
+  // chrome and an 8 px top-left corner. The corner's cut-out shows the base,
+  // so it takes the pane's fill there, masked to the outside of the arc.
   contentLayerBesidePane: {
+    borderTop: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
+    borderLeft: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
     borderTopLeftRadius: tokens.borderRadiusXLarge,
+    "::before": {
+      ...acrylicFillStyles,
+      content: '""',
+      position: "absolute",
+      top: `calc(-1 * ${tokens.strokeWidthThin})`,
+      left: `calc(-1 * ${tokens.strokeWidthThin})`,
+      width: tokens.borderRadiusXLarge,
+      height: tokens.borderRadiusXLarge,
+      pointerEvents: "none",
+      maskImage: `radial-gradient(circle at 100% 100%, transparent calc(${tokens.borderRadiusXLarge} - 0.5px), #000 ${tokens.borderRadiusXLarge})`,
+      [forcedColorsMedia]: { display: "none" },
+    },
   },
   main: {
     flex: "1 1 auto",
@@ -326,6 +348,7 @@ const Layout = () => {
   );
   const inlinePane = breakpoint === "expanded" && paneExpanded;
   const showRail = breakpoint !== "compact" && !inlinePane;
+  const paneBeside = inlinePane || showRail;
   const compactSearch = breakpoint === "compact";
   const navExpanded = inlinePane || overlayOpen;
 
@@ -431,7 +454,7 @@ const Layout = () => {
       <div className={mergeClasses(styles.wrapper, isAuthRoute && styles.authWrapper)}>
         {!isAuthRoute ? (
           <header ref={appBarRef} className={styles.header}>
-            <div className={styles.headerBackdrop} aria-hidden="true" {...acrylicChromeAttribute} />
+            <div className={mergeClasses(styles.headerBackdrop, paneBeside && styles.headerBackdropBesidePane)} aria-hidden="true" {...acrylicChromeAttribute} />
             <div className={styles.headerInner}>
               {compactSearch && searchOpen ? (
                 <>
@@ -507,7 +530,7 @@ const Layout = () => {
               <AppNavDrawer type="overlay" open={overlayOpen} badges={badges} onOpenChange={setOverlayOpen} />
             )}
             {showRail ? <AppNavRail badges={badges} /> : null}
-            <div className={mergeClasses(styles.contentLayer, (inlinePane || showRail) && styles.contentLayerBesidePane)}>
+            <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
               <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
                 <ProviderAuthNotice />
                 <Outlet />

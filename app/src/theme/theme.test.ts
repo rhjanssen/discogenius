@@ -106,7 +106,9 @@ describe("material custom properties", () => {
       "--dg-fill-smoke": "rgba(0, 0, 0, 0.3)",
       "--dg-stroke-card": "rgba(0, 0, 0, 0.1)",
       "--dg-stroke-surface": "rgba(117, 117, 117, 0.4)",
-      "--dg-material-acrylic-luminosity": "rgba(44, 44, 44, 0.96)",
+      "--dg-material-acrylic-luminosity": "rgba(44, 44, 44, 0.38)",
+      "--dg-material-acrylic-pane-luminosity": "rgba(44, 44, 44, 0.5)",
+      "--dg-material-acrylic-filter": "blur(30px) contrast(50%) brightness(35%) saturate(300%)",
     });
     expect(declarations(light)).toMatchObject({
       "--dg-fill-base": "#F3F3F3",
@@ -114,6 +116,8 @@ describe("material custom properties", () => {
       "--dg-fill-card": "rgba(255, 255, 255, 0.7)",
       "--dg-fill-card-secondary": "rgba(246, 246, 246, 0.5)",
       "--dg-material-acrylic-luminosity": "rgba(252, 252, 252, 0.89)",
+      "--dg-material-acrylic-pane-luminosity": "rgba(252, 252, 252, 0.5)",
+      "--dg-material-acrylic-filter": "blur(30px) saturate(125%)",
     });
   });
 
@@ -125,6 +129,7 @@ describe("material custom properties", () => {
       // #3A3A3A at 30 % over #202020.
       "--dg-fill-layer": "#282828",
       "--dg-material-acrylic-luminosity": "#2C2C2C",
+      "--dg-material-acrylic-pane-luminosity": "#2C2C2C",
       "--dg-material-acrylic-tint": "transparent",
     });
     for (const value of Object.values(declarations(reduced))) expect(value).not.toMatch(/rgba/);

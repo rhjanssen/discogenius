@@ -189,6 +189,7 @@ export const materialVariables = {
     fillSmoke: "--dg-fill-smoke",
     fillSolidBase: "--dg-fill-solid-base",
     acrylicLuminosity: "--dg-material-acrylic-luminosity",
+    acrylicPaneLuminosity: "--dg-material-acrylic-pane-luminosity",
     acrylicTint: "--dg-material-acrylic-tint",
     acrylicFallback: "--dg-material-acrylic-fallback",
     strokeCard: "--dg-stroke-card",
@@ -212,14 +213,45 @@ export interface MaterialFill {
 const fill = (color: string, alpha = 1): MaterialFill => ({ color, alpha });
 
 /**
- * WinUI AcrylicInAppFillColorDefault. Light luminosity is 89 % rather than
- * WinUI's 85 %: at 85 % Foreground3 over a black poster measures 4.09:1, at
- * 89 % 4.51:1 (`ultraBlurContrast.test.ts`).
+ * WinUI AcrylicInAppFillColorDefault. WinUI paints the luminosity layer with a
+ * luminosity blend, which keeps the backdrop's hue. CSS cannot blend a layer
+ * with the page from inside sticky chrome (the chrome is its own stacking
+ * context, so the blend only sees itself), so `backdrop` filters do that work
+ * instead: contrast and brightness pin the backdrop's luminance into a narrow
+ * band and saturate gives back its hue. The luminosity fill on top can then be
+ * thin. `paneLuminosityOpacity` is for chrome with only the base beneath it
+ * (no blur and no filter), so it is gated over the base and the UltraBlur wash,
+ * not over arbitrary content.
+ *
+ * Light keeps WinUI's plain recipe at 89 % rather than 85 %: at 85 %
+ * Foreground3 over a black poster measures 4.09:1, at 89 % 4.51:1
+ * (`ultraBlurContrast.test.ts`).
  */
 export const acrylicRecipe = {
-    light: { tint: "#FCFCFC", tintOpacity: 0, luminosityOpacity: 0.89, fallback: "#F9F9F9" },
-    dark: { tint: "#2C2C2C", tintOpacity: 0.15, luminosityOpacity: 0.96, fallback: "#2C2C2C" },
+    light: {
+        tint: "#FCFCFC", tintOpacity: 0, luminosityOpacity: 0.89, paneLuminosityOpacity: 0.5, fallback: "#F9F9F9",
+        backdrop: { contrast: 1, brightness: 1, saturate: 1.25 },
+    },
+    dark: {
+        tint: "#2C2C2C", tintOpacity: 0.15, luminosityOpacity: 0.38, paneLuminosityOpacity: 0.5, fallback: "#2C2C2C",
+        backdrop: { contrast: 0.5, brightness: 0.35, saturate: 3 },
+    },
 } as const;
+
+export const acrylicBlurRadius = "30px";
+export const acrylicFilterVariable = "--dg-material-acrylic-filter";
+
+/** The Acrylic `backdrop-filter` for one theme: blur, then the luminosity-pinning filters. */
+export function acrylicBackdropFilter(mode: "light" | "dark"): string {
+    const { contrast, brightness, saturate } = acrylicRecipe[mode].backdrop;
+    const percent = (name: string, value: number) => (value === 1 ? [] : [`${name}(${Math.round(value * 100)}%)`]);
+    return [
+        `blur(${acrylicBlurRadius})`,
+        ...percent("contrast", contrast),
+        ...percent("brightness", brightness),
+        ...percent("saturate", saturate),
+    ].join(" ");
+}
 
 export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken, MaterialFill> {
     const acrylic = acrylicRecipe[mode];
@@ -227,6 +259,7 @@ export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken
         fillSmoke: fill("#000000", 0.3),
         strokeSurface: fill("#757575", 0.4),
         acrylicLuminosity: fill(acrylic.tint, acrylic.luminosityOpacity),
+        acrylicPaneLuminosity: fill(acrylic.tint, acrylic.paneLuminosityOpacity),
         acrylicTint: fill(acrylic.tint, acrylic.tintOpacity),
         acrylicFallback: fill(acrylic.fallback),
     };
@@ -293,9 +326,10 @@ export function buildMaterialCss(mode: "light" | "dark"): string {
     const solid = declare([
         ...translucentFills.map((key): [MaterialToken, string] => [key, compositeFill(palette[key], base)]),
         ["acrylicLuminosity", palette.acrylicFallback.color],
+        ["acrylicPaneLuminosity", palette.acrylicFallback.color],
         ["acrylicTint", "transparent"],
     ]);
-    return `:root{${all}}@media (prefers-reduced-transparency: reduce){:root{${solid}}}`;
+    return `:root{${all}${acrylicFilterVariable}:${acrylicBackdropFilter(mode)};}@media (prefers-reduced-transparency: reduce){:root{${solid}}}`;
 }
 
 // Keep Fluent's distinct text, fill and interaction steps. Making all of them

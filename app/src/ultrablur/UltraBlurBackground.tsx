@@ -33,6 +33,15 @@ const useStyles = makeStyles({
   },
 });
 
+/**
+ * A layer whose only paint is one image is composited as that image, and the
+ * compositor scales the 480 × 270 bitmap to the viewport on every frame the
+ * Acrylic header's backdrop is re-read (album p95 16.8 → 33.4 ms on one CPU,
+ * software compositing). A second, empty background layer makes Chromium
+ * raster the scaled bitmap into the layer's tiles once instead.
+ */
+const rasterOnce = "linear-gradient(transparent, transparent)";
+
 /** The base layer: the neutral base, with the artwork UltraBlur fading over it. */
 export function UltraBlurBackground({ layers }: { layers: UltraBlurLayer[] }) {
   const styles = useStyles();
@@ -43,7 +52,7 @@ export function UltraBlurBackground({ layers }: { layers: UltraBlurLayer[] }) {
           key={layer.id}
           data-ultrablur-layer=""
           className={styles.layer}
-          style={{ backgroundImage: `url("${layer.url}")`, opacity: layer.visible ? 1 : 0 }}
+          style={{ backgroundImage: `url("${layer.url}"), ${rasterOnce}`, opacity: layer.visible ? 1 : 0 }}
         />
       ))}
     </div>

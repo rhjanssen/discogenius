@@ -31,6 +31,21 @@ async function stubMaterials(page: Page) {
 }
 
 const layers = (page: Page) => page.locator('[data-ultrablur-layer]');
+const headerBackdrop = (page: Page) => page.locator('header [data-dg-acrylic="chrome"]');
+const contentLayer = (page: Page) => page.locator('#main-content').locator('..');
+
+/** One rendered pixel, as [r, g, b]: a screenshot decoded in the page's canvas. */
+async function pixel(page: Page, x: number, y: number) {
+  const shot = (await page.screenshot({ clip: { x, y, width: 1, height: 1 } })).toString('base64');
+  return page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${src}`;
+    await image.decode();
+    const context = document.createElement('canvas').getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  }, shot);
+}
 
 /** Every element whose computed backdrop-filter is not `none`: its Fluent class, or its material role. */
 function blurredElements(page: Page) {
@@ -63,16 +78,50 @@ test.describe('Material system', () => {
     await expect(layers(page)).toHaveCount(0);
     await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(243, 243, 243)');
     expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
-    await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('background-color', 'rgba(252, 252, 252, 0.89)');
+    await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('background-color', 'rgba(252, 252, 252, 0.5)');
 
     const popover = await openSortMenu(page);
     await expect(popover).toHaveCSS('backdrop-filter', /blur\(30px\)/);
     await expect(popover).toHaveCSS('border-top-left-radius', '8px');
     expect(await blurredElements(page)).toEqual(['fui-MenuPopover']);
+    // Chrome's thin luminosity fill needs its filter, so it is solid while the menu holds the blur.
+    await expect(headerBackdrop(page)).toHaveCSS('background-color', 'rgb(249, 249, 249)');
 
     await page.keyboard.press('Escape');
     await expect(popover).toHaveCount(0);
     expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
+  });
+
+  test('the content layer meets the chrome with CardStroke and an 8 px corner', async ({ page }) => {
+    await page.goto(`${baseURL}/`);
+    await expect(contentLayer(page)).toHaveCSS('border-top-left-radius', '8px');
+    for (const edge of ['top', 'left']) {
+      await expect(contentLayer(page)).toHaveCSS(`border-${edge}-width`, '1px');
+      await expect(contentLayer(page)).toHaveCSS(`border-${edge}-color`, 'rgba(0, 0, 0, 0.06)');
+    }
+    // Header and pane are one chrome surface; the layer's stroke is the edge.
+    await expect(headerBackdrop(page)).toHaveCSS('border-bottom-style', 'none');
+    await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('border-right-color', 'rgba(0, 0, 0, 0)');
+
+    // Compact: no pane, so the header keeps its own edge over the content.
+    await page.setViewportSize({ width: 400, height: 900 });
+    await expect(contentLayer(page)).toHaveCSS('border-top-left-radius', '0px');
+    await expect(headerBackdrop(page)).toHaveCSS('border-bottom-style', 'solid');
+  });
+
+  test('dark chrome over artwork carries the artwork hue', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const blue = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#1e5a8c"/></svg>`;
+    await page.route((url) => url.pathname.startsWith('/media-cover/'), (route) =>
+      route.fulfill({ contentType: 'image/svg+xml', body: blue }));
+    await page.goto(`${baseURL}/album/album-1`);
+    await expect(layers(page).first()).toHaveCSS('opacity', '1');
+    await expect(headerBackdrop(page)).toHaveCSS('backdrop-filter', 'blur(30px) contrast(0.5) brightness(0.35) saturate(3)');
+    // Pane: low, past its items; header: right of the search box, over the UltraBlur.
+    for (const [x, y] of [[140, 860], [1240, 24]]) {
+      const [r, g, b] = await pixel(page, x, y);
+      expect(b - r, `rgb(${r}, ${g}, ${b}) at ${x},${y}`).toBeGreaterThanOrEqual(12);
+    }
   });
 
   test('dark base is SolidBackground Base #202020', async ({ page }) => {

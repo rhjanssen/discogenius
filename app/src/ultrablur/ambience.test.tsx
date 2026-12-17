@@ -63,7 +63,7 @@ function renderApp(initial = "/library") {
 /** Every UltraBlur layer as [bitmap, opacity], bottom to top. */
 function layers(): Array<[string, string]> {
   return Array.from(document.querySelectorAll<HTMLElement>("[data-ultrablur-layer]")).map((el) => [
-    el.style.backgroundImage.replace(/^url\("(.*)"\)$/, "$1"),
+    el.style.backgroundImage.match(/^url\("([^"]*)"\)/)?.[1] ?? "",
     el.style.opacity,
   ]);
 }

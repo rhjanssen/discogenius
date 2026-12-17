@@ -130,29 +130,65 @@ describe("contrast over the worst-case UltraBlur", () => {
   }
 });
 
+/**
+ * CSS filter functions as Chromium applies them to a backdrop-filter: in sRGB,
+ * in order, clamped at the end (checked against rendered pixels in
+ * `e2e/tests/materials.spec.ts`).
+ */
+function acrylicFilter({ r, g, b }: RGB, mode: "light" | "dark"): RGB {
+  const { contrast: c, brightness, saturate: s } = acrylicRecipe[mode].backdrop;
+  const [x, y, z] = [r, g, b].map((v) => ((v / 255 - 0.5) * c + 0.5) * brightness);
+  const clamp = (v: number) => Math.min(1, Math.max(0, v)) * 255;
+  return {
+    r: clamp((0.213 + 0.787 * s) * x + (0.715 - 0.715 * s) * y + (0.072 - 0.072 * s) * z),
+    g: clamp((0.213 - 0.213 * s) * x + (0.715 + 0.285 * s) * y + (0.072 - 0.072 * s) * z),
+    b: clamp((0.213 - 0.213 * s) * x + (0.715 - 0.715 * s) * y + (0.072 + 0.928 * s) * z),
+  };
+}
+
+// The grain is black-to-white turbulence at `noiseOpacity`.
+const withGrain = (surface: RGB) => [
+  surface,
+  ...[{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }].map((g) => over(g, acrylicTokens.noiseOpacity, surface)),
+];
+
+function blurredAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
+  const palette = getMaterialPalette(mode);
+  return lay(palette.acrylicTint, lay(palette.acrylicLuminosity, acrylicFilter(backdrop, mode)));
+}
+
+function paneAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
+  const palette = getMaterialPalette(mode);
+  return lay(palette.acrylicTint, lay(palette.acrylicPaneLuminosity, backdrop));
+}
+
+const chroma = ({ r, g, b }: RGB) => Math.max(r, g, b) - Math.min(r, g, b);
+const neutralTextTokens = ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const;
+
 describe("contrast on Acrylic over any backdrop", () => {
-  // Acrylic blurs whatever is beneath it: posters, the UltraBlur wash, or the
-  // neutral base. Bound it by flat extremes; a blur only averages them.
+  // Blurred Acrylic (header, menus, flyouts) has content beneath it: posters,
+  // the UltraBlur wash, or the neutral base. Bound it by flat extremes; a
+  // blur only averages them.
   const backdrops = ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ffff"].map(hexToRgb);
-  // The grain is black-to-white turbulence at `noiseOpacity`.
-  const grain = [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }];
 
   for (const { mode, theme } of themes) {
     const palette = getMaterialPalette(mode);
-    const surfaces = backdrops.flatMap((backdrop) => {
-      const tinted = lay(palette.acrylicTint, lay(palette.acrylicLuminosity, backdrop));
-      return [tinted, ...grain.map((g) => over(g, acrylicTokens.noiseOpacity, tinted))];
-    });
+    const surfaces = backdrops.flatMap((backdrop) => withGrain(blurredAcrylic(backdrop, mode)));
 
     // Menus, the search flyout and the nav pane use neutral text only.
     it(`${mode}: chrome, menu and flyout text`, () => {
-      for (const token of ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const) {
+      for (const token of neutralTextTokens) {
         expect(worstContrast(theme[token], surfaces), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }
     });
 
-    it(`${mode}: luminosity follows the WinUI recipe`, () => {
-      expect(palette.acrylicLuminosity.alpha).toBe(acrylicRecipe[mode].luminosityOpacity);
+    // The inline pane and rail are unblurred: only the base or the UltraBlur wash is beneath them.
+    it(`${mode}: nav pane text over the base and every UltraBlur wash`, () => {
+      const beneath = [hexToRgb(palette.fillBase.color), ...Object.values(palettes).flatMap((colors) => ultraBlurWashExtremes(colors, mode === "dark"))];
+      const panes = beneath.flatMap((backdrop) => withGrain(paneAcrylic(backdrop, mode)));
+      for (const token of neutralTextTokens) {
+        expect(worstContrast(theme[token], panes), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
     });
 
     it(`${mode}: solid fallback`, () => {
@@ -161,4 +197,14 @@ describe("contrast on Acrylic over any backdrop", () => {
       }
     });
   }
+
+  // WinUI's luminosity blend keeps the backdrop hue: dark chrome over blue
+  // artwork reads blue, not as a grey slab. Measured from a dark album page.
+  it("dark: chrome over an artwork wash keeps the artwork hue", () => {
+    const wash = { r: 20, g: 52, b: 80 };
+    for (const chrome of [blurredAcrylic(wash, "dark"), paneAcrylic(wash, "dark")]) {
+      expect(chroma(chrome)).toBeGreaterThanOrEqual(15);
+      expect(chrome.b).toBeGreaterThan(chrome.r);
+    }
+  });
 });
