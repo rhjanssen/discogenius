@@ -1,7 +1,7 @@
 # Session Handoff
 
 - **Issue**: #262 (S5: neutral Fluent base, artwork-only UltraBlur with crossfade, one Mica/Acrylic material system).
-- **Branch**: `agent/issue-262`
+- **Branch**: `agent/issue-262` (PR #270)
 - **Done**:
   - No default palette: `getThemeDefaultColors` deleted. `UltraBlurContext.colors` is `null` unless an artwork page (artist, album, video, via `useArtworkBrandColor`) has claimed the ambience (`claimAmbience`). Pages no longer call `setArtwork(undefined)`. Neutral pages show `colorNeutralBackground3`.
   - Crossfade: `ultrablur/useUltraBlurLayers.ts` keeps a layer stack. A new palette fades in over the old one (artist → album holds the artist bake until the album's is ready); `null` fades out to neutral; reduced motion swaps instantly. The header repaints the same layers clipped (`clip-path`), so it fades with the base. The `background-attachment: fixed` header copy is gone.
