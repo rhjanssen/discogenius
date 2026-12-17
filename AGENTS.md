@@ -56,6 +56,11 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   styling, search for existing material/token code (`app/src/theme/materials.ts`,
   `app/src/theme/theme.ts`, the `--dg-*` custom properties) and reuse or extend
   it instead of adding new CSS, tokens or blur components.
+- **Compare against ALL reference clones (standing rule, Robert 17 Dec 2026).**
+  Whenever you compare our behaviour, code or UI against reference apps, look at
+  every `.ref_*` clone in the workspace, not just a few: .ref_apple-music-downloader, .ref_arr_scripts, .ref_aurral, .ref_fluentui, .ref_immich, .ref_jellyfin, .ref_kodi, .ref_lidarr, .ref_musicbrainz-docker, .ref_picard, .ref_qbittorrent, .ref_tidarr, .ref_tiddl, .ref_yt-dlp.
+  Most relevant are Lidarr, Aurral, Picard and Jellyfin; Kodi and Tidarr can give
+  useful insights for specific aspects. If a clone is missing, say so in your report.
 - **Fix root causes.** Reproduce first, then fix where the system first went
   wrong. A guard, retry, fallback or swallowed error is a fix only if the state
   it handles is legitimate; otherwise find what produced it. `rg` for every
