@@ -24,6 +24,7 @@ import type { UltraBlurColors } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
+import { OfflineNotice } from "@/components/OfflineNotice";
 import { useTheme } from "@/providers/themeContext";
 import { getMaterialPalette, materialTokens } from "@/theme/theme";
 import { acrylicChromeAttribute, acrylicFillStyles, acrylicSurfaceStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
@@ -31,6 +32,7 @@ import {
   appBarHeightCssVariable,
   pageInsetTop,
   pageInsetTopDesktop,
+  visuallyHiddenStyle,
 } from "@/components/ui/sharedLayoutStyles";
 
 /** React Router's BrowserRouter keeps the history index in `history.state.idx`. */
@@ -306,17 +308,7 @@ const useStyles = makeStyles({
       transitionDuration: "0.01ms",
     },
   },
-  visuallyHidden: {
-    position: "absolute",
-    width: "1px",
-    height: "1px",
-    padding: 0,
-    margin: "-1px",
-    overflow: "hidden",
-    clip: "rect(0, 0, 0, 0)",
-    whiteSpace: "nowrap",
-    border: 0,
-  },
+  visuallyHidden: visuallyHiddenStyle,
 });
 
 const Layout = () => {
@@ -519,6 +511,7 @@ const Layout = () => {
             tabIndex={-1}
             className={mergeClasses(styles.main, styles.authMain)}
           >
+            <OfflineNotice />
             <ProviderAuthNotice />
             <Outlet />
           </main>
@@ -532,6 +525,7 @@ const Layout = () => {
             {showRail ? <AppNavRail badges={badges} /> : null}
             <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
               <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
+                <OfflineNotice />
                 <ProviderAuthNotice />
                 <Outlet />
               </main>

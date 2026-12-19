@@ -396,6 +396,7 @@ test("status contract parsers validate queue and status overview payloads", () =
 
   const queueStatus = parseQueueStatusContract({
     isPaused: false,
+    downloadsDisabled: false,
     processing: false,
     stats: [
       { name: "RefreshArtist", status: "queued", count: 4 },

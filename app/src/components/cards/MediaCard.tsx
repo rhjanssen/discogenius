@@ -317,10 +317,11 @@ export const MediaCard: React.FC<MediaCardProps> = memo(function MediaCard({
                             onClick={handleMonitorClick}
                             aria-label={`${monitored ? "Unmonitor" : "Monitor"} ${title}`}
                         >
+                            {/* The icon shows the state, like the page headers; the label names the action. */}
                             {monitored ? (
-                                <EyeOff16 className={styles.monitorIcon} />
-                            ) : (
                                 <Eye16 className={styles.monitorIcon} />
+                            ) : (
+                                <EyeOff16 className={styles.monitorIcon} />
                             )}
                         </button>
                     </AppTooltip>

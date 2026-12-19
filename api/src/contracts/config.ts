@@ -131,6 +131,23 @@ export interface PathConfigContract {
   video_folder_layout?: VideoFolderLayoutValue;
 }
 
+export const LIBRARY_PATH_ENV_VARIABLES = {
+  music_path: "MUSIC_PATH",
+  spatial_path: "SPATIAL_PATH",
+  video_path: "VIDEO_PATH",
+} as const;
+export type LibraryPathKey = keyof typeof LIBRARY_PATH_ENV_VARIABLES;
+export const LIBRARY_PATH_KEYS = Object.keys(LIBRARY_PATH_ENV_VARIABLES) as LibraryPathKey[];
+
+export interface LibraryPathEnvOverrideContract {
+  variable: (typeof LIBRARY_PATH_ENV_VARIABLES)[LibraryPathKey];
+  effective_path: string;
+}
+
+export interface PathSettingsContract extends PathConfigContract {
+  env_overrides: Partial<Record<LibraryPathKey, LibraryPathEnvOverrideContract>>;
+}
+
 export interface NamingConfigContract {
   artist_folder: string;
   album_track_path_single: string;
@@ -325,6 +342,21 @@ export function parsePathConfigContract(value: unknown): PathConfigContract {
       ? expectOneOf(record.video_folder_layout, VIDEO_FOLDER_LAYOUT_VALUES, "path.video_folder_layout")
       : undefined,
   };
+}
+
+export function parsePathSettingsContract(value: unknown): PathSettingsContract {
+  const record = expectRecord(value, "Path settings");
+  const overrides = expectRecord(record.env_overrides, "path.env_overrides");
+  const env_overrides: PathSettingsContract["env_overrides"] = {};
+  for (const key of LIBRARY_PATH_KEYS) {
+    if (overrides[key] === undefined) continue;
+    const override = expectRecord(overrides[key], `path.env_overrides.${key}`);
+    env_overrides[key] = {
+      variable: expectOneOf(override.variable, [LIBRARY_PATH_ENV_VARIABLES[key]], `path.env_overrides.${key}.variable`),
+      effective_path: expectString(override.effective_path, `path.env_overrides.${key}.effective_path`),
+    };
+  }
+  return { ...parsePathConfigContract(record), env_overrides };
 }
 
 export function parseNamingConfigContract(value: unknown): NamingConfigContract {

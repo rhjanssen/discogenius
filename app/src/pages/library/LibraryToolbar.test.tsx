@@ -49,4 +49,18 @@ describe("LibraryToolbar", () => {
     expect(screen.getByRole("menuitem", { name: "Filters" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Switch to table view" })).toBeInTheDocument();
   });
+
+  it("opens the sort menu with the current sort checked and no Fluent console warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onSortByChange = vi.fn();
+    render(<LibraryToolbar {...toolbarProps({ onSortByChange })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sort library", hidden: true }));
+    expect(screen.getByRole("menuitemradio", { name: "Alphabetical" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Popularity" }));
+
+    expect(onSortByChange).toHaveBeenCalledWith("popularity");
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });

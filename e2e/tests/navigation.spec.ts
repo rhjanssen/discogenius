@@ -40,7 +40,7 @@ test.describe('App shell & navigation', () => {
 
     // Layout should have nav drawer, search, and primary IA destinations
     await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
-    const searchBox = page.getByRole('searchbox', { name: /search/i });
+    const searchBox = page.getByRole('combobox', { name: /search/i });
     await expect(searchBox).toBeVisible();
 
     // Settings link should be accessible

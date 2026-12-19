@@ -9,7 +9,7 @@ test.describe("Accessibility smoke", () => {
 
   for (const route of [
     { path: "/", heading: "Library" },
-    { path: "/dashboard", heading: "Dashboard" },
+    { path: "/dashboard", heading: "Activity" },
     { path: "/settings", heading: "Settings" },
   ]) {
     test(route.heading + " has landmarks, a page heading, and no axe violations", async ({ page }) => {
@@ -17,6 +17,63 @@ test.describe("Accessibility smoke", () => {
       await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
       await expect(page.getByRole("main")).toBeVisible();
       await expect(page.getByRole("heading", { level: 1, name: route.heading, includeHidden: true })).toBeAttached();
+      await expectNoAxeViolations(page);
+    });
+  }
+
+  for (const width of [400, 1280, 1440]) {
+    test(`queue and history with running items have no axe violations at ${width}px`, async ({ page }) => {
+      await stubShellApis(page, {
+        queueResponse: {
+          items: [{
+            id: 8401, provider: "tidal", providerId: "248852093", type: "album",
+            status: "downloading", progress: 40, title: "Bad Blood", artist: "Bastille",
+            album_id: "album-bad-blood", quality: "LOSSLESS",
+            created_at: "2026-12-17T10:00:00Z", updated_at: "2026-12-17T10:01:00Z",
+          }],
+          total: 1,
+          limit: 50,
+          offset: 0,
+          hasMore: false,
+        },
+        activityResponse: {
+          items: [{ id: 1, type: "RefreshArtist", status: "started", description: "Bakermat", startTime: Date.now() - 5_000 }],
+          total: 1,
+          limit: 100,
+          offset: 0,
+          hasMore: false,
+        },
+      });
+      // The queue row's ProgressBar renders from live progress, which arrives over SSE.
+      await page.addInitScript(() => {
+        class ProgressEventSource {
+          onerror: ((event: Event) => void) | null = null;
+          readyState = 1;
+          private listeners: Record<string, Array<(event: MessageEvent) => void>> = {};
+          constructor(readonly url: string) {
+            if (!url.includes("/api/v1/queue/progress-stream")) return;
+            setTimeout(() => {
+              const event = { data: JSON.stringify([{ jobId: 8401, providerId: "248852093", type: "album", title: "Bad Blood", artist: "Bastille", progress: 40, state: "downloading" }]) } as MessageEvent;
+              (this.listeners["progress-batch"] || []).forEach((callback) => callback(event));
+            }, 0);
+          }
+          addEventListener(type: string, callback: (event: MessageEvent) => void) {
+            (this.listeners[type] ||= []).push(callback);
+          }
+          removeEventListener() {}
+          close() { this.readyState = 2; }
+        }
+        // @ts-expect-error test-only EventSource replacement
+        window.EventSource = ProgressEventSource;
+      });
+      await page.setViewportSize({ width, height: 900 });
+
+      await page.goto(baseURL + "/activity/queue", { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("progressbar", { name: "Download progress for Bad Blood" })).toBeVisible();
+      await expectNoAxeViolations(page);
+
+      await page.goto(baseURL + "/activity/history", { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("progressbar", { name: "Running" }).first()).toBeAttached();
       await expectNoAxeViolations(page);
     });
   }

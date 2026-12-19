@@ -30,7 +30,7 @@ async function stubSearch(page: Page, options: { localArtists: unknown[]; remote
 
 async function typeSearch(page: Page, query: string) {
   await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('searchbox', { name: /search/i }).fill(query);
+  await page.getByRole('combobox', { name: /search/i }).fill(query);
 }
 
 test.describe('Failures are not shown as empty results', () => {

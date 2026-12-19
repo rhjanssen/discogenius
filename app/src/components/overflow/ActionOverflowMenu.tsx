@@ -7,6 +7,7 @@ import {
   MenuTrigger,
   useIsOverflowItemVisible,
   useOverflowMenu,
+  useRestoreFocusTarget,
 } from "@fluentui/react-components";
 import {
   MoreHorizontal24Regular,
@@ -37,6 +38,8 @@ const OverflowMenuItem = ({ action }: { action: OverflowAction }) => {
 
 export const ActionOverflowMenu = ({ actions, className, iconOnly = false }: { actions: OverflowAction[]; className?: string; iconOnly?: boolean }) => {
   const { ref, isOverflowing } = useOverflowMenu<HTMLButtonElement>();
+  // Menu actions often open a dialog; closing it returns focus here.
+  const restoreFocusTarget = useRestoreFocusTarget();
   if (!isOverflowing) return null;
   return (
     <Menu>
@@ -47,6 +50,7 @@ export const ActionOverflowMenu = ({ actions, className, iconOnly = false }: { a
           icon={<MoreHorizontal24 />}
           aria-label="More actions"
           className={className}
+          {...restoreFocusTarget}
         >
           {iconOnly ? undefined : "More"}
         </Button>

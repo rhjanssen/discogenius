@@ -4,7 +4,6 @@ import { parseAuthStatusContract } from '@contracts/auth';
 import type { AppReleaseInfoContract } from '@contracts/release';
 import { parseAppReleaseInfoContract } from '@contracts/release';
 import type {
-  AccountConfigContract,
   CatalogConfigContract,
   FilteringConfigContract,
   MetadataConfigContract,
@@ -13,19 +12,17 @@ import type {
   MonitoringStatusResponseContract,
   NamingConfigContract,
   PathConfigContract,
-  PublicAppConfigContract,
+  PathSettingsContract,
   QualityConfigContract,
 } from '@contracts/config';
 import {
-  parseAccountConfigContract,
   parseCatalogConfigContract,
   parseFilteringConfigContract,
   parseMetadataConfigContract,
   parseMonitoringConfigUpdateResponseContract,
   parseMonitoringStatusResponseContract,
   parseNamingConfigContract,
-  parsePathConfigContract,
-  parsePublicAppConfigContract,
+  parsePathSettingsContract,
   parseQualityConfigContract,
 } from '@contracts/config';
 import type {
@@ -638,28 +635,6 @@ class ApiClient {
     });
   }
 
-  async getAccountConfig(): Promise<AccountConfigContract> {
-    return this.request('/v1/config/account', {}, parseAccountConfigContract);
-  }
-
-  async updateAccountConfig(config: Partial<AccountConfigContract>) {
-    return this.request('/v1/config/account', {
-      method: 'POST',
-      body: JSON.stringify(config),
-    });
-  }
-
-  async getAppConfig(): Promise<PublicAppConfigContract> {
-    return this.request('/v1/config/app', {}, parsePublicAppConfigContract);
-  }
-
-  async updateAppConfig(config: Partial<PublicAppConfigContract>) {
-    return this.request('/v1/config/app', {
-      method: 'POST',
-      body: JSON.stringify(config),
-    });
-  }
-
   async getAppReleaseInfo(): Promise<AppReleaseInfoContract> {
     return this.request('/v1/config/about', {}, parseAppReleaseInfoContract);
   }
@@ -697,8 +672,8 @@ class ApiClient {
     });
   }
 
-  async getPathConfig(): Promise<PathConfigContract> {
-    return this.request('/v1/config/path', {}, parsePathConfigContract);
+  async getPathConfig(): Promise<PathSettingsContract> {
+    return this.request('/v1/config/path', {}, parsePathSettingsContract);
   }
 
   async updatePathConfig(config: Partial<PathConfigContract>) {

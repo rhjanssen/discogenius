@@ -584,6 +584,9 @@ router.post('/clear-completed', async (req: Request, res: Response) => {
  */
 router.post('/pause', async (_req: Request, res: Response) => {
   try {
+    if (process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') {
+      return res.status(409).json({ error: 'Downloads are disabled on this server (DISCOGENIUS_DISABLE_DOWNLOADS=1)' });
+    }
     await downloadProcessor.pause();
     res.sendStatus(204);
   } catch (error: any) {
@@ -598,6 +601,9 @@ router.post('/pause', async (_req: Request, res: Response) => {
  */
 router.post('/resume', async (_req: Request, res: Response) => {
   try {
+    if (process.env.DISCOGENIUS_DISABLE_DOWNLOADS === '1') {
+      return res.status(409).json({ error: 'Downloads are disabled on this server (DISCOGENIUS_DISABLE_DOWNLOADS=1)' });
+    }
     await downloadProcessor.resume();
     res.sendStatus(204);
   } catch (error: any) {

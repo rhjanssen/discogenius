@@ -626,7 +626,10 @@ const ArtistPage = () => {
   const renderViewModeMenu = useCallback((className?: string) => {
     const current = viewModeOptions.find((option) => option.key === viewMode) ?? viewModeOptions[0];
     return (
-      <Menu>
+      <Menu
+        checkedValues={{ view: [viewMode] }}
+        onCheckedValueChange={(_, data) => setViewMode(data.checkedItems[0] as ArtistViewMode)}
+      >
         <MenuTrigger disableButtonEnhancement>
           <Button
             appearance="subtle"
@@ -639,10 +642,7 @@ const ArtistPage = () => {
           </Button>
         </MenuTrigger>
         <MenuPopover>
-          <MenuList
-            checkedValues={{ view: [viewMode] }}
-            onCheckedValueChange={(_, data) => setViewMode(data.checkedItems[0] as ArtistViewMode)}
-          >
+          <MenuList>
             {viewModeOptions.map((option) => (
               <MenuItemRadio key={option.key} name="view" value={option.key} icon={option.icon}>
                 {option.label}

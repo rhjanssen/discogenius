@@ -12,10 +12,9 @@ import {
   ArrowClockwise20Filled,
   Clock24Regular,
   Clock24Filled,
-  DismissCircle24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { EmptyState } from "@/components/ui/ContentState";
+import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
 import { CancelledStatusIcon, QueuedStatusIcon, SemanticStatusIcon } from "@/components/ui/SemanticStatusIcon";
 import { ActivityListSkeleton } from "@/components/ui/LoadingSkeletons";
@@ -162,6 +161,7 @@ const ActivityTab = ({
         isActivityInitialLoading,
         hasActivityRefreshError,
         activityRefreshErrorMessage,
+        refetch: refetchActivity,
     } = useActivityFeed({ enabled: isActive });
     const {
         inFlightActivityItems,
@@ -295,7 +295,7 @@ const ActivityTab = ({
                 <div className={styles.activityLeading}>
                     <div className={source === "history" ? styles.activityLeadingContent : styles.activityLeadingContentCompact}>
                         {source === "running"
-                            ? <Spinner size="extra-tiny" />
+                            ? <Spinner size="extra-tiny" aria-label="Running" />
                             : getStatusIcon(level, job.status)}
                         <span className={styles.activityIconOffset}>{getActivityTypeIcon(job)}</span>
                     </div>
@@ -412,10 +412,10 @@ const ActivityTab = ({
             />
 
             {showUnavailableState ? (
-                <EmptyState
+                <ErrorState
                     title="Activity unavailable"
                     description={activityRefreshErrorMessage || "Unable to load activity right now."}
-                    icon={<DismissCircle24Filled />}
+                    actions={<Button onClick={() => void refetchActivity()}>Retry</Button>}
                 />
             ) : (
                 <div className={styles.queueColumnsWrapper}>
