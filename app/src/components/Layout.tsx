@@ -526,7 +526,7 @@ const Layout = () => {
             <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
               <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
                 <OfflineNotice />
-            <ProviderAuthNotice />
+                <ProviderAuthNotice />
                 <Outlet />
               </main>
             </div>

@@ -25,6 +25,7 @@ export function useWindowListVirtualizer({
 
   // Content above the list (toolbar, selection bar) can change height on any
   // render, so re-read the list's page offset after every commit.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on every commit by design; the guard stops the update loop.
   useLayoutEffect(() => {
     const element = listRef.current;
     if (!enabled || !element) return;
