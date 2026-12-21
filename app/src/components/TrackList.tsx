@@ -532,7 +532,7 @@ const TrackList = <T extends TrackListItem>({
     getTrackAudioFile,
     handleTrackPlaybackError,
     playingTrackId,
-    setPlayingTrackId,
+    stopPlayback,
     toggleTrackPlayback,
   } = useTrackPlayback();
   const [infoTrack, setInfoTrack] = useState<T | null>(null);
@@ -1137,7 +1137,7 @@ const TrackList = <T extends TrackListItem>({
           src={getPlaybackSrc(track)}
           hlsSrc={getPlaybackHlsSrc(track)}
           knownDuration={track.duration}
-          onEnded={() => setPlayingTrackId(null)}
+          onEnded={stopPlayback}
           onPlaybackError={() => {
             void handleTrackPlaybackError(track);
           }}
@@ -1149,7 +1149,7 @@ const TrackList = <T extends TrackListItem>({
     getPlaybackSrc,
     handleTrackPlaybackError,
     playingTrackId,
-    setPlayingTrackId,
+    stopPlayback,
     styles.player,
   ]);
 

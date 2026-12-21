@@ -45,11 +45,14 @@ export function useTrackPlayback() {
   const [signedStreamUrls, setSignedStreamUrls] = useState<Map<string, { url: string; hlsUrl?: string }>>(new Map());
   const [trackFilesById, setTrackFilesById] = useState<Record<string, PlayableTrackFile[]>>({});
   const [failedFileIds, setFailedFileIds] = useState<ReadonlySet<number>>(new Set());
-  const signingTrackIdsRef = useRef<Set<string>>(new Set());
+  const signingRef = useRef<Map<string, Promise<void>>>(new Map());
   const loadingTrackFileIdsRef = useRef<Set<string>>(new Set());
   const previewQualityOverridesRef = useRef<Map<string, string | null>>(new Map());
   const fallbackRetryTrackIdsRef = useRef<Set<string>>(new Set());
   const preferSignedStreamTrackIdsRef = useRef<Set<string>>(new Set());
+  // Counts starts and stops, so work still waiting for an older one can tell it is stale.
+  const sessionRef = useRef(0);
+  const recoveringSessionRef = useRef<number | null>(null);
 
   const isDownloadedTrack = useCallback((track: PlayableTrack) => {
     return Boolean(track.is_downloaded ?? track.downloaded);
@@ -159,14 +162,13 @@ export function useTrackPlayback() {
     return signedStreamUrls.get(track.id)?.hlsUrl;
   }, [getTrackAudioFile, shouldUseSignedPreview, signedStreamUrls]);
 
-  const ensureSignedStreamUrl = useCallback(async (track: PlayableTrack, preferredQuality?: string | null) => {
-    if (signingTrackIdsRef.current.has(track.id)) {
-      return;
+  const ensureSignedStreamUrl = useCallback((track: PlayableTrack, preferredQuality?: string | null) => {
+    const pending = signingRef.current.get(track.id);
+    if (pending) {
+      return pending;
     }
 
-    signingTrackIdsRef.current.add(track.id);
-
-    try {
+    const sign = async () => {
       const providerTrackId = getPreviewTrackId(track);
       if (!providerTrackId) {
         throw new Error("Track is not matched to a provider preview resource.");
@@ -180,19 +182,26 @@ export function useTrackPlayback() {
         canonicalRecordingMbid: track.musicbrainz_recording_id ?? undefined,
       });
       setSignedStreamUrls((previous) => new Map(previous).set(track.id, signed));
-    } finally {
-      signingTrackIdsRef.current.delete(track.id);
-    }
+    };
+    const signing = sign().finally(() => signingRef.current.delete(track.id));
+    signingRef.current.set(track.id, signing);
+    return signing;
   }, [getPreviewProviderId, getPreviewTrackId, looksLikeMusicBrainzMbid]);
+
+  const stopPlayback = useCallback(() => {
+    sessionRef.current += 1;
+    setPlayingTrackId(null);
+  }, []);
 
   const toggleTrackPlayback = useCallback(async (track: PlayableTrack, event?: MouseEvent) => {
     event?.stopPropagation();
     fallbackRetryTrackIdsRef.current.delete(track.id);
 
     if (playingTrackId === track.id) {
-      setPlayingTrackId(null);
+      stopPlayback();
       return;
     }
+    const session = ++sessionRef.current;
     setFailedFileIds(new Set());
     preferSignedStreamTrackIdsRef.current.delete(track.id);
 
@@ -200,6 +209,7 @@ export function useTrackPlayback() {
     if (!audioFile && isDownloadedTrack(track)) {
       const loadedFiles = await loadTrackFilesIfNeeded(track);
       audioFile = rankAudioFiles(loadedFiles)[0] ?? null;
+      if (session !== sessionRef.current) return;
     }
 
     const needsSignedPreview = shouldUseSignedPreview(track, audioFile);
@@ -209,6 +219,7 @@ export function useTrackPlayback() {
       try {
         await ensureSignedStreamUrl(track, getPreviewPreferredQuality(track));
       } catch (error) {
+        if (session !== sessionRef.current) return;
         console.error("Failed to get provider stream URL:", error);
         if (audioFile) {
           preferSignedStreamTrackIdsRef.current.delete(track.id);
@@ -227,6 +238,7 @@ export function useTrackPlayback() {
         });
         return;
       }
+      if (session !== sessionRef.current) return;
     }
 
     setPlayingTrackId(track.id);
@@ -240,10 +252,14 @@ export function useTrackPlayback() {
     playingTrackId,
     shouldUseSignedPreview,
     signedStreamUrls,
+    stopPlayback,
     toast,
   ]);
 
   const handleTrackPlaybackError = useCallback(async (track: PlayableTrack) => {
+    const session = sessionRef.current;
+    // Resume on the failed file while its preview is being prepared.
+    if (recoveringSessionRef.current === session) return;
     if (fallbackRetryTrackIdsRef.current.has(track.id)) {
       fallbackRetryTrackIdsRef.current.delete(track.id);
       setPlayingTrackId(null);
@@ -259,6 +275,7 @@ export function useTrackPlayback() {
     if (!audioFile && isDownloadedTrack(track)) {
       const loadedFiles = await loadTrackFilesIfNeeded(track);
       audioFile = rankAudioFiles(loadedFiles)[0] ?? null;
+      if (session !== sessionRef.current) return;
     }
 
     const usingSignedPreview = shouldUseSignedPreview(track, audioFile);
@@ -290,9 +307,11 @@ export function useTrackPlayback() {
       if (canFallbackToLocalFile) {
         preferSignedStreamTrackIdsRef.current.delete(track.id);
       } else {
+        recoveringSessionRef.current = session;
         previewQualityOverridesRef.current.set(track.id, null);
         // Switch once the URL is there. An empty source would count as a second failure.
         await ensureSignedStreamUrl(track, null);
+        if (session !== sessionRef.current) return;
         preferSignedStreamTrackIdsRef.current.add(track.id);
         setFailedFileIds(failed);
       }
@@ -305,6 +324,7 @@ export function useTrackPlayback() {
           : "Switched to a browser-compatible preview stream",
       });
     } catch (error) {
+      if (session !== sessionRef.current) return;
       console.error("Failed to recover playback after playback error:", error);
       fallbackRetryTrackIdsRef.current.delete(track.id);
       setPlayingTrackId(null);
@@ -313,6 +333,8 @@ export function useTrackPlayback() {
         description: "Could not switch to a compatible stream",
         variant: "destructive",
       });
+    } finally {
+      if (recoveringSessionRef.current === session) recoveringSessionRef.current = null;
     }
   }, [
     ensureSignedStreamUrl,
@@ -332,7 +354,7 @@ export function useTrackPlayback() {
     getTrackAudioFile,
     handleTrackPlaybackError,
     playingTrackId,
-    setPlayingTrackId,
+    stopPlayback,
     toggleTrackPlayback,
   };
 }

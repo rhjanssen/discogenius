@@ -145,4 +145,45 @@ describe("useTrackPlayback fallback error handling", () => {
     await act(() => hook.api.toggleTrackPlayback(alacAndFlac));
     expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(20));
   });
+
+  const flacOnly: PlayableTrack = { ...alacAndFlac, files: [alacAndFlac.files![1]] };
+
+  async function failWhileSigning(hook: { api: ReturnType<typeof useTrackPlayback> }) {
+    let signed!: (value: never) => void;
+    vi.spyOn(api, "signTrackPreviewStream").mockReturnValue(new Promise((resolve) => { signed = resolve; }));
+    await act(() => hook.api.toggleTrackPlayback(flacOnly));
+    let recovering!: Promise<void>;
+    await act(async () => { recovering = hook.api.handleTrackPlaybackError(flacOnly); });
+    return () => act(async () => {
+      signed({ url: "https://preview.example/a.mp3" } as never);
+      await recovering;
+    });
+  }
+
+  it("keeps preparing the preview when Resume fails on the broken local file", async () => {
+    const hook = renderHookApi();
+    const finishSigning = await failWhileSigning(hook);
+    await act(() => hook.api.handleTrackPlaybackError(flacOnly));
+    expect(hook.api.playingTrackId).toBe(flacOnly.id);
+    await finishSigning();
+    expect(hook.api.playingTrackId).toBe(flacOnly.id);
+    expect(hook.api.getPlaybackSrc(flacOnly)).toBe("https://preview.example/a.mp3");
+  });
+
+  it("does not restart a track that was stopped while its preview was being signed", async () => {
+    const hook = renderHookApi();
+    const finishSigning = await failWhileSigning(hook);
+    await act(() => hook.api.toggleTrackPlayback(flacOnly));
+    await finishSigning();
+    expect(hook.api.playingTrackId).toBeNull();
+  });
+
+  it("does not take playback back from a track started while the preview was being signed", async () => {
+    const hook = renderHookApi();
+    const finishSigning = await failWhileSigning(hook);
+    const other: PlayableTrack = { ...flacOnly, id: "trk-3", files: [{ ...flacOnly.files![0], id: 30 }] };
+    await act(() => hook.api.toggleTrackPlayback(other));
+    await finishSigning();
+    expect(hook.api.playingTrackId).toBe("trk-3");
+  });
 });
