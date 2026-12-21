@@ -80,7 +80,7 @@ export class IdentificationService {
 
     /** Track and disc from the tags, else from the file name. A number in a title is part of the title. */
     private static localPosition(file: IdentifiableFile): { disc: number | null; track: number | null } {
-        const [, nameDisc, nameTrack] = (file.filename.match(/^\s*(?:cd|dis[ck])?\s*(\d{1,2})[-.](\d{2,3})(?=[\s._-])/i) ?? []).map(Number);
+        const [, nameDisc, nameTrack] = (file.filename.match(/^\s*(?:cd|dis[ck])?\s*(\d{1,2})[-.](\d{2,3}(?=[\s._-])|\d(?=\s+-\s))/i) ?? []).map(Number);
         const track = file.track_number || nameTrack;
         if (track) return { disc: file.disc_number || (track === nameTrack ? nameDisc : null), track };
 

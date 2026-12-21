@@ -32,7 +32,7 @@ test("a disc number in the file name tells two tracks with the same title apart"
     { id: `${disc}-${index + 1}`, title, medium_position: disc, position: index + 1 }
   )));
   const result = IdentificationService.solveAssignments(
-    files(["2-01 - Intro.flac", "2-02 - Closer.flac", "1-01 - Intro.flac", "1-02 - Closer.flac"]),
+    files(["2-1 - Intro.flac", "2-02 - Closer.flac", "1-01 - Intro.flac", "1-02 - Closer.flac"]),
     tracks,
   );
   assert.deepEqual(result.mappedTracks, { 1: "2-1", 2: "2-2", 3: "1-1", 4: "1-2" });
