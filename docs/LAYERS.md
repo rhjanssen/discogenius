@@ -24,7 +24,7 @@ Everything that cost this project weeks descends from that single conflation:
 | …traceable to a multi-release-group album match | 4,102 |
 | coverage units welding unrelated songs (`Pompeii`+`Oblivion`) | 164 |
 
-The coverage-identity resolver, the ambiguity quarantine and the album-page tab
+The coverage-identity resolver and the album-page tab
 leak are all downstream of it. Fixing them one at a time treats symptoms.
 
 ## The three kinds of row

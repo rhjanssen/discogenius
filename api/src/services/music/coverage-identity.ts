@@ -12,8 +12,7 @@
  *
  *  - It is not provider matching. A provider Track accepted against several
  *    incompatible Recordings is an ambiguity in the match data, not proof that
- *    those Recordings are one performance. Provider evidence may corroborate a
- *    conclusion reached from catalogue evidence; it may never create one.
+ *    those Recordings are one performance, so it is not an input here.
  *  - It is not unrestricted transitive closure. A≈B and B≈C only merge A and C
  *    when A and C are themselves compatible, so one bad edge cannot weld a
  *    component together. Edges are admitted strongest-first, and an edge that
@@ -79,21 +78,11 @@ export interface CoverageRejection {
   reason: CoverageRejectionReason;
 }
 
-export interface QuarantinedProviderLink {
-  provider: string;
-  providerTrackItemId: number;
-  recordingIds: number[];
-  /** The first incompatible pair found, so the report can name the conflict. */
-  conflict: { left: number; right: number; reason: CoverageRejectionReason };
-}
-
 export interface CoverageUnitResolution {
   /** Recording id → stable unit id (the lowest recording id in its class). */
   unitByRecording: Map<number, number>;
   /** Edges refused, with why — this is the explanation surface. */
   rejections: CoverageRejection[];
-  /** Provider Track items whose accepted matches disagree with each other. */
-  quarantinedProviderLinks: QuarantinedProviderLink[];
 }
 
 /**
@@ -457,13 +446,6 @@ interface CandidateEdge {
   kind: CoverageEvidenceKind;
 }
 
-/** Provider Track item → the Recordings its accepted matches point at. */
-export interface ProviderTrackLink {
-  provider: string;
-  providerTrackItemId: number;
-  recordingIds: readonly number[];
-}
-
 /**
  * Resolve coverage units for exactly the Recordings handed in.
  *
@@ -472,7 +454,6 @@ export interface ProviderTrackLink {
  */
 export function resolveCoverageUnits(
   recordings: readonly CoverageRecording[],
-  providerLinks: readonly ProviderTrackLink[] = [],
 ): CoverageUnitResolution {
   const byId = new Map<number, CoverageRecording>();
   for (const recording of recordings) {
@@ -571,34 +552,6 @@ export function resolveCoverageUnits(
     }
   }
 
-  // Provider agreement is corroboration, never a source of equivalence — but a
-  // provider Track whose accepted matches disagree with each other is a defect
-  // worth naming, so it is quarantined and reported instead of being ignored.
-  const quarantinedProviderLinks: QuarantinedProviderLink[] = [];
-  for (const link of providerLinks) {
-    const ids = [...new Set(link.recordingIds.map(Number).filter((id) => byId.has(id)))]
-      .sort((a, b) => a - b);
-    if (ids.length < 2) continue;
-    let conflict: QuarantinedProviderLink["conflict"] | null = null;
-    outer: for (let i = 0; i < ids.length; i += 1) {
-      for (let j = i + 1; j < ids.length; j += 1) {
-        const verdict = factsCompatible(factsById.get(ids[i])!, factsById.get(ids[j])!);
-        if (!verdict.compatible) {
-          conflict = { left: ids[i], right: ids[j], reason: verdict.reason };
-          break outer;
-        }
-      }
-    }
-    if (conflict) {
-      quarantinedProviderLinks.push({
-        provider: link.provider,
-        providerTrackItemId: link.providerTrackItemId,
-        recordingIds: ids,
-        conflict,
-      });
-    }
-  }
-
   // Admit strongest evidence first, and only while the resulting component stays
   // internally consistent: every member of one side must be compatible with
   // every member of the other. That is what stops A≈B, B≈C from implying A≈C.
@@ -642,5 +595,5 @@ export function resolveCoverageUnits(
 
   const unitByRecording = new Map<number, number>();
   for (const id of byId.keys()) unitByRecording.set(id, find(id));
-  return { unitByRecording, rejections, quarantinedProviderLinks };
+  return { unitByRecording, rejections };
 }

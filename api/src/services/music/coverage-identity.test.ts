@@ -16,8 +16,8 @@ function rec(
   return { recordingId, title, lengthMs, ...extra };
 }
 
-function merged(recordings: CoverageRecording[], links: Parameters<typeof resolveCoverageUnits>[1] = []) {
-  const { unitByRecording } = resolveCoverageUnits(recordings, links);
+function merged(recordings: CoverageRecording[]) {
+  const { unitByRecording } = resolveCoverageUnits(recordings);
   return (a: number, b: number) => unitByRecording.get(a) === unitByRecording.get(b);
 }
 
@@ -218,41 +218,6 @@ test("a chain of compatible recordings still merges", () => {
     rec(3, "Song", 201000, { isrcs: ["B"] }),
   ]);
   assert.equal(isMerged(1, 3), true, "no conflict anywhere in the component");
-});
-
-/* ── Provider evidence may not create equivalence ───────────────────── */
-
-test("provider evidence alone never merges Recordings", () => {
-  const isMerged = merged(
-    [rec(1, "Pompeii", 214148), rec(2, "Oblivion", 196000)],
-    [{ provider: "tidal", providerTrackItemId: 900, recordingIds: [1, 2] }],
-  );
-  assert.equal(isMerged(1, 2), false);
-});
-
-test("a provider Track matched to incompatible Recordings is quarantined", () => {
-  const recordings = [
-    ...Array.from({ length: 9 }, (_, i) => rec(i + 1, "Money for Nothing", 400000 + i * 12000)),
-    rec(10, "Money for Nothing (2022 Dolby Atmos mix)", 503000),
-  ];
-  const { unitByRecording, quarantinedProviderLinks } = resolveCoverageUnits(recordings, [
-    { provider: "tidal", providerTrackItemId: 230633, recordingIds: recordings.map((r) => r.recordingId) },
-  ]);
-
-  assert.equal(quarantinedProviderLinks.length, 1);
-  assert.equal(quarantinedProviderLinks[0].providerTrackItemId, 230633);
-  assert.ok(quarantinedProviderLinks[0].conflict.reason);
-  // The 423s and 506s takes must not share a unit however the provider matched.
-  assert.notEqual(unitByRecording.get(1), unitByRecording.get(9));
-  assert.notEqual(unitByRecording.get(1), unitByRecording.get(10));
-});
-
-test("a provider Track matched to genuinely equivalent Recordings is not quarantined", () => {
-  const { quarantinedProviderLinks } = resolveCoverageUnits(
-    [rec(1, "Pompeii", 214148), rec(2, "Pompeii", 214000)],
-    [{ provider: "tidal", providerTrackItemId: 1, recordingIds: [1, 2] }],
-  );
-  assert.deepEqual(quarantinedProviderLinks, []);
 });
 
 /* ── Determinism and scope ──────────────────────────────────────────── */

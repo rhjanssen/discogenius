@@ -485,8 +485,11 @@ export interface EvaluatedAcquisitionPlans {
   targetTrackCount: number;
   plans: OptimizedAcquisitionPlan[];
   policyHash: string;
-  /** Canonical recording IDs covered by any eligible plan for this edition. */
-  attainableRecordingIds: Set<number>;
+  /**
+   * Canonical recordings covered by any eligible plan, each with the provider
+   * track the best-ranked plan covering it would download.
+   */
+  sourceItemByRecording: Map<number, number>;
   /** Best-ranked (rank 0) eligible plan summary, if any. */
   bestPlan: {
     explicit_content: PlanExplicitContent;
@@ -825,7 +828,7 @@ export class AcquisitionPlanningService {
         targetTrackCount: orderedTrackIds.length,
         plans: [],
         policyHash,
-        attainableRecordingIds: new Set(),
+        sourceItemByRecording: new Map(),
         bestPlan: null,
         viable: false,
       };
@@ -842,7 +845,15 @@ export class AcquisitionPlanningService {
       exclusiveSource: input.exclusiveSource,
       planTimer,
     });
-    const attainableRecordingIds = new Set<number>();
+    const itemByTrackMatchId = new Map<number, number>();
+    for (const source of sourceById.values()) {
+      for (const match of source.trackMatches) {
+        if (match.providerItemId != null) {
+          itemByTrackMatchId.set(match.providerTrackMatchId, match.providerItemId);
+        }
+      }
+    }
+    const sourceItemByRecording = new Map<number, number>();
     let viable = false;
     for (const plan of rankedPlans) {
       if (orderedTrackIds.length > 0 && plan.coverage * 2 > orderedTrackIds.length) {
@@ -850,7 +861,10 @@ export class AcquisitionPlanningService {
       }
       for (const track of plan.tracks) {
         const recordingId = recordingByTrackId.get(track.trackId);
-        if (recordingId != null) attainableRecordingIds.add(recordingId);
+        const itemId = itemByTrackMatchId.get(track.providerTrackMatchId);
+        if (recordingId != null && itemId != null && !sourceItemByRecording.has(recordingId)) {
+          sourceItemByRecording.set(recordingId, itemId);
+        }
       }
     }
     const top = rankedPlans[0];
@@ -858,7 +872,7 @@ export class AcquisitionPlanningService {
       targetTrackCount: orderedTrackIds.length,
       plans: rankedPlans,
       policyHash,
-      attainableRecordingIds,
+      sourceItemByRecording,
       bestPlan: top
         ? {
             explicit_content: top.explicitContent,

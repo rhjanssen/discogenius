@@ -20,6 +20,7 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 
 const { tempDir } = prepareActiveSchemaEnv("library-curation-decisions");
 const { db, dbModule } = await openActiveSchemaDb();
+const { loadDeliveredRecordings } = await import("./coverage-identity-repository.js");
 const { LibraryCurationService } = await import("./library-curation-service.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
 const { unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
@@ -284,4 +285,44 @@ test("Private Investigations keeps a stale edition and drops a current redundant
   assert.equal(fs.existsSync(keptFile) || fs.existsSync(redundantFile), true);
   const dropped = after.includes(42) ? redundantFile : keptFile;
   assert.equal(fs.existsSync(dropped), false, "the current redundant file goes once the recording is covered");
+});
+
+/** Two editions whose "Skateaway" is a 6:40 album version and a 6:19 edit. */
+function seedMakingMovies(input: { editItemId: number }): void {
+  const artistId = seedArtist("artist-mm", "Dire Straits");
+  seedAlbum({ id: 5, mbid: "rg-mm", artistId, artistMbid: "artist-mm", title: "Making Movies" });
+  for (const [editionId, mbid] of [[51, "ed-2018"], [52, "ed-2008"]] as const) {
+    seedEdition({ id: editionId, mbid, albumId: 5, albumMbid: "rg-mm", artistMbid: "artist-mm", title: "Making Movies" });
+  }
+  seedTrack(51, 511, 801, "Skateaway");
+  seedTrack(52, 512, 802, "Skateaway");
+  db.prepare("UPDATE Recordings SET length_ms = 400426, disambiguation = 'original album version' WHERE id = 801").run();
+  db.prepare("UPDATE Recordings SET length_ms = 378800, disambiguation = 'shortened album version' WHERE id = 802").run();
+  db.prepare("UPDATE Tracks SET length_ms = 400426 WHERE id = 511").run();
+  db.prepare("UPDATE Tracks SET length_ms = 378800 WHERE id = 512").run();
+  seedMatch(51, 511, 801, PROVIDER_TRACK_MATCHER_VERSION);
+  seedMatch(52, 512, 802, PROVIDER_TRACK_MATCHER_VERSION);
+  db.prepare("UPDATE ProviderItems SET duration_ms = 397533 WHERE id = 100511").run();
+  db.prepare("UPDATE ProviderItems SET duration_ms = 379000 WHERE id = 100512").run();
+  db.prepare("UPDATE ProviderEditionMembers SET member_item_id = ? WHERE id = 100512").run(input.editItemId);
+  db.prepare("UPDATE ProviderTrackMatches SET provider_track_item_id = ? WHERE id = 100512").run(input.editItemId);
+}
+
+test("an edition that would only download the same provider track again is not monitored (#302)", () => {
+  seedMakingMovies({ editItemId: 100511 });
+  curate();
+  assert.deepEqual(monitoredEditions().length, 1);
+});
+
+test("a different length that the provider really has is still monitored", () => {
+  seedMakingMovies({ editItemId: 100512 });
+  curate();
+  assert.deepEqual(monitoredEditions(), [51, 52]);
+});
+
+test("the recording a shared provider track delivers is found through its track length", () => {
+  seedMakingMovies({ editItemId: 100511 });
+  db.prepare("UPDATE Recordings SET length_ms = 370000 WHERE id = 801").run();
+  const delivered = loadDeliveredRecordings(db, [new Map([[801, 100511]]), new Map([[802, 100511]])]);
+  assert.equal(delivered.get(100511), 801);
 });

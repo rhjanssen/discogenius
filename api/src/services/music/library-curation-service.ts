@@ -21,7 +21,7 @@ import {
   type LibraryScopeType,
 } from "./library-curation-repository.js";
 import { AcquisitionPlanningService } from "./acquisition-planning-service.js";
-import { loadCoverageUnitsForRecordings } from "./coverage-identity-repository.js";
+import { loadCoverageUnitsForRecordings, loadDeliveredRecordings } from "./coverage-identity-repository.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import {
   excludedEditionIds,
@@ -30,7 +30,6 @@ import {
   syncCurationOutcomes,
 } from "./library-user-decisions.js";
 import { createCurationPhaseTimer } from "./curation-profile.js";
-import type { QuarantinedProviderLink } from "./coverage-identity.js";
 import { editionRendition, renditionPreferenceRank } from "./rendition-policy.js";
 import { mapRecordingsToCoverageUnits } from "./recording-coverage-units.js";
 import {
@@ -128,7 +127,7 @@ export interface EvaluatedEditionPlanSummary {
     coverage: number;
     quality_tier: string;
   } | null;
-  attainableRecordingIds: Set<number>;
+  sourceItemByRecording: Map<number, number>;
 }
 
 export class LibraryCurationService {
@@ -332,7 +331,7 @@ export class LibraryCurationService {
       result.set(editionId, {
         viable: evaluated.viable,
         bestPlan: evaluated.bestPlan,
-        attainableRecordingIds: evaluated.attainableRecordingIds,
+        sourceItemByRecording: evaluated.sourceItemByRecording,
       });
     }
     return result;
@@ -358,7 +357,7 @@ export class LibraryCurationService {
       result.set(editionId, {
         viable: evaluated.viable,
         bestPlan: evaluated.bestPlan,
-        attainableRecordingIds: evaluated.attainableRecordingIds,
+        sourceItemByRecording: evaluated.sourceItemByRecording,
       });
       if ((i + 1) % 25 === 0) {
         await yieldFn();
@@ -500,14 +499,14 @@ export class LibraryCurationService {
       coverage: number;
       quality_tier: string;
     }>();
-    const attainableByRelease = new Map<number, Set<number>>();
+    const sourceItemsByEdition = new Map<number, Map<number, number>>();
     for (const editionId of evaluatedEditionIds) {
       const summary = planSummaries.get(editionId);
       if (!summary) continue;
       if (summary.viable) viableEditionIds.add(editionId);
       if (summary.bestPlan) bestPlanByEdition.set(editionId, summary.bestPlan);
-      if (summary.attainableRecordingIds.size > 0) {
-        attainableByRelease.set(editionId, summary.attainableRecordingIds);
+      if (summary.sourceItemByRecording.size > 0) {
+        sourceItemsByEdition.set(editionId, summary.sourceItemByRecording);
       }
     }
 
@@ -521,25 +520,14 @@ export class LibraryCurationService {
     // which Editions it selects.
     const scopeRecordingIds = new Set<number>();
     for (const release of evaluatedEditions) {
-      const recordingIds = (canonicalByRelease ?? attainableByRelease)
-        .get(release.edition_id);
+      const recordingIds = canonicalByRelease
+        ? canonicalByRelease.get(release.edition_id)
+        : sourceItemsByEdition.get(release.edition_id)?.keys();
       for (const recordingId of recordingIds ?? []) scopeRecordingIds.add(recordingId);
     }
-    const { unitByRecording: coverageUnitByRecording, quarantinedProviderLinks } =
+    const { unitByRecording: coverageUnitByRecording } =
       timer.phase("coverage-identity", () => loadCoverageUnitsForRecordings(this.db, scopeRecordingIds));
-    if (quarantinedProviderLinks.length > 0) {
-      // Ambiguous provider matches are a matching-data defect, not evidence.
-      // They are excluded from equivalence and named so they can be fixed.
-      console.warn(
-        `[LibraryCuration] ${quarantinedProviderLinks.length} provider track item(s) ` +
-        "matched incompatible recordings and were excluded from coverage equivalence: " +
-        quarantinedProviderLinks
-          .slice(0, 5)
-          .map((link: QuarantinedProviderLink) => `${link.provider}:${link.providerTrackItemId}`)
-          .join(", "),
-      );
-    }
-
+    const deliveredRecordingByItem = loadDeliveredRecordings(this.db, sourceItemsByEdition.values());
     const redundancyEnabled = filtering.enable_redundancy_filter !== false;
     const compilationPolicy = filtering.compilation_policy ?? DEFAULT_COMPILATION_POLICY;
     const excludedReleaseGroupIdsSet = excludedReleaseGroupIds(this.db, input.libraryId);
@@ -563,10 +551,15 @@ export class LibraryCurationService {
 
     const allCandidates: CurationEditionCandidate[] = [];
     for (const release of evaluatedEditions) {
-      const rawAttainable = (canonicalByRelease ?? attainableByRelease)
-        .get(release.edition_id) || new Set<number>();
+      const sourceItems = sourceItemsByEdition.get(release.edition_id);
+      const wantedRecordingIds = canonicalByRelease
+        ? canonicalByRelease.get(release.edition_id) ?? []
+        : sourceItems?.keys() ?? [];
+      // A provider track matched to several recordings is one file, so an
+      // edition is credited with the recording that file really holds.
       const attainableUnitIds = mapRecordingsToCoverageUnits(
-        rawAttainable,
+        [...wantedRecordingIds].map((recordingId) =>
+          deliveredRecordingByItem.get(sourceItems?.get(recordingId) ?? 0) ?? recordingId),
         coverageUnitByRecording,
       );
       // Release status is Edition eligibility for *automatic* curation only.

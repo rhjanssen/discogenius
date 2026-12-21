@@ -14,7 +14,6 @@ import {
   resolveCoverageUnits,
   type CoverageRecording,
   type CoverageUnitResolution,
-  type ProviderTrackLink,
 } from "./coverage-identity.js";
 import { parseRecordingIsrcs } from "./recording-coverage-units.js";
 
@@ -36,12 +35,6 @@ interface TrackLengthRow {
   length_ms: number | null;
 }
 
-interface ProviderLinkRow {
-  provider: string;
-  provider_track_item_id: number;
-  recording_id: number;
-}
-
 /** SQLite caps bound parameters; chunk so a large scope still runs as one pass. */
 const CHUNK = 900;
 
@@ -57,9 +50,8 @@ function chunked<T>(values: readonly T[], size = CHUNK): T[][] {
  * Resolve coverage units for exactly `recordingIds`.
  *
  * Provider ISRCs are folded in as catalogue evidence (they are facts about the
- * recording, not a matching decision). Provider *track links* are passed
- * through only so the resolver can quarantine and report the ones whose
- * accepted matches disagree — they never create equivalence.
+ * recording, not a matching decision). Provider track matches are not: one
+ * provider track accepted for two recordings does not make them equivalent.
  */
 export function loadCoverageUnitsForRecordings(
   db: Database.Database,
@@ -70,12 +62,11 @@ export function loadCoverageUnitsForRecordings(
   )].sort((a, b) => a - b);
 
   if (ids.length === 0) {
-    return { unitByRecording: new Map(), rejections: [], quarantinedProviderLinks: [] };
+    return { unitByRecording: new Map(), rejections: [] };
   }
 
   const recordingRows: RecordingRow[] = [];
   const providerIsrcRows: ProviderIsrcRow[] = [];
-  const providerLinkRows: ProviderLinkRow[] = [];
   const trackLengthRows: TrackLengthRow[] = [];
 
   for (const chunk of chunked(ids)) {
@@ -109,26 +100,6 @@ export function loadCoverageUnitsForRecordings(
         AND length_ms IS NOT NULL
         AND length_ms > 0
     `).all(...chunk) as TrackLengthRow[]);
-
-    // Only links that touch the scope; a link's members outside the scope are
-    // irrelevant to this question and are filtered by the resolver anyway.
-    providerLinkRows.push(...db.prepare(`
-      SELECT
-        provider_item.provider,
-        track_match.provider_track_item_id,
-        track_match.recording_id
-      FROM ProviderTrackMatches track_match
-      JOIN ProviderItems provider_item
-        ON provider_item.id = track_match.provider_track_item_id
-      WHERE track_match.match_state = 'accepted'
-        AND track_match.recording_id IS NOT NULL
-        AND track_match.provider_track_item_id IN (
-          SELECT provider_track_item_id
-          FROM ProviderTrackMatches
-          WHERE match_state = 'accepted'
-            AND recording_id IN (${placeholders})
-        )
-    `).all(...chunk) as ProviderLinkRow[]);
   }
 
   const isrcsByRecording = new Map<number, Set<string>>();
@@ -162,20 +133,49 @@ export function loadCoverageUnitsForRecordings(
     isrcs: [...(isrcsByRecording.get(row.id) ?? [])],
   }));
 
-  const linksByItem = new Map<number, { provider: string; recordingIds: Set<number> }>();
-  for (const row of providerLinkRows) {
-    const entry = linksByItem.get(row.provider_track_item_id)
-      ?? { provider: row.provider, recordingIds: new Set<number>() };
-    entry.recordingIds.add(row.recording_id);
-    linksByItem.set(row.provider_track_item_id, entry);
-  }
-  const providerLinks: ProviderTrackLink[] = [...linksByItem.entries()]
-    .filter(([, entry]) => entry.recordingIds.size >= 2)
-    .map(([providerTrackItemId, entry]) => ({
-      provider: entry.provider,
-      providerTrackItemId,
-      recordingIds: [...entry.recordingIds],
-    }));
+  return resolveCoverageUnits(recordings);
+}
 
-  return resolveCoverageUnits(recordings, providerLinks);
+/**
+ * For every provider track that more than one recording would be downloaded
+ * from: the recording it actually is, by closest length.
+ *
+ * Matching tolerates a wrong length when the title agrees, so the 6:38 stream of
+ * "Skateaway" is accepted for both the 6:40 album version and the 6:19 edit. The
+ * file that arrives is the same one either way.
+ */
+export function loadDeliveredRecordings(
+  db: Database.Database,
+  sourceItemsByRecording: Iterable<ReadonlyMap<number, number>>,
+): Map<number, number> {
+  const recordingsByItem = new Map<number, Set<number>>();
+  for (const sources of sourceItemsByRecording) {
+    for (const [recordingId, itemId] of sources) {
+      const recordings = recordingsByItem.get(itemId) ?? new Set<number>();
+      recordings.add(recordingId);
+      recordingsByItem.set(itemId, recordings);
+    }
+  }
+  const itemLength = db.prepare("SELECT duration_ms FROM ProviderItems WHERE id = ?").pluck();
+  // The stored recording length can come from another release than its tracks.
+  const distanceTo = db.prepare(`
+    SELECT MIN(ABS(length_ms - @itemMs)) FROM (
+      SELECT length_ms FROM Recordings WHERE id = @recordingId
+      UNION ALL SELECT length_ms FROM Tracks WHERE recording_id = @recordingId
+    ) WHERE length_ms > 0
+  `).pluck();
+  const delivered = new Map<number, number>();
+  for (const [itemId, recordings] of recordingsByItem) {
+    if (recordings.size < 2) continue;
+    const itemMs = Number(itemLength.get(itemId) ?? 0);
+    const ranked = [...recordings].map((recordingId) => ({
+      recordingId,
+      distance: (itemMs > 0 ? distanceTo.get({ itemMs, recordingId }) as number | null : null) ?? Number.POSITIVE_INFINITY,
+    })).sort((left, right) =>
+      left.distance === right.distance
+        ? left.recordingId - right.recordingId
+        : left.distance - right.distance);
+    delivered.set(itemId, ranked[0].recordingId);
+  }
+  return delivered;
 }

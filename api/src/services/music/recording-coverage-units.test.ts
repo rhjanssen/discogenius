@@ -8,23 +8,8 @@ import {
 import { editionRendition, renditionPreferenceRank } from "./rendition-policy.js";
 import { curateLibraryReleases, type CurationEditionCandidate } from "./library-curation-planner.js";
 
-/**
- * The old whole-database union-find is gone; these cases now exercise the
- * scoped, conservative resolver that replaced it. Signature-compatible shim so
- * each case keeps stating what it always stated.
- */
-function buildRecordingCoverageUnitMap(
-  recordings: readonly CoverageRecording[],
-  providerLinks: ReadonlyArray<{ recordingIds: readonly number[] }> = [],
-): Map<number, number> {
-  return resolveCoverageUnits(
-    recordings,
-    providerLinks.map((link, index) => ({
-      provider: "test",
-      providerTrackItemId: index + 1,
-      recordingIds: link.recordingIds,
-    })),
-  ).unitByRecording;
+function buildRecordingCoverageUnitMap(recordings: readonly CoverageRecording[]): Map<number, number> {
+  return resolveCoverageUnits(recordings).unitByRecording;
 }
 
 test("normalizeCoverageTitle collapses punctuation and case", () => {
@@ -71,25 +56,6 @@ test("shared ISRC collapses two recording MBIDs into one unit", () => {
     { recordingId: 11, title: "Know You Now (Japan)", lengthMs: 183053, isrcs: ["GBAAN0300470"] },
   ]);
   assert.equal(unitByRecording.get(10), unitByRecording.get(11));
-});
-
-test("a corroborating provider track does not change a catalogue-proven merge", () => {
-  // Frank-shaped: the two region MBIDs are the same work at the same length, so
-  // catalogue evidence already proves the pair. The shared provider track item
-  // agrees with that conclusion; it is not what reaches it, and the unrelated
-  // remix stays out however the provider matched.
-  const unitByRecording = buildRecordingCoverageUnitMap(
-    [
-      { recordingId: 100, title: "Know You Now", lengthMs: 184253 },
-      { recordingId: 200, title: "Know You Now", lengthMs: 183053 },
-      { recordingId: 300, title: "Mylo Remix", lengthMs: 292080 },
-    ],
-    [
-      { recordingIds: [100, 200] }, // same TIDAL track matched to both
-    ],
-  );
-  assert.equal(unitByRecording.get(100), unitByRecording.get(200));
-  assert.notEqual(unitByRecording.get(100), unitByRecording.get(300));
 });
 
 test("within-RG curation drops Japan when units already covered by deluxe", () => {
