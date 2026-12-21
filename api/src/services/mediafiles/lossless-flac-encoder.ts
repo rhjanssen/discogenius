@@ -159,9 +159,11 @@ export async function encodeLosslessAsFlac(
       // One side failed: the other would wait on the pipe forever.
       stop();
       await Promise.allSettled(exits);
-      if (options.isCancelled?.()) throw new Error("FLAC encode cancelled");
-      throw timedOut ? new Error(`FLAC encode of ${path.basename(inputPath)} timed out`) : error;
+      if (!options.isCancelled?.()) {
+        throw timedOut ? new Error(`FLAC encode of ${path.basename(inputPath)} timed out`) : error;
+      }
     });
+    if (options.isCancelled?.()) throw new Error("FLAC encode cancelled");
     const md5 = hash.digest("hex");
     const info = readFlacStreamInfo(temporaryPath);
     if (info.md5 !== md5) {
