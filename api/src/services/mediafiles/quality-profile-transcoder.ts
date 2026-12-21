@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { resolveFfmpegBinary } from "./audioUtils.js";
+import { mediaRewritePath, replaceMediaFile, TRANSCODE_TIMEOUT_MS } from "./media-file-rewrite.js";
 import type { ImportQualityDecision } from "../music/quality-profile-policy.js";
 
 export interface QualityTranscodeResult {
@@ -77,20 +78,19 @@ function runFfmpeg(
       windowsHide: true,
     });
     let stderr = "";
-    const interval = isCancelled
-      ? setInterval(() => {
-          if (isCancelled()) child.kill("SIGTERM");
-        }, 100)
-      : null;
+    const interval = setInterval(() => { if (isCancelled?.()) child.kill("SIGKILL"); }, 100);
+    const timeout = setTimeout(() => child.kill("SIGKILL"), TRANSCODE_TIMEOUT_MS);
     child.stderr.on("data", (chunk) => {
       stderr = `${stderr}${String(chunk)}`.slice(-8_192);
     });
     child.once("error", (error) => {
-      if (interval) clearInterval(interval);
+      clearInterval(interval);
+      clearTimeout(timeout);
       reject(error);
     });
     child.once("close", (code, signal) => {
-      if (interval) clearInterval(interval);
+      clearInterval(interval);
+      clearTimeout(timeout);
       if (isCancelled?.()) {
         reject(new Error("Quality-profile transcode cancelled"));
       } else if (code === 0) {
@@ -106,8 +106,8 @@ function runFfmpeg(
 
 /**
  * Convert one staged audio file to the profile's requested imported format.
- * Same-extension conversions are swapped atomically with a recoverable sibling
- * backup; extension changes delete the source only after the output succeeds.
+ * Same-extension conversions replace the source in one rename; extension
+ * changes delete the source only after the output succeeds.
  */
 export async function transcodeForQualityProfile(
   inputPath: string,
@@ -128,37 +128,20 @@ export async function transcodeForQualityProfile(
   if (!sameExtension && fs.existsSync(finalPath)) {
     throw new Error(`Refusing to overwrite existing transcode output: ${finalPath}`);
   }
-  const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const workingDirectory = path.dirname(inputPath);
-  const temporaryPath = path.join(workingDirectory, `.discogenius-transcode-${nonce}${extension}`);
-  const backupPath = path.join(
-    workingDirectory,
-    `.discogenius-source-${nonce}${path.extname(inputPath)}`,
-  );
+  const temporaryPath = mediaRewritePath(finalPath);
   try {
     await runFfmpeg(buildFfmpegArgs(inputPath, temporaryPath, decision), options.isCancelled);
     if (!fs.existsSync(temporaryPath) || fs.statSync(temporaryPath).size === 0) {
       throw new Error("FFmpeg produced no importable output");
     }
     if (sameExtension) {
-      fs.renameSync(inputPath, backupPath);
-      try {
-        fs.renameSync(temporaryPath, inputPath);
-        fs.rmSync(backupPath, { force: true });
-      } catch (error) {
-        if (fs.existsSync(inputPath)) fs.rmSync(inputPath, { force: true });
-        fs.renameSync(backupPath, inputPath);
-        throw error;
-      }
+      replaceMediaFile(inputPath, temporaryPath);
     } else {
       fs.renameSync(temporaryPath, finalPath);
       fs.rmSync(inputPath, { force: true });
     }
     return { inputPath, outputPath: finalPath, replacedInput: true };
   } finally {
-    if (fs.existsSync(temporaryPath)) fs.rmSync(temporaryPath, { force: true });
-    if (fs.existsSync(backupPath) && fs.existsSync(inputPath)) {
-      fs.rmSync(backupPath, { force: true });
-    }
+    fs.rmSync(temporaryPath, { force: true });
   }
 }

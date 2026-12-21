@@ -426,7 +426,7 @@ router.get("/stream/:id", async (req, res) => {
       const child = spawnBrowserCompatibleAudioTranscode(filePath);
       let stderr = "";
       child.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
+        stderr = (stderr + chunk.toString()).slice(-8192);
       });
 
       const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {

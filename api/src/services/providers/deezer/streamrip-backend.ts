@@ -5,6 +5,7 @@ import {
   terminateDownloadProcess,
 } from "../../download/download-child-process.js";
 import fs from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import type {
   DownloadBackend,
@@ -16,12 +17,17 @@ import { getDeezerConfigDir, loadDeezerCredentials } from "./deezer-auth.js";
 import { ProviderAuthError } from "../provider-auth-error.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
 
+const DEEZER_INACTIVITY_MS = 5 * 60_000;
 const MEDIA_EXTENSIONS = new Set([".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus"]);
 
 export interface StreamripRunOptions {
   cwd: string;
   signal?: AbortSignal;
   onLine(line: string): void;
+  /** Streamrip prints nothing while an album downloads; its files are the only progress. */
+  onFiles?(count: number): void;
+  /** Stop the child after this long without output or a growing file. */
+  inactivityMs?: number;
 }
 
 export type StreamripErrorKind =
@@ -358,11 +364,24 @@ export const runStreamripCommand: StreamripCommandRunner = (command, args, optio
   }
   let timedOut = false;
   let clearKillTimer: (() => void) | null = null;
-  const timeoutId = setTimeout(() => {
-    timedOut = true;
-    signalProcessTree(child, "SIGKILL");
-  }, 300_000);
-  timeoutId.unref?.();
+  const inactivityMs = options.inactivityMs ?? DEEZER_INACTIVITY_MS;
+  let lastActivityAt = Date.now();
+  let seenFiles = 0;
+  let seenBytes = 0;
+  const activityTimer = setInterval(() => {
+    const files = mediaFilesUnder(options.cwd);
+    const bytes = files.reduce((total, file) => total + (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0), 0);
+    if (files.length !== seenFiles) options.onFiles?.(files.length);
+    if (files.length !== seenFiles || bytes !== seenBytes) lastActivityAt = Date.now();
+    seenFiles = files.length;
+    seenBytes = bytes;
+    if (Date.now() - lastActivityAt >= inactivityMs) {
+      timedOut = true;
+      clearInterval(activityTimer);
+      signalProcessTree(child, "SIGKILL");
+    }
+  }, Math.min(2_000, inactivityMs));
+  activityTimer.unref();
 
   const child = spawn(command, args, {
     cwd: options.cwd,
@@ -378,6 +397,7 @@ export const runStreamripCommand: StreamripCommandRunner = (command, args, optio
   const buffers = { stdout: "", stderr: "" };
 
   const consume = (source: "stdout" | "stderr", chunk: Buffer | string) => {
+    lastActivityAt = Date.now();
     buffers[source] += chunk.toString();
     const lines = buffers[source].split(/\r?\n/u);
     buffers[source] = lines.pop() || "";
@@ -396,13 +416,13 @@ export const runStreamripCommand: StreamripCommandRunner = (command, args, optio
   };
   options.signal?.addEventListener("abort", abort, { once: true });
   child.once("error", (error) => {
-    clearTimeout(timeoutId);
+    clearInterval(activityTimer);
     clearKillTimer?.();
     options.signal?.removeEventListener("abort", abort);
     reject(error);
   });
   child.once("close", (code, signal) => {
-    clearTimeout(timeoutId);
+    clearInterval(activityTimer);
     clearKillTimer?.();
     options.signal?.removeEventListener("abort", abort);
     for (const source of ["stdout", "stderr"] as const) {
@@ -413,7 +433,7 @@ export const runStreamripCommand: StreamripCommandRunner = (command, args, optio
       }
     }
     if (timedOut) {
-      reject(new Error("Deezer download timed out after 300 seconds."));
+      reject(new Error(`Deezer download timed out: no progress for ${Math.round(inactivityMs / 1000)} seconds.`));
     } else if (options.signal?.aborted) {
       reject(createDownloadAbortError("Deezer download cancelled."));
     } else {
@@ -452,9 +472,7 @@ export class StreamripDeezerBackend implements DownloadBackend {
     }
     syncDeezerStreamripConfig();
     const jitterMs = deezerDownloadJitterMs();
-    if (jitterMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, jitterMs));
-    }
+    await delay(jitterMs, undefined, { signal: options.signal });
     fs.mkdirSync(request.downloadPath, { recursive: true });
     options.onProgress({ progress: 1, state: "downloading", statusMessage: "Starting Deezer download" });
     const result = await this.runner(getStreamripBinary(), buildStreamripArgs(request), {
@@ -463,6 +481,18 @@ export class StreamripDeezerBackend implements DownloadBackend {
       onLine: (line) => {
         const progress = streamripProgressForLine(line);
         if (progress) options.onProgress(progress);
+      },
+      onFiles: (count) => {
+        const total = request.trackIds?.length;
+        if (!total) return;
+        const current = Math.min(count, total);
+        options.onProgress({
+          progress: Math.round((current / total) * 90),
+          currentFileNum: current,
+          totalFiles: total,
+          state: "downloading",
+          statusMessage: `Downloading track ${current} of ${total}`,
+        });
       },
     });
     const producedFiles = result.producedFiles.length > 0
@@ -484,7 +514,9 @@ export class StreamripDeezerBackend implements DownloadBackend {
           + `${errorSummary ? `: ${errorSummary}` : ""}`,
       );
     }
-    if (result.exitCode !== 0 && producedFiles.length === 0) {
+    // Streamrip exits 0 when it skips a track, so any other exit is a crash
+    // that may have left the album incomplete.
+    if (result.exitCode !== 0 && (producedFiles.length === 0 || request.entityType === "album")) {
       throw new Error(
         `Streamrip exited with ${result.exitCode ?? "unknown"}: `
           + `${streamripExceptionLine(result.outputTail) || errorSummary || result.outputTail || "unknown error"}`,

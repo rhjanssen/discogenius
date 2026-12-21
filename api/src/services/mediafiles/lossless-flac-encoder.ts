@@ -8,6 +8,7 @@ import { getConfigSection } from "../config/config.js";
 import { resolveFfmpegBinary, resolveFfprobeBinary } from "./audioUtils.js";
 import { backgroundCommand } from "./file-pass-pool.js";
 import { readFlacStreamInfo } from "./flac-stream-info.js";
+import { mediaRewritePath, TRANSCODE_TIMEOUT_MS } from "./media-file-rewrite.js";
 import { carryMediaTags } from "./media-tag-io.js";
 
 const execFileAsync = promisify(execFile);
@@ -59,7 +60,7 @@ export async function probeLosslessSource(
     "-show_entries", "stream=codec_name,channels,sample_rate,bits_per_sample,bits_per_raw_sample",
     "-of", "json",
     filePath,
-  ], { windowsHide: true, maxBuffer: 1024 * 1024 });
+  ], { windowsHide: true, maxBuffer: 1024 * 1024, timeout: 30_000 });
   const streams = (JSON.parse(stdout) as { streams?: Array<Record<string, unknown>> }).streams ?? [];
   if (streams.length !== 1) return null;
   const [stream] = streams;
@@ -108,10 +109,9 @@ function waitForExit(child: ReturnType<typeof spawn>, label: string, stderr: () 
 export async function encodeLosslessAsFlac(
   inputPath: string,
   stream: LosslessStream,
-  options: { isCancelled?: () => boolean; outputPath?: string; lowPriority?: boolean } = {},
+  options: { isCancelled?: () => boolean; lowPriority?: boolean } = {},
 ): Promise<EncodedFlac> {
-  const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const temporaryPath = options.outputPath ?? path.join(path.dirname(inputPath), `.discogenius-transcode-${nonce}.flac`);
+  const temporaryPath = `${mediaRewritePath(inputPath).slice(0, -path.extname(inputPath).length)}.flac`;
   const pcm = stream.bitsPerSample === 24 ? "s24le" : "s16le";
   const ffmpegArgs = [
     "-nostdin", "-hide_banner", "-loglevel", "error",
@@ -142,20 +142,26 @@ export async function encodeLosslessAsFlac(
   decoder.stdout!.on("data", (chunk: Buffer) => hash.update(chunk));
   decoder.stdout!.pipe(encoder.stdin!);
   encoder.stdin!.on("error", () => { /* surfaced through the encoder exit code */ });
-  const cancel = options.isCancelled
-    ? setInterval(() => {
-      if (options.isCancelled?.()) {
-        decoder.kill("SIGTERM");
-        encoder.kill("SIGTERM");
-      }
-    }, 100)
-    : null;
+  // Both only write a temporary file, so there is nothing to shut down cleanly.
+  const stop = () => {
+    decoder.kill("SIGKILL");
+    encoder.kill("SIGKILL");
+  };
+  const cancel = setInterval(() => { if (options.isCancelled?.()) stop(); }, 100);
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; stop(); }, TRANSCODE_TIMEOUT_MS);
+  const exits = [
+    waitForExit(decoder, `ffmpeg ${stream.codec} decode`, () => decoderErr),
+    waitForExit(encoder, "flac encode", () => encoderErr),
+  ];
   try {
-    await Promise.all([
-      waitForExit(decoder, `ffmpeg ${stream.codec} decode`, () => decoderErr),
-      waitForExit(encoder, "flac encode", () => encoderErr),
-    ]);
-    if (options.isCancelled?.()) throw new Error("FLAC encode cancelled");
+    await Promise.all(exits).catch(async (error) => {
+      // One side failed: the other would wait on the pipe forever.
+      stop();
+      await Promise.allSettled(exits);
+      if (options.isCancelled?.()) throw new Error("FLAC encode cancelled");
+      throw timedOut ? new Error(`FLAC encode of ${path.basename(inputPath)} timed out`) : error;
+    });
     const md5 = hash.digest("hex");
     const info = readFlacStreamInfo(temporaryPath);
     if (info.md5 !== md5) {
@@ -173,7 +179,8 @@ export async function encodeLosslessAsFlac(
     fs.rmSync(temporaryPath, { force: true });
     throw error;
   } finally {
-    if (cancel) clearInterval(cancel);
+    clearInterval(cancel);
+    clearTimeout(timeout);
   }
 }
 

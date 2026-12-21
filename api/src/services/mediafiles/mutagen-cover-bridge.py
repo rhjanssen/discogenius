@@ -38,7 +38,7 @@ def replace_cover(media_path: str, cover_path: str) -> None:
     data, mime, mp4_format = image_details(cover_path)
     extension = os.path.splitext(media_path)[1].lower()
 
-    if extension in {".m4a", ".m4b", ".m4p", ".mp4"}:
+    if extension in {".m4a", ".m4b", ".m4p", ".mp4", ".m4v", ".mov"}:
         audio = MP4(media_path)
         if audio.tags is None:
             audio.add_tags()

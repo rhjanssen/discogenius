@@ -3051,6 +3051,8 @@ export class DownloadProcessor {
                         + `${activeProvider}:${activeProviderItemId} to ${next.provider}:${next.providerId} `
                         + `after: ${error instanceof Error ? error.message : String(error)}`,
                     );
+                    // The next offer downloads into its own folder.
+                    await this.cleanupDownloadSourcePath(downloadPath);
                     const failedProvider = activeProvider;
                     triedOffers.add(makeOfferAttemptKey(next.provider, next.providerId));
                     activeProvider = next.provider;

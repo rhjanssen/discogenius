@@ -175,6 +175,9 @@ test("an embedded MP4 thumbnail survives the post-import metadata rewrite", {
         ], { windowsHide: true, encoding: "utf-8" });
         assert.equal(thumbnail.status, 0, thumbnail.stderr);
 
+        assert.equal(await writeMetadata(videoPath, {
+            "----:com.apple.iTunes:MusicBrainz Album Id": "tagged-before-the-thumbnail",
+        }), true);
         assert.equal(await embedVideoThumbnail(videoPath, thumbnailPath), true);
         assert.equal(await hasEmbeddedVideoThumbnail(videoPath), true);
         assert.equal(await writeMetadata(videoPath, {
@@ -191,7 +194,7 @@ test("an embedded MP4 thumbnail survives the post-import metadata rewrite", {
         assert.equal(await hasEmbeddedVideoThumbnail(videoPath), true, afterProbe.stdout || afterProbe.stderr);
         const tagProbe = spawnSync("python", [
             "-c",
-            "from mutagen.mp4 import MP4; import sys; t=MP4(sys.argv[1]).tags; print(t['----:com.apple.iTunes:MusicBrainz Track Id'][0].decode()); print(t['----:com.apple.iTunes:PROVIDER'][0].decode()); print(t['trkn'][0]); print(t['disk'][0])",
+            "from mutagen.mp4 import MP4; import sys; t=MP4(sys.argv[1]).tags; print(t['----:com.apple.iTunes:MusicBrainz Track Id'][0].decode()); print(t['----:com.apple.iTunes:PROVIDER'][0].decode()); print(t['trkn'][0]); print(t['disk'][0]); print(t['----:com.apple.iTunes:MusicBrainz Album Id'][0].decode())",
             videoPath,
         ], { windowsHide: true, encoding: "utf-8" });
         assert.equal(tagProbe.status, 0, tagProbe.stderr);
@@ -200,6 +203,7 @@ test("an embedded MP4 thumbnail survives the post-import metadata rewrite", {
             "apple-music",
             "(2, 9)",
             "(1, 2)",
+            "tagged-before-the-thumbnail",
         ]);
     } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });

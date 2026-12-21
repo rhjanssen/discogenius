@@ -4,6 +4,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { withMediaFileLock } from "./media-file-lock.js";
 
+/** Long enough for a multi-hour recording at low priority; only a hung encoder reaches it. */
+export const TRANSCODE_TIMEOUT_MS = 60 * 60_000;
+
 export function mediaRewritePath(originalPath: string, kind: "tags" | "rewrite" = "rewrite"): string {
   return path.join(path.dirname(originalPath), `.discogenius-${kind}-${randomUUID()}${path.extname(originalPath)}`);
 }
