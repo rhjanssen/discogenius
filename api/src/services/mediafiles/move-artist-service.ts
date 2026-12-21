@@ -3,7 +3,7 @@ import path from "path";
 import { randomUUID } from "node:crypto";
 import { db } from "../../database.js";
 import { RequestValidationError } from "../../utils/request-validation.js";
-import { findArtistPathConflict, normalizeArtistFolderInput } from "../music/artist-paths.js";
+import { artistPathRelation, findArtistPathConflict, normalizeArtistFolderInput, storedArtistFolder } from "../music/artist-paths.js";
 import { ArtistPathBuilder } from "../music/artist-path-builder.js";
 import {
   loadArtistMetadataIdentity,
@@ -157,6 +157,12 @@ export class MoveArtistService {
     const currentPath = String(artist.path || "").trim() || null;
     const changed = currentPath !== nextPath;
 
+    if (currentPath && ["parent", "child"].includes(artistPathRelation(nextPath, currentPath) ?? "")) {
+      throw new RequestValidationError(
+        `Artist path '${nextPath}' can't be inside or around the current folder '${currentPath}'`,
+      );
+    }
+
     if (changed) {
       stampArtistLibraryPath(artist.id, nextPath, true);
     }
@@ -203,8 +209,8 @@ export class MoveArtistService {
       throw new Error(`Artist ${options.artistId} not found`);
     }
 
-    const sourcePath = normalizeArtistFolderInput(String(options.sourcePath || ""));
-    const destinationPath = normalizeArtistFolderInput(options.destinationPath);
+    const sourcePath = storedArtistFolder(String(options.sourcePath || ""));
+    const destinationPath = storedArtistFolder(options.destinationPath);
 
     if (sourcePath === destinationPath) {
       return {

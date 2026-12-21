@@ -50,7 +50,7 @@ const TAGLIB_EXTENSIONS = new Set([
 const ID3_EXTENSIONS = new Set([".aac", ".aif", ".aiff", ".mp3", ".wav"]);
 
 const XIPH_EXTENSIONS = new Set([".flac", ".oga", ".ogg", ".opus"]);
-const MP4_EXTENSIONS = new Set([".m4a", ".mp4"]);
+const MP4_EXTENSIONS = new Set([".m4a", ".mp4", ".m4v"]);
 
 const ID3_TEXT_KEYS: Record<string, string> = {
   title: "TIT2",
@@ -1590,6 +1590,11 @@ const FREEFORM_TO_VORBIS: Record<string, string> = {
   "disc count": "DISCTOTAL",
 };
 
+/** Roles in an ID3 TIPL frame, as Picard reads them. */
+const TIPL_TO_VORBIS: Record<string, string> = {
+  arranger: "ARRANGER", engineer: "ENGINEER", producer: "PRODUCER", mix: "MIXER", "DJ-mix": "DJMIXER",
+};
+
 /** Native fields that are not text, or that Discogenius reads from elsewhere (pictures, encoder state). */
 const NOT_CARRIED = new Set(["covr", "apic", "pic", "cover art (front)", "cover art (back)", "metadata_block_picture",
   "stik", "pgap", "akid", "cnid", "atid", "plid", "geid", "sfid", "cmid", "xid ", "purd", "ownr", "apid"]);
@@ -1636,10 +1641,13 @@ function nativeEntriesAsVorbis(id: string, value: unknown): Array<[string, strin
     if (ufid.owner_identifier !== "http://musicbrainz.org" || !ufid.identifier) return [];
     return [["MUSICBRAINZ_TRACKID", [Buffer.from(ufid.identifier).toString("latin1")]]];
   }
-  if ((id === "TMCL" || id === "TIPL") && value && typeof value === "object") {
-    const credits = Object.entries(value as Record<string, string[]>)
-      .flatMap(([role, people]) => people.map((person) => `${person} (${role})`));
-    return id === "TMCL" ? [["PERFORMER", credits]] : [];
+  if (id === "TMCL" && value && typeof value === "object") {
+    return [["PERFORMER", Object.entries(value as Record<string, string[]>)
+      .flatMap(([role, people]) => people.map((person) => `${person} (${role})`))]];
+  }
+  if (id === "TIPL" && value && typeof value === "object") {
+    return Object.entries(value as Record<string, string[]>)
+      .flatMap(([role, people]): Array<[string, string[]]> => TIPL_TO_VORBIS[role] ? [[TIPL_TO_VORBIS[role], people]] : []);
   }
   const field = vorbisFieldForNative(id);
   if (!field) return [];

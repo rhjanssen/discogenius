@@ -497,7 +497,9 @@ test("validateNamingConfig accepts provider-neutral tokens", () => {
   assert.equal(Object.values(validation).every((result) => result.valid), true);
 });
 
-test("reserved Windows device names are sanitized when followed by an extension", () => {
+test("reserved Windows device names are sanitized as a folder, a file stem and with an extension", () => {
+  assert.equal(cleanPathSegment("con"), "con_");
+  assert.equal(cleanPathSegment("NUL"), "NUL_");
   assert.equal(cleanPathSegment("con.flac"), "con_.flac");
   assert.equal(cleanPathSegment("CON.flac"), "CON_.flac");
   assert.equal(cleanPathSegment("aux.mp3"), "aux_.mp3");
@@ -508,12 +510,14 @@ test("reserved Windows device names are sanitized when followed by an extension"
 });
 
 test("reserved device name check is anchored and does not mangle unrelated names", () => {
-  // Reserved word without a following dot is left untouched.
-  assert.equal(cleanPathSegment("con"), "con");
   // Names that merely contain a reserved word as a substring are untouched.
   assert.equal(cleanPathSegment("Console.flac"), "Console.flac");
   assert.equal(cleanPathSegment("Prince.flac"), "Prince.flac");
   assert.equal(cleanPathSegment("Conan.flac"), "Conan.flac");
+});
+
+test("control characters never reach a file name", () => {
+  assert.equal(cleanPathSegment("Pom\u0000pe\tii\u007f"), "Pompeii");
 });
 
 test("{Artist Genre} and {Album Genre} render the primary genre", () => {

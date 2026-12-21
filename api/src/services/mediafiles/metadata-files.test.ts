@@ -126,7 +126,10 @@ test("Jellyfin NFO files use canonical local metadata and include MusicBrainz ID
 
     const artistNfo = fs.readFileSync(artistPath, "utf-8");
     assert.match(artistNfo, /<artist>/);
-    assert.match(artistNfo, /<musicbrainzartistid>artist-mbid-100<\/musicbrainzartistid>/);
+    // Kodi reads these two names case-sensitively.
+    assert.match(artistNfo, /<musicBrainzArtistID>artist-mbid-100<\/musicBrainzArtistID>/);
+    assert.match(artistNfo, /<sortname>/);
+    assert.deepEqual(fs.readdirSync(tempDir).filter((name) => name.startsWith(".discogenius-")), []);
     assert.match(artistNfo, /<uniqueid type="MusicBrainzArtist" default="true">artist-mbid-100<\/uniqueid>/);
 
     const albumNfo = fs.readFileSync(albumPath, "utf-8");
@@ -153,6 +156,14 @@ test("Jellyfin NFO files use canonical local metadata and include MusicBrainz ID
     assert.match(videoNfo, /<artist>Guest Artist<\/artist>/);
     assert.equal(dbModule.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderAlbums'").get(), undefined);
     assert.equal(dbModule.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderMedia'").get(), undefined);
+});
+
+test("a control character in a biography does not break the NFO", async () => {
+    seedMusicBrainzMetadata();
+    dbModule.db.prepare("UPDATE ArtistMetadata SET overview = ? WHERE mbid = 'artist-mbid-100'").run("Formed\u0000 in\u000b London\nin 2010");
+    const artistPath = path.join(tempDir, "control.nfo");
+    await metadataFilesModule.saveArtistNfoFile("100", artistPath);
+    assert.match(fs.readFileSync(artistPath, "utf-8"), /<biography>Formed in London\nin 2010<\/biography>/);
 });
 
 test("lyrics cached for a stereo provider item are shared with a spatial counterpart", async () => {

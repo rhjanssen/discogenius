@@ -199,6 +199,15 @@ dbModule.db.prepare(`
   assert.equal(byKey.get("release_status"), "official");
   assert.equal(byKey.get("release_type"), "album;compilation");
   assert.equal(byKey.get("itunesadvisory"), undefined);
+  const advisory = (explicit: number) => {
+    dbModule.db.prepare("UPDATE TrackFiles SET extension = 'm4a' WHERE id = ?").run(inserted.lastInsertRowid);
+    dbModule.db.prepare("UPDATE ProviderItems SET explicit = ? WHERE id = ?").run(explicit, providerTrack.id);
+    return audioTagServiceModule.AudioTagService.buildDesiredTagsForTrackFileIdsForTest([Number(inserted.lastInsertRowid)], {})
+      .find((tag) => tag.key === "itunesadvisory")?.targetValue;
+  };
+  assert.equal(advisory(1), "1");
+  assert.equal(advisory(0), "0", "2 would label an ordinary track as a censored version");
+  dbModule.db.prepare("UPDATE TrackFiles SET extension = 'flac' WHERE id = ?").run(inserted.lastInsertRowid);
   assert.equal(byKey.get("replaygain_track_gain"), "-7.31 dB");
   assert.equal(byKey.get("replaygain_track_peak"), "0.967717");
 
