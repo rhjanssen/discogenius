@@ -186,4 +186,24 @@ describe("useTrackPlayback fallback error handling", () => {
     await finishSigning();
     expect(hook.api.playingTrackId).toBe("trk-3");
   });
+
+  it("signs the compatible preview itself instead of waiting for an earlier request in another quality", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("");
+    const answers: Array<(value: never) => void> = [];
+    const signSpy = vi.spyOn(api, "signTrackPreviewStream").mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    const hook = renderHookApi();
+    const online: PlayableTrack = { ...flacOnly, quality: "HIRES_LOSSLESS", downloaded: false, files: [] };
+    let starting!: Promise<void>;
+    await act(async () => { starting = hook.api.toggleTrackPlayback(online); });
+    await act(() => hook.api.toggleTrackPlayback(flacOnly));
+    let recovering!: Promise<void>;
+    await act(async () => { recovering = hook.api.handleTrackPlaybackError(flacOnly); });
+    expect(signSpy.mock.calls.map(([, options]) => options?.quality)).toEqual(["HIRES_LOSSLESS", undefined]);
+    await act(async () => {
+      answers[1]({ url: "https://preview.example/compatible.mp3" } as never);
+      answers[0]({ url: "https://preview.example/hires.flac" } as never);
+      await Promise.all([starting, recovering]);
+    });
+    expect(hook.api.getPlaybackSrc(online)).toBe("https://preview.example/compatible.mp3");
+  });
 });

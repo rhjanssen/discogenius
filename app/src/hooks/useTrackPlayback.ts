@@ -45,7 +45,7 @@ export function useTrackPlayback() {
   const [signedStreamUrls, setSignedStreamUrls] = useState<Map<string, { url: string; hlsUrl?: string }>>(new Map());
   const [trackFilesById, setTrackFilesById] = useState<Record<string, PlayableTrackFile[]>>({});
   const [failedFileIds, setFailedFileIds] = useState<ReadonlySet<number>>(new Set());
-  const signingRef = useRef<Map<string, Promise<void>>>(new Map());
+  const signingRef = useRef<Map<string, { quality: string | null; done: Promise<void> }>>(new Map());
   const loadingTrackFileIdsRef = useRef<Set<string>>(new Set());
   const previewQualityOverridesRef = useRef<Map<string, string | null>>(new Map());
   const fallbackRetryTrackIdsRef = useRef<Set<string>>(new Set());
@@ -162,12 +162,13 @@ export function useTrackPlayback() {
     return signedStreamUrls.get(track.id)?.hlsUrl;
   }, [getTrackAudioFile, shouldUseSignedPreview, signedStreamUrls]);
 
-  const ensureSignedStreamUrl = useCallback((track: PlayableTrack, preferredQuality?: string | null) => {
+  const ensureSignedStreamUrl = useCallback((track: PlayableTrack, quality: string | null) => {
     const pending = signingRef.current.get(track.id);
-    if (pending) {
-      return pending;
+    if (pending?.quality === quality) {
+      return pending.done;
     }
 
+    const request = { quality, done: Promise.resolve() };
     const sign = async () => {
       const providerTrackId = getPreviewTrackId(track);
       if (!providerTrackId) {
@@ -176,16 +177,21 @@ export function useTrackPlayback() {
 
       const signed = await api.signTrackPreviewStream(providerTrackId, {
         provider: getPreviewProviderId(track),
-        quality: preferredQuality ?? undefined,
+        quality: quality ?? undefined,
         releaseGroupMbid: looksLikeMusicBrainzMbid(track.album_id) ? track.album_id : undefined,
         canonicalTrackMbid: track.musicbrainz_track_id ?? (looksLikeMusicBrainzMbid(track.id) ? track.id : undefined),
         canonicalRecordingMbid: track.musicbrainz_recording_id ?? undefined,
       });
-      setSignedStreamUrls((previous) => new Map(previous).set(track.id, signed));
+      // A later request for another quality replaces this one.
+      if (signingRef.current.get(track.id) === request) {
+        setSignedStreamUrls((previous) => new Map(previous).set(track.id, signed));
+      }
     };
-    const signing = sign().finally(() => signingRef.current.delete(track.id));
-    signingRef.current.set(track.id, signing);
-    return signing;
+    signingRef.current.set(track.id, request);
+    request.done = sign().finally(() => {
+      if (signingRef.current.get(track.id) === request) signingRef.current.delete(track.id);
+    });
+    return request.done;
   }, [getPreviewProviderId, getPreviewTrackId, looksLikeMusicBrainzMbid]);
 
   const stopPlayback = useCallback(() => {
