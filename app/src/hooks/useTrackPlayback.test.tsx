@@ -80,4 +80,52 @@ describe("useTrackPlayback fallback error handling", () => {
       variant: "destructive",
     }));
   });
+
+  function renderHookApi() {
+    const current = {} as { api: ReturnType<typeof useTrackPlayback> };
+    function Harness() {
+      current.api = useTrackPlayback();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(<Harness />);
+    });
+    return current;
+  }
+
+  const alacAndFlac: PlayableTrack = {
+    id: "trk-2",
+    preview_provider: "tidal",
+    preview_provider_track_id: "prov-2",
+    downloaded: true,
+    files: [
+      { id: 20, file_type: "track", extension: "m4a", codec: "ALAC" },
+      { id: 21, file_type: "track", extension: "flac", codec: "FLAC" },
+    ],
+  };
+
+  it("plays the FLAC copy when the browser cannot decode the ALAC one", () => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("");
+    const hook = renderHookApi();
+    expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(21));
+  });
+
+  it("tries the other local copy before a provider preview", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    const signSpy = vi.spyOn(api, "signTrackPreviewStream").mockResolvedValue({ url: "https://preview.example/a.mp3" } as never);
+    const hook = renderHookApi();
+    await act(() => hook.api.toggleTrackPlayback(alacAndFlac));
+    expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(20));
+
+    await act(() => hook.api.handleTrackPlaybackError(alacAndFlac));
+    expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(21));
+    expect(hook.api.playingTrackId).toBe("trk-2");
+    expect(signSpy).not.toHaveBeenCalled();
+
+    await act(() => hook.api.handleTrackPlaybackError(alacAndFlac));
+    expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe("https://preview.example/a.mp3");
+  });
 });

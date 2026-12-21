@@ -793,6 +793,38 @@ test("yt-dlp failures keep their reason and name a removed video", async () => {
   assert.equal(throttled instanceof ProviderUnavailableError, false);
 });
 
+test("a YouTube bot check holds the provider until new cookies or a few hours have passed", async () => {
+  const { ProviderAuthError } = await import("../provider-auth-error.js");
+  const { providerNeedsReauth, recordProviderAuthFailure } = await import("../provider-auth-state.js");
+  const { releaseYouTubeBotCheckHold, YOUTUBE_BOT_CHECK_RETRY_MS } = await import("./youtube-bot-check.js");
+  const { initDatabase } = await import("../../../database.js");
+  initDatabase();
+
+  for (const apostrophe of ["'", "\u2019"]) {
+    const refused = await failingYtDlp(`ERROR: [youtube] KLW0TLSmdr4: Sign in to confirm you${apostrophe}re not a bot. Use --cookies-from-browser or --cookies\n`)
+      .download(baseDownloadRequest(path.join(testConfigDir, "bot-job")), { onProgress() {} }).then(() => null, (error: unknown) => error);
+    assert.ok(refused instanceof ProviderAuthError, String(refused));
+    assert.equal(refused.provider, "youtube-music");
+  }
+
+  await recordProviderAuthFailure("youtube-music", "Sign in to confirm you're not a bot");
+  assert.equal(await releaseYouTubeBotCheckHold(), false);
+  assert.equal(providerNeedsReauth("youtube-music"), true);
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + YOUTUBE_BOT_CHECK_RETRY_MS + 1_000;
+  try {
+    assert.equal(await releaseYouTubeBotCheckHold(), true);
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(providerNeedsReauth("youtube-music"), false);
+
+  await recordProviderAuthFailure("youtube-music", "Sign in to confirm you're not a bot");
+  await new YouTubeMusicProvider().saveCredentials({ cookies: "SID=test-sid; HSID=test-hsid" });
+  assert.equal(providerNeedsReauth("youtube-music"), false);
+});
+
 test("yt-dlp backend terminates the child process when a running job is cancelled", async () => {
   const controller = new AbortController();
   let child: FakeYtDlpProcess | null = null;

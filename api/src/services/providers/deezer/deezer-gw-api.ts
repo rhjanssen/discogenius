@@ -152,8 +152,10 @@ export async function createDeezerGwSession(
     throw new DeezerGwApiError(401, "Deezer ARL is invalid or expired.");
   }
   const accountName = String(user?.BLOG_NAME || user?.USER_NAME || "").trim() || "Deezer";
-  const plan = String(user?.OFFER_NAME || "").trim() || "onbekend";
-  const country = String(user?.COUNTRY || globalSettings?.country || "").trim() || "onbekend";
+  const options = user?.OPTIONS as Record<string, unknown> | undefined;
+  const noLossless = options?.web_lossless === false && options.mobile_lossless === false;
+  const plan = `${String(userData.OFFER_NAME || "").trim()}${noLossless ? " (no lossless)" : ""}`.trim();
+  const country = String(userData.COUNTRY || options?.license_country || "").trim();
 
   return {
     arl: trimmed,

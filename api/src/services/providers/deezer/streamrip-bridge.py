@@ -5,11 +5,13 @@ Streamrip 2.1 exposes an album ``id`` to folder templates, but omits the
 already-available track ``info.id`` from track templates. Discogenius needs
 provider-resource filenames so imported files retain exact provider identity.
 Keep the filename change local to the ``{id}`` template we own. Disable the
-obsolete media fallback that discards the requested quality.
+obsolete media fallback that discards the requested quality, and report why
+Deezer gave no media URL.
 """
 
 import threading
 
+from deezer.errors import DeezerError
 from requests.adapters import HTTPAdapter
 from streamrip.metadata.track import TrackMetadata
 from streamrip.client import DeezerClient
@@ -32,17 +34,49 @@ def _format_track_path_with_provider_id(
 TrackMetadata.format_track_path = _format_track_path_with_provider_id
 
 
+class _NoMediaUrl(NonStreamableError):
+    """Deezer has no media for this exact track id in the requested format."""
+
+
 def _reject_legacy_low_quality_fallback(self, meta_id, track_hash, media_version):
     # Streamrip reaches this only when Deezer supplied no URL for the requested
     # format. Its legacy fallback forces MP3_128 even for a FLAC request, and
     # uses retired e-cdns-proxy hosts. Preserve the acquisition quality policy.
-    raise NonStreamableError(
+    raise _NoMediaUrl(
         "Deezer requested quality unavailable: no media URL for this track; "
         "legacy 128 kbps fallback disabled."
     )
 
 
 DeezerClient._get_encrypted_file_url = _reject_legacy_low_quality_fallback
+
+
+_streamrip_get_downloadable = DeezerClient.get_downloadable
+
+
+def _replacement_track_id(client, item_id):
+    try:
+        return client.gw.get_track(item_id).get("FALLBACK", {}).get("SNG_ID")
+    except DeezerError:
+        return None
+
+
+async def _get_downloadable_or_replacement(self, item_id, quality=2, is_retry=False):
+    # Deezer names a replacement id for a track it no longer serves. Streamrip
+    # uses it for a region block only, and lets any other DeezerError abort the
+    # whole album.
+    try:
+        return await _streamrip_get_downloadable(self, item_id, quality, is_retry)
+    except (_NoMediaUrl, DeezerError) as error:
+        replacement_id = None if is_retry else _replacement_track_id(self.client, item_id)
+        if replacement_id:
+            return await self.get_downloadable(replacement_id, quality, is_retry=True)
+        if isinstance(error, _NoMediaUrl):
+            raise
+        raise NonStreamableError(f"Deezer refused this track: {error}") from error
+
+
+DeezerClient.get_downloadable = _get_downloadable_or_replacement
 
 # Streamrip resolves every album track with asyncio.gather before the download
 # semaphore applies. Deezer's client uses one requests.Session (urllib3's
@@ -66,7 +100,14 @@ def _init_serialized_deezer_client(self, *args, **kwargs):
 
     def _serialized_request(*request_args, **request_kwargs):
         with _deezer_session_lock:
-            return original_request(*request_args, **request_kwargs)
+            response = original_request(*request_args, **request_kwargs)
+        # deezer-py answers an HTTP error here with "no URL", which reads as a
+        # missing quality.
+        if response.url.startswith("https://media.deezer.com/") and not response.ok:
+            raise NonStreamableError(
+                f"Deezer media server connection failed: HTTP {response.status_code}"
+            )
+        return response
 
     session.request = _serialized_request
     session._discogenius_serialized = True

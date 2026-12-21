@@ -368,7 +368,7 @@ export class DeezerProvider implements StreamingProvider {
 
   logout(): void {
     clearDeezerCredentials();
-    void recordProviderAuthFailure("deezer", "Deezer ARL verwijderd.").catch((error) => {
+    void recordProviderAuthFailure("deezer", "Deezer ARL was removed.").catch((error) => {
       console.error("[DEEZER] Failed to record auth state:", error instanceof Error ? error.message : "unknown");
     });
   }

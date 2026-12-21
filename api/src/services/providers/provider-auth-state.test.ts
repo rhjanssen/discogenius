@@ -147,7 +147,7 @@ test("a Deezer ARL older than 75 days warns without changing auth status", async
   assert.equal(row?.status, "ok");
   assert.equal(row?.accountLabel, "Robert · HiFi · NL");
   assert.equal(row?.credentialAgeDays, 80);
-  assert.match(row?.ageWarning ?? "", /Deze ARL is 80 dagen oud/);
+  assert.match(row?.ageWarning ?? "", /This ARL is 80 days old/);
   assert.equal(row?.banner, null);
 });
 

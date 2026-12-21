@@ -75,6 +75,12 @@ const COPY: Record<string, Omit<ProviderAuthCopy, "provider">> = {
     href: "/auth?provider=deezer#deezer-arl",
     settingsLabel: "Go to Deezer ARL",
   },
+  "youtube-music": {
+    banner: "YouTube wants to confirm you're not a bot. Add or refresh your YouTube cookies.",
+    queueMessage: "Waiting for YouTube's bot check",
+    href: "/auth?provider=youtube-music",
+    settingsLabel: "Go to YouTube Music",
+  },
 };
 
 export function providerAuthCopy(provider: string, lastError?: string | null): ProviderAuthCopy {
@@ -453,7 +459,7 @@ export function providerAuthLastProbeAt(provider: string): string | null {
 export function toPublicProviderAuth(row: ProviderAuthRow, now = Date.now()): ProviderAuthPublic {
   const days = ageDays(row.credential_saved_at, now);
   const ageWarning = row.provider === "deezer" && days != null && days >= ARL_WARN_AFTER_DAYS
-    ? `Deze ARL is ${days} dagen oud. Plak een nieuwe voor hij verloopt.`
+    ? `This ARL is ${days} days old. Paste a new one before it expires.`
     : null;
   const copy = row.status === "needs_reauth" ? providerAuthCopy(row.provider, row.last_error) : null;
   return {

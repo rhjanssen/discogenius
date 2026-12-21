@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type MouseEvent } from "react";
 import { api } from "@/services/api";
 import { useToast } from "@/hooks/useToast";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
-import { isLocalAudioLibraryFile, selectTrackPlaybackSource } from "./trackPlaybackSource";
+import { isLocalAudioLibraryFile, rankLocalAudioFiles, selectTrackPlaybackSource } from "./trackPlaybackSource";
 
 interface PlayableTrackFile {
   id: number;
@@ -35,16 +35,8 @@ function normalizePlaybackQuality(value: string | undefined | null) {
   return String(value ?? "").trim().toUpperCase();
 }
 
-function canBrowserPlaySpatialPreview() {
-  if (typeof document === "undefined") {
-    return false;
-  }
-
-  const audio = document.createElement("audio");
-  return SPATIAL_PREVIEW_MIME_TYPES.some((mimeType) => {
-    const supportLevel = audio.canPlayType(mimeType);
-    return supportLevel === "probably" || supportLevel === "maybe";
-  });
+function canPlayType(mimeType: string): string {
+  return document.createElement("audio").canPlayType(mimeType);
 }
 
 export function useTrackPlayback() {
@@ -52,6 +44,7 @@ export function useTrackPlayback() {
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
   const [signedStreamUrls, setSignedStreamUrls] = useState<Map<string, { url: string; hlsUrl?: string }>>(new Map());
   const [trackFilesById, setTrackFilesById] = useState<Record<string, PlayableTrackFile[]>>({});
+  const [failedFileIds, setFailedFileIds] = useState<ReadonlySet<number>>(new Set());
   const signingTrackIdsRef = useRef<Set<string>>(new Set());
   const loadingTrackFileIdsRef = useRef<Set<string>>(new Set());
   const previewQualityOverridesRef = useRef<Map<string, string | null>>(new Map());
@@ -70,9 +63,13 @@ export function useTrackPlayback() {
     return trackFilesById[track.id] ?? [];
   }, [trackFilesById]);
 
-  const getTrackAudioFile = useCallback((track: PlayableTrack) => {
-    return getTrackFiles(track).find((file) => isLocalAudioLibraryFile(file)) ?? null;
-  }, [getTrackFiles]);
+  const rankAudioFiles = useCallback((files: readonly PlayableTrackFile[]) => (
+    rankLocalAudioFiles(files, { canPlayType, failedFileIds })
+  ), [failedFileIds]);
+
+  const getTrackAudioFile = useCallback((track: PlayableTrack) => (
+    rankAudioFiles(getTrackFiles(track))[0] ?? null
+  ), [getTrackFiles, rankAudioFiles]);
 
   const loadTrackFilesIfNeeded = useCallback(async (track: PlayableTrack) => {
     const existingFiles = getTrackFiles(track);
@@ -113,7 +110,7 @@ export function useTrackPlayback() {
       return track.quality ?? null;
     }
 
-    return canBrowserPlaySpatialPreview() ? track.quality ?? null : null;
+    return SPATIAL_PREVIEW_MIME_TYPES.some(canPlayType) ? track.quality ?? null : null;
   }, []);
 
   const looksLikeMusicBrainzMbid = useCallback((value: string | null | undefined) => (
@@ -200,7 +197,7 @@ export function useTrackPlayback() {
     let audioFile = getTrackAudioFile(track);
     if (!audioFile && isDownloadedTrack(track)) {
       const loadedFiles = await loadTrackFilesIfNeeded(track);
-      audioFile = loadedFiles.find((file) => isLocalAudioLibraryFile(file)) ?? null;
+      audioFile = rankAudioFiles(loadedFiles)[0] ?? null;
     }
 
     const needsSignedPreview = shouldUseSignedPreview(track, audioFile);
@@ -237,6 +234,7 @@ export function useTrackPlayback() {
     getTrackAudioFile,
     isDownloadedTrack,
     loadTrackFilesIfNeeded,
+    rankAudioFiles,
     playingTrackId,
     shouldUseSignedPreview,
     signedStreamUrls,
@@ -258,10 +256,16 @@ export function useTrackPlayback() {
     let audioFile = getTrackAudioFile(track);
     if (!audioFile && isDownloadedTrack(track)) {
       const loadedFiles = await loadTrackFilesIfNeeded(track);
-      audioFile = loadedFiles.find((file) => isLocalAudioLibraryFile(file)) ?? null;
+      audioFile = rankAudioFiles(loadedFiles)[0] ?? null;
     }
 
     const usingSignedPreview = shouldUseSignedPreview(track, audioFile);
+    if (!usingSignedPreview && audioFile) {
+      const failed = new Set(failedFileIds).add(audioFile.id);
+      setFailedFileIds(failed);
+      if (getTrackFiles(track).some((file) => isLocalAudioLibraryFile(file) && !failed.has(file.id))) return;
+    }
+
     const canFallbackToSignedPreview = !usingSignedPreview;
     const canFallbackToLocalFile = usingSignedPreview && Boolean(audioFile);
 
@@ -305,9 +309,12 @@ export function useTrackPlayback() {
     }
   }, [
     ensureSignedStreamUrl,
+    failedFileIds,
     getTrackAudioFile,
+    getTrackFiles,
     isDownloadedTrack,
     loadTrackFilesIfNeeded,
+    rankAudioFiles,
     shouldUseSignedPreview,
     toast,
   ]);

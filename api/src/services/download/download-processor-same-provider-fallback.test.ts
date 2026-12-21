@@ -953,3 +953,63 @@ test("a fallback that also fails records which provider the error came from", as
     processor.progressBuffer?.clear();
   }
 });
+
+test("only a switch to another provider is reported as a fallback", async () => {
+  registerProvider("label-r");
+  registerProvider("label-s");
+  db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (10, 'artist-sw', 'Bastille')").run();
+  db.prepare("INSERT INTO Albums (id, mbid, title, artist_mbid, primary_type) VALUES (10, 'group-sw', 'Pompeii', 'artist-sw', 'Album')").run();
+  db.prepare(`
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+    VALUES (10, 'release-sw', 10, 'Pompeii', 'group-sw', 'artist-sw')
+  `).run();
+  for (const [id, key, others] of [[100, "same", ["label-r"]], [101, "other", ["label-s"]]] as const) {
+    db.prepare("INSERT INTO Recordings (id, mbid, title, length_ms, is_video) VALUES (?, ?, ?, 180000, 0)").run(id, `rec-${key}`, key);
+    db.prepare(`
+      INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, release_mbid, recording_mbid)
+      VALUES (?, ?, 10, ?, 1, ?, ?, 'release-sw', ?)
+    `).run(id, `track-${key}`, id, id, key, `rec-${key}`);
+    ["label-r", ...others].forEach((provider, index) => seedOffer({
+      recordingId: id, recordingMbid: `rec-${key}`, trackId: id, trackMbid: `track-${key}`,
+      itemId: id * 10 + index, provider, providerTrackId: `${key}-${index}`, qualityClass: index === 0 ? "hires-lossless" : "lossless",
+    }));
+  }
+  for (const provider of ["label-r", "label-s"]) {
+    downloadBackendRegistry.register({
+      id: `${provider}-switch-test`,
+      supportedProviders: [provider],
+      capabilities: ["stereo"],
+      async download(request) {
+        if (request.providerId.endsWith("-0")) throw new ProviderUnavailableError(provider, "track", request.providerId, "gone");
+      },
+    });
+  }
+
+  const processor = new DownloadProcessor() as any;
+  const downloadState = async (commandId: number, key: string) => {
+    const payload = {
+      provider: "label-r", providerId: `${key}-0`, type: "track", title: key, artist: "Bastille", slot: "stereo",
+      canonicalTrackMbid: `track-${key}`, canonicalRecordingMbid: `rec-${key}`,
+    };
+    db.prepare("INSERT INTO commands (id, name, payload, status, worker_id) VALUES (?, 'DownloadTrack', ?, 'started', 'same-provider-test')")
+      .run(commandId, JSON.stringify(payload));
+    processor.attemptOwners.set(commandId, "same-provider-test");
+    await processor.downloadItem(commandId, `${key}-0`, "track", payload, { ...entryFor("label-r"), type: "track", providerId: `${key}-0` });
+    processor.flushProgressBuffer();
+    return JSON.parse((db.prepare("SELECT payload FROM commands WHERE id = ?").get(commandId) as { payload: string }).payload);
+  };
+  try {
+    const same = await downloadState(91201, "same");
+    assert.equal(same.providerId, "same-1");
+    assert.equal(same.downloadState?.outcome, undefined);
+    assert.equal(same.downloadState?.warningMessage, undefined);
+
+    const other = await downloadState(91202, "other");
+    assert.equal(other.provider, "label-s");
+    assert.equal(other.downloadState?.outcome, "completedWithWarning");
+    assert.match(other.downloadState?.warningMessage, /label-s after label-r failed/);
+  } finally {
+    clearInterval(processor.progressFlushTimer);
+    processor.progressBuffer?.clear();
+  }
+});
