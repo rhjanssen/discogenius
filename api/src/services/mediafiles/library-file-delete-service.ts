@@ -1,15 +1,14 @@
-import { createHash } from "node:crypto";
 import fs from "fs";
 import path from "path";
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import {
   invalidateArtistDownloadStatus,
   invalidateReleaseGroupDownloadStatus,
 } from "../download/download-state.js";
 import {
   captureLinkedExtras,
-  deleteExtraFileById,
   emptyExtraDeletionResult,
+  mergeExtraDeletionResults,
   releaseExtrasForDeletedTrackFiles,
   type ExtraDeletionResult,
 } from "../extras/files/extra-file-deletion.js";
@@ -69,101 +68,89 @@ function notFound(message: string): Error & { status?: number } {
 }
 
 /**
- * Delete playable files for one deletion scope.
+ * Delete playable files for one deletion scope, one folder at a time.
  *
- * Order matters: the filesystem operation happens first, the TrackFiles row is
- * only dropped once the file is gone (or was already absent), shared extras are
- * released afterwards, and empty parents are pruned last so a retained extra
- * still counts as folder content.
+ * The file goes first and outside the writer gate, so a slow disk never holds
+ * up other writers. Its row is only dropped once the file is gone (or was
+ * already absent), shared extras are released in the same transaction, and
+ * empty parents are pruned last so a retained extra still counts as content.
  */
-function deleteTrackFileRows(
+async function deleteTrackFileRows(
   rows: TrackFileDeleteRow[],
   scope: DeletionScope,
-): Omit<DeleteLibraryFilesResult, "unmonitored"> {
-  let deleted = 0;
-  let missing = 0;
-  let errors = 0;
-  let skippedOutsideRoot = 0;
-
-  const deletedTrackFileIds: number[] = [];
+): Promise<Omit<DeleteLibraryFilesResult, "unmonitored">> {
+  const result = { deleted: 0, missing: 0, errors: 0, skippedOutsideRoot: 0, extras: emptyExtraDeletionResult() };
   const affectedArtistIds = new Set<string>();
-  const storedFilePaths: string[] = [];
-  const parentsToPrune: Array<{ directory: string; root: string }> = [];
-
-  // The FK from every extra table to TrackFiles is ON DELETE SET NULL, so the
-  // links have to be read while the playable rows still exist.
-  const linkedExtras = captureLinkedExtras(rows.map((row) => row.id));
-
+  const folders = new Map<string, TrackFileDeleteRow[]>();
   for (const row of rows) {
-    let canRemove = true;
-    const resolvedFilePath = resolveStoredLibraryPath({
-      filePath: row.file_path,
-      libraryRoot: row.library_root,
-    });
-
-    // Owning the row is not permission to delete the path it names. Prove the
-    // resolved path is inside the target Library's configured root first.
-    if (!pathIsInsideScopeRoot(scope, resolvedFilePath)) {
-      console.warn(
-        `[LibraryDelete] Deletion skipped outside managed root for ${describeScope(scope)}: `
-        + `${resolvedFilePath}`,
-      );
-      skippedOutsideRoot += 1;
-      continue;
-    }
-
-    const exists = fs.existsSync(resolvedFilePath);
-    if (exists) {
-      try {
-        fs.rmSync(resolvedFilePath, { force: true });
-      } catch (error) {
-        console.warn(`[LibraryDelete] Failed to delete ${resolvedFilePath}:`, error);
-        canRemove = false;
-        errors += 1;
-      }
-    } else {
-      missing += 1;
-    }
-
-    if (!canRemove) continue;
-
-    db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(row.id);
-    deletedTrackFileIds.push(row.id);
-    affectedArtistIds.add(String(row.artist_metadata_id));
-    storedFilePaths.push(row.file_path);
-
-    LibraryFilesService.emitFileDeleted({
-      libraryFileId: row.id,
-      artistId: row.artist_metadata_id,
-      albumId: null,
-      mediaId: null,
-      fileType: row.file_type,
-      filePath: resolvedFilePath,
-      libraryRoot: row.library_root,
-      quality: row.quality,
-      reason: "manual-delete",
-      missing: !exists,
-    });
-
-    deleted += exists ? 1 : 0;
-
-    const root = resolveLibraryRootPath(row.library_root, row.file_path);
-    if (root) {
-      parentsToPrune.push({ directory: path.dirname(resolvedFilePath), root });
-    }
+    const folder = path.dirname(row.file_path);
+    folders.set(folder, [...folders.get(folder) ?? [], row]);
   }
 
-  const extras = deletedTrackFileIds.length > 0
-    ? releaseExtrasForDeletedTrackFiles({
-      scope,
-      deletedTrackFileIds,
-      storedFilePaths,
-      linkedExtras,
-    })
-    : emptyExtraDeletionResult();
+  for (const folderRows of folders.values()) {
+    const removed: Array<{ row: TrackFileDeleteRow; resolvedPath: string; existed: boolean }> = [];
+    for (const row of folderRows) {
+      const resolvedPath = resolveStoredLibraryPath({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+      });
+      // Owning the row is not permission to delete the path it names. Prove the
+      // resolved path is inside the target Library's configured root first.
+      if (!pathIsInsideScopeRoot(scope, resolvedPath)) {
+        console.warn(
+          `[LibraryDelete] Deletion skipped outside managed root for ${describeScope(scope)}: `
+          + `${resolvedPath}`,
+        );
+        result.skippedOutsideRoot += 1;
+        continue;
+      }
+      try {
+        await fs.promises.rm(resolvedPath);
+        removed.push({ row, resolvedPath, existed: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          removed.push({ row, resolvedPath, existed: false });
+          continue;
+        }
+        console.warn(`[LibraryDelete] Failed to delete ${resolvedPath}:`, error);
+        result.errors += 1;
+      }
+    }
+    if (removed.length === 0) continue;
 
-  for (const parent of parentsToPrune) {
-    removeEmptyParents(parent.directory, parent.root);
+    const ids = removed.map(({ row }) => row.id);
+    await withSqliteWriteGate(() => db.transaction(() => {
+      // The FK from every extra table to TrackFiles is ON DELETE SET NULL, so
+      // the links have to be read while the playable rows still exist.
+      const linkedExtras = captureLinkedExtras(ids);
+      db.prepare(`DELETE FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`).run(jsonList(ids));
+      mergeExtraDeletionResults(result.extras, releaseExtrasForDeletedTrackFiles({
+        scope,
+        deletedTrackFileIds: ids,
+        storedFilePaths: removed.map(({ row }) => row.file_path),
+        linkedExtras,
+      }));
+    })(), "library-delete:folder");
+
+    for (const { row, resolvedPath, existed } of removed) {
+      if (existed) result.deleted += 1;
+      else result.missing += 1;
+      affectedArtistIds.add(String(row.artist_metadata_id));
+      LibraryFilesService.emitFileDeleted({
+        libraryFileId: row.id,
+        artistId: row.artist_metadata_id,
+        albumId: null,
+        mediaId: null,
+        fileType: row.file_type,
+        filePath: resolvedPath,
+        libraryRoot: row.library_root,
+        quality: row.quality,
+        reason: "manual-delete",
+        missing: !existed,
+      });
+      const root = resolveLibraryRootPath(row.library_root, row.file_path);
+      if (root) removeEmptyParents(path.dirname(resolvedPath), root);
+    }
   }
 
   // FILE_DELETED invalidates the global snapshot and the browser query, but
@@ -171,10 +158,10 @@ function deleteTrackFileRows(
   // Refresh the bounded affected set before the route returns so the immediate
   // browser refetch cannot observe a stale numerator or size-on-disk value.
   if (affectedArtistIds.size > 0) {
-    ArtistStatisticsService.refresh([...affectedArtistIds]);
+    await withSqliteWriteGate(() => ArtistStatisticsService.refresh([...affectedArtistIds]), "library-delete:statistics");
   }
 
-  return { deleted, missing, errors, skippedOutsideRoot, extras };
+  return result;
 }
 
 function selectScopedRows(sql: string, values: unknown[], scope: DeletionScope): TrackFileDeleteRow[] {
@@ -187,13 +174,13 @@ function selectScopedRows(sql: string, values: unknown[], scope: DeletionScope):
  * Removes disk files and TrackFiles rows owned by the target Library only.
  * Does not delete MusicBrainz/catalog rows.
  */
-export function deleteReleaseGroupLibraryFiles(
+export async function deleteReleaseGroupLibraryFiles(
   releaseGroupMbid: string,
   options: DeleteLibraryFilesOptions & {
     slot?: "stereo" | "spatial" | null;
     unmonitor?: boolean;
   } = {},
-): DeleteLibraryFilesResult {
+): Promise<DeleteLibraryFilesResult> {
   const scope = resolveDeletionScope(options);
   const releaseGroup = db.prepare(`
     SELECT mbid FROM Albums WHERE mbid = ?
@@ -216,21 +203,21 @@ export function deleteReleaseGroupLibraryFiles(
     scope,
   );
 
-  const result = deleteTrackFileRows(rows, scope);
+  const result = await deleteTrackFileRows(rows, scope);
   invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
 
   let unmonitored = false;
   if (options.unmonitor) {
     // Unmonitor exactly the Library whose files were just deleted. Deleting
     // Stereo's files says nothing about whether Spatial still wants the Album.
-    AlbumCommandService.updateAlbum(
+    await withSqliteWriteGate(() => AlbumCommandService.updateAlbum(
       releaseGroupMbid,
       false,
       undefined,
       scope.kind === "library"
         ? { kind: "library", libraryId: scope.libraryId }
         : { kind: "all-audio-libraries" },
-    );
+    ), "library-delete:unmonitor");
     unmonitored = true;
   }
 
@@ -241,10 +228,10 @@ export function deleteReleaseGroupLibraryFiles(
  * Manage → Delete files for an Artist within one Library.
  * Removes disk files + TrackFiles for the artist; keeps catalog/artist rows.
  */
-export function deleteArtistLibraryFiles(
+export async function deleteArtistLibraryFiles(
   artistId: string,
   options: DeleteLibraryFilesOptions & { unmonitor?: boolean } = {},
-): DeleteLibraryFilesResult {
+): Promise<DeleteLibraryFilesResult> {
   const scope = resolveDeletionScope(options);
   const artist = db.prepare(`
     SELECT id FROM ArtistMetadata WHERE id = ?
@@ -265,7 +252,7 @@ export function deleteArtistLibraryFiles(
       .filter((mbid): mbid is string => Boolean(mbid)),
   );
 
-  const result = deleteTrackFileRows(rows, scope);
+  const result = await deleteTrackFileRows(rows, scope);
   for (const releaseGroupMbid of releaseGroups) {
     invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
   }
@@ -273,7 +260,7 @@ export function deleteArtistLibraryFiles(
 
   let unmonitored = false;
   if (options.unmonitor) {
-    syncLibraryArtistMonitoring(artistId, false);
+    await withSqliteWriteGate(() => syncLibraryArtistMonitoring(artistId, false), "library-delete:unmonitor");
     unmonitored = true;
   }
 
@@ -287,10 +274,10 @@ export function deleteArtistLibraryFiles(
  * `provider_id = <track mbid>`, which let an unrelated provider-native id
  * collide with a canonical Track MBID and delete another file entirely.
  */
-export function deleteTrackLibraryFiles(
+export async function deleteTrackLibraryFiles(
   trackMbid: string,
   options: DeleteLibraryFilesOptions = {},
-): DeleteLibraryFilesResult {
+): Promise<DeleteLibraryFilesResult> {
   const scope = resolveDeletionScope(options);
   const track = db.prepare(`
     SELECT id, mbid FROM Tracks WHERE mbid = ?
@@ -308,7 +295,7 @@ export function deleteTrackLibraryFiles(
     scope,
   );
 
-  const result = deleteTrackFileRows(rows, scope);
+  const result = await deleteTrackFileRows(rows, scope);
   const releaseGroups = new Set(
     rows
       .map((row) => row.canonical_release_group_mbid)
@@ -325,10 +312,10 @@ export function deleteTrackLibraryFiles(
  * Manage → Delete files for a canonical music-video Recording within one Library.
  * Removes video + thumbnail/nfo TrackFiles; keeps the catalog Recording.
  */
-export function deleteVideoLibraryFiles(
+export async function deleteVideoLibraryFiles(
   videoId: string,
   options: DeleteLibraryFilesOptions = {},
-): DeleteLibraryFilesResult {
+): Promise<DeleteLibraryFilesResult> {
   const scope = resolveDeletionScope(options);
   const recording = db.prepare(`
     SELECT id, mbid
@@ -395,7 +382,7 @@ export function deleteVideoLibraryFiles(
       scope,
     );
 
-  const result = deleteTrackFileRows(rows, scope);
+  const result = await deleteTrackFileRows(rows, scope);
   return { ...result, unmonitored: false };
 }
 
@@ -405,10 +392,10 @@ export function deleteVideoLibraryFiles(
  * Exact row identity already names one Library per file, so the scope is only
  * used to release the right shared-extra associations.
  */
-export function deleteLibraryFilesByIds(
+export async function deleteLibraryFilesByIds(
   fileIds: number[],
   options: DeleteLibraryFilesOptions = {},
-): DeleteLibraryFilesResult {
+): Promise<DeleteLibraryFilesResult> {
   const uniqueIds = Array.from(new Set(
     fileIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0),
   ));
@@ -430,7 +417,7 @@ export function deleteLibraryFilesByIds(
     scope,
   );
 
-  const result = deleteTrackFileRows(rows, scope);
+  const result = await deleteTrackFileRows(rows, scope);
   const releaseGroups = new Set(
     rows
       .map((row) => row.canonical_release_group_mbid)
@@ -440,136 +427,4 @@ export function deleteLibraryFilesByIds(
     invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
   }
   return { ...result, unmonitored: false };
-}
-
-type MetadataFileDeleteRow = {
-  id: number;
-  file_path: string;
-  expected_path: string | null;
-  library_root: string;
-  file_type: string;
-};
-
-/**
- * Delete one MetadataFiles row and the bytes it names.
- *
- * When album art still points at this row and another cover already occupies
- * the expected path, the link moves to that cover before this row is removed.
- */
-export function deleteMetadataFileById(
-  fileId: number,
-  options: DeleteLibraryFilesOptions = {},
-): DeleteLibraryFilesResult {
-  const empty = (): DeleteLibraryFilesResult => ({
-    deleted: 0,
-    missing: 0,
-    errors: 0,
-    skippedOutsideRoot: 0,
-    unmonitored: false,
-    extras: emptyExtraDeletionResult(),
-  });
-  if (!Number.isInteger(fileId) || fileId <= 0) return empty();
-
-  const scope = resolveDeletionScope(options);
-  const row = db.prepare(`
-    SELECT id, file_path, expected_path, library_root, file_type
-    FROM MetadataFiles
-    WHERE id = ?
-  `).get(fileId) as MetadataFileDeleteRow | undefined;
-  if (!row) return empty();
-
-  const resolvedFilePath = resolveStoredLibraryPath({
-    filePath: row.file_path,
-    libraryRoot: row.library_root,
-  });
-  if (!pathIsInsideScopeRoot(scope, resolvedFilePath)) {
-    return { ...empty(), skippedOutsideRoot: 1 };
-  }
-
-  const keeper = findReplacementCover(row);
-  if (keeper) {
-    const keeperPath = resolveStoredLibraryPath({
-      filePath: keeper.file_path,
-      libraryRoot: keeper.library_root,
-    });
-    if (!pathIsInsideScopeRoot(scope, keeperPath) || !fs.existsSync(keeperPath)) {
-      return { ...empty(), errors: 1 };
-    }
-    const hash = createHash("sha256").update(fs.readFileSync(keeperPath)).digest("hex");
-    retargetArtworkLinks(row.id, keeper.id, keeper.file_path, hash);
-  }
-
-  const extras = deleteExtraFileById("MetadataFiles", fileId, scope);
-  if (!extras) return empty();
-  if (extras.errors === 0 && extras.deleted + extras.missing > 0) {
-    const root = resolveLibraryRootPath(row.library_root, resolvedFilePath);
-    if (root) removeEmptyParents(path.dirname(resolvedFilePath), root);
-  }
-  return {
-    deleted: extras.deleted,
-    missing: extras.missing,
-    errors: extras.errors,
-    skippedOutsideRoot: 0,
-    unmonitored: false,
-    extras,
-  };
-}
-
-function findReplacementCover(row: MetadataFileDeleteRow): MetadataFileDeleteRow | undefined {
-  const expected = String(row.expected_path || "").trim();
-  if (!expected || expected === row.file_path) return undefined;
-  return db.prepare(`
-    SELECT id, file_path, expected_path, library_root, file_type
-    FROM MetadataFiles
-    WHERE file_path = ? AND id != ? AND file_type = ?
-  `).get(expected, row.id, row.file_type) as MetadataFileDeleteRow | undefined;
-}
-
-function retargetArtworkLinks(
-  fromMetadataFileId: number,
-  toMetadataFileId: number,
-  toFilePath: string,
-  contentHash: string,
-): void {
-  const links = db.prepare(`
-    SELECT cover_entity, entity_id, cover_type, file_path
-    FROM ArtworkLibraryLinks
-    WHERE metadata_file_id = ?
-  `).all(fromMetadataFileId) as Array<{
-    cover_entity: string;
-    entity_id: string;
-    cover_type: string;
-    file_path: string;
-  }>;
-  if (links.length === 0) return;
-
-  db.transaction(() => {
-    for (const link of links) {
-      const occupiesDestination = db.prepare(`
-        SELECT 1 AS present
-        FROM ArtworkLibraryLinks
-        WHERE cover_entity = ? AND entity_id = ? AND cover_type = ? AND file_path = ?
-      `).get(link.cover_entity, link.entity_id, link.cover_type, toFilePath) as { present: number } | undefined;
-      if (occupiesDestination) {
-        db.prepare(`
-          DELETE FROM ArtworkLibraryLinks
-          WHERE cover_entity = ? AND entity_id = ? AND cover_type = ? AND file_path = ?
-        `).run(link.cover_entity, link.entity_id, link.cover_type, link.file_path);
-        continue;
-      }
-      db.prepare(`
-        UPDATE ArtworkLibraryLinks
-        SET file_path = ?, content_hash = ?, metadata_file_id = ?
-        WHERE cover_entity = ? AND entity_id = ? AND cover_type = ? AND file_path = ?
-      `).run(
-        toFilePath,
-        contentHash,
-        toMetadataFileId,
-        link.cover_entity,
-        link.entity_id,
-        link.cover_type,
-        link.file_path,
-      );
-    }
-  })();
 }

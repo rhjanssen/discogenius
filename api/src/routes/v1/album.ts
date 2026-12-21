@@ -391,11 +391,11 @@ router.delete("/:albumId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await withSqliteWriteGate(() => deleteReleaseGroupLibraryFiles(albumId, {
+    const result = await deleteReleaseGroupLibraryFiles(albumId, {
       ...scopeToOptions(scope),
       slot,
       unmonitor,
-    }), "route:v1:album");
+    });
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (error?.status === 400) {

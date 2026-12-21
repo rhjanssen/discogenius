@@ -279,3 +279,22 @@ test("pruneUnreferencedCatalog respects per-pass bounds and timeout", async () =
   assert.equal(timedOut.timedOut, true);
   assert.equal(timedOut.albumsPruned, 0);
 });
+
+test("a recording queued while the prune waits for the writer gate is kept", async () => {
+  db.prepare("INSERT INTO Recordings (mbid, title, is_video) VALUES ('rec-late', 'Queued Late', 0)").run();
+  let release!: () => void;
+  const writer = dbModule.withSqliteWriteGateAsyncForTests(async () => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    db.prepare(`
+      INSERT INTO DownloadQueue (ref_key, media_kind, command_name, payload, queue_order)
+      VALUES ('late', 'track', 'DownloadTrack', '{"canonicalRecordingMbid":"rec-late"}', 1)
+    `).run();
+  });
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  const pruned = pruneUnreferencedCatalog();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await writer;
+  assert.equal((await pruned).recordingsPruned, 0);
+  assert.ok(db.prepare("SELECT 1 FROM Recordings WHERE mbid = 'rec-late'").get());
+});

@@ -410,7 +410,6 @@ export async function pruneUnreferencedCatalog(
   // Stage 4: Prune orphaned audio Recordings (cascading RecordingArtistCredits
   // and RecordingRelations). Video recordings are left untouched.
   {
-    const queueRefs = loadStandaloneDownloadQueueRecordingRefs();
     let cursor = 0;
     while (summary.recordingsPruned < maxRecordings) {
       checkCancelled();
@@ -434,11 +433,12 @@ export async function pruneUnreferencedCatalog(
       if (candidates.length === 0) break;
       cursor = candidates[candidates.length - 1].id;
 
-      const ids = candidates
-        .filter((row) => !queueRefs.ids.has(row.id) && !(row.mbid && queueRefs.mbids.has(row.mbid)))
-        .map((row) => row.id);
-      if (ids.length > 0) {
-        const removed = await withSqliteWriteGate(() => db.prepare(`
+      const removed = await withSqliteWriteGate(() => {
+        const queueRefs = loadStandaloneDownloadQueueRecordingRefs();
+        const ids = candidates
+          .filter((row) => !queueRefs.ids.has(row.id) && !(row.mbid && queueRefs.mbids.has(row.mbid)))
+          .map((row) => row.id);
+        return db.prepare(`
           DELETE FROM Recordings
           WHERE id IN (${ids.map(() => "?").join(",")})
             AND is_video = 0
@@ -449,9 +449,9 @@ export async function pruneUnreferencedCatalog(
             AND NOT EXISTS (SELECT 1 FROM ProviderVideoMatches pvm WHERE pvm.recording_id = Recordings.id)
             AND NOT EXISTS (SELECT 1 FROM ArtistTopTracks att WHERE att.recording_id = Recordings.id)
             AND NOT EXISTS (SELECT 1 FROM TrackLibraryIndex tli WHERE tli.recording_id = Recordings.id)
-        `).run(...ids).changes, "housekeeping:prune-recordings");
-        summary.recordingsPruned += Number(removed || 0);
-      }
+        `).run(...ids).changes;
+      }, "housekeeping:prune-recordings");
+      summary.recordingsPruned += Number(removed || 0);
       await yieldFn();
     }
   }

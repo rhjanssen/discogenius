@@ -8,6 +8,7 @@ import {
 import { resolveStoredLibraryPath } from "../../mediafiles/library-paths.js";
 import {
   comparablePathColumnSql,
+  directorySqlPrefixBounds,
   normalizeComparablePath,
 } from "../../mediafiles/path-utils.js";
 import { ExtraFileService, type ExtraFileTableName } from "./extra-file-service.js";
@@ -62,11 +63,13 @@ function remainingSiblingTrackFiles(
   directory: string,
   excludeTrackFileIds: number[],
 ): Array<{ id: number; library_id: number | null; file_path: string }> {
+  const bounds = directorySqlPrefixBounds(directory);
+  const column = comparablePathColumnSql("file_path");
   const rows = db.prepare(`
     SELECT id, library_id, file_path
     FROM TrackFiles
-    WHERE ${comparablePathColumnSql("file_path")} LIKE ? ESCAPE '\\'
-  `).all(likePrefixPattern(`${directory}/`)) as Array<{
+    ${bounds ? `WHERE ${column} >= @lower AND ${column} < @upper` : ""}
+  `).all(bounds ?? {}) as Array<{
     id: number;
     library_id: number | null;
     file_path: string;
@@ -277,22 +280,5 @@ export function releaseExtrasOfReplacedTrackFiles(input: {
     if (isSameFile(resolvedPath, keptStem + path.extname(resolvedPath))) continue;
     releaseExtra(table, row, input.scope, true, result);
   }
-  return result;
-}
-
-/** Remove one extra row and its bytes. Returns null when the id does not exist. */
-export function deleteExtraFileById(
-  table: ExtraFileTableName,
-  id: number,
-  scope: DeletionScope,
-): ExtraDeletionResult | null {
-  const row = db.prepare(`
-    SELECT id, file_path, library_root, track_file_id
-    FROM ${table}
-    WHERE id = ?
-  `).get(id) as ExtraRow | undefined;
-  if (!row) return null;
-  const result = emptyExtraDeletionResult();
-  releaseExtra(table, row, scope, true, result);
   return result;
 }

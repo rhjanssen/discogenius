@@ -144,7 +144,7 @@ router.delete("/:videoId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await withSqliteWriteGate(() => deleteVideoLibraryFiles(req.params.videoId, scopeToOptions(scope)), "route:v1:video");
+    const result = await deleteVideoLibraryFiles(req.params.videoId, scopeToOptions(scope));
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (error?.status === 400) {

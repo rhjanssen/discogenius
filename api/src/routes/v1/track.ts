@@ -104,7 +104,7 @@ router.delete("/:trackId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await withSqliteWriteGate(() => deleteTrackLibraryFiles(req.params.trackId, scopeToOptions(scope)), "route:v1:track");
+    const result = await deleteTrackLibraryFiles(req.params.trackId, scopeToOptions(scope));
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (error?.status === 400) {
