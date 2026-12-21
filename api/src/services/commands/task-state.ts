@@ -201,7 +201,7 @@ export function hasActiveMonitoringCycleWorkflow(): boolean {
     ));
 }
 
-export function loadMonitoringProgress(): MonitoringProgress {
+function loadMonitoringProgress(): MonitoringProgress {
     if (monitoringProgressLoaded) {
         return monitoringProgress;
     }
@@ -229,16 +229,6 @@ function persistMonitoringProgress() {
         monitoringProgress.checkInProgress ? 1 : 0,
         monitoringProgress.progressArtistIndex,
     );
-}
-
-export function saveMonitoringProgress(artistIndex: number, checkInProgress: boolean) {
-    const current = loadMonitoringProgress();
-    monitoringProgress = {
-        progressArtistIndex: artistIndex,
-        checkInProgress,
-        lastCheckTimestamp: checkInProgress ? new Date().toISOString() : current.lastCheckTimestamp,
-    };
-    persistMonitoringProgress();
 }
 
 export function stampMonitoringCompleted() {
@@ -274,34 +264,9 @@ export function getArtistsWithPendingJobs(): Set<string> {
     }
 }
 
-export function hasActiveArtistWorkflow(): boolean {
-    // Only block new monitoring cycles on the orchestrator jobs (RefreshMetadata, ApplyCuration).
-    // Per-artist downstream work (RescanFolders, CurateArtist) can overlap with new cycles.
-    // This prevents the death spiral where cycles >24h block the next cycle forever.
-    return (
-        hasActiveTask(CommandNames.RefreshMetadata) ||
-        hasActiveTask(CommandNames.ApplyCuration)
-    );
-}
-
-export function getEffectiveMonitoringRuntimeState(options: { isChecking: boolean }): MonitoringProgress {
-    loadMonitoringProgress();
-
-    const workflowActive = options.isChecking || hasActiveMonitoringCycleWorkflow();
-    const persistedInProgress = monitoringProgress.checkInProgress;
-
-    if (persistedInProgress && !workflowActive) {
-        monitoringProgress = {
-            ...monitoringProgress,
-            checkInProgress: false,
-            progressArtistIndex: 0,
-        };
-        persistMonitoringProgress();
-    }
-
+export function getEffectiveMonitoringRuntimeState(): MonitoringProgress {
     return {
-        lastCheckTimestamp: monitoringProgress.lastCheckTimestamp,
-        checkInProgress: workflowActive || monitoringProgress.checkInProgress,
-        progressArtistIndex: workflowActive ? monitoringProgress.progressArtistIndex : 0,
+        ...loadMonitoringProgress(),
+        checkInProgress: hasActiveMonitoringCycleWorkflow(),
     };
 }

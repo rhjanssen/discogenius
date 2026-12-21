@@ -2,8 +2,6 @@ import { CommandTrigger } from "./command-trigger.js";
 import { rootScanScheduleAnchor } from "./root-scan-schedule.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection, updateConfig, type MonitoringConfig as ConfigMonitoringConfig } from "../config/config.js";
-import { DownloadMissingService } from "../music/download-missing-service.js";
-import { RefreshArtistService } from "../music/refresh-artist-service.js";
 import {CommandNames} from "./command-names.js";
 import {CommandQueueManager, type CommandModel} from "./command-queue-manager.js";
 import { getManagedArtists, getManagedArtistsDueForRefresh } from "../music/managed-artists.js";
@@ -17,8 +15,6 @@ import {
     hasActiveMonitoringCycleWorkflow,
     hasActiveTask,
     hasActiveLibraryWideRescan,
-    loadMonitoringProgress,
-    saveMonitoringProgress,
     stampMonitoringCompleted,
 } from "./task-state.js";
 import {
@@ -35,7 +31,6 @@ export type { MonitoringPassWorkflow } from "../config/schedule-policy.js";
 
 let schedulerInterval: NodeJS.Timeout | null = null;
 let isMonitoring = false;
-let isChecking = false;
 
 let scheduledTaskUpsertStmt: any | null = null;
 let scheduledTaskGetStmt: any | null = null;
@@ -246,7 +241,7 @@ function getScheduledTaskUpdateStmt() {
 
 export function getMonitoringStatus(): { running: boolean; checking: boolean; config: import("./task-state.js").MonitoringConfig } {
     const configFromFile = getConfigSection("monitoring");
-    const runtimeState = getEffectiveMonitoringRuntimeState({ isChecking });
+    const runtimeState = getEffectiveMonitoringRuntimeState();
     const checking = runtimeState.checkInProgress;
 
     const config: import("./task-state.js").MonitoringConfig = {
@@ -300,9 +295,11 @@ export function queueMetadataRefreshPass(options: {
     monitoringCycle?: MonitoringPassWorkflow;
     dueOnly?: boolean;
     artistIds?: string[];
+    /** Selected beforehand, so the caller's write section does not include the selection. */
+    artists?: ReturnType<typeof selectMetadataRefreshArtists>;
 } = {}) {
     const monitoringCycle = normalizeMonitoringPassWorkflow(options.monitoringCycle);
-    const artists = selectMetadataRefreshArtists({
+    const artists = options.artists ?? selectMetadataRefreshArtists({
         artistIds: options.artistIds,
         dueOnly: options.dueOnly,
     });
@@ -333,9 +330,14 @@ export function queueMetadataRefreshPass(options: {
     return commandId;
 }
 
-export function queueMonitoringCyclePass(options: { trigger?: number; includeRootScan?: boolean } = {}) {
+export function queueMonitoringCyclePass(options: {
+    trigger?: number;
+    includeRootScan?: boolean;
+    artists?: ReturnType<typeof selectMetadataRefreshArtists>;
+} = {}) {
     return queueMetadataRefreshPass({
         trigger: options.trigger,
+        artists: options.artists,
         dueOnly: true,
         monitoringCycle: (options.includeRootScan ?? true) ? "full-cycle" : "curation-cycle",
     });
@@ -459,6 +461,13 @@ function markMonitoringCycleCompleted() {
     stampMonitoringCompleted();
 }
 
+function getReadyMonitoringTerminalPass(): PendingMonitoringTerminalPass | null {
+    if (hasActiveMonitoringCycleWorkflow() || hasActiveArtistWorkflowJobs() || hasActiveMonitoringCycleDownloadPass()) {
+        return null;
+    }
+    return getPendingMonitoringTerminalPass();
+}
+
 /**
  * Reconcile a monitoring cycle whose tagged work drained while an untagged
  * first-degree credited-artist hydration was still active.
@@ -469,12 +478,8 @@ function markMonitoringCycleCompleted() {
  * flag, a wall-clock timeout, or a scan over the large command-history table.
  */
 function reconcileMonitoringTerminalPass(): number {
-    if (hasActiveMonitoringCycleWorkflow() || hasActiveArtistWorkflowJobs()) {
-        return -1;
-    }
-
-    const pending = getPendingMonitoringTerminalPass();
-    if (!pending || hasActiveMonitoringCycleDownloadPass()) {
+    const pending = getReadyMonitoringTerminalPass();
+    if (!pending) {
         return -1;
     }
 
@@ -811,7 +816,48 @@ export function getScheduledTaskSnapshots(): ScheduledTaskSnapshot[] {
     });
 }
 
-export function pollScheduledTasks() {
+function isScheduledTaskBlocked(definition: ScheduledTaskDefinition): boolean {
+    switch (definition.key) {
+        case "monitoring-cycle":
+            return getScheduledTaskActiveState(definition) || hasActiveLibraryWideRescan();
+        case "root-scan":
+            return hasActiveTask(definition.taskName) || hasActiveMonitoringCycleWorkflow();
+        default:
+            return getScheduledTaskActiveState(definition);
+    }
+}
+
+function isScheduledTaskReady(definition: ScheduledTaskDefinition): boolean {
+    const effective = getEffectiveScheduledTaskDefinition(definition);
+    return effective.enabled
+        && isScheduledTaskDue(effective.intervalMinutes, effective.scheduleAnchor)
+        && !isScheduledTaskBlocked(definition);
+}
+
+const SCHEDULED_TASK_QUEUERS: Record<Exclude<ScheduledTaskKey, "monitoring-cycle">, (options: { trigger: number }) => number> = {
+    "housekeeping": queueHousekeepingPass,
+    "root-scan": ({ trigger }) => queueRescanFoldersPass({
+        trigger,
+        fullProcessing: false,
+        addNewArtists: false,
+        filter: "known",
+    }),
+    "check-upgrades": ({ trigger }) => queueCheckUpgradesPass({ trigger, mode: "scheduled" }),
+    "convert-lossless": queueConvertLossless,
+    "reconcile-lyrics": queueReconcileLyrics,
+    "replaygain-backfill": queueBackfillReplayGain,
+    "health-check": queueCheckHealth,
+    "backup-database": queueBackupDatabase,
+    "compact-database": queueCompactDatabase,
+};
+
+/**
+ * Decide without the writer gate and take it once per task that is really due.
+ * The whole tick used to run inside one gate section on the HTTP thread, so
+ * every slow read in it stalled all writers. `isScheduledTaskReady` runs again
+ * inside the gate because another writer may have queued the task meanwhile.
+ */
+export async function pollScheduledTasks(isRunning: () => boolean = () => true): Promise<void> {
     if (!trySyncScheduledTasks()) {
         return;
     }
@@ -819,128 +865,45 @@ export function pollScheduledTasks() {
     // This also repairs the restart window where all artist work had already
     // drained before the process came back and therefore no completion hook
     // remained to reconsider the terminal pass.
-    reconcileMonitoringTerminalPass();
+    if (getReadyMonitoringTerminalPass()) {
+        await withSqliteWriteGate(() => { if (isRunning()) reconcileMonitoringTerminalPass(); }, "scheduler:terminal-pass");
+    }
 
     for (const definition of getScheduledTaskDefinitions()) {
-        const effective = getEffectiveScheduledTaskDefinition(definition);
-
-        if (!effective.enabled) {
+        if (!isRunning()) {
+            return;
+        }
+        if (!isScheduledTaskReady(definition)) {
             continue;
         }
 
-        if (!isScheduledTaskDue(effective.intervalMinutes, effective.scheduleAnchor)) {
-            continue;
-        }
-
+        let queue: (options: { trigger: number }) => number;
         if (definition.key === "monitoring-cycle") {
-            if (isChecking || hasActiveMonitoringCycleWorkflow() || hasPendingMonitoringTerminalPass() || hasActiveLibraryWideRescan()) {
-                continue;
-            }
-
-            isChecking = true;
-            saveMonitoringProgress(0, true);
-            try {
-                const commandId = queueMonitoringCyclePass({ trigger: CommandTrigger.Scheduled, includeRootScan: true });
-                if (commandId !== -1) {
-                    // Stamp at queue time so a cycle that fails to fully complete still
-                    // won't re-queue every tick. markMonitoringCycleCompleted()
-                    // refreshes it again when the full chain drains.
-                    markScheduledTaskQueued("monitoring-cycle");
-                    console.log("🔄 Scheduled monitoring cycle queued");
-                }
-            } finally {
-                isChecking = false;
-                saveMonitoringProgress(0, false);
-            }
-
-            continue;
+            const artists = selectMetadataRefreshArtists({ dueOnly: true });
+            queue = ({ trigger }) => queueMonitoringCyclePass({ trigger, includeRootScan: true, artists });
+        } else {
+            queue = SCHEDULED_TASK_QUEUERS[definition.key];
         }
 
-        if (definition.key === "housekeeping") {
-            if (hasActiveHousekeepingTask()) {
-                continue;
+        await withSqliteWriteGate(() => {
+            if (!isRunning() || !isScheduledTaskReady(definition) || queue({ trigger: CommandTrigger.Scheduled }) === -1) {
+                return;
             }
-
-            const commandId = queueHousekeepingPass({ trigger: CommandTrigger.Scheduled });
-            if (commandId !== -1) {
-                markScheduledTaskQueued(definition.key);
-                console.log("🧹 Scheduled housekeeping queued");
-            }
-            continue;
-        }
-
-        if (definition.key === "root-scan") {
-            if (hasActiveTask(CommandNames.RescanFolders) || hasActiveMonitoringCycleWorkflow()) {
-                continue;
-            }
-            const commandId = queueRescanFoldersPass({
-                trigger: CommandTrigger.Scheduled,
-                fullProcessing: false,
-                addNewArtists: false,
-                filter: "known",
-            });
-            if (commandId !== -1) {
-                markScheduledTaskQueued(definition.key);
-                console.log("📁 Scheduled root-folder rescan queued");
-            }
-            continue;
-        }
-
-        if (definition.key === "check-upgrades") {
-            if (hasActiveTask(definition.taskName)) {
-                continue;
-            }
-            const commandId = queueCheckUpgradesPass({ trigger: CommandTrigger.Scheduled, mode: "scheduled" });
-            if (commandId !== -1) {
-                markScheduledTaskQueued(definition.key);
-                console.log("⬆️ Scheduled upgrade check queued");
-            }
-            continue;
-        }
-
-        if (definition.key === "convert-lossless" || definition.key === "replaygain-backfill"
-            || definition.key === "reconcile-lyrics") {
-            if (hasActiveTask(definition.taskName)) {
-                continue;
-            }
-            const commandId = definition.key === "convert-lossless"
-                ? queueConvertLossless({ trigger: CommandTrigger.Scheduled })
-                : definition.key === "reconcile-lyrics"
-                    ? queueReconcileLyrics({ trigger: CommandTrigger.Scheduled })
-                    : queueBackfillReplayGain({ trigger: CommandTrigger.Scheduled });
-            if (commandId !== -1) {
-                markScheduledTaskQueued(definition.key);
-            }
-            continue;
-        }
-
-        if (definition.key === "health-check" || definition.key === "backup-database" || definition.key === "compact-database") {
-            if (hasActiveTask(definition.taskName)) {
-                continue;
-            }
-            const commandId = definition.key === "health-check"
-                ? queueCheckHealth({ trigger: CommandTrigger.Scheduled })
-                : definition.key === "backup-database"
-                    ? queueBackupDatabase({ trigger: CommandTrigger.Scheduled })
-                    : queueCompactDatabase({ trigger: CommandTrigger.Scheduled });
-            if (commandId !== -1) {
-                markScheduledTaskQueued(definition.key);
-                console.log(definition.key === "health-check"
-                    ? "🩺 Scheduled health check queued"
-                    : definition.key === "backup-database"
-                        ? "💾 Scheduled database backup queued"
-                        : "📦 Scheduled database compact queued");
-            }
-        }
+            // Stamped at queue time so a run that never completes is not
+            // re-queued every tick. A monitoring cycle stamps again when its
+            // full chain drains (markMonitoringCycleCompleted).
+            markScheduledTaskQueued(definition.key);
+            console.log(`[Scheduler] Queued ${definition.name}`);
+        }, "scheduler:queue-task");
     }
 }
+
 export function startMonitoring() {
     if (isMonitoring) {
         console.log("⚠️  Monitoring already running");
         return;
     }
 
-    loadMonitoringProgress();
     trySyncScheduledTasks();
 
     const { config } = getMonitoringStatus();
@@ -951,9 +914,7 @@ export function startMonitoring() {
     const tick = () => {
         if (tickPending) return;
         tickPending = true;
-        void withSqliteWriteGate(() => {
-            if (isMonitoring) pollScheduledTasks();
-        }, 'scheduler:tick').catch(error => {
+        void pollScheduledTasks(() => isMonitoring).catch(error => {
             console.error("[Monitoring] Scheduler tick failed:", error);
         }).finally(() => { tickPending = false; });
     };
@@ -970,115 +931,12 @@ export function stopMonitoring() {
 
     console.log("🛑 Stopping artist monitoring");
     isMonitoring = false;
-    isChecking = false;
 
     if (schedulerInterval) {
         clearInterval(schedulerInterval);
         schedulerInterval = null;
     }
 }
-
-export async function checkNow(): Promise<{ newAlbums: number; artists: number }> {
-    console.log("🔍 Manual metadata refresh triggered (TIDAL data only, no curation/downloads)");
-
-    const artists = getManagedArtists({ orderByLastScanned: true }) as any[];
-
-    if (artists.length === 0) {
-        console.log("📭 No artists with monitored items");
-        return { newAlbums: 0, artists: 0 };
-    }
-
-    const artistsWithPendingJobs = getArtistsWithPendingJobs();
-
-    const totalNewAlbums = 0;
-    const scanTargets = artists;
-
-    for (const artist of scanTargets) {
-        if (artistsWithPendingJobs.has(String(artist.id))) {
-            console.log(`  Skipping ${artist.name} (pending scan/curation job)`);
-            continue;
-        }
-
-        try {
-            console.log(`  Checking ${artist.name}...`);
-            const isMonitored = Boolean(artist.monitor);
-            await RefreshArtistService.refreshArtist(artist.id, {
-                monitorArtist: isMonitored,
-                hydrateCatalog: true,
-                hydrateAlbumTracks: false,
-            });
-        } catch (error) {
-            console.error(`  ❌ Error checking ${artist.name}:`, error);
-        }
-    }
-
-    console.log(`✅ Manual metadata refresh complete: scanned ${artists.length} artist(s)`);
-    return { newAlbums: totalNewAlbums, artists: artists.length };
-}
-
-export async function queueCheckNow(): Promise<{ success: boolean; commandId?: number }> {
-    const commandId = CommandQueueManager.push(
-        "RefreshMetadata",
-        {
-            title: "Refreshing provider metadata",
-            description: "Refreshing MusicBrainz metadata and provider availability",
-        },
-        "refresh_metadata_manual",
-        1,
-        1,
-    );
-
-    return { success: commandId > 0, commandId };
-}
-
-export async function downloadMissing(): Promise<{ albums: number; tracks: number; videos: number }> {
-    console.log("📥 Queueing downloads for all monitored artists...");
-
-    const monitoredArtists = getManagedArtists();
-
-    if (monitoredArtists.length === 0) {
-        console.log("📭 No monitored artists");
-        return { albums: 0, tracks: 0, videos: 0 };
-    }
-
-    let totalAlbums = 0;
-    let totalTracks = 0;
-    let totalVideos = 0;
-
-    for (const artist of monitoredArtists) {
-        try {
-            const queued = await DownloadMissingService.queueMonitoredItems(String(artist.id));
-            totalAlbums += queued.albums;
-            totalTracks += queued.tracks;
-            totalVideos += queued.videos;
-
-            const total = queued.albums + queued.tracks + queued.videos;
-            if (total > 0) {
-                console.log(`  📥 ${artist.name}: ${queued.albums} albums, ${queued.tracks} tracks, ${queued.videos} videos`);
-            }
-        } catch (error) {
-            console.error(`  ❌ Error queueing downloads for ${artist.name}:`, error);
-        }
-    }
-
-    console.log(`✅ Download queue complete: ${totalAlbums} albums, ${totalTracks} tracks, ${totalVideos} videos`);
-    return { albums: totalAlbums, tracks: totalTracks, videos: totalVideos };
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ============================================================================
 // Phase 1: Manual Command Queue Functions
