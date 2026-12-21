@@ -684,6 +684,7 @@ test("a delete waits for an import into the same album and leaves the file it mo
   await importing;
 
   assert.equal(result.deleted, 1);
+  assert.equal(result.errors, 1);
   assert.equal(fs.existsSync(stays.filePath), false);
   assert.equal(fs.existsSync(upgradedPath), true);
   assert.equal(countTrackFiles(), 1);

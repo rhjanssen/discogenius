@@ -84,17 +84,21 @@ async function deleteTrackFileRows(
   const affectedArtistIds = new Set<string>();
   const folders = new Map<string, TrackFileDeleteRow[]>();
   for (const row of rows) {
-    const folder = path.dirname(row.file_path);
+    const folder = path.dirname(resolveStoredLibraryPath({ filePath: row.file_path, libraryRoot: row.library_root }));
     folders.set(folder, [...folders.get(folder) ?? [], row]);
   }
 
-  const stillAtPath = db.prepare("SELECT 1 FROM TrackFiles WHERE id = ? AND file_path = ?");
+  const currentPath = db.prepare("SELECT file_path FROM TrackFiles WHERE id = ?").pluck();
   for (const [folder, folderRows] of folders) {
     // An import or rename of this album finishes first; a file it moved is no longer ours to delete.
     await withAlbumFolder(folder, { role: "other", commandId: 0, reason: "delete files" }, async () => {
       const removed: Array<{ row: TrackFileDeleteRow; resolvedPath: string; existed: boolean }> = [];
       for (const row of folderRows) {
-        if (!stillAtPath.get(row.id, row.file_path)) continue;
+        const storedPath = currentPath.get(row.id);
+        if (storedPath !== row.file_path) {
+          if (storedPath) result.errors += 1;
+          continue;
+        }
         const resolvedPath = resolveStoredLibraryPath({
           filePath: row.file_path,
           libraryRoot: row.library_root,
