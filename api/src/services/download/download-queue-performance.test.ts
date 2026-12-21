@@ -59,8 +59,8 @@ before(() => {
       );
     }
   });
-  for (let start = 1; start < TOTAL_ROWS; start += 5_000) {
-    seedChunk(start, Math.min(TOTAL_ROWS, start + 5_000));
+  for (let start = 1; start < TOTAL_ROWS; start += 1_000) {
+    seedChunk(start, Math.min(TOTAL_ROWS, start + 1_000));
   }
 });
 
