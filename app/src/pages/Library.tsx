@@ -1756,6 +1756,7 @@ const Library = () => {
                   showAlbum
                   showLocalQuality
                   disableStickyHeader={false}
+                  virtualized
                   onDownloadTrack={handleDownloadTrack}
                   isTrackDownloading={(track) => downloadingTracks.has(track.id)}
                   onTrackClick={(track: any) => {
@@ -1820,6 +1821,7 @@ const Library = () => {
                     items={videos}
                     getRowKey={(v: any) => v.id}
                     sharedColumns
+                    virtualized
                     onRowClick={(v: any) => navigate(`/video/${v.id}`)}
                     selection={isSelectionMode ? {
                       ...videoSelection.selection,

@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.7] - 2026-12-21
+
+### Changed
+- fix: P2/P3 batch from UI pass: paths, offline, list perf, a11y, polish (#288) (#292)
+- fix: P1 batch from UI pass: monitor-state, naming validation, false-empty states, CI hold budget (#287) (#291)
+- docs(agents): standing principles for every agent run (#289)
+- docs: exploratory UI pass findings (#277) (#286)
+- fix: search/library loading (#268), 404 not-found state (#266), tiddl badge (#265) (#276)
+- test(sqlite): default test-mode hold budget multiplier 2 to stop CI flakes (#274) (#275)
+- S5: neutral base, artwork-only UltraBlur crossfade, spec material system (graded translucency, Acrylic chrome) (#262) (#270)
+- fix(sqlite): M2 follow-ups for admission convergence, dead path removal & write-gate guards (#271) (#273)
+- feat(api): add metadata-only live provider smoke suite (test:live) (#256) (#267)
+- fix(ui): CoverThumb retries when src changes (bugbot on #264) (#269)
+- feat(sqlite): enforce 250ms writer-gate hold budget, sync-typed gate, bounded batcher & chunked admission (#252) (#261)
+- fix(ui): queue/history covers fall back to placeholder instead of broken image (#264)
+- perf(schema): uncorrelated lock pass at startup (22.9s -> 8ms on 168k fixture) (#263)
+- docs(roadmap): exploratory pass 1 findings, live-smoke hold
+- docs(design): modal dialogs use solid ContentDialog fill + smoke, not glass
+- docs(design): materials and layering spec (graded translucency, UltraBlur base, acrylic chrome)
+- docs(roadmap): S2 merged
+- feat(app): UltraBlur layer foundations and adaptive NavigationView shell (U1+U2) (#259)
+- docs(roadmap): sprint status 16 Dec
+- docs(design-review): product vision and target architecture (#218) (#219)
+- perf(api): fast UI reads under 300ms p95 and remove read worker shims (#254) (#260)
+- feat(import): write each album once via same-filesystem staging (#253) (#257)
+- fix(download): end the watchdog -> terminate -> relay-kick loop (#251) (#258)
+- docs(roadmap): backend-first ordering and agent routing
+- docs(roadmap): link sprint issues
+- ci(live-smoke): set temp config dir at step level
+- docs(roadmap): downtime sprint plan; ci: manual live provider smoke workflow
+- ci(agents): only the repo owner can start agents from issue/PR events (prompt-injection hardening)
+- ci(release): allow manual re-run of Docker release via workflow_dispatch (run on a v* tag)
+- docs: mark #242, #243 and #244 merged in HANDOFF
 ## [2.30.6] - 2026-12-07
 
 ### Fixed

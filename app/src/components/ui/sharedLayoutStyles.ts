@@ -23,3 +23,16 @@ export const collectionContentInset = {
 
 export const collectionActionSurfacePadding = `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`;
 export const collectionRowPadding = tokens.spacingHorizontalM;
+
+/** Text read by screen readers but not drawn. */
+export const visuallyHiddenStyle = {
+  position: "absolute",
+  width: "1px",
+  height: "1px",
+  padding: 0,
+  margin: "-1px",
+  overflow: "hidden",
+  clip: "rect(0, 0, 0, 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+} as const;

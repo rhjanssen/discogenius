@@ -92,7 +92,7 @@ export function AppRoutes() {
             path="/unmapped"
             element={
               <SuspendedPage pageName="Unmapped Files">
-                <Dashboard initialTab="manualImport" />
+                <Dashboard tab="manualImport" />
               </SuspendedPage>
             }
           />
@@ -130,7 +130,7 @@ export function AppRoutes() {
             path="/activity/queue"
             element={
               <SuspendedPage pageName="Activity Queue">
-                <Dashboard initialTab="queue" />
+                <Dashboard tab="queue" />
               </SuspendedPage>
             }
           />
@@ -138,7 +138,7 @@ export function AppRoutes() {
             path="/activity/history"
             element={
               <SuspendedPage pageName="Activity History">
-                <Dashboard initialTab="activity" />
+                <Dashboard tab="activity" />
               </SuspendedPage>
             }
           />

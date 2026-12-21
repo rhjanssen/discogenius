@@ -26,7 +26,7 @@ test.describe('Shell loading states', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ isPaused: false, processing: false, stats: [] }),
+        body: JSON.stringify({ isPaused: false, downloadsDisabled: false, processing: false, stats: [] }),
       });
     });
 

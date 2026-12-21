@@ -7,6 +7,7 @@ import {
     DialogContent,
     DialogSurface,
     DialogTitle,
+    Field,
     Input,
     Select,
     Switch,
@@ -27,7 +28,13 @@ import { SettingsSection } from "@/components/settings/SettingsSection";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
-import type { NamingConfigContract, PathConfigContract } from "@contracts/config";
+import type {
+    LibraryPathEnvOverrideContract,
+    LibraryPathKey,
+    NamingConfigContract,
+    PathConfigContract,
+    PathSettingsContract,
+} from "@contracts/config";
 
 const QuestionCircle24 = bundleIcon(QuestionCircle24Filled, QuestionCircle24Regular);
 const Dismiss24 = bundleIcon(Dismiss24Filled, Dismiss24Regular);
@@ -255,7 +262,8 @@ const NAMING_HELP: Record<
 type NamingPreviewResponse = Awaited<ReturnType<typeof api.previewNamingConfig>>;
 
 export interface NamingSettingsSectionProps {
-    pathSettings: PathConfigContract | null;
+    pathSettings: PathSettingsContract | null;
+    pathErrors: Partial<Record<LibraryPathKey, string>>;
     updatePathSettings: (updates: Partial<PathConfigContract>) => void | Promise<void>;
     namingSettings: NamingConfigContract | null;
     updateNamingSettings: (updates: Partial<NamingConfigContract>) => void | Promise<void>;
@@ -501,8 +509,62 @@ const useStyles = makeStyles({
     },
 });
 
+const LIBRARY_PATH_FIELDS: Array<{ key: LibraryPathKey; label: string; description: string }> = [
+    { key: "music_path", label: "Music Library Path", description: "Standard stereo music library" },
+    { key: "spatial_path", label: "Spatial Library Path", description: "Spatial and surround music library" },
+    { key: "video_path", label: "Video Library Path", description: "Music videos library" },
+];
+
+const LibraryPathRow = ({
+    label,
+    description,
+    savedValue,
+    envOverride,
+    error,
+    onCommit,
+}: {
+    label: string;
+    description: string;
+    savedValue: string;
+    envOverride: LibraryPathEnvOverrideContract | undefined;
+    error: string | undefined;
+    onCommit: (value: string) => void | Promise<void>;
+}) => {
+    const styles = useStyles();
+    const [draft, setDraft] = useState(savedValue);
+    useEffect(() => setDraft(savedValue), [savedValue]);
+    const commit = () => {
+        if (draft !== savedValue) void onCommit(draft);
+    };
+
+    return (
+        <div className={styles.fieldRow}>
+            <div className={styles.rowContent}>
+                <Text weight="semibold">{label}</Text>
+                <Text size={200} className={styles.mutedText}>{description}</Text>
+            </div>
+            <Field
+                validationMessage={error}
+                validationState={error ? "error" : "none"}
+                hint={envOverride ? `Set by the ${envOverride.variable} environment variable.` : undefined}
+            >
+                <Input
+                    aria-label={label}
+                    value={envOverride ? envOverride.effective_path : draft}
+                    readOnly={Boolean(envOverride)}
+                    onChange={(_, data) => setDraft(data.value)}
+                    onBlur={commit}
+                    onKeyDown={(event) => { if (event.key === "Enter") commit(); }}
+                    className={styles.pathInput}
+                />
+            </Field>
+        </div>
+    );
+};
+
 export const NamingSettingsSection = ({
     pathSettings,
+    pathErrors,
     updatePathSettings,
     namingSettings,
     updateNamingSettings,
@@ -734,48 +796,17 @@ export const NamingSettingsSection = ({
             className={styles.section}
         >
             <SettingsCard>
-                <div className={styles.fieldRow}>
-                    <div className={styles.rowContent}>
-                        <Text weight="semibold">Music Library Path</Text>
-                        <Text size={200} className={styles.mutedText}>
-                            Standard stereo music library
-                        </Text>
-                    </div>
-                    <Input
-                        aria-label="Music Library Path"
-                        value={pathSettings?.music_path || ""}
-                        onChange={(_, data) => updatePathSettings({ music_path: data.value })}
-                        className={styles.pathInput}
+                {LIBRARY_PATH_FIELDS.map(({ key, label, description }) => (
+                    <LibraryPathRow
+                        key={key}
+                        label={label}
+                        description={description}
+                        savedValue={pathSettings?.[key] ?? ""}
+                        envOverride={pathSettings?.env_overrides[key]}
+                        error={pathErrors[key]}
+                        onCommit={(value) => updatePathSettings({ [key]: value })}
                     />
-                </div>
-                <div className={styles.fieldRow}>
-                    <div className={styles.rowContent}>
-                        <Text weight="semibold">Spatial Library Path</Text>
-                        <Text size={200} className={styles.mutedText}>
-                            Spatial and surround music library
-                        </Text>
-                    </div>
-                    <Input
-                        aria-label="Spatial Library Path"
-                        value={pathSettings?.spatial_path || ""}
-                        onChange={(_, data) => updatePathSettings({ spatial_path: data.value })}
-                        className={styles.pathInput}
-                    />
-                </div>
-                <div className={styles.fieldRow}>
-                    <div className={styles.rowContent}>
-                        <Text weight="semibold">Video Library Path</Text>
-                        <Text size={200} className={styles.mutedText}>
-                            Music videos library
-                        </Text>
-                    </div>
-                    <Input
-                        aria-label="Video Library Path"
-                        value={pathSettings?.video_path || ""}
-                        onChange={(_, data) => updatePathSettings({ video_path: data.value })}
-                        className={styles.pathInput}
-                    />
-                </div>
+                ))}
                 <div className={styles.rowInline}>
                     <div className={styles.rowContent}>
                         <Text weight="semibold">Create Empty Artist Folders</Text>

@@ -132,7 +132,7 @@ test.describe('Material system', () => {
 
   test('the search flyout is the one blur while it is open, over the Acrylic header', async ({ page }) => {
     await page.goto(`${baseURL}/`);
-    await page.getByRole('searchbox', { name: /search/i }).fill('Bastille');
+    await page.getByRole('combobox', { name: /search/i }).fill('Bastille');
     const results = page.getByRole('dialog', { name: 'Search results' });
     await expect(results).toBeVisible();
     await expect(results).toHaveCSS('backdrop-filter', /blur\(30px\)/);

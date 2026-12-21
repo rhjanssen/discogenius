@@ -27,7 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/services/api";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/useToast";
-import { ErrorState } from "@/components/ui/ContentState";
+import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { appBarHeightCssVariable, pageInsetTopDesktop } from "@/components/ui/sharedLayoutStyles";
 import { AppearanceSettingsSection } from "@/pages/settings/AppearanceSettingsSection";
 import { AudioQualitySettingsSection } from "@/pages/settings/AudioQualitySettingsSection";
@@ -220,10 +220,14 @@ const SettingsPage = () => {
     const {
         qualitySettings,
         loading,
+        offline,
+        loadError,
+        reload,
         updateQualitySettings,
         metadataSettings,
         updateMetadataSettings,
         pathSettings,
+        pathErrors,
         updatePathSettings,
         namingSettings,
         updateNamingSettings,
@@ -491,11 +495,20 @@ const SettingsPage = () => {
     if (!qualitySettings) {
         return (
             <div className={styles.container}>
-                <ErrorState
-                    className={styles.loadingState}
-                    title="Settings unavailable"
-                    description="Discogenius could not load settings. Refresh the page or check that the app is running."
-                />
+                {offline ? (
+                    <EmptyState
+                        className={styles.loadingState}
+                        title="You're offline"
+                        description="Settings load when the connection returns."
+                    />
+                ) : (
+                    <ErrorState
+                        className={styles.loadingState}
+                        title="Settings unavailable"
+                        error={loadError}
+                        actions={<Button onClick={() => void reload()}>Retry</Button>}
+                    />
+                )}
             </div>
         );
     }
@@ -555,6 +568,7 @@ const SettingsPage = () => {
                 <div className={styles.panel} data-testid="settings-sections">
                     <NamingSettingsSection
                         pathSettings={pathSettings}
+                        pathErrors={pathErrors}
                         updatePathSettings={updatePathSettings}
                         namingSettings={namingSettings}
                         updateNamingSettings={updateNamingSettings}

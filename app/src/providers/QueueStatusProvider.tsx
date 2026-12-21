@@ -102,6 +102,7 @@ function useQueueStatusContextValue(): QueueStatusContextType {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<QueueStatsSummary>(DEFAULT_STATS);
   const [isPaused, setIsPaused] = useState(false);
+  const [downloadsDisabled, setDownloadsDisabled] = useState(false);
   const [recoveryMessage, setRecoveryMessage] = useState<string | undefined>();
   const [progressState, setProgressState] = useState<ProgressState>(createEmptyProgressState);
   const progressStateRef = useRef<ProgressState>(createEmptyProgressState());
@@ -122,6 +123,7 @@ function useQueueStatusContextValue(): QueueStatusContextType {
 
   const applyQueueStatus = useCallback((value: Awaited<ReturnType<typeof api.getQueueStatus>>) => {
     setIsPaused(Boolean(value?.isPaused));
+    setDownloadsDisabled(Boolean(value?.downloadsDisabled));
     setRecoveryMessage(value?.recoveryMessage);
     setStats(deriveQueueStats(value));
     statusBackoffRef.current = 10_000;
@@ -539,6 +541,7 @@ function useQueueStatusContextValue(): QueueStatusContextType {
     loading,
     stats,
     isPaused,
+    downloadsDisabled,
     recoveryMessage,
     progressByJobId: progressState.byJobId,
     progressByProviderId: progressState.byProviderId,
@@ -559,6 +562,7 @@ function useQueueStatusContextValue(): QueueStatusContextType {
     deleteItem,
     fetchQueueStatus,
     isPaused,
+    downloadsDisabled,
     recoveryMessage,
     loading,
     pauseQueue,

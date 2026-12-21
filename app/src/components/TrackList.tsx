@@ -6,6 +6,7 @@ import {
   makeStyles,
   mergeClasses,
   tokens,
+  createFocusOutlineStyle,
 } from "@fluentui/react-components";
 import {
   CheckmarkCircle16Regular,
@@ -64,6 +65,8 @@ interface TrackListProps<T extends TrackListItem = TrackListItem> {
   showDownloadedColumn?: boolean;
   /** Disable the sticky table header — set false for a virtualized full-page scroll container (e.g. Library). */
   disableStickyHeader?: boolean;
+  /** Mount only the rows near the viewport; for the unbounded library list. */
+  virtualized?: boolean;
   contextArtistName?: string | null;
   contextAlbumTitle?: string | null;
   onTrackClick?: (track: T) => void;
@@ -334,6 +337,8 @@ const useStyles = makeStyles({
     fontSize: "inherit",
     lineHeight: "inherit",
     cursor: "pointer",
+    borderRadius: tokens.borderRadiusSmall,
+    ...createFocusOutlineStyle(),
     "&:hover": {
       opacity: 0.8,
     },
@@ -506,6 +511,7 @@ const TrackList = <T extends TrackListItem>({
   showVolumeHeaders = false,
   showDownloadedColumn = false,
   disableStickyHeader = true,
+  virtualized = false,
   contextArtistName,
   contextAlbumTitle,
   onTrackClick,
@@ -1165,6 +1171,7 @@ const TrackList = <T extends TrackListItem>({
         renderRowDetail={renderRowDetail}
         getRowClassName={(track) => playingTrackId === track.id ? styles.rowPlaying : undefined}
         disableStickyHeader={disableStickyHeader}
+        virtualized={virtualized}
         // One grid owns every column track, so the header and every loaded row
         // stay aligned even when provider/quality badge counts differ.
         sharedColumns

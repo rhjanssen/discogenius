@@ -214,7 +214,7 @@ async function setupSearchFixtures(page: Page) {
 async function searchForArtist(page: Page) {
   await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
 
-  const searchBox = page.getByRole('searchbox', { name: /search/i });
+  const searchBox = page.getByRole('combobox', { name: /search/i });
   await searchBox.fill(artistName);
 
   await page.waitForResponse((res) => {
@@ -242,6 +242,38 @@ test.describe('Search → monitor → navigate flow', () => {
     }
   });
 
+  test('search results are a combobox popup traversed with the arrow keys', async ({ page }) => {
+    await setupSearchFixtures(page);
+    await searchForArtist(page);
+
+    const searchBox = page.getByRole('combobox', { name: /search/i });
+    await expect(searchBox).toHaveAttribute('aria-expanded', 'true');
+    const resultsId = await searchBox.getAttribute('aria-controls');
+    await expect(page.locator(`[id="${resultsId}"]`)).toHaveAttribute('role', 'dialog');
+
+    const topResult = page.getByRole('button', { name: `Select artist ${artistName}` });
+    const firstTrack = page.getByRole('button', { name: 'Select track Deterministic Track' });
+    await expect(topResult).toBeVisible();
+
+    await searchBox.press('ArrowDown');
+    await expect(topResult).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(firstTrack).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(topResult).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(searchBox).toBeFocused();
+
+    await searchBox.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(searchBox).toBeFocused();
+
+    await searchBox.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(new RegExp(`/artist/${artistId}$`), { timeout: 10_000 });
+  });
+
   test('monitor toggle works on artist from search', async ({ page }) => {
     const fixture = await setupSearchFixtures(page);
     await searchForArtist(page);
@@ -261,7 +293,7 @@ test.describe('Search → monitor → navigate flow', () => {
 
     // Monitoring invalidates the search query and closes the result overlay.
     // Reopen it to verify that the refreshed result reflects membership.
-    const searchBox = page.getByRole('searchbox', { name: /search/i });
+    const searchBox = page.getByRole('combobox', { name: /search/i });
     await searchBox.fill('');
     await searchBox.fill(artistName);
     await expect(page.getByRole('button', { name: `Unmonitor ${artistName}` }).first()).toBeVisible();
@@ -283,7 +315,7 @@ test.describe('Search → monitor → navigate flow', () => {
       allLibraries: true,
     });
 
-    const searchBox = page.getByRole('searchbox', { name: /search/i });
+    const searchBox = page.getByRole('combobox', { name: /search/i });
     await searchBox.fill('');
     await searchBox.fill(artistName);
     await expect(page.getByRole('button', { name: `Unmonitor ${artistName}` }).first()).toBeVisible();
@@ -360,7 +392,7 @@ test.describe('Search → monitor → navigate flow', () => {
     });
 
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-    const searchBox = page.getByRole('searchbox', { name: /search/i });
+    const searchBox = page.getByRole('combobox', { name: /search/i });
 
     await searchBox.pressSequentially('Artist 00', { delay: 40 });
     await expect.poll(() => searchRequests.length).toBe(2);
