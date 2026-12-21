@@ -22,7 +22,7 @@ function group(id: string, jobId: number) {
     };
 }
 
-describe("QueueTab reorder requests", () => {
+describe("QueueList reorder requests", () => {
     it("uses authoritative server edges for top and bottom", () => {
         const groups = [group("first", 1), group("second", 2), group("loaded-last", 50)];
 

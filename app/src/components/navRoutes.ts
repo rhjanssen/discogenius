@@ -1,4 +1,3 @@
-export type NavCategoryKey = "library" | "activity" | "system";
 export type NavBadgeKey = "queue" | "unmapped" | "health";
 
 export interface NavLeaf {
@@ -7,96 +6,62 @@ export interface NavLeaf {
   badge?: NavBadgeKey;
 }
 
-/**
- * The nav tree. A destination is listed only once its page exists (vision
- * §3.1); Wanted, Discover and Lists return when they ship.
- */
-export type NavEntry =
-  | { kind: "category"; value: NavCategoryKey; label: string; badge?: NavBadgeKey; items: NavLeaf[] }
-  | ({ kind: "item" } & NavLeaf)
-  | { kind: "divider" };
+export interface NavSection {
+  label: string;
+  items: readonly NavLeaf[];
+}
 
-export const navTree: readonly NavEntry[] = [
+/** The nav, flat under section headers. A destination is listed only once its page exists. */
+export const navSections: readonly NavSection[] = [
   {
-    kind: "category",
-    value: "library",
     label: "Library",
     items: [
-      { value: "/", label: "Browse" },
-      { value: "/unmapped", label: "Unmapped Files", badge: "unmapped" },
+      { value: "/", label: "Artists" },
+      { value: "/albums", label: "Albums" },
+      { value: "/tracks", label: "Tracks" },
+      { value: "/videos", label: "Videos" },
+      { value: "/unmapped", label: "Unmapped files", badge: "unmapped" },
     ],
   },
   {
-    kind: "category",
-    value: "activity",
     label: "Activity",
     items: [
       { value: "/activity/queue", label: "Queue", badge: "queue" },
       { value: "/activity/history", label: "History" },
     ],
   },
-  { kind: "divider" },
-  { kind: "item", value: "/settings", label: "Settings" },
   {
-    kind: "category",
-    value: "system",
     label: "System",
-    badge: "health",
-    items: [{ value: "/system/status", label: "Status" }],
+    items: [
+      { value: "/system/tasks", label: "Tasks" },
+      { value: "/system/status", label: "Status", badge: "health" },
+      { value: "/settings", label: "Settings" },
+    ],
   },
 ];
 
+const navLeaves = navSections.flatMap((section) => section.items);
+
 /** Every path the nav can navigate to. */
-export const navDestinations: string[] = navTree.flatMap((entry) => {
-  if (entry.kind === "category") return entry.items.map((item) => item.value);
-  if (entry.kind === "item") return [entry.value];
-  return [];
-});
+export const navDestinations: string[] = navLeaves.map((leaf) => leaf.value);
 
-export interface ActiveNavSelection {
-  selectedValue: string;
-  selectedCategoryValue?: NavCategoryKey;
-}
+const detailPages = [
+  { prefix: "/artist/", label: "Artist", nav: "/" },
+  { prefix: "/album/", label: "Album", nav: "/albums" },
+  { prefix: "/video/", label: "Video", nav: "/videos" },
+];
 
-export function resolveActiveNav(pathname: string): ActiveNavSelection {
-  if (pathname === "/unmapped") {
-    return { selectedValue: "/unmapped", selectedCategoryValue: "library" };
-  }
-  if (
-    pathname === "/" ||
-    pathname === "/library" ||
-    pathname.startsWith("/artist/") ||
-    pathname.startsWith("/album/") ||
-    pathname.startsWith("/video/")
-  ) {
-    return { selectedValue: "/", selectedCategoryValue: "library" };
-  }
-  if (pathname === "/activity/queue" || pathname === "/activity" || pathname === "/dashboard") {
-    return { selectedValue: "/activity/queue", selectedCategoryValue: "activity" };
-  }
-  if (pathname === "/activity/history") {
-    return { selectedValue: "/activity/history", selectedCategoryValue: "activity" };
-  }
-  if (pathname === "/settings") {
-    return { selectedValue: "/settings" };
-  }
-  if (pathname === "/system/status" || pathname === "/system") {
-    return { selectedValue: "/system/status", selectedCategoryValue: "system" };
-  }
-  return { selectedValue: "" };
+/** The nav item to highlight; a detail page highlights the list it belongs to. */
+export function resolveActiveNav(pathname: string): string {
+  if (navDestinations.includes(pathname)) return pathname;
+  return detailPages.find((page) => pathname.startsWith(page.prefix))?.nav ?? "";
 }
 
 export function routeLabel(pathname: string): string {
-  if (pathname === "/" || pathname === "/library") return "Library";
-  if (pathname === "/unmapped") return "Unmapped Files";
-  if (pathname === "/activity/queue" || pathname === "/dashboard") return "Activity Queue";
-  if (pathname === "/activity/history") return "Activity History";
-  if (pathname === "/settings") return "Settings";
   if (pathname === "/system/status") return "System status";
   if (pathname === "/auth") return "Provider authorization";
   if (pathname === "/login") return "Sign in";
-  if (pathname.startsWith("/artist/")) return "Artist";
-  if (pathname.startsWith("/album/")) return "Album";
-  if (pathname.startsWith("/video/")) return "Video";
-  return "Page not found";
+  return navLeaves.find((leaf) => leaf.value === pathname)?.label
+    ?? detailPages.find((page) => pathname.startsWith(page.prefix))?.label
+    ?? "Page not found";
 }

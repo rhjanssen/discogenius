@@ -27,74 +27,15 @@ vi.mock("@/providers/themeContext", () => ({
   }),
 }));
 
-vi.mock("@/hooks/useQueueStatus", () => ({
-  useQueueStatus: () => ({
-    stats: { downloading: 0, pending: 0, completed: 0, failed: 0 },
-    isPaused: false,
-    pauseQueue: vi.fn(),
-    resumeQueue: vi.fn(),
-  }),
+vi.mock("@/pages/Library", () => ({
+  default: ({ tab }: { tab: string }) => <div data-testid="page">library {tab}</div>,
 }));
-
-vi.mock("@/hooks/useStatusOverview", () => ({
-  useStatusOverview: () => ({
-    taskQueueStats: [],
-    hasStatusRefreshError: false,
-    hasStatusData: true,
-    activitySummary: { total: 0 },
-    queueDetails: { items: [], total: 0 },
-    statusOverviewUpdatedAt: 0,
-    isRefetchingStatusOverview: false,
-    refreshStatusOverview: vi.fn(),
-  }),
-}));
-
-vi.mock("@/hooks/useSystemTasks", () => ({
-  useSystemTasks: () => ({
-    runnableTasks: [],
-    isRunningTaskId: null,
-    runTask: vi.fn(),
-  }),
-}));
-
-vi.mock("@/hooks/useProviderConnection", () => ({
-  useProviderConnection: () => ({
-    canAccessShell: true,
-    remoteCatalogAvailable: true,
-    isSessionExpired: false,
-  }),
-}));
-
-vi.mock("@/hooks/useToast", () => ({
-  useToast: () => ({ toast: vi.fn() }),
-}));
-
-vi.mock("@/hooks/useDebouncedQueryInvalidation", () => ({
-  useDebouncedQueryInvalidation: () => vi.fn(),
-}));
-
-vi.mock("@/services/api", () => ({
-  api: {
-    getStats: async () => ({
-      artists: { total: 0, monitored: 0, downloaded: 0 },
-      albums: { total: 0, monitored: 0, downloaded: 0 },
-      tracks: { total: 0, monitored: 0, downloaded: 0 },
-      videos: { total: 0, monitored: 0, downloaded: 0 },
-    }),
-  },
-}));
-
-vi.mock("@/pages/dashboard/QueueTab", () => ({
-  default: () => <div data-testid="queue-tab-panel">Queue tab</div>,
-}));
-
-vi.mock("@/pages/dashboard/ActivityTab", () => ({
-  default: () => <div data-testid="activity-tab-panel">Activity tab</div>,
-}));
-
-vi.mock("@/pages/dashboard/ManualImportTab", () => ({
-  default: () => <div data-testid="manual-import-tab-panel">Manual import tab</div>,
-}));
+vi.mock("@/pages/activity/QueuePage", () => ({ default: () => <div data-testid="page">queue</div> }));
+vi.mock("@/pages/activity/HistoryPage", () => ({ default: () => <div data-testid="page">history</div> }));
+vi.mock("@/pages/activity/UnmappedFilesPage", () => ({ default: () => <div data-testid="page">unmapped</div> }));
+vi.mock("@/pages/TasksPage", () => ({ default: () => <div data-testid="page">tasks</div> }));
+vi.mock("@/pages/StatusPage", () => ({ default: () => <div data-testid="page">status</div> }));
+vi.mock("@/pages/SettingsPage", () => ({ default: () => <div data-testid="page">settings</div> }));
 
 vi.mock("@/pages/NotFound", () => ({
   default: () => <div data-testid="not-found-page">Not found</div>,
@@ -124,50 +65,42 @@ function renderRoute(initialPath: string) {
   );
 }
 
+async function pageAt(path: string): Promise<string | null> {
+  renderRoute(path);
+  const page = await screen.findByTestId("page");
+  cleanup();
+  return page.textContent;
+}
+
 describe("AppRoutes", () => {
-  it("opens the activity/history panel (not the queue) on /activity/history", async () => {
-    renderRoute("/activity/history");
-
-    expect(await screen.findByTestId("activity-tab-panel")).toBeTruthy();
-    expect(screen.queryByTestId("queue-tab-panel")).toBeNull();
+  it("opens the page of every nav destination", async () => {
+    const pages: Record<string, string> = {
+      "/": "library artists",
+      "/albums": "library albums",
+      "/tracks": "library tracks",
+      "/videos": "library videos",
+      "/unmapped": "unmapped",
+      "/activity/queue": "queue",
+      "/activity/history": "history",
+      "/system/tasks": "tasks",
+      "/system/status": "status",
+      "/settings": "settings",
+    };
+    expect([...navDestinations].sort()).toEqual(Object.keys(pages).sort());
+    for (const [path, page] of Object.entries(pages)) {
+      expect(await pageAt(path), path).toBe(page);
+    }
   });
 
-  it("opens the queue panel on /activity/queue and redirects /dashboard to it", async () => {
-    renderRoute("/activity/queue");
-    expect(await screen.findByTestId("queue-tab-panel")).toBeTruthy();
-    expect(screen.queryByTestId("activity-tab-panel")).toBeNull();
-
-    cleanup();
-
-    renderRoute("/dashboard");
-    expect(await screen.findByTestId("queue-tab-panel")).toBeTruthy();
-    expect(screen.queryByTestId("activity-tab-panel")).toBeNull();
-  });
-
-  it("does not expose duplicate /activity/tasks or placeholder /system/tasks routes", async () => {
-    renderRoute("/activity/tasks");
-    expect(await screen.findByTestId("not-found-page")).toBeTruthy();
-
-    cleanup();
-
-    renderRoute("/system/tasks");
-    expect(await screen.findByTestId("not-found-page")).toBeTruthy();
+  it("keeps old bookmarks working", async () => {
+    expect(await pageAt("/library")).toBe("library artists");
+    expect(await pageAt("/dashboard")).toBe("queue");
   });
 
   it("serves no placeholder pages for unbuilt sections", async () => {
     for (const path of ["/wanted/missing", "/wanted/upgrades", "/discover", "/playlists"]) {
       renderRoute(path);
       expect(await screen.findByTestId("not-found-page"), path).toBeTruthy();
-      cleanup();
-    }
-  });
-
-  it("lands every nav destination on a real page", async () => {
-    expect(navDestinations).toEqual(["/", "/unmapped", "/activity/queue", "/activity/history", "/settings", "/system/status"]);
-    for (const path of ["/unmapped", "/activity/queue", "/activity/history"]) {
-      renderRoute(path);
-      await screen.findByTestId(/-tab-panel$/);
-      expect(screen.queryByTestId("not-found-page"), path).toBeNull();
       cleanup();
     }
   });

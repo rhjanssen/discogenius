@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/services/api";
 import { ACTIVITY_REFRESH_EVENT } from "@/utils/appEvents";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
-import { ignoreProgressTickEvents } from "@/hooks/useDashboardInfiniteFeed";
+import { ignoreProgressTickEvents } from "@/hooks/useInfiniteFeed";
 import type {
     ActivityJobContract as ActiveJob,
     CommandStatsContract as CommandStats,

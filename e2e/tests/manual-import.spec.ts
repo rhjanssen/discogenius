@@ -190,10 +190,9 @@ test.describe('Manual import flow', () => {
       });
     });
 
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/unmapped`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^Unmapped Files$/i }).click();
     await page.getByRole('button', { name: /Review Test Album/i }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Manual import');

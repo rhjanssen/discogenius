@@ -36,7 +36,7 @@ import { useToast } from '@/hooks/useToast';
 import { api } from '@/services/api';
 import { mediaCoverProxySrc, mediaCoverSrc, renderableArtworkUrl } from '@/utils/artwork';
 import { formatTrackPositionPrefix, isMultiVolumeTrackList } from '@/utils/trackPosition';
-import { type UnmappedFile } from './ManualImportTab';
+import { type UnmappedFile } from './UnmappedFilesPage';
 
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
 

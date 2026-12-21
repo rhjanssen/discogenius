@@ -48,8 +48,9 @@ test.describe('App shell & navigation', () => {
     await expect(settingsBtn).toBeVisible();
 
     // Only sections whose page exists: no Dashboard, Wanted, Discover or Playlists placeholders.
-    await expect(page.getByRole('button', { name: /^library/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^activity/i })).toBeVisible();
+    for (const name of ['Artists', 'Albums', 'Tracks', 'Videos', 'Unmapped files', 'Queue', 'History', 'Tasks']) {
+      await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+    }
     for (const name of [/dashboard/i, /^wanted$/i, /^discover$/i, /^playlists$/i]) {
       await expect(page.getByRole('link', { name })).toHaveCount(0);
     }
@@ -61,7 +62,6 @@ test.describe('App shell & navigation', () => {
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth$/);
 
-    await page.getByRole('button', { name: /^activity/i }).click();
     await page.getByRole('link', { name: /^queue/i }).first().click();
     await expect(page).toHaveURL(/\/activity\/queue/);
     await expectNoRouteFallback(page);
@@ -106,7 +106,7 @@ test.describe('App shell & navigation', () => {
     const routes: Array<{ path: string; text: string | RegExp }> = [
       { path: '/', text: /Artists|Albums|Tracks|Videos|Your library is empty/i },
       { path: '/library', text: /Artists|Albums|Tracks|Videos|Your library is empty/i },
-      { path: '/dashboard', text: 'Activity' },
+      { path: '/dashboard', text: 'Queue' },
       { path: '/settings', text: 'Settings' },
       // NOTE: the dedicated /search route was removed in 2.0.4 — search now lives
       // in the persistent nav bar, so there is no standalone /search page to test.

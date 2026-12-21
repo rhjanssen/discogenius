@@ -1,10 +1,10 @@
 import { api } from "@/services/api";
-import { ignoreProgressTickEvents, useDashboardInfiniteFeed } from "@/hooks/useDashboardInfiniteFeed";
+import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import type { QueueItemContract } from "@contracts/status";
 import {
     defaultQueueHistoryFilters,
     type QueueHistoryFilters,
-} from "@/pages/dashboard/queueHistoryFilters";
+} from "@/pages/activity/queueHistoryFilters";
 
 export function queueHistoryFeedQueryKey(filters: QueueHistoryFilters = defaultQueueHistoryFilters) {
     return [
@@ -28,7 +28,7 @@ export function useQueueHistoryFeed({
     enabled = true,
     filters = defaultQueueHistoryFilters,
 }: UseQueueHistoryFeedOptions = {}) {
-    const query = useDashboardInfiniteFeed<QueueItemContract>({
+    const query = useInfiniteFeed<QueueItemContract>({
         queryKey: queueHistoryFeedQueryKey(filters),
         pageSize: QUEUE_HISTORY_PAGE_SIZE,
         timeoutMs: QUEUE_HISTORY_FEED_TIMEOUT_MS,

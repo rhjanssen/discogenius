@@ -57,37 +57,27 @@ function renderRail(initialPath: string, badges: NavBadgeCounts = { queue: 0, un
 }
 
 describe("AppNavDrawer", () => {
-  it("lists only destinations whose page exists", () => {
-    renderNav({ initialPath: "/" });
+  it("shows every destination under its section without a collapsed level", () => {
+    renderNav();
 
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
-    for (const label of ["Library", "Activity", "Settings", "System"]) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
-    for (const label of ["Wanted", "Discover", "Playlists", "Dashboard"]) {
-      expect(screen.queryByText(label)).toBeNull();
-    }
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Artists", "Albums", "Tracks", "Videos", "Unmapped files", "Queue", "History", "Tasks", "Status", "Settings",
+    ]);
   });
 
-  it("navigates to top-level and sub-item routes when clicked", () => {
-    renderNav({ initialPath: "/", badges: { queue: 4, unmapped: 0, health: "healthy" } });
-
-    fireEvent.click(screen.getByText("Unmapped Files"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/unmapped");
-
-    fireEvent.click(screen.getByText("Settings"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/settings");
-
-    fireEvent.click(screen.getByText("Activity"));
-    fireEvent.click(screen.getByText("Queue"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/activity/queue");
-
-    fireEvent.click(screen.getByText("History"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/activity/history");
-
-    fireEvent.click(screen.getByText("System"));
-    fireEvent.click(screen.getByText("Status"));
-    expect(screen.getByTestId("current-path").textContent).toBe("/system/status");
+  it("navigates to the clicked destination", () => {
+    renderNav();
+    for (const [label, path] of [
+      ["Albums", "/albums"],
+      ["Unmapped files", "/unmapped"],
+      ["Queue", "/activity/queue"],
+      ["Tasks", "/system/tasks"],
+      ["Artists", "/"],
+    ]) {
+      fireEvent.click(screen.getByRole("link", { name: label }));
+      expect(screen.getByTestId("current-path").textContent).toBe(path);
+    }
   });
 
   it("shows the queue and unmapped counts and a health dot only when System needs attention", () => {
@@ -112,47 +102,28 @@ describe("AppNavDrawer", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("maps library, detail, and redirected routes to the right active nav item", () => {
-    expect(resolveActiveNav("/")).toEqual({ selectedValue: "/", selectedCategoryValue: "library" });
-    expect(resolveActiveNav("/library")).toEqual({ selectedValue: "/", selectedCategoryValue: "library" });
-    expect(resolveActiveNav("/artist/123")).toEqual({ selectedValue: "/", selectedCategoryValue: "library" });
-    expect(resolveActiveNav("/album/456")).toEqual({ selectedValue: "/", selectedCategoryValue: "library" });
-    expect(resolveActiveNav("/video/789")).toEqual({ selectedValue: "/", selectedCategoryValue: "library" });
-    expect(resolveActiveNav("/unmapped")).toEqual({ selectedValue: "/unmapped", selectedCategoryValue: "library" });
-    expect(resolveActiveNav("/dashboard")).toEqual({
-      selectedValue: "/activity/queue",
-      selectedCategoryValue: "activity",
-    });
-    expect(resolveActiveNav("/activity/history")).toEqual({
-      selectedValue: "/activity/history",
-      selectedCategoryValue: "activity",
-    });
-    expect(resolveActiveNav("/settings")).toEqual({ selectedValue: "/settings" });
-    expect(resolveActiveNav("/system/status")).toEqual({
-      selectedValue: "/system/status",
-      selectedCategoryValue: "system",
-    });
+  it("highlights the list a detail page belongs to", () => {
+    expect(resolveActiveNav("/artist/123")).toBe("/");
+    expect(resolveActiveNav("/album/456")).toBe("/albums");
+    expect(resolveActiveNav("/video/789")).toBe("/videos");
+    expect(resolveActiveNav("/activity/history")).toBe("/activity/history");
+    expect(resolveActiveNav("/nowhere")).toBe("");
   });
 });
 
 describe("AppNavRail", () => {
-  it("shows one labelled icon per section and keeps the section selected on detail pages", () => {
+  it("shows one labelled icon per destination and marks the current one", () => {
     renderRail("/album/456", { queue: 3, unmapped: 0, health: "unhealthy" });
 
-    const library = screen.getByRole("link", { name: "Library" });
-    expect(library.getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Activity, 3 in queue" }).getAttribute("aria-current")).toBe("false");
-    expect(screen.getByRole("link", { name: "System, System health: unhealthy" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Settings" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Albums" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Queue, 3 in queue" }).getAttribute("aria-current")).toBe("false");
+    expect(screen.getByRole("link", { name: "Status, System health: unhealthy" })).toBeTruthy();
+    expect(screen.getAllByRole("link")).toHaveLength(10);
   });
 
-  it("opens the first page of a section", () => {
+  it("opens the clicked destination", () => {
     renderRail("/");
-
-    fireEvent.click(screen.getByRole("link", { name: "Activity" }));
-    expect(screen.getByTestId("current-path").textContent).toBe("/activity/queue");
-
-    fireEvent.click(screen.getByRole("link", { name: "System" }));
-    expect(screen.getByTestId("current-path").textContent).toBe("/system/status");
+    fireEvent.click(screen.getByRole("link", { name: "History" }));
+    expect(screen.getByTestId("current-path").textContent).toBe("/activity/history");
   });
 });

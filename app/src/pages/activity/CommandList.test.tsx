@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ActivityTab from "@/pages/dashboard/ActivityTab";
+import CommandList from "@/pages/activity/CommandList";
 
 const mockRetryItem = vi.fn();
 let mockActivityItems: any[] = [];
@@ -41,7 +41,7 @@ vi.mock("@/hooks/useActivityInFlightFeed", () => ({
   }),
 }));
 
-describe("ActivityTab retry eligibility", () => {
+describe("CommandList retry eligibility", () => {
   let root: Root | null = null;
   let container: HTMLDivElement | null = null;
 
@@ -94,7 +94,7 @@ describe("ActivityTab retry eligibility", () => {
       root!.render(
         <FluentProvider theme={webLightTheme}>
           <MemoryRouter>
-            <ActivityTab activityFilter="all" isActive />
+            <CommandList />
           </MemoryRouter>
         </FluentProvider>,
       );

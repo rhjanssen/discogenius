@@ -8,8 +8,8 @@ test.describe("Accessibility smoke", () => {
   });
 
   for (const route of [
-    { path: "/", heading: "Library" },
-    { path: "/dashboard", heading: "Activity" },
+    { path: "/", heading: "Artists" },
+    { path: "/activity/queue", heading: "Queue" },
     { path: "/settings", heading: "Settings" },
   ]) {
     test(route.heading + " has landmarks, a page heading, and no axe violations", async ({ page }) => {
@@ -22,7 +22,7 @@ test.describe("Accessibility smoke", () => {
   }
 
   for (const width of [400, 1280, 1440]) {
-    test(`queue and history with running items have no axe violations at ${width}px`, async ({ page }) => {
+    test(`queue, history and tasks with running items have no axe violations at ${width}px`, async ({ page }) => {
       await stubShellApis(page, {
         queueResponse: {
           items: [{
@@ -73,6 +73,10 @@ test.describe("Accessibility smoke", () => {
       await expectNoAxeViolations(page);
 
       await page.goto(baseURL + "/activity/history", { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("heading", { level: 1, name: "History" })).toBeVisible();
+      await expectNoAxeViolations(page);
+
+      await page.goto(baseURL + "/system/tasks", { waitUntil: "domcontentloaded" });
       await expect(page.getByRole("progressbar", { name: "Running" }).first()).toBeAttached();
       await expectNoAxeViolations(page);
     });

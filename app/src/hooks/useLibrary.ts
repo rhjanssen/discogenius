@@ -23,9 +23,7 @@ type PersistedLibrarySettings = {
   sortDirection?: SortDir;
 };
 
-// Shared so the Dashboard reuses the same cached /api/v1/stats result instead of
-// fetching the identical snapshot under its own key.
-export const LIBRARY_STATS_QUERY_KEY = ["libraryStats"] as const;
+const LIBRARY_STATS_QUERY_KEY = ["libraryStats"] as const;
 const LIBRARY_STATS_GLOBAL_EVENTS = [
   "artist.scanned",
   "artist.refresh.complete",
@@ -35,6 +33,28 @@ const LIBRARY_STATS_GLOBAL_EVENTS = [
   "file.deleted",
   "file.upgraded",
 ] as const;
+
+/** Monitored, downloaded and catalogue counts per media kind. */
+export function useLibraryStats() {
+  useDebouncedQueryInvalidation({
+    queryKeys: [LIBRARY_STATS_QUERY_KEY],
+    globalEvents: [...LIBRARY_STATS_GLOBAL_EVENTS],
+    windowEvents: [LIBRARY_UPDATED_EVENT],
+    debounceMs: 400,
+  });
+
+  return useQuery<LibraryStats>({
+    queryKey: LIBRARY_STATS_QUERY_KEY,
+    queryFn: ({ signal }) => api.getStats({
+      signal,
+      timeoutMs: 8_000,
+    }),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    placeholderData: (previousData) => previousData,
+  });
+}
 
 const LIBRARY_SETTINGS_STORAGE_KEY = "discogenius_library_settings";
 const LIBRARY_SETTINGS_VERSION = 2;
@@ -137,24 +157,7 @@ export const useLibrary = (options?: { activeTab?: ActiveLibraryTab }) => {
     enabled: activeTab === "albums",
   });
 
-  useDebouncedQueryInvalidation({
-    queryKeys: [LIBRARY_STATS_QUERY_KEY],
-    globalEvents: [...LIBRARY_STATS_GLOBAL_EVENTS],
-    windowEvents: [LIBRARY_UPDATED_EVENT],
-    debounceMs: 400,
-  });
-
-  const statsQuery = useQuery<LibraryStats>({
-    queryKey: LIBRARY_STATS_QUERY_KEY,
-    queryFn: ({ signal }) => api.getStats({
-      signal,
-      timeoutMs: 8_000,
-    }),
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
-    retry: 1,
-    placeholderData: (previousData) => previousData,
-  });
+  const statsQuery = useLibraryStats();
 
   useEffect(() => {
     if (!statsQuery.isError || statsQuery.data) {

@@ -8,7 +8,7 @@ import {
     Spinner,
     Nav,
     NavItem,
-    Title2,
+    Title1,
     makeStyles,
     tokens,
     type OnNavItemSelectData,
@@ -92,15 +92,6 @@ const useStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalM,
-        padding: `0 ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM}`,
-        maxWidth: "1120px",
-        margin: "0 auto",
-        width: "100%",
-        boxSizing: "border-box",
-        [MEDIA.mobile]: {
-            padding: `0 ${tokens.spacingHorizontalS} ${tokens.spacingVerticalS}`,
-            gap: tokens.spacingVerticalS,
-        },
     },
     layout: {
         display: "flex",
@@ -137,20 +128,10 @@ const useStyles = makeStyles({
             alignSelf: "flex-start",
             position: "sticky",
             paddingTop: tokens.spacingVerticalNone,
-            // Fluent's selected indicator sits 16px left of the item. Keep it
-            // inside this column so overflow-x: clip cannot hide it and cannot
-            // create a horizontal scrollbar.
-            paddingInlineStart: tokens.spacingHorizontalM,
             top: `calc(var(${appBarHeightCssVariable}, 48px) + ${pageInsetTopDesktop})`,
             maxHeight: `calc(100dvh - var(${appBarHeightCssVariable}, 48px) - ${pageInsetTopDesktop} - ${tokens.spacingVerticalM})`,
             overflowY: "auto",
             overflowX: "clip",
-        },
-    },
-    navTitle: {
-        minWidth: 0,
-        [MEDIA.desktop]: {
-            paddingLeft: tokens.spacingHorizontalS,
         },
     },
     mobileNav: {
@@ -174,8 +155,10 @@ const useStyles = makeStyles({
         display: "none",
         [MEDIA.desktop]: {
             display: "block",
-            width: "100%",
             minWidth: 0,
+            // Fluent's selected indicator sits 16px left of the item. Keep it
+            // inside this column so overflow-x: clip cannot hide it.
+            paddingInlineStart: tokens.spacingHorizontalM,
         },
         // Resting items stay transparent so UltraBlur shows through. Hover and
         // press use Fluent's subtle overlays. The selected left indicator is
@@ -247,7 +230,7 @@ const SettingsPage = () => {
         refetchOnWindowFocus: false,
     });
     const { isAuthActive, signOut } = useAppAuth();
-    const { theme, setTheme, setBrandKeyColor } = useTheme();
+    const { theme, setTheme } = useTheme();
     const [monitoringConfig, setMonitoringConfig] = useState<MonitoringConfigContract | null>(null);
     const [monitoringStatus, setMonitoringStatus] = useState<Pick<MonitoringStatusResponseContract, "running" | "checking">>({
         running: false,
@@ -314,10 +297,6 @@ const SettingsPage = () => {
             document.getElementById(hashSection)?.scrollIntoView({ block: "start" });
         }
     }, [contentReady]);
-
-    useEffect(() => {
-        setBrandKeyColor(null);
-    }, [setBrandKeyColor]);
 
     useEffect(() => {
         void fetchConfigs();
@@ -519,7 +498,7 @@ const SettingsPage = () => {
         <div className={styles.container}>
             <div className={styles.layout} data-testid="settings-layout">
                 <nav className={styles.nav} aria-label="Settings sections">
-                    <Title2 as="h1" className={styles.navTitle}>Settings</Title2>
+                    <Title1 as="h1">Settings</Title1>
 
                     <div className={styles.mobileNav}>
                         <Menu checkedValues={{ section: [activeSection] }}>

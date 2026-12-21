@@ -157,37 +157,3 @@ test('settings about section shows current and latest version status', async ({ 
   await expect(page.locator('#about').getByText('Update available', { exact: true })).toBeVisible();
   await expect(page.locator('#about').getByRole('link', { name: /open latest release notes/i })).toBeVisible();
 });
-
-test.describe('Dashboard page', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-  });
-
-  test('renders dashboard with stats', async ({ page }) => {
-    await expect(page.locator('main')).toBeVisible();
-    await expect(page.getByRole('main').getByRole('heading', { level: 1, name: 'Activity' })).toBeVisible();
-    await expect(page.getByText('Artists', { exact: true })).toBeVisible();
-    await expect(page.getByText('Albums', { exact: true })).toBeVisible();
-    await expect(page.getByText('Tracks', { exact: true })).toBeVisible();
-    await expect(page.getByText('Videos', { exact: true })).toBeVisible();
-    await expect(page.getByRole('tablist')).toBeVisible();
-  });
-
-  test('dashboard tabs work', async ({ page }) => {
-    await expect(page.locator('main')).toBeVisible();
-
-    // Check for tabs on dashboard
-    const tabs = page.getByRole('tab');
-    const tabCount = await tabs.count();
-    if (tabCount > 0) {
-      // Click second tab if available
-      if (tabCount > 1) {
-        await tabs.nth(1).click();
-        await page.waitForTimeout(500);
-        // Page should still be stable
-        await expect(page.locator('main')).toBeVisible();
-      }
-    }
-  });
-});

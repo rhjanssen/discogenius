@@ -1,5 +1,5 @@
 import { api } from "@/services/api";
-import { ignoreProgressTickEvents, useDashboardInfiniteFeed } from "@/hooks/useDashboardInfiniteFeed";
+import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import type { QueueItemContract } from "@contracts/status";
 
 export const queueFeedQueryKey = ["queue"] as const;
@@ -12,7 +12,7 @@ type UseQueueOptions = {
 };
 
 export function useQueue({ enabled = true }: UseQueueOptions = {}) {
-  const query = useDashboardInfiniteFeed<QueueItemContract>({
+  const query = useInfiniteFeed<QueueItemContract>({
     queryKey: queueFeedQueryKey,
     pageSize: QUEUE_PAGE_SIZE,
     timeoutMs: QUEUE_FEED_TIMEOUT_MS,

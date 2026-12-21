@@ -1,5 +1,5 @@
 import { api } from "@/services/api";
-import { useDashboardInfiniteFeed } from "@/hooks/useDashboardInfiniteFeed";
+import { useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import type { ActivityJobContract } from "@contracts/status";
 
 export const activityInFlightFeedQueryKey = ["activityInFlightFeed"] as const;
@@ -13,7 +13,7 @@ type UseActivityInFlightFeedOptions = {
 };
 
 export function useActivityInFlightFeed({ enabled = true }: UseActivityInFlightFeedOptions = {}) {
-    const query = useDashboardInfiniteFeed<ActivityJobContract>({
+    const query = useInfiniteFeed<ActivityJobContract>({
         queryKey: activityInFlightFeedQueryKey,
         pageSize: ACTIVITY_IN_FLIGHT_PAGE_SIZE,
         refreshErrorFallbackMessage: "Failed to refresh in-flight activity.",

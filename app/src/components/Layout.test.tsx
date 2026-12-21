@@ -86,7 +86,7 @@ describe("Layout shell", () => {
     expect(screen.getAllByTestId("ultrablur-background")).toHaveLength(1);
     expect(screen.getByTestId("global-search")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
-    expect(screen.getByText("Unmapped Files")).toBeTruthy();
+    expect(screen.getByText("Unmapped files")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Library Home" })).toBeTruthy();
   });
 
@@ -97,9 +97,9 @@ describe("Layout shell", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("Unmapped Files")).toBeNull();
-    expect(screen.getByRole("link", { name: "Library, 5 unmapped" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Activity, 3 in queue" })).toBeTruthy();
+    expect(screen.queryByText("Library")).toBeNull();
+    expect(screen.getByRole("link", { name: "Unmapped files, 5 unmapped" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Queue, 3 in queue" })).toBeTruthy();
   });
 
   it("shows the rail and the search box at medium width", () => {

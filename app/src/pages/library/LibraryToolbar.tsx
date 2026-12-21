@@ -13,6 +13,7 @@ import {
   MenuItemRadio,
   MenuGroup,
   MenuGroupHeader,
+  Title1,
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
@@ -31,26 +32,24 @@ import {
   TextBulletListLtr24Filled,
   ArrowSortUp24Filled,
   ArrowSortDown24Filled,
-  Person24Regular,
-  Person24Filled,
-  Album24Regular,
-  Album24Filled,
-  MusicNote224Regular,
-  MusicNote224Filled,
-  Video24Regular,
-  Video24Filled,
   Filter24Regular,
   Filter24Filled,
   MoreHorizontal24Regular,
   MoreHorizontal24Filled,
+  ChevronDown24Regular,
+  ChevronDown24Filled,
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { ReactElement } from "react";
+import { useNavigate } from "react-router-dom";
 import FilterMenu, { type ProviderFilterOption } from "@/components/FilterMenu";
 import type { StatusFilters } from "@/utils/statusFilters";
 import type { StreamingProviderStatus } from "@/services/api";
-import { ResponsiveStockTabList } from "@/components/ui/StockTabList";
+import { useBreakpoint } from "@/hooks/useBreakpoint";
+import { LIBRARY_TABS, type LibraryTabKey } from "./libraryTabs";
+import { LibraryTaskItems } from "./LibraryTaskItems";
 
+const ChevronDown24 = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
 const Grid24 = bundleIcon(Grid24Filled, Grid24Regular);
 const AppsListDetail24 = bundleIcon(AppsListDetail24Filled, AppsListDetail24Regular);
 const TextBulletListLtr24 = bundleIcon(TextBulletListLtr24Filled, TextBulletListLtr24Regular);
@@ -58,21 +57,9 @@ const ArrowSortUp24 = bundleIcon(ArrowSortUp24Filled, ArrowSortUp24Regular);
 const ArrowSortDown24 = bundleIcon(ArrowSortDown24Filled, ArrowSortDown24Regular);
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
 const CheckmarkCircle24 = bundleIcon(CheckmarkCircle24Filled, CheckmarkCircle24Regular);
-const Person24 = bundleIcon(Person24Filled, Person24Regular);
-const Album24 = bundleIcon(Album24Filled, Album24Regular);
-const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
-const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 const MoreHorizontal24 = bundleIcon(MoreHorizontal24Filled, MoreHorizontal24Regular);
 
-export const LIBRARY_TABS = [
-  { key: "artists", label: "Artists", icon: <Person24 /> },
-  { key: "albums", label: "Albums", icon: <Album24 /> },
-  { key: "tracks", label: "Tracks", icon: <MusicNote224 /> },
-  { key: "videos", label: "Videos", icon: <Video24 /> },
-] as const;
-
-export type LibraryTabKey = (typeof LIBRARY_TABS)[number]["key"];
 export type LibrarySortBy = "name" | "releaseDate" | "popularity" | "scannedAt";
 export type LibrarySortDirection = "asc" | "desc";
 export type LibraryViewMode = "grid" | "list";
@@ -80,20 +67,9 @@ export type LibraryViewMode = "grid" | "list";
 const useStyles = makeStyles({
   toolbar: {
     display: "flex",
-    flexWrap: "nowrap",
-    gap: tokens.spacingHorizontalXS,
     alignItems: "center",
-    width: "100%",
-    paddingTop: tokens.spacingVerticalXS,
-    paddingBottom: tokens.spacingVerticalXS,
-    "@media (min-width: 1200px)": {
-      gap: tokens.spacingHorizontalS,
-      justifyContent: "space-between",
-    },
-    "@media (max-width: 1199px)": {
-      alignItems: "center",
-      flexWrap: "nowrap",
-    },
+    justifyContent: "space-between",
+    gap: tokens.spacingHorizontalS,
   },
   desktopControlsRow: {
     display: "none",
@@ -115,18 +91,17 @@ const useStyles = makeStyles({
       display: "none",
     },
   },
-  tabSlot: {
-    minWidth: 0,
-    flex: "0 1 auto",
-    "@media (max-width: 1199px)": {
-      flex: "1 1 auto",
-    },
+  title: {
+    margin: 0,
+    font: "inherit",
   },
-  mobileTabs: {
+  titleButton: {
     minWidth: 0,
-    "@media (max-width: 1199px)": {
-      maxWidth: "100%",
-    },
+    paddingLeft: 0,
+    fontSize: tokens.fontSizeBase600,
+    lineHeight: tokens.lineHeightBase600,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground1,
   },
   compactActions: {
     display: "flex",
@@ -155,14 +130,7 @@ const useStyles = makeStyles({
 });
 
 export type LibraryToolbarProps = {
-  selectedTab: string;
-  onSelectedTabChange: (tab: string) => void;
-  stats?: {
-    artists?: { monitored: number; total: number };
-    albums?: { monitored: number; total: number };
-    tracks?: { monitored: number; total: number };
-    videos?: { monitored: number; total: number };
-  } | null;
+  selectedTab: LibraryTabKey;
   importProvider?: StreamingProviderStatus | null;
   onOpenImport: () => void;
   isSelectionMode: boolean;
@@ -361,6 +329,8 @@ function LibraryMobileActionsMenu(props: LibraryToolbarProps) {
               </MenuItem>
             </>
           ) : null}
+          <MenuDivider />
+          <LibraryTaskItems />
         </MenuList>
       </MenuPopover>
     </Menu>
@@ -474,33 +444,51 @@ function LibraryControlActions(props: LibraryToolbarProps & { className?: string
           </Button>
         );
       })() : null}
+      <Menu>
+        <MenuTrigger disableButtonEnhancement>
+          <Button appearance="subtle" icon={<MoreHorizontal24 />} className={className} aria-label="Library tasks" title="Library tasks" />
+        </MenuTrigger>
+        <MenuPopover>
+          <MenuList>
+            <LibraryTaskItems />
+          </MenuList>
+        </MenuPopover>
+      </Menu>
     </div>
   );
 }
 
 export function LibraryToolbar(props: LibraryToolbarProps): ReactElement {
   const styles = useStyles();
-  const { selectedTab, onSelectedTabChange, stats } = props;
+  const navigate = useNavigate();
+  const breakpoint = useBreakpoint();
+  const currentTab = LIBRARY_TABS.find((tab) => tab.key === props.selectedTab) ?? LIBRARY_TABS[0];
 
   return (
     <div className={styles.toolbar}>
-      <div className={styles.tabSlot}>
-          <ResponsiveStockTabList
-            idBase="library"
-            ariaLabel="Library view"
-            className={styles.mobileTabs}
-            selectedValue={selectedTab}
-            onSelect={onSelectedTabChange}
-            items={LIBRARY_TABS.map((tab) => {
-              const statKey = tab.key as keyof Pick<NonNullable<typeof stats>, "artists" | "albums" | "tracks" | "videos">;
-              const tabStats = stats?.[statKey];
-              return {
-                ...tab,
-                title: tabStats ? `${tabStats.monitored} monitored, ${tabStats.total} catalog` : undefined,
-              };
-            })}
-          />
-      </div>
+      {breakpoint === "compact" ? (
+        // Without a pane or rail the title is the switch between the views.
+        <h1 className={styles.title}>
+          <Menu checkedValues={{ view: [currentTab.key] }}>
+            <MenuTrigger disableButtonEnhancement>
+              <Button appearance="transparent" className={styles.titleButton} icon={<ChevronDown24 />} iconPosition="after">
+                {currentTab.label}
+              </Button>
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                {LIBRARY_TABS.map((tab) => (
+                  <MenuItemRadio key={tab.key} name="view" value={tab.key} onClick={() => navigate(tab.path)}>
+                    {tab.label}
+                  </MenuItemRadio>
+                ))}
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+        </h1>
+      ) : (
+        <Title1 as="h1">{currentTab.label}</Title1>
+      )}
 
       <div className={styles.mobileControlsRow}>
         <LibraryMobileActionsMenu {...props} />

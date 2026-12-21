@@ -1953,7 +1953,7 @@ const AlbumPage = () => {
 
         {/* Track List Section */}
         {/* One tab per monitored edition, and only when the API says one list
-            cannot show them all. The strip reuses the Dashboard's Queue/Activity
+            cannot show them all. The strip reuses the Queue page's
             TabList so the two read as the same control. */}
         {trackListTabs.length > 1 ? (
           <div className={styles.trackListTabsScroller}>

@@ -44,6 +44,8 @@ import { useToast } from '@/hooks/useToast';
 import { api } from '@/services/api';
 import { isSpatialAudioQuality } from '@/utils/spatialAudio';
 import { mediaCoverProxySrc, renderableArtworkUrl } from '@/utils/artwork';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { useActivityStyles } from './activityStyles';
 import ManualImportModal from './ManualImportModal';
 import { groupUnmappedFilesForReview, normalizeComparableText } from './manualImportGrouping';
 
@@ -594,7 +596,7 @@ function buildDisplayRows(files: UnmappedFile[], candidatesMap?: Record<number, 
     ));
 }
 
-const ManualImportTab = () => {
+const UnmappedFiles = () => {
     const styles = useStyles();
     const { toast } = useToast();
     const queryClient = useQueryClient();
@@ -1176,4 +1178,12 @@ const ManualImportTab = () => {
     );
 };
 
-export default ManualImportTab;
+export default function UnmappedFilesPage() {
+    const styles = useActivityStyles();
+    return (
+        <div className={styles.page}>
+            <PageHeader title="Unmapped files" />
+            <UnmappedFiles />
+        </div>
+    );
+}

@@ -1,6 +1,6 @@
 import { Text, mergeClasses } from "@fluentui/react-components";
 import { SemanticStatusIcon } from "@/components/ui/SemanticStatusIcon";
-import { useDashboardStyles } from "./dashboardStyles";
+import { useActivityStyles } from "./activityStyles";
 
 interface CachedRefreshNoticeProps {
     visible: boolean;
@@ -9,7 +9,7 @@ interface CachedRefreshNoticeProps {
 }
 
 const CachedRefreshNotice = ({ visible, cachedLabel, errorMessage }: CachedRefreshNoticeProps) => {
-    const styles = useDashboardStyles();
+    const styles = useActivityStyles();
 
     if (!visible) {
         return null;

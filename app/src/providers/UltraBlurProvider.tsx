@@ -2,6 +2,7 @@ import { useState, useMemo, ReactNode, useCallback, useEffect, useRef } from 're
 import type { UltraBlurColors } from '@/ultrablur/colors';
 import { useUltraBlur, seedUltraBlurColorCache } from '@/ultrablur/useUltraBlur';
 import { extractUltraBlurColorsFromImage, ultrablurSourceUrl } from '@/ultrablur/extractColorsFromImage';
+import { useTheme } from '@/providers/themeContext';
 import { UltraBlurContext, type UltraBlurContextValue } from '@/providers/UltraBlurContext';
 
 interface UltraBlurProviderProps {
@@ -14,6 +15,7 @@ interface UltraBlurProviderProps {
  * shell shows the neutral base.
  */
 export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
+  const { setBrandKeyColor } = useTheme();
   const [claims, setClaims] = useState(0);
   const [artworkUrl, setArtworkUrl] = useState<string | undefined>(undefined);
   // Hero onLoad can seed a palette for the same URL while useUltraBlur is still
@@ -26,7 +28,8 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
   // Artist → album unmounts one claimant and mounts the next in the same
   // commit, so `claims` never renders as 0 there and the artist palette holds
   // until the album's is ready. Leaving for a neutral page drops the artwork,
-  // so the next artwork page starts from the neutral base, not a stale palette.
+  // so the next artwork page starts from the neutral base, not a stale palette,
+  // and gives the accent back to the logo colour.
   // Only on a drop to 0: on mount this effect runs after the page's own claim.
   const previousClaimsRef = useRef(claims);
   useEffect(() => {
@@ -35,7 +38,8 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
     if (!released) return;
     setArtworkUrl(undefined);
     setHeroOverride(null);
-  }, [claims]);
+    setBrandKeyColor(null);
+  }, [claims, setBrandKeyColor]);
 
   const heldColorsRef = useRef<UltraBlurColors | null>(null);
   const colors = useMemo(() => {

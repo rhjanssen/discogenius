@@ -9,7 +9,7 @@ const widths = {
   expanded: { width: 1280, height: 900 },
 } as const;
 
-const destinations = ["/", "/unmapped", "/activity/queue", "/activity/history", "/settings", "/system/status"];
+const destinations = ["/", "/albums", "/tracks", "/videos", "/unmapped", "/activity/queue", "/activity/history", "/settings", "/system/tasks", "/system/status"];
 const routeFallback = /Page not found|Failed to load|Something went wrong/i;
 
 async function stubBadges(page: Page) {
@@ -32,7 +32,7 @@ test.describe("Adaptive shell navigation", () => {
 
     const nav = primaryNav(page);
     await expect(nav).toBeVisible();
-    await expect(nav.getByRole("link", { name: /Unmapped Files/ })).toContainText("7");
+    await expect(nav.getByRole("link", { name: /Unmapped files/ })).toContainText("7");
     await expect(nav.getByRole("img", { name: "System health: needs attention" })).toBeVisible();
     for (const label of ["Wanted", "Discover", "Playlists"]) {
       await expect(nav.getByText(label, { exact: true })).toHaveCount(0);
@@ -40,7 +40,6 @@ test.describe("Adaptive shell navigation", () => {
     await expect(page.getByRole("combobox", { name: /search/i })).toBeVisible();
     await expect(page.getByRole("button", { name: "Back" })).toHaveCount(0);
 
-    await nav.getByRole("button", { name: /^Activity/ }).click();
     await nav.getByRole("link", { name: "History" }).click();
     await expect(page).toHaveURL(/\/activity\/history$/);
     await expect(nav.getByRole("link", { name: "History" })).toHaveAttribute("aria-current", "page");
@@ -49,8 +48,8 @@ test.describe("Adaptive shell navigation", () => {
     await expect(page).toHaveURL(`${baseURL}/`);
 
     await page.getByRole("button", { name: "Toggle navigation" }).click();
-    await expect(nav.getByRole("link", { name: "Library, 7 unmapped" })).toBeVisible();
-    await expect(nav.getByText("Unmapped Files")).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Unmapped files, 7 unmapped" })).toBeVisible();
+    await expect(nav.getByText("Library", { exact: true })).toHaveCount(0);
 
     await expectNoAxeViolations(page);
   });
@@ -70,16 +69,16 @@ test.describe("Adaptive shell navigation", () => {
     await expect(page).toHaveURL(/\/settings$/);
     await expect(nav.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
 
-    await nav.getByRole("link", { name: /^System/ }).click();
+    await nav.getByRole("link", { name: /^Status/ }).click();
     await expect(page).toHaveURL(/\/system\/status$/);
-    await expect(nav.getByRole("link", { name: /^System/ })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: /^Status/ })).toHaveAttribute("aria-current", "page");
 
     await page.getByRole("button", { name: "Toggle navigation" }).click();
-    // The rail opens the full pane as an overlay, with sub-items.
-    await expect(page.getByRole("link", { name: "Status", exact: true })).toBeVisible();
+    // The rail opens the full pane as an overlay, with its section headers.
+    await expect(page.getByText("Activity", { exact: true })).toBeVisible();
 
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("link", { name: "Status", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Activity", { exact: true })).toHaveCount(0);
     await expectNoAxeViolations(page);
   });
 
@@ -98,7 +97,6 @@ test.describe("Adaptive shell navigation", () => {
     await page.getByRole("button", { name: "Toggle navigation" }).click();
     const nav = primaryNav(page);
     await expect(nav).toBeVisible();
-    await nav.getByRole("button", { name: /^Activity/ }).click();
     await nav.getByRole("link", { name: "Queue" }).click();
     await expect(page).toHaveURL(/\/activity\/queue$/);
     await expect(primaryNav(page)).toHaveCount(0);

@@ -6,7 +6,7 @@ import {
     Caption1,
     Spinner,
     Text,
-    Title1,
+    Title3,
     makeStyles,
     mergeClasses,
     tokens,
@@ -29,6 +29,9 @@ import {
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { cardSurfaceStyles } from "@/theme/materials";
 import { ErrorState } from "@/components/ui/ContentState";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { useLibraryStats } from "@/hooks/useLibrary";
+import { formatCompactNumber } from "@/utils/format";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import { backendBadge } from "@/pages/backendBadge";
@@ -47,31 +50,21 @@ const useStyles = makeStyles({
     container: {
         display: "flex",
         flexDirection: "column",
-        gap: tokens.spacingVerticalM,
-        padding: tokens.spacingVerticalM,
-        maxWidth: "900px",
-        margin: "0 auto",
-        width: "100%",
-        boxSizing: "border-box",
+        gap: tokens.spacingVerticalXXL,
     },
-    header: {
+    statsGrid: {
+        display: "grid",
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+        gap: tokens.spacingHorizontalS,
+        "@media (min-width: 641px)": {
+            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+        },
+    },
+    statCard: {
+        ...cardSurfaceStyles,
+        padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
         display: "flex",
         flexDirection: "column",
-        gap: tokens.spacingVerticalS,
-        marginBottom: tokens.spacingVerticalM,
-    },
-    headerTop: {
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        flexWrap: "wrap",
-        gap: tokens.spacingHorizontalS,
-    },
-    headerBadges: {
-        display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalXS,
-        flexWrap: "wrap",
     },
     mutedText: {
         color: tokens.colorNeutralForeground3,
@@ -160,6 +153,31 @@ const useStyles = makeStyles({
         padding: tokens.spacingVerticalXXXL,
     },
 });
+
+const STAT_CARDS = [
+    { key: "artists", label: "Artists" },
+    { key: "albums", label: "Albums" },
+    { key: "tracks", label: "Tracks" },
+    { key: "videos", label: "Videos" },
+] as const;
+
+function LibraryStatCards() {
+    const styles = useStyles();
+    const { data } = useLibraryStats();
+    return (
+        <section className={styles.statsGrid} aria-label="Library totals">
+            {STAT_CARDS.map(({ key, label }) => (
+                <div key={key} className={styles.statCard}>
+                    <Caption1 className={styles.mutedText}>{label}</Caption1>
+                    <Title3>{formatCompactNumber(data?.[key]?.downloaded)}</Title3>
+                    <Caption1 className={styles.mutedText}>
+                        {`${formatCompactNumber(data?.[key]?.monitored)} monitored · ${formatCompactNumber(data?.[key]?.total)} in catalogue`}
+                    </Caption1>
+                </div>
+            ))}
+        </section>
+    );
+}
 
 function statusIcon(status: HealthCheckStatusContract, styles: ReturnType<typeof useStyles>) {
     if (status === "ok") {
@@ -481,10 +499,10 @@ const StatusPage = () => {
 
     return (
         <div className={styles.container}>
-            <div className={styles.header}>
-                <div className={styles.headerTop}>
-                    <Title1 as="h1">System Status</Title1>
-                    <div className={styles.headerBadges}>
+            <PageHeader
+                title="System status"
+                actions={(
+                    <>
                         {status?.version ? (
                             <Badge appearance="tint" color="informative">
                                 {`v${status.version}`}
@@ -495,12 +513,10 @@ const StatusPage = () => {
                                 {overallStatusLabel(status.status)}
                             </Badge>
                         ) : null}
-                    </div>
-                </div>
-                <Text className={styles.mutedText}>
-                    Cross-cutting health, download-backend, and provider connectivity diagnostics.
-                </Text>
-            </div>
+                    </>
+                )}
+            />
+            <LibraryStatCards />
 
             {isLoading ? (
                 <div className={styles.loading}>

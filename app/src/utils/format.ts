@@ -48,7 +48,7 @@ const compactNumberFormatter = new Intl.NumberFormat("en-US", {
 /**
  * Format large counts using compact notation such as 5K, 396K, or 2.5M.
  *
- * Uses en-US compact notation so the dashboard keeps consistent labels
+ * Uses en-US compact notation so every page keeps consistent labels
  * regardless of browser locale.
  */
 export function formatCompactNumber(value?: number | null): string {

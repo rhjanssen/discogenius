@@ -1,5 +1,5 @@
 import { api } from "@/services/api";
-import { ignoreProgressTickEvents, useDashboardInfiniteFeed } from "@/hooks/useDashboardInfiniteFeed";
+import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import type { ActivityJobContract } from "@contracts/status";
 
 export const activityFeedQueryKey = ["activityFeed"] as const;
@@ -13,7 +13,7 @@ type UseActivityFeedOptions = {
 };
 
 export function useActivityFeed({ enabled = true }: UseActivityFeedOptions = {}) {
-    const query = useDashboardInfiniteFeed<ActivityJobContract>({
+    const query = useInfiniteFeed<ActivityJobContract>({
         queryKey: activityFeedQueryKey,
         pageSize: ACTIVITY_PAGE_SIZE,
         refreshErrorFallbackMessage: "Failed to refresh activity.",

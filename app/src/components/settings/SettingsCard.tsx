@@ -10,8 +10,9 @@ interface SettingsCardProps {
 const useStyles = makeStyles({
     card: {
         ...cardSurfaceStyles,
-        // Row dividers live inside; zero padding so Settings rows edge-align.
+        // Rows bring their own padding and dividers.
         padding: tokens.spacingVerticalNone,
+        gap: tokens.spacingVerticalNone,
         overflow: "hidden",
         width: "100%",
         boxSizing: "border-box",

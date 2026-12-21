@@ -34,10 +34,7 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     rowGap: tokens.spacingVerticalS,
-    marginTop: tokens.spacingVerticalM,
-    marginRight: tokens.spacingHorizontalM,
-    marginBottom: tokens.spacingVerticalM,
-    marginLeft: tokens.spacingHorizontalM,
+    marginBottom: tokens.spacingVerticalL,
   },
 });
 
@@ -64,7 +61,7 @@ export function ProviderAuthBanner({ items, onRetry, retrying = false }: Provide
   return (
     <MessageBarGroup className={styles.group} aria-label="Provider connections">
       {items.map((item) => (
-        <MessageBar key={item.provider} intent="warning" layout="multiline" politeness="assertive">
+        <MessageBar key={item.provider} intent="warning" politeness="assertive">
           <MessageBarBody>
             <MessageBarTitle>{item.banner}</MessageBarTitle>
             {providerAuthWaitingText(item.label, item.held)}
