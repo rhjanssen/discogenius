@@ -11,6 +11,9 @@ export interface IdentifiableFile {
     detected_track?: string | null;
     file_path?: string | null;
     relative_path?: string | null;
+    album_artist?: string | null;
+    track_number?: number | null;
+    disc_number?: number | null;
 }
 
 export interface IdentificationResult {
@@ -47,6 +50,9 @@ const DISTANCE_WEIGHTS = {
     track_length: 2,
 } as const;
 
+/** The assignment is cubic in the number of tracks and runs on the request thread. */
+const MAX_SCORED_TRACKLISTS = 10;
+
 export class IdentificationService {
     private static readonly MAX_ACCEPTABLE_DISTANCE = 0.4;
 
@@ -68,33 +74,22 @@ export class IdentificationService {
         }
 
         const baseName = file.filename.replace(/\.[^/.]+$/, "");
-        const cleaned = baseName.replace(/^\d{1,3}[.\-_\s]+/, "");
+        const cleaned = baseName.replace(/^(?:\d{1,2}[-.])?\d{1,3}[.\-_\s]+/, "");
         return this.normalizeText(cleaned);
     }
 
-    private static extractTrackNumber(file: IdentifiableFile): number | null {
-        const candidates = [file.detected_track, file.filename].filter(Boolean) as string[];
-        const patterns = [
-            /^\s*(\d{1,3})[.\-_\s]/,
-            /(?:^|\s|[._-])(\d{1,3})(?=\s|[._-]|$)/,
-            /(?:track|disc|cd)\s*(\d{1,3})/i,
-        ];
+    /** Track and disc from the tags, else from the file name. A number in a title is part of the title. */
+    private static localPosition(file: IdentifiableFile): { disc: number | null; track: number | null } {
+        if (file.track_number) return { disc: file.disc_number ?? null, track: file.track_number };
 
-        for (const candidate of candidates) {
-            for (const pattern of patterns) {
-                const match = candidate.match(pattern);
-                if (!match?.[1]) {
-                    continue;
-                }
+        const discAndTrack = file.filename.match(/^\s*(?:cd|dis[ck])?\s*(\d{1,2})[-.](\d{1,3})(?=[\s._-])/i);
+        if (discAndTrack) return { disc: Number(discAndTrack[1]), track: Number(discAndTrack[2]) };
 
-                const parsed = Number.parseInt(match[1], 10);
-                if (!Number.isNaN(parsed) && parsed > 0) {
-                    return parsed;
-                }
-            }
-        }
-
-        return null;
+        const track = file.filename.match(/^\s*(\d{1,3})[.\-_\s]/)
+            ?? file.filename.match(/[-_]\s*(\d{1,3})\s*[-_.]/)
+            ?? file.filename.match(/\btrack\s*(\d{1,3})/i)
+            ?? file.detected_track?.match(/^\s*(\d{1,3})\s*[.-]\s/);
+        return { disc: null, track: Number(track?.[1]) || null };
     }
 
     private static similarity(left?: string | null, right?: string | null): number {
@@ -107,12 +102,15 @@ export class IdentificationService {
     }
 
     private static getAlbumScore(files: IdentifiableFile[], album: any): number {
-        const artistCandidates = files.map((file) => file.detected_artist).filter(Boolean) as string[];
         const albumCandidates = files.map((file) => file.detected_album).filter(Boolean) as string[];
-        const primaryArtist = artistCandidates[0] || null;
         const primaryAlbum = albumCandidates[0] || null;
 
-        const artistScore = this.similarity(primaryArtist, album.artist?.name || album.artist_name || album.artists?.[0]?.name);
+        const albumArtist = files.find((file) => file.album_artist)?.album_artist;
+        const trackArtists = [...new Set(files.map((file) => file.detected_artist).filter(Boolean))] as string[];
+        const remoteArtist = album.artist?.name || album.artist_name || album.artists?.[0]?.name;
+        const artistScore = !albumArtist && trackArtists.length > 1 && this.normalizeText(remoteArtist) === "various artists"
+            ? 1
+            : this.similarity(albumArtist ?? trackArtists[0], remoteArtist);
         const albumScore = this.similarity(primaryAlbum, album.title || album.name);
 
         const remoteTrackCount = Number(album.numberOfTracks || album.num_tracks || 0);
@@ -127,16 +125,16 @@ export class IdentificationService {
         penalties.push(weightedPenalty);
     }
 
-    private static isTrackNumberMatch(localTrackNumber: number, trackNumber: number, totalTrackNumber: number): boolean {
-        if (localTrackNumber === trackNumber || localTrackNumber === totalTrackNumber) {
-            return true;
-        }
-
-        if (localTrackNumber > 100 && localTrackNumber % 100 === trackNumber) {
-            return true;
-        }
-
-        return false;
+    private static isPositionMatch(
+        local: { disc: number | null; track: number | null },
+        disc: number,
+        trackNumber: number,
+        totalTrackNumber: number,
+    ): boolean {
+        if (local.disc != null) return local.disc === disc && local.track === trackNumber;
+        return local.track === trackNumber
+            || local.track === totalTrackNumber
+            || local.track === disc * 100 + trackNumber;
     }
 
     private static calculateTrackDistance(file: IdentifiableFile, track: any, totalTrackNumber: number): TrackDistanceResult {
@@ -161,11 +159,11 @@ export class IdentificationService {
             }, penalties);
         }
 
-        const localTrackNumber = this.extractTrackNumber(file);
+        const local = this.localPosition(file);
         const remoteTrackNumber = Number(track.trackNumber ?? track.track_number ?? track.position ?? 0);
-        if (localTrackNumber !== null && remoteTrackNumber > 0) {
+        if (local.track !== null && remoteTrackNumber > 0) {
             this.addPenalty({
-                value: this.isTrackNumberMatch(localTrackNumber, remoteTrackNumber, totalTrackNumber) ? 0 : 1,
+                value: this.isPositionMatch(local, this.mediumOf(track), remoteTrackNumber, totalTrackNumber) ? 0 : 1,
                 weight: DISTANCE_WEIGHTS.track_index,
                 reason: "track index",
             }, penalties);
@@ -182,18 +180,22 @@ export class IdentificationService {
         };
     }
 
+    private static mediumOf(track: any): number {
+        return Number(track.medium_position ?? track.volumeNumber ?? track.volume_number ?? 1) || 1;
+    }
+
     // Release-wide absolute track number (Lidarr: DistanceCalculator.GetTotalTrackNumber)
     // = per-medium position + count of tracks on all lower-numbered mediums, so
     // disc-2 track-1 scores against "15" (on a 14-track disc 1), not "1".
     private static computeAbsoluteTrackNumbers(tracks: any[]): number[] {
         const mediumSizes = new Map<number, number>();
         for (const track of tracks) {
-            const medium = Number(track.medium_position ?? track.volumeNumber ?? track.volume_number ?? 1) || 1;
+            const medium = this.mediumOf(track);
             mediumSizes.set(medium, (mediumSizes.get(medium) || 0) + 1);
         }
 
         return tracks.map((track) => {
-            const medium = Number(track.medium_position ?? track.volumeNumber ?? track.volume_number ?? 1) || 1;
+            const medium = this.mediumOf(track);
             const position = Number(track.position ?? track.trackNumber ?? track.track_number ?? 0) || 0;
             let lowerMediumOffset = 0;
             for (const [otherMedium, count] of mediumSizes) {
@@ -204,21 +206,14 @@ export class IdentificationService {
     }
 
     private static buildDistanceMatrix(files: IdentifiableFile[], tracks: any[]) {
-        const orderedFiles = [...files].sort((left, right) => {
-            const leftTrack = this.extractTrackNumber(left) ?? Number.MAX_SAFE_INTEGER;
-            const rightTrack = this.extractTrackNumber(right) ?? Number.MAX_SAFE_INTEGER;
-            if (leftTrack !== rightTrack) return leftTrack - rightTrack;
-            return left.filename.localeCompare(right.filename);
-        });
-
         const absoluteTrackNumbers = this.computeAbsoluteTrackNumbers(tracks);
-        const distances = orderedFiles.map((file) => tracks.map((track, trackIndex) =>
+        const distances = files.map((file) => tracks.map((track, trackIndex) =>
             this.calculateTrackDistance(file, track, absoluteTrackNumbers[trackIndex])
         ));
 
         const matrix = distances.map((row) => row.map((distance) => distance.normalizedDistance));
 
-        return { orderedFiles, distances, matrix };
+        return { distances, matrix };
     }
 
     public static solveAssignments(files: IdentifiableFile[], tracks: any[]): AlbumIdentificationResult {
@@ -234,13 +229,13 @@ export class IdentificationService {
             };
         }
 
-        const { orderedFiles, distances, matrix } = this.buildDistanceMatrix(files, tracks);
+        const { distances, matrix } = this.buildDistanceMatrix(files, tracks);
         const assignments = munkres(matrix) as Array<[number, number]>;
         const mappedTracks: Record<number, string> = {};
         const acceptedDistances: number[] = [];
 
         for (const [fileIndex, trackIndex] of assignments) {
-            const file = orderedFiles[fileIndex];
+            const file = files[fileIndex];
             const track = tracks[trackIndex];
             const distanceResult = distances[fileIndex]?.[trackIndex];
             if (!file || !track || !distanceResult) {
@@ -306,26 +301,34 @@ export class IdentificationService {
                 JOIN AlbumEditions rel ON rel.mbid = t.release_mbid
                 LEFT JOIN Recordings r ON r.mbid = t.recording_mbid
                 WHERE rel.release_group_mbid = ? OR rel.mbid = ?
-                ORDER BY
-                    (SELECT COUNT(*) FROM Tracks t2 WHERE t2.release_mbid = rel.mbid) DESC,
-                    t.medium_position ASC,
-                    t.position ASC
+                ORDER BY rel.id, t.medium_position, t.position
             `).all(cleanMbid, cleanMbid) as any[];
+        }
 
-            // Score against a single edition (Lidarr: GetBestRelease picks one
-            // AlbumRelease). The query orders the largest release first; restrict
-            // to that release's tracklist so multi-edition release groups don't
-            // blend two tracklists into one Munkres matrix.
-            const targetReleaseMbid = tracks[0]?.release_mbid;
-            if (targetReleaseMbid) {
-                tracks = tracks.filter((track) => track.release_mbid === targetReleaseMbid);
-            }
+        // Each edition is scored on its own (Lidarr: GetBestRelease), so two
+        // tracklists never blend into one assignment.
+        const editions = new Map<string, any[]>();
+        for (const track of tracks) {
+            editions.set(track.release_mbid, [...editions.get(track.release_mbid) ?? [], track]);
+        }
+        const tracklists = new Map([...editions.values()].map((edition) => [
+            JSON.stringify(edition.map((track) => [track.medium_position, track.position, track.title, track.length_ms])),
+            edition,
+        ]));
+        const sizeDifference = (edition: any[]) => Math.abs(edition.length - files.length);
+        let best = this.solveAssignments(files, []);
+        for (const edition of [...tracklists.values()]
+            .sort((left, right) => sizeDifference(left) - sizeDifference(right))
+            .slice(0, MAX_SCORED_TRACKLISTS)) {
+            const result = this.solveAssignments(files, edition);
+            if (result.matchedCount > best.matchedCount
+                || (result.matchedCount === best.matchedCount && result.averageCost < best.averageCost)) best = result;
         }
 
         // This scorer currently needs a locally hydrated release tracklist. A
         // remote catalog candidate therefore has to be hydrated before reaching
         // this method; streaming providers are never an identity fallback.
-        return this.solveAssignments(files, tracks);
+        return best;
     }
 
     public static async scoreAlbumCandidates(files: IdentifiableFile[], albumCandidates: any[]): Promise<AlbumCandidateMatch[]> {

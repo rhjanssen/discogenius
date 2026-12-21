@@ -1244,6 +1244,11 @@ async function readIdentityTags(filePath: string): Promise<PlanningIdentity> {
         put("ARTIST", common.artist);
         put("MUSICBRAINZ_ALBUMARTISTID", common.musicbrainz_albumartistid?.[0]);
         put("DATE", common.year);
+        put("ORIGINALYEAR", common.originalyear);
+        put("RELEASECOUNTRY", common.releasecountry);
+        put("LABEL", common.label?.[0]);
+        put("MUSICBRAINZ_ALBUMCOMMENT", Object.values(parsed.native).flat()
+            .find((tag) => /musicbrainz[_ ]album ?comment$/i.test(tag.id))?.value);
         const probed = parsed.format.duration;
         const durationSeconds = typeof probed === "number" && Number.isFinite(probed) && probed > 0 ? probed : null;
         return { tags, durationSeconds };

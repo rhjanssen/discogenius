@@ -1,9 +1,5 @@
 import Database from "better-sqlite3";
 import { BaseRepository } from "../base/BaseRepository.js";
-import {
-    comparablePathColumnSql,
-    normalizeComparablePath,
-} from "../../services/mediafiles/path-utils.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 
 export interface UnmappedFile {
@@ -61,29 +57,6 @@ export class UnmappedFileRepository extends BaseRepository<UnmappedFile, number>
     findByIds(ids: number[]): UnmappedFile[] {
         if (ids.length === 0) return [];
         const rows = this.prepare(`SELECT * FROM UnmappedFiles WHERE id IN ${SQL_JSON_LIST}`).all(jsonList(ids)) as any[];
-        return rows.map(mapRow);
-    }
-
-    findByDirectory(relativeDirectory: string, libraryRoot?: string): UnmappedFile[] {
-        // The prefix is normalized to forward slashes, so the stored column has
-        // to be too — see comparablePathColumnSql.
-        const normalizedPrefix = normalizeComparablePath(relativeDirectory);
-        const comparableRelativePath = comparablePathColumnSql("relative_path");
-        const sql = libraryRoot
-            ? `
-                SELECT * FROM UnmappedFiles
-                WHERE ${comparableRelativePath} LIKE ? || '%'
-                  AND library_root = ?
-                ORDER BY filename ASC
-              `
-            : `
-                SELECT * FROM UnmappedFiles
-                WHERE ${comparableRelativePath} LIKE ? || '%'
-                ORDER BY filename ASC
-              `;
-        const rows = (libraryRoot
-            ? this.prepare(sql).all(normalizedPrefix, libraryRoot)
-            : this.prepare(sql).all(normalizedPrefix)) as any[];
         return rows.map(mapRow);
     }
 
