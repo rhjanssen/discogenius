@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import * as mm from "music-metadata";
 import { getConfigSection } from "../config/config.js";
+import { unicodeSpellings } from "./path-utils.js";
 import { isReleaseStatusIncluded } from "../metadata/musicbrainz-release-group-filter.js";
 
 /** A JSON array of strings or objects (name/format fields), or a plain string. */
@@ -1328,7 +1329,7 @@ export type KnownLibraryPath = { filePath: string; caseInsensitive: boolean };
 /** One statement for exact paths, and one for case-insensitive roots. The caller holds the write gate. */
 export function clearUnmappedFilesForKnownPaths(paths: KnownLibraryPath[]): number {
     if (paths.length === 0) return 0;
-    const exact = [...new Set(paths.map((item) => item.filePath))];
+    const exact = [...new Set(paths.flatMap((item) => unicodeSpellings(item.filePath)))];
     const exactResult = db.prepare(`
         DELETE FROM UnmappedFiles WHERE file_path IN (SELECT value FROM json_each(?))
     `).run(JSON.stringify(exact));

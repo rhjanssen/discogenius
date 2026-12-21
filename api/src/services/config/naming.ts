@@ -75,11 +75,8 @@ const ScenifyReplaceChars = /\//g;
 const ScenifyRemoveChars = /(?<=\s)([,<>/\\;:'"|`~!@$%^*_=\-?])(?=\s)|([':?,])(?=(?:[sm]\s)|\s|$)|([()[\]{}])/gi;
 const FileNameCleanupRegex = /([- ._])\1+/g;
 const TrimSeparatorsRegex = /[- ._]+$/;
-// Windows-reserved device names break the filesystem when followed by an
-// extension (e.g. "con.flac"). Matches the FileNameBuilder behavior:
-// only fires when the reserved word is immediately followed by a dot, so it
-// never mangles unrelated names like "Console" or "Prince".
-const ReservedDeviceNameRegex = /^(?:aux|com[1-9]|con|lpt[1-9]|nul|prn)\./i;
+// Windows and SMB shares refuse these names as a folder and with any extension.
+const ReservedDeviceNameRegex = /^(?:aux|com[1-9¹²³]|con|lpt[1-9¹²³]|nul|prn)(?=$|\.)/i;
 
 function removeDiacritics(input: string): string {
   return (input || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -111,7 +108,8 @@ export function cleanTitleThe(title: string): string {
 }
 
 export function cleanFileName(name: string): string {
-  let result = name;
+  // eslint-disable-next-line no-control-regex
+  let result = name.replace(/[\x00-\x1f\x7f]/g, "");
   result = result.replace(/: /g, " - ");
   result = result.replace(/:/g, "-");
   result = result.replace(/\\/g, "+");
@@ -130,7 +128,7 @@ export function cleanPathSegment(segment: string): string {
   result = result.replace(FileNameCleanupRegex, (match) => match[0]);
   result = result.replace(TrimSeparatorsRegex, "");
   result = result.trimStart().replace(/^[. ]+/, "").trimEnd();
-  return result.replace(ReservedDeviceNameRegex, (match) => `${match.slice(0, -1)}_.`);
+  return result.replace(ReservedDeviceNameRegex, (match) => `${match}_`);
 }
 
 /** ZFS, ext4, and most others cap a single path component at 255 UTF-8 bytes. */

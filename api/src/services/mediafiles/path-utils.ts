@@ -143,7 +143,8 @@ export function renameToCanonicalCase(source: string, expected: string): void {
     const current = fromParts.slice();
     for (let index = 1; index < current.length; index++) {
         if (current[index] === toParts[index]) continue;
-        const parent = current.slice(0, index).join(path.sep) || path.sep;
+        // A bare "C:" means the current directory on that drive, not its root.
+        const parent = index === 1 ? `${current[0]}${path.sep}` : current.slice(0, index).join(path.sep);
         try {
             const diskEntries = fs.readdirSync(parent);
             if (diskEntries.includes(toParts[index])) {
@@ -175,8 +176,14 @@ export function normalizeComparablePath(inputPath: string | null | undefined, ca
     return insensitive ? normalized.toLowerCase() : normalized;
 }
 
+/** The spellings one visible name can have in a stored path. */
+export function unicodeSpellings(filePath: string): string[] {
+    return [...new Set([filePath, filePath.normalize("NFC"), filePath.normalize("NFD")])];
+}
+
 export function normalizeResolvedPath(inputPath: string | null | undefined, caseInsensitive?: boolean): string {
-    const resolved = path.resolve(String(inputPath || ""));
+    // Shares and macOS can list a stored "é" as "e" plus an accent.
+    const resolved = path.resolve(String(inputPath || "")).normalize("NFC");
     const insensitive = caseInsensitive ?? (process.platform === "win32" || isCaseInsensitivePath(resolved));
     return insensitive ? resolved.toLowerCase() : resolved;
 }

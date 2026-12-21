@@ -2,7 +2,7 @@ import { artistLocaleAliasesPending } from "../metadata/artist-locale-names.js";
 import path from "path";
 import fs from "fs";
 import { db } from "../../database.js";
-import { resolveArtistFolder, resolveArtistFolderFromRecord } from "../config/naming.js";
+import { capPathComponent, cleanPathSegment, resolveArtistFolder, resolveArtistFolderFromRecord } from "../config/naming.js";
 import { Config } from "../config/config.js";
 import { isCaseInsensitivePath, normalizeComparablePath, renameToCanonicalCase, sameDirectoryEntry } from "../mediafiles/path-utils.js";
 import { extractNamingMbid } from "../mediafiles/import-discovery.js";
@@ -21,13 +21,6 @@ export type ArtistPathConflict = {
   path: string;
   relation: "same" | "parent" | "child";
 };
-
-function sanitizeSegment(input: string): string {
-  return (input || "")
-    .replace(/[<>:"/\\|?*]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 function isSameCanonicalArtist(existing: { metadata_id: number; mbid?: string | null }, artistId?: string | number | null, artistMbId?: string | null): boolean {
   if (artistId != null) {
@@ -62,7 +55,7 @@ function artistPathConflictsForOtherArtist(candidatePath: string, artistId?: str
 function splitArtistPath(pathValue: string): string[] {
   return String(pathValue || "")
     .split(/[\\/]+/g)
-    .map((segment) => sanitizeSegment(segment))
+    .map((segment) => cleanPathSegment(segment))
     .filter(Boolean);
 }
 
@@ -78,7 +71,7 @@ function buildDisambiguatedArtistPath(basePath: string, segmentIndex: number, su
 }
 
 function resolveCollisionSuffixes(seed: ArtistFolderSeed): string[] {
-  const disambiguation = sanitizeSegment(String(seed.artistDisambiguation || "").trim());
+  const disambiguation = cleanPathSegment(String(seed.artistDisambiguation || "").trim());
   const suffixes: string[] = [];
   if (disambiguation) {
     suffixes.push(`(${disambiguation})`);
@@ -91,7 +84,8 @@ function resolveCollisionSuffixes(seed: ArtistFolderSeed): string[] {
   return suffixes;
 }
 
-export function normalizeArtistFolderInput(rawPath: string): string {
+/** Split a root-relative artist folder without renaming it: an existing folder keeps its exact name. */
+function artistFolderSegments(rawPath: string): string[] {
   const trimmed = String(rawPath || "").trim();
   if (!trimmed) {
     throw new Error("Artist path must not be empty");
@@ -101,25 +95,47 @@ export function normalizeArtistFolderInput(rawPath: string): string {
     throw new Error("Artist path must be relative to the configured library roots");
   }
 
-  const segments = trimmed
-    .split(/[\\/]+/g)
-    .map((segment) => sanitizeSegment(segment))
-    .filter((segment) => segment.length > 0)
-    .filter((segment) => segment !== "." && segment !== "..");
+  return trimmed.split(/[\\/]+/g).filter((segment) => segment && segment !== "." && segment !== "..");
+}
 
+function joinArtistFolder(segments: string[]): string {
   if (segments.length === 0) {
     throw new Error("Artist path must contain at least one valid folder segment");
   }
-
   return path.join(...segments);
 }
 
-export function findArtistPathConflict(candidatePath: string, artistId?: string | number | null, artistMbId?: string | null): ArtistPathConflict | null {
-  const normalizedCandidate = normalizeComparablePath(candidatePath);
-  if (!normalizedCandidate) {
-    return null;
-  }
+export function storedArtistFolder(storedPath: string): string {
+  return joinArtistFolder(artistFolderSegments(storedPath));
+}
 
+export function normalizeArtistFolderInput(rawPath: string): string {
+  return joinArtistFolder(artistFolderSegments(rawPath)
+    .map((segment) => capPathComponent(cleanPathSegment(segment)))
+    .filter(Boolean));
+}
+
+/** One case-insensitive root is enough for two spellings to share a folder. */
+function libraryRootsIgnoreCase(): boolean {
+  return [Config.getMusicPath(), Config.getSpatialPath(), Config.getVideoPath()]
+    .some((root) => root && isCaseInsensitivePath(root));
+}
+
+export function artistPathRelation(
+  candidatePath: string,
+  existingPath: string,
+  ignoreCase = libraryRootsIgnoreCase(),
+): ArtistPathConflict["relation"] | null {
+  const [candidate, existing] = [candidatePath, existingPath]
+    .map((value) => normalizeComparablePath(value, ignoreCase).normalize("NFC"));
+  if (!candidate || !existing) return null;
+  if (existing === candidate) return "same";
+  if (candidate.startsWith(`${existing}/`)) return "child";
+  return existing.startsWith(`${candidate}/`) ? "parent" : null;
+}
+
+export function findArtistPathConflict(candidatePath: string, artistId?: string | number | null, artistMbId?: string | null): ArtistPathConflict | null {
+  const ignoreCase = libraryRootsIgnoreCase();
   const artists = db.prepare(`
     SELECT
       metadata.id AS metadata_id,
@@ -146,19 +162,7 @@ export function findArtistPathConflict(candidatePath: string, artistId?: string 
       continue;
     }
 
-    const normalizedExisting = normalizeComparablePath(existingPath);
-    if (!normalizedExisting) {
-      continue;
-    }
-
-    let relation: ArtistPathConflict["relation"] | null = null;
-    if (normalizedExisting === normalizedCandidate) {
-      relation = "same";
-    } else if (normalizedCandidate.startsWith(`${normalizedExisting}/`)) {
-      relation = "child";
-    } else if (normalizedExisting.startsWith(`${normalizedCandidate}/`)) {
-      relation = "parent";
-    }
+    const relation = artistPathRelation(candidatePath, existingPath, ignoreCase);
 
     if (relation) {
       return {
@@ -311,7 +315,7 @@ export function ensureEmptyArtistFoldersIfEnabled(relativeArtistPath: string): s
     return [];
   }
 
-  const normalizedArtistPath = normalizeArtistFolderInput(relativeArtistPath);
+  const normalizedArtistPath = storedArtistFolder(relativeArtistPath);
   const filtering = Config.getFilteringConfig();
   const roots = Array.from(new Set([
     Config.getMusicPath(),

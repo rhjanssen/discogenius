@@ -206,6 +206,29 @@ test("an embedded MP4 thumbnail survives the post-import metadata rewrite", {
     }
 });
 
+test("the Mutagen cover fallback keeps the ID3 version of an MP3", {
+    skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0
+        || spawnSync("python", ["-c", "import mutagen"], { windowsHide: true }).status !== 0,
+}, () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-id3-version-"));
+    const cover = path.join(folder, "cover.jpg");
+    try {
+        const picture = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=green:s=64x64", "-frames:v", "1", cover]);
+        assert.equal(picture.status, 0, String(picture.stderr));
+        for (const version of [3, 4]) {
+            const audio = path.join(folder, `v2${version}.mp3`);
+            const encoded = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-metadata", "title=x",
+                "-id3v2_version", String(version), audio]);
+            assert.equal(encoded.status, 0, String(encoded.stderr));
+            const written = spawnSync("python", [path.resolve("src/services/mediafiles/mutagen-cover-bridge.py"), "cover", audio, cover]);
+            assert.equal(written.status, 0, String(written.stderr));
+            assert.equal(fs.readFileSync(audio)[3], version);
+        }
+    } finally {
+        fs.rmSync(folder, { recursive: true, force: true });
+    }
+});
+
 test("audio cover replacement preserves M4A MusicBrainz metadata", {
     skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0
         || spawnSync("python", ["-c", "import mutagen"], { windowsHide: true }).status !== 0,

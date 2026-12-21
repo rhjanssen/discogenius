@@ -48,7 +48,7 @@ import { libraryMetadataBackfillService, type MetadataFillResult } from "./libra
 import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurrent.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
 import { shouldRematchUnmatchedFiles, type ScanFileFilter } from "./scan-file-filter.js";
-import { isCaseInsensitivePath, parseProviderFilenameToken } from "./path-utils.js";
+import { isCaseInsensitivePath, normalizeResolvedPath, parseProviderFilenameToken, unicodeSpellings } from "./path-utils.js";
 import { resolveVideoLibraryIds, selectLibraryVideo } from "../music/library-video-monitoring.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
@@ -351,23 +351,27 @@ function usesNestedArtistFolders(): boolean {
 // Disk Scan Service
 // ============================================================================
 
-/** A linked track or extra at the same path, including a case-only
- * difference, must not also occupy UnmappedFiles. The row is the
- * duplicate; the file on disk stays. */
+/** A linked track or extra at the same path, also in another Unicode form or
+ * another case, must not also occupy UnmappedFiles. The row is the duplicate;
+ * the file on disk stays. */
 export function linkedLibraryPathExists(filePath: string): boolean {
-    const exact = path.resolve(filePath);
-    const folded = exact.replace(/\\/g, "/").toLowerCase();
-    return Boolean(db.prepare(`
-        SELECT 1 FROM TrackFiles
-        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
-        UNION ALL SELECT 1 FROM ExtraFiles
-        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
-        UNION ALL SELECT 1 FROM MetadataFiles
-        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
-        UNION ALL SELECT 1 FROM LyricFiles
-        WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = ?
+    const exact = JSON.stringify(unicodeSpellings(path.resolve(filePath)));
+    const linked = db.prepare(`
+        SELECT 1 FROM TrackFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
+        UNION ALL SELECT 1 FROM ExtraFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
+        UNION ALL SELECT 1 FROM MetadataFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
+        UNION ALL SELECT 1 FROM LyricFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
         LIMIT 1
-    `).get(exact, folded, exact, folded, exact, folded, exact, folded));
+    `).get({ exact });
+    if (linked) return true;
+    const folded = path.resolve(filePath).replace(/\\/g, "/").toLowerCase();
+    return Boolean(db.prepare(`
+        SELECT 1 FROM TrackFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
+        UNION ALL SELECT 1 FROM ExtraFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
+        UNION ALL SELECT 1 FROM MetadataFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
+        UNION ALL SELECT 1 FROM LyricFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
+        LIMIT 1
+    `).get({ folded }));
 }
 
 /**
@@ -1159,29 +1163,7 @@ export class DiskScanService {
         // Collect all existing file paths for this artist (for quick lookup).
         // Duplicate extras are re-evaluated every scan so a later matcher fix
         // can promote them to TrackFiles instead of leaving a wrong extra.
-        class ExistingPathTracker {
-            private readonly exact = new Set<string>();
-            private readonly folded = new Map<string, string>();
-
-            add(filePath: string): void {
-                const resolved = path.resolve(filePath);
-                this.exact.add(resolved);
-                if (isCaseInsensitivePath(resolved)) {
-                    this.folded.set(resolved.toLowerCase(), resolved);
-                }
-            }
-
-            has(filePath: string): boolean {
-                const resolved = path.resolve(filePath);
-                if (this.exact.has(resolved)) return true;
-                if (isCaseInsensitivePath(resolved)) {
-                    return this.folded.has(resolved.toLowerCase());
-                }
-                return false;
-            }
-        }
-
-        const existingPaths = new ExistingPathTracker();
+        const existingPaths = new Set<string>();
         const metadataId = resolveArtistMetadataId(artistId);
         const sidecarArtistKey = resolveArtistMbid(artistId) ?? (metadataId != null ? String(metadataId) : artistId);
         const trackArtistKey = metadataId != null ? String(metadataId) : artistId;
@@ -1198,7 +1180,7 @@ export class DiskScanService {
                 library_root: string;
             }>;
             for (const row of rows) {
-                existingPaths.add(path.resolve(resolveStoredLibraryPath({
+                existingPaths.add(normalizeResolvedPath(resolveStoredLibraryPath({
                     filePath: row.file_path,
                     libraryRoot: row.library_root,
                     relativePath: row.relative_path,
@@ -1357,7 +1339,7 @@ export class DiskScanService {
                         }
 
                         const resolved = path.resolve(filePath);
-                        if (existingPaths.has(resolved) || db.prepare("SELECT 1 FROM TrackFiles WHERE file_path = ? LIMIT 1").get(resolved)) {
+                        if (existingPaths.has(normalizeResolvedPath(resolved)) || db.prepare("SELECT 1 FROM TrackFiles WHERE file_path = ? LIMIT 1").get(resolved)) {
                             pendingUnmappedClears.push({
                                 filePath: resolved,
                                 caseInsensitive: isCaseInsensitivePath(resolved),
@@ -1580,7 +1562,7 @@ export class DiskScanService {
                                         }, "scan:index-duplicate");
                                         unmappedReason = null;
                                         if (!wasRegistered) indexed++;
-                                        existingPaths.add(resolved);
+                                        existingPaths.add(normalizeResolvedPath(resolved));
                                     }
                                 } else if (metadataMatch) {
                                     match = {
@@ -1734,7 +1716,7 @@ export class DiskScanService {
                     }, "scan:index-state");
 
                     indexed++;
-                    existingPaths.add(resolved);
+                    existingPaths.add(normalizeResolvedPath(resolved));
 
                     // Cleanup any existing unmapped_file record for this path
                     const isInsensitive = isCaseInsensitivePath(resolved);

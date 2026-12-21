@@ -2580,7 +2580,7 @@ export class AudioTagService {
     const isFlac = [".flac", ".ogg", ".oga", ".opus"].includes(ext);
     // WAV and classic AIFF store the same ID3v2 frames as MP3/AAC.
     const isId3 = [".mp3", ".aac", ".wav", ".aif", ".aiff"].includes(ext);
-    const isM4a = ext === ".m4a" || ext === ".mp4";
+    const isM4a = [".m4a", ".mp4", ".m4v"].includes(ext);
     const isWma = ext === ".wma";
     const isApe = ext === ".ape";
 
@@ -3552,7 +3552,7 @@ export class AudioTagService {
           key: "itunesadvisory",
           label: "iTunes Advisory",
           ffmpegKey: "ITUNESADVISORY",
-          targetValue: String(Number(row.media_explicit) ? 1 : 2),
+          targetValue: Number(row.media_explicit) ? "1" : "0",
           aliases: ["itunesadvisory", "rtng", "rating"],
         });
       }

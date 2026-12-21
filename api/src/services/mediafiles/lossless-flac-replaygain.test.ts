@@ -247,17 +247,18 @@ test("the FLAC carries every Picard freeform field, multi-values, lyrics and the
   assert.equal(common.picture?.length, 1);
 });
 
-test("synchronized ID3 lyrics are carried as LRC text in preference to the plain ones", needsFlac, async () => {
+test("synchronized ID3 lyrics and production credits are carried to FLAC", needsFlac, async () => {
   const source = path.join(tempDir, "carry", "synced.aiff");
   tone(source, { frequency: 330, volume: 0.5, codec: [] });
   execFileSync("python3", ["-c", `
 import sys
 from mutagen.aiff import AIFF
-from mutagen.id3 import USLT, SYLT
+from mutagen.id3 import USLT, SYLT, TIPL
 audio = AIFF(sys.argv[1])
 audio.add_tags()
 audio.tags.add(USLT(encoding=3, lang="eng", desc="", text="hello\\nworld"))
 audio.tags.add(SYLT(encoding=3, lang="eng", format=2, type=1, desc="", text=[("hello", 1000), ("world", 62500)]))
+audio.tags.add(TIPL(encoding=3, people=[["producer", "Mark Crew"], ["mix", "Dan Smith"]]))
 audio.save()
 `, source]);
   const flac = path.join(tempDir, "carry", "synced.flac");
@@ -265,7 +266,10 @@ audio.save()
 
   await carryMediaTags(source, flac);
 
-  assert.deepEqual((await vorbisFields(flac)).get("LYRICS"), ["[00:01.00]hello\n[01:02.50]world"]);
+  const carried = await vorbisFields(flac);
+  assert.deepEqual(carried.get("LYRICS"), ["[00:01.00]hello\n[01:02.50]world"]);
+  assert.deepEqual(carried.get("PRODUCER"), ["Mark Crew"]);
+  assert.deepEqual(carried.get("MIXER"), ["Dan Smith"]);
 });
 
 test("lossy AAC and a multichannel E-AC-3 (Atmos) stream are left untouched", async () => {

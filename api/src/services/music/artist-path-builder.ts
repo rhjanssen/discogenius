@@ -1,4 +1,4 @@
-import { normalizeArtistFolderInput, resolveArtistFolderFromTemplate } from "./artist-paths.js";
+import { storedArtistFolder, resolveArtistFolderFromTemplate } from "./artist-paths.js";
 
 type ArtistPathBuilderArtist = {
   id?: string | number | null;
@@ -12,7 +12,7 @@ export class ArtistPathBuilder {
     const existingPath = String(artist.path || "").trim();
 
     if (useExistingRelativeFolder && existingPath) {
-      return normalizeArtistFolderInput(existingPath);
+      return storedArtistFolder(existingPath);
     }
 
     return resolveArtistFolderFromTemplate({

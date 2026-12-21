@@ -60,7 +60,7 @@ def replace_cover(media_path: str, cover_path: str) -> None:
             tags = ID3()
         tags.delall("APIC")
         tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover (front)", data=data))
-        tags.save(media_path, v2_version=3)
+        tags.save(media_path, v2_version=3 if tags.version < (2, 4, 0) else 4)
         # Ensure Mutagen can still parse the audio after the in-place ID3 write.
         MP3(media_path)
         return

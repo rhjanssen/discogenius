@@ -341,6 +341,42 @@ test("moveArtist rejects overlapping artist folders", () => {
   );
 });
 
+test("moveArtist rejects a folder inside or around the artist's own folder", () => {
+  seedArtistTrack({ artistPath: "Pop/Artist One" });
+  for (const target of ["Pop/Artist One/Archive", "Pop"]) {
+    assert.throws(
+      () => moveArtistServiceModule.MoveArtistService.moveArtist({ artistId: "artist-one-mbid", path: target, moveFiles: true }),
+      validationModule.RequestValidationError,
+    );
+  }
+  const stored = dbModule.db.prepare("SELECT path FROM LibraryArtists").pluck().get();
+  assert.equal(stored, "Pop/Artist One");
+});
+
+test("a second artist can't take a folder that differs only by case when the library ignores case", async () => {
+  const { setCaseSensitivityOverride } = await import("./path-utils.js");
+  const { findArtistPathConflict } = await import("../music/artist-paths.js");
+  seedArtistTrack({ artistPath: "Bastille" });
+  const root = configModule.Config.getMusicPath();
+  try {
+    setCaseSensitivityOverride(root, false);
+    assert.equal(findArtistPathConflict("BASTILLE"), null);
+    setCaseSensitivityOverride(root, true);
+    assert.equal(findArtistPathConflict("BASTILLE")?.relation, "same");
+  } finally {
+    setCaseSensitivityOverride(root, null);
+  }
+});
+
+test("moving a stored folder uses its exact name, not a cleaned-up one", () => {
+  seedArtistTrack({ artistPath: "R.E.M." });
+  const result = moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
+    artistId: "artist-one-mbid", sourcePath: "R.E.M.", destinationPath: "REM",
+  });
+  assert.equal(result.movedRoots, 1);
+  assert.equal(fs.existsSync(path.join(configModule.Config.getMusicPath(), "REM", "Album One")), true);
+});
+
 test("executeMoveArtistJob does not copy+delete the source folder when renameSync fails with a non-EXDEV error", (t) => {
   const seeded = seedArtistTrack({ artistPath: "Old Artist" });
   moveArtistServiceModule.MoveArtistService.moveArtist({

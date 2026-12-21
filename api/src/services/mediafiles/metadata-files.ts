@@ -6,6 +6,7 @@ import { streamingProviderManager } from "../providers/index.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";
 import { getLyricsForProviderMedia } from "../extras/lyrics/lyric-service.js";
 import { resolveFfmpegBinary } from "./audioUtils.js";
+import { mediaRewritePath } from "./media-file-rewrite.js";
 import {
     mediaCoverIdentityFromLocalUrl,
     normalizeArtworkUrl,
@@ -96,6 +97,9 @@ export function cleanProviderText(text: string): string {
 
 function escapeXml(value: unknown): string {
     return String(value ?? "")
+        // XML 1.0 has no spelling for these; one of them makes a player reject the whole file.
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -128,6 +132,18 @@ function xmlUniqueId(type: string, value: unknown, isDefault = false): string | 
     return `  <uniqueid type="${escapeXml(type)}" default="${isDefault ? "true" : "false"}">${escapeXml(text)}</uniqueid>`;
 }
 
+/** A crash leaves the old sidecar or none, never half of one. */
+function writeFileInPlace(outputPath: string, content: string | Uint8Array): void {
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    const temporaryPath = mediaRewritePath(outputPath);
+    try {
+        fs.writeFileSync(temporaryPath, content);
+        fs.renameSync(temporaryPath, outputPath);
+    } finally {
+        fs.rmSync(temporaryPath, { force: true });
+    }
+}
+
 function writeXmlFile(outputPath: string, xml: string): boolean {
     if (fs.existsSync(outputPath)) {
         try {
@@ -139,8 +155,7 @@ function writeXmlFile(outputPath: string, xml: string): boolean {
             /* best effort */
         }
     }
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    fs.writeFileSync(outputPath, xml, 'utf-8');
+    writeFileInPlace(outputPath, xml);
     return true;
 }
 
@@ -387,8 +402,7 @@ async function downloadProviderArtwork(
     }
 
     const buffer = await response.arrayBuffer();
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    fs.writeFileSync(outputPath, Buffer.from(buffer));
+    writeFileInPlace(outputPath, Buffer.from(buffer));
 
     console.log(`✅ [METADATA] ${label} saved: ${outputPath}`);
     return true;
@@ -706,9 +720,10 @@ export async function saveArtistNfoFile(
         xmlElement("title", localArtist.name),
         xmlElement("name", localArtist.name),
         xmlElement("sorttitle", localArtist.sort_name || localArtist.name),
+        xmlElement("sortname", localArtist.sort_name || localArtist.name),
         xmlElement("biography", bioText),
         xmlElement("outline", bioText),
-        xmlElement("musicbrainzartistid", localArtist?.mbid),
+        xmlElement("musicBrainzArtistID", localArtist?.mbid),
         xmlUniqueId("MusicBrainzArtist", localArtist?.mbid, true),
         ...providerIds.map((entry) => xmlUniqueId(`${entry.provider}Artist`, entry.provider_id)),
         ...albums.map((album) => {
