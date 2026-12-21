@@ -19,10 +19,13 @@ vi.mock("@/providers/themeContext", () => ({
   }),
 }));
 
+const queueStatus = vi.hoisted(() => ({ downloadsDisabled: false }));
+
 vi.mock("@/hooks/useQueueStatus", () => ({
   useQueueStatus: () => ({
     stats: { downloading: 0, pending: 0, completed: 0, failed: 0 },
     isPaused: false,
+    downloadsDisabled: queueStatus.downloadsDisabled,
     pauseQueue: vi.fn(),
     resumeQueue: vi.fn(),
   }),
@@ -91,6 +94,7 @@ vi.mock("./ManualImportTab", () => ({
 import Dashboard from "./Dashboard";
 
 afterEach(() => {
+  queueStatus.downloadsDisabled = false;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -105,7 +109,7 @@ describe("Dashboard", () => {
       <QueryClientProvider client={queryClient}>
         <FluentProvider theme={webLightTheme}>
           <MemoryRouter initialEntries={["/activity/queue"]}>
-            <Dashboard initialTab="queue" />
+            <Dashboard tab="queue" />
           </MemoryRouter>
         </FluentProvider>
       </QueryClientProvider>,
@@ -128,12 +132,46 @@ describe("Dashboard", () => {
       <QueryClientProvider client={queryClient}>
         <FluentProvider theme={webLightTheme}>
           <MemoryRouter initialEntries={["/unmapped"]}>
-            <Dashboard initialTab="manualImport" />
+            <Dashboard tab="manualImport" />
           </MemoryRouter>
         </FluentProvider>
       </QueryClientProvider>,
     );
 
     expect(screen.getByTestId("manual-import-tab-panel")).toBeTruthy();
+  });
+
+  function renderDashboard(tab: "queue" | "activity" | "manualImport", path: string) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FluentProvider theme={webLightTheme}>
+          <MemoryRouter initialEntries={[path]}>
+            <Dashboard tab={tab} />
+          </MemoryRouter>
+        </FluentProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("names the page after the nav entry and the tabs after the nav leaves", () => {
+    renderDashboard("activity", "/activity/history");
+    expect(screen.getByRole("heading", { level: 1, name: "Activity" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "History", selected: true })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Unmapped Files" })).toBeTruthy();
+    cleanup();
+
+    renderDashboard("manualImport", "/unmapped");
+    expect(screen.getByRole("heading", { level: 1, name: "Unmapped Files" })).toBeTruthy();
+  });
+
+  it("disables Pause downloads with the reason when this server never downloads", () => {
+    queueStatus.downloadsDisabled = true;
+    renderDashboard("queue", "/activity/queue");
+
+    const pause = screen.getByRole("button", { name: "Pause downloads" });
+    expect(pause.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Downloads are disabled")).toBeTruthy();
+    expect(screen.getByText(/DISCOGENIUS_DISABLE_DOWNLOADS=1/)).toBeTruthy();
   });
 });

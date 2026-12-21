@@ -1,3 +1,4 @@
+import path from "node:path";
 import type {
   AccountConfigContract,
   CatalogConfigContract,
@@ -20,6 +21,7 @@ import {
   parsePublicAppConfigContract,
   parseQualityConfigContract,
 } from "./config.js";
+import { LIBRARY_PATH_ENV_VARIABLES, LIBRARY_PATH_KEYS, type LibraryPathKey } from "./config.js";
 import { expectRecord } from "./runtime.js";
 import { RequestValidationError } from "../utils/request-validation.js";
 
@@ -252,8 +254,20 @@ export function parseCatalogConfigUpdate(
 export function parsePathConfigUpdate(
   value: unknown,
   current: PathConfigContract,
+  envOverriddenKeys: readonly LibraryPathKey[],
 ): Partial<PathConfigContract> {
-  return parsePartialUpdate(value, current, PATH_UPDATE_KEYS, parsePathConfigContract, "Path config update");
+  const updates = parsePartialUpdate(value, current, PATH_UPDATE_KEYS, parsePathConfigContract, "Path config update");
+  for (const key of LIBRARY_PATH_KEYS) {
+    const next = updates[key];
+    if (next === undefined || next === current[key]) continue;
+    if (envOverriddenKeys.includes(key)) {
+      throw new RequestValidationError(`${key} is set by the ${LIBRARY_PATH_ENV_VARIABLES[key]} environment variable and cannot be changed here`);
+    }
+    if (!path.isAbsolute(next)) {
+      throw new RequestValidationError(`${key} must be an absolute path`);
+    }
+  }
+  return updates;
 }
 
 export function parseNamingConfigUpdate(

@@ -654,6 +654,8 @@ function ensureLibraryLookupIndexes(): void {
       ON Tracks(album_edition_id, recording_id);
     CREATE INDEX IF NOT EXISTS idx_tracks_title
       ON Tracks(title, mbid);
+    CREATE INDEX IF NOT EXISTS idx_tracks_updated
+      ON Tracks(updated_at, id);
     CREATE INDEX IF NOT EXISTS idx_albums_release_date
       ON Albums((first_release_date IS NULL), first_release_date DESC, id);
     CREATE INDEX IF NOT EXISTS idx_download_queue_unclaimed_provider
@@ -1019,6 +1021,7 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   schemaDb.exec("CREATE INDEX idx_track_files_artist_metadata ON TrackFiles(artist_metadata_id)");
   schemaDb.exec("CREATE INDEX idx_tracks_edition_recording ON Tracks(album_edition_id, recording_id)");
   schemaDb.exec("CREATE INDEX idx_tracks_title ON Tracks(title, mbid)");
+  schemaDb.exec("CREATE INDEX idx_tracks_updated ON Tracks(updated_at, id)");
   schemaDb.exec("CREATE INDEX idx_albums_release_date ON Albums((first_release_date IS NULL), first_release_date DESC, id)");
   ensureLibraryFileCounters(schemaDb);
 }

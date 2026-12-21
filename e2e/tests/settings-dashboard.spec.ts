@@ -166,7 +166,7 @@ test.describe('Dashboard page', () => {
 
   test('renders dashboard with stats', async ({ page }) => {
     await expect(page.locator('main')).toBeVisible();
-    await expect(page.getByRole('main').getByText('Dashboard', { exact: true })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('heading', { level: 1, name: 'Activity' })).toBeVisible();
     await expect(page.getByText('Artists', { exact: true })).toBeVisible();
     await expect(page.getByText('Albums', { exact: true })).toBeVisible();
     await expect(page.getByText('Tracks', { exact: true })).toBeVisible();

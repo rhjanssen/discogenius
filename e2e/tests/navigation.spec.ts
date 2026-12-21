@@ -40,7 +40,7 @@ test.describe('App shell & navigation', () => {
 
     // Layout should have nav drawer, search, and primary IA destinations
     await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
-    const searchBox = page.getByRole('searchbox', { name: /search/i });
+    const searchBox = page.getByRole('combobox', { name: /search/i });
     await expect(searchBox).toBeVisible();
 
     // Settings link should be accessible
@@ -106,7 +106,7 @@ test.describe('App shell & navigation', () => {
     const routes: Array<{ path: string; text: string | RegExp }> = [
       { path: '/', text: /Artists|Albums|Tracks|Videos|Your library is empty/i },
       { path: '/library', text: /Artists|Albums|Tracks|Videos|Your library is empty/i },
-      { path: '/dashboard', text: 'Dashboard' },
+      { path: '/dashboard', text: 'Activity' },
       { path: '/settings', text: 'Settings' },
       // NOTE: the dedicated /search route was removed in 2.0.4 — search now lives
       // in the persistent nav bar, so there is no standalone /search page to test.

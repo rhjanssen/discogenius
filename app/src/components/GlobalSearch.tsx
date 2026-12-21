@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+    useId,
     SearchBox,
     Button,
     Spinner,
@@ -311,6 +312,9 @@ const useStyles = makeStyles({
             gridTemplateColumns: "120px 2fr 1.5fr",
         },
     },
+    gridResult: {
+        display: "contents",
+    },
     rowImageSquare: {
         width: "40px",
         height: "40px",
@@ -414,6 +418,8 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
     const [downloadingItems, setDownloadingItems] = useState<Set<string>>(new Set());
     const [resultsLayout, setResultsLayout] = useState<{ maxHeight: number; top: number; left: number; width: number } | null>(null);
     const searchRef = useRef<HTMLDivElement>(null);
+    const resultsRef = useRef<HTMLDivElement>(null);
+    const resultsId = useId("global-search-results");
     const navigate = useNavigate();
     const location = useLocation();
     const { toast } = useToast();
@@ -693,14 +699,15 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
 
         if (type === "album") {
             return (
-                <MediaCard
-                    key={item.providerId}
-                    onClick={() => handleItemClick(item)}
-                    imageUrl={mediaCoverSrc(item)}
-                    alt={item.name}
-                    title={item.name}
-                    subtitle={subtitle}
-                />
+                <div key={item.providerId} className={styles.gridResult} data-search-result>
+                    <MediaCard
+                        onClick={() => handleItemClick(item)}
+                        imageUrl={mediaCoverSrc(item)}
+                        alt={item.name}
+                        title={item.name}
+                        subtitle={subtitle}
+                    />
+                </div>
             );
         }
 
@@ -708,6 +715,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
             <Card
                 key={item.providerId}
                 className={styles.artistCard}
+                data-search-result
             >
                 <button
                     type="button"
@@ -757,6 +765,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
             <div
                 key={item.providerId}
                 className={styles.detailedRow}
+                data-search-result
             >
                 <button
                     type="button"
@@ -767,20 +776,14 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                     onClick={() => handleItemClick(item)}
                     aria-label={`Select ${item.type} ${item.name}`}
                 >
-                    {imageUrl ? (
-                        <img
-                            src={imageUrl}
-                            alt=""
-                            className={isVideo ? styles.rowImageVideo : styles.rowImageSquare}
-                        />
-                    ) : (
-                        <Avatar
-                            name={item.name}
-                            shape="square"
-                            size={isVideo ? 48 : 40}
-                            className={isVideo ? styles.rowImageVideo : styles.rowImageSquare}
-                        />
-                    )}
+                    {/* Avatar falls back to initials when the artwork is missing or fails to load. */}
+                    <Avatar
+                        image={imageUrl ? { src: imageUrl } : undefined}
+                        name={item.name}
+                        shape="square"
+                        size={isVideo ? 48 : 40}
+                        className={isVideo ? styles.rowImageVideo : styles.rowImageSquare}
+                    />
 
                     <div className={styles.itemInfo}>
                         <Body1 className={styles.rowTitleText}>
@@ -930,6 +933,32 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
         );
     };
 
+    // Combobox with a dialog popup: arrows move real focus between each
+    // result's primary action, so the row's own buttons keep working.
+    const focusSearchInput = () => searchRef.current?.querySelector("input")?.focus();
+    const resultPrimaryActions = () => Array.from(
+        resultsRef.current?.querySelectorAll<HTMLElement>("[data-search-result]") ?? [],
+        (entry) => entry.querySelector<HTMLElement>("button, a[href]"),
+    ).filter((action): action is HTMLElement => action !== null);
+    const handleResultsKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            focusSearchInput();
+            return;
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const actions = resultPrimaryActions();
+        const current = actions.findIndex((action) => action.closest("[data-search-result]")?.contains(event.target as Node));
+        if (current === -1) return;
+        event.preventDefault();
+        const next = current + (event.key === "ArrowDown" ? 1 : -1);
+        if (next < 0) {
+            focusSearchInput();
+        } else {
+            actions[Math.min(next, actions.length - 1)].focus();
+        }
+    };
+
     const getTopResult = () => (
         searchResults.artists[0]
         || searchResults.albums[0]
@@ -945,7 +974,20 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                 dismiss={{ "aria-label": "Clear search" }}
                 value={searchQuery}
                 onChange={(_e, data) => setSearchQuery(data.value)}
+                role="combobox"
+                aria-expanded={isOpen}
+                aria-haspopup="dialog"
+                aria-controls={isOpen ? resultsId : undefined}
+                aria-autocomplete="list"
                 onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && isOpen) {
+                        const first = resultPrimaryActions()[0];
+                        if (first) {
+                            e.preventDefault();
+                            first.focus();
+                        }
+                        return;
+                    }
                     if (e.key === 'Enter') {
                         if (!searchQuery.trim()) return;
                         const topResult = getTopResult();
@@ -966,9 +1008,12 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
             {isOpen && (
                 <Card
                     {...acrylicTransientAttribute}
+                    ref={resultsRef}
+                    id={resultsId}
                     className={styles.resultsContainer}
                     role="dialog"
                     aria-label="Search results"
+                    onKeyDown={handleResultsKeyDown}
                     style={resultsLayout
                         ? {
                             top: `${resultsLayout.top}px`,

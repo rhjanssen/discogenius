@@ -37,7 +37,7 @@ test.describe("Adaptive shell navigation", () => {
     for (const label of ["Wanted", "Discover", "Playlists"]) {
       await expect(nav.getByText(label, { exact: true })).toHaveCount(0);
     }
-    await expect(page.getByRole("searchbox", { name: /search/i })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: /search/i })).toBeVisible();
     await expect(page.getByRole("button", { name: "Back" })).toHaveCount(0);
 
     await nav.getByRole("button", { name: /^Activity/ }).click();
@@ -60,7 +60,7 @@ test.describe("Adaptive shell navigation", () => {
     await page.goto(`${baseURL}/`, { waitUntil: "domcontentloaded" });
 
     const nav = primaryNav(page);
-    await expect(page.getByRole("searchbox", { name: /search/i })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: /search/i })).toBeVisible();
     const box = await nav.boundingBox();
     expect(box?.width).toBeLessThanOrEqual(64);
 
@@ -88,12 +88,12 @@ test.describe("Adaptive shell navigation", () => {
     await page.goto(`${baseURL}/`, { waitUntil: "domcontentloaded" });
 
     await expect(primaryNav(page)).toHaveCount(0);
-    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: /search artists/i })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Search" }).click();
-    await expect(page.getByRole("searchbox", { name: /search/i })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: /search/i })).toBeVisible();
     await page.getByRole("button", { name: "Close search" }).click();
-    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: /search artists/i })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Toggle navigation" }).click();
     const nav = primaryNav(page);

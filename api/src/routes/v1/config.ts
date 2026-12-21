@@ -30,7 +30,7 @@ import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "
 import { applyLibrarySettingsFromConfig } from "../../services/music/library-settings-sync.js";
 
 const { Client: PgClient } = pg;
-import type { MediaServersConfigContract, PublicAppConfigContract } from "../../contracts/config.js";
+import type { LibraryPathKey, MediaServersConfigContract, PathSettingsContract, PublicAppConfigContract } from "../../contracts/config.js";
 import { previewNamingConfig, validateNamingConfig } from "../../services/config/naming.js";
 
 import {
@@ -419,8 +419,11 @@ router.post("/naming", async (req, res) => {
 
 router.get("/path", (_, res) => {
   try {
-    const config = getConfigSection("path");
-    res.json(config);
+    const response: PathSettingsContract = {
+      ...getConfigSection("path"),
+      env_overrides: Config.getLibraryPathEnvOverrides(),
+    };
+    res.json(response);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -429,7 +432,11 @@ router.get("/path", (_, res) => {
 router.post("/path", async (req, res) => {
   try {
     const previousLayout = getConfigSection("path").video_folder_layout;
-    const updates = parsePathConfigUpdate(getObjectBody(req.body), getConfigSection("path"));
+    const updates = parsePathConfigUpdate(
+      getObjectBody(req.body),
+      getConfigSection("path"),
+      Object.keys(Config.getLibraryPathEnvOverrides()) as LibraryPathKey[],
+    );
     const commandId = await runConfigUserWrite(() => {
       updateConfig("path", updates);
       if (

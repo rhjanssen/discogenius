@@ -273,6 +273,40 @@ function getTrackOrderBy(sort: SortableTrackField, dir: "ASC" | "DESC"): string 
   }
 }
 
+// Unfiltered monitored pages walk one ordered index and probe the library
+// index per row, so a deep OFFSET skips index entries instead of joined rows.
+// Ties break on the walked key so the index order is the page order.
+function getTrackLibraryIndexCandidateSql(sort: SortableTrackField, dir: "ASC" | "DESC"): string {
+  const reverse = dir === "ASC" ? "DESC" : "ASC";
+  switch (sort) {
+    case "popularity":
+      return `
+        SELECT tli.track_id AS id
+        FROM TrackLibraryIndex tli INDEXED BY idx_track_library_popularity
+        ORDER BY tli.popularity ${dir}, tli.track_id ${reverse}`;
+    case "name":
+      return `
+        SELECT track.id
+        FROM Tracks track INDEXED BY idx_tracks_title
+        WHERE track.id IN (SELECT track_id FROM TrackLibraryIndex)
+        ORDER BY track.title ${dir}, track.mbid ${dir}`;
+    case "scannedAt":
+      return `
+        SELECT track.id
+        FROM Tracks track INDEXED BY idx_tracks_updated
+        WHERE track.id IN (SELECT track_id FROM TrackLibraryIndex)
+        ORDER BY track.updated_at ${dir}, track.id ${dir}`;
+    case "releaseDate":
+    default:
+      return `
+        SELECT tli.track_id AS id
+        FROM Albums release_group INDEXED BY idx_albums_release_date
+        CROSS JOIN AlbumEditions release ON release.release_group_id = release_group.id
+        CROSS JOIN TrackLibraryIndex tli ON tli.album_edition_id = release.id
+        ORDER BY (release_group.first_release_date IS NULL) ASC, release_group.first_release_date ${dir}, release_group.id ASC, tli.track_id ASC`;
+  }
+}
+
 function getTrackFromSql(selectClause: string, whereClause: string, driveFrom: "tracks" | "albums" | "trackLibraryIndex" = "tracks"): string {
   if (driveFrom === "albums") {
     return `
@@ -1099,14 +1133,16 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
         ) ${dir}, COALESCE(artist.popularity, 0) ${dir}, track.mbid ASC`
     : orderBy;
 
-  const candidateSql = `
-    ${getTrackFromSql("track.id, track.mbid", whereClause, driveFrom)}
+  const candidateSql = useTrackLibraryIndex && !hasFilters
+    ? `${getTrackLibraryIndexCandidateSql(sort, dir)} LIMIT ? OFFSET ?`
+    : `
+    ${getTrackFromSql("track.id", whereClause, driveFrom)}
     ${candidateOrderBy}
     LIMIT ? OFFSET ?
   `;
   const candidateParams = [...params, input.limit, input.offset];
   const candidates = db.prepare(candidateSql)
-    .all(...candidateParams) as Array<{ id: number; mbid: string }>;
+    .all(...candidateParams) as Array<{ id: number }>;
   const candidateIds = candidates.map((candidate) => candidate.id);
   const candidateMarks = candidateIds.map(() => "?").join(", ");
   const detailRows = candidateIds.length === 0 ? [] : db.prepare(`

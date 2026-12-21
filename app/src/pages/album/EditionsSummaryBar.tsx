@@ -4,6 +4,7 @@ import {
   Text,
   makeStyles,
   tokens,
+  useRestoreFocusTarget,
 } from "@fluentui/react-components";
 import { Edit20Regular } from "@fluentui/react-icons";
 import type { ReleaseGroupAvailability } from "@/hooks/useAlbumPage";
@@ -84,6 +85,7 @@ export function EditionsSummaryBar({
   onOpenDialog,
 }: EditionsSummaryBarProps) {
   const styles = useStyles();
+  const restoreFocusTarget = useRestoreFocusTarget();
 
   if (isLoading && !availability) {
     return (
@@ -130,6 +132,7 @@ export function EditionsSummaryBar({
           appearance="secondary"
           icon={<Edit20Regular />}
           onClick={onOpenDialog}
+          {...restoreFocusTarget}
         >
           Edit
         </Button>

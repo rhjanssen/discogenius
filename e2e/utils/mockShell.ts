@@ -55,6 +55,7 @@ export const mockQueueHistoryResponse = {
 
 export const mockQueueStatus = {
   isPaused: false,
+  downloadsDisabled: false,
   processing: false,
   stats: [],
 };

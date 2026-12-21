@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Button, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { Button, makeStyles, mergeClasses, tokens, useRestoreFocusTarget } from "@fluentui/react-components";
 import {
   ArrowDownload24Regular,
   Eye24Regular,
@@ -70,6 +70,7 @@ export function TrackRowActions({
   className,
 }: TrackRowActionsProps) {
   const styles = useStyles();
+  const restoreFocusTarget = useRestoreFocusTarget();
 
   return (
     <div className={mergeClasses(styles.root, className)}>
@@ -120,6 +121,7 @@ export function TrackRowActions({
             icon={<Info24 />}
             size="small"
             onClick={onShowInfo}
+            {...restoreFocusTarget}
           />
         </AppTooltip>
       ) : showDownload ? (

@@ -1050,6 +1050,7 @@ export class DownloadQueueQueryService {
 
     return {
       ...status,
+      downloadsDisabled: process.env.DISCOGENIUS_DISABLE_DOWNLOADS === "1",
       stats,
     };
   }

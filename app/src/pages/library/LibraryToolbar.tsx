@@ -208,7 +208,21 @@ function LibrarySortMenu({
   };
 
   return (
-    <Menu>
+    <Menu
+      checkedValues={{
+        sortBy: [sortBy],
+        sortDirection: [sortDirection],
+      }}
+      onCheckedValueChange={(_, data) => {
+        if (data.name === "sortBy") {
+          const nextSort = data.checkedItems[0] as LibrarySortBy;
+          onSortByChange(nextSort);
+          onSortDirectionChange(nextSort === "name" ? "asc" : "desc");
+        } else if (data.name === "sortDirection") {
+          onSortDirectionChange(data.checkedItems[0] as LibrarySortDirection);
+        }
+      }}
+    >
       <MenuTrigger disableButtonEnhancement={Boolean(trigger)}>
         {trigger ?? (
           <Button
@@ -223,21 +237,7 @@ function LibrarySortMenu({
         )}
       </MenuTrigger>
       <MenuPopover>
-        <MenuList
-          checkedValues={{
-            sortBy: [sortBy],
-            sortDirection: [sortDirection],
-          }}
-          onCheckedValueChange={(_, data) => {
-            if (data.name === "sortBy") {
-              const nextSort = data.checkedItems[0] as LibrarySortBy;
-              onSortByChange(nextSort);
-              onSortDirectionChange(nextSort === "name" ? "asc" : "desc");
-            } else if (data.name === "sortDirection") {
-              onSortDirectionChange(data.checkedItems[0] as LibrarySortDirection);
-            }
-          }}
-        >
+        <MenuList>
           <MenuGroup>
             <MenuGroupHeader>Sort By</MenuGroupHeader>
             <MenuItemRadio name="sortBy" value="name">

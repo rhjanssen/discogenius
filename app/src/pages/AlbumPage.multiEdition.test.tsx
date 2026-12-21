@@ -182,6 +182,7 @@ const INERT_QUEUE_STATUS = {
   loading: false,
   stats: { pending: 0, downloading: 0, completed: 0, failed: 0, total: 0 },
   isPaused: true,
+  downloadsDisabled: false,
   progressByJobId: new Map(),
   progressByProviderId: new Map(),
   getProgress: () => undefined,

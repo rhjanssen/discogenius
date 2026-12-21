@@ -291,3 +291,43 @@ test("GET tracks filters selected offers and keeps remote quality separate from 
   }, wrongProvider);
   assert.equal(wrongProvider.body.total, 0);
 });
+
+test("GET monitored tracks pages popularity from the library index using the selected offer's popularity", async () => {
+  insertCanonicalTrackFixture();
+  const { db } = dbModule;
+  insertTidalPlan();
+  db.prepare(`
+    INSERT INTO Recordings (mbid, artist_mbid, title, length_ms, is_video, popularity)
+    VALUES ('recording-catalog-popular', 'artist-mbid', 'Catalog Popular Recording', 180000, 0, 50)
+  `).run();
+  db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms)
+    VALUES ('track-catalog-popular', 'release-mbid', 'recording-catalog-popular', 1, 2, '2', 'Catalog Popular Track', 180000)
+  `).run();
+  const { TrackLibraryIndexService } = await import("../services/music/track-library-index-service.js");
+  TrackLibraryIndexService.rebuild();
+
+  try {
+    const pageIds = async (dir: string, offset: string) => {
+      const res = createMockResponse();
+      await getRouteHandler("/", "get")({
+        query: { monitored: "true", sort: "popularity", dir, limit: "1", offset },
+      }, res);
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.total, 2);
+      return res.body.items.map((track: { id: string; popularity: number }) => [track.id, track.popularity]);
+    };
+
+    assert.deepEqual(
+      [...await pageIds("desc", "0"), ...await pageIds("desc", "1")],
+      [["track-mbid", 90], ["track-catalog-popular", 50]],
+    );
+    assert.deepEqual(
+      [...await pageIds("asc", "0"), ...await pageIds("asc", "1")],
+      [["track-catalog-popular", 50], ["track-mbid", 90]],
+    );
+  } finally {
+    db.prepare("DELETE FROM TrackLibraryIndex").run();
+    db.prepare("DELETE FROM TrackLibraryProjectionState").run();
+  }
+});
