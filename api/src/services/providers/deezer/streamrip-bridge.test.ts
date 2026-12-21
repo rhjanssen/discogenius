@@ -66,6 +66,7 @@ function resolveTrack(tracks: Record<string, unknown>): { url?: string; skipped?
 
 test("a Deezer track without media uses the replacement track Deezer names", () => {
   assert.deepEqual(resolveTrack({ 1: { FALLBACK: { SNG_ID: "2" } }, 2: { url: "https://cdn/2" } }), { url: "https://cdn/2" });
+  assert.deepEqual(resolveTrack({ 1: { status: 403, FALLBACK: { SNG_ID: "2" } }, 2: { url: "https://cdn/2" } }), { url: "https://cdn/2" });
   assert.deepEqual(resolveTrack({ 1: { error: "token refused", FALLBACK: { SNG_ID: "2" } }, 2: { url: "https://cdn/2" } }), { url: "https://cdn/2" });
 });
 
@@ -73,6 +74,7 @@ test("a Deezer track without media or replacement is skipped with its own reason
   assert.match(resolveTrack({ 1: {} }).skipped ?? "", /no media URL for this track/);
   assert.match(resolveTrack({ 1: { FALLBACK: { SNG_ID: "2" } }, 2: {} }).skipped ?? "", /no media URL for this track/);
   assert.equal(resolveTrack({ 1: { error: "token refused" } }).skipped, "Deezer refused this track: token refused");
+  assert.match(resolveTrack({ 1: { FALLBACK: [] } }).skipped ?? "", /no media URL for this track/);
   assert.equal(resolveTrack({}).skipped, "Deezer refused this track: no such track");
 });
 

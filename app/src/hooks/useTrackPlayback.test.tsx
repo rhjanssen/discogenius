@@ -125,6 +125,11 @@ describe("useTrackPlayback fallback error handling", () => {
     expect(hook.api.playingTrackId).toBe("trk-2");
     expect(signSpy).not.toHaveBeenCalled();
 
+    await act(() => hook.api.toggleTrackPlayback(alacAndFlac));
+    await act(() => hook.api.toggleTrackPlayback(alacAndFlac));
+    expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(20));
+    await act(() => hook.api.handleTrackPlaybackError(alacAndFlac));
+
     await act(() => hook.api.handleTrackPlaybackError(alacAndFlac));
     expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe("https://preview.example/a.mp3");
   });

@@ -193,6 +193,7 @@ export function useTrackPlayback() {
       setPlayingTrackId(null);
       return;
     }
+    setFailedFileIds(new Set());
 
     let audioFile = getTrackAudioFile(track);
     if (!audioFile && isDownloadedTrack(track)) {

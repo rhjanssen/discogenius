@@ -57,7 +57,7 @@ _streamrip_get_downloadable = DeezerClient.get_downloadable
 def _replacement_track_id(client, item_id):
     try:
         return client.gw.get_track(item_id).get("FALLBACK", {}).get("SNG_ID")
-    except DeezerError:
+    except Exception:  # The original refusal is the reason to report.
         return None
 
 
@@ -101,9 +101,11 @@ def _init_serialized_deezer_client(self, *args, **kwargs):
     def _serialized_request(*request_args, **request_kwargs):
         with _deezer_session_lock:
             response = original_request(*request_args, **request_kwargs)
-        # deezer-py answers an HTTP error here with "no URL", which reads as a
+        # deezer-py answers an outage here with "no URL", which reads as a
         # missing quality.
-        if response.url.startswith("https://media.deezer.com/") and not response.ok:
+        if response.url.startswith("https://media.deezer.com/") and (
+            response.status_code >= 500 or response.status_code == 429
+        ):
             raise NonStreamableError(
                 f"Deezer media server connection failed: HTTP {response.status_code}"
             )
