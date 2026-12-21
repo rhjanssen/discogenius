@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-library-delete-"));
 const musicRoot = path.join(tempDir, "music");
@@ -658,6 +659,34 @@ test("another writer is served while a file is being deleted from disk", async (
   }
   assert.equal(served, true);
   assert.equal(countTrackFiles(), 0);
+});
+
+test("a delete waits for an import into the same album and leaves the file it moved", async () => {
+  const { withAlbumFolder } = await import("../commands/disk-admission.js");
+  seedArtist();
+  seedAlbum("rg-import");
+  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
+  const moved = seedTrackFile({ libraryId, relativePath: "Album/01.m4a", releaseGroupMbid: "rg-import" });
+  const stays = seedTrackFile({ libraryId, relativePath: "Album/02.flac", releaseGroupMbid: "rg-import" });
+  const upgradedPath = path.join(musicRoot, "Album/01.flac");
+
+  let importStarted = () => {};
+  const started = new Promise<void>((resolve) => { importStarted = resolve; });
+  const importing = withAlbumFolder(path.dirname(moved.filePath), { role: "import", commandId: 1 }, async () => {
+    importStarted();
+    await delay(50);
+    assert.equal(fs.existsSync(stays.filePath), true);
+    fs.renameSync(moved.filePath, upgradedPath);
+    dbModule.db.prepare("UPDATE TrackFiles SET file_path = ? WHERE id = ?").run(upgradedPath, moved.id);
+  });
+  await started;
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-import", { libraryId });
+  await importing;
+
+  assert.equal(result.deleted, 1);
+  assert.equal(fs.existsSync(stays.filePath), false);
+  assert.equal(fs.existsSync(upgradedPath), true);
+  assert.equal(countTrackFiles(), 1);
 });
 
 test("an unmanaged user file keeps the album directory in place", async () => {

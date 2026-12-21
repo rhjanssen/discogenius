@@ -12,6 +12,7 @@ import {
   releaseExtrasForDeletedTrackFiles,
   type ExtraDeletionResult,
 } from "../extras/files/extra-file-deletion.js";
+import { withAlbumFolder } from "../commands/disk-admission.js";
 import { AlbumCommandService } from "../music/album-command-service.js";
 import {
   describeScope,
@@ -87,70 +88,75 @@ async function deleteTrackFileRows(
     folders.set(folder, [...folders.get(folder) ?? [], row]);
   }
 
-  for (const folderRows of folders.values()) {
-    const removed: Array<{ row: TrackFileDeleteRow; resolvedPath: string; existed: boolean }> = [];
-    for (const row of folderRows) {
-      const resolvedPath = resolveStoredLibraryPath({
-        filePath: row.file_path,
-        libraryRoot: row.library_root,
-      });
-      // Owning the row is not permission to delete the path it names. Prove the
-      // resolved path is inside the target Library's configured root first.
-      if (!pathIsInsideScopeRoot(scope, resolvedPath)) {
-        console.warn(
-          `[LibraryDelete] Deletion skipped outside managed root for ${describeScope(scope)}: `
-          + `${resolvedPath}`,
-        );
-        result.skippedOutsideRoot += 1;
-        continue;
-      }
-      try {
-        await fs.promises.rm(resolvedPath);
-        removed.push({ row, resolvedPath, existed: true });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          removed.push({ row, resolvedPath, existed: false });
+  const stillAtPath = db.prepare("SELECT 1 FROM TrackFiles WHERE id = ? AND file_path = ?");
+  for (const [folder, folderRows] of folders) {
+    // An import or rename of this album finishes first; a file it moved is no longer ours to delete.
+    await withAlbumFolder(folder, { role: "other", commandId: 0, reason: "delete files" }, async () => {
+      const removed: Array<{ row: TrackFileDeleteRow; resolvedPath: string; existed: boolean }> = [];
+      for (const row of folderRows) {
+        if (!stillAtPath.get(row.id, row.file_path)) continue;
+        const resolvedPath = resolveStoredLibraryPath({
+          filePath: row.file_path,
+          libraryRoot: row.library_root,
+        });
+        // Owning the row is not permission to delete the path it names. Prove the
+        // resolved path is inside the target Library's configured root first.
+        if (!pathIsInsideScopeRoot(scope, resolvedPath)) {
+          console.warn(
+            `[LibraryDelete] Deletion skipped outside managed root for ${describeScope(scope)}: `
+            + `${resolvedPath}`,
+          );
+          result.skippedOutsideRoot += 1;
           continue;
         }
-        console.warn(`[LibraryDelete] Failed to delete ${resolvedPath}:`, error);
-        result.errors += 1;
+        try {
+          await fs.promises.rm(resolvedPath);
+          removed.push({ row, resolvedPath, existed: true });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            removed.push({ row, resolvedPath, existed: false });
+            continue;
+          }
+          console.warn(`[LibraryDelete] Failed to delete ${resolvedPath}:`, error);
+          result.errors += 1;
+        }
       }
-    }
-    if (removed.length === 0) continue;
+      if (removed.length === 0) return;
 
-    const ids = removed.map(({ row }) => row.id);
-    await withSqliteWriteGate(() => db.transaction(() => {
-      // The FK from every extra table to TrackFiles is ON DELETE SET NULL, so
-      // the links have to be read while the playable rows still exist.
-      const linkedExtras = captureLinkedExtras(ids);
-      db.prepare(`DELETE FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`).run(jsonList(ids));
-      mergeExtraDeletionResults(result.extras, releaseExtrasForDeletedTrackFiles({
-        scope,
-        deletedTrackFileIds: ids,
-        storedFilePaths: removed.map(({ row }) => row.file_path),
-        linkedExtras,
-      }));
-    })(), "library-delete:folder");
+      const ids = removed.map(({ row }) => row.id);
+      await withSqliteWriteGate(() => db.transaction(() => {
+        // The FK from every extra table to TrackFiles is ON DELETE SET NULL, so
+        // the links have to be read while the playable rows still exist.
+        const linkedExtras = captureLinkedExtras(ids);
+        db.prepare(`DELETE FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`).run(jsonList(ids));
+        mergeExtraDeletionResults(result.extras, releaseExtrasForDeletedTrackFiles({
+          scope,
+          deletedTrackFileIds: ids,
+          storedFilePaths: removed.map(({ row }) => row.file_path),
+          linkedExtras,
+        }));
+      })(), "library-delete:folder");
 
-    for (const { row, resolvedPath, existed } of removed) {
-      if (existed) result.deleted += 1;
-      else result.missing += 1;
-      affectedArtistIds.add(String(row.artist_metadata_id));
-      LibraryFilesService.emitFileDeleted({
-        libraryFileId: row.id,
-        artistId: row.artist_metadata_id,
-        albumId: null,
-        mediaId: null,
-        fileType: row.file_type,
-        filePath: resolvedPath,
-        libraryRoot: row.library_root,
-        quality: row.quality,
-        reason: "manual-delete",
-        missing: !existed,
-      });
-      const root = resolveLibraryRootPath(row.library_root, row.file_path);
-      if (root) removeEmptyParents(path.dirname(resolvedPath), root);
-    }
+      for (const { row, resolvedPath, existed } of removed) {
+        if (existed) result.deleted += 1;
+        else result.missing += 1;
+        affectedArtistIds.add(String(row.artist_metadata_id));
+        LibraryFilesService.emitFileDeleted({
+          libraryFileId: row.id,
+          artistId: row.artist_metadata_id,
+          albumId: null,
+          mediaId: null,
+          fileType: row.file_type,
+          filePath: resolvedPath,
+          libraryRoot: row.library_root,
+          quality: row.quality,
+          reason: "manual-delete",
+          missing: !existed,
+        });
+        const root = resolveLibraryRootPath(row.library_root, row.file_path);
+        if (root) removeEmptyParents(path.dirname(resolvedPath), root);
+      }
+    });
   }
 
   // FILE_DELETED invalidates the global snapshot and the browser query, but

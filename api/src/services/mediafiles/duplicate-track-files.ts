@@ -140,6 +140,8 @@ export async function applyDuplicateResolutions(plans: DuplicateResolution[]): P
     const ids = plan.deleteIds.filter((id) => !handled.has(id));
     ids.forEach((id) => handled.add(id));
     if (ids.length === 0) continue;
+    // The copy to keep may have been deleted since the plan was made.
+    if (plan.kind === "delete-unlinked" && !db.prepare("SELECT 1 FROM TrackFiles WHERE id = ?").get(plan.keepId)) continue;
     const deletion = await deleteLibraryFilesByIds(ids, { allLibraries: true });
     if (deletion.errors > 0 || deletion.skippedOutsideRoot > 0) {
       result.errors.push(`delete ${ids.join(",")}: ${deletion.errors} errors, ${deletion.skippedOutsideRoot} outside root`);
