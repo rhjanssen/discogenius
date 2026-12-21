@@ -138,7 +138,7 @@ test("monitoring cycle is independent from the daily root scan and stamps after 
     assert.equal(taskStateModule.hasActiveMonitoringCycleWorkflow(), false);
 });
 
-test("health checks and database backups have recurring schedules and poll only once while active", () => {
+test("health checks and database backups have recurring schedules and poll only once while active", async () => {
     const initialSnapshots = taskSchedulerModule.getScheduledTaskSnapshots();
     const health = initialSnapshots.find((task) => task.key === "health-check");
     const backup = initialSnapshots.find((task) => task.key === "backup-database");
@@ -156,7 +156,7 @@ test("health checks and database backups have recurring schedules and poll only 
         WHERE task_key IN ('health-check', 'backup-database')
     `).run();
 
-    taskSchedulerModule.pollScheduledTasks();
+    await taskSchedulerModule.pollScheduledTasks();
 
     const healthJobs = queueModule.CommandQueueManager.getTopPendingJobsByTypes(
         [queueModule.CommandNames.CheckHealth],
@@ -177,7 +177,7 @@ test("health checks and database backups have recurring schedules and poll only 
     assert.notEqual(activeSnapshots.find((task) => task.key === "health-check")?.lastQueuedAt, null);
     assert.notEqual(activeSnapshots.find((task) => task.key === "backup-database")?.lastQueuedAt, null);
 
-    taskSchedulerModule.pollScheduledTasks();
+    await taskSchedulerModule.pollScheduledTasks();
     assert.equal(queueModule.CommandQueueManager.getTopPendingJobsByTypes(
         [queueModule.CommandNames.CheckHealth],
         10,
@@ -188,7 +188,7 @@ test("health checks and database backups have recurring schedules and poll only 
     ).length, 1);
 });
 
-test("poll repairs a future last_queued_at by queueing once against the current clock", () => {
+test("poll repairs a future last_queued_at by queueing once against the current clock", async () => {
     taskSchedulerModule.getScheduledTaskSnapshots();
     dbModule.db.prepare("UPDATE scheduled_tasks SET last_queued_at = CURRENT_TIMESTAMP").run();
     dbModule.db.prepare(`
@@ -197,7 +197,7 @@ test("poll repairs a future last_queued_at by queueing once against the current 
         WHERE task_key = 'health-check'
     `).run();
 
-    taskSchedulerModule.pollScheduledTasks();
+    await taskSchedulerModule.pollScheduledTasks();
 
     const healthJobs = queueModule.CommandQueueManager.getTopPendingJobsByTypes(
         [queueModule.CommandNames.CheckHealth],
@@ -217,7 +217,7 @@ test("poll repairs a future last_queued_at by queueing once against the current 
             ?.lastQueuedAt !== "2099-01-01 00:00:00",
     );
 
-    taskSchedulerModule.pollScheduledTasks();
+    await taskSchedulerModule.pollScheduledTasks();
     assert.equal(queueModule.CommandQueueManager.getTopPendingJobsByTypes(
         [queueModule.CommandNames.CheckHealth],
         10,
@@ -383,7 +383,7 @@ test("scheduled cycle defers its terminal DownloadMissing while artist intake is
     assert.equal(pendingDownloadMissing().length, 0);
 });
 
-test("credited hydration completion re-evaluates and queues one deferred terminal DownloadMissing", () => {
+test("credited hydration completion re-evaluates and queues one deferred terminal DownloadMissing", async () => {
     const creditedOneId = queueModule.CommandQueueManager.push(
         queueModule.CommandNames.RefreshArtist,
         workflowModule.buildRefreshArtistCommand({
@@ -430,11 +430,11 @@ test("credited hydration completion re-evaluates and queues one deferred termina
     // Replayed completion hooks and scheduler ticks must reconcile from the
     // same durable command history without duplicating the terminal pass.
     taskSchedulerModule.queueNextMonitoringPass(lastCredited);
-    taskSchedulerModule.pollScheduledTasks();
+    await taskSchedulerModule.pollScheduledTasks();
     assert.equal(pendingDownloadMissing().length, 1);
 });
 
-test("scheduler tick recovers a deferred terminal pass after the draining completion hook was missed", () => {
+test("scheduler tick recovers a deferred terminal pass after the draining completion hook was missed", async () => {
     const creditedId = queueModule.CommandQueueManager.push(
         queueModule.CommandNames.RefreshArtist,
         workflowModule.buildRefreshArtistCommand({
@@ -460,7 +460,7 @@ test("scheduler tick recovers a deferred terminal pass after the draining comple
     assert.equal(queueModule.CommandQueueManager.complete(creditedId), true);
     assert.equal(pendingDownloadMissing().length, 0);
 
-    taskSchedulerModule.pollScheduledTasks();
+    await taskSchedulerModule.pollScheduledTasks();
     assert.equal(pendingDownloadMissing().length, 1);
 });
 

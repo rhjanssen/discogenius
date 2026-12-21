@@ -1,8 +1,9 @@
 /**
- * Checkpoint large WAL files on a dedicated thread. A bounded TRUNCATE wait
- * can find a reader gap without blocking HTTP. Writer admission prevents new
- * application writes during the attempt; readers may still make it time out.
- * Report the outcome and WAL sizes so operators can verify reclamation.
+ * The only checkpointer while the app runs: application connections have
+ * autocheckpoint off, so page copies and fsyncs never happen inside the writer
+ * mutex. PASSIVE runs beside writers. Only a WAL past the high-water mark takes
+ * the mutex, for a TRUNCATE that finds its frames already copied; readers may
+ * still make it time out. Report the outcome so operators can verify it.
  */
 import fs from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
@@ -84,19 +85,32 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * A fully copied WAL makes the next commit restart the log, which fsyncs its
+ * header inside the writer mutex. Small leftovers therefore wait for a minute
+ * instead of buying that fsync every tick.
+ */
+const EAGER_CHECKPOINT_FRAMES = 1_000;
+const MAX_CHECKPOINT_DELAY_MS = 60_000;
+let lastPassiveAt = 0;
+
+function pendingFrames(): number {
+  const [state] = db.pragma("wal_checkpoint(NOOP)") as Array<{ log: number; checkpointed: number }>;
+  return state.log - state.checkpointed;
+}
+
+function copyFramesBesideWriters(): void {
+  const pending = pendingFrames();
+  if (pending <= 0) return;
+  if (pending < EAGER_CHECKPOINT_FRAMES && Date.now() - lastPassiveAt < MAX_CHECKPOINT_DELAY_MS) return;
+  db.pragma("wal_checkpoint(PASSIVE)");
+  lastPassiveAt = Date.now();
+}
+
 async function tick(): Promise<void> {
   const before = walBytes();
-
-  // Below the high-water mark the log is doing its job; a PASSIVE pass is
-  // cheap, never blocks, and keeps frames moving back into the main database.
-  if (before < config!.highWaterBytes) {
-    try {
-      db.pragma("wal_checkpoint(PASSIVE)");
-    } catch {
-      // Contended — the next tick will do it.
-    }
-    return;
-  }
+  copyFramesBesideWriters();
+  if (before < config!.highWaterBytes) return;
 
   // Past the mark, force the window the WAL never gets on its own.
   let outcome: WalMaintenanceAttempt;

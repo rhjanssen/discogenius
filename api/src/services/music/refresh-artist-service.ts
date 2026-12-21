@@ -1513,7 +1513,7 @@ export class RefreshArtistService {
                 }
                 await this.refreshProviderVideos(videoCatalogProviders, artistId, artistMbid, options);
             }
-            await withSqliteWriteGate(() => ArtistTopTrackService.rebuildForArtist(artistId, artistMbid), "refresh-artist:top-tracks");
+            await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
             await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
             await this.precacheArtistMediaCovers(artistId, artistMbid);
             return;
@@ -1524,7 +1524,7 @@ export class RefreshArtistService {
                 `[RefreshArtistService] Skipping provider catalog hydration for ${artistId} ` +
                 `(no providers connected)`,
             );
-            await withSqliteWriteGate(() => ArtistTopTrackService.rebuildForArtist(artistId, artistMbid), "refresh-artist:top-tracks");
+            await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
             await this.precacheArtistMediaCovers(artistId, artistMbid);
             return;
         }
@@ -1963,7 +1963,7 @@ export class RefreshArtistService {
 
         await this.replayStaleTrackMatches(artistMbid);
 
-        await withSqliteWriteGate(() => ArtistTopTrackService.rebuildForArtist(artistId, artistMbid), "refresh-artist:top-tracks");
+        await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
         await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
         await this.precacheArtistMediaCovers(artistId, artistMbid);
     }

@@ -516,7 +516,7 @@ test("artist top tracks prefer the default provider popularity and fall back to 
   assert.equal(defaultProviderTracks.find((track: any) => track.title === "Canonical Track")?.popularity, 5);
 
   db.prepare("UPDATE ProviderItems SET popularity = NULL WHERE provider = 'tidal' AND provider_id = 'provider-track-1'").run();
-  artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, "artist-mbid-1");
+  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, "artist-mbid-1", "test:top-tracks");
   const fallbackProviderTracks = await loadTopTracks();
   assert.equal(fallbackProviderTracks[0].title, "Canonical Track");
   assert.equal(fallbackProviderTracks[0].popularity, 90);

@@ -130,6 +130,17 @@ export function reconcileEditionTrackIdentities(db: Database.Database, releaseMb
   })();
 }
 
+/** Which of `mbids` occur as a text value in the JSON payloads of `source`.
+ * One pass over the payloads: a pass per track held the write lock for the
+ * product of queue length and obsolete tracks. */
+function mbidsInPayloads(db: Database.Database, source: string, mbids: string[]): Set<string> {
+  if (mbids.length === 0) return new Set();
+  const rows = db.prepare(`SELECT DISTINCT entry.value AS mbid
+    FROM (SELECT payload FROM ${source}) owner, json_tree(owner.payload) entry
+    WHERE entry.type='text' AND entry.value IN ${SQL_JSON_LIST}`).all(jsonList(mbids)) as Array<{ mbid: string }>;
+  return new Set(rows.map((row) => row.mbid));
+}
+
 /** Free changed positions only within the transaction that writes this edition.
  * Stable MBIDs retain their integer IDs, including moves between editions.
  * Obsolete, unreferenced catalog rows may be replaced; owned identities fail closed.
@@ -168,21 +179,19 @@ export function prepareEditionTrackPositions(db: Database.Database, releaseMbid:
   // Validate file ownership before expiring any derived coverage. All changes
   // participate in the same rollback as the edition reconciliation.
   // Credits and the download projection may cascade with an obsolete track.
+  const obsoleteMbids = [...obsolete.values()];
+  const releaseIsExecuting = obsolete.size > 0 && Boolean(db.prepare(`SELECT 1 FROM commands
+    WHERE status IN ('queued','started')
+      AND name IN ('DownloadAlbum','DownloadTrack','DownloadVideo','ImportDownload')
+      AND json_extract(payload,'$.releaseMbid')=? LIMIT 1`).get(releaseMbid));
+  const executing = mbidsInPayloads(db, `commands WHERE status IN ('queued','started')
+    AND name IN ('DownloadAlbum','DownloadTrack','DownloadVideo','ImportDownload')`, obsoleteMbids);
+  const waiting = mbidsInPayloads(db, "DownloadQueue WHERE plan_id IS NULL AND command_id IS NULL", obsoleteMbids);
   for (const [id, mbid] of obsolete) {
     const reference = protectedReference.get({ id, mbid }) as { source: string } | undefined;
     if (reference) throw new Error(`Catalog track conflict in edition ${releaseMbid}: obsolete track ${mbid} is still referenced by ${reference.source}`);
-    const activeSnapshot = db.prepare(`SELECT id FROM commands
-      WHERE status IN ('queued','started')
-        AND name IN ('DownloadAlbum','DownloadTrack','DownloadVideo','ImportDownload')
-        AND (json_extract(payload,'$.releaseMbid')=? OR ? IN (
-          SELECT entry.value FROM json_tree(commands.payload) entry WHERE entry.type='text'
-        )) LIMIT 1`).get(releaseMbid, mbid);
-    if (activeSnapshot) throw new Error(`Catalog track ${mbid} has an executing media snapshot`);
-    const standaloneIntent = db.prepare(`SELECT id FROM DownloadQueue
-      WHERE plan_id IS NULL AND command_id IS NULL AND ? IN (
-        SELECT entry.value FROM json_tree(DownloadQueue.payload) entry WHERE entry.type='text'
-      ) LIMIT 1`).get(mbid);
-    if (standaloneIntent) throw new Error(`Catalog track ${mbid} has a waiting standalone media request`);
+    if (releaseIsExecuting || executing.has(mbid)) throw new Error(`Catalog track ${mbid} has an executing media snapshot`);
+    if (waiting.has(mbid)) throw new Error(`Catalog track ${mbid} has a waiting standalone media request`);
   }
   for (const id of obsolete.keys()) {
     const contradictory = db.prepare(`SELECT match.id FROM ProviderTrackMatches match

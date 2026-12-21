@@ -218,7 +218,11 @@ function getDbInstance(): Database.Database {
   // size cap: active readers can prevent reset while writers keep appending.
   // The maintenance worker monitors growth and attempts bounded checkpoints.
   _db.pragma("journal_size_limit = 67108864"); // 64 MB
-  _db.pragma("wal_autocheckpoint = 400");
+  // A checkpoint copies pages and fsyncs. With autocheckpoint on, whichever
+  // commit crosses the page threshold does that work inside the writer mutex,
+  // so on a busy disk a one-row UPDATE held it for tens of seconds. The WAL
+  // maintenance thread checkpoints instead (services/database/wal-maintenance.ts).
+  _db.pragma(`wal_autocheckpoint = ${process.env.DISCOGENIUS_WAL_MAINTENANCE === "0" ? 400 : 0}`);
 
   return _db;
 }
@@ -311,27 +315,6 @@ export function flushDatabase(checkpointMode: "PASSIVE" | "FULL" | "RESTART" | "
   }
 }
 
-/**
- * The cheap half of WAL upkeep, safe to run on the HTTP event loop.
- *
- * PASSIVE copies whatever frames it can and never blocks, so a contended tick
- * costs nothing. What it cannot do is *reset* the log: that needs a moment when
- * no reader holds an old snapshot, and under multi-worker load such moments
- * have to be waited for. This used to escalate to `wal_checkpoint(TRUNCATE)`
- * with `busy_timeout = 0` — which by construction bails on the first
- * conflicting reader and so essentially never reclaimed anything (measured: the
- * WAL still reached 1.75 GB with this running every 15s). That escalation now
- * lives on the WAL maintenance thread, where it is allowed a finite wait
- * without stalling every request in the process.
- */
-export function checkpointWal(): void {
-  try {
-    db.pragma("wal_checkpoint(PASSIVE)");
-  } catch (error) {
-    console.warn("⚠️  Failed to checkpoint SQLite WAL:", error);
-  }
-}
-
 export function closeDatabase() {
   if (!_db) return;
   flushDatabase();
@@ -362,18 +345,41 @@ export function batchRun(sql: string, argsList: unknown[][]): number {
 }
 
 /**
- * Run `items` through `perItem` inside transactions of at most `chunkSize` items,
- * committing between chunks. SQLite serialises writers, and the main (HTTP/SSE)
- * thread claims jobs with a deliberately short busy_timeout — so a single
- * transaction that upserts an entire large artist's catalog (hundreds of release
- * groups, thousands of tracks) holds the write lock long enough to starve other
- * writers into "database is locked" and to make the main thread's claim time out.
- * Committing every `chunkSize` rows bounds how long the lock is held, letting
- * peers (and the main thread) interleave between chunks.
+ * How long one chunk may keep adding items before it commits. Well under the
+ * writer hold budget, because the item that crosses it still has to finish.
+ */
+const CHUNK_TIME_LIMIT_MS = 100;
+
+/** Commit items from `start` in one transaction; returns the index after the last one. */
+function writeChunk<T>(
+  items: readonly T[],
+  perItem: (item: T, index: number) => void,
+  start: number,
+  size: number,
+): number {
+  return db.transaction(() => {
+    const deadline = performance.now() + CHUNK_TIME_LIMIT_MS;
+    const end = Math.min(items.length, start + size);
+    let index = start;
+    do {
+      perItem(items[index], index);
+      index += 1;
+    } while (index < end && performance.now() < deadline);
+    return index;
+  })() as number;
+}
+
+/**
+ * Run `items` through `perItem` inside transactions of at most `chunkSize` items
+ * or `CHUNK_TIME_LIMIT_MS`, whichever comes first, committing between chunks.
+ * SQLite serialises writers, so one transaction over a large artist's catalog
+ * starves every other writer. A row count alone does not bound the hold: the
+ * same 50 rows take milliseconds from cache and seconds from a cold disk.
  *
- * Callers must ensure each chunk is independently consistent. Idempotent upserts
- * (the catalog hydration paths) are; operations with cross-row invariants that
- * must all-or-nothing should keep using a single `db.transaction`.
+ * Callers must ensure any run of consecutive items is independently consistent.
+ * Idempotent upserts (the catalog hydration paths) are; operations with
+ * cross-row invariants that must all-or-nothing should keep using a single
+ * `db.transaction`.
  */
 export function runChunkedWrite<T>(
   items: readonly T[],
@@ -381,45 +387,13 @@ export function runChunkedWrite<T>(
   chunkSize: number = 50,
 ): number {
   const size = Math.max(1, chunkSize);
-  for (let start = 0; start < items.length; start += size) {
-    const end = Math.min(items.length, start + size);
-    const runChunk = db.transaction(() => {
-      for (let i = start; i < end; i += 1) {
-        perItem(items[i], i);
-      }
-    });
-    runChunk();
-  }
+  for (let next = 0; next < items.length;) next = writeChunk(items, perItem, next, size);
   return items.length;
 }
 
 /**
- * Serialize a SQLite write section against every other writer in the process.
- *
- * Local-MB can fetch many artists' Postgres payloads concurrently, but
- * better-sqlite3 still serialises writers on one connection. Wrap each writer's
- * commit section (including `runChunkedWrite`) so overlapping commands wait
- * their turn instead of fighting the busy timeout. Fetches and network work
- * must stay *outside* the gate.
- *
- * The queue itself lives in `services/commands/worker/sqlite-write-lock.ts` and
- * is owned by the main thread. It used to be a module-scope promise tail right
- * here, which gave every command worker its own private gate — the defect this
- * indirection exists to fix.
- */
-/**
- * `runChunkedWrite`, taking the gate **per chunk** instead of once for the
- * whole batch.
- *
- * Wrapping a whole chunked write in one gate acquisition defeats the point of
- * chunking: the lock is bounded inside SQLite but the gate is held for the
- * entire batch, so peers wait it out anyway. Measured on the live library, one
- * worker held the gate for 63 seconds with four others queued behind it.
- *
- * Per chunk, every writer still sees a single writer at a time, waits are still
- * promises, and peers interleave between chunks exactly as the chunk size was
- * chosen to allow. Callers must already satisfy `runChunkedWrite`'s rule that
- * each chunk is independently consistent.
+ * `runChunkedWrite`, taking the writer gate per chunk instead of once for the
+ * whole batch, so peers interleave between chunks instead of waiting it out.
  */
 export async function runGatedChunkedWrite<T>(
   items: readonly T[],
@@ -428,23 +402,18 @@ export async function runGatedChunkedWrite<T>(
   label = "unlabelled-chunked",
 ): Promise<number> {
   const size = Math.max(1, chunkSize);
-  for (let start = 0; start < items.length; start += size) {
-    const end = Math.min(items.length, start + size);
-    await withSqliteWriteGate(() => {
-      const runChunk = db.transaction(() => {
-        for (let i = start; i < end; i += 1) {
-          perItem(items[i], i);
-        }
-      });
-      runChunk();
-    }, label);
-    if (start + size < items.length) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
+  for (let next = 0; next < items.length;) {
+    const start = next;
+    next = await withSqliteWriteGate(() => writeChunk(items, perItem, start, size), label);
+    if (next < items.length) await new Promise<void>((resolve) => setImmediate(resolve));
   }
   return items.length;
 }
 
+/**
+ * Serialize a SQLite write section against every other writer in the process.
+ * Network and file work must stay outside the gate.
+ */
 export async function withSqliteWriteGate<T>(
   work: SyncWriteWork<T>,
   /** Names this write section in the write-lock diagnostics. Always pass one. */

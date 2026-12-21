@@ -58,7 +58,7 @@ function readPersistedSchedule(taskKey: string) {
   }
 }
 
-test("monitoring interval PATCH persists through scheduler resync and an independent database reopen", () => {
+test("monitoring interval PATCH persists through scheduler resync and an independent database reopen", async () => {
   const updated = serviceModule.updateSystemTaskSchedule("monitoring-cycle", {
     intervalMinutes: 37,
   });
@@ -79,8 +79,8 @@ test("monitoring interval PATCH persists through scheduler resync and an indepen
     [queueModule.CommandNames.RefreshMetadata],
     10,
   ).length, 0);
-  schedulerModule.pollScheduledTasks();
-  schedulerModule.pollScheduledTasks();
+  await schedulerModule.pollScheduledTasks();
+  await schedulerModule.pollScheduledTasks();
   assert.equal(
     schedulerModule.getScheduledTaskSnapshots().find((task) => task.key === "monitoring-cycle")?.intervalMinutes,
     37,
@@ -90,7 +90,7 @@ test("monitoring interval PATCH persists through scheduler resync and an indepen
   assert.equal(persisted?.interval_minutes, 37);
 });
 
-test("combined monitoring enabled and interval update preserves both values and remains disabled across polls", () => {
+test("combined monitoring enabled and interval update preserves both values and remains disabled across polls", async () => {
   const updated = serviceModule.updateSystemTaskSchedule("monitoring-cycle", {
     enabled: false,
     intervalMinutes: 19,
@@ -107,8 +107,8 @@ test("combined monitoring enabled and interval update preserves both values and 
     SET last_queued_at = '2000-01-01 00:00:00'
     WHERE task_key = 'monitoring-cycle'
   `).run();
-  schedulerModule.pollScheduledTasks();
-  schedulerModule.pollScheduledTasks();
+  await schedulerModule.pollScheduledTasks();
+  await schedulerModule.pollScheduledTasks();
 
   assert.equal(queueModule.CommandQueueManager.getTopPendingJobsByTypes(
     [queueModule.CommandNames.RefreshMetadata],
@@ -147,7 +147,7 @@ test("enabling with a longer interval does not run one tick using the previous i
   ).length, 0);
 });
 
-test("edited enabled schedule queues once across consecutive polls", () => {
+test("edited enabled schedule queues once across consecutive polls", async () => {
   schedulerModule.getScheduledTaskSnapshots();
   dbModule.db.prepare("UPDATE scheduled_tasks SET last_queued_at = CURRENT_TIMESTAMP").run();
   serviceModule.updateSystemTaskSchedule("health-check", {
@@ -160,8 +160,8 @@ test("edited enabled schedule queues once across consecutive polls", () => {
     WHERE task_key = 'health-check'
   `).run();
 
-  schedulerModule.pollScheduledTasks();
-  schedulerModule.pollScheduledTasks();
+  await schedulerModule.pollScheduledTasks();
+  await schedulerModule.pollScheduledTasks();
 
   assert.equal(queueModule.CommandQueueManager.getTopPendingJobsByTypes(
     [queueModule.CommandNames.CheckHealth],

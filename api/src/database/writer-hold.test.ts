@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../test-support/active-schema-fixture.js";
+
+process.env.DISCOGENIUS_WAL_MAINTENANCE_INTERVAL_MS = "1000";
+const { tempDir } = prepareActiveSchemaEnv("writer-hold");
+const { db, dbModule } = await openActiveSchemaDb();
+const { startWalMaintenance, stopWalMaintenance } = await import("../services/database/wal-maintenance.js");
+const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("./sqlite-write-mutex.js");
+after(async () => {
+  await stopWalMaintenance();
+  closeActiveSchemaDb(dbModule, tempDir);
+});
+
+db.exec("CREATE TABLE hold_probe (id INTEGER PRIMARY KEY, value TEXT NOT NULL)");
+
+function walState(): { log: number; checkpointed: number } {
+  return (db.pragma("wal_checkpoint(NOOP)") as Array<{ log: number; checkpointed: number }>)[0];
+}
+
+test("application commits never checkpoint; the maintenance thread copies the WAL back", async () => {
+  db.pragma("wal_checkpoint(TRUNCATE)");
+  const insert = db.prepare("INSERT INTO hold_probe (value) VALUES (?)");
+  for (let index = 0; index < 1_500; index += 1) insert.run("x".repeat(4_000));
+  const written = walState();
+  assert.ok(written.log > 1_500, `expected more than 1500 WAL frames, got ${written.log}`);
+  assert.equal(written.checkpointed, 0);
+
+  startWalMaintenance();
+  const deadline = Date.now() + 15_000;
+  while (walState().checkpointed < written.log && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(walState().checkpointed, written.log);
+});
+
+test("a chunked write with slow rows commits before the hold budget and keeps every row in order", async () => {
+  resetSqliteWriteMutexStatsForTests();
+  const items = Array.from({ length: 12 }, (_, index) => index);
+  const written: number[] = [];
+  await dbModule.runGatedChunkedWrite(items, (item) => {
+    const until = performance.now() + 40;
+    while (performance.now() < until) { /* a row on a cold disk */ }
+    db.prepare("INSERT INTO hold_probe (id, value) VALUES (?, 'chunk')").run(10_000 + item);
+    written.push(item);
+  }, 50, "test:slow-chunk");
+
+  assert.deepEqual(written, items);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM hold_probe WHERE value = 'chunk'").pluck().get(), items.length);
+  const stats = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "test:slow-chunk");
+  assert.ok(stats && stats.grants >= 4, `12 rows of 40ms need several grants, got ${stats?.grants}`);
+  assert.ok(stats.maxHoldMs < 250, `held ${stats.maxHoldMs}ms`);
+});
