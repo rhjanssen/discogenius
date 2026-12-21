@@ -285,7 +285,7 @@ test("a dead worker's folder lock and I/O permit are released", async () => {
   }
 });
 
-test("a tight permit reacquirer cannot keep a waiter out for more than one turn", async () => {
+test("a tight permit reacquirer cannot starve a waiter", async () => {
   const previous = hddIoLimit();
   configureHddIoLimit(1);
   const [holderFolder, waiterFolder] = distinctFolders("/library/fifo", 2);
@@ -294,10 +294,34 @@ test("a tight permit reacquirer cannot keep a waiter out for more than one turn"
     const retagTurns = await bargingTurns(entry, holderFolder, waiterFolder, "retag", "import");
     assert.ok(retagTurns <= 1, `retag reacquirer entered ${retagTurns} times before the import waiter`);
     const importTurns = await bargingTurns(entry, holderFolder, waiterFolder, "import", "retag");
-    assert.ok(importTurns <= 1, `import reacquirer entered ${importTurns} times before the retag waiter`);
+    assert.ok(importTurns <= 33, `import reacquirer entered ${importTurns} times before the retag waiter`);
     assert.equal(diskAdmissionSnapshot().ioInUse, 0);
     assert.equal(diskAdmissionSnapshot().waits.length, 0);
   } finally {
+    configureHddIoLimit(previous);
+  }
+});
+
+test("an import passes retags that already wait for the I/O permit", async () => {
+  const previous = hddIoLimit();
+  configureHddIoLimit(1);
+  const [held, retagFolder, importFolder] = distinctFolders("/library/import-first", 3);
+  let releaseHold: () => void = () => {};
+  const hold = new Promise<void>((resolve) => { releaseHold = resolve; });
+  const order: string[] = [];
+  try {
+    const holder = withAlbumFolder(held, retag(1), () => withHddIoPermit(retag(1), () => hold));
+    await waitFor(() => diskAdmissionSnapshot().ioInUse === 1, "holder permit");
+    const waiting = (meta: DiskAdmissionMeta, folder: string) => withAlbumFolder(folder, meta, () => withHddIoPermit(meta, async () => { order.push(meta.role); }));
+    const second = waiting(retag(2), retagFolder);
+    await waitFor(() => diskAdmissionSnapshot().waits.some((wait) => wait.commandId === 2), "queued retag");
+    const third = waiting(importing(3), importFolder);
+    await waitFor(() => diskAdmissionSnapshot().waits.some((wait) => wait.commandId === 3), "queued import");
+    releaseHold();
+    await Promise.all([holder, second, third]);
+    assert.deepEqual(order, ["import", "retag"]);
+  } finally {
+    releaseHold();
     configureHddIoLimit(previous);
   }
 });

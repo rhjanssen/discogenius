@@ -12,10 +12,10 @@
  * 2. HDD I/O permit (`withHddIoPermit`). Only while a folder lock is held,
  *    and never while the SQLite write gate is held. Drop the permit before
  *    any write gate. Default limit is 1 (spinning disks); override with
- *    DISCOGENIUS_HDD_IO_LIMIT (clamped to 1..8). The permit is a FIFO ticket
- *    queue: a holder that drops it and asks again takes a new ticket, so a
- *    task that is already waiting cannot be starved. Import priority is the
- *    folder lock only; it does not jump this queue.
+ *    DISCOGENIUS_HDD_IO_LIMIT (clamped to 1..8). The permit is a ticket queue.
+ *    A holder that drops it and asks again takes a new ticket. An import ranks
+ *    as if it had asked IMPORT_HEAD_START tickets earlier: it passes waiting
+ *    retags and rescans, yet cannot starve one that keeps waiting.
  * 3. SQLite write gate. `enterWriteGate` refuses to run while a permit is
  *    held. No file or network I/O belongs inside the gate.
  *
@@ -81,6 +81,7 @@ const WAIT_INTS = WAIT_BASE + WAIT_SLOTS * WAIT_STRIDE;
 const IO_TICKET = WAIT_INTS;
 const IO_QUEUE_CAPACITY = 256;
 const IO_QUEUE_STRIDE = 2;
+const IMPORT_HEAD_START = 32;
 const IO_QUEUE_START = IO_TICKET + 1;
 const INT_COUNT = IO_QUEUE_START + IO_QUEUE_CAPACITY * IO_QUEUE_STRIDE;
 
@@ -557,12 +558,12 @@ type IoRequest = { slot: number };
 /** Publish a ticket before taking a slot. Ticket 0 means the publisher has
  * the queue cell but has not stored the number yet, and it counts as ahead
  * so a half-published request cannot be overtaken. */
-function publishIoRequest(view: Int32Array, token: number): IoRequest {
+function publishIoRequest(view: Int32Array, token: number, headStart: number): IoRequest {
   for (let index = 0; index < IO_QUEUE_CAPACITY; index += 1) {
     const slot = IO_QUEUE_START + index * IO_QUEUE_STRIDE;
     if (Atomics.compareExchange(view, slot, 0, token) !== 0) continue;
-    let ticket = Atomics.add(view, IO_TICKET, 1) + 1;
-    if ((ticket | 0) === 0) ticket = Atomics.add(view, IO_TICKET, 1) + 1;
+    let ticket = (Atomics.add(view, IO_TICKET, 1) + 1 - headStart) | 0;
+    if (ticket === 0) ticket = (Atomics.add(view, IO_TICKET, 1) + 1 - headStart) | 0;
     Atomics.store(view, slot + 1, ticket);
     Atomics.notify(view, IO_IN_USE);
     return { slot };
@@ -643,7 +644,7 @@ async function acquirePermit(meta: DiskAdmissionMeta, folder: string): Promise<n
   let waitSlot = -1;
   let logged = false;
   try {
-    request = publishIoRequest(view, token);
+    request = publishIoRequest(view, token, meta.role === "import" ? IMPORT_HEAD_START : 0);
     while (true) {
       const slot = tryTakePermit(view, token, request);
       if (slot >= 0) return slot;

@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { threadId } from "node:worker_threads";
 import { getConfigSection, CONFIG_DIR } from "../../config/config.js";
 import { resolveTidalAuthClientConfig } from "../../config/provider-client-config.js";
 import {
@@ -89,6 +90,13 @@ export interface TiddlAuthTokenInput {
     } | null;
 }
 
+/** Rename into place: another tiddl process may be reading the file. */
+function replaceTiddlFile(target: string, content: string): void {
+    const temporary = `${target}.${process.pid}.${threadId}.tmp`;
+    fs.writeFileSync(temporary, content, { encoding: "utf-8", mode: 0o600 });
+    fs.renameSync(temporary, target);
+}
+
 export function syncTokenToTiddl(token: TiddlAuthTokenInput): void {
     ensureTiddlConfigDir();
 
@@ -100,7 +108,7 @@ export function syncTokenToTiddl(token: TiddlAuthTokenInput): void {
         country_code: token.user?.countryCode || null,
     };
 
-    fs.writeFileSync(TIDDL_AUTH_FILE, JSON.stringify(authData), "utf-8");
+    replaceTiddlFile(TIDDL_AUTH_FILE, JSON.stringify(authData));
 }
 
 export function readTiddlAuth(): TiddlAuthData | null {
@@ -290,7 +298,7 @@ export function syncTiddlSettings(): void {
         "",
     ];
 
-    fs.writeFileSync(TIDDL_CONFIG_FILE, lines.join("\n"), "utf-8");
+    replaceTiddlFile(TIDDL_CONFIG_FILE, lines.join("\n"));
 }
 
 export function getTiddlCapabilitySnapshot(): BackendCapabilitySnapshot {

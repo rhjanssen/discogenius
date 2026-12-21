@@ -116,26 +116,52 @@ test('a full durable import backlog stops new download claims', async () => {
         payload: { type: 'track', provider: 'tidal', providerId: 'backpressure-track' },
     });
     try {
-        db.prepare(`
+        // The production limit is twelve. These handoffs are durable but absent
+        // from this processor's in-memory pending list after a worker restart.
+        const handoff = db.prepare(`
             INSERT INTO commands (name, payload, status, priority, created_at, updated_at)
             VALUES ('DownloadTrack', '{"downloadState":{"state":"importPending"}}',
                     'started', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-        `).run();
-        // The production limit is four. These handoffs are durable but absent
-        // from this processor's in-memory pending list after a worker restart.
-        db.prepare(`
-            INSERT INTO commands (name, payload, status, priority, created_at, updated_at)
-            VALUES
-              ('DownloadTrack', '{"downloadState":{"state":"importPending"}}', 'started', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-              ('DownloadTrack', '{"downloadState":{"state":"importPending"}}', 'started', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-              ('DownloadTrack', '{"downloadState":{"state":"importPending"}}', 'started', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-        `).run();
+        `);
+        for (let index = 0; index < 12; index += 1) handoff.run();
         const processor = new DownloadProcessor() as any;
         await processor.processQueue(true);
         assert.equal(DownloadWaitQueue.get(wait.id)?.command_id, null);
         assert.equal(processor.activeDownloads.size, 0);
     } finally {
         DownloadWaitQueue.remove(wait.id);
+    }
+});
+
+test('a provider runs as many downloads side by side as its downloader allows', async () => {
+    const { downloadBackendRegistry } = await import('./download-backend.js');
+    const backend = { capabilities: ['stereo' as const], async download() {} };
+    downloadBackendRegistry.register({ ...backend, id: 'twin-test', supportedProviders: ['twin'], maxConcurrentDownloads: 2 });
+    downloadBackendRegistry.register({ ...backend, id: 'solo-test', supportedProviders: ['solo'] });
+    const enqueue = (provider: string, count: number) => {
+        for (let index = 0; index < count; index += 1) DownloadWaitQueue.enqueue({
+            refKey: `${provider}-${index}`, mediaKind: 'track', commandName: CommandNames.DownloadTrack,
+            provider, providerId: `${provider}-${index}`, payload: { provider, providerId: `${provider}-${index}` }, notify: false,
+        });
+    };
+    const processor = new DownloadProcessor() as any;
+    processor.scheduleNext = () => {};
+    const started: string[] = [];
+    processor.dispatchDownloadPhase = (job: { id: number; payload: { provider: string } }) => {
+        started.push(job.payload.provider);
+        processor.activeDownloads.set(job.id, { provider: job.payload.provider });
+    };
+    try {
+        enqueue('solo', 2);
+        await processor.processQueue();
+        assert.deepEqual(started, ['solo']);
+        enqueue('twin', 3);
+        await processor.processQueue();
+        assert.deepEqual(started, ['solo', 'twin', 'twin']);
+    } finally {
+        processor.suspended = true;
+        clearTimeout(processor.retryWakeTimer);
+        db.prepare('DELETE FROM DownloadQueue').run();
     }
 });
 

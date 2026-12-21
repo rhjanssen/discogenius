@@ -41,6 +41,8 @@ export interface DownloadBackend {
     readonly id: string;
     readonly supportedProviders: string[];
     readonly capabilities: Array<"stereo" | "spatial" | "video">;
+    /** Downloads this tool can run side by side for one account. Defaults to 1. */
+    readonly maxConcurrentDownloads?: number;
     /** Validate provider availability before any files are acquired. */
     preflight?(request: DownloadRequest, options?: { signal?: AbortSignal }): Promise<void>;
     download(request: DownloadRequest, options: { signal?: AbortSignal; onProgress: (progress: DownloadProgress) => void }): Promise<void>;
@@ -64,6 +66,13 @@ export class DownloadBackendRegistryClass {
             }
         }
         return undefined;
+    }
+
+    maxConcurrentDownloads(provider: string): number {
+        const limits = this.getAll()
+            .filter((backend) => backend.supportedProviders.includes(provider))
+            .map((backend) => backend.maxConcurrentDownloads ?? 1);
+        return limits.length > 0 ? Math.min(...limits) : 1;
     }
 
     getAll(): DownloadBackend[] {

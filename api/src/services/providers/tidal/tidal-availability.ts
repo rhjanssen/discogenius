@@ -9,11 +9,11 @@ export function tidalTrackAvailability(track: {
     return "unknown";
 }
 
-export async function assertTidalTrackAvailable(
+export async function assertTidalTrackAvailable<T extends { streamReady?: unknown; allowStreaming?: unknown }>(
     id: string,
-    fetchTrack: (id: string) => Promise<{ streamReady?: unknown; allowStreaming?: unknown }>,
-): Promise<void> {
-    let track;
+    fetchTrack: (id: string) => Promise<T>,
+): Promise<T> {
+    let track: T;
     try {
         track = await fetchTrack(id);
     } catch (error) {
@@ -22,7 +22,10 @@ export async function assertTidalTrackAvailable(
         }
         throw error;
     }
-    if (tidalTrackAvailability(track) === "unavailable") {
-        throw new ProviderUnavailableError("tidal", "track", id, `TIDAL track ${id} is not streamable in the configured region`);
-    }
+    if (tidalTrackAvailability(track) === "unavailable") throw tidalTrackNotStreamable(id);
+    return track;
+}
+
+export function tidalTrackNotStreamable(id: string): ProviderUnavailableError {
+    return new ProviderUnavailableError("tidal", "track", id, `TIDAL track ${id} is not streamable in the configured region`);
 }
