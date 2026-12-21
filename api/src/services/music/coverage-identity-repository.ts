@@ -157,18 +157,21 @@ export function loadDeliveredRecordings(
     }
   }
   const itemLength = db.prepare("SELECT duration_ms FROM ProviderItems WHERE id = ?").pluck();
-  const recordingLength = db.prepare("SELECT length_ms FROM Recordings WHERE id = ?").pluck();
+  // The stored recording length can come from another release than its tracks.
+  const distanceTo = db.prepare(`
+    SELECT MIN(ABS(length_ms - @itemMs)) FROM (
+      SELECT length_ms FROM Recordings WHERE id = @recordingId
+      UNION ALL SELECT length_ms FROM Tracks WHERE recording_id = @recordingId
+    ) WHERE length_ms > 0
+  `).pluck();
   const delivered = new Map<number, number>();
   for (const [itemId, recordings] of recordingsByItem) {
     if (recordings.size < 2) continue;
     const itemMs = Number(itemLength.get(itemId) ?? 0);
-    const ranked = [...recordings].map((recordingId) => {
-      const recordingMs = Number(recordingLength.get(recordingId) ?? 0);
-      return {
-        recordingId,
-        distance: itemMs > 0 && recordingMs > 0 ? Math.abs(itemMs - recordingMs) : Number.POSITIVE_INFINITY,
-      };
-    }).sort((left, right) =>
+    const ranked = [...recordings].map((recordingId) => ({
+      recordingId,
+      distance: (itemMs > 0 ? distanceTo.get({ itemMs, recordingId }) as number | null : null) ?? Number.POSITIVE_INFINITY,
+    })).sort((left, right) =>
       left.distance === right.distance
         ? left.recordingId - right.recordingId
         : left.distance - right.distance);

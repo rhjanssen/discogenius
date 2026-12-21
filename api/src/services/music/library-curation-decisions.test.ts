@@ -20,6 +20,7 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 
 const { tempDir } = prepareActiveSchemaEnv("library-curation-decisions");
 const { db, dbModule } = await openActiveSchemaDb();
+const { loadDeliveredRecordings } = await import("./coverage-identity-repository.js");
 const { LibraryCurationService } = await import("./library-curation-service.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
 const { unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
@@ -317,4 +318,11 @@ test("a different length that the provider really has is still monitored", () =>
   seedMakingMovies({ editItemId: 100512 });
   curate();
   assert.deepEqual(monitoredEditions(), [51, 52]);
+});
+
+test("the recording a shared provider track delivers is found through its track length", () => {
+  seedMakingMovies({ editItemId: 100511 });
+  db.prepare("UPDATE Recordings SET length_ms = 370000 WHERE id = 801").run();
+  const delivered = loadDeliveredRecordings(db, [new Map([[801, 100511]]), new Map([[802, 100511]])]);
+  assert.equal(delivered.get(100511), 801);
 });
