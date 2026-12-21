@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 after(() => closeActiveSchemaDb(database.dbModule, tempDir));
 
-test("a long root scan schedules its next pass from completion and survives history pruning", () => {
+test("a long root scan schedules its next pass from completion and survives history pruning", async () => {
     scheduler.getScheduledTaskSnapshots();
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
     database.db.prepare("UPDATE scheduled_tasks SET last_queued_at=? WHERE task_key='root-scan'").run(old);
@@ -33,7 +33,7 @@ test("a long root scan schedules its next pass from completion and survives hist
     assert.equal(snapshot.lastQueuedAt, old, "queue time keeps its original meaning");
     assert.equal(Date.parse(snapshot.nextRunAt!), Date.parse(completed.replace(" ", "T") + "Z") + 24 * 60 * 60 * 1000);
     queue.CommandQueueManager.cleanCommands("RescanFolders");
-    scheduler.pollScheduledTasks();
+    await scheduler.pollScheduledTasks();
     assert.equal(queue.CommandQueueManager.getTopPendingJobsByTypes([queue.CommandNames.RescanFolders], 10).length, 0);
     database.dbModule.closeDatabase(); database.dbModule.initDatabase();
     assert.equal(schedule.rootScanScheduleAnchor(old), completed);

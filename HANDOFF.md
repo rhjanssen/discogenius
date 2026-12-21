@@ -1,36 +1,10 @@
-# Session Handoff
+# Handoff
 
-- **Issue**: #297 (Live v2.30.7 status & log issues: 57k unmatched artists, file-mutation/worker deadlock, credit sync lock inversion, unmapped MBID folders, restart poison-fails, mutex stalls), branch `agent/issue-297`, based on `main` (`cac4717d`).
-- **Done**:
-  - **Item 1 (unmatched artists scoping + quote normalization)**:
-    - `provider-catalog-repository.ts`: preserve existing `ProviderItems.checked_at` on credit upserts (`COALESCE(excluded.checked_at, ProviderItems.checked_at)`).
-    - `provider-artist-identity-service.ts`: scope `countUnmatched()` / `listUnmatched()` to `checked_at IS NOT NULL OR availability != 'unknown'`; accept `{ fromImport?: boolean }` in `store()`; retry catalog search with normalized query when a quoted/punctuated query returns no match.
-    - `refresh-album-service.ts`: pass `{ fromImport: false }` for unmatched album-refresh artist lookups.
-  - **Item 2 (active in-flight undo deadlock + operator worker starvation)**:
-    - `in-place-tag-undo.ts`: tag live in-flight pointer files with `{ pid, threadId, active: true }`; `hasPendingInPlaceTagUndo()` skips active pointers owned by the current process; added `markInPlaceUndoOrphaned` and `markThreadInPlaceUndosOrphaned`.
-    - `media-tag-io.ts`: pass `{ active: true }` at the 3 `armInPlaceUndo` sites and call `markInPlaceUndoOrphaned` on crash / failed restore.
-    - `command-worker-pool.ts` & `download-processor.ts`: call `markThreadInPlaceUndosOrphaned(workerThreadId)` on worker exit.
-    - `command-executor.ts`: only pass non-catalog-hydration candidates with `canStart === true` into `shouldDeferCatalogHydration` (cached per pass, cleared after starting a job).
-  - **Item 3 (credit sync lock inversion)**:
-    - `lossless-library-conversion.ts`: run `syncTrackArtistCredits(ids)` before acquiring album-folder/HDD permit and pass `trackCreditsSynced: true` into `AudioTagService.apply`.
-  - **Item 4 (unmapped `{mbid-...}` folder auto-import + stripping)**:
-    - `folder-auto-import-plan.ts`: export `parseFolderMbid`, `stripFolderMbidSuffix`, `parseFolderAlbumTitle`; extract `matchFilesToRelease`; use folder release MBID and clean folder artist/album fallbacks when tags are missing.
-    - `unmapped-files.ts`: pass folder MBIDs and clean titles (only when `{mbid-...}` is actually present in the segment).
-    - `library-scan.ts` & `library-scan-root-review.ts`: strip `{mbid-...}` suffixes from `detected_artist` / `detected_album`.
-  - **Item 5 (resumable maintenance restart cap)**:
-    - `command-liveness-policy.ts`: export `isProgressResumableMaintenanceCommand` (`ConvertLossless`, `ReconcileLyrics`, `BackfillReplayGain`).
-    - `command-queue-manager.ts`: reset `attempt = 0` during restart recovery when a resumable maintenance command made forward progress (`last_progress_at > started_at || progress > 0`).
-  - **Item 6 (long SQLite write-mutex holds)**:
-    - `lossless-library-conversion.ts`: persist `retag:file-facts` via `runGatedChunkedWrite(..., 20, "retag:file-facts")` instead of an un-transacted loop inside `withSqliteWriteGate`.
-    - `audio-tag-service.ts`: lower `retag:file-facts` chunk size from `100` to `25`.
-    - `artist-statistics-service.ts`: lower `ASYNC_ARTIST_STATISTICS_BATCH_SIZE` from `20` to `5`, compute `calculateArtistStatisticsChunk` outside `withSqliteWriteGate` with `total_changes()` + `PRAGMA data_version` staleness check to replan on competing writes, and hoist the `LibraryArtists` prepared statement out of the loop.
-  - Added/updated behavior tests across `provider-artist-manual-match.test.ts`, `provider-artist-identity-service.test.ts`, `file-mutation-journal.test.ts`, `folder-auto-import-plan.test.ts`, `command-leases.test.ts`, and `issue-297-fixes.test.ts`.
-- **Verified**:
-  - `yarn ci` API run: `3005` passed, `3` skipped (Windows/case-insensitive filesystem), `2` failed (`unmapped-auto-import.test.ts` and `artist-statistics-write-gate.test.ts`). Both fixed and re-verified `12/12` passing with `issue-297-fixes.test.ts`.
-  - `yarn lint`: 0 errors (1 pre-existing warning in `ProviderAuthBanner.tsx`).
-  - `yarn typecheck`: api + app exited 0.
-  - `yarn test:app`: 64/64 test files, 285/285 tests passed.
-  - `yarn build`: api + app exited 0.
-- **Live-verified**: not live-verified (cloud/CI environment has no LAN access, no live provider tokens, no running container).
-- **Open questions for PO**:
-  - Ready for review and merge. Note: existing live `ProviderItems` rows written by earlier `refresh-album-service.ts` misses (before `{ fromImport: false }`) may still show in unmatched until cleared or matched; credit-only rows (`checked_at IS NULL AND availability = 'unknown'`) are excluded immediately on upgrade.
+- **Branch**: `claude/issue-299-write-stalls`
+- **Done**: SQLite checkpoints run only in the WAL maintenance worker; scheduler, top-track and
+  release-group-credit writes hold the writer gate for short chunks only.
+- **Half-done**: the provider and playback parts of #299 are on `claude/issue-299-providers-playback`.
+- **Live-verified**: nothing; cloud session without LAN access. After deploying, check the writer
+  hold warnings on the NAS for `scheduler:tick`, `credited-release-groups` and `import:media-commit`.
+- **Open questions for the PO**: none.
+- Running log: `docs/OVERNIGHT_PROGRESS.md`.

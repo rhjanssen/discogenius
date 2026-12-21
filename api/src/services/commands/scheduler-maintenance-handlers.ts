@@ -255,7 +255,7 @@ export async function runLowCouplingMaintenanceJob(
                 )).rows;
             }
 
-            const summary = ArtistTopTrackService.rebuildMissingMonitoredArtists((progress) => {
+            const summary = await ArtistTopTrackService.rebuildMissingMonitoredArtists((progress) => {
                 const percent = progress.total > 0
                     ? Math.min(99, Math.max(2, Math.round((progress.index / progress.total) * 100)))
                     : 100;
