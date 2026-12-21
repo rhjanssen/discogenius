@@ -49,7 +49,7 @@ type ScopedArtist = {
 const ARTIST_STATISTICS_CHUNK_SIZE = 200;
 // SQL parameter bounds are not a latency budget. Commands release the event
 // loop between smaller artist groups even when their parameter list would fit.
-const ASYNC_ARTIST_STATISTICS_BATCH_SIZE = 20;
+const ASYNC_ARTIST_STATISTICS_BATCH_SIZE = 5;
 
 function chunk<T>(items: T[], size: number): T[][] {
   const chunks: T[][] = [];
@@ -316,6 +316,12 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
   });
 }
 
+function readDatabaseChangeStamp(): string {
+  const changes = Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n || 0);
+  const dataVersion = Number(db.pragma("data_version", { simple: true }) ?? 0);
+  return `${dataVersion}:${changes}`;
+}
+
 export class ArtistStatisticsService {
   static getStatisticsMap(artistIds: string[]): Map<string, ArtistStatisticsRow> {
     const normalizedArtistIds = normalizeArtistIds(artistIds);
@@ -418,8 +424,17 @@ export class ArtistStatisticsService {
       if (options?.yieldToEventLoop) {
         await options.yieldToEventLoop();
       }
+      const stampBefore = readDatabaseChangeStamp();
+      const computed = calculateArtistStatisticsChunk(ids);
+      if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+      if (options?.isTimedOut?.()) break;
       const persisted = await withSqliteWriteGate(
-        () => this.persistRows(calculateArtistStatisticsChunk(ids), false),
+        () => this.persistRows(
+          readDatabaseChangeStamp() === stampBefore
+            ? computed
+            : calculateArtistStatisticsChunk(ids),
+          false,
+        ),
         "statistics:projection-batch",
       );
       rows.push(...persisted);
@@ -452,6 +467,10 @@ export class ArtistStatisticsService {
         updated_at = CURRENT_TIMESTAMP
     `);
 
+    const selectMemberships = db.prepare(`
+      SELECT library_id FROM LibraryArtists WHERE artist_metadata_id = ?
+    `);
+
     return db.transaction(() => {
       const persisted: ArtistStatisticsRow[] = [];
       const fallbackLibraries = (db.prepare(`SELECT id FROM Libraries WHERE enabled = 1 ORDER BY id LIMIT 1`).all() as Array<{ id: number }>)
@@ -459,9 +478,7 @@ export class ArtistStatisticsService {
       for (const row of rows) {
         const metadataId = row.artist_metadata_id;
         if (metadataId == null) continue;
-        const memberships = db.prepare(`
-          SELECT library_id FROM LibraryArtists WHERE artist_metadata_id = ?
-        `).all(metadataId) as Array<{ library_id: number }>;
+        const memberships = selectMemberships.all(metadataId) as Array<{ library_id: number }>;
         const libraryIds = memberships.length > 0
           ? memberships.map((m) => m.library_id)
           : fallbackLibraries;

@@ -156,3 +156,46 @@ test("listManualMatchCandidates ranks discography overlap above bare name matche
     restoreSearch();
   }
 });
+
+test("countUnmatched and listUnmatched exclude credit-only and non-import artist rows and preserve checked_at", async () => {
+  const { ProviderCatalogRepository } = await import("../providers/provider-catalog-repository.js");
+  const repo = new ProviderCatalogRepository(dbModule.db);
+
+  // Credit-only artist inserted during album ingestion (checked_at NULL, availability 'unknown').
+  repo.upsertItem({
+    provider: "tidal",
+    entityType: "artist",
+    providerId: "credit-only-1",
+    title: "Compilation Guest",
+    availability: "unknown",
+  });
+
+  // Unmatched artist seen during album refresh rather than a provider import list.
+  identityService.ProviderArtistIdentityService.store("tidal", {
+    providerId: "album-refresh-miss-1",
+    name: "Album Refresh Artist",
+  }, {
+    mbid: null,
+    status: "provider_only",
+    confidence: 0,
+    method: "provider-artist-unmatched",
+  }, null, { fromImport: false });
+
+  // Followed artist import that could not be matched.
+  storeUnmatchedArtist("import-miss-1", "Followed Unmatched");
+
+  // Later credit upsert with no checkedAt must not wipe the imported artist's checked_at.
+  repo.upsertItem({
+    provider: "tidal",
+    entityType: "artist",
+    providerId: "import-miss-1",
+    title: "Followed Unmatched",
+    availability: "unknown",
+  });
+
+  assert.equal(identityService.ProviderArtistIdentityService.countUnmatched(), 1);
+  assert.deepEqual(
+    identityService.ProviderArtistIdentityService.listUnmatched().map((row) => row.providerId),
+    ["import-miss-1"],
+  );
+});

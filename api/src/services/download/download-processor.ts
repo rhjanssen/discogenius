@@ -4210,6 +4210,7 @@ export class DownloadProcessorWorkerProxy {
 
         this.workerGeneration = randomUUID();
         const { worker, workerData } = this.spawnWorker(this.workerGeneration);
+        const workerThreadId = worker.threadId;
         const mediaFileOwner = Number(workerData[MEDIA_FILE_LOCK_OWNER_KEY]) || 0;
         const diskAdmissionOwner = Number(workerData[DISK_ADMISSION_OWNER_KEY]) || 0;
         superviseDownloadProcesses(worker);
@@ -4232,6 +4233,7 @@ export class DownloadProcessorWorkerProxy {
             console.error('[DOWNLOAD-PROCESSOR] Worker error:', error);
         });
         worker.on('exit', (code) => {
+            markThreadInPlaceUndosOrphaned(workerThreadId);
             releaseExitedMediaFileOwner(mediaFileOwner);
             releaseExitedDiskAdmissionOwner(diskAdmissionOwner);
             if (this.worker !== worker) return;
@@ -4429,3 +4431,4 @@ export const downloadProcessor = isMainThread
         : new DownloadProcessorCommandWorkerStub();
 import { mediaFileLockWorkerData, MEDIA_FILE_LOCK_OWNER_KEY, releaseExitedMediaFileOwner } from "../mediafiles/media-file-lock.js";
 import { diskAdmissionSnapshot, diskAdmissionWorkerData, DISK_ADMISSION_OWNER_KEY, releaseExitedDiskAdmissionOwner } from "../commands/disk-admission.js";
+import { markThreadInPlaceUndosOrphaned } from "../mediafiles/in-place-tag-undo.js";

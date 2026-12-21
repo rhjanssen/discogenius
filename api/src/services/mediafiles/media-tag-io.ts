@@ -5,6 +5,7 @@ import {
   discardInPlaceUndo,
   fsyncMediaFile,
   isInPlaceTagCrash,
+  markInPlaceUndoOrphaned,
   markInPlaceUndoVerified,
   noteInPlaceWriteFinished,
   restoreInPlaceUndo,
@@ -909,7 +910,7 @@ function tryWriteTagsInPlace(
     if (!rendered.subarray(headLength).equals(original.subarray(headLength))) return null;
     const newHead = rendered.subarray(0, headLength);
     if (!newHead.equals(original.subarray(0, headLength))) {
-      armed = armInPlaceUndo(filePath, 0, original.subarray(0, headLength), size);
+      armed = armInPlaceUndo(filePath, 0, original.subarray(0, headLength), size, { active: true });
       const fd = fs.openSync(filePath, "r+");
       try {
         fs.writeSync(fd, newHead, 0, headLength, 0);
@@ -931,8 +932,12 @@ function tryWriteTagsInPlace(
       ? { handled: true, success: true, backend: "taglib", coverEmbedded: true }
       : { handled: true, success: true, backend: "taglib" };
   } catch (error) {
-    if (isInPlaceTagCrash(error)) throw error;
+    if (isInPlaceTagCrash(error)) {
+      if (armed) markInPlaceUndoOrphaned(armed.id);
+      throw error;
+    }
     if (armed && !restoreArmedUndo(armed, error)) {
+      markInPlaceUndoOrphaned(armed.id);
       return { handled: true, success: false, backend: "taglib", error: errorText(error) };
     }
     console.warn(`[MediaTags] In-place tag write fell back to copy for ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
@@ -1289,7 +1294,7 @@ function mutateMp4Prefix(
       : fitMp4Prefix(rendered, before.mdatOffset, before.mdatOffset);
     if (!fitted || fitted.length !== before.mdatOffset) return { kind: "fallback" };
     if (!fitted.equals(prefix)) {
-      armed = armInPlaceUndo(filePath, 0, prefix, before.size);
+      armed = armInPlaceUndo(filePath, 0, prefix, before.size, { active: true });
       const out = fs.openSync(filePath, "r+");
       try {
         fs.writeSync(out, fitted, 0, fitted.length, 0);
@@ -1308,8 +1313,12 @@ function mutateMp4Prefix(
     }
     return { kind: "written" };
   } catch (error) {
-    if (isInPlaceTagCrash(error)) throw error;
+    if (isInPlaceTagCrash(error)) {
+      if (armed) markInPlaceUndoOrphaned(armed.id);
+      throw error;
+    }
     if (armed && !restoreArmedUndo(armed, error)) {
+      markInPlaceUndoOrphaned(armed.id);
       return { kind: "failed", error: errorText(error) };
     }
     return { kind: "fallback" };
@@ -1335,7 +1344,7 @@ function mutateMp4Tail(
   }
   let armed: ArmedUndo | null = null;
   try {
-    armed = armInPlaceUndo(filePath, before.moovOffset, tail, before.size);
+    armed = armInPlaceUndo(filePath, before.moovOffset, tail, before.size, { active: true });
     mutate(filePath);
     fsyncMediaFile(filePath);
     noteInPlaceWriteFinished();
@@ -1346,8 +1355,12 @@ function mutateMp4Tail(
     armed = null;
     return { kind: "written" };
   } catch (error) {
-    if (isInPlaceTagCrash(error)) throw error;
+    if (isInPlaceTagCrash(error)) {
+      if (armed) markInPlaceUndoOrphaned(armed.id);
+      throw error;
+    }
     if (armed && !restoreArmedUndo(armed, error)) {
+      markInPlaceUndoOrphaned(armed.id);
       return { kind: "failed", error: errorText(error) };
     }
     return { kind: "fallback" };

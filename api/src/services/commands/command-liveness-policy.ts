@@ -99,6 +99,23 @@ export function isInfrastructureRetrySafe(name: CommandName): boolean {
     }
 }
 
+/**
+ * Multi-day maintenance passes that persist their progress directly on library
+ * rows (lyrics state key, album ReplayGain, FLAC level 8). When a restart
+ * interrupts one after it made forward progress since its last start, re-queue
+ * it without charging the 3-attempt poison-fail cap.
+ */
+export function isProgressResumableMaintenanceCommand(name: CommandName): boolean {
+    switch (name) {
+        case CommandNames.ConvertLossless:
+        case CommandNames.ReconcileLyrics:
+        case CommandNames.BackfillReplayGain:
+            return true;
+        default:
+            return false;
+    }
+}
+
 export function resolveInfrastructureMaxAttempts(
     name: CommandName,
     configuredMaxAttempts: number,

@@ -4228,7 +4228,7 @@ export class AudioTagService {
     if (pendingUpdates.length > 0) {
       await runGatedChunkedWrite(pendingUpdates, ([size, mtime, stamp, id]) => {
         updateFileRecord.run(size, mtime, stamp, id);
-      }, 100, "retag:file-facts");
+      }, 25, "retag:file-facts");
     }
 
     return result;

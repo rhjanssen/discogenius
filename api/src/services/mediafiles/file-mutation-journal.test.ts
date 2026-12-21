@@ -63,6 +63,25 @@ test("a verified in-place tag write keeps the new bytes and drops its backup", a
     assert.deepEqual(fs.readdirSync(path.dirname(source)).filter((name) => name.startsWith(".discogenius-")), []);
 });
 
+test("active in-flight in-place tag undo does not block disk commands until orphaned or worker exits", async () => {
+    const { threadId } = await import("node:worker_threads");
+    const undo = await import("./in-place-tag-undo.js");
+    const { CommandManager } = await import("../commands/command.js");
+    const original = fs.readFileSync(source);
+    const armed = undo.armInPlaceUndo(source, 0, original, original.length, { active: true });
+    assert.equal(journal.hasPending(), false);
+    assert.equal(CommandManager.canStartCommand("RescanFolders", {}).canStart, true);
+
+    undo.markThreadInPlaceUndosOrphaned(threadId);
+    assert.equal(journal.hasPending(), true);
+    assert.equal(CommandManager.canStartCommand("RescanFolders", {}).canStart, false);
+
+    assert.deepEqual(await journal.recoverPending(), []);
+    assert.equal(journal.hasPending(), false);
+    assert.ok(fs.readFileSync(source).equals(original));
+    assert.equal(fs.existsSync(path.join(tempDir, "tag-undo", armed.id)), false);
+});
+
 test("intent without a filesystem mutation clears safely after reopening the database", async () => {
     await prepare();
     database.dbModule.closeDatabase();

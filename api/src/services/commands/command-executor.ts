@@ -6,6 +6,7 @@ import {
     NON_DOWNLOAD_COMMAND_NAMES,
     DOWNLOAD_COMMAND_NAMES,
     DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
+    isCatalogHydrationCommand,
 } from "./command-names.js";
 import {
     resolveCommandNoProgressTimeoutMs,
@@ -289,6 +290,18 @@ export class CommandExecutor {
                     // blocked by per-ref exclusivity.
                     const candidates = CommandQueueManager.getTopPendingJobsByTypes(
                         NON_DOWNLOAD_COMMAND_NAMES, 20, SCHEDULER_THREAD_LIMIT + 2);
+                    const canStartCache = new Map<number, { canStart: boolean; reason?: string }>();
+                    const getCanStart = (job: CommandModel) => {
+                        let cached = canStartCache.get(job.id);
+                        if (!cached) {
+                            cached = CommandManager.canStartCommand(
+                                job.name, job.payload, job.ref_id,
+                                { excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES },
+                            );
+                            canStartCache.set(job.id, cached);
+                        }
+                        return cached;
+                    };
                     let started = 0;
 
                     for (const candidate of candidates) {
@@ -302,6 +315,7 @@ export class CommandExecutor {
                             remainingSlotsIncludingThis,
                             pendingNames: candidates
                                 .filter((other) => other.id !== candidate.id && !this.activeJobs.has(other.id))
+                                .filter((other) => !isCatalogHydrationCommand(other.name) && getCanStart(other).canStart)
                                 .map((other) => other.name),
                         })) {
                             this.logBlocked(
@@ -311,13 +325,11 @@ export class CommandExecutor {
                             continue;
                         }
 
-                        const { canStart, reason } = CommandManager.canStartCommand(
-                            candidate.name, candidate.payload, candidate.ref_id,
-                            { excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES },
-                        );
+                        const { canStart, reason } = getCanStart(candidate);
                         if (canStart) {
                             await this.startJob(candidate);
                             started++;
+                            canStartCache.clear();
                         } else {
                             this.logBlocked(candidate.name, reason);
                         }

@@ -129,7 +129,7 @@ export class ProviderCatalogRepository {
             AND excluded.availability IN ('available', 'unknown')
             AND excluded.availability_reason IS NULL
           THEN ProviderItems.checked_at
-          ELSE excluded.checked_at
+          ELSE COALESCE(excluded.checked_at, ProviderItems.checked_at)
         END,
         provider_url = COALESCE(excluded.provider_url, ProviderItems.provider_url),
         cover_id = COALESCE(excluded.cover_id, ProviderItems.cover_id),

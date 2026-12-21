@@ -13,6 +13,7 @@ import { clearUnmappedFilesForKnownPaths, isUnmappedFileCheckCurrent, UNMAPPED_C
 import { getUnmappedMediaMetrics } from "../music/library-media-metrics.js";
 import { persistRootReviewCandidates } from "./library-scan-root-review.js";
 import { relinkUnresolvedLibraryFiles } from "./library-scan-relink.js";
+import { stripFolderMbidSuffix } from "./folder-auto-import-plan.js";
 import { matchAudioFileByMetadata, matchVideoFileByMetadata, resolveCatalogTrackFromEmbeddedMbids, videoStemComparableTitle } from "./library-scan-metadata-match.js";
 import { extractNamingMbid } from "./import-discovery.js";
 import { normalizeTitle } from "./import-matching-utils.js";
@@ -1427,8 +1428,8 @@ export class DiskScanService {
                             }
                             const relative = path.relative(rootPath, resolved);
                             const segments = relative.split(path.sep);
-                            let detectedArtist = segments.length >= 1 ? segments[0] : artist.name;
-                            let detectedAlbum = segments.length >= 2 ? segments[1] : null;
+                            let detectedArtist = stripFolderMbidSuffix(segments.length >= 1 ? segments[0] : artist.name) ?? artist.name;
+                            let detectedAlbum = stripFolderMbidSuffix(segments.length >= 2 ? segments[1] : null);
                             let detectedTrack: string | null = null;
                             let metrics = getUnmappedMediaMetrics(undefined, ext);
                             let musicbrainzRecordingId: string | null = null;

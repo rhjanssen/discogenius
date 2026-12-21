@@ -41,7 +41,19 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { RequestValidationError } from "../../utils/request-validation.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
-import { isAutoImportStatusAllowed, planFolderAutoImport, titleDistance, type AutoImportCandidateRelease, type AutoImportFile, type CandidateQuery, type FingerprintEvidence, type FolderAutoImportPlan } from "./folder-auto-import-plan.js";
+import {
+    isAutoImportStatusAllowed,
+    parseFolderAlbumTitle,
+    parseFolderMbid,
+    planFolderAutoImport,
+    stripFolderMbidSuffix,
+    titleDistance,
+    type AutoImportCandidateRelease,
+    type AutoImportFile,
+    type CandidateQuery,
+    type FingerprintEvidence,
+    type FolderAutoImportPlan,
+} from "./folder-auto-import-plan.js";
 import { UnmappedFileRepository, type UnmappedFile } from "../../repositories/mediafiles/UnmappedFileRepository.js";
 import { IdentificationService, type AlbumCandidateMatch } from "./identification-service.js";
 import { ImportDecisionEngine } from "../import-decision/engine.js";
@@ -1041,13 +1053,21 @@ export class UnmappedFilesService {
         // online MusicBrainz lookup that adds a missing release group to the
         // catalog, then AcoustID fingerprints when Lidarr's ShouldFingerprint says so.
         let lastQuery: CandidateQuery | null = null;
-        const folderArtistMbid = /\{mbid-([0-9a-f-]{36})\}/i.exec(folder)?.[1] ?? null;
+        const albumSegment = path.basename(folder);
+        const parentSegment = path.basename(path.dirname(folder));
+        const folderReleaseMbid = parseFolderMbid(albumSegment);
+        const folderArtistMbid = parseFolderMbid(parentSegment) ?? (!folderReleaseMbid ? parseFolderMbid(folder) : null);
+        const folderArtistName = folderArtistMbid ? stripFolderMbidSuffix(parentSegment) : null;
+        const folderAlbumTitle = folderReleaseMbid ? parseFolderAlbumTitle(albumSegment) : null;
         const decide = (fingerprints?: FingerprintEvidence) => planFolderAutoImport({
             files: autoFiles,
             libraries,
             findRelease: (releaseMbid) => this.getCanonicalImportRelease(releaseMbid),
             findCandidates: (query) => { lastQuery = query; return this.findCatalogCandidates(query); },
             folderArtistMbid,
+            folderArtistName,
+            folderReleaseMbid,
+            folderAlbumTitle,
             fingerprints,
         });
         let plan = decide();

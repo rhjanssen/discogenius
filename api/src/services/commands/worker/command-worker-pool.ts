@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 
 import { readIntEnv } from "../../../utils/env.js";
 import { mediaFileLockWorkerData, MEDIA_FILE_LOCK_OWNER_KEY, releaseExitedMediaFileOwner } from "../../mediafiles/media-file-lock.js";
+import { markThreadInPlaceUndosOrphaned } from "../../mediafiles/in-place-tag-undo.js";
 import { diskAdmissionWorkerData, DISK_ADMISSION_OWNER_KEY, releaseExitedDiskAdmissionOwner } from "../disk-admission.js";
 import { providerRequestWorkerData } from "../../providers/provider-request-state.js";
 import {
@@ -295,6 +296,7 @@ export class CommandWorkerPool {
         const workerId = `command-worker:${process.pid}:${randomUUID()}`;
         const { entry, workerData } = this.resolveSpawn(workerId);
         const worker = new Worker(entry, { workerData });
+        const workerThreadId = worker.threadId;
         const poolWorker: PoolWorker = {
             worker,
             workerId,
@@ -309,6 +311,7 @@ export class CommandWorkerPool {
         worker.on("message", (message: WorkerToMainMessage) => this.handleMessage(poolWorker, message));
         worker.on("error", (error) => this.handleWorkerExit(poolWorker, error));
         worker.on("exit", (code) => {
+            markThreadInPlaceUndosOrphaned(workerThreadId);
             releaseExitedMediaFileOwner(poolWorker.mediaFileLockOwnerToken);
             releaseExitedDiskAdmissionOwner(poolWorker.diskAdmissionOwnerToken);
             forceReleaseSqliteWriteMutexOwner(poolWorker.sqliteWriteMutexOwnerToken);

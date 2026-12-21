@@ -545,7 +545,7 @@ export class RefreshAlbumService {
         const resolution = await ProviderArtistIdentityService.resolve(providerId, artistIdentity);
         if (!resolution.mbid) {
             await withSqliteWriteGate(
-                () => ProviderArtistIdentityService.store(providerId, artistIdentity, resolution, null),
+                () => ProviderArtistIdentityService.store(providerId, artistIdentity, resolution, null, { fromImport: false }),
                 "refresh-album:artist-identity",
             );
             return null;

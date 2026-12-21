@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { threadId } from "node:worker_threads";
 import { CONFIG_DIR } from "../config/bootstrap.js";
 import { withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { fsyncDirectory } from "./media-file-rewrite.js";
@@ -128,7 +129,38 @@ function writeIntent(intent: Intent): void {
   fsyncDirectory(path.dirname(intent.filePath));
 }
 
-export function armInPlaceUndo(filePath: string, offset: number, undo: Buffer, originalSize: number): ArmedUndo {
+type PointerMeta = {
+  pid: number;
+  threadId: number;
+  active: true;
+};
+
+function readPointer(pointerPath: string): { jsonPath: string; meta: PointerMeta | null } | null {
+  try {
+    const raw = fs.readFileSync(pointerPath, "utf8");
+    const [firstLine, secondLine] = raw.split(/\r?\n/);
+    const jsonPath = (firstLine ?? "").trim();
+    if (!jsonPath) return null;
+    if (!secondLine) return { jsonPath, meta: null };
+    try {
+      const parsed = JSON.parse(secondLine) as Partial<PointerMeta>;
+      if (parsed && parsed.active === true && Number.isInteger(parsed.pid) && Number.isInteger(parsed.threadId)) {
+        return { jsonPath, meta: { pid: parsed.pid!, threadId: parsed.threadId!, active: true } };
+      }
+    } catch { /* treat unparseable metadata as orphaned */ }
+    return { jsonPath, meta: null };
+  } catch {
+    return null;
+  }
+}
+
+export function armInPlaceUndo(
+  filePath: string,
+  offset: number,
+  undo: Buffer,
+  originalSize: number,
+  options?: { active?: boolean },
+): ArmedUndo {
   if (offset < 0 || undo.length === 0 || originalSize < offset + undo.length) {
     throw new Error("In-place undo is outside the original file");
   }
@@ -151,7 +183,10 @@ export function armInPlaceUndo(filePath: string, offset: number, undo: Buffer, o
   // The pointer exists before any byte of the original changes. Recovery of
   // `preparing` only deletes leftovers; it does not touch the media file.
   writeIntent(preparing);
-  writeDurable(indexPath(id), undoJson(dir, id));
+  const pointerBody = options?.active
+    ? `${undoJson(dir, id)}\n${JSON.stringify({ pid: process.pid, threadId, active: true })}`
+    : undoJson(dir, id);
+  writeDurable(indexPath(id), pointerBody);
   fsyncDirectory(spoolRoot());
   writeDurable(undoBin(dir, id), undo);
   fsyncDirectory(dir);
@@ -243,10 +278,40 @@ function regionMatches(file: string, offset: number, size: number, length: numbe
   return sha256(readRegion(file, offset, length)) === hash;
 }
 
+export function markInPlaceUndoOrphaned(id: string): void {
+  const pointer = indexPath(id);
+  const entry = readPointer(pointer);
+  if (!entry || !entry.meta) return;
+  writeDurable(pointer, entry.jsonPath);
+  if (fs.existsSync(spoolRoot())) fsyncDirectory(spoolRoot());
+}
+
+export function markThreadInPlaceUndosOrphaned(exitedThreadId: number): void {
+  const root = spoolRoot();
+  if (!fs.existsSync(root)) return;
+  let changed = false;
+  for (const id of fs.readdirSync(root)) {
+    const pointer = indexPath(id);
+    const entry = readPointer(pointer);
+    if (entry?.meta && entry.meta.pid === process.pid && entry.meta.threadId === exitedThreadId) {
+      writeDurable(pointer, entry.jsonPath);
+      changed = true;
+    }
+  }
+  if (changed) fsyncDirectory(root);
+}
+
 export function hasPendingInPlaceTagUndo(): boolean {
   const root = spoolRoot();
   if (!fs.existsSync(root)) return false;
-  return fs.readdirSync(root).length > 0;
+  for (const id of fs.readdirSync(root)) {
+    const entry = readPointer(indexPath(id));
+    if (entry?.meta && entry.meta.pid === process.pid) {
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 function discardPreparing(id: string, jsonPath: string | null): void {
@@ -263,13 +328,12 @@ function discardPreparing(id: string, jsonPath: string | null): void {
 
 async function recoverOne(id: string): Promise<void> {
   const pointer = indexPath(id);
-  let jsonPath: string;
-  try {
-    jsonPath = fs.readFileSync(pointer, "utf8").trim();
-  } catch {
+  const entry = readPointer(pointer);
+  if (!entry) {
     fs.rmSync(pointer, { force: true });
     return;
   }
+  const jsonPath = entry.jsonPath;
   const intent = readIntent(jsonPath);
   if (!intent || intent.phase === "preparing") {
     // Armed is the first phase that is allowed to mutate. A torn intent means

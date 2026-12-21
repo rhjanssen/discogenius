@@ -418,3 +418,35 @@ test("release evidence treats unique UPC matches as verified artist evidence", a
     restoreSearch();
   }
 });
+
+test("resolve retries with normalized query when quoted artist name returns no candidates", async () => {
+  const queries: string[] = [];
+  const restoreSearch = patchCatalogSearch(async (query) => {
+    queries.push(query);
+    if (query.includes('"')) {
+      return { artists: [] };
+    }
+    return {
+      artists: [
+        artist({
+          id: "weird-al-mbid",
+          artistname: "“Weird Al” Yankovic",
+          sortname: "Yankovic, “Weird Al”",
+          Albums: albums(14),
+        }),
+      ],
+    };
+  });
+
+  try {
+    const resolution = await serviceModule.ProviderArtistIdentityService.resolve(
+      "tidal",
+      { providerId: "weird-al-tidal", name: "\"Weird Al\" Yankovic" },
+    );
+    assert.equal(resolution.mbid, "weird-al-mbid");
+    assert.equal(resolution.status, "verified");
+    assert.deepEqual(queries, ["\"Weird Al\" Yankovic", "weird al yankovic"]);
+  } finally {
+    restoreSearch();
+  }
+});
