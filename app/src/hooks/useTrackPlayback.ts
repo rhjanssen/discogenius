@@ -194,6 +194,7 @@ export function useTrackPlayback() {
       return;
     }
     setFailedFileIds(new Set());
+    preferSignedStreamTrackIdsRef.current.delete(track.id);
 
     let audioFile = getTrackAudioFile(track);
     if (!audioFile && isDownloadedTrack(track)) {
@@ -261,10 +262,13 @@ export function useTrackPlayback() {
     }
 
     const usingSignedPreview = shouldUseSignedPreview(track, audioFile);
+    const failed = new Set(failedFileIds);
     if (!usingSignedPreview && audioFile) {
-      const failed = new Set(failedFileIds).add(audioFile.id);
-      setFailedFileIds(failed);
-      if (getTrackFiles(track).some((file) => isLocalAudioLibraryFile(file) && !failed.has(file.id))) return;
+      failed.add(audioFile.id);
+      if (getTrackFiles(track).some((file) => isLocalAudioLibraryFile(file) && !failed.has(file.id))) {
+        setFailedFileIds(failed);
+        return;
+      }
     }
 
     const canFallbackToSignedPreview = !usingSignedPreview;
@@ -287,8 +291,10 @@ export function useTrackPlayback() {
         preferSignedStreamTrackIdsRef.current.delete(track.id);
       } else {
         previewQualityOverridesRef.current.set(track.id, null);
-        preferSignedStreamTrackIdsRef.current.add(track.id);
+        // Switch once the URL is there. An empty source would count as a second failure.
         await ensureSignedStreamUrl(track, null);
+        preferSignedStreamTrackIdsRef.current.add(track.id);
+        setFailedFileIds(failed);
       }
 
       setPlayingTrackId(track.id);

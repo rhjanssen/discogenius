@@ -130,7 +130,19 @@ describe("useTrackPlayback fallback error handling", () => {
     expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(20));
     await act(() => hook.api.handleTrackPlaybackError(alacAndFlac));
 
-    await act(() => hook.api.handleTrackPlaybackError(alacAndFlac));
+    let signed!: (value: never) => void;
+    signSpy.mockReturnValue(new Promise((resolve) => { signed = resolve; }));
+    let recovering!: Promise<void>;
+    await act(async () => { recovering = hook.api.handleTrackPlaybackError(alacAndFlac); });
+    expect(hook.api.getPlaybackSrc(alacAndFlac)).not.toBe("");
+    await act(async () => {
+      signed({ url: "https://preview.example/a.mp3" } as never);
+      await recovering;
+    });
     expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe("https://preview.example/a.mp3");
+
+    await act(() => hook.api.toggleTrackPlayback(alacAndFlac));
+    await act(() => hook.api.toggleTrackPlayback(alacAndFlac));
+    expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(20));
   });
 });
