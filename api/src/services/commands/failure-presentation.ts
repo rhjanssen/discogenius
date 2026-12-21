@@ -104,6 +104,13 @@ const RULES: Rule[] = [
     action: () => ({ label: "Go to YouTube Music", href: "/auth?provider=youtube-music" }),
   },
   {
+    test: /sign in to confirm you.re not a bot/iu,
+    category: "account",
+    summary: () => "YouTube wants to confirm you're not a bot",
+    hint: () => "Add or refresh your YouTube cookies, then retry. Without cookies, YouTube downloads try again after a few hours.",
+    action: signInAction,
+  },
+  {
     test: /ARL is invalid or expired|media-user-token|login expired|token (?:has )?expired|re-?authenticate|not logged in|invalid credentials|\bunauthori[sz]ed\b|\b401\b/iu,
     category: "account",
     summary: ({ label }) => `${label} sign-in has expired`,
@@ -127,6 +134,12 @@ const RULES: Rule[] = [
     category: "unavailable",
     summary: ({ label }) => `${label} didn't return this album`,
     hint: () => "It may not be in your storefront. Retry later, or pick another edition.",
+  },
+  {
+    test: /media server connection failed/iu,
+    category: "network",
+    summary: ({ label }) => `${label}'s media server didn't respond properly`,
+    hint: () => "Retry later.",
   },
   {
     test: /no downloadable data|error getting downloadable data|DataException|This video is not available|Video unavailable|no longer available|All tracks unavailable|\bnot (?:available )?for stream|\bnot found\b|\b404\b/iu,
@@ -177,7 +190,7 @@ const RULES: Rule[] = [
     hint: () => "Refresh the artist, then retry.",
   },
   {
-    test: /produced no .*media files|without producing|No tracks downloaded/iu,
+    test: /produced no .*media files|without producing|No tracks downloaded|downloaded file is empty|did not get any data blocks/iu,
     category: "unavailable",
     summary: ({ label }) => `${label} delivered no audio files`,
     hint: () => "Retry. If it keeps failing, pick another edition.",

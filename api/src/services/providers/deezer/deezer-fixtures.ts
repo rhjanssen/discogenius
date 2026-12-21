@@ -49,11 +49,11 @@ export const DEEZER_GET_USER_DATA_FIXTURE = {
   error: [] as unknown[],
   results: {
     checkForm: "fixture-csrf-token",
+    OFFER_NAME: "HiFi",
+    COUNTRY: "NL",
     USER: {
       USER_ID: 123456,
       BLOG_NAME: "FixtureUser",
-      OFFER_NAME: "HiFi",
-      COUNTRY: "NL",
     },
   },
 };

@@ -107,6 +107,7 @@ import { asProviderAuthError, ProviderAuthError } from '../providers/provider-au
 import { providersNeedingReauth, providerNeedsReauth, queueHoldMessage, recordProviderAuthFailure } from '../providers/provider-auth-state.js';
 import { probeDeezerBeforeDownloadBatch, startDeezerAuthProbeLoop } from '../providers/deezer/deezer-arl-health.js';
 import { startAppleWrapperHoldProbeLoop } from '../providers/apple-music/apple-music-auth.js';
+import { startYouTubeBotCheckReleaseLoop } from '../providers/youtube-music/youtube-bot-check.js';
 import { isAppleUnavailableTrackError } from '../providers/apple-music/apple-music-backend.js';
 import { CommandWorkerPool } from '../commands/worker/command-worker-pool.js';
 import type { CacheInvalidateTarget } from '../commands/worker/command-worker-protocol.js';
@@ -2053,6 +2054,7 @@ export class DownloadProcessor {
 
         startDeezerAuthProbeLoop();
         startAppleWrapperHoldProbeLoop();
+        startYouTubeBotCheckReleaseLoop();
 
         // The download queue is event-driven, not polled: it runs on app
         // startup, when items are added, and when the previous item finishes.
@@ -2836,8 +2838,6 @@ export class DownloadProcessor {
         const primaryProvider = activeProvider;
         const primaryProviderItemId = activeProviderItemId;
         const triedOffers = new Set<string>([makeOfferAttemptKey(activeProvider, activeProviderItemId)]);
-        let usedFallback = false;
-        let fallbackProvider: string | null = null;
         let workingPayload = payload;
 
         const slot = (payload as any).slot || "stereo";
@@ -2870,8 +2870,6 @@ export class DownloadProcessor {
                         throw new Error(`Acquisition plan ${activeProviderItemId} has no downloadable track offers or fallback offers available`);
                     }
                     triedOffers.add(makeOfferAttemptKey(next.provider, next.providerId));
-                    usedFallback = true;
-                    fallbackProvider = next.provider;
                     activeProvider = next.provider;
                     activeProviderItemId = next.providerId;
                     workingPayload = this.applyOfferToPayload(workingPayload, type, next);
@@ -2887,8 +2885,6 @@ export class DownloadProcessor {
                         throw new Error(`No download backend found for provider ${activeProvider} with capability ${capability}`);
                     }
                     triedOffers.add(makeOfferAttemptKey(next.provider, next.providerId));
-                    usedFallback = true;
-                    fallbackProvider = next.provider;
                     activeProvider = next.provider;
                     activeProviderItemId = next.providerId;
                     workingPayload = this.applyOfferToPayload(workingPayload, type, next);
@@ -2990,12 +2986,8 @@ export class DownloadProcessor {
                         providerId: activeProviderItemId,
                     });
 
-                    if (usedFallback && fallbackProvider) {
-                        this.markFallbackSuccessWarning(
-                            commandId,
-                            primaryProvider,
-                            fallbackProvider,
-                        );
+                    if (activeProvider !== primaryProvider) {
+                        this.markFallbackSuccessWarning(commandId, primaryProvider, activeProvider);
                     } else {
                         // Promote backend soft warnings (partial SoundCloud album,
                         // skipped DRM/SNIP tracks, Apple unavailable tracks) into completedWithWarning.
@@ -3049,8 +3041,8 @@ export class DownloadProcessor {
                     if (!next) {
                         // The error is the last provider's; without this the
                         // failed job names only the provider it started on.
-                        if (usedFallback && fallbackProvider) {
-                            this.persistDownloadState(commandId, { primaryProvider, fallbackProvider });
+                        if (activeProvider !== primaryProvider) {
+                            this.persistDownloadState(commandId, { primaryProvider, fallbackProvider: activeProvider });
                         }
                         throw error;
                     }
@@ -3059,9 +3051,8 @@ export class DownloadProcessor {
                         + `${activeProvider}:${activeProviderItemId} to ${next.provider}:${next.providerId} `
                         + `after: ${error instanceof Error ? error.message : String(error)}`,
                     );
+                    const failedProvider = activeProvider;
                     triedOffers.add(makeOfferAttemptKey(next.provider, next.providerId));
-                    usedFallback = true;
-                    fallbackProvider = next.provider;
                     activeProvider = next.provider;
                     activeProviderItemId = next.providerId;
                     workingPayload = this.applyOfferToPayload(workingPayload, type, next);
@@ -3069,7 +3060,9 @@ export class DownloadProcessor {
                     entry.providerId = activeProviderItemId;
                     this.persistDownloadState(commandId, {
                         state: "downloading",
-                        statusMessage: `Falling back to ${formatProviderLabel(next.provider)}…`,
+                        statusMessage: next.provider === failedProvider
+                            ? `Trying another ${formatProviderLabel(next.provider)} source…`
+                            : `Falling back to ${formatProviderLabel(next.provider)}…`,
                     });
                 }
             }
@@ -3253,8 +3246,6 @@ export class DownloadProcessor {
             offers.length,
         );
 
-        let fallbackPrimary: string | null = null;
-        let fallbackUsed: string | null = null;
         const unavailableOffers = new Map<string, string>();
         const failedOffers = new Map<string, string>();
         let firstFailedError: unknown = null;
@@ -3380,8 +3371,6 @@ export class DownloadProcessor {
                             }
                             throw error;
                         }
-                        fallbackPrimary ||= provider;
-                        fallbackUsed = next.provider;
                         offer = applyFallbackTrackOffer(offer, next);
                         await persistFallbackOffer(index, offer);
                     }
@@ -3436,8 +3425,6 @@ export class DownloadProcessor {
                             throw new Error(`No download backend found for provider ${providerId} with capability ${capability}`);
                         }
                         tried.add(makeOfferAttemptKey(next.provider, next.providerId));
-                        fallbackPrimary ||= primaryOfferProvider;
-                        fallbackUsed = next.provider;
                         offer = applyFallbackTrackOffer(offer, next);
                         await persistFallbackOffer(offerIndex, offer);
                         continue;
@@ -3649,13 +3636,11 @@ export class DownloadProcessor {
                             + `${providerId}:${offer.providerTrackId} to ${next.provider}:${next.providerId}`,
                         );
                         tried.add(makeOfferAttemptKey(next.provider, next.providerId));
-                        fallbackPrimary ||= primaryOfferProvider;
-                        fallbackUsed = next.provider;
                         offer = applyFallbackTrackOffer(offer, next);
                         await persistFallbackOffer(offerIndex, offer);
                         emitProgress({
                             state: "downloading",
-                            statusMessage: `Falling back to ${formatProviderLabel(next.provider)}…`,
+                            statusMessage: `Trying another ${formatProviderLabel(next.provider)} source…`,
                             tracks,
                         });
                     }
@@ -3708,11 +3693,6 @@ export class DownloadProcessor {
                 warnings.push(
                     `Completed with ${failedOffers.size} failed track(s) [${Array.from(failedOffers.entries()).map(([id, r]) => `${id}: ${r}`).join("; ")}]`,
                 );
-            }
-            if (fallbackPrimary && fallbackUsed) {
-                warnings.push(formatFallbackSuccessMessage(fallbackUsed, fallbackPrimary));
-                finishState.primaryProvider = fallbackPrimary;
-                finishState.fallbackProvider = fallbackUsed;
             }
             if (warnings.length > 0) {
                 const warningMessage = warnings.join(" ");

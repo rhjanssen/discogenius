@@ -36,6 +36,7 @@ function gwFetch(options: {
   name?: string;
   plan?: string;
   country?: string;
+  lossless?: boolean;
   setCookie?: string;
   fail?: "network" | "bootstrap";
   onCall?: () => void;
@@ -62,9 +63,10 @@ function gwFetch(options: {
             USER: {
               USER_ID: options.userId,
               BLOG_NAME: options.name ?? "Robert",
-              OFFER_NAME: options.plan ?? "HiFi",
-              COUNTRY: options.country ?? "NL",
+              OPTIONS: { web_lossless: options.lossless ?? true, mobile_lossless: options.lossless ?? true },
             },
+            OFFER_NAME: options.plan ?? "HiFi",
+            COUNTRY: options.country ?? "NL",
           },
         };
       },
@@ -90,7 +92,7 @@ test("an ARL that is not 192 hex characters is rejected before any network call"
 test("Deezer getUserData USER_ID 0 rejects the paste and a probe marks needs_reauth", async () => {
   resetProviderAuthCacheForTests();
   const provider = new DeezerProvider(undefined, gwFetch({ userId: 0 }));
-  await assert.rejects(provider.saveCredentials({ arl: VALID_ARL }), /ongeldig of verlopen/);
+  await assert.rejects(provider.saveCredentials({ arl: VALID_ARL }), /invalid or expired/);
   assert.equal(loadDeezerCredentials(), null);
   assert.equal(providerNeedsReauth("deezer"), true);
 
@@ -121,13 +123,21 @@ test("a valid ARL save returns the account and marks the provider ok", async () 
   assert.match(rendered, /requests_per_minute = 20/);
 });
 
+test("the account label omits facts Deezer does not send and names a plan without lossless", async () => {
+  resetProviderAuthCacheForTests();
+  await new DeezerProvider(undefined, gwFetch({ userId: 42, plan: "", country: "" })).saveCredentials({ arl: OTHER_ARL });
+  assert.equal(readProviderAuthPublic("deezer")?.accountLabel, "Robert");
+  await new DeezerProvider(undefined, gwFetch({ userId: 42, plan: "Free", lossless: false })).saveCredentials({ arl: OTHER_ARL });
+  assert.equal(readProviderAuthPublic("deezer")?.accountLabel, "Robert · Free (no lossless) · NL");
+});
+
 test("a Deezer network error does not flip auth state or replace the saved ARL", async () => {
   resetProviderAuthCacheForTests();
   resetDeezerAuthProbeForTests();
   const before = loadDeezerCredentials()?.arl;
   let calls = 0;
   const provider = new DeezerProvider(undefined, gwFetch({ userId: 1, fail: "network", onCall: () => { calls += 1; } }));
-  await assert.rejects(provider.saveCredentials({ arl: VALID_ARL }), /niet bereikbaar/);
+  await assert.rejects(provider.saveCredentials({ arl: VALID_ARL }), /Could not reach Deezer/);
   assert.equal(calls, 1);
   assert.equal(loadDeezerCredentials()?.arl, before);
   assert.equal(providerNeedsReauth("deezer"), false);

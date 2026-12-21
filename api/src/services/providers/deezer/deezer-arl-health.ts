@@ -28,7 +28,7 @@ export function assertDeezerArlFormat(arl: string): string {
   if (!DEEZER_ARL_PATTERN.test(trimmed)) {
     throw new ProviderAuthError(
       "deezer",
-      "De ARL moet 192 hex-tekens zijn. Plak de arl-cookie uit een ingelogde Deezer-sessie.",
+      "The ARL must be 192 hex characters. Paste the arl cookie from a signed-in Deezer session.",
       "invalid_arl",
     );
   }
@@ -40,7 +40,7 @@ export function deezerAccountFromSession(session: DeezerGwSession): DeezerAccoun
     name: session.accountName,
     plan: session.plan,
     country: session.country,
-    label: `${session.accountName} · ${session.plan} · ${session.country}`,
+    label: [session.accountName, session.plan, session.country].filter(Boolean).join(" · "),
     userId: session.userId,
   };
 }
@@ -63,9 +63,9 @@ export async function validateAndSaveDeezerArl(
       if (!stored || stored === formatted) {
         await recordProviderAuthFailure("deezer", "Deezer ARL is invalid or expired.");
       }
-      throw new ProviderAuthError("deezer", "Deze ARL is ongeldig of verlopen. Plak een nieuwe arl-cookie.");
+      throw new ProviderAuthError("deezer", "This ARL is invalid or expired. Paste a new arl cookie.");
     }
-    throw new Error("Deezer is niet bereikbaar. De ARL is niet opgeslagen.");
+    throw new Error("Could not reach Deezer, so the ARL was not saved.");
   }
   const savedAt = new Date().toISOString();
   const before = loadDeezerCredentials()?.savedAt ?? null;

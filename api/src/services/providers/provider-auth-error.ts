@@ -41,6 +41,9 @@ export function isAppleTruncatedSegmentError(error: unknown): boolean {
 export const TIDAL_SESSION_WAIT_MESSAGE =
   "TIDAL session is not available yet; waiting for a token refresh";
 
+/** YouTube refuses the whole session, not one video. yt-dlp prints either apostrophe. */
+const YOUTUBE_BOT_CHECK_PATTERN = "sign in to confirm you.re not a bot";
+
 function escapeRegex(pattern: string): string {
   return pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -61,6 +64,7 @@ const AUTH_FAILURE_TEXT = new RegExp(
     "needs_reauth",
     "apple music decryption (?:failed|wrapper)",
     "decryption wrapper (?:port|is (?:not answering|unreachable))",
+    YOUTUBE_BOT_CHECK_PATTERN,
     "failed to run v2:\\s*decrypt",
     "decrypting\\.\\.\\.\\s*failed",
   ].join("|"),

@@ -29,6 +29,7 @@ import {
   saveYouTubeMusicCredentials,
   YOUTUBE_MUSIC_COOKIES_FILE,
 } from "./youtube-music-auth.js";
+import { releaseYouTubeBotCheckHold } from "./youtube-bot-check.js";
 import { YouTubeMusicCatalog } from "./youtube-music-catalog.js";
 import { youtubeMusicQualityMapping } from "./youtube-music-quality.js";
 import { getYtMusicBridgeScript, getYtMusicPythonBinary } from "./ytmusicapi-bridge.js";
@@ -352,11 +353,12 @@ export class YouTubeMusicProvider implements StreamingProvider {
     clearYouTubeMusicCredentials();
   }
 
-  saveCredentials(credentials: Record<string, unknown>): void {
+  async saveCredentials(credentials: Record<string, unknown>): Promise<void> {
     saveYouTubeMusicCredentials({
       headers: credentials.headersJson ?? credentials.headers,
       cookies: credentials.cookies ?? credentials.cookiesText,
     });
+    await releaseYouTubeBotCheckHold(0);
   }
 
   private async ensureSessionCapabilities(): Promise<void> {

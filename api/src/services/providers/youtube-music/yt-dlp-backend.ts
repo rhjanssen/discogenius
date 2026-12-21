@@ -9,6 +9,7 @@ import path from "node:path";
 import type { DownloadBackend, DownloadProgress, DownloadRequest } from "../../download/download-backend.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
 import { Config, configuredAudioQuality } from "../../config/config.js";
+import { asProviderAuthError } from "../provider-auth-error.js";
 import { configuredVideoMaxHeight } from "../provider-quality.js";
 import {
   loadYouTubeMusicHeaders,
@@ -424,7 +425,7 @@ export class YtDlpBackend implements DownloadBackend {
                 message,
                 "needs_cookies",
               )
-              : new Error(message)));
+              : asProviderAuthError(request.provider, message) ?? new Error(message)));
           return;
         }
         void (async () => {
