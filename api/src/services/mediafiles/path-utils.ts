@@ -239,6 +239,30 @@ export function comparablePathColumnSql(column: string, caseInsensitive = proces
 }
 
 /**
+ * Index range on `comparablePathColumnSql` that holds every path below a
+ * directory. It can hold more, so confirm membership in JS. Null means the
+ * directory gives no usable prefix.
+ */
+export function directorySqlPrefixBounds(
+    directory: string,
+    caseInsensitive = process.platform === "win32",
+): { lower: string; upper: string } | null {
+    const slashNormalized = normalizeComparablePath(directory, false);
+    if (!slashNormalized) return null;
+    if (!caseInsensitive) {
+        return { lower: `${slashNormalized}/`, upper: `${slashNormalized}0` };
+    }
+    // SQLite LOWER() folds ASCII A-Z only, while case-insensitive filesystems
+    // fold Unicode too. Stop at the first segment with other characters.
+    const segments = slashNormalized.split("/");
+    const firstNonAsciiIndex = segments.findIndex((segment) => /\P{ASCII}/u.test(segment));
+    const asciiSegments = firstNonAsciiIndex === -1 ? segments : segments.slice(0, firstNonAsciiIndex);
+    if (asciiSegments.length === 0) return null;
+    const asciiPrefix = asciiSegments.join("/").toLowerCase();
+    return { lower: `${asciiPrefix}/`, upper: `${asciiPrefix}0` };
+}
+
+/**
  * True when two paths resolve to the exact same directory link (same path or a
  * case-insensitive alias of one entry), as opposed to two distinct hard links
  * to the same inode. Unlinking one alias of a single link destroys the file.

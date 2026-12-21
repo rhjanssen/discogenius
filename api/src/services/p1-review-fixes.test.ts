@@ -463,7 +463,7 @@ test("F-45: listTracks ignores stale TrackLibraryIndex and rebuildGated clears p
   assert.equal(TrackLibraryIndexService.isReady(), true);
 });
 
-test("F-47: deleteArtistFromLibrary with deleteFiles succeeds using ArtistMetadata integer PK", () => {
+test("F-47: deleteArtistFromLibrary with deleteFiles succeeds using ArtistMetadata integer PK", async () => {
   resetActiveSchemaRows(dbModule.db);
   const lib = dbModule.db.prepare("SELECT id, root_path FROM Libraries WHERE name = 'Stereo'").get() as { id: number; root_path: string };
   const dir = path.join(lib.root_path, "Delete Me");
@@ -479,7 +479,7 @@ test("F-47: deleteArtistFromLibrary with deleteFiles succeeds using ArtistMetada
     ) VALUES (?, ?, ?, ?, 'Delete Me/song.flac', 'song.flac', 'flac', 'track', 'audio')
   `).run(lib.id, artist.id, lib.root_path, file);
 
-  const result = deleteArtistFromLibrary(artist.mbid, { deleteFiles: true });
+  const result = await deleteArtistFromLibrary(artist.mbid, { deleteFiles: true });
   assert.equal(result.deletedFiles, 1);
   assert.equal(fs.existsSync(file), false);
 });

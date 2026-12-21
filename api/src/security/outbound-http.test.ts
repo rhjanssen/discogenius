@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import test from "node:test";
 import {
   createPinnedLookup,
   isPrivateNetworkAddress,
+  requestPinned,
   validatePublicHttpUrl,
   type LookupAll,
 } from "./outbound-http.js";
@@ -52,4 +54,29 @@ test("pinned lookup follows Node's scalar and all-address callback contracts", (
     [null, "1.1.1.1", 4],
     [null, [resolved]],
   ]);
+});
+
+test("a request that is aborted after the headers stops waiting for the body", async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "image/jpeg" });
+    res.write("first bytes");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as { port: number };
+    const response = await requestPinned(
+      new URL(`http://127.0.0.1:${port}/cover.jpg`),
+      { address: "127.0.0.1", family: 4 },
+      { signal: AbortSignal.timeout(200) },
+      5_000,
+    );
+    const outcome = await Promise.race([
+      response.arrayBuffer().then(() => "read", () => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("still waiting"), 3_000)),
+    ]);
+    assert.equal(outcome, "stopped");
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

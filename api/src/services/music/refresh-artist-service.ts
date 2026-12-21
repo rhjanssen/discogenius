@@ -482,7 +482,7 @@ export class RefreshArtistService {
             throw new Error("Cannot monitor 'Various Artists'. Please monitor specific compilations instead.");
         }
 
-        await withSqliteWriteGate(() => {
+        await withSqliteWriteGate(() => db.transaction(() => {
             db.prepare(`
                 UPDATE ArtistMetadata SET
                     name = ?,
@@ -511,8 +511,7 @@ export class RefreshArtistService {
             if (shouldMonitor) {
                 syncLibraryArtistMonitoring(artistMbid, true);
             }
-
-        }, "refresh-artist:identity");
+        })(), "refresh-artist:identity");
 
         return artistMbid;
     }

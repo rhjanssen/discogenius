@@ -1,5 +1,5 @@
 import path from "path";
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { moveTrackFileToUnmapped } from "./track-file-unmap.js";
 import { deleteLibraryFilesByIds } from "./library-file-delete-service.js";
 import { normalizeResolvedPath } from "./path-utils.js";
@@ -119,7 +119,7 @@ export function moveToUnmapped(id: number, reason: string): boolean {
  * guard, extras release, empty-folder pruning). Ambiguous cases return the
  * artist ids whose monitored missing tracks must be queued again.
  */
-export function applyDuplicateResolutions(plans: DuplicateResolution[]): DuplicateApplyResult {
+export async function applyDuplicateResolutions(plans: DuplicateResolution[]): Promise<DuplicateApplyResult> {
   const result: DuplicateApplyResult = { deleted: [], unmapped: [], redownloadArtistIds: [], errors: [] };
   const handled = new Set<number>();
   const redownload = new Set<string>();
@@ -128,7 +128,10 @@ export function applyDuplicateResolutions(plans: DuplicateResolution[]): Duplica
       for (const id of plan.unmapIds) {
         if (handled.has(id)) continue;
         handled.add(id);
-        if (moveToUnmapped(id, `Duplicate of track file ${plan.keepId}; manual import claims an occupied track`)) {
+        if (await withSqliteWriteGate(
+          () => moveToUnmapped(id, `Duplicate of track file ${plan.keepId}; manual import claims an occupied track`),
+          "rename:resolve-duplicates",
+        )) {
           result.unmapped.push(id);
         }
       }
@@ -137,7 +140,9 @@ export function applyDuplicateResolutions(plans: DuplicateResolution[]): Duplica
     const ids = plan.deleteIds.filter((id) => !handled.has(id));
     ids.forEach((id) => handled.add(id));
     if (ids.length === 0) continue;
-    const deletion = deleteLibraryFilesByIds(ids, { allLibraries: true });
+    // The copy to keep may have been deleted since the plan was made.
+    if (plan.kind === "delete-unlinked" && !db.prepare("SELECT 1 FROM TrackFiles WHERE id = ?").get(plan.keepId)) continue;
+    const deletion = await deleteLibraryFilesByIds(ids, { allLibraries: true });
     if (deletion.errors > 0 || deletion.skippedOutsideRoot > 0) {
       result.errors.push(`delete ${ids.join(",")}: ${deletion.errors} errors, ${deletion.skippedOutsideRoot} outside root`);
     }

@@ -624,11 +624,11 @@ export class RenameTrackFileService {
    * without renaming anything else. Returns what was deleted or unmapped and
    * which artists need their missing tracks queued again.
    */
-  static resolveDuplicateTrackFiles(options: RenameScopeOptions = {}): DuplicateApplyResult & { plans: DuplicateResolution[] } {
+  static async resolveDuplicateTrackFiles(options: RenameScopeOptions = {}): Promise<DuplicateApplyResult & { plans: DuplicateResolution[] }> {
     const plans = this.evaluateRenameRows(this.getRenameRows({ ...options, limit: undefined, offset: 0 }, false, true), { persist: false })
       .map((item) => item.duplicate_resolution)
       .filter((plan): plan is DuplicateResolution => Boolean(plan));
-    return { ...applyDuplicateResolutions(plans), plans };
+    return { ...await applyDuplicateResolutions(plans), plans };
   }
 
   /** Fetch MusicBrainz aliases for in-scope artists whose non-Latin name was never alias-synced. */
@@ -653,7 +653,7 @@ export class RenameTrackFileService {
 
   static async executeRenameFilesByQuery(options: RenameScopeOptions = {}): Promise<RenameApplyResult> {
     await this.syncPendingArtistAliases(options);
-    const duplicates = this.resolveDuplicateTrackFiles(options);
+    const duplicates = await this.resolveDuplicateTrackFiles(options);
     if (duplicates.redownloadArtistIds.length > 0) {
       const { queueDownloadMissingPass } = await import("../commands/scheduler.js");
       const { CommandTrigger } = await import("../commands/command-trigger.js");

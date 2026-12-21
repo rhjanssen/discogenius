@@ -104,7 +104,10 @@ test("proxy cache validates bytes, skips intact refreshes and repairs missing or
   let requests = 0;
   globalThis.fetch = async () => { requests++; return new Response(bytes, { headers: { "content-type": "image/jpeg" } }); };
   try {
-    await mediaCoverServiceModule.ensureCachedMediaCover(options);
+    await Promise.all([
+      mediaCoverServiceModule.ensureCachedMediaCover(options),
+      mediaCoverServiceModule.ensureCachedMediaCover(options),
+    ]);
     const changes = dbModule.db.prepare("SELECT total_changes() AS count").get();
     await mediaCoverServiceModule.ensureCachedMediaCover(options);
     assert.equal(requests, 1);
@@ -211,7 +214,7 @@ test("failed or superseded artwork materialization preserves the previous sideca
     assert.equal(fs.readFileSync(outputPath, "utf8"), "previous cover bytes");
     assert.deepEqual(fs.readdirSync(outputDir), ["cover.jpg"]);
     globalThis.fetch = async () => new Response(bytes, { headers: { "content-type": "image/jpeg", "content-length": String(33 * 1024 * 1024) } });
-    await assert.rejects(materializationModule.materializeMediaCoverToFile({ entityId, coverEntity: "Album", outputPath }), /32 MiB/);
+    await assert.rejects(materializationModule.materializeMediaCoverToFile({ entityId, coverEntity: "Album", outputPath }), /Could not fetch selected Album artwork/);
     assert.equal(fs.readFileSync(outputPath, "utf8"), "previous cover bytes");
   } finally {
     dbModule.db.exec("DROP TRIGGER IF EXISTS reject_artwork_link");

@@ -24,20 +24,7 @@ export const CONTENT_TYPES_BY_EXTENSION: Record<string, string> = {
   ".webp": "image/webp",
 };
 
-const EXTENSIONS_BY_CONTENT_TYPE: Record<string, string> = {
-  "image/gif": ".gif",
-  "image/jpeg": ".jpg",
-  "image/jpg": ".jpg",
-  "image/png": ".png",
-  "image/webp": ".webp",
-};
-
-export function extensionForImage(contentType: string | null, sourceUrl: string): string {
-  const type = String(contentType || "").split(";")[0]?.trim().toLowerCase();
-  if (type && EXTENSIONS_BY_CONTENT_TYPE[type]) {
-    return EXTENSIONS_BY_CONTENT_TYPE[type];
-  }
-
+export function extensionForImageUrl(sourceUrl: string): string {
   try {
     const extension = path.extname(new URL(sourceUrl).pathname).toLowerCase();
     if (CONTENT_TYPES_BY_EXTENSION[extension]) {
@@ -48,6 +35,15 @@ export function extensionForImage(contentType: string | null, sourceUrl: string)
   }
 
   return ".jpg";
+}
+
+/** The container of downloaded bytes. Hosts mislabel images and answer errors with HTTP 200. */
+function imageExtension(buffer: Buffer): ".gif" | ".jpg" | ".png" | ".webp" | null {
+  if (buffer.length >= 3 && buffer.readUIntBE(0, 3) === 0xffd8ff) return ".jpg";
+  const signature = buffer.subarray(0, 12).toString("latin1");
+  if (signature.startsWith("\x89PNG\r\n\x1a\n")) return ".png";
+  if (/^GIF8[79]a/.test(signature)) return ".gif";
+  return /^RIFF.{4}WEBP/s.test(signature) ? ".webp" : null;
 }
 
 export function decodeImage(buffer: Buffer, extension: string): { width: number; height: number; data: Uint8Array } | null {
@@ -81,11 +77,7 @@ export async function decodeArtworkImage(buffer: Buffer, extension: string): Pro
       if (!isJpeg || !(error instanceof Error) || !/^maxMemoryUsageInMB limit exceeded/.test(error.message)) throw error;
     }
   }
-  const isGif = ["GIF87a", "GIF89a"].includes(buffer.subarray(0, 6).toString("ascii"));
-  const isWebp = buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP";
-  const signatureMatches = isJpeg ? buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
-    : extension === ".gif" ? isGif : isWebp;
-  if (!signatureMatches) throw new Error("Artwork bytes do not match their selected image container");
+  if (imageExtension(buffer) !== (isJpeg ? ".jpg" : extension)) throw new Error("Artwork bytes do not match their selected image container");
   const { resolveFfmpegBinary, resolveFfprobeBinary } = await import("../mediafiles/audioUtils.js");
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "discogenius-artwork-convert-"));
   const input = path.join(directory, `source${extension}`);
@@ -143,32 +135,45 @@ function youTubeThumbnailFallbacks(url: string): string[] {
   ];
 }
 
+/** Covers a host said it does not have. A refresh asks for the same ones every time. */
+const missingArtwork = new Map<string, number>();
+const MISSING_ARTWORK_TTL_MS = 24 * 60 * 60 * 1000;
+const MISSING_ARTWORK_LIMIT = 10_000;
+
 /**
  * Fetch artwork, trying provider-specific lower-res fallbacks when the primary
- * URL 404s (see youTubeThumbnailFallbacks). Returns the first OK response and
- * the URL it actually came from (so the extension is derived correctly), or null
- * when every candidate fails.
+ * URL 404s (see youTubeThumbnailFallbacks). Returns the first candidate that
+ * is an image, or null when there is none.
  */
-export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ response: Response; fetchedUrl: string } | null> {
-  const candidates = [sourceUrl, ...youTubeThumbnailFallbacks(sourceUrl)];
-  for (const candidate of candidates) {
+export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ bytes: Buffer; extension: string } | null> {
+  for (const candidate of [sourceUrl, ...youTubeThumbnailFallbacks(sourceUrl)]) {
+    if ((missingArtwork.get(candidate) ?? 0) > Date.now()) continue;
     try {
-      const { response, url } = await activeArtworkHttpFetcher(
+      const { response } = await activeArtworkHttpFetcher(
         candidate,
         {
           headers: {
             "User-Agent": getDiscogeniusUserAgent("media cover"),
           },
+          signal: AbortSignal.timeout(60_000),
         },
         { maxRedirects: 5, timeoutMs: 30_000 },
       );
-      if (response.ok) {
-        return { response, fetchedUrl: url.toString() };
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        if (response.status === 404 || response.status === 410) {
+          if (missingArtwork.size >= MISSING_ARTWORK_LIMIT) missingArtwork.clear();
+          missingArtwork.set(candidate, Date.now() + MISSING_ARTWORK_TTL_MS);
+        }
+        continue;
       }
-      await response.body?.cancel().catch(() => undefined);
-    } catch {
+      const bytes = await readArtworkBuffer(response);
+      const extension = imageExtension(bytes);
+      if (extension) return { bytes, extension };
+    } catch (error) {
       // Try the next candidate; a transient failure on one still should not
       // abandon a video that has a working lower-res still.
+      console.warn(`[MediaCoverService] Failed to fetch artwork ${candidate}:`, (error as Error).message);
     }
   }
   return null;
@@ -176,7 +181,7 @@ export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ re
 
 /** Bound downloaded bytes before image decoding; an image host must not be
  * able to exhaust a refresh/import worker's memory with an unbounded body. */
-export async function readArtworkBuffer(response: Response): Promise<Buffer> {
+async function readArtworkBuffer(response: Response): Promise<Buffer> {
   const limit = 32 * 1024 * 1024;
   if (Number(response.headers.get("content-length")) > limit) {
     await response.body?.cancel();
@@ -200,4 +205,3 @@ export async function readArtworkBuffer(response: Response): Promise<Buffer> {
     return Buffer.concat(chunks, total);
   } finally { reader.releaseLock(); }
 }
-

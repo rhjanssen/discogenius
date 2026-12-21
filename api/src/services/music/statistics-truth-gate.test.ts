@@ -635,7 +635,7 @@ test("release statistics stay equal across service, API, cache, projection, and 
 
   // The real manual-delete service removes bytes and rows, emits FILE_DELETED,
   // and must refresh ArtistStatistics before the browser's immediate refetch.
-  const deletion = fileDeleteModule.deleteTrackLibraryFiles(fixture.tracks[0].mbid, {
+  const deletion = await fileDeleteModule.deleteTrackLibraryFiles(fixture.tracks[0].mbid, {
     libraryId: library.stereo.id,
   });
   assert.equal(deletion.deleted, 1);

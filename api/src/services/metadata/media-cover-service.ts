@@ -1,4 +1,4 @@
-import { CONTENT_TYPES_BY_EXTENSION, decodeImage, decodeArtworkImage, extensionForImage, fetchArtworkWithFallbacks, readArtworkBuffer } from "./media-cover-image.js";
+import { CONTENT_TYPES_BY_EXTENSION, decodeImage, decodeArtworkImage, extensionForImageUrl, fetchArtworkWithFallbacks } from "./media-cover-image.js";
 import { commitArtworkProxies, hasCurrentArtworkProxies } from "./media-cover-proxy-storage.js";
 import { artworkFileIdentity, artworkStatMatchesIdentity } from "./artwork-mutation-journal.js";
 import { commitArtworkSidecar } from "./artwork-sidecar-commit.js";
@@ -697,13 +697,28 @@ export function getCoverArtArchiveReleaseUrl(releaseMbid: string | null | undefi
   return mbid ? `https://coverartarchive.org/release/${mbid}/front` : null;
 }
 
-export async function ensureCachedMediaCover(options: {
+type CachedMediaCoverOptions = {
   entityId: string | number | null | undefined;
   coverEntity: MediaCoverEntity;
   coverType: string;
   sourceUrl: string | null | undefined;
   fulfilledBy?: MediaCoverSourceKind;
-}): Promise<string | null> {
+};
+const coversInFlight = new Map<string, Promise<string | null>>();
+
+/** Requests for the same cover share one download. */
+export function ensureCachedMediaCover(options: CachedMediaCoverOptions): Promise<string | null> {
+  const key = JSON.stringify([
+    options.entityId, options.coverEntity, options.coverType, options.sourceUrl, options.fulfilledBy, configuredArtworkPreference(),
+  ]);
+  const running = coversInFlight.get(key);
+  if (running) return running;
+  const started = cacheMediaCover(options).finally(() => coversInFlight.delete(key));
+  coversInFlight.set(key, started);
+  return started;
+}
+
+async function cacheMediaCover(options: CachedMediaCoverOptions): Promise<string | null> {
   const sourceUrl = normalizeArtworkUrl(options.sourceUrl);
   const entityId = normalizeMediaCoverEntityId(options.entityId);
   if (!sourceUrl || !entityId) return null;
@@ -743,8 +758,7 @@ export async function ensureCachedMediaCover(options: {
     }
     const fetched = await fetchArtworkWithFallbacks(sourceUrl);
     if (!fetched) return null;
-    const extension = extensionForImage(fetched.response.headers.get("content-type"), fetched.fetchedUrl);
-    const bytes = await readArtworkBuffer(fetched.response);
+    const { bytes, extension } = fetched;
     const hash = crypto.createHash("sha256").update(bytes).digest("hex");
     if (!await publish(bytes, extension, hash, fulfilledBy)) return null;
     return getMediaCoverUrl(entityId, options.coverEntity, options.coverType, ".jpg");
@@ -1109,7 +1123,7 @@ function expectedMediaCoverUrl(
   if (!normalizedEntityId || !normalizedSource) {
     return null;
   }
-  return getMediaCoverUrl(normalizedEntityId, coverEntity, coverType, extensionForImage(null, normalizedSource));
+  return getMediaCoverUrl(normalizedEntityId, coverEntity, coverType, extensionForImageUrl(normalizedSource));
 }
 
 function firstStoredProviderFallbackUrl(
@@ -2773,7 +2787,7 @@ export class MediaCoverService {
       const url = imageUrl(cover);
       const coverType = cover.CoverType || cover.coverType || (coverEntity === "Album" ? "Cover" : "Poster");
       if (!url || !coverType) continue;
-      const extension = cover.Extension || cover.extension || extensionForImage(null, url);
+      const extension = cover.Extension || cover.extension || extensionForImageUrl(url);
       cover.RemoteUrl = url;
       cover.remoteUrl = url;
       cover.Url = getMediaCoverUrl(entityId, coverEntity, coverType, extension);

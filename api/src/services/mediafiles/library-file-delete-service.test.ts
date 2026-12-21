@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-library-delete-"));
 const musicRoot = path.join(tempDir, "music");
@@ -202,18 +203,18 @@ function extraLibraryIds(metadataFileId: number): number[] {
 // Scope resolution
 // ---------------------------------------------------------------------------
 
-test("deletion refuses to run without an explicit library scope", () => {
+test("deletion refuses to run without an explicit library scope", async () => {
   seedArtist();
   seedAlbum("rg-scope");
   fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
 
-  assert.throws(
+  await assert.rejects(
     () => deleteModule.deleteReleaseGroupLibraryFiles("rg-scope", {}),
     /explicit target Library/,
   );
 });
 
-test("an omitted libraryId never resolves to every library", () => {
+test("an omitted libraryId never resolves to every library", async () => {
   fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
   fixtures.seedTestLibrary(dbModule.db, { name: "Lossy", rootPath: musicRoot });
 
@@ -223,12 +224,12 @@ test("an omitted libraryId never resolves to every library", () => {
   );
 });
 
-test("a single configured library resolves implicitly at the request boundary", () => {
+test("a single configured library resolves implicitly at the request boundary", async () => {
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
   assert.deepEqual(scopeModule.deletionScopeFromRequest({}), { kind: "library", libraryId });
 });
 
-test("an explicit allLibraries request is a distinct named operation", () => {
+test("an explicit allLibraries request is a distinct named operation", async () => {
   fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
   fixtures.seedTestLibrary(dbModule.db, { name: "Lossy", rootPath: musicRoot });
 
@@ -242,7 +243,7 @@ test("an explicit allLibraries request is a distinct named operation", () => {
   );
 });
 
-test("an unknown libraryId fails closed rather than deleting everything", () => {
+test("an unknown libraryId fails closed rather than deleting everything", async () => {
   fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
   assert.throws(
     () => scopeModule.deletionScopeFromRequest({ libraryId: 9999 }),
@@ -254,7 +255,7 @@ test("an unknown libraryId fails closed rather than deleting everything", () => 
 // Library-scoped album, artist, track and video deletion
 // ---------------------------------------------------------------------------
 
-test("deleting an album from one library preserves the other library sharing the root", () => {
+test("deleting an album from one library preserves the other library sharing the root", async () => {
   seedArtist();
   seedAlbum("rg-shared");
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -271,7 +272,7 @@ test("deleting an album from one library preserves the other library sharing the
     releaseGroupMbid: "rg-shared",
   });
 
-  const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-shared", { libraryId: lossless });
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-shared", { libraryId: lossless });
 
   assert.equal(result.deleted, 1);
   assert.equal(fs.existsSync(flac.filePath), false);
@@ -283,7 +284,7 @@ test("deleting an album from one library preserves the other library sharing the
   );
 });
 
-test("explicit all-library album deletion removes both libraries' files", () => {
+test("explicit all-library album deletion removes both libraries' files", async () => {
   seedArtist();
   seedAlbum("rg-all");
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -300,7 +301,7 @@ test("explicit all-library album deletion removes both libraries' files", () => 
     releaseGroupMbid: "rg-all",
   });
 
-  const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-all", { allLibraries: true });
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-all", { allLibraries: true });
 
   assert.equal(result.deleted, 2);
   assert.equal(fs.existsSync(flac.filePath), false);
@@ -308,7 +309,7 @@ test("explicit all-library album deletion removes both libraries' files", () => 
   assert.equal(countTrackFiles(), 0);
 });
 
-test("deleting an artist's files is scoped to one library", () => {
+test("deleting an artist's files is scoped to one library", async () => {
   seedArtist();
   seedAlbum("rg-artist");
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -325,14 +326,14 @@ test("deleting an artist's files is scoped to one library", () => {
     releaseGroupMbid: "rg-artist",
   });
 
-  const result = deleteModule.deleteArtistLibraryFiles(String(ARTIST_ID), { libraryId: lossy });
+  const result = await deleteModule.deleteArtistLibraryFiles(String(ARTIST_ID), { libraryId: lossy });
 
   assert.equal(result.deleted, 1);
   assert.equal(fs.existsSync(flac.filePath), true);
   assert.equal(fs.existsSync(mp3.filePath), false);
 });
 
-test("deleting one track file by id keeps the other file of the same track", () => {
+test("deleting one track file by id keeps the other file of the same track", async () => {
   seedArtist();
   seedAlbum("rg-by-id");
   const trackId = seedTrack("track-by-id", "rg-by-id");
@@ -353,7 +354,7 @@ test("deleting one track file by id keeps the other file of the same track", () 
     trackId,
   });
 
-  const result = deleteModule.deleteLibraryFilesByIds([drop.id], { allLibraries: true });
+  const result = await deleteModule.deleteLibraryFilesByIds([drop.id], { allLibraries: true });
 
   assert.equal(result.deleted, 1);
   assert.equal(result.errors, 0);
@@ -369,14 +370,14 @@ test("deleting one track file by id keeps the other file of the same track", () 
   );
 });
 
-test("an unknown track file id deletes nothing", () => {
-  const result = deleteModule.deleteLibraryFilesByIds([999999], { allLibraries: true });
+test("an unknown track file id deletes nothing", async () => {
+  const result = await deleteModule.deleteLibraryFilesByIds([999999], { allLibraries: true });
   assert.equal(result.deleted, 0);
   assert.equal(result.missing, 0);
   assert.equal(result.errors, 0);
 });
 
-test("deleting a track's files is scoped to one library", () => {
+test("deleting a track's files is scoped to one library", async () => {
   seedArtist();
   seedAlbum("rg-track");
   const trackId = seedTrack("track-mbid", "rg-track");
@@ -398,14 +399,14 @@ test("deleting a track's files is scoped to one library", () => {
     trackId,
   });
 
-  const result = deleteModule.deleteTrackLibraryFiles("track-mbid", { libraryId: lossless });
+  const result = await deleteModule.deleteTrackLibraryFiles("track-mbid", { libraryId: lossless });
 
   assert.equal(result.deleted, 1);
   assert.equal(fs.existsSync(flac.filePath), false);
   assert.equal(fs.existsSync(mp3.filePath), true);
 });
 
-test("a provider id that collides with a canonical track mbid is not deleted", () => {
+test("a provider id that collides with a canonical track mbid is not deleted", async () => {
   seedArtist();
   seedAlbum("rg-collision");
   const trackId = seedTrack("track-mbid", "rg-collision");
@@ -427,7 +428,7 @@ test("a provider id that collides with a canonical track mbid is not deleted", (
     providerId: "track-mbid",
   });
 
-  const result = deleteModule.deleteTrackLibraryFiles("track-mbid", { libraryId });
+  const result = await deleteModule.deleteTrackLibraryFiles("track-mbid", { libraryId });
 
   assert.equal(result.deleted, 1);
   assert.equal(fs.existsSync(canonical.filePath), false);
@@ -439,7 +440,7 @@ test("a provider id that collides with a canonical track mbid is not deleted", (
   );
 });
 
-test("video deletion resolves the canonical recording within one library", () => {
+test("video deletion resolves the canonical recording within one library", async () => {
   seedArtist();
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
   const videoLibrary = fixtures.seedTestLibrary(dbModule.db, { name: "Videos", rootPath: musicRoot });
@@ -461,7 +462,7 @@ test("video deletion resolves the canonical recording within one library", () =>
   dbModule.db.prepare("UPDATE TrackFiles SET recording_id = ? WHERE id IN (?, ?)")
     .run(recording.id, owned.id, other.id);
 
-  const result = deleteModule.deleteVideoLibraryFiles("video-mbid", { libraryId: videoLibrary });
+  const result = await deleteModule.deleteVideoLibraryFiles("video-mbid", { libraryId: videoLibrary });
 
   assert.equal(result.deleted, 1);
   assert.equal(fs.existsSync(owned.filePath), false);
@@ -472,7 +473,7 @@ test("video deletion resolves the canonical recording within one library", () =>
 // Unassigned (legacy) rows
 // ---------------------------------------------------------------------------
 
-test("an unassigned file is adopted only when exactly one library root owns it", () => {
+test("an unassigned file is adopted only when exactly one library root owns it", async () => {
   seedArtist();
   seedAlbum("rg-legacy");
   const soleLibrary = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -483,12 +484,12 @@ test("an unassigned file is adopted only when exactly one library root owns it",
     releaseGroupMbid: "rg-legacy",
   });
 
-  const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-legacy", { libraryId: soleLibrary });
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-legacy", { libraryId: soleLibrary });
   assert.equal(result.deleted, 1);
   assert.equal(fs.existsSync(legacy.filePath), false);
 });
 
-test("an unassigned file under a shared root is left alone by a scoped deletion", () => {
+test("an unassigned file under a shared root is left alone by a scoped deletion", async () => {
   seedArtist();
   seedAlbum("rg-ambiguous");
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -500,7 +501,7 @@ test("an unassigned file under a shared root is left alone by a scoped deletion"
     releaseGroupMbid: "rg-ambiguous",
   });
 
-  const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-ambiguous", { libraryId: lossless });
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-ambiguous", { libraryId: lossless });
 
   assert.equal(result.deleted, 0);
   assert.equal(fs.existsSync(legacy.filePath), true);
@@ -511,7 +512,7 @@ test("an unassigned file under a shared root is left alone by a scoped deletion"
 // Shared extras
 // ---------------------------------------------------------------------------
 
-test("a shared cover survives the first library's deletion and is removed with the last", () => {
+test("a shared cover survives the first library's deletion and is removed with the last", async () => {
   seedArtist();
   seedAlbum("rg-cover");
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -532,14 +533,14 @@ test("a shared cover survives the first library's deletion and is removed with t
     libraryIds: [lossless, lossy],
   });
 
-  const first = deleteModule.deleteReleaseGroupLibraryFiles("rg-cover", { libraryId: lossless });
+  const first = await deleteModule.deleteReleaseGroupLibraryFiles("rg-cover", { libraryId: lossless });
   assert.equal(first.extras.released, 1);
   assert.equal(first.extras.retained, 1);
   assert.equal(first.extras.deleted, 0);
   assert.equal(fs.existsSync(cover.filePath), true);
   assert.deepEqual(extraLibraryIds(cover.id), [lossy]);
 
-  const second = deleteModule.deleteReleaseGroupLibraryFiles("rg-cover", { libraryId: lossy });
+  const second = await deleteModule.deleteReleaseGroupLibraryFiles("rg-cover", { libraryId: lossy });
   assert.equal(second.extras.released, 1);
   assert.equal(second.extras.deleted, 1);
   assert.equal(fs.existsSync(cover.filePath), false);
@@ -549,7 +550,7 @@ test("a shared cover survives the first library's deletion and is removed with t
   );
 });
 
-test("a cover owned by another library is not released by a scoped deletion", () => {
+test("a cover owned by another library is not released by a scoped deletion", async () => {
   seedArtist();
   seedAlbum("rg-foreign-cover");
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -565,7 +566,7 @@ test("a cover owned by another library is not released by a scoped deletion", ()
     libraryIds: [lossy],
   });
 
-  const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-foreign-cover", { libraryId: lossless });
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-foreign-cover", { libraryId: lossless });
 
   assert.equal(result.extras.released, 0);
   assert.equal(result.extras.retained, 1);
@@ -573,7 +574,7 @@ test("a cover owned by another library is not released by a scoped deletion", ()
   assert.deepEqual(extraLibraryIds(cover.id), [lossy]);
 });
 
-test("a track-linked lyric file follows its playable file", () => {
+test("a track-linked lyric file follows its playable file", async () => {
   seedArtist();
   seedAlbum("rg-lyrics");
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -590,7 +591,7 @@ test("a track-linked lyric file follows its playable file", () => {
     fileType: "lyrics",
   });
 
-  const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-lyrics", { libraryId });
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-lyrics", { libraryId });
 
   assert.equal(result.extras.deleted, 1);
   assert.equal(fs.existsSync(lyrics.filePath), false);
@@ -600,7 +601,7 @@ test("a track-linked lyric file follows its playable file", () => {
 // Filesystem safety
 // ---------------------------------------------------------------------------
 
-test("a failed physical deletion leaves the database row in place", () => {
+test("a failed physical deletion leaves the database row in place", async () => {
   seedArtist();
   seedAlbum("rg-fs-failure");
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -611,27 +612,85 @@ test("a failed physical deletion leaves the database row in place", () => {
     releaseGroupMbid: "rg-fs-failure",
   });
 
-  const realRm = fs.rmSync;
-  (fs as { rmSync: typeof fs.rmSync }).rmSync = ((target: fs.PathLike, options?: fs.RmOptions) => {
+  const realRm = fs.promises.rm;
+  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
     if (String(target) === trackFile.filePath) {
       throw new Error("EPERM: operation not permitted");
     }
     return realRm(target, options);
-  }) as typeof fs.rmSync;
+  }) as typeof fs.promises.rm;
 
   try {
-    const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-fs-failure", { libraryId });
+    const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-fs-failure", { libraryId });
     assert.equal(result.errors, 1);
     assert.equal(result.deleted, 0);
   } finally {
-    (fs as { rmSync: typeof fs.rmSync }).rmSync = realRm;
+    fs.promises.rm = realRm;
   }
 
   assert.equal(fs.existsSync(trackFile.filePath), true);
   assert.equal(countTrackFiles(), 1);
 });
 
-test("an unmanaged user file keeps the album directory in place", () => {
+test("another writer is served while a file is being deleted from disk", async () => {
+  seedArtist();
+  seedAlbum("rg-slow-disk");
+  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
+  seedTrackFile({
+    libraryId,
+    relativePath: path.join("Artist", "Album", "01 Track.flac"),
+    releaseGroupMbid: "rg-slow-disk",
+  });
+
+  const realRm = fs.promises.rm;
+  let served = false;
+  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
+    served = await Promise.race([
+      dbModule.withSqliteWriteGate(() => true, "test:other-writer"),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1_000)),
+    ]);
+    return realRm(target, options);
+  }) as typeof fs.promises.rm;
+  try {
+    const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-slow-disk", { libraryId });
+    assert.equal(result.deleted, 1);
+  } finally {
+    fs.promises.rm = realRm;
+  }
+  assert.equal(served, true);
+  assert.equal(countTrackFiles(), 0);
+});
+
+test("a delete waits for an import into the same album and leaves the file it moved", async () => {
+  const { withAlbumFolder } = await import("../commands/disk-admission.js");
+  seedArtist();
+  seedAlbum("rg-import");
+  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
+  const moved = seedTrackFile({ libraryId, relativePath: "Album/01.m4a", releaseGroupMbid: "rg-import" });
+  const stays = seedTrackFile({ libraryId, relativePath: "Album/02.flac", releaseGroupMbid: "rg-import" });
+  const upgradedPath = path.join(musicRoot, "Album/01.flac");
+
+  let importStarted = () => {};
+  const started = new Promise<void>((resolve) => { importStarted = resolve; });
+  const importing = withAlbumFolder(path.dirname(moved.filePath), { role: "import", commandId: 1 }, async () => {
+    importStarted();
+    await delay(50);
+    assert.equal(fs.existsSync(stays.filePath), true);
+    fs.renameSync(moved.filePath, upgradedPath);
+    dbModule.db.prepare("UPDATE TrackFiles SET file_path = ? WHERE id = ?").run(upgradedPath, moved.id);
+  });
+  await started;
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-import", { libraryId });
+  await importing;
+
+  assert.equal(result.deleted, 1);
+  assert.equal(result.errors, 1);
+  assert.equal(fs.existsSync(stays.filePath), false);
+  assert.equal(fs.existsSync(upgradedPath), true);
+  assert.equal(countTrackFiles(), 1);
+});
+
+test("an unmanaged user file keeps the album directory in place", async () => {
   seedArtist();
   seedAlbum("rg-unmanaged");
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -644,14 +703,14 @@ test("an unmanaged user file keeps the album directory in place", () => {
   const unmanaged = path.join(path.dirname(trackFile.filePath), "notes.txt");
   fs.writeFileSync(unmanaged, "user notes");
 
-  deleteModule.deleteReleaseGroupLibraryFiles("rg-unmanaged", { libraryId });
+  await deleteModule.deleteReleaseGroupLibraryFiles("rg-unmanaged", { libraryId });
 
   assert.equal(fs.existsSync(trackFile.filePath), false);
   assert.equal(fs.existsSync(unmanaged), true);
   assert.equal(fs.existsSync(path.dirname(trackFile.filePath)), true);
 });
 
-test("a missing file still clears its database row and reports the gap", () => {
+test("a missing file still clears its database row and reports the gap", async () => {
   seedArtist();
   seedAlbum("rg-missing");
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -663,7 +722,7 @@ test("a missing file still clears its database row and reports the gap", () => {
     writeFile: false,
   });
 
-  const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-missing", { libraryId });
+  const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-missing", { libraryId });
 
   assert.equal(result.missing, 1);
   assert.equal(result.deleted, 0);
@@ -674,7 +733,7 @@ test("a missing file still clears its database row and reports the gap", () => {
 // Provider cleanup never removes local media
 // ---------------------------------------------------------------------------
 
-test("deleting a provider item leaves the local file and nulls its provenance", () => {
+test("deleting a provider item leaves the local file and nulls its provenance", async () => {
   seedArtist();
   seedAlbum("rg-provider");
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -707,7 +766,7 @@ test("deleting a provider item leaves the local file and nulls its provenance", 
 // Linked-extra ordering and root containment
 // ---------------------------------------------------------------------------
 
-test("deleting one track removes only its own linked extras", () => {
+test("deleting one track removes only its own linked extras", async () => {
   seedArtist();
   seedAlbum("rg-linked");
   const trackOneId = seedTrack("track-one", "rg-linked");
@@ -739,7 +798,7 @@ test("deleting one track removes only its own linked extras", () => {
     fileType: "lyrics",
   });
 
-  const result = deleteModule.deleteTrackLibraryFiles("track-one", { libraryId });
+  const result = await deleteModule.deleteTrackLibraryFiles("track-one", { libraryId });
 
   assert.equal(result.deleted, 1);
   assert.equal(fs.existsSync(trackOne.filePath), false);
@@ -760,7 +819,7 @@ test("deleting one track removes only its own linked extras", () => {
   );
 });
 
-test("a row pointing outside the target library root is refused", () => {
+test("a row pointing outside the target library root is refused", async () => {
   seedArtist();
   seedAlbum("rg-outside");
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -777,7 +836,7 @@ test("a row pointing outside the target library root is refused", () => {
   `).run(ARTIST_ID, outsideDir, libraryId, outsidePath, "rg-outside");
 
   try {
-    const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-outside", { libraryId });
+    const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-outside", { libraryId });
 
     assert.equal(result.skippedOutsideRoot, 1);
     assert.equal(result.deleted, 0);
@@ -788,7 +847,7 @@ test("a row pointing outside the target library root is refused", () => {
   }
 });
 
-test("a folder-level cover survives while another library still has media there", () => {
+test("a folder-level cover survives while another library still has media there", async () => {
   seedArtist();
   seedAlbum("rg-folder-shared");
   const lossless = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -810,7 +869,7 @@ test("a folder-level cover survives while another library still has media there"
     libraryIds: [],
   });
 
-  deleteModule.deleteReleaseGroupLibraryFiles("rg-folder-shared", { libraryId: lossless });
+  await deleteModule.deleteReleaseGroupLibraryFiles("rg-folder-shared", { libraryId: lossless });
 
   assert.equal(
     fs.existsSync(cover.filePath),
@@ -824,7 +883,7 @@ test("a folder-level cover survives while another library still has media there"
   );
 });
 
-test("a failed physical deletion leaves the linked extras alone too", () => {
+test("a failed physical deletion leaves the linked extras alone too", async () => {
   seedArtist();
   seedAlbum("rg-fs-extras");
   const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
@@ -841,16 +900,16 @@ test("a failed physical deletion leaves the linked extras alone too", () => {
     fileType: "lyrics",
   });
 
-  const realRm = fs.rmSync;
-  (fs as { rmSync: typeof fs.rmSync }).rmSync = ((target: fs.PathLike, options?: fs.RmOptions) => {
+  const realRm = fs.promises.rm;
+  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
     if (String(target) === trackFile.filePath) throw new Error("EPERM");
     return realRm(target, options);
-  }) as typeof fs.rmSync;
+  }) as typeof fs.promises.rm;
   try {
-    const result = deleteModule.deleteReleaseGroupLibraryFiles("rg-fs-extras", { libraryId });
+    const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-fs-extras", { libraryId });
     assert.equal(result.errors, 1);
   } finally {
-    (fs as { rmSync: typeof fs.rmSync }).rmSync = realRm;
+    fs.promises.rm = realRm;
   }
 
   assert.equal(fs.existsSync(trackFile.filePath), true);

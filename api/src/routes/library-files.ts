@@ -228,14 +228,13 @@ router.post("/rename/resolve-duplicates", async (req, res) => {
     if (!artistId && !albumId && !editionId) {
       return res.status(400).json({ detail: "artistId, albumId or editionId is required" });
     }
-    // Deletes, unmaps and the re-download command all write: one gate, like commands.
-    const { result, queued } = await withSqliteWriteGate(() => {
-      const resolved = RenameTrackFileService.resolveDuplicateTrackFiles({ artistId, albumId, editionId });
-      const commandId = resolved.redownloadArtistIds.length > 0
-        ? queueDownloadMissingPass({ trigger: CommandTrigger.Manual, artistIds: resolved.redownloadArtistIds })
-        : null;
-      return { result: resolved, queued: commandId };
-    }, "rename:resolve-duplicates");
+    const result = await RenameTrackFileService.resolveDuplicateTrackFiles({ artistId, albumId, editionId });
+    const queued = result.redownloadArtistIds.length > 0
+      ? await withSqliteWriteGate(
+        () => queueDownloadMissingPass({ trigger: CommandTrigger.Manual, artistIds: result.redownloadArtistIds }),
+        "rename:resolve-duplicates",
+      )
+      : null;
     res.json({ ...result, queued });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });

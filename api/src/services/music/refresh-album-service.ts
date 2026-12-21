@@ -1165,7 +1165,7 @@ export class RefreshAlbumService {
             // Keep edition persistence atomic. Counterpart repair releases the
             // writer between independent batches after this section commits.
             let counterpartInput: Parameters<typeof RefreshVideoService.upsertAlbumTrackCounterpartVideos>[0] | undefined;
-            await withSqliteWriteGate(() => {
+            await withSqliteWriteGate(() => db.transaction(() => {
             const ingested = new ProviderReleaseIngestionService(db).ingest({
                 canonicalReleaseId: canonicalRelease.id,
                 matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
@@ -1237,7 +1237,7 @@ export class RefreshAlbumService {
                     };
                 }
             }
-            }, `provider-release-ingest:${providerId}`);
+            })(), `provider-release-ingest:${providerId}`);
             if (counterpartInput) await RefreshVideoService.upsertAlbumTrackCounterpartVideos(counterpartInput);
             return;
         }

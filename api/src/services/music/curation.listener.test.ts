@@ -31,8 +31,25 @@ after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("unchanged scheduled monitoring refresh still queues its disk scan", () => {
-  eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
+/** Listeners queue behind earlier writers, so an empty write waits for them. */
+async function emit(...args: Parameters<typeof eventsModule.appEvents.emit>): Promise<void> {
+  eventsModule.appEvents.emit(...args);
+  await dbModule.withSqliteWriteGate(() => {}, "test:drain");
+}
+
+test("a worker that is writing does not lose the next step of the chain", async () => {
+  let free!: () => void;
+  const writer = dbModule.withSqliteWriteGateAsyncForTests(() => new Promise<void>((resolve) => { free = resolve; }));
+  while (!free) await new Promise((resolve) => setImmediate(resolve));
+  const emitted = emit(eventsModule.AppEvent.ARTIST_SCANNED, { artistId: "artist-1", artistName: "Bastille", workflow: "curation" });
+  free();
+  await Promise.all([writer, emitted]);
+  const commands = dbModule.db.prepare("SELECT name FROM commands").all() as Array<{ name: string }>;
+  assert.deepEqual(commands.map((command) => command.name), [commandNamesModule.CommandNames.CurateArtist]);
+});
+
+test("unchanged scheduled monitoring refresh still queues its disk scan", async () => {
+  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
     artistId: "artist-1",
     artistName: "Bastille",
     workflow: "monitoring-intake",
@@ -48,8 +65,8 @@ test("unchanged scheduled monitoring refresh still queues its disk scan", () => 
   assert.equal(commands[0]?.priority, 5);
 });
 
-test("scheduled monitoring context reaches the queued scan command", () => {
-  eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
+test("scheduled monitoring context reaches the queued scan command", async () => {
+  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
     artistId: "artist-1",
     artistName: "Bastille",
     workflow: "monitoring-intake",
@@ -66,8 +83,8 @@ test("scheduled monitoring context reaches the queued scan command", () => {
   assert.equal(JSON.parse(command.payload).monitoringCycle, "full-cycle");
 });
 
-test("changed scheduled monitoring refresh queues the per-artist rescan", () => {
-  eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
+test("changed scheduled monitoring refresh queues the per-artist rescan", async () => {
+  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
     artistId: "artist-1",
     artistName: "Bastille",
     workflow: "monitoring-intake",
@@ -84,8 +101,8 @@ test("changed scheduled monitoring refresh queues the per-artist rescan", () => 
   assert.equal(JSON.parse(commands[0].payload).filter, "matched");
 });
 
-test("manual refresh-scan rescans even when metadata is unchanged", () => {
-  eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
+test("manual refresh-scan rescans even when metadata is unchanged", async () => {
+  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
     artistId: "artist-1",
     artistName: "Bastille",
     workflow: "refresh-scan",
@@ -101,8 +118,8 @@ test("manual refresh-scan rescans even when metadata is unchanged", () => {
   assert.equal(JSON.parse(commands[0].payload).filter, "known");
 });
 
-test("artist scan completion advances curation priority", () => {
-  eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_SCANNED, {
+test("artist scan completion advances curation priority", async () => {
+  await emit(eventsModule.AppEvent.ARTIST_SCANNED, {
     artistId: "artist-1",
     artistName: "Bastille",
     workflow: "monitoring-intake",
@@ -119,8 +136,8 @@ test("artist scan completion advances curation priority", () => {
   assert.equal(command.priority, 12);
 });
 
-test("monitoring intake queues a scoped wanted check after curation completes", () => {
-  eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_CURATED, {
+test("monitoring intake queues a scoped wanted check after curation completes", async () => {
+  await emit(eventsModule.AppEvent.ARTIST_CURATED, {
     commandId: 101,
     artistId: "artist-1",
     artistName: "Bastille",
@@ -136,9 +153,9 @@ test("monitoring intake queues a scoped wanted check after curation completes", 
   assert.deepEqual(JSON.parse(command.payload).artistIds, ["artist-1"]);
 });
 
-test("concurrent monitoring intake completions retain each artist scope", () => {
+test("concurrent monitoring intake completions retain each artist scope", async () => {
   for (const [index, artistId] of ["artist-1", "artist-2"].entries()) {
-    eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_CURATED, {
+    await emit(eventsModule.AppEvent.ARTIST_CURATED, {
       commandId: 201 + index,
       artistId,
       artistName: `Artist ${index + 1}`,
@@ -159,8 +176,8 @@ test("concurrent monitoring intake completions retain each artist scope", () => 
   );
 });
 
-test("full monitoring leaves its terminal wanted check to the scheduler", () => {
-  eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_CURATED, {
+test("full monitoring leaves its terminal wanted check to the scheduler", async () => {
+  await emit(eventsModule.AppEvent.ARTIST_CURATED, {
     commandId: 102,
     artistId: "artist-1",
     artistName: "Bastille",

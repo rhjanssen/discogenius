@@ -15,6 +15,7 @@ import {
     isArtistWorkflow,
     nextArtistWorkflowPriority,
 } from "./artist-workflow.js";
+import { withSqliteWriteGate } from "../../database.js";
 import { queueDownloadMissingPass } from "../commands/scheduler.js";
 
 function resolveRescanWorkflow(workflow: unknown): Extract<ArtistWorkflow, "refresh-scan" | "library-scan" | "monitoring-intake" | "full-monitoring"> | null {
@@ -48,6 +49,13 @@ function resolveCurationWorkflow(workflow: unknown): Extract<ArtistWorkflow, "cu
     }
 }
 
+/** Without the gate, a worker that is writing makes this throw and the next step of the chain is lost. */
+function enqueue(work: () => unknown): void {
+    void withSqliteWriteGate(work, "listener:curation").catch((error) => {
+        console.error("[Listeners] Could not queue the next artist step:", error);
+    });
+}
+
 export function initCurationListeners() {
     console.log("[Listeners] Initializing curation event listeners");
 
@@ -72,7 +80,7 @@ export function initCurationListeners() {
             }
 
             console.log(`[Listeners] Artist ${payload.artistId} metadata refreshed, queueing RescanFolders`);
-            CommandQueueManager.push(
+            enqueue(() => CommandQueueManager.push(
                 CommandNames.RescanFolders,
                 buildRescanFoldersCommand({
                     artistId: payload.artistId,
@@ -84,7 +92,7 @@ export function initCurationListeners() {
                 payload.artistId,
                 nextArtistWorkflowPriority(payload.priority),
                 payload.trigger ?? CommandTrigger.Unspecified
-            );
+            ));
         }
     });
 
@@ -109,7 +117,7 @@ export function initCurationListeners() {
 
         console.log(`[Listeners] Artist ${payload.artistId} disk scan completed, queuing CurateArtist`);
         const workflow = resolveCurationWorkflow(payload.workflow);
-        CommandQueueManager.push(
+        enqueue(() => CommandQueueManager.push(
             CommandNames.CurateArtist,
             workflow
                 ? buildCurateArtistCommand({
@@ -126,7 +134,7 @@ export function initCurationListeners() {
             payload.artistId,
             nextArtistWorkflowPriority(payload.priority),
             payload.trigger ?? CommandTrigger.Unspecified
-        );
+        ));
     });
 
     // Monitored artist intake is a scoped workflow, so its completion queues a
@@ -143,7 +151,7 @@ export function initCurationListeners() {
             return;
         }
 
-        queueDownloadMissingPass({
+        enqueue(() => queueDownloadMissingPass({
             artistIds: [String(payload.artistId)],
             trigger: payload.trigger ?? CommandTrigger.Unspecified,
             priority: nextArtistWorkflowPriority(payload.priority),
@@ -151,7 +159,7 @@ export function initCurationListeners() {
             // A pending global revision still belongs to the other artists and
             // must not make this intake repeat the same curation step.
             skipStalePlanningCheck: true,
-        });
+        }));
     });
 
     // You can add more decoupled listeners here, e.g. for AlbumImported.

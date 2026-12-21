@@ -562,10 +562,10 @@ router.delete("/:artistId/files", async (req, res) => {
       libraryId: body.libraryId ?? req.query.libraryId,
       allLibraries: body.allLibraries ?? req.query.allLibraries,
     });
-    const result = await withSqliteWriteGate(() => deleteArtistLibraryFiles(req.params.artistId, {
+    const result = await deleteArtistLibraryFiles(req.params.artistId, {
       ...scopeToOptions(scope),
       unmonitor,
-    }), "route:v1:artist");
+    });
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (isRequestValidationError(error)) {
@@ -588,7 +588,7 @@ router.delete("/:artistId", async (req, res) => {
     rejectUnknownKeys(body, ["deleteFiles"], "Artist delete");
     const deleteFiles = getOptionalBoolean(body, "deleteFiles") === true
       || parseOptionalQueryBoolean(req.query.deleteFiles) === true;
-    const result = await withSqliteWriteGate(() => deleteArtistFromLibrary(req.params.artistId, { deleteFiles }), "route:v1:artist");
+    const result = await deleteArtistFromLibrary(req.params.artistId, { deleteFiles });
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (isRequestValidationError(error)) {

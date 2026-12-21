@@ -28,6 +28,7 @@ import {
 import { cleanPathLabel, extractNamingMbid } from "./import-discovery.js";
 import {
   comparablePathColumnSql,
+  directorySqlPrefixBounds,
   isCaseInsensitivePath,
   normalizeComparablePath,
   normalizeResolvedPath,
@@ -3567,40 +3568,12 @@ export class LibraryFilesService {
     ".wma", ".ape", ".mp2", ".mp4", ".m4v", ".mkv", ".mov", ".webm",
   ]);
 
-  private static directorySqlPrefixBounds(
-    directory: string,
-    caseInsensitive: boolean,
-  ): { lower: string; upper: string } | null {
-    const slashNormalized = normalizeComparablePath(directory, false);
-    if (!slashNormalized) return null;
-    if (!caseInsensitive) {
-      return { lower: `${slashNormalized}/`, upper: `${slashNormalized}0` };
-    }
-    // SQLite LOWER() folds ASCII A-Z only, while case-insensitive filesystems
-    // fold Unicode too. Narrow the SQL range to the longest pure-ASCII leading
-    // path prefix so non-ASCII uppercase or mixed-case folders (É, Ö, İ, ...)
-    // stay inside the indexed range, then confirm exact membership in JS.
-    const segments = slashNormalized.split("/");
-    const firstNonAsciiIndex = segments.findIndex((segment) => {
-      for (let i = 0; i < segment.length; i++) {
-        if (segment.charCodeAt(i) > 0x7f) return true;
-      }
-      return false;
-    });
-    const asciiSegments = firstNonAsciiIndex === -1 ? segments : segments.slice(0, firstNonAsciiIndex);
-    if (asciiSegments.length === 0) return null;
-    const asciiPrefix = asciiSegments
-      .join("/")
-      .replace(/[A-Z]/g, (char) => char.toLowerCase());
-    return { lower: `${asciiPrefix}/`, upper: `${asciiPrefix}0` };
-  }
-
   private static directoryHasMonitoredAudio(directory: string): boolean {
     const caseInsensitive = process.platform === "win32" || isCaseInsensitivePath(directory);
     const normalizedDir = normalizeComparablePath(directory, caseInsensitive);
     if (!normalizedDir) return false;
     const comparableCol = comparablePathColumnSql("lf.file_path", caseInsensitive);
-    const bounds = this.directorySqlPrefixBounds(directory, caseInsensitive);
+    const bounds = directorySqlPrefixBounds(directory, caseInsensitive);
     const rows = (bounds
       ? db.prepare(`
           SELECT lf.file_path, lf.library_id, lf.album_edition_id
@@ -3631,7 +3604,7 @@ export class LibraryFilesService {
     const normalizedDir = normalizeComparablePath(directory, caseInsensitive);
     if (!normalizedDir) return false;
     const comparableCol = comparablePathColumnSql("file_path", caseInsensitive);
-    const bounds = this.directorySqlPrefixBounds(directory, caseInsensitive);
+    const bounds = directorySqlPrefixBounds(directory, caseInsensitive);
     const rows = (bounds
       ? db.prepare(`
           SELECT file_path
@@ -3861,7 +3834,7 @@ export class LibraryFilesService {
       const caseInsensitive = process.platform === "win32" || isCaseInsensitivePath(directory);
       const normalizedDir = normalizeComparablePath(directory, caseInsensitive);
       const comparableCol = comparablePathColumnSql("file_path", caseInsensitive);
-      const bounds = this.directorySqlPrefixBounds(directory, caseInsensitive);
+      const bounds = directorySqlPrefixBounds(directory, caseInsensitive);
       const trackedRows = (bounds
         ? db.prepare(`
             SELECT file_path FROM TrackFiles

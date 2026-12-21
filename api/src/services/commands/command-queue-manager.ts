@@ -1032,7 +1032,7 @@ ${orderBy}
      * unit. Ownership fencing prevents a retired worker from requeueing work. */
     static continueOwnedCommand(id: number, workerId: string, payloadPatch: Partial<CommandBodyCommon>,
         options: { blockedReason?: string; progressPhase?: string; retryDelayMs?: number } = {}): boolean {
-        return db.transaction(() => {
+        const continued = db.transaction(() => {
             if (!this.isExecutionOwner(id, workerId)) return false;
             this.updateState(id, { payloadPatch, workerId });
             // A completed work unit releases its turn as well as its worker.
@@ -1057,15 +1057,16 @@ ${orderBy}
                 options.progressPhase ?? "checkpoint ready",
                 options.retryDelayMs ? leaseExpiry(new Date(), options.retryDelayMs) : null,
                 ...DOWNLOAD_COMMAND_NAMES, (tail.rank ?? 0) + QUEUE_RANK_STEP, id, workerId);
-            if (result.changes !== 1) return false;
-            clearCommandOverlay(id);
-            clearCommandUpdateThrottle(id);
-            const job = this.get(id);
-            if (job) appEvents.emit(AppEvent.COMMAND_UPDATED, {
-                id, type: job.name, status: 'queued', progress: job.progress, payload: job.payload,
-            } as CommandEventPayload);
-            return true;
+            return result.changes === 1;
         })();
+        if (!continued) return false;
+        clearCommandOverlay(id);
+        clearCommandUpdateThrottle(id);
+        const job = this.get(id);
+        if (job) appEvents.emit(AppEvent.COMMAND_UPDATED, {
+            id, type: job.name, status: 'queued', progress: job.progress, payload: job.payload,
+        } as CommandEventPayload);
+        return true;
     }
 
     /** The download keeps its queue identity while its import takes the shared

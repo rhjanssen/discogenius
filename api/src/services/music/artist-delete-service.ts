@@ -1,4 +1,4 @@
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { deleteArtistLibraryFiles } from "../mediafiles/library-file-delete-service.js";
 import {
   invalidateAllDownloadState,
@@ -22,10 +22,10 @@ export type DeleteArtistResult = {
  * Remove an artist from every library (Lidarr Delete Artist).
  * Optionally deletes on-disk files first. Catalog ArtistMetadata is kept.
  */
-export function deleteArtistFromLibrary(
+export async function deleteArtistFromLibrary(
   artistIdInput: string,
   options: { deleteFiles?: boolean } = {},
-): DeleteArtistResult {
+): Promise<DeleteArtistResult> {
   const artistId = String(artistIdInput || "").trim();
   if (!artistId) {
     const error = new Error("Artist id is required") as Error & { status?: number };
@@ -45,7 +45,7 @@ export function deleteArtistFromLibrary(
   let fileErrors = 0;
 
   if (options.deleteFiles === true) {
-    const fileResult = deleteArtistLibraryFiles(String(identity.id), {
+    const fileResult = await deleteArtistLibraryFiles(String(identity.id), {
       allLibraries: true,
       unmonitor: false,
     });
@@ -72,7 +72,7 @@ export function deleteArtistFromLibrary(
 
     removeArtistFromLibraries(metadataId);
   });
-  tx();
+  await withSqliteWriteGate(() => tx(), "artist-delete");
 
   try {
     invalidateArtistDownloadStatus(identity.mbid);

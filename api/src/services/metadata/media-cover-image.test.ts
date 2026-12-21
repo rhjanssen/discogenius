@@ -61,3 +61,36 @@ test('fetchArtworkWithFallbacks blocks private/loopback hosts and cancels non-OK
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('artwork is recognised by its bytes, and an answer that is no image is skipped', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const answers: Record<string, Response> = {
+    'https://art.example/mislabelled.jpg': new Response(png, { headers: { 'content-type': 'image/jpeg' } }),
+    'https://art.example/empty.jpg': new Response('', { headers: { 'content-type': 'image/jpeg' } }),
+    'https://art.example/error.jpg': new Response('<html>Not here</html>'),
+  };
+  setArtworkHttpFetcher(async (url) => ({ url: new URL(url), response: answers[url] }));
+  try {
+    assert.deepEqual(await fetchArtworkWithFallbacks('https://art.example/mislabelled.jpg'), { bytes: png, extension: '.png' });
+    assert.equal(await fetchArtworkWithFallbacks('https://art.example/empty.jpg'), null);
+    assert.equal(await fetchArtworkWithFallbacks('https://art.example/error.jpg'), null);
+  } finally {
+    setArtworkHttpFetcher(null);
+  }
+});
+
+test('a cover the host does not have is not requested again, a failing host is', async () => {
+  const requests: string[] = [];
+  setArtworkHttpFetcher(async (url) => {
+    requests.push(url);
+    return { url: new URL(url), response: new Response(null, { status: url.includes('absent') ? 404 : 503 }) };
+  });
+  try {
+    for (const url of ['https://art.example/absent', 'https://art.example/absent', 'https://art.example/down', 'https://art.example/down']) {
+      assert.equal(await fetchArtworkWithFallbacks(url), null);
+    }
+    assert.deepEqual(requests, ['https://art.example/absent', 'https://art.example/down', 'https://art.example/down']);
+  } finally {
+    setArtworkHttpFetcher(null);
+  }
+});
