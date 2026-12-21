@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.30.8] - 2026-12-21
+
+### Changed
+- fix: resolve v2.30.7 live status, undo deadlock, lock inversion, MBID folder, restart cap, and mutex hold issues (#297) (#298)
+- fix: P1 batch from backend functional review (#290) (#293) (#296)
+- docs: exploratory backend/functional review vs all .ref_* clones (#290) (#295)
 ## [2.30.7] - 2026-12-21
 
 ### Changed
