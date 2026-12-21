@@ -188,6 +188,19 @@ test("a token tiddl refreshed by itself is adopted, a foreign or older one is no
   });
 });
 
+test("a second download keeps the token the running download refreshed", async () => {
+  resetTidalRefreshBackoffForTests();
+  const storedExpiry = future(3600);
+  writeToken({ access_token: "ours", refresh_token: "r", expires_at: storedExpiry, refreshed_at: Date.now() });
+  await withFetch(() => json(404, {}), async () => {
+    await prepareTidalTokenForDownloader();
+    fs.writeFileSync(TIDDL_AUTH_FILE, JSON.stringify({ token: "tiddl-new", refresh_token: "r", expires_at: storedExpiry + 3600 }));
+    await prepareTidalTokenForDownloader();
+    assert.equal(JSON.parse(fs.readFileSync(TIDDL_AUTH_FILE, "utf8")).token, "tiddl-new");
+    assert.equal(readToken().access_token, "tiddl-new");
+  });
+});
+
 // #135: the lyrics endpoint gets one bounded attempt, not the catalogue's 45 s x 3 retries.
 test("a hanging TIDAL lyrics request is aborted by its own timeout and not retried", async () => {
   resetTidalRefreshBackoffForTests();

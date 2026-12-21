@@ -298,6 +298,8 @@ export class TidalSessionUnavailableError extends ProviderAuthError {
 }
 
 export async function prepareTidalTokenForDownloader(): Promise<void> {
+    // A download that is still running may have refreshed the token already.
+    await adoptTiddlRefreshedToken();
     let token = loadStoredTidalToken();
     if (!token?.access_token) {
         return;
