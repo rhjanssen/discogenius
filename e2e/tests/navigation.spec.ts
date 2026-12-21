@@ -106,7 +106,7 @@ test.describe('App shell & navigation', () => {
     const routes: Array<{ path: string; text: string | RegExp }> = [
       { path: '/', text: /Artists|Albums|Tracks|Videos|Your library is empty/i },
       { path: '/library', text: /Artists|Albums|Tracks|Videos|Your library is empty/i },
-      { path: '/dashboard', text: 'Dashboard' },
+      { path: '/dashboard', text: 'Activity' },
       { path: '/settings', text: 'Settings' },
       // NOTE: the dedicated /search route was removed in 2.0.4 — search now lives
       // in the persistent nav bar, so there is no standalone /search page to test.
