@@ -201,13 +201,15 @@ for (const phase of ["before-publication","after-backup","before-provenance-comm
     const sourceRun=import.meta.url.endsWith(".ts"),extension=sourceRun ? "ts" : "js";
     const journalUrl=new URL(`./artwork-mutation-journal.${extension}`,import.meta.url);
     const materializerUrl=new URL(`./media-cover-materialization.${extension}`,import.meta.url);
+    const imageUrl=new URL(`./media-cover-image.${extension}`,import.meta.url);
     const dbUrl=new URL(`../../database.${extension}`,import.meta.url);
     const child=spawnSync(process.execPath,[...(sourceRun ? ["--import","tsx"] : []),"--input-type=module","-e",`
       import fs from 'node:fs';
       const {initDatabase}=await import(${JSON.stringify(dbUrl.href)});initDatabase();
       const {ArtworkMutationJournal}=await import(${JSON.stringify(journalUrl.href)});
+      const {setArtworkHttpFetcher}=await import(${JSON.stringify(imageUrl.href)});
       const {materializeMediaCoverToFile}=await import(${JSON.stringify(materializerUrl.href)});
-      globalThis.fetch=async()=>new Response(Buffer.from(${JSON.stringify(replacement.toString("base64"))},'base64'),{headers:{'content-type':'image/jpeg'}});
+      setArtworkHttpFetcher(async(url)=>({url:new URL(url),response:new Response(Buffer.from(${JSON.stringify(replacement.toString("base64"))},'base64'),{headers:{'content-type':'image/jpeg'}})}));
       const phase=${JSON.stringify(phase)};
       if(phase==='before-publication') ArtworkMutationJournal.publish=()=>process.exit(73);
       if(phase==='after-backup') fs.renameSync=()=>process.exit(73);

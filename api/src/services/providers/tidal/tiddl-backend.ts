@@ -1,7 +1,11 @@
 import { getAlbumTracks, getTrack } from "./tidal.js";
 import { assertTidalTrackAvailable } from "./tidal-availability.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
-import { spawnDownloadProcess as spawn } from "../../download/download-child-process.js";
+import {
+    createDownloadAbortError,
+    spawnDownloadProcess as spawn,
+    terminateDownloadProcess,
+} from "../../download/download-child-process.js";
 import { DownloadBackend, DownloadRequest, DownloadProgress } from "../../download/download-backend.js";
 import {
     buildTiddlEnv,
@@ -294,6 +298,10 @@ export class TiddlBackend implements DownloadBackend {
 
         args.push("url", url);
 
+        if (options.signal?.aborted) {
+            return Promise.reject(createDownloadAbortError("TIDAL download cancelled"));
+        }
+
         const wrapperScript = getTiddlProgressWrapperScript();
         const command = wrapperScript ? getTiddlPythonBinary() : getTiddlBinary();
         const commandArgs = wrapperScript ? [wrapperScript, ...args] : args;
@@ -302,22 +310,32 @@ export class TiddlBackend implements DownloadBackend {
             shell: process.platform === "win32"
         });
 
-        if (options.signal) {
-            if (options.signal.aborted) {
-                cp.kill();
-            } else {
-                options.signal.addEventListener("abort", () => {
-                    cp.kill();
-                });
-            }
-        }
-
         const toOverallPercent = (subFraction: number): number => {
             const bounded = Math.min(1, Math.max(0, subFraction));
             return Math.round(((span.completed + bounded) / span.total) * 100);
         };
 
         return new Promise<void>((resolve, reject) => {
+            let settled = false;
+            let clearKillTimer: (() => void) | null = null;
+            const onAbort = () => {
+                clearKillTimer = terminateDownloadProcess(cp);
+            };
+            const finish = (callback: () => void) => {
+                if (settled) return;
+                settled = true;
+                clearKillTimer?.();
+                options.signal?.removeEventListener("abort", onAbort);
+                callback();
+            };
+
+            if (options.signal) {
+                if (options.signal.aborted) {
+                    onAbort();
+                } else {
+                    options.signal.addEventListener("abort", onAbort, { once: true });
+                }
+            }
             let lastPercent = toOverallPercent(0);
             let hasProcessingError = false;
             let stdoutBuffer = "";
@@ -448,24 +466,29 @@ export class TiddlBackend implements DownloadBackend {
                     handleLine(stderrBuffer, "stderr");
                 }
 
+                if (options.signal?.aborted) {
+                    finish(() => reject(createDownloadAbortError("TIDAL download cancelled")));
+                    return;
+                }
+
                 if (code === 0 && !hasProcessingError) {
                     options.onProgress({
                         progress: toOverallPercent(1),
                         state: "downloading",
                         statusMessage: `Finished ${request.entityType} ${providerId}`,
                     });
-                    resolve();
+                    finish(resolve);
                 } else {
                     const errorDetail = extractTiddlErrorDetail(capturedLines);
                     const unavailableTrack = errorDetail.match(/Track \[(\d+)\] not found, 404\/2001/i);
-                    reject(unavailableTrack
+                    finish(() => reject(unavailableTrack
                         ? new ProviderUnavailableError("tidal", "track", unavailableTrack[1], errorDetail)
-                        : new Error(`tiddl exited with code ${code}${errorDetail ? `: ${errorDetail}` : ""}`));
+                        : new Error(`tiddl exited with code ${code}${errorDetail ? `: ${errorDetail}` : ""}`)));
                 }
             });
 
             cp.on("error", (err: Error) => {
-                reject(err);
+                finish(() => reject(err));
             });
         });
     }

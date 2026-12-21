@@ -1,4 +1,8 @@
-import { spawnDownloadProcess as spawn } from "../../download/download-child-process.js";
+import {
+  createDownloadAbortError,
+  spawnDownloadProcess as spawn,
+  terminateDownloadProcess,
+} from "../../download/download-child-process.js";
 import fs from "fs";
 import path from "path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -702,6 +706,9 @@ export class AppleMusicBackend implements DownloadBackend {
     fatalOtherError?: string;
     totalFiles?: number;
   }> {
+    if (options.signal?.aborted) {
+      throw createDownloadAbortError("Apple Music download cancelled");
+    }
     const args = this.buildArgs(providerId, request);
     // stdin must be closed: on any item error the binary prompts
     // "press Enter to try again" and would block a headless slot forever
@@ -712,20 +719,36 @@ export class AppleMusicBackend implements DownloadBackend {
       shell: process.platform === "win32",
     });
 
-    if (options.signal) {
-      if (options.signal.aborted) {
-        cp.kill();
-      } else {
-        options.signal.addEventListener("abort", () => cp.kill());
-      }
-    }
-
     const toOverallPercent = (subFraction: number): number => {
       const bounded = Math.min(1, Math.max(0, subFraction));
       return Math.round(((span.completed + bounded) / span.total) * 100);
     };
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let clearKillTimer: (() => void) | null = null;
+      const stopProcess = () => {
+        clearKillTimer?.();
+        clearKillTimer = terminateDownloadProcess(cp);
+      };
+      const finish = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearKillTimer?.();
+        options.signal?.removeEventListener("abort", onAbort);
+        callback();
+      };
+      const onAbort = () => {
+        stopProcess();
+      };
+
+      if (options.signal) {
+        if (options.signal.aborted) {
+          onAbort();
+        } else {
+          options.signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }
       let sessionErrorDetail = "";
       let fatalOtherError = "";
       let stdoutBuffer = "";
@@ -779,10 +802,10 @@ export class AppleMusicBackend implements DownloadBackend {
           }
           if (isAppleMediaUserTokenError(cleanLine)) {
             fatalOtherError = fatalOtherError || event.statusMessage || cleanLine;
-            cp.kill();
+            stopProcess();
           } else if (isAppleSessionFailure(cleanLine)) {
             sessionErrorDetail = sessionErrorDetail || cleanLine;
-            cp.kill();
+            stopProcess();
           } else if (isAppleUnavailableTrackError(cleanLine)) {
             const trackId = event.currentProviderTrackId
               || current.providerTrackId
@@ -793,7 +816,7 @@ export class AppleMusicBackend implements DownloadBackend {
             unavailableTracks.set(trackKey, cleanLine);
           } else if (!isFromStderr || /error|exception|traceback|failed/i.test(event.statusMessage || cleanLine)) {
             fatalOtherError = fatalOtherError || event.statusMessage || cleanLine;
-            cp.kill();
+            stopProcess();
           }
         };
 
@@ -847,21 +870,30 @@ export class AppleMusicBackend implements DownloadBackend {
         if (stdoutBuffer) emitParsedLine(stdoutBuffer, "stdout");
         if (stderrBuffer) emitParsedLine(stderrBuffer, "stderr");
 
-        resolve({
+        if (options.signal?.aborted) {
+          finish(() => reject(createDownloadAbortError("Apple Music download cancelled")));
+          return;
+        }
+
+        finish(() => resolve({
           code,
           summaryCompleted,
           completedTracksCount,
           sessionErrorDetail: sessionErrorDetail || undefined,
           fatalOtherError: fatalOtherError || undefined,
           totalFiles: current.totalFiles,
-        });
+        }));
       });
       cp.on("error", (err: Error) => {
-        resolve({
+        if (options.signal?.aborted) {
+          finish(() => reject(createDownloadAbortError("Apple Music download cancelled")));
+          return;
+        }
+        finish(() => resolve({
           code: 1,
           completedTracksCount,
           fatalOtherError: err.message,
-        });
+        }));
       });
     });
   }
@@ -902,6 +934,10 @@ export class AppleMusicBackend implements DownloadBackend {
       failedMusicVideos,
     );
 
+    if (options.signal?.aborted) {
+      throw createDownloadAbortError("Apple Music download cancelled");
+    }
+
     const decryptErrorDetail = primaryResult.sessionErrorDetail
       || (primaryResult.fatalOtherError
         && !isAppleMediaUserTokenError(primaryResult.fatalOtherError)
@@ -924,6 +960,10 @@ export class AppleMusicBackend implements DownloadBackend {
       throw new Error(describeAppleDownloaderFailure(primaryResult.code, primaryResult.fatalOtherError));
     }
 
+    if (primaryResult.code !== 0 && unavailableTracks.size === 0 && failedMusicVideos.length === 0) {
+      throw new Error(describeAppleDownloaderFailure(primaryResult.code, primaryResult.fatalOtherError || ""));
+    }
+
     // Determine unattempted tracks
     const unattemptedTrackIds: string[] = [];
     if (albumTrackIds.length > 0) {
@@ -942,7 +982,7 @@ export class AppleMusicBackend implements DownloadBackend {
     if (unattemptedTrackIds.length > 0 && unavailableTracks.size > 0) {
       for (const trackId of unattemptedTrackIds) {
         if (options.signal?.aborted) {
-          throw new Error("Download aborted");
+          throw createDownloadAbortError("Apple Music download cancelled");
         }
         try {
           await this.downloadOne(

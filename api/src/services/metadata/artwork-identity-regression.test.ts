@@ -99,6 +99,11 @@ before(async () => {
     },
   } as any);
 
+  const { setArtworkHttpFetcher } = await import("./media-cover-image.js");
+  setArtworkHttpFetcher(async (url, init) => {
+    const response = await globalThis.fetch(url, init);
+    return { response, url: new URL(url) };
+  });
   globalThis.fetch = async (input: any, init?: any) => {
     const url = String(input);
     if (url.includes("album-A.jpg") || url.includes("canonical-cover.jpg")) {
@@ -123,7 +128,9 @@ before(async () => {
   };
 });
 
-after(() => {
+after(async () => {
+  const { setArtworkHttpFetcher } = await import("./media-cover-image.js");
+  setArtworkHttpFetcher(null);
   globalThis.fetch = originalFetch;
   dbModule.closeDatabase();
   fs.rmSync(tempDir, { recursive: true, force: true });

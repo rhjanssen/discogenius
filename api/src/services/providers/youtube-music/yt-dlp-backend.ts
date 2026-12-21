@@ -1,4 +1,8 @@
-import { spawnDownloadProcess as spawn } from "../../download/download-child-process.js";
+import {
+  spawnDownloadProcess as spawn,
+  terminateDownloadProcess,
+  type TerminableProcess,
+} from "../../download/download-child-process.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -19,7 +23,7 @@ const MEDIA_EXTENSIONS = new Set([
   ".mp4", ".mkv", ".webm", ".mov", ".m4v",
 ]);
 
-export interface YtDlpProcess {
+export interface YtDlpProcess extends TerminableProcess {
   stdout: NodeJS.ReadableStream | null;
   stderr: NodeJS.ReadableStream | null;
   on(event: string, listener: (...args: unknown[]) => void): unknown;
@@ -343,20 +347,19 @@ export class YtDlpBackend implements DownloadBackend {
       let stderrBuffer = "";
       const errorLines: string[] = [];
       let fatalError: string | undefined;
-      let forceKillTimer: NodeJS.Timeout | null = null;
+      let clearKillTimer: (() => void) | null = null;
 
       const finish = (callback: () => void) => {
         if (settled) return;
         settled = true;
-        if (forceKillTimer) clearTimeout(forceKillTimer);
+        clearKillTimer?.();
         options.signal?.removeEventListener("abort", onAbort);
         callback();
       };
       const onAbort = () => {
         aborted = true;
-        child.kill("SIGTERM");
-        forceKillTimer = setTimeout(() => child.kill("SIGKILL"), 5_000);
-        forceKillTimer.unref?.();
+        clearKillTimer?.();
+        clearKillTimer = terminateDownloadProcess(child, 5_000);
       };
       options.signal?.addEventListener("abort", onAbort, { once: true });
 

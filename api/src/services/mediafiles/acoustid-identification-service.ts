@@ -42,9 +42,12 @@ type Dependencies = {
   lookupRecording: typeof lookupMusicBrainzRecording;
 };
 
+const DEFAULT_MIN_ACOUSTID_SCORE = 0.5;
+
 export type AcoustIdIdentificationOptions = {
   embeddedRecordingMbid?: string | null;
   durationToleranceSeconds?: number;
+  minScore?: number;
   dependencies?: Partial<Dependencies>;
 };
 
@@ -110,8 +113,10 @@ export async function identifyAudioFileByAcoustId(
     });
   }
 
+  const minScore = options.minScore ?? DEFAULT_MIN_ACOUSTID_SCORE;
   const evidence = new Map<string, { acoustId: string; score: number | null }>();
   for (const match of lookup.matches) {
+    if ((match.score ?? 0) < minScore) continue;
     for (const recordingId of match.recordingIds) {
       const current = evidence.get(recordingId);
       if (!current || (match.score ?? -1) > (current.score ?? -1)) {
@@ -147,6 +152,7 @@ export async function identifyAudioFileByAcoustId(
     });
   }
 
+  candidates.sort((left, right) => (right.score ?? -1) - (left.score ?? -1));
   const recordingIds = candidates.map((candidate) => candidate.recording.id);
   const base = {
     fingerprint: fingerprintResult.fingerprint,

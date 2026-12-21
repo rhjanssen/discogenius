@@ -36,20 +36,26 @@ function buildFfmpegArgs(
     "-i", inputPath,
     "-map", "0:a:0",
     "-map_metadata", "0",
-    "-vn",
   ];
+  if (output.codec === "opus") {
+    args.push("-vn");
+  } else {
+    args.push("-map", "0:v?", "-c:v", "copy", "-disposition:v:0", "attached_pic");
+  }
   if (output.codec === "flac") {
     args.push("-c:a", "flac");
     if (output.bitDepth === 16) args.push("-sample_fmt", "s16");
   } else if (output.codec === "alac") {
     args.push("-c:a", "alac");
     if (output.bitDepth === 16) args.push("-sample_fmt", "s16p");
+    args.push("-movflags", "+faststart+use_metadata_tags");
   } else if (output.codec === "mp3") {
     args.push("-c:a", "libmp3lame");
     if (output.bitrate) args.push("-b:a", `${Math.round(output.bitrate / 1000)}k`);
   } else if (output.codec === "aac") {
     args.push("-c:a", "aac");
     if (output.bitrate) args.push("-b:a", `${Math.round(output.bitrate / 1000)}k`);
+    args.push("-movflags", "+faststart+use_metadata_tags");
   } else if (output.codec === "opus") {
     args.push("-c:a", "libopus", "-application", "audio", "-vbr", "off");
     if (output.bitrate) args.push("-b:a", `${Math.round(output.bitrate / 1000)}k`);

@@ -750,9 +750,9 @@ export async function ensureCachedMediaCover(options: {
     return getMediaCoverUrl(entityId, options.coverEntity, options.coverType, ".jpg");
   } catch (error) {
     console.warn("[MediaCoverService] Failed to cache artwork:", (error as Error).message);
-    // A bad source cannot claim the previous display bytes. Its marker stays
-    // unchanged, so the resolver can choose a fallback or retry later.
-    return existing?.url ?? null;
+    // Return null so callers continue through fallback candidates and do not
+    // discard stored provider fallbacks while keeping any prior files intact.
+    return null;
   }
 }
 export function getMediaCoverFilePathFromUrl(value: unknown): string | null {

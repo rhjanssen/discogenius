@@ -12,6 +12,7 @@ import { streamingProviderManager } from "../providers/index.js";
 import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord } from "../config/naming.js";
 import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, resolveArtistFolderForPersistence, shouldReapplyArtistPathTemplate } from "../music/artist-paths.js";
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
+import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
 import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
 import { measureReplayGain, replayGainBackfillEnabled } from "./replaygain-backfill.js";
@@ -1874,13 +1875,7 @@ export class OrganizerService {
       }
     }
 
-    if (process.platform === "win32") {
-      fs.copyFileSync(sourcePath, destPath);
-    } else {
-      // Imports and upgrades intentionally replace an existing destination.
-      execFileSync("cp", ["-f", sourcePath, destPath], { stdio: "ignore", timeout: 60_000 });
-    }
-
+    copyFileAtomicVerified(sourcePath, destPath);
     fs.rmSync(sourcePath, { force: true });
   }
 

@@ -1,4 +1,9 @@
-import { spawnDownloadProcess as spawn } from "../../download/download-child-process.js";
+import {
+  createDownloadAbortError,
+  signalProcessTree,
+  spawnDownloadProcess as spawn,
+  terminateDownloadProcess,
+} from "../../download/download-child-process.js";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -347,14 +352,15 @@ export function streamripProgressForLine(line: string): DownloadProgress | null 
 }
 
 export const runStreamripCommand: StreamripCommandRunner = (command, args, options) => new Promise((resolve, reject) => {
+  if (options.signal?.aborted) {
+    reject(createDownloadAbortError("Deezer download cancelled."));
+    return;
+  }
   let timedOut = false;
+  let clearKillTimer: (() => void) | null = null;
   const timeoutId = setTimeout(() => {
     timedOut = true;
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // ignore
-    }
+    signalProcessTree(child, "SIGKILL");
   }, 300_000);
   timeoutId.unref?.();
 
@@ -384,15 +390,20 @@ export const runStreamripCommand: StreamripCommandRunner = (command, args, optio
   child.stdout.on("data", (chunk) => consume("stdout", chunk));
   child.stderr.on("data", (chunk) => consume("stderr", chunk));
 
-  const abort = () => child.kill("SIGTERM");
+  const abort = () => {
+    clearKillTimer?.();
+    clearKillTimer = terminateDownloadProcess(child);
+  };
   options.signal?.addEventListener("abort", abort, { once: true });
   child.once("error", (error) => {
     clearTimeout(timeoutId);
+    clearKillTimer?.();
     options.signal?.removeEventListener("abort", abort);
     reject(error);
   });
   child.once("close", (code, signal) => {
     clearTimeout(timeoutId);
+    clearKillTimer?.();
     options.signal?.removeEventListener("abort", abort);
     for (const source of ["stdout", "stderr"] as const) {
       if (buffers[source].trim()) {
@@ -404,7 +415,7 @@ export const runStreamripCommand: StreamripCommandRunner = (command, args, optio
     if (timedOut) {
       reject(new Error("Deezer download timed out after 300 seconds."));
     } else if (options.signal?.aborted) {
-      reject(new Error("Deezer download cancelled."));
+      reject(createDownloadAbortError("Deezer download cancelled."));
     } else {
       const producedFiles = mediaFilesUnder(options.cwd);
       resolve({

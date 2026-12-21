@@ -97,7 +97,7 @@ function isSameMeasuredDelivery(file: FileCandidate, actual: AudioFacts, size: b
         || file.provider !== file.desired_provider || file.provider_entity_type !== 'track'
         || file.provider_id !== file.desired_provider_id || file.file_size == null || BigInt(file.file_size) !== size) return false;
     const stored = observedFactsFromFile({ codec: file.codec, bit_depth: file.bit_depth,
-        sample_rate: file.sample_rate, bitrate: file.bitrate, channel_count: file.channels });
+        sample_rate: file.sample_rate, bitrate: file.bitrate == null ? null : file.bitrate / 1000, channel_count: file.channels });
     if (!stored.codec || stored.codec !== actual.codec || stored.channelCount !== actual.channelCount) return false;
     if (actual.lossless) return stored.bitDepth != null && stored.sampleRateHz != null
         && stored.bitDepth === actual.bitDepth && stored.sampleRateHz === actual.sampleRateHz;

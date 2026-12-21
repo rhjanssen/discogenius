@@ -40,7 +40,7 @@ export class LibraryStatsQueryService {
   private static computeSnapshotSync(): LibraryStatsContract {
     const generation = this.generation;
     const resetGeneration = this.resetGeneration;
-    const value = db.transaction(() => readLibraryStats(db)).deferred();
+    const value = db.readTransaction(() => readLibraryStats(db));
     if (resetGeneration === this.resetGeneration) {
       this.cachedSnapshot = {
         value,

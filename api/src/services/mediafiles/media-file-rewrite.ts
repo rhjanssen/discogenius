@@ -49,6 +49,33 @@ async function rewriteMediaCopyUnlocked(
   }
 }
 
+/**
+ * Atomically copy a file to destinationPath via a sibling temporary file
+ * matching isMediaRewriteTemporaryName, verifying byte size and fsyncing
+ * before renameSync. Existing destinationPath contents stay intact on failure.
+ */
+export function copyFileAtomicVerified(sourcePath: string, destinationPath: string): void {
+  const destDir = path.dirname(destinationPath);
+  fs.mkdirSync(destDir, { recursive: true });
+  const sourceStat = fs.statSync(sourcePath);
+  const tempPath = mediaRewritePath(destinationPath, "rewrite");
+  try {
+    fs.copyFileSync(sourcePath, tempPath, fs.constants.COPYFILE_EXCL);
+    const tempStat = fs.statSync(tempPath);
+    if (tempStat.size !== sourceStat.size) {
+      throw new Error(
+        `Cross-device copy size mismatch for ${destinationPath}: expected ${sourceStat.size}, got ${tempStat.size}`,
+      );
+    }
+    const fd = fs.openSync(tempPath, "r+");
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tempPath, destinationPath);
+    fsyncDirectory(destDir);
+  } finally {
+    fs.rmSync(tempPath, { force: true });
+  }
+}
+
 /** Replace in one filesystem rename. A failed replacement leaves the original
  * name and contents intact; never unlink it or move it out of the way first. */
 export function replaceMediaFile(originalPath: string, preparedPath: string): void {

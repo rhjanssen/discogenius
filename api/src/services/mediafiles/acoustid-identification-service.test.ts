@@ -55,6 +55,26 @@ test("AcoustID identification surfaces multiple valid MusicBrainz Recording cand
   assert.deepEqual(result.recordingIds, ["recording-one", "recording-two"]);
 });
 
+test("AcoustID identification filters low-score hits and sorts candidates by score descending", async () => {
+  const result = await identifyAudioFileByAcoustId("unknown.flac", {
+    dependencies: {
+      generateFingerprint: async () => ({ fingerprint: "fingerprint", duration: 180 }),
+      lookup: async () => ({
+        status: "matched",
+        cached: false,
+        matches: [
+          { id: "low", score: 0.2, recordingIds: ["recording-low"] },
+          { id: "mid", score: 0.65, recordingIds: ["recording-mid"] },
+          { id: "high", score: 0.96, recordingIds: ["recording-high"] },
+        ],
+      }),
+      lookupRecording: async (id) => recording(id),
+    },
+  });
+  assert.equal(result.status, "ambiguous");
+  assert.deepEqual(result.recordingIds, ["recording-high", "recording-mid"]);
+});
+
 test("AcoustID identification rejects duration mismatches instead of assigning them", async () => {
   const result = await identifyAudioFileByAcoustId("unknown.flac", {
     durationToleranceSeconds: 5,

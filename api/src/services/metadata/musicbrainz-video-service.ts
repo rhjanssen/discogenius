@@ -1,5 +1,6 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import { getMusicBrainzHeaders, scheduleMusicBrainzRequest } from "../mediafiles/fingerprint.js";
+import { MbHttpError, parseRetryAfterMs, withBoundedMbRetry } from "../catalog/mb-transient-retry.js";
 import { ProviderMatchRepository } from "../music/provider-match-repository.js";
 import { claimYouTubeWatchId, parseYouTubeWatchId } from "../music/video-recording-catalog.js";
 import { ProviderCatalogRepository } from "../providers/provider-catalog-repository.js";
@@ -36,8 +37,6 @@ type SyncContext = {
   artistMetadataIds: Map<string, number | null>;
   upsertRecording: { get(...params: unknown[]): unknown };
 };
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function nullableText(value: unknown): string | null {
   const text = String(value ?? "").trim();
@@ -158,35 +157,31 @@ function createSyncContext(): SyncContext {
 }
 
 async function fetchMusicBrainzJson<T>(path: string): Promise<T> {
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= MUSICBRAINZ_FETCH_ATTEMPTS; attempt += 1) {
-    try {
-      const response = await scheduleMusicBrainzRequest(() =>
-        fetch(`${MUSICBRAINZ_BASE_URL}${path}`, {
-          headers: {
-            Accept: "application/json",
-            ...getMusicBrainzHeaders(),
-          },
-          signal: AbortSignal.timeout(20_000),
-        }),
-      );
+  return withBoundedMbRetry(
+    () => scheduleMusicBrainzRequest(async () => {
+      const response = await fetch(`${MUSICBRAINZ_BASE_URL}${path}`, {
+        headers: {
+          Accept: "application/json",
+          ...getMusicBrainzHeaders(),
+        },
+        signal: AbortSignal.timeout(20_000),
+      });
 
       if (!response.ok) {
-        throw new Error(`MusicBrainz request failed (${response.status} ${response.statusText}): ${path}`);
+        await response.body?.cancel().catch(() => undefined);
+        throw new MbHttpError(
+          `MusicBrainz request failed (${response.status} ${response.statusText}): ${path}`,
+          response.status,
+          path,
+          parseRetryAfterMs(response.headers.get("retry-after")),
+        );
       }
 
       return response.json() as Promise<T>;
-    } catch (error) {
-      lastError = error;
-      if (attempt >= MUSICBRAINZ_FETCH_ATTEMPTS) {
-        break;
-      }
-      await sleep(1000 * attempt);
-    }
-  }
-
-  throw lastError;
+    }),
+    `musicbrainz video ${path}`,
+    { attempts: MUSICBRAINZ_FETCH_ATTEMPTS },
+  );
 }
 
 function upsertRecording(recording: MusicBrainzRecording, options: {

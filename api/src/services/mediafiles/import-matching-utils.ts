@@ -108,7 +108,7 @@ function levenshteinDistance(a: string, b: string): number {
 export function stringSimilarity(s1: string, s2: string): number {
     const longer = s1.length > s2.length ? s1 : s2;
     const shorter = s1.length > s2.length ? s2 : s1;
-    if (longer.length === 0) return 1.0;
+    if (longer.length === 0) return 0;
     return (longer.length - levenshteinDistance(longer, shorter)) / longer.length;
 }
 
@@ -140,6 +140,8 @@ export function videoComparableTitle(value?: string | null): string {
 
 export function normalizeComparableText(input?: string | null): string {
     return (input || "")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
         .toLowerCase()
         // Preserve the semantic value of ampersands before punctuation is
         // removed. Without this, an album titled only "&" normalizes to an
@@ -151,7 +153,7 @@ export function normalizeComparableText(input?: string | null): string {
         .replace(/\[(?:\d+\s*-\s*bit[^\]]*|album|single|ep|video|explicit|clean|e|atmos|dolby atmos)\]/g, " ")
         .replace(/\((?:19|20)\d{2}\)/g, " ")
         .replace(/[_./\\-]+/g, " ")
-        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
         .replace(/\s+/g, " ")
         .trim();
 }

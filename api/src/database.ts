@@ -223,6 +223,11 @@ function getDbInstance(): Database.Database {
   return _db;
 }
 
+export type DiscogeniusDatabase = Database.Database & {
+  /** Execute a read-only deferred WAL snapshot without acquiring the write mutex. */
+  readTransaction<T>(fn: () => T): T;
+};
+
 export const db = new Proxy({} as any, {
   get(target, prop, receiver) {
     const instance = getDbInstance();
@@ -256,6 +261,9 @@ export const db = new Proxy({} as any, {
     }
     if (prop === "exec") {
       return (source: string) => withSqliteWriteMutexSync(() => instance.exec(source), source);
+    }
+    if (prop === "readTransaction") {
+      return <T>(fn: () => T): T => instance.transaction(fn).deferred();
     }
     if (prop === "transaction") {
       return (fn: any) => {
@@ -293,7 +301,7 @@ export const db = new Proxy({} as any, {
     const instance = getDbInstance();
     return Reflect.set(instance, prop, value, receiver);
   },
-}) as unknown as Database.Database;
+}) as unknown as DiscogeniusDatabase;
 
 export function flushDatabase(checkpointMode: "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE" = "TRUNCATE") {
   try {

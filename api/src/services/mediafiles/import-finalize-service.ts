@@ -7,6 +7,7 @@ import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
 import { resolveLibraryFileIdentity } from "./library-file-identity.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
 import { resolvedPathIsInsideRoot } from "./path-utils.js";
+import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 
 export type ImportedDirectoryMapping = {
     destDir: string;
@@ -118,8 +119,8 @@ export async function finalizeImportedDirectories(params: {
                         fs.renameSync(fullPath, destFile);
                     } catch (error: any) {
                         if (error.code === "EXDEV") {
-                            fs.copyFileSync(fullPath, destFile);
-                            fs.rmSync(fullPath);
+                            copyFileAtomicVerified(fullPath, destFile);
+                            fs.rmSync(fullPath, { force: true });
                         } else {
                             throw error;
                         }

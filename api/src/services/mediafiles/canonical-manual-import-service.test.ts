@@ -614,11 +614,11 @@ test("manual import replaces the album's existing file for the same recording an
   const oldPath = path.join(tempDir, "old-copy.flac");
   fs.writeFileSync(oldPath, "old");
   try {
-    // Existing file of the same recording on the other edition (release B) of the album.
+    // Existing file of the same edition track (release A) being replaced.
     db.prepare(`
       INSERT INTO TrackFiles (id, artist_metadata_id, library_root, file_type, library_id, release_group_id, album_edition_id, track_id, recording_id,
         file_path, relative_path, filename, extension, file_class)
-      VALUES (5, 1, '/library/stereo', 'track', 1, 1, 20, 2000, 100, ?, 'old-copy.flac', 'old-copy.flac', 'flac', 'audio')
+      VALUES (5, 1, '/library/stereo', 'track', 1, 1, 10, 1000, 100, ?, 'old-copy.flac', 'old-copy.flac', 'flac', 'audio')
     `).run(oldPath);
     let duplicateSeen = false;
     const service = new CanonicalManualImportService(db, async () => {
@@ -651,7 +651,7 @@ test("a failed manual import leaves the replaced file in Unmapped, on disk", asy
     db.prepare(`
       INSERT INTO TrackFiles (id, artist_metadata_id, library_root, file_type, library_id, release_group_id, album_edition_id, track_id, recording_id,
         file_path, relative_path, filename, extension, file_class)
-      VALUES (7, 1, '/library/stereo', 'track', 1, 1, 20, 2000, 100, ?, 'keep-copy.flac', 'keep-copy.flac', 'flac', 'audio')
+      VALUES (7, 1, '/library/stereo', 'track', 1, 1, 10, 1000, 100, ?, 'keep-copy.flac', 'keep-copy.flac', 'flac', 'audio')
     `).run(oldPath);
     const service = new CanonicalManualImportService(db, async () => ({ requested: 1, imported: 0, duplicates: 0, skipped: 1, importedFileIds: {} }));
     await service.import({ libraryId: 1, editionId: 10, mappings: [{ unmappedFileId: 1, trackId: 1000 }] });
@@ -742,6 +742,48 @@ test("manual import holds confident AcoustID mismatch in review unless forced, a
     });
     assert.equal(unverifiedResult.imported, 1);
     assert.equal(unverifiedResult.unverified, 1);
+  } finally {
+    resetActiveSchemaRows(db, ["UnmappedFiles", "Libraries", "MetadataProfiles", "quality_profiles"]);
+  }
+});
+
+test("manual import replacement on Edition B leaves Edition A files sharing the same recording untouched", async () => {
+  fixture();
+  try {
+    db.prepare(`
+      INSERT INTO TrackFiles (
+        id, artist_metadata_id, library_root, file_type, library_id, album_edition_id, release_group_id, track_id, recording_id,
+        file_path, relative_path, filename, extension, file_class
+      ) VALUES (
+        50, 1, '/library/stereo', 'track', 1, 10, 1, 1000, 100,
+        '/library/stereo/Artist/Release A/01 Track A.flac', 'Artist/Release A/01 Track A.flac', '01 Track A.flac', 'flac', 'audio'
+      )
+    `).run();
+
+    const service = new CanonicalManualImportService(db, async (items) => {
+      db.prepare(`
+        INSERT INTO TrackFiles (
+          id, artist_metadata_id, library_root, file_type, library_id, album_edition_id, release_group_id, track_id, recording_id,
+          file_path, relative_path, filename, extension, file_class
+        ) VALUES (
+          51, 1, '/library/stereo', 'track', 1, 20, 1, 2000, 100,
+          '/library/stereo/Artist/Release B/01 Track A.flac', 'Artist/Release B/01 Track A.flac', '01 Track A.flac', 'flac', 'audio'
+        )
+      `).run();
+      return { requested: items.length, imported: 1, duplicates: 0, skipped: 0, importedFileIds: { [String(items[0].id)]: 51 } };
+    });
+
+    const result = await service.import({
+      libraryId: 1,
+      editionId: 20,
+      mappings: [{ unmappedFileId: 1, trackId: 2000 }],
+    });
+    assert.equal(result.imported, 1);
+
+    const editionAFile = db.prepare("SELECT id, album_edition_id, track_id FROM TrackFiles WHERE id = 50").get() as { id: number; album_edition_id: number; track_id: number } | undefined;
+    assert.ok(editionAFile, "Edition A TrackFiles row must remain untouched when importing onto Edition B");
+    assert.equal(editionAFile.album_edition_id, 10);
+    assert.equal(editionAFile.track_id, 1000);
   } finally {
     resetActiveSchemaRows(db, ["UnmappedFiles", "Libraries", "MetadataProfiles", "quality_profiles"]);
   }

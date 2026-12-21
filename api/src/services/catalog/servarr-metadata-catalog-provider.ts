@@ -27,6 +27,9 @@ import type {
 } from "./catalog-provider.js";
 import { findReleaseInGroup, releaseGroupsFromArtist } from "./catalog-provider.js";
 import type { MusicBrainzReleaseGroupForMatching } from "../metadata/provider-release-group-matcher.js";
+import { getDiscogeniusUserAgent } from "../config/user-agent.js";
+import { scheduleMusicBrainzRequest } from "../mediafiles/fingerprint.js";
+import { MbHttpError, parseRetryAfterMs, withBoundedMbRetry } from "./mb-transient-retry.js";
 
 export class ServarrMetadataCatalogProvider implements CatalogProvider {
   readonly id = "servarr-metadata";
@@ -59,21 +62,28 @@ export class ServarrMetadataCatalogProvider implements CatalogProvider {
     for (const mbid of uniqueMbids) {
       let aliases: CatalogArtistLocaleAlias[] = [];
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8_000);
-        try {
-          const response = await this.fetchImpl(
-            `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(mbid)}?inc=aliases&fmt=json`,
-            {
-              headers: {
-                Accept: "application/json",
-                "User-Agent": "Discogenius/1.0 (https://github.com/rhjanssen/discogenius)",
+        const payload = await withBoundedMbRetry(
+          () => scheduleMusicBrainzRequest(async () => {
+            const response = await this.fetchImpl(
+              `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(mbid)}?inc=aliases&fmt=json`,
+              {
+                headers: {
+                  Accept: "application/json",
+                  "User-Agent": getDiscogeniusUserAgent("artist locale aliases"),
+                },
+                signal: AbortSignal.timeout(8_000),
               },
-              signal: controller.signal,
-            },
-          );
-          if (response.ok) {
-            const payload = await response.json() as {
+            );
+            if (!response.ok) {
+              await response.body?.cancel().catch(() => undefined);
+              throw new MbHttpError(
+                `MusicBrainz artist alias lookup failed (${response.status} ${response.statusText})`,
+                response.status,
+                `/ws/2/artist/${mbid}`,
+                parseRetryAfterMs(response.headers.get("retry-after")),
+              );
+            }
+            return response.json() as Promise<{
               aliases?: Array<{
                 name?: unknown;
                 "sort-name"?: unknown;
@@ -81,25 +91,24 @@ export class ServarrMetadataCatalogProvider implements CatalogProvider {
                 primary?: unknown;
                 type?: unknown;
               }>;
-            };
-            aliases = (Array.isArray(payload?.aliases) ? payload.aliases : [])
-              .map((alias) => {
-                const name = String(alias?.name ?? "").trim();
-                const locale = String(alias?.locale ?? "").trim();
-                if (!name || !locale) return null;
-                return {
-                  name,
-                  sortName: alias?.["sort-name"] ? String(alias["sort-name"]).trim() : null,
-                  locale,
-                  primaryForLocale: Boolean(alias?.primary),
-                  type: alias?.type ? String(alias.type).trim() : null,
-                } satisfies CatalogArtistLocaleAlias;
-              })
-              .filter((entry): entry is CatalogArtistLocaleAlias => entry !== null);
-          }
-        } finally {
-          clearTimeout(timer);
-        }
+            }>;
+          }),
+          `artist locale aliases ${mbid}`,
+        );
+        aliases = (Array.isArray(payload?.aliases) ? payload.aliases : [])
+          .map((alias) => {
+            const name = String(alias?.name ?? "").trim();
+            const locale = String(alias?.locale ?? "").trim();
+            if (!name || !locale) return null;
+            return {
+              name,
+              sortName: alias?.["sort-name"] ? String(alias["sort-name"]).trim() : null,
+              locale,
+              primaryForLocale: Boolean(alias?.primary),
+              type: alias?.type ? String(alias.type).trim() : null,
+            } satisfies CatalogArtistLocaleAlias;
+          })
+          .filter((entry): entry is CatalogArtistLocaleAlias => entry !== null);
       } catch {
         // Fall through to best-effort Servarr alias inspection below.
       }

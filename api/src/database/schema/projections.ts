@@ -90,6 +90,22 @@ export function syncTrackLibraryProjectionInvalidationTriggers(db: Database.Data
     "trg_track_library_dirty",
     OBSOLETE_PROJECTION_TRIGGER_TABLES,
   );
+  // Only membership changes invalidate TrackLibraryIndex so catalog hydrates
+  // never force a rebuild, while monitor/unmonitor immediately falls back to
+  // live indexed queries until the next background rebuild.
+  for (const table of ["LibraryAlbums", "LibraryEditions"] as const) {
+    for (const event of ["INSERT", "DELETE"] as const) {
+      const lowerTable = table.toLowerCase();
+      const lowerEvent = event.toLowerCase();
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_track_library_invalidate_${lowerTable}_${lowerEvent}
+        AFTER ${event} ON ${table}
+        BEGIN
+          DELETE FROM TrackLibraryProjectionState WHERE singleton_id = 1;
+        END;
+      `);
+    }
+  }
 }
 
 export function createAlbumLibraryProjectionSchema(db: Database.Database): void {
