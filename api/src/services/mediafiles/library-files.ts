@@ -678,6 +678,17 @@ function resolveCanonicalInlineAudioExpectedPath(
   );
 }
 
+/** An Atmos file may stay in the stereo library only while it is the only version of that edition's track there. */
+function hasStereoSiblingInMusicLibrary(row: LibraryFileRow): boolean {
+  if (!row.canonical_track_mbid) return false;
+  const siblings = db.prepare(`
+    SELECT file_path, library_root, quality FROM TrackFiles
+    WHERE canonical_track_mbid = ? AND file_type = 'track' AND file_path <> ? AND missing_since IS NULL
+  `).all(row.canonical_track_mbid, row.file_path) as Array<{ file_path: string; library_root: string; quality: string | null }>;
+  return siblings.some((sibling) => !isSpatialAudioQuality(sibling.quality)
+    && resolveLibraryRootKey(sibling.library_root, sibling.file_path) === "music");
+}
+
 function resolveExpectedLibraryRootKey(
   row: LibraryFileRow,
   cache?: ExpectedPathCache,
@@ -699,6 +710,10 @@ function resolveExpectedLibraryRootKey(
     row.file_path,
     cache?.libraryRoots,
   );
+  if (resolved === "music" && row.file_type === "track" && isSpatialAudioQuality(row.quality)
+    && hasStereoSiblingInMusicLibrary(row)) {
+    return "spatial";
+  }
   if (resolved) {
     return resolved;
   }

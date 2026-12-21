@@ -9,6 +9,7 @@ import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { moveFileNoOverwrite } from "./path-utils.js";
 import { inspectInventorySidecar } from "./inventory-sidecars.js";
+import { linkedLibraryPathExists } from "./linked-library-path.js";
 
 type RootIdentity = { dev: string; ino: string };
 type Intent = { id: string; inventory_command_id: number; source_path: string; staged_path: string;
@@ -37,12 +38,6 @@ export function cleanupFileIdentity(file: string, root: string): string {
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Cleanup requires a regular file");
     return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(":");
 }
-function owned(file: string): boolean {
-    return Boolean(db.prepare(`SELECT 1 FROM TrackFiles WHERE file_path=?
-        UNION ALL SELECT 1 FROM MetadataFiles WHERE file_path=?
-        UNION ALL SELECT 1 FROM LyricFiles WHERE file_path=?
-        UNION ALL SELECT 1 FROM ExtraFiles WHERE file_path=? LIMIT 1`).get(file,file,file,file));
-}
 function review(file: string): Record<string, unknown> | undefined {
     return db.prepare("SELECT * FROM UnmappedFiles WHERE file_path=?").get(file) as Record<string, unknown> | undefined;
 }
@@ -62,7 +57,7 @@ export class LibraryCleanupJournal {
     }
     private static assertClaims(intent: Intent): void {
         const reviewed = review(intent.source_path);
-        if (owned(intent.source_path) || (intent.review_id === null ? Boolean(reviewed)
+        if (linkedLibraryPathExists(intent.source_path) || (intent.review_id === null ? Boolean(reviewed)
             : !reviewed || reviewed.id !== intent.review_id || JSON.stringify(reviewed) !== intent.review_snapshot)) {
             throw new Error("Cleanup ownership changed; preserving the file");
         }

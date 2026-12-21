@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 import { db } from "../../database.js";
 import { moveTrackFileToUnmapped } from "./track-file-unmap.js";
@@ -100,6 +101,8 @@ export function planTrackPathCollision(moverId: number, targetPath: string): Dup
   const mover = loadTrackFileClaim(moverId);
   const occupant = findTrackPathOccupant(targetPath, moverId);
   if (!mover || !occupant) return null;
+  // A row whose file is gone is not a second copy: the other file is the only one left.
+  if (!fs.existsSync(mover.file_path) || !fs.existsSync(occupant.file_path)) return null;
   return classifyTrackPathCollision(mover, occupant, targetPath);
 }
 

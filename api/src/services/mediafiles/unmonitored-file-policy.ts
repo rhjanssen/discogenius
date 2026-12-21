@@ -86,6 +86,7 @@ export function classifyUnmonitoredFileDeletes(
         WHERE covered.id != file.id
           AND covered.library_id = file.library_id
           AND covered.album_edition_id IS NOT NULL
+          AND covered.missing_since IS NULL
           AND (
             (file.recording_id IS NOT NULL AND covered.recording_id = file.recording_id)
             OR (

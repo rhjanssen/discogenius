@@ -48,7 +48,8 @@ import { libraryMetadataBackfillService, type MetadataFillResult } from "./libra
 import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurrent.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
 import { shouldRematchUnmatchedFiles, type ScanFileFilter } from "./scan-file-filter.js";
-import { isCaseInsensitivePath, normalizeResolvedPath, parseProviderFilenameToken, unicodeSpellings } from "./path-utils.js";
+import { linkedLibraryPathExists } from "./linked-library-path.js";
+import { isCaseInsensitivePath, normalizeResolvedPath, parseProviderFilenameToken } from "./path-utils.js";
 import { resolveVideoLibraryIds, selectLibraryVideo } from "../music/library-video-monitoring.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
@@ -350,29 +351,6 @@ function usesNestedArtistFolders(): boolean {
 // ============================================================================
 // Disk Scan Service
 // ============================================================================
-
-/** A linked track or extra at the same path, also in another Unicode form or
- * another case, must not also occupy UnmappedFiles. The row is the duplicate;
- * the file on disk stays. */
-export function linkedLibraryPathExists(filePath: string): boolean {
-    const exact = JSON.stringify(unicodeSpellings(path.resolve(filePath)));
-    const linked = db.prepare(`
-        SELECT 1 FROM TrackFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
-        UNION ALL SELECT 1 FROM ExtraFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
-        UNION ALL SELECT 1 FROM MetadataFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
-        UNION ALL SELECT 1 FROM LyricFiles WHERE file_path IN (SELECT value FROM json_each(@exact))
-        LIMIT 1
-    `).get({ exact });
-    if (linked) return true;
-    const folded = path.resolve(filePath).replace(/\\/g, "/").toLowerCase();
-    return Boolean(db.prepare(`
-        SELECT 1 FROM TrackFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
-        UNION ALL SELECT 1 FROM ExtraFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
-        UNION ALL SELECT 1 FROM MetadataFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
-        UNION ALL SELECT 1 FROM LyricFiles WHERE LOWER(REPLACE(file_path, '\\', '/')) = @folded
-        LIMIT 1
-    `).get({ folded }));
-}
 
 /**
  * DiskScanService — Reconciles the track_files DB with actual disk state
@@ -989,7 +967,9 @@ export class DiskScanService {
     }
 
     /**
-    * Phase A: Remove track_files records whose file no longer exists on disk.
+     * Phase A: mark TrackFiles rows whose file is gone, and remove the ones an
+     * earlier scan already marked. A file that is away for one scan, such as
+     * during an external move or a remount, keeps its identity.
      */
     private static async cleanOrphanedRecords(artistId: string): Promise<{ removed: number; flagsReset: number }> {
         const rows = db.prepare(`
@@ -997,7 +977,8 @@ export class DiskScanService {
              provider_id AS media_id,
              provider AS media_provider,
              canonical_release_group_mbid,
-             file_type
+             file_type,
+             missing_since
       FROM TrackFiles
       WHERE artist_metadata_id = ?
     `).all(artistId) as Array<{
@@ -1009,6 +990,7 @@ export class DiskScanService {
             media_id: number | null;
             canonical_release_group_mbid: string | null;
             file_type: string;
+            missing_since: string | null;
         }>;
 
         let removed = 0;
@@ -1030,9 +1012,20 @@ export class DiskScanService {
                 libraryRoot: row.library_root,
                 relativePath: row.relative_path,
             });
-            if (!isMissingLibraryFile({ filePath: row.file_path, libraryRoot: row.library_root, relativePath: row.relative_path })) continue;
+            if (!isMissingLibraryFile({ filePath: row.file_path, libraryRoot: row.library_root, relativePath: row.relative_path })) {
+                if (row.missing_since) {
+                    await withSqliteWriteGate(() => db.prepare("UPDATE TrackFiles SET missing_since = NULL WHERE id = ?")
+                        .run(row.id), "scan:found-file");
+                }
+                continue;
+            }
+            if (!row.missing_since) {
+                await withSqliteWriteGate(() => db.prepare(
+                    "UPDATE TrackFiles SET missing_since = CURRENT_TIMESTAMP WHERE id = ? AND file_path = ?",
+                ).run(row.id, row.file_path), "scan:missing-file");
+                continue;
+            }
 
-            // File is gone — remove DB record
             const changed = await withSqliteWriteGate(() => {
                 if (!isMissingLibraryFile({ filePath: row.file_path, libraryRoot: row.library_root,
                     relativePath: row.relative_path })) return 0;

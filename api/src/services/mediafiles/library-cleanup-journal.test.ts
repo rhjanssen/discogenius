@@ -339,3 +339,46 @@ test("pending parent pruning refuses a replaced directory after a committed remo
     assert.equal(fs.existsSync(directory),true);assert.equal(fs.existsSync(directory+"-original"),true);
     assert.match((database.db.prepare("SELECT prune_error FROM LibraryCleanupResults WHERE file_path=?").get(nested) as {prune_error:string}).prune_error,/directory changed/);
 });
+test("cleanup never lists or removes a file that a row spells differently",async()=>{
+    const {previewLibraryCleanup}=await import("./library-cleanup-plan.js");
+    const link=(filePath:string,relativePath:string,libraryRoot:string)=>{
+        database.db.prepare("DELETE FROM ExtraFiles").run();
+        database.db.prepare(`INSERT INTO ExtraFiles(artist_id,file_path,relative_path,library_root,extension,file_type)
+            VALUES('artist',?,?,?,'json','extra')`).run(filePath,relativePath,libraryRoot);
+        return previewLibraryCleanup(inventoryId).entries[0].reason;
+    };
+    assert.equal(previewLibraryCleanup(inventoryId).entries[0].reason,"unowned");
+    assert.equal(link("/old/music/leftover.json","leftover.json","music"),"now_owned_or_reviewed");
+    assert.equal(link(path.join(root,"Leftover.JSON"),"Leftover.JSON",root),"now_owned_or_reviewed");
+    await assert.rejects(prepare(),/ownership changed/);
+    assert.equal(link(path.join(root,"other","leftover.json"),"other/leftover.json",root),"unowned");
+});
+test("cleanup treats an NFD file name as the file its NFC row links",async()=>{
+    const {linkedLibraryPathExists}=await import("./linked-library-path.js");
+    const stored=path.join(root,"Beyoncé","Café.lrc");
+    database.db.prepare(`INSERT INTO ExtraFiles(artist_id,file_path,relative_path,library_root,extension,file_type)
+        VALUES('artist',?,?,?,'lrc','extra')`).run(stored.normalize("NFC"),"Beyoncé/Café.lrc".normalize("NFC"),root);
+    assert.equal(linkedLibraryPathExists(stored.normalize("NFD")),true);
+    assert.equal(linkedLibraryPathExists(path.join(root,"BEYONCÉ","café.lrc").normalize("NFD")),true);
+    assert.equal(linkedLibraryPathExists(path.join(root,"Beyonce","Cafe.lrc")),false);
+});
+test("a full scan queues the stray cleanup only when the setting is on",async()=>{
+    const {handleRescanFolders}=await import("../commands/handlers/library-handlers.js"),outcome=await import("../commands/command-context.js");
+    const scan=async()=>{
+        const id=queue.CommandQueueManager.push(queue.CommandNames.RescanFolders,{addNewArtists:false},`stray-${Math.random()}`);
+        for(let unit=0;unit<20;unit++){
+            const job=queue.CommandQueueManager.claimForExecution(id,"stray-test",60_000)! as CommandModelOf<"RescanFolders">;
+            try {await handleRescanFolders(job as never,ctx);assert.equal(queue.CommandQueueManager.complete(job.id,job.worker_id!),true);return id;}
+            catch(error){assert.equal(await outcome.persistCommandOutcome(job,error),"requeued");}
+        }
+        throw new Error("Scan did not settle");
+    };
+    const queued=()=>(database.db.prepare("SELECT payload FROM commands WHERE name='CleanupLibrary'").all() as Array<{payload:string}>)
+        .map(row=>JSON.parse(row.payload).inventoryCommandId);
+    assert.equal(config.readConfig().monitoring.remove_stray_files,false);
+    await scan();
+    assert.deepEqual(queued(),[]);
+    const cfg=config.readConfig();cfg.monitoring.remove_stray_files=true;config.writeConfig(cfg);
+    try {const id=await scan();assert.deepEqual(queued(),[id]);assert.equal(fs.existsSync(file),true);}
+    finally {cfg.monitoring.remove_stray_files=false;config.writeConfig(cfg);}
+});

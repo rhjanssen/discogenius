@@ -344,7 +344,7 @@ const SettingsPage = () => {
             setCatalogConfig(catalog);
         } catch (error) {
             console.error("Error fetching configs:", error);
-            setMonitoringConfig({ enabled: false, monitorNewArtists: false, removeUnmonitoredFiles: false });
+            setMonitoringConfig({ enabled: false, monitorNewArtists: false, removeUnmonitoredFiles: false, removeStrayFiles: false });
             setMonitoringStatus({ running: false, checking: false });
             setCurationConfig({
                 include_album: true,

@@ -35,6 +35,7 @@ test("config update parsers return only validated partial updates", () => {
     enabled: true,
     monitorNewArtists: true,
     removeUnmonitoredFiles: true,
+    removeStrayFiles: false,
   });
   assert.deepEqual(monitoringUpdate, {
     enabled: false,
@@ -168,6 +169,7 @@ test("config update parsers reject unsupported keys and invalid values", () => {
       enabled: true,
       monitorNewArtists: true,
       removeUnmonitoredFiles: true,
+      removeStrayFiles: false,
     });
   }, RequestValidationError);
 

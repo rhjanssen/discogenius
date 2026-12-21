@@ -1,5 +1,6 @@
 import {
     Button,
+    Link,
     Spinner,
     Switch,
     Text,
@@ -11,10 +12,11 @@ import {
     ArrowSync24Filled,
     bundleIcon,
 } from "@fluentui/react-icons";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import type { MonitoringConfigContract } from "@contracts/config";
+import { StrayFilesDialog } from "./StrayFilesDialog";
 
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 
@@ -91,6 +93,7 @@ export const MonitoringSettingsSection = ({
     onRunNow,
 }: MonitoringSettingsSectionProps) => {
     const styles = useStyles();
+    const [strayFilesOpen, setStrayFilesOpen] = useState(false);
 
     const renderToggleRow = (options: {
         title: string;
@@ -141,6 +144,19 @@ export const MonitoringSettingsSection = ({
                     checked: monitoringConfig?.removeUnmonitoredFiles || false,
                     onChange: (checked) => void onUpdateMonitoring({ removeUnmonitoredFiles: checked }),
                 })}
+                {renderToggleRow({
+                    title: "Remove stray files after a folder scan",
+                    description: (
+                        <>
+                            Delete leftovers that no library item uses, such as old artwork and text files. Music and videos
+                            are never deleted by this.{" "}
+                            <Link inline onClick={() => setStrayFilesOpen(true)}>Show what would be removed</Link>
+                        </>
+                    ),
+                    checked: monitoringConfig?.removeStrayFiles || false,
+                    onChange: (checked) => void onUpdateMonitoring({ removeStrayFiles: checked }),
+                })}
+                <StrayFilesDialog open={strayFilesOpen} onClose={() => setStrayFilesOpen(false)} />
                 <div className={styles.actionRow}>
                     <Button
                         appearance="outline"

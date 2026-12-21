@@ -1127,6 +1127,27 @@ class ApiClient {
     });
   }
 
+  async getLatestStrayFileScan(): Promise<{ inventoryCommandId: number }> {
+    return this.request('/mediaFile/cleanup/latest');
+  }
+
+  async getStrayFiles(inventoryCommandId: number, afterPath?: string): Promise<{
+    inventoryCommandId: number;
+    entries: Array<{ path: string; reason: string; eligible: boolean }>;
+    nextCursor: string | null;
+  }> {
+    const query = new URLSearchParams({ inventoryCommandId: String(inventoryCommandId) });
+    if (afterPath) query.set('afterPath', afterPath);
+    return this.request(`/mediaFile/cleanup/preview?${query}`);
+  }
+
+  async removeStrayFiles(inventoryCommandId: number, pruneEmptyFolders: boolean): Promise<{ commandId: number }> {
+    return this.request('/mediaFile/cleanup/apply', {
+      method: 'POST',
+      body: JSON.stringify({ inventoryCommandId, pruneEmptyFolders }),
+    });
+  }
+
   async getRetagStatus(params?: {
     artistId?: string;
     albumId?: string;

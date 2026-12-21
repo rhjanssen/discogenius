@@ -21,6 +21,7 @@ const {
   normalizeComparablePath,
   normalizeResolvedPath,
 } = await import("./path-utils.js");
+const { updateConfig } = await import("../config/config.js");
 const { RenameTrackFileService } = await import("./rename-track-file-service.js");
 const { RequestValidationError } = await import("../../utils/request-validation.js");
 
@@ -249,6 +250,7 @@ test("UnmappedFilesService.deleteFiles (bulk) refuses before unlinking when any 
 
 test("pruneUnmappedFiles prunes false unmapped records pointing to a linked track file case-insensitively without touching disk", async () => {
   const testRoot = fs.mkdtempSync(path.join(tempDir, "prune-unmapped-ci-"));
+  updateConfig("path", { music_path: testRoot });
   try {
     setCaseSensitivityOverride(testRoot, true);
     const { artistId } = seedArtistCatalog("artist-prune-1", "Prune Artist 1", "prune-1");
@@ -262,14 +264,14 @@ test("pruneUnmappedFiles prunes false unmapped records pointing to a linked trac
       INSERT INTO TrackFiles (
         file_path, relative_path, library_root, filename, extension, file_type,
         imported_quality, quality, artist_metadata_id
-      ) VALUES (?, '01 - In the City.flac', ?, '01 - In the City.flac', 'flac', 'track', 'LOSSLESS', 'LOSSLESS', ?)
-    `).run(storedTrackPath, testRoot, artistId);
+      ) VALUES (?, ?, ?, '01 - In the City.flac', 'flac', 'track', 'LOSSLESS', 'LOSSLESS', ?)
+    `).run(storedTrackPath, path.relative(testRoot, storedTrackPath), testRoot, artistId);
 
     const id = Number(
       db.prepare(`
         INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, file_size)
-        VALUES (?, '01 - In the City.flac', ?, '01 - In the City.flac', 'flac', 1000)
-      `).run(onDiskPath, testRoot).lastInsertRowid,
+        VALUES (?, ?, ?, '01 - In the City.flac', 'flac', 1000)
+      `).run(onDiskPath, path.relative(testRoot, onDiskPath), testRoot).lastInsertRowid,
     );
 
     const pruned = await DiskScanService.pruneUnmappedFiles();
@@ -286,6 +288,7 @@ test("pruneUnmappedFiles prunes false unmapped records pointing to a linked trac
 
 test("pruneUnmappedFiles drops a linked-path unmapped row on a case-sensitive root without deleting the file", async () => {
   const testRoot = fs.mkdtempSync(path.join(tempDir, "prune-unmapped-cs-"));
+  updateConfig("path", { music_path: testRoot });
   try {
     const { artistId } = seedArtistCatalog("artist-prune-cs", "Prune Artist CS", "prune-cs");
     const storedTrackPath = path.join(testRoot, "Charli xcx {mbid-260b6184}", "01 - In the City.flac");
@@ -295,13 +298,13 @@ test("pruneUnmappedFiles drops a linked-path unmapped row on a case-sensitive ro
       INSERT INTO TrackFiles (
         file_path, relative_path, library_root, filename, extension, file_type,
         imported_quality, quality, artist_metadata_id
-      ) VALUES (?, '01 - In the City.flac', ?, '01 - In the City.flac', 'flac', 'track', 'LOSSLESS', 'LOSSLESS', ?)
-    `).run(storedTrackPath, testRoot, artistId);
+      ) VALUES (?, ?, ?, '01 - In the City.flac', 'flac', 'track', 'LOSSLESS', 'LOSSLESS', ?)
+    `).run(storedTrackPath, path.relative(testRoot, storedTrackPath), testRoot, artistId);
     const id = Number(
       db.prepare(`
         INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, file_size)
-        VALUES (?, '01 - In the City.flac', ?, '01 - In the City.flac', 'flac', 1000)
-      `).run(onDiskPath, testRoot).lastInsertRowid,
+        VALUES (?, ?, ?, '01 - In the City.flac', 'flac', 1000)
+      `).run(onDiskPath, path.relative(testRoot, onDiskPath), testRoot).lastInsertRowid,
     );
     const extraPath = path.join(testRoot, "Whitney Houston", "The Collection", "01.flac");
     writePcmWav(extraPath);
