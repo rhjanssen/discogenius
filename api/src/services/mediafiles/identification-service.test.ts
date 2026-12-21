@@ -58,6 +58,12 @@ test("a number that opens the title is not read as the track number", () => {
     [{ id: "track-8", title: "7 Rings", medium_position: 1, position: 8 }],
   );
   assert.equal(result.averageCost, 0);
+
+  const tagged = IdentificationService.solveAssignments(
+    [{ id: 1, filename: "07-7 Rings.flac", detected_track: "7 Rings", track_number: 7 }],
+    [{ id: "track-7", title: "7 Rings", medium_position: 1, position: 7 }],
+  );
+  assert.equal(tagged.averageCost, 0);
 });
 
 test("the edition that fits the files is chosen over a larger one", async () => {
