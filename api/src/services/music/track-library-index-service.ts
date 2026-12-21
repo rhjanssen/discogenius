@@ -119,9 +119,10 @@ export class TrackLibraryIndexService {
     yieldToEventLoop?: () => Promise<void>,
     onProgress?: (done: number, total: number) => void,
   ): Promise<{ rows: number }> {
-    await withSqliteWriteGate(() => {
+    await withSqliteWriteGate(() => db.transaction(() => {
       db.prepare("DELETE FROM TrackLibraryIndex").run();
-    }, "track-library-index-delete");
+      db.prepare("DELETE FROM TrackLibraryProjectionState WHERE singleton_id = 1").run();
+    })(), "track-library-index-delete");
 
     const editionIds = this.listIndexedEditionIds();
     let rows = 0;

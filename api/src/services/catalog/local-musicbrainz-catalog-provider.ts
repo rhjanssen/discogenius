@@ -44,6 +44,7 @@ import {
 } from "./musicbrainz-ws-mapping.js";
 import {
   MbHttpError,
+  parseRetryAfterMs,
   withBoundedMbRetry,
   type BoundedRetryOptions,
 } from "./mb-transient-retry.js";
@@ -66,15 +67,6 @@ export interface LocalMusicBrainzCatalogProviderOptions {
 }
 
 const DEFAULT_BASE_URL = "http://localhost:5000/ws/2";
-
-/** `Retry-After` is seconds or an HTTP date; anything else means "no advice". */
-function parseRetryAfterMs(header: string | null): number | null {
-  if (!header) return null;
-  const seconds = Number(header.trim());
-  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
-  const at = Date.parse(header);
-  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
-}
 
 export class LocalMusicBrainzCatalogProvider implements CatalogProvider {
   readonly id = "musicbrainz-local";

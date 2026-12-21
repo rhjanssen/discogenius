@@ -205,7 +205,7 @@ export async function convertLibraryLosslessFile(
         fs.renameSync(encoded.temporaryPath, target);
         return fs.statSync(target);
       });
-      const bitrate = row.duration && row.duration > 0 ? Math.round((stat.size * 8) / row.duration / 1000) : null;
+      const bitrate = row.duration && row.duration > 0 ? Math.round((stat.size * 8) / row.duration) : null;
       if (recompress) {
         // Same path, same decoded audio: ReplayGain and the managed tags stay valid.
         await withSqliteWriteGate(() => {

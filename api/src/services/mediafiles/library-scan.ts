@@ -1,4 +1,5 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
+import { withAlbumFolder } from "../commands/disk-admission.js";
 import { CLEAR_BYTE_FACTS_SQL } from "../../database/schema/track-file-byte-facts.js";
 import fs from "fs";
 import path from "path";
@@ -1334,24 +1335,37 @@ export class DiskScanService {
         for (const { key, dir, rootPath, allFiles } of scanTargets) {
             if (!rootPath) continue;
 
+            const filesByDir = new Map<string, string[]>();
             for (const filePath of allFiles) {
-                processedFiles += 1;
-                reportIndexProgress();
-                if (processedFiles % 10 === 0) {
-                    await new Promise<void>((resolve) => setImmediate(resolve));
+                const albumDir = path.dirname(path.resolve(filePath));
+                let list = filesByDir.get(albumDir);
+                if (!list) {
+                    list = [];
+                    filesByDir.set(albumDir, list);
                 }
+                list.push(filePath);
+            }
 
-                const resolved = path.resolve(filePath);
-                if (existingPaths.has(resolved)) {
-                    pendingUnmappedClears.push({
-                        filePath: resolved,
-                        caseInsensitive: isCaseInsensitivePath(resolved),
-                    });
-                    if (pendingUnmappedClears.length >= UNMAPPED_CLEAR_BATCH_SIZE) {
-                        await flushUnmappedClears();
-                    }
-                    continue;
-                }
+            for (const [albumDir, dirFiles] of filesByDir) {
+                await withAlbumFolder(albumDir, { role: "rescan", commandId: 0, reason: "rescan folder" }, async () => {
+                    for (const filePath of dirFiles) {
+                        processedFiles += 1;
+                        reportIndexProgress();
+                        if (processedFiles % 10 === 0) {
+                            await new Promise<void>((resolve) => setImmediate(resolve));
+                        }
+
+                        const resolved = path.resolve(filePath);
+                        if (existingPaths.has(resolved) || db.prepare("SELECT 1 FROM TrackFiles WHERE file_path = ? LIMIT 1").get(resolved)) {
+                            pendingUnmappedClears.push({
+                                filePath: resolved,
+                                caseInsensitive: isCaseInsensitivePath(resolved),
+                            });
+                            if (pendingUnmappedClears.length >= UNMAPPED_CLEAR_BATCH_SIZE) {
+                                await flushUnmappedClears();
+                            }
+                            continue;
+                        }
 
                 // New file on disk — attempt to match and index
                 let match = this.matchFileToMedia(filePath, artistId, key);
@@ -1787,6 +1801,8 @@ export class DiskScanService {
                         throw new Error(`Failed to persist unmapped file ${resolved}`, { cause: e });
                     }
                 }
+                    }
+                });
             }
         }
 

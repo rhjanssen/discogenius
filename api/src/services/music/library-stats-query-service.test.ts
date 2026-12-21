@@ -455,3 +455,16 @@ test("track totals exclude unresolved and video occurrences while counting each 
   assert.equal(expected.count, 2);
   assert.equal((await libraryStatsModule.LibraryStatsQueryService.getSnapshot()).tracks.total, expected.count);
 });
+
+test("cold stats snapshot uses readTransaction and does not acquire the SQLite write mutex", async () => {
+  const { getOrCreateSqliteWriteMutexSab, isSqliteWriteMutexHeld } = await import("../../database/sqlite-write-mutex.js");
+  const view = new Int32Array(getOrCreateSqliteWriteMutexSab());
+  const prevState = Atomics.exchange(view, 0, 999);
+  assert.equal(isSqliteWriteMutexHeld(), true, "simulated worker holds the write mutex");
+  try {
+    const stats = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
+    assert.equal(stats.artists.total, 0);
+  } finally {
+    Atomics.store(view, 0, prevState);
+  }
+});

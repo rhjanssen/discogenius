@@ -45,7 +45,7 @@ export function deleteArtistFromLibrary(
   let fileErrors = 0;
 
   if (options.deleteFiles === true) {
-    const fileResult = deleteArtistLibraryFiles(identity.mbid, {
+    const fileResult = deleteArtistLibraryFiles(String(identity.id), {
       allLibraries: true,
       unmonitor: false,
     });
@@ -64,11 +64,6 @@ export function deleteArtistFromLibrary(
       }
     }
     db.prepare("DELETE FROM TrackFiles WHERE artist_metadata_id = ?").run(metadataId);
-    try {
-      db.prepare("DELETE FROM UnmappedFiles WHERE artist_metadata_id = ?").run(identity.mbid);
-    } catch {
-      // optional table
-    }
     try {
       db.prepare("DELETE FROM ArtistStatistics WHERE artist_metadata_id = ?").run(metadataId);
     } catch {

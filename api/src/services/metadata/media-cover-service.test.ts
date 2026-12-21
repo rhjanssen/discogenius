@@ -14,6 +14,7 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let mediaCoverServiceModule: typeof import("./media-cover-service.js");
+let mediaCoverImageModule: typeof import("./media-cover-image.js");
 let materializationModule: typeof import("./media-cover-materialization.js");
 let configModule: typeof import("../config/config.js");
 const originalFetch = globalThis.fetch;
@@ -495,10 +496,16 @@ before(async () => {
   dbModule.initDatabase();
   configModule = await import("../config/config.js");
   mediaCoverServiceModule = await import("./media-cover-service.js");
+  mediaCoverImageModule = await import("./media-cover-image.js");
+  mediaCoverImageModule.setArtworkHttpFetcher(async (url, init) => {
+    const response = await globalThis.fetch(url, init);
+    return { response, url: new URL(url) };
+  });
   materializationModule = await import("./media-cover-materialization.js");
 });
 
 after(() => {
+  mediaCoverImageModule?.setArtworkHttpFetcher(null);
   globalThis.fetch = originalFetch;
   dbModule.closeDatabase();
   fs.rmSync(tempDir, { recursive: true, force: true });
@@ -1892,7 +1899,7 @@ test("ensureCachedMediaCover keeps prior files when a successful fetch cannot be
       sourceUrl: badCanonicalUrl,
       fulfilledBy: "canonical",
     });
-    assert.equal(failedUpgrade, `/media-cover/Albums/${albumMbid}/cover.jpg`);
+    assert.equal(failedUpgrade, null);
     assert.equal(fs.existsSync(path.join(folder, "cover-500.jpg")), true);
     assert.equal(fs.existsSync(path.join(folder, "cover-250.jpg")), true);
   } finally {

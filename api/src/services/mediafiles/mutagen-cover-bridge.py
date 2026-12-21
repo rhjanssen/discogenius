@@ -121,21 +121,44 @@ def release_type_values(value: str) -> list[str]:
     return values
 
 
+MULTI_VALUE_FIELD_NAMES = {
+    "artists", "albumartists", "discogenius_albumartist_mbids",
+    "genre", "tcon", "\xa9gen", "releasetype", "musicbrainz album type",
+    "label", "publisher", "tpub", "catalognumber",
+    "composer", "composersort", "lyricist", "writer", "arranger", "conductor",
+    "producer", "engineer", "mixer", "djmixer", "remixer", "performer", "work",
+    "director", "musicbrainz_workid", "musicbrainz_composerid",
+    "musicbrainz work id", "musicbrainz composer id",
+    "tcom", "text", "tsoc", "tpe3", "tpe4",
+    "\xa9wrt", "\xa9wrk", "\xa9dir", "soco",
+}
+SLASH_LIST_FIELD_NAMES = {"genre", "tcon", "\xa9gen", "releasetype", "musicbrainz album type"}
+
+
+def split_multi_value(key: str, value: str) -> list[str]:
+    name = re.sub(r"^(?:txxx:|----:com\.apple\.itunes:)", "", key, flags=re.IGNORECASE).lower()
+    if is_release_type_key(key):
+        return release_type_values(value)
+    if name in {"isrc", "musicbrainz_artistid", "musicbrainz_albumartistid", "musicbrainz artist id", "musicbrainz album artist id"}:
+        return [part.strip() for part in value.split(";") if part.strip()]
+    if name in MULTI_VALUE_FIELD_NAMES:
+        pattern = r"\s*[;/]\s*" if name in SLASH_LIST_FIELD_NAMES else r"\s*;\s*"
+        return [part.strip() for part in re.split(pattern, value) if part.strip()]
+    return [value] if value else []
+
+
 def mp4_value(key: str, value: str):
     if key in {"rtng", "stik"}:
         return [int(value)]
-    if key in {"----:com.apple.iTunes:ISRC", "----:com.apple.iTunes:MusicBrainz Artist Id", "----:com.apple.iTunes:MusicBrainz Album Artist Id"}:
-        return [part.strip().encode("utf-8") for part in value.split(";") if part.strip()]
-    if is_release_type_key(key):
-        return [part.encode("utf-8") for part in release_type_values(value)]
-    if key.startswith("----:"):
-        return [value.encode("utf-8")]
     if key in {"trkn", "disk"}:
         parts = value.split("/", 1)
         current = int(parts[0] or 0)
         total = int(parts[1] or 0) if len(parts) > 1 else 0
         return [(current, total)]
-    return [value]
+    values = split_multi_value(key, value)
+    if key.startswith("----:"):
+        return [part.encode("utf-8") for part in values]
+    return values
 
 
 def write_mp4_metadata(media_path: str, payload_path: str) -> None:
@@ -186,12 +209,7 @@ def write_metadata(media_path: str, payload_path: str) -> None:
             raise ValueError(f"invalid Vorbis comment field name: {key!r}")
         if str(value):
             raw_key = str(key)
-            if is_release_type_key(raw_key):
-                values = release_type_values(str(value))
-            elif raw_key.lower() in {"isrc", "musicbrainz_artistid", "musicbrainz_albumartistid"}:
-                values = [part.strip() for part in str(value).split(";") if part.strip()]
-            else:
-                values = [str(value)]
+            values = split_multi_value(raw_key, str(value))
             audio[raw_key] = [part.strip() for part in values if part.strip()]
     audio.save()
     classes[extension](media_path)

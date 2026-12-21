@@ -157,3 +157,37 @@ test("getArtistLocaleAliases fetches MusicBrainz locale aliases in online catalo
     },
   ]);
 });
+
+test("getArtistLocaleAliases sends dynamic User-Agent, retries 503 with Retry-After, and skips retrying 404", async () => {
+  const mbid = "11111111-1111-4111-8111-111111111111";
+  const userAgents: string[] = [];
+  let calls503 = 0;
+  const provider503 = new ServarrMetadataCatalogProvider(
+    spyService().service as any,
+    (async (_url: string | URL, init?: RequestInit) => {
+      userAgents.push(String((init?.headers as Record<string, string>)?.["User-Agent"] || ""));
+      calls503 += 1;
+      if (calls503 === 1) {
+        return new Response("busy", { status: 503, headers: { "Retry-After": "0" } });
+      }
+      return new Response(JSON.stringify({
+        aliases: [{ name: "Alias OK", locale: "en", primary: true }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch,
+  );
+  const res = await provider503.getArtistLocaleAliases([mbid]);
+  assert.equal(calls503, 2);
+  assert.equal(res.get(mbid)?.[0]?.name, "Alias OK");
+  assert.ok(userAgents[0] && !userAgents[0].startsWith("Discogenius/1.0"), `expected dynamic User-Agent, got ${userAgents[0]}`);
+
+  let calls404 = 0;
+  const provider404 = new ServarrMetadataCatalogProvider(
+    spyService().service as any,
+    (async () => {
+      calls404 += 1;
+      return new Response("missing", { status: 404 });
+    }) as typeof fetch,
+  );
+  await provider404.getArtistLocaleAliases([mbid]);
+  assert.equal(calls404, 1, "404 must not be retried");
+});

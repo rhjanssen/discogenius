@@ -259,6 +259,38 @@ export function isSameFilesystemLink(left: string, right: string): boolean {
     }
 }
 
+const LINK_UNSUPPORTED_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK"]);
+
+/**
+ * Move a file on the same device without overwriting an existing destination.
+ * Uses linkSync + unlinkSync when hardlinks work; falls back to lstatSync +
+ * renameSync on filesystems that reject hardlinks (SMB/CIFS, exFAT, FUSE,
+ * fs.protected_hardlinks=1). Rethrows EXDEV for cross-device copy callers.
+ */
+export function moveFileNoOverwrite(sourcePath: string, destinationPath: string): void {
+    try {
+        fs.linkSync(sourcePath, destinationPath);
+        fs.unlinkSync(sourcePath);
+        return;
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (!code || !LINK_UNSUPPORTED_CODES.has(code)) {
+            throw error;
+        }
+    }
+    try {
+        fs.lstatSync(destinationPath);
+        const existsErr = new Error(`Destination already exists: ${destinationPath}`) as NodeJS.ErrnoException;
+        existsErr.code = "EEXIST";
+        throw existsErr;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw error;
+        }
+    }
+    fs.renameSync(sourcePath, destinationPath);
+}
+
 /**
  * `{TIDAL-25701976}` / `{apple-music-xyz}` tokens Discogenius writes into
  * library filenames. The token is a (provider, provider_id) pair, so scan can

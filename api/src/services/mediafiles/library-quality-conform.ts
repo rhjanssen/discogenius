@@ -103,6 +103,7 @@ export async function conformExistingTrackFile(
       sample_rate = ?,
       bitrate = ?,
       duration = ?,
+      managed_tag_fingerprint = NULL,
       expected_path = COALESCE(?, expected_path),
       modified_at = ?,
       verified_at = CURRENT_TIMESTAMP

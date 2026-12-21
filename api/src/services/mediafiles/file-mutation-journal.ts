@@ -7,7 +7,7 @@ import { tableIdColumn, type RenameTableName } from "./rename-track-file-paths.j
 import { LibraryCleanupJournal } from "./library-cleanup-journal.js";
 import { ArtworkMutationJournal } from "../metadata/artwork-mutation-journal.js";
 import { hasPendingInPlaceTagUndo, recoverInPlaceTagUndos } from "./in-place-tag-undo.js";
-import { isSameFilesystemLink, pathsDifferOnlyByCase, renameToCanonicalCase } from "./path-utils.js";
+import { isSameFilesystemLink, moveFileNoOverwrite, pathsDifferOnlyByCase, renameToCanonicalCase } from "./path-utils.js";
 
 type Intent = {
     id: string; table_name: RenameTableName; row_id: number;
@@ -79,8 +79,7 @@ export class FileMutationJournal {
             await withHddIoPermit(meta, async () => {
                 fs.mkdirSync(path.dirname(intent.destination_path), { recursive: true });
                 try {
-                    fs.linkSync(intent.source_path, intent.destination_path);
-                    fs.unlinkSync(intent.source_path);
+                    moveFileNoOverwrite(intent.source_path, intent.destination_path);
                 } catch (error) {
                     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
                     needsCopy = true;
@@ -99,8 +98,7 @@ export class FileMutationJournal {
                 if (statIdentity(intent.source_path) !== intent.source_stat) throw new Error("Source changed during move copying");
                 // Publish without replacing an external destination that appeared
                 // during the copy. The temporary file is on the destination device.
-                fs.linkSync(intent.temporary_path, intent.destination_path);
-                fs.unlinkSync(intent.temporary_path);
+                moveFileNoOverwrite(intent.temporary_path, intent.destination_path);
                 if (statIdentity(intent.source_path) !== intent.source_stat) throw new Error("Source changed before move removal");
                 fs.unlinkSync(intent.source_path);
             });
@@ -154,8 +152,7 @@ export class FileMutationJournal {
                 } else {
                     fs.mkdirSync(path.dirname(intent.source_path), { recursive: true });
                     try {
-                        fs.linkSync(intent.destination_path, intent.source_path);
-                        fs.unlinkSync(intent.destination_path);
+                        moveFileNoOverwrite(intent.destination_path, intent.source_path);
                     }
                     catch (error) {
                         if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
@@ -163,8 +160,7 @@ export class FileMutationJournal {
                         if (fs.existsSync(rollbackTemporary)) fs.unlinkSync(rollbackTemporary);
                         fs.copyFileSync(intent.destination_path, rollbackTemporary, fs.constants.COPYFILE_EXCL);
                         if (!await this.matches(intent, rollbackTemporary)) throw new Error("Rollback copy verification failed");
-                        fs.linkSync(rollbackTemporary, intent.source_path);
-                        fs.unlinkSync(rollbackTemporary);
+                        moveFileNoOverwrite(rollbackTemporary, intent.source_path);
                         fs.unlinkSync(intent.destination_path);
                     }
                 }

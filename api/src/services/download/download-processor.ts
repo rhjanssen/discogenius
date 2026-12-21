@@ -2487,6 +2487,10 @@ export class DownloadProcessor {
 
             await this.downloadItem(job.id, providerId, type, payload, entry);
 
+            if (entry.cancelRequested || entry.abortController.signal.aborted) {
+                throw new Error("Download cancelled");
+            }
+
             // Check if the item-specific download path has any media files before attempting organization.
             // tiddl may skip all items (already downloaded or unavailable) and exit successfully
             // without producing any new files.
@@ -2709,7 +2713,7 @@ export class DownloadProcessor {
             console.log(`[DOWNLOAD-PROCESSOR] Downloaded ${type} ${providerId} — queued import phase for command #${job.id}`);
         } catch (error: any) {
             const authError = asProviderAuthError(entry.provider, error);
-            if (authError && !(entry.cancelRequested && this.isPaused)) {
+            if (authError && !entry.cancelRequested) {
                 console.warn(`[DOWNLOAD-PROCESSOR] Holding job #${job.id}: ${authError.message}`);
                 try {
                     await recordProviderAuthFailure(authError.provider, authError.message);
@@ -2735,6 +2739,11 @@ export class DownloadProcessor {
                 } else {
                     console.log(`[DOWNLOAD-PROCESSOR] Download job #${job.id} interrupted by pause; keeping status=${current?.status ?? 'unknown'}`);
                 }
+            } else if (entry.cancelRequested && !this.isPaused) {
+                console.log(`[DOWNLOAD-PROCESSOR] Download job #${job.id} cancelled; cleaning up staging workspace`);
+                this.clearAttempt(job.id, workerId);
+                this.explicitlyCancelledDownloads.delete(job.id);
+                await this.cleanupDownloadSourcePath(entry.downloadPath);
             } else {
                 console.error(`[DOWNLOAD-PROCESSOR] Failed to download job #${job.id}:`, error);
                 const currentJob = CommandQueueManager.get(job.id);

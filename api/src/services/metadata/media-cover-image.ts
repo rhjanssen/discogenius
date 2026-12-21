@@ -5,7 +5,16 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import * as pngjs from "pngjs";
 import { getDiscogeniusUserAgent } from "../config/user-agent.js";
+import { fetchPublicHttpUrl } from "../../security/outbound-http.js";
 const PNG = (pngjs as unknown as { PNG: any }).PNG as any;
+
+export type ArtworkHttpFetcher = typeof fetchPublicHttpUrl;
+let activeArtworkHttpFetcher: ArtworkHttpFetcher = fetchPublicHttpUrl;
+
+/** Override the artwork HTTP transport in unit tests. Production always uses fetchPublicHttpUrl. */
+export function setArtworkHttpFetcher(fetcher: ArtworkHttpFetcher | null): void {
+  activeArtworkHttpFetcher = fetcher ?? fetchPublicHttpUrl;
+}
 
 export const CONTENT_TYPES_BY_EXTENSION: Record<string, string> = {
   ".gif": "image/gif",
@@ -144,19 +153,19 @@ export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ re
   const candidates = [sourceUrl, ...youTubeThumbnailFallbacks(sourceUrl)];
   for (const candidate of candidates) {
     try {
-      const response = await fetch(candidate, {
-        redirect: "follow",
-        headers: {
-          "User-Agent": getDiscogeniusUserAgent("media cover"),
+      const { response, url } = await activeArtworkHttpFetcher(
+        candidate,
+        {
+          headers: {
+            "User-Agent": getDiscogeniusUserAgent("media cover"),
+          },
         },
-        // Without a timeout a dead/slow image host hangs this fetch forever,
-        // freezing the RefreshArtist worker (0 CPU, never resolves) — and with
-        // maxConcurrent=1 that one hang deadlocks the whole refresh queue.
-        signal: AbortSignal.timeout(30_000),
-      });
+        { maxRedirects: 5, timeoutMs: 30_000 },
+      );
       if (response.ok) {
-        return { response, fetchedUrl: candidate };
+        return { response, fetchedUrl: url.toString() };
       }
+      await response.body?.cancel().catch(() => undefined);
     } catch {
       // Try the next candidate; a transient failure on one still should not
       // abandon a video that has a working lower-res still.

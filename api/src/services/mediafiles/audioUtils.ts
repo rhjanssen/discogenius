@@ -9,7 +9,7 @@ import { execFile, spawn, type ChildProcessByStdio } from 'child_process';
 import fs from 'fs';
 import pLimit from 'p-limit';
 import { withMediaFileLock } from './media-file-lock.js';
-import { mediaRewritePath, rewriteMediaCopy, runMediaRewrite } from './media-file-rewrite.js';
+import { fsyncDirectory, mediaRewritePath, rewriteMediaCopy, runMediaRewrite } from './media-file-rewrite.js';
 import { generateFingerprint } from './fingerprint.js';
 import { resolveAcoustIdClientId } from '../config/provider-client-config.js';
 import { observedFactsFromFile } from '../providers/audio-facts.js';
@@ -1112,27 +1112,92 @@ export async function writeVideoTags(filePath: string, tags: VideoTagSet): Promi
     }
 }
 
-export async function convertToMp4(inputPath: string, outputPath: string): Promise<boolean> {
+function probeFirstAudioCodec(filePath: string): Promise<string | null> {
+    return new Promise((resolve) => {
+        const ffprobeBin = resolveFfprobeBinary();
+        execFile(
+            ffprobeBin,
+            ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', filePath],
+            { windowsHide: true, timeout: 5_000, maxBuffer: 64 * 1024 },
+            (error, stdout) => {
+                if (error) {
+                    resolve(null);
+                    return;
+                }
+                const codec = String(stdout || '').trim().toLowerCase();
+                resolve(codec || null);
+            },
+        );
+    });
+}
+
+export async function convertToMp4(inputPath: string, outputPath: string, timeoutMs = 10 * 60_000): Promise<boolean> {
+    const destDir = path.dirname(outputPath);
+    fs.mkdirSync(destDir, { recursive: true });
+    const tempPath = mediaRewritePath(outputPath, 'rewrite');
+    const audioCodec = await probeFirstAudioCodec(inputPath);
     const args = [
+        '-nostdin',
+        '-hide_banner',
+        '-loglevel', 'error',
         '-y',
         '-i', inputPath,
-        '-c:v', 'copy', // Copy video stream (Tidal uses h264/h265 usually)
-        '-c:a', 'aac',  // Convert audio to AAC for max browser compatibility
-        '-strict', 'experimental',
-        outputPath
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
+        '-map_metadata', '0',
+        '-c:v', 'copy',
+        ...(audioCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']),
+        '-movflags', '+faststart',
+        tempPath,
     ];
 
-    return new Promise((resolve) => {
-        const ffmpegBin = resolveFfmpegBinary();
-        execFile(ffmpegBin, args, { windowsHide: true }, (error) => {
-            if (error) {
-                console.error(`MP4 Conversion failed for ${inputPath}:`, error);
-                resolve(false);
-                return;
-            }
-            resolve(true);
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const child = spawn(resolveFfmpegBinary(), args, {
+                stdio: ['ignore', 'ignore', 'pipe'],
+                windowsHide: true,
+            });
+            let stderr = '';
+            let timedOut = false;
+            const timer = setTimeout(() => {
+                timedOut = true;
+                child.kill('SIGKILL');
+            }, timeoutMs);
+            timer.unref?.();
+            child.stderr.on('data', (chunk) => {
+                stderr = `${stderr}${String(chunk)}`.slice(-8_192);
+            });
+            child.once('error', (err) => {
+                clearTimeout(timer);
+                reject(err);
+            });
+            child.once('close', (code, signal) => {
+                clearTimeout(timer);
+                if (timedOut) {
+                    reject(new Error(`MP4 conversion timed out after ${timeoutMs}ms`));
+                } else if (code !== 0) {
+                    reject(new Error(stderr.trim() || `ffmpeg exited with code ${signal ?? code}`));
+                } else {
+                    resolve();
+                }
+            });
         });
-    });
+
+        const stat = fs.statSync(tempPath);
+        if (!stat.isFile() || stat.size === 0) {
+            throw new Error(`MP4 conversion produced empty output for ${inputPath}`);
+        }
+        const fd = fs.openSync(tempPath, 'r+');
+        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+        fs.renameSync(tempPath, outputPath);
+        fsyncDirectory(destDir);
+        return true;
+    } catch (error) {
+        console.error(`MP4 Conversion failed for ${inputPath}:`, error);
+        return false;
+    } finally {
+        fs.rmSync(tempPath, { force: true });
+    }
 }
 
 export function spawnBrowserCompatibleAudioTranscode(

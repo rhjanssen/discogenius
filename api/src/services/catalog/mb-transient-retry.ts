@@ -32,6 +32,15 @@ export class MbHttpError extends Error {
   }
 }
 
+/** `Retry-After` is seconds or an HTTP date; anything else means "no advice". */
+export function parseRetryAfterMs(header: string | null): number | null {
+  if (!header) return null;
+  const seconds = Number(header.trim());
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+  const at = Date.parse(header);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+}
+
 /** Signals that mean "ask again shortly", as opposed to a definite answer. */
 const TRANSIENT_STATUSES = new Set([429, 502, 503, 504]);
 

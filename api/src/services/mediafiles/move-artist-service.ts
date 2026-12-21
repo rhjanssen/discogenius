@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { randomUUID } from "node:crypto";
 import { db } from "../../database.js";
 import { RequestValidationError } from "../../utils/request-validation.js";
 import { findArtistPathConflict, normalizeArtistFolderInput } from "../music/artist-paths.js";
@@ -107,7 +108,14 @@ function moveDirectoryCrossDevice(sourcePath: string, destinationPath: string): 
     if ((error as NodeJS.ErrnoException)?.code !== "EXDEV" || sameDirectoryEntry(sourcePath, destinationPath)) {
       throw error;
     }
-    fs.cpSync(sourcePath, destinationPath, { recursive: true, force: true });
+    const stagingPath = path.join(path.dirname(destinationPath), `.discogenius-move-${randomUUID()}`);
+    try {
+      fs.cpSync(sourcePath, stagingPath, { recursive: true, force: true, errorOnExist: true });
+      fs.renameSync(stagingPath, destinationPath);
+    } catch (copyError) {
+      fs.rmSync(stagingPath, { recursive: true, force: true });
+      throw copyError;
+    }
     fs.rmSync(sourcePath, { recursive: true, force: true });
   }
 }

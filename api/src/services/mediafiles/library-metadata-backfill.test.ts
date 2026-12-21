@@ -874,11 +874,12 @@ test("explicit artwork preference job replaces existing full-resolution sidecar 
     dbModule.db.exec(`INSERT INTO ArtistMetadata(mbid,name) VALUES('unmanaged-art','Catalog Only');
         INSERT INTO Albums(mbid,artist_mbid,title,images) VALUES('unmanaged-album','unmanaged-art','Catalog Only Album','[{"coverType":"Cover","url":"https://fixture.example/unmanaged.jpg"}]');`);
     const requests: string[] = [];
+    const { setArtworkHttpFetcher } = await import("../metadata/media-cover-image.js");
     const previousFetch = globalThis.fetch;
-    globalThis.fetch = async input => {
-        requests.push(String(input));
-        return new Response(selected,{headers:{"content-type":"image/jpeg"}});
-    };
+    setArtworkHttpFetcher(async (url) => {
+        requests.push(String(url));
+        return { url: new URL(url), response: new Response(selected, { headers: { "content-type": "image/jpeg" } }) };
+    });
     try {
         const { runConfigPruneMaintenance } = await import("../commands/scheduler-maintenance-handlers.js");
         await runConfigPruneMaintenance({id:1,name:"ConfigPrune",payload:{refreshArtworkPreference:true},status:"started",progress:0} as any,{updateCommandDescription:()=>{}});
@@ -895,5 +896,5 @@ test("explicit artwork preference job replaces existing full-resolution sidecar 
         await runConfigPruneMaintenance({id:1,name:"ConfigPrune",payload:{refreshArtworkPreference:true},status:"started",progress:0} as any,{updateCommandDescription:()=>{}});
         assert.deepEqual(fs.readFileSync(cover),selected);
         assert.deepEqual(fs.readFileSync(track.file_path),settledAudio,"unchanged repeat must not rewrite the audio container");
-    } finally { globalThis.fetch = previousFetch; }
+    } finally { setArtworkHttpFetcher(null); globalThis.fetch = previousFetch; }
 });

@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import type { ManualImportSummary } from "./manual-import-service.js";
 import fs from "fs";
 import { moveTrackFileToUnmapped } from "./track-file-unmap.js";
-import { normalizeResolvedPath } from "./path-utils.js";
+import { normalizeResolvedPath, sameDirectoryEntry } from "./path-utils.js";
 import {
   verifyAudioFileRecording,
   type RecordingVerificationResult,
@@ -29,7 +29,14 @@ export interface CanonicalManualImportRequest {
   force?: boolean;
 }
 
-type Replaced = { id: number; filePath: string; recordingId: number; libraryId: number; releaseGroupId: number };
+type Replaced = {
+  id: number;
+  filePath: string;
+  recordingId: number;
+  libraryId: number;
+  albumEditionId: number;
+  trackId: number;
+};
 
 interface CanonicalTrackRow {
   id: number;
@@ -365,7 +372,7 @@ export class CanonicalManualImportService {
     // and logged). The old files step aside to Unmapped first so the importer
     // does not skip the new ones as duplicates; only once their track got a new
     // file are they deleted. A failed import leaves them in Unmapped, intact.
-    const replaced = await withSqliteWriteGate(() => this.stepAsideExistingFiles(request.libraryId, release.release_group_id, verifiedPending.map((mapping) => trackById.get(mapping.trackId)!)), "manual-import:replace-step-aside");
+    const replaced = await withSqliteWriteGate(() => this.stepAsideExistingFiles(request.libraryId, request.editionId, verifiedPending.map((mapping) => trackById.get(mapping.trackId)!)), "manual-import:replace-step-aside");
 
     const summary = await this.importFiles(
       verifiedPending.map((mapping) => ({
@@ -422,7 +429,11 @@ export class CanonicalManualImportService {
       Object.fromEntries([...importedFileIdByUnmappedId].map(([key, id]) => [String(key), id])),
     ), "manual-import:canonical-final");
 
-    await withSqliteWriteGate(() => this.finishReplacement(replaced), "manual-import:replace-finish");
+    const toUnlink = await withSqliteWriteGate(() => this.finishReplacement(replaced), "manual-import:replace-finish");
+    for (const filePath of toUnlink) {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      console.log(`[Manual Import] Replaced ${filePath} (deleted)`);
+    }
     return {
       ...summary,
       requested: request.mappings.length,
@@ -432,35 +443,47 @@ export class CanonicalManualImportService {
     };
   }
 
-  /** Move existing audio files of the same recordings (same library and album) to Unmapped. */
-  private stepAsideExistingFiles(libraryId: number, releaseGroupId: number, tracks: CanonicalTrackRow[]): Replaced[] {
-    const recordingIds = [...new Set(tracks.map((track) => track.recording_id))];
-    if (recordingIds.length === 0) return [];
+  /** Move existing audio files of the exact same edition tracks to Unmapped. */
+  private stepAsideExistingFiles(libraryId: number, albumEditionId: number, tracks: CanonicalTrackRow[]): Replaced[] {
+    const trackIds = [...new Set(tracks.map((track) => track.id))];
+    if (trackIds.length === 0) return [];
     const rows = this.db.prepare(`
-      SELECT id, file_path AS filePath, recording_id AS recordingId, library_id AS libraryId, release_group_id AS releaseGroupId FROM TrackFiles
-      WHERE library_id = ? AND release_group_id = ? AND file_type = 'track'
-        AND recording_id IN (${recordingIds.map(() => "?").join(",")})
-    `).all(libraryId, releaseGroupId, ...recordingIds) as Replaced[];
+      SELECT id, file_path AS filePath, recording_id AS recordingId, library_id AS libraryId,
+             album_edition_id AS albumEditionId, track_id AS trackId
+      FROM TrackFiles
+      WHERE library_id = ? AND album_edition_id = ? AND file_type = 'track'
+        AND track_id IN (${trackIds.map(() => "?").join(",")})
+    `).all(libraryId, albumEditionId, ...trackIds) as Replaced[];
     return rows.filter((row) => moveTrackFileToUnmapped(this.db, row.id, "Replaced by manual import"));
   }
 
-  /** Delete stepped-aside files whose recording now has a newly imported file; log each. */
-  private finishReplacement(replaced: Replaced[]): void {
-    if (replaced.length === 0) return;
+  /**
+   * Drop Unmapped rows for stepped-aside files whose exact track now has a
+   * newly imported file, returning paths safe to unlink outside the write gate.
+   */
+  private finishReplacement(replaced: Replaced[]): string[] {
+    if (replaced.length === 0) return [];
     const current = this.db.prepare(`
       SELECT file_path AS filePath FROM TrackFiles
-      WHERE recording_id = ? AND library_id = ? AND release_group_id = ? AND file_type = 'track'
+      WHERE track_id = ? AND album_edition_id = ? AND library_id = ? AND file_type = 'track'
     `);
     const unmapped = this.db.prepare("SELECT id FROM UnmappedFiles WHERE file_path = ?");
     const dropUnmapped = this.db.prepare("DELETE FROM UnmappedFiles WHERE id = ?");
+    const toUnlink: string[] = [];
     for (const old of replaced) {
-      const now = current.all(old.recordingId, old.libraryId, old.releaseGroupId) as Array<{ filePath: string }>;
+      const now = current.all(old.trackId, old.albumEditionId, old.libraryId) as Array<{ filePath: string }>;
       if (now.length === 0) continue; // not replaced: stays in Unmapped
       const row = unmapped.get(old.filePath) as { id: number } | undefined;
-      const overwritten = now.some((file) => normalizeResolvedPath(file.filePath) === normalizeResolvedPath(old.filePath));
-      if (!overwritten && fs.existsSync(old.filePath)) fs.unlinkSync(old.filePath);
+      const overwritten = now.some((file) =>
+        normalizeResolvedPath(file.filePath) === normalizeResolvedPath(old.filePath)
+        || sameDirectoryEntry(file.filePath, old.filePath));
       if (row) dropUnmapped.run(row.id);
-      console.log(`[Manual Import] Replaced ${old.filePath}${overwritten ? " (overwritten in place)" : " (deleted)"}`);
+      if (overwritten) {
+        console.log(`[Manual Import] Replaced ${old.filePath} (overwritten in place)`);
+      } else {
+        toUnlink.push(old.filePath);
+      }
     }
+    return toUnlink;
   }
 }

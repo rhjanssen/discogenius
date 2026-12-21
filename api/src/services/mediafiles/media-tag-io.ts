@@ -431,14 +431,28 @@ function setId3Value(tag: Id3v2Tag, rawKey: string, value: string): void {
     return;
   }
   if (lower === "tmcl" || lower === "tipl") {
-    const identifier = id3TextIdentifier(lower);
-    if (!identifier) return;
-    if (!value) {
-      tag.removeFrames(identifier);
+    if (tag.version >= 4) {
+      const identifier = id3TextIdentifier(lower);
+      if (!identifier) return;
+      if (!value) {
+        tag.removeFrames(identifier);
+        return;
+      }
+      if (lower === "tmcl") keepWrittenPeopleFrames(tag);
+      tag.setTextFrame(identifier, ...value.split("\0"));
       return;
     }
-    if (lower === "tmcl") keepWrittenPeopleFrames(tag);
-    tag.setTextFrame(identifier, ...value.split("\0"));
+    // ID3v2.3 has neither TMCL nor TIPL; node-taglib-sharp drops TMCL on save
+    // and serializes TIPL as IPLS, so merge both into IPLS.
+    if (!value) {
+      if (lower === "tipl") tag.removeFrames(Id3v2FrameIdentifiers.IPLS);
+      return;
+    }
+    const existing = lower === "tmcl" ? readPeopleFrame(tag, "tipl") : "";
+    const existingPairs = existing ? existing.split("\0").filter(Boolean) : [];
+    const nextPairs = value.split("\0").filter(Boolean);
+    const merged = [...existingPairs, ...nextPairs];
+    tag.setTextFrame(Id3v2FrameIdentifiers.IPLS, ...merged);
     return;
   }
   if (lower === "lyrics-eng" || lower === "lyrics" || lower === "unsyncedlyrics") {
@@ -453,11 +467,26 @@ function setId3Value(tag: Id3v2Tag, rawKey: string, value: string): void {
     if (tag.version >= 4) {
       tag.setTextFrame(Id3v2FrameIdentifiers.TDRC, value);
     } else {
-      const year = parseInt(value, 10);
+      const dateMatch = value.match(/^(\d{4})(?:-(\d{2})-(\d{2}))?/);
+      const yearText = dateMatch ? dateMatch[1] : value.slice(0, 4);
+      const year = parseInt(yearText, 10);
       if (!Number.isNaN(year) && year > 0) {
         tag.year = year;
       }
-      tag.setTextFrame(Id3v2FrameIdentifiers.TYER, value.slice(0, 4));
+      tag.setTextFrame(Id3v2FrameIdentifiers.TYER, yearText);
+      if (dateMatch?.[2] && dateMatch?.[3]) {
+        tag.setTextFrame(Id3v2FrameIdentifiers.TDAT, `${dateMatch[3]}${dateMatch[2]}`);
+      } else {
+        tag.removeFrames(Id3v2FrameIdentifiers.TDAT);
+      }
+    }
+    return;
+  }
+  if (lower === "original_date" || lower === "originaldate" || lower === "tdor" || lower === "tory") {
+    if (tag.version >= 4) {
+      tag.setTextFrame(Id3v2FrameIdentifiers.TDOR, value);
+    } else {
+      tag.setTextFrame(Id3v2FrameIdentifiers.TORY, value.slice(0, 4));
     }
     return;
   }
@@ -470,7 +499,8 @@ function setId3Value(tag: Id3v2Tag, rawKey: string, value: string): void {
   if (identifier) {
     if (value && isMultiValueList(lower)) {
       const values = tagValues(lower, value);
-      tag.setTextFrame(identifier, ...(tag.version >= 4 ? values : [values.join("/")]));
+      const v23Separator = SLASH_LIST_FIELD_NAMES.has(multiValueFieldName(lower)) ? "/" : "; ";
+      tag.setTextFrame(identifier, ...(tag.version >= 4 ? values : [values.join(v23Separator)]));
       return;
     }
     tag.setTextFrame(identifier, value);
@@ -497,11 +527,14 @@ function readId3Value(tag: Id3v2Tag, rawKey: string): string {
     return tag.comment ?? "";
   }
   if (lower === "date" || lower === "year" || lower === "tdrc" || lower === "tyer") {
-    return (
-      tag.getTextAsString(Id3v2FrameIdentifiers.TDRC) ||
-      tag.getTextAsString(Id3v2FrameIdentifiers.TYER) ||
-      (tag.year ? String(tag.year) : "")
-    );
+    const tdrc = tag.getTextAsString(Id3v2FrameIdentifiers.TDRC);
+    if (tdrc) return tdrc;
+    const tyer = tag.getTextAsString(Id3v2FrameIdentifiers.TYER) || (tag.year ? String(tag.year) : "");
+    const tdat = tag.getTextAsString(Id3v2FrameIdentifiers.TDAT);
+    if (/^\d{4}$/.test(tyer) && /^\d{4}$/.test(tdat)) {
+      return `${tyer}-${tdat.slice(2, 4)}-${tdat.slice(0, 2)}`;
+    }
+    return tyer;
   }
   if (lower === "original_date" || lower === "originaldate" || lower === "tdor" || lower === "tory") {
     return (
@@ -727,6 +760,31 @@ function verifyTagLibValuesInFile(
     const normActual = normalizeTagValue(actual);
     const normExpected = normalizeTagValue(expected);
     if (normActual !== normExpected) {
+      if (ID3_EXTENSIONS.has(extension) && (key.toLowerCase() === "tmcl" || key.toLowerCase() === "tipl")) {
+        const tag = file.getTag(TagTypes.Id3v2, false) as Id3v2Tag | undefined;
+        if (tag && tag.version < 4) {
+          // On ID3v2.3 both TMCL and TIPL are merged into IPLS (joined with '/' by TagLib on readback).
+          const iplsTokens = readPeopleFrame(tag, "tipl").split(/[\0/]+/).filter(Boolean);
+          const expectedTokens = expected.split("\0").filter(Boolean);
+          let allFound = true;
+          for (let i = 0; i + 1 < expectedTokens.length; i += 2) {
+            const role = expectedTokens[i];
+            const person = expectedTokens[i + 1];
+            let found = false;
+            for (let j = 0; j + 1 < iplsTokens.length; j += 2) {
+              if (iplsTokens[j] === role && iplsTokens[j + 1] === person) {
+                found = true;
+                break;
+              }
+            }
+            if (!found) {
+              allFound = false;
+              break;
+            }
+          }
+          if (allFound && expectedTokens.length > 0) continue;
+        }
+      }
       const isDateKey =
         key.toLowerCase().includes("date") ||
         key.toLowerCase().includes("year") ||

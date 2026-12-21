@@ -7,6 +7,7 @@ import { scanConfigRevision } from "../commands/scan-config-revision.js";
 import type { RescanFoldersCommand, RootInventoryCheckpoint, ScanWorkCheckpoint } from "../commands/command-bodies.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
+import { moveFileNoOverwrite } from "./path-utils.js";
 import { inspectInventorySidecar } from "./inventory-sidecars.js";
 
 type RootIdentity = { dev: string; ino: string };
@@ -135,8 +136,7 @@ export class LibraryCleanupJournal {
         if (intent.phase !== "prepared" || cleanupFileIdentity(intent.source_path,intent.root_path) !== intent.source_identity
             || fs.existsSync(intent.staged_path)) throw new Error("Cleanup file changed before staging");
         // Same directory/device; publish without ever replacing an external file.
-        fs.linkSync(intent.source_path,intent.staged_path);
-        fs.unlinkSync(intent.source_path);
+        moveFileNoOverwrite(intent.source_path, intent.staged_path);
         return intent.staged_path;
     }
     static async commit(id: string, onCommitted?:()=>void): Promise<void> {
@@ -164,8 +164,8 @@ export class LibraryCleanupJournal {
                 if (sourceExists && cleanupFileIdentity(intent.source_path,intent.root_path) !== intent.source_identity) throw new Error("Cleanup source was replaced; cannot restore");
                 if (!sourceExists && !stagedExists) throw new Error("Both cleanup paths are missing");
                 if (stagedExists) {
-                    if (!sourceExists) fs.linkSync(intent.staged_path,intent.source_path);
-                    fs.unlinkSync(intent.staged_path);
+                    if (!sourceExists) moveFileNoOverwrite(intent.staged_path, intent.source_path);
+                    else fs.unlinkSync(intent.staged_path);
                 }
             } else if (stagedExists) fs.unlinkSync(intent.staged_path);
             await withSqliteWriteGate(() => db.prepare("DELETE FROM LibraryCleanupJournal WHERE id=?").run(id),"cleanup:settled");

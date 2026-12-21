@@ -285,7 +285,10 @@ function parseFpcalcOutput(rawOutput: string): { duration: number; fingerprint: 
  * Generate a Chromaprint audio fingerprint using fpcalc.
  * Rejects cleanly when fpcalc is unavailable so callers can degrade gracefully.
  */
-export async function generateFingerprint(filePath: string): Promise<{ duration: number, fingerprint: string }> {
+export async function generateFingerprint(
+    filePath: string,
+    timeoutMs = 120_000,
+): Promise<{ duration: number, fingerprint: string }> {
     return new Promise((resolve, reject) => {
         const fpcalcBinary = resolveFpcalcBinary();
         const child = spawn(fpcalcBinary, [filePath], {
@@ -295,10 +298,35 @@ export async function generateFingerprint(filePath: string): Promise<{ duration:
         let stdout = '';
         let stderr = '';
         let settled = false;
+        let forceKillTimer: NodeJS.Timeout | null = null;
+        let timedOut = false;
+
+        const clearTimers = () => {
+            clearTimeout(timeoutTimer);
+            if (forceKillTimer) clearTimeout(forceKillTimer);
+        };
+        const timeoutTimer = setTimeout(() => {
+            timedOut = true;
+            try {
+                child.kill('SIGTERM');
+            } catch {
+                // ignore
+            }
+            forceKillTimer = setTimeout(() => {
+                try {
+                    child.kill('SIGKILL');
+                } catch {
+                    // ignore
+                }
+            }, 2_000);
+            forceKillTimer.unref?.();
+        }, timeoutMs);
+        timeoutTimer.unref?.();
 
         const rejectOnce = (error: Error) => {
             if (settled) return;
             settled = true;
+            clearTimers();
             reject(error);
         };
 
@@ -317,8 +345,16 @@ export async function generateFingerprint(filePath: string): Promise<{ duration:
         child.on('close', (code) => {
             if (settled) return;
             settled = true;
+            clearTimers();
 
-            if (code !== 0) {
+            if (timedOut) {
+                reject(new Error(`fpcalc timed out after ${timeoutMs}ms`));
+                return;
+            }
+
+            // Exit code 3 is fpcalc's minor decoding warning; accept it when a
+            // valid fingerprint was emitted (matching Picard).
+            if (code !== 0 && code !== 3) {
                 reject(new Error(stderr.trim() || `fpcalc exited with code ${code}`));
                 return;
             }
@@ -326,7 +362,11 @@ export async function generateFingerprint(filePath: string): Promise<{ duration:
             try {
                 resolve(parseFpcalcOutput(stdout));
             } catch (error: any) {
-                reject(new Error(error?.message || 'Failed to parse fpcalc output'));
+                reject(new Error(
+                    code === 3
+                        ? (stderr.trim() || `fpcalc exited with code ${code}`)
+                        : (error?.message || 'Failed to parse fpcalc output'),
+                ));
             }
         });
     });
@@ -452,7 +492,8 @@ export async function lookupAcoustIdDetailed(
                 minIntervalMs,
             );
 
-            const isRateLimited = response.status === 429 || response.data?.error?.code === 5;
+            // AcoustID error code 14 is TooManyRequests (code 5 is Internal error).
+            const isRateLimited = response.status === 429 || response.data?.error?.code === 14;
             if (!isRateLimited || attempt === retryDelaysMs.length) {
                 break;
             }
@@ -465,7 +506,7 @@ export async function lookupAcoustIdDetailed(
                 ? Math.min(30_000, Math.round(retryAfterSec * 1000))
                 : retryDelaysMs[attempt];
             if (backoffMs > 0) {
-                await delay(backoffMs);
+                await scheduleAcoustIdRequest(async () => undefined, backoffMs);
             }
         }
 

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { isMediaRewriteTemporaryName, mediaRewritePath, replaceMediaFile, rewriteMediaCopy, runMediaRewrite } from "./media-file-rewrite.js";
+import { copyFileAtomicVerified, isMediaRewriteTemporaryName, mediaRewritePath, replaceMediaFile, rewriteMediaCopy, runMediaRewrite } from "./media-file-rewrite.js";
 
 test("failed compatibility tag writes retain the original and remove only their working copy", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-tag-copy-"));
@@ -92,4 +92,24 @@ test("successful and failed child writers use the same replacement lifecycle", a
     await runMediaRewrite(options);
     assert.equal(fs.readFileSync(originalPath, "utf8"), "new media");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("copyFileAtomicVerified replaces atomically and preserves destination on failure", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-atomic-copy-"));
+  try {
+    const source = path.join(root, "source.flac");
+    const dest = path.join(root, "dest.flac");
+    fs.writeFileSync(dest, "existing library file");
+
+    assert.throws(() => copyFileAtomicVerified(path.join(root, "missing.flac"), dest));
+    assert.equal(fs.readFileSync(dest, "utf8"), "existing library file");
+    assert.deepEqual(fs.readdirSync(root), ["dest.flac"]);
+
+    fs.writeFileSync(source, "upgraded library file");
+    copyFileAtomicVerified(source, dest);
+    assert.equal(fs.readFileSync(dest, "utf8"), "upgraded library file");
+    assert.deepEqual(fs.readdirSync(root).sort(), ["dest.flac", "source.flac"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
