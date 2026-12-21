@@ -39,6 +39,19 @@ test("a disc number in the file name tells two tracks with the same title apart"
   assert.equal(result.averageCost, 0);
 });
 
+test("the disc comes from the file name when only the track number is tagged", () => {
+  const tracks = [1, 2].map((disc) => ({ id: `${disc}-1`, title: "Intro", medium_position: disc, position: 1 }));
+  const result = IdentificationService.solveAssignments(
+    [
+      { id: 1, filename: "2-01 - Intro.flac", track_number: 1 },
+      { id: 2, filename: "01 - Intro.flac", track_number: 1, disc_number: 1 },
+    ],
+    tracks,
+  );
+  assert.deepEqual(result.mappedTracks, { 1: "2-1", 2: "1-1" });
+  assert.equal(result.averageCost, 0);
+});
+
 test("a number that opens the title is not read as the track number", () => {
   const result = IdentificationService.solveAssignments(
     [{ id: 1, filename: "08 7 Rings.flac", detected_track: "7 Rings" }],

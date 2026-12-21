@@ -80,16 +80,15 @@ export class IdentificationService {
 
     /** Track and disc from the tags, else from the file name. A number in a title is part of the title. */
     private static localPosition(file: IdentifiableFile): { disc: number | null; track: number | null } {
-        if (file.track_number) return { disc: file.disc_number ?? null, track: file.track_number };
+        const [, nameDisc, nameTrack] = (file.filename.match(/^\s*(?:cd|dis[ck])?\s*(\d{1,2})[-.](\d{1,3})(?=[\s._-])/i) ?? []).map(Number);
+        const track = file.track_number || nameTrack;
+        if (track) return { disc: file.disc_number || (track === nameTrack ? nameDisc : null), track };
 
-        const discAndTrack = file.filename.match(/^\s*(?:cd|dis[ck])?\s*(\d{1,2})[-.](\d{1,3})(?=[\s._-])/i);
-        if (discAndTrack) return { disc: Number(discAndTrack[1]), track: Number(discAndTrack[2]) };
-
-        const track = file.filename.match(/^\s*(\d{1,3})[.\-_\s]/)
+        const number = file.filename.match(/^\s*(\d{1,3})[.\-_\s]/)
             ?? file.filename.match(/[-_]\s*(\d{1,3})\s*[-_.]/)
             ?? file.filename.match(/\btrack\s*(\d{1,3})/i)
             ?? file.detected_track?.match(/^\s*(\d{1,3})\s*[.-]\s/);
-        return { disc: null, track: Number(track?.[1]) || null };
+        return { disc: file.disc_number || null, track: Number(number?.[1]) || null };
     }
 
     private static similarity(left?: string | null, right?: string | null): number {

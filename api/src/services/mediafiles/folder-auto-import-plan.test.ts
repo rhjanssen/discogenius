@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+    readTag,
     isAutoImportStatusAllowed,
     parseFolderAlbumTitle,
     parseFolderMbid,
@@ -63,6 +64,11 @@ test("sends uncertain folders to review with a reason", () => {
         assert.equal(plan.decision, "review");
         assert.match(plan.decision === "review" ? plan.reason : "", reason);
     }
+});
+
+test("the original year is read before the release year, whichever the file lists first", () => {
+    assert.equal(readTag({ DATE: "2018", ORIGINALYEAR: "1980" }, "originalyear", "date"), "1980");
+    assert.equal(readTag({ DATE: "2018" }, "originalyear", "date"), "2018");
 });
 
 test("is all-or-nothing: one unmatched file blocks the folder", () => {
