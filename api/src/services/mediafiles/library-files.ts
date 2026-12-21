@@ -686,7 +686,8 @@ function hasStereoSiblingInMusicLibrary(row: LibraryFileRow): boolean {
     WHERE canonical_track_mbid = ? AND file_type = 'track' AND file_path <> ? AND missing_since IS NULL
   `).all(row.canonical_track_mbid, row.file_path) as Array<{ file_path: string; library_root: string; quality: string | null }>;
   return siblings.some((sibling) => !isSpatialAudioQuality(sibling.quality)
-    && resolveLibraryRootKey(sibling.library_root, sibling.file_path) === "music");
+    && resolveLibraryRootKey(sibling.library_root, sibling.file_path) === "music"
+    && fs.existsSync(sibling.file_path));
 }
 
 function resolveExpectedLibraryRootKey(

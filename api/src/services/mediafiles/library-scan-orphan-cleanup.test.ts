@@ -680,6 +680,8 @@ test("a scan marks a missing file, keeps it when it returns, and removes it only
   } finally { fs.rmSync(file, { force: true }); }
 
   assert.equal((await scan()).orphansRemoved, 0);
+  assert.equal((await scan()).orphansRemoved, 0, "a retry right after the first scan keeps the row");
+  markedByEarlierScan();
   assert.equal((await scan()).orphansRemoved, 1);
   assert.deepEqual(marked(), []);
 });

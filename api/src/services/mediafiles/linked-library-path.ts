@@ -27,7 +27,7 @@ export function linkedLibraryPathExists(filePath: string): boolean {
 
   const relativePaths = (["music", "spatial", "videos"] as const)
     .map((key) => path.relative(getCurrentLibraryRootPath(key), resolved))
-    .filter((relative) => relative && !relative.startsWith("..") && !path.isAbsolute(relative));
+    .filter((relative) => relative && relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative));
   const rows = db.prepare(LINKED_TABLES.map((table) => `
     SELECT file_path AS filePath, relative_path AS relativePath, library_root AS libraryRoot
     FROM ${table}

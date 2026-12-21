@@ -1854,6 +1854,9 @@ test("an Atmos file moves out of the stereo library only when the edition's trac
   fs.writeFileSync(stereoPath, "stereo");
   upsertCanonicalAudioFile({ filePath: stereoPath, libraryRoot: musicRoot, librarySlot: "stereo" });
   assert.equal(expectedRoot(), "spatial");
+  fs.rmSync(stereoPath);
+  assert.equal(expectedRoot(), "music", "a stereo row without its file does not count");
+  fs.writeFileSync(stereoPath, "stereo");
 
   const destination = String(service.getRenamePreviews({ artistId: "1" }).find((item) => item.file_path === atmosPath)?.expected_path);
   fs.mkdirSync(path.dirname(destination), { recursive: true });

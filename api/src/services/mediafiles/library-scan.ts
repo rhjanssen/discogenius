@@ -978,7 +978,8 @@ export class DiskScanService {
              provider AS media_provider,
              canonical_release_group_mbid,
              file_type,
-             missing_since
+             missing_since,
+             missing_since < datetime('now', '-10 minutes') AS missed_before
       FROM TrackFiles
       WHERE artist_metadata_id = ?
     `).all(artistId) as Array<{
@@ -991,6 +992,7 @@ export class DiskScanService {
             canonical_release_group_mbid: string | null;
             file_type: string;
             missing_since: string | null;
+            missed_before: number | null;
         }>;
 
         let removed = 0;
@@ -1025,6 +1027,8 @@ export class DiskScanService {
                 ).run(row.id, row.file_path), "scan:missing-file");
                 continue;
             }
+            // A retry of the scan that marked it is not a later scan.
+            if (!row.missed_before) continue;
 
             const changed = await withSqliteWriteGate(() => {
                 if (!isMissingLibraryFile({ filePath: row.file_path, libraryRoot: row.library_root,
