@@ -180,11 +180,11 @@ test("processQueue admits from 2,500 queued albums outside one long write gate a
   const labels = takeSqliteWriteLockLabels();
   captureSqliteWriteLockLabels(false);
 
-  assert.equal(dispatchCount, 2, "expected one album per free provider (tidal + deezer)");
-  assert.deepEqual(dispatchedProviderIds, ["budget-album-0", "budget-album-2450"], "admission must respect queue_order per provider");
+  assert.equal(dispatchCount, 3, "expected two tidal albums and one deezer album");
+  assert.deepEqual(dispatchedProviderIds, ["budget-album-0", "budget-album-1", "budget-album-2450"], "admission must respect queue_order per provider");
   const claimedRows = db.prepare("SELECT id, command_id FROM DownloadQueue WHERE command_id IS NOT NULL ORDER BY queue_order ASC").all() as Array<{ id: number; command_id: number }>;
   const commandRows = db.prepare("SELECT id FROM commands WHERE name LIKE 'Download%'").all() as Array<{ id: number }>;
-  assert.equal(claimedRows.length, 2, "expected exactly two claimed wait rows");
+  assert.equal(claimedRows.length, 3, "expected exactly three claimed wait rows");
   assert.equal(commandRows.length, claimedRows.length, "expected one command per claimed wait row");
   assert.deepEqual(
     claimedRows.map((row) => row.command_id).sort((a, b) => a - b),

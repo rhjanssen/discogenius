@@ -1,5 +1,5 @@
 import { getAlbumTracks, getTrack } from "./tidal.js";
-import { assertTidalTrackAvailable } from "./tidal-availability.js";
+import { assertTidalTrackAvailable, tidalTrackAvailability, tidalTrackNotStreamable } from "./tidal-availability.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
 import {
     createDownloadAbortError,
@@ -205,8 +205,18 @@ export class TiddlBackend implements DownloadBackend {
     readonly supportedProviders = ["tidal"];
     readonly capabilities: Array<"stereo" | "spatial" | "video"> = ["stereo", "spatial", "video"];
 
-    private static readonly PREFLIGHT_CACHE_TTL_MS = 15 * 60_000;
-    private readonly preflightCheckedAt = new Map<string, number>();
+    /** Each job has its own process and workspace. A second one keeps small releases moving beside a box set. */
+    readonly maxConcurrentDownloads = 2;
+
+    private static readonly PREFLIGHT_CACHE_TTL_MS = 60 * 60_000;
+    private readonly checkedTracks = new Map<string, { at: number; available: boolean }>();
+    /** How many tracks of an album were looked up one by one. */
+    private readonly albumLookups = new Map<string, { at: number; count: number }>();
+
+    constructor(private readonly catalog: {
+        getTrack: (id: string) => ReturnType<typeof getTrack>;
+        getAlbumTracks: (id: string) => ReturnType<typeof getAlbumTracks>;
+    } = { getTrack, getAlbumTracks }) {}
 
     async preflight(request: DownloadRequest, options: { signal?: AbortSignal } = {}): Promise<void> {
         if (request.entityType === "video") return;
@@ -214,18 +224,45 @@ export class TiddlBackend implements DownloadBackend {
             ? request.providerId.split(";").filter(Boolean) : [];
         if (!ids.length && request.entityType === "album") {
             for (const albumId of request.providerId.split(";").filter(Boolean)) {
-                ids.push(...(await getAlbumTracks(albumId)).map(track => String(track.provider_id)));
+                ids.push(...await this.checkAlbum(albumId));
             }
         }
         for (const id of new Set(ids)) {
             if (options.signal?.aborted) throw new Error("Download aborted");
-            if (Date.now() - (this.preflightCheckedAt.get(id) ?? 0) < TiddlBackend.PREFLIGHT_CACHE_TTL_MS) continue;
-            await assertTidalTrackAvailable(id, getTrack);
-            this.preflightCheckedAt.set(id, Date.now());
+            await this.checkTrack(id);
         }
-        for (const [id, checked] of this.preflightCheckedAt) {
-            if (Date.now() - checked >= TiddlBackend.PREFLIGHT_CACHE_TTL_MS) this.preflightCheckedAt.delete(id);
+    }
+
+    private async checkTrack(id: string): Promise<void> {
+        const expired = Date.now() - TiddlBackend.PREFLIGHT_CACHE_TTL_MS;
+        for (const cache of [this.checkedTracks, this.albumLookups]) {
+            for (const [key, entry] of cache) if (entry.at <= expired) cache.delete(key);
         }
+        const known = this.checkedTracks.get(id);
+        if (known) {
+            if (known.available) return;
+            throw tidalTrackNotStreamable(id);
+        }
+        const track = await assertTidalTrackAvailable(id, this.catalog.getTrack);
+        this.checkedTracks.set(id, { at: Date.now(), available: true });
+        if (!track.album_id) return;
+        const lookups = (this.albumLookups.get(track.album_id)?.count ?? 0) + 1;
+        this.albumLookups.set(track.album_id, { at: Date.now(), count: lookups });
+        // The second track of an album: read the whole tracklist in one or two
+        // requests instead of a rate-limited request per track.
+        if (lookups === 2) await this.checkAlbum(track.album_id);
+    }
+
+    /** Remember what the album tracklist says about each track. A track it says nothing about is looked up by itself. */
+    private async checkAlbum(albumId: string): Promise<string[]> {
+        const tracks = await this.catalog.getAlbumTracks(albumId);
+        for (const track of tracks) {
+            const availability = tidalTrackAvailability(track);
+            if (availability !== "unknown") {
+                this.checkedTracks.set(String(track.provider_id), { at: Date.now(), available: availability === "available" });
+            }
+        }
+        return tracks.map((track: { provider_id: unknown }) => String(track.provider_id));
     }
 
     async download(

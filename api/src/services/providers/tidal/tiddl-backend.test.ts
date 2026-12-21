@@ -8,12 +8,14 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-tiddl-backend
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 const {
+    TiddlBackend,
     parseTiddlProgressEvent,
     tiddlProgressEventToDownloadProgress,
     looksLikeTiddlTraceChrome,
     looksLikeTiddlExceptionLine,
     extractTiddlErrorDetail,
 } = await import("./tiddl-backend.js");
+const { ProviderUnavailableError } = await import("../../download/provider-unavailable-error.js");
 
 test("parseTiddlProgressEvent extracts wrapper JSON after noisy stderr text", () => {
     const event = parseTiddlProgressEvent(
@@ -103,4 +105,33 @@ test("extractTiddlErrorDetail falls back to last useful stderr lines when no exc
     ]);
     assert.match(detail, /connection reset by peer/);
     assert.doesNotMatch(detail, /╭/);
+});
+function albumCatalog(size: number, blocked = new Set<string>()) {
+    const requests: string[] = [];
+    const row = (id: string) => ({ provider_id: id, album_id: "box", allowStreaming: !blocked.has(id), streamReady: true });
+    const backend = new TiddlBackend({
+        getTrack: async (id: string) => { requests.push(`track ${id}`); return row(id); },
+        getAlbumTracks: async (id: string) => {
+            requests.push(`album ${id}`);
+            return Array.from({ length: size }, (_, index) => row(String(index + 1)));
+        },
+    } as never);
+    const check = (id: string) => backend.preflight({ provider: "tidal", entityType: "track", providerId: id, downloadPath: tempDir });
+    return { requests, check };
+}
+
+test("checking a box set track by track reads its tracklist once instead of every track", async () => {
+    const { requests, check } = albumCatalog(200, new Set(["150"]));
+    for (let track = 1; track <= 200; track += 1) {
+        if (track === 150) await assert.rejects(check("150"), ProviderUnavailableError);
+        else await check(String(track));
+    }
+    assert.deepEqual(requests, ["track 1", "track 2", "album box"]);
+});
+
+test("a single track is checked without reading its album", async () => {
+    const { requests, check } = albumCatalog(12);
+    await check("5");
+    await check("5");
+    assert.deepEqual(requests, ["track 5"]);
 });

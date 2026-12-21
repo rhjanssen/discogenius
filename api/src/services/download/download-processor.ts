@@ -486,8 +486,8 @@ type ActiveDownload = {
 const MAX_RETRY_ATTEMPTS = readIntEnv('DISCOGENIUS_DOWNLOAD_MAX_RETRY_ATTEMPTS', 3, 1);
 const BUSY_LOG_THROTTLE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_BUSY_LOG_THROTTLE_MS', 30_000, 0);
 const MAX_CONCURRENT_IMPORTS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_IMPORTS', 2, 1);
-const MAX_CONCURRENT_DOWNLOADS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS', 2, 1);
-const MAX_PENDING_IMPORTS = readIntEnv('DISCOGENIUS_MAX_PENDING_IMPORTS', 4, 1);
+const MAX_CONCURRENT_DOWNLOADS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS', 3, 1);
+const MAX_PENDING_IMPORTS = readIntEnv('DISCOGENIUS_MAX_PENDING_IMPORTS', 12, 1);
 const DOWNLOAD_LEASE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_LEASE_MS', 90_000, 1_000);
 /** How long shutdown waits for running imports to finish. A killed import is
  * failed closed on restart once it changed files (it may have moved half an
@@ -2154,22 +2154,27 @@ export class DownloadProcessor {
         if (this.admissionVerificationRunning) return;
 
         while (this.activeDownloads.size < MAX_CONCURRENT_DOWNLOADS) {
-            const activeProviders = new Set<string>();
-            for (const provider of providersNeedingReauth()) activeProviders.add(provider.toLowerCase());
+            const fullProviders = new Set(providersNeedingReauth().map((provider) => provider.toLowerCase()));
+            const running = new Map<string, number>();
             for (const entry of this.activeDownloads.values()) {
-                activeProviders.add(entry.provider.toLowerCase());
+                const provider = entry.provider.toLowerCase();
+                const count = (running.get(provider) ?? 0) + 1;
+                running.set(provider, count);
+                if (count >= downloadBackendRegistry.maxConcurrentDownloads(provider)) fullProviders.add(provider);
             }
 
             const candidates = CommandQueueManager.getTopPendingJobsByTypes(DOWNLOAD_COMMAND_NAMES, 20);
             let job = candidates.find((candidate) => {
-                if (activeProviders.has(this.resolvePayloadProvider(candidate.payload as DownloadCommand).toLowerCase())) {
+                // A stopped attempt can be queued again before it has let go of its slot.
+                if (this.activeDownloads.has(candidate.id)) return false;
+                if (fullProviders.has(this.resolvePayloadProvider(candidate.payload as DownloadCommand).toLowerCase())) {
                     return false;
                 }
                 return DownloadWaitQueue.getByCommandId(candidate.id) != null;
             });
 
             if (!job) {
-                const plan = DownloadWaitQueue.planNextPage(activeProviders, this.admissionCursor);
+                const plan = DownloadWaitQueue.planNextPage(fullProviders, this.admissionCursor);
                 this.admissionCursor = plan.nextCursor;
 
                 if (plan.reasonUpdates.length > 0) {
