@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import * as jpeg from "jpeg-js";
 import * as pngjs from "pngjs";
-import { decodeArtworkImage, extensionForImage, fetchArtworkWithFallbacks, readArtworkBuffer } from "./media-cover-image.js";
+import { decodeArtworkImage, fetchArtworkWithFallbacks } from "./media-cover-image.js";
 import { artworkFileIdentity } from "./artwork-mutation-journal.js";
 import { commitArtworkSidecar } from "./artwork-sidecar-commit.js";
 import { getCachedMediaCoverOriginalFilePath, syncCachedMediaCoverToFile, normalizeMediaCoverEntityId,
@@ -54,8 +54,7 @@ export async function materializeMediaCoverToFile(options: MediaCoverSidecarOpti
   } else {
     const fetched = await fetchArtworkWithFallbacks(source!.url);
     if (!fetched) throw new Error(`Could not fetch selected ${options.coverEntity} artwork`);
-    extension = extensionForImage(fetched.response.headers.get("content-type"), fetched.fetchedUrl);
-    origin = await readArtworkBuffer(fetched.response);
+    ({ bytes: origin, extension } = fetched);
   }
   const decoded = await decodeArtworkImage(origin, extension);
   if (!decoded) throw new Error(`Selected artwork container ${extension} cannot yet be materialized safely`);

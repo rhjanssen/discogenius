@@ -132,7 +132,7 @@ export async function validatePublicHttpUrl(rawUrl: string, lookup: LookupAll = 
   return (await resolvePublicHttpUrl(rawUrl, lookup)).parsed;
 }
 
-function requestPinned(
+export function requestPinned(
   parsed: URL,
   resolved: LookupAddress,
   init: RequestInit,
@@ -149,7 +149,7 @@ function requestPinned(
       lookup: createPinnedLookup(resolved) as any,
     }, (upstream) => {
       clearTimeout(timer);
-      if (init.signal) init.signal.removeEventListener("abort", abortRequest);
+      upstream.once("close", () => init.signal?.removeEventListener("abort", abortRequest));
 
       const responseHeaders = new Headers();
       for (const [name, rawValue] of Object.entries(upstream.headers)) {
