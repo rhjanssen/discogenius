@@ -537,6 +537,29 @@ test("restart recovery records evidence and honors the poison limit", () => {
     assert.equal(queueModule.CommandQueueManager.get(poisonId)?.blocked_reason, "poisoned command");
 });
 
+test("restart recovery requeues resumable maintenance commands that made progress and poison-fails stalled ones", () => {
+    const progressingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.ReconcileLyrics, {});
+    dbModule.db.prepare("UPDATE commands SET attempt = 2 WHERE id = ?").run(progressingId);
+    claim(progressingId, "lyrics-attempt-3", new Date("2026-01-01T00:00:00.000Z"), 100);
+    dbModule.db.prepare("UPDATE commands SET progress = 12, last_progress_at = ? WHERE id = ?")
+        .run("2026-01-01T00:05:00.000Z", progressingId);
+
+    const stalledId = queueModule.CommandQueueManager.push(queueModule.CommandNames.BackfillReplayGain, {});
+    dbModule.db.prepare("UPDATE commands SET attempt = 2 WHERE id = ?").run(stalledId);
+    claim(stalledId, "replaygain-attempt-3", new Date("2026-01-01T00:00:00.000Z"), 100);
+
+    const recovered = queueModule.CommandQueueManager.recoverInterruptedJobsByTypes({
+        types: [queueModule.CommandNames.ReconcileLyrics, queueModule.CommandNames.BackfillReplayGain],
+        reason: "Discogenius process restarted while command was running",
+        maxAttempts: 3,
+        now: new Date("2026-01-01T00:10:00.000Z"),
+    });
+    assert.deepEqual(recovered, { requeued: 1, failed: 1 });
+    assert.equal(queueModule.CommandQueueManager.get(progressingId)?.status, "queued");
+    assert.equal(queueModule.CommandQueueManager.get(progressingId)?.attempt, 0);
+    assert.equal(queueModule.CommandQueueManager.get(stalledId)?.status, "failed");
+});
+
 test("stale Artist completion events cannot chain a replacement execution", async () => {
     const eventsModule = await import("./app-events.js");
     const listenerModule = await import("../music/curation.listener.js");

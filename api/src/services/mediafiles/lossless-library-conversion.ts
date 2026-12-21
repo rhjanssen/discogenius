@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import type { ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { encodeLosslessAsFlac, probeLosslessSource, readCarriedReplayGain } from "./lossless-flac-encoder.js";
-import { AudioTagService, type RetagApplyResult } from "./audio-tag-service.js";
+import { AudioTagService, syncTrackArtistCredits, type RetagApplyResult } from "./audio-tag-service.js";
 import {
   assertUnchanged,
   stampOf,
@@ -107,19 +107,24 @@ export async function retagUnderDiskAdmission(
   meta: DiskAdmissionMeta,
   options: { onlyTagKeys?: ReadonlySet<string>; lyricsByProviderMedia?: Map<string, ResolvedLyrics | null> } = {},
 ): Promise<RetagApplyResult> {
+  // Refresh published MusicBrainz credits before taking folder lock or HDD
+  // permit: TrackArtistCreditSync acquires the SQLite write gate, which must
+  // never run while an HDD permit is held.
+  await syncTrackArtistCredits(ids);
   return withAlbumFolder(folder, meta, async () => {
     const result = await withHddIoPermit(meta, () => AudioTagService.apply(ids, {
       deferPersistence: true,
+      trackCreditsSynced: true,
       onlyTagKeys: options.onlyTagKeys,
       lyricsByProviderMedia: options.lyricsByProviderMedia,
     }));
     const facts = result.fileFacts ?? [];
     if (facts.length > 0) {
-      await withSqliteWriteGate(() => {
-        const update = db.prepare(`UPDATE TrackFiles SET file_size = ?, modified_at = ?, managed_tag_fingerprint = ?,
-          verified_at = CURRENT_TIMESTAMP WHERE id = ?`);
-        for (const fact of facts) update.run(fact.size, fact.modifiedAt, fact.fingerprint, fact.id);
-      }, "retag:file-facts");
+      const update = db.prepare(`UPDATE TrackFiles SET file_size = ?, modified_at = ?, managed_tag_fingerprint = ?,
+        verified_at = CURRENT_TIMESTAMP WHERE id = ?`);
+      await runGatedChunkedWrite(facts, (fact) => {
+        update.run(fact.size, fact.modifiedAt, fact.fingerprint, fact.id);
+      }, 20, "retag:file-facts");
     }
     return result;
   });

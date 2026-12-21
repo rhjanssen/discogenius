@@ -716,8 +716,14 @@ export class ProviderArtistIdentityService {
     }
 
     try {
-      const candidates = (await catalogProviderRegistry.getActive().search(artist.name, { limit: 10 })).artists;
-      const match = bestCanonicalArtistMatch(artist, candidates, provider);
+      const normalizedQuery = normalizeSearchText(artist.name);
+      let candidates = (await catalogProviderRegistry.getActive().search(artist.name, { limit: 10 })).artists;
+      let match = bestCanonicalArtistMatch(artist, candidates, provider);
+      if (!match && normalizedQuery && normalizedQuery !== artist.name.trim().toLowerCase()) {
+        const retryCandidates = (await catalogProviderRegistry.getActive().search(normalizedQuery, { limit: 10 })).artists;
+        candidates = uniqueByArtistId([...candidates, ...retryCandidates]);
+        match = bestCanonicalArtistMatch(artist, candidates, provider);
+      }
 
       if (match) {
         return {
@@ -787,14 +793,20 @@ export class ProviderArtistIdentityService {
     };
   }
 
-  static store(provider: string, artist: ProviderArtistIdentityInput, resolution: ProviderArtistIdentityResolution, _localArtistId?: string | null): void {
+  static store(
+    provider: string,
+    artist: ProviderArtistIdentityInput,
+    resolution: ProviderArtistIdentityResolution,
+    _localArtistId?: string | null,
+    options?: { fromImport?: boolean },
+  ): void {
     const providerItemId = new ProviderCatalogRepository(db).upsertItem({
       provider,
       entityType: "artist",
       providerId: artist.providerId,
       title: artist.name,
       availability: "unknown",
-      checkedAt: new Date().toISOString(),
+      checkedAt: options?.fromImport === false && !resolution.mbid ? null : new Date().toISOString(),
       providerUrl: artist.providerUrl || artist.providerUrls?.[0] || null,
       coverId: /^https?:\/\//i.test(String(artist.picture || "")) ? null : artist.picture || null,
       artworkUrl: /^https?:\/\//i.test(String(artist.picture || "")) ? artist.picture || null : null,
@@ -833,6 +845,7 @@ export class ProviderArtistIdentityService {
       SELECT COUNT(*) AS count
       FROM ProviderItems item
       WHERE item.entity_type = 'artist'
+        AND (item.checked_at IS NOT NULL OR item.availability != 'unknown')
         AND NOT EXISTS (
           SELECT 1
           FROM ProviderArtistMatches match
@@ -866,6 +879,7 @@ export class ProviderArtistIdentityService {
         item.updated_at
       FROM ProviderItems item
       WHERE item.entity_type = 'artist'
+        AND (item.checked_at IS NOT NULL OR item.availability != 'unknown')
         AND NOT EXISTS (
           SELECT 1
           FROM ProviderArtistMatches match

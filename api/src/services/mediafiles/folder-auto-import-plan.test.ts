@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isAutoImportStatusAllowed, planFolderAutoImport, type AutoImportFile, type AutoImportRelease } from "./folder-auto-import-plan.js";
+import {
+    isAutoImportStatusAllowed,
+    parseFolderAlbumTitle,
+    parseFolderMbid,
+    planFolderAutoImport,
+    stripFolderMbidSuffix,
+    type AutoImportFile,
+    type AutoImportRelease,
+} from "./folder-auto-import-plan.js";
 
 const REL = "11111111-1111-1111-1111-111111111111";
 const release: AutoImportRelease = {
@@ -172,4 +180,44 @@ test("bootlegs only when the status filter includes them and a provider offers t
     assert.equal(isAutoImportStatusAllowed("Bootleg", true, false), false);
     assert.equal(isAutoImportStatusAllowed("Bootleg", true, true), true);
     assert.equal(isAutoImportStatusAllowed("Promotion", false, true), false);
+});
+
+test("parses and strips {mbid-...} suffixes and uses folder release/artist evidence when tags are missing", () => {
+    const artistMbid = "d385947d-1234-4234-8234-1234567890ab";
+    const releaseMbid = "81bb4bbe-1234-4234-8234-1234567890ab";
+    assert.equal(parseFolderMbid(`Dinah Washington {mbid-${artistMbid}}`), artistMbid);
+    assert.equal(stripFolderMbidSuffix(`Dinah Washington {mbid-${artistMbid}}`), "Dinah Washington");
+    assert.equal(stripFolderMbidSuffix(`Mad About the Boy (2004) {mbid-${releaseMbid}}`), "Mad About the Boy (2004)");
+    assert.equal(parseFolderAlbumTitle(`Mad About the Boy (2004) {mbid-${releaseMbid}}`), "Mad About the Boy");
+
+    // Direct match when the folder carries a known catalog release MBID.
+    const untaggedWithReleaseFolder = planFolderAutoImport({
+        files: [{ id: 1, libraryRoot: "/music/stereo", ignored: false, durationSeconds: 200, tags: { track: "2", title: "Little Bombardier" } }],
+        libraries,
+        findRelease: (mbid) => (mbid === releaseMbid ? { ...release, mbid: releaseMbid } : null),
+        folderReleaseMbid: releaseMbid,
+        folderArtistMbid: artistMbid,
+        folderArtistName: "Dinah Washington",
+        folderAlbumTitle: "Mad About the Boy",
+    });
+    assert.equal(untaggedWithReleaseFolder.decision, "import");
+
+    // Distance fallback when the album folder MBID is not a known release edition.
+    const observedQueries: Array<{ artistMbid: string | null; artistName: string | null; album: string | null }> = [];
+    const fallbackPlan = planFolderAutoImport({
+        files: [{ id: 1, libraryRoot: "/music/stereo", ignored: false, durationSeconds: 213, tags: { track: "1", title: "Welcome to New York" } }],
+        libraries,
+        findRelease: () => null,
+        folderArtistMbid: ART,
+        folderArtistName: `Taylor Swift {mbid-${ART}}`,
+        folderReleaseMbid: "99999999-1234-4234-8234-1234567890ab",
+        folderAlbumTitle: "1989",
+        fingerprints: none,
+        findCandidates: (query) => {
+            observedQueries.push({ artistMbid: query.artistMbid, artistName: query.artistName, album: query.album });
+            return [candidate(2, "1989", [["Welcome to New York", 212]])];
+        },
+    });
+    assert.equal(fallbackPlan.decision, "import", fallbackPlan.decision === "review" ? fallbackPlan.reason : "");
+    assert.deepEqual(observedQueries, [{ artistMbid: ART, artistName: "Taylor Swift", album: "1989" }]);
 });

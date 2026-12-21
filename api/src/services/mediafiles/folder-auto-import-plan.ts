@@ -136,54 +136,38 @@ function normalizePath(value: string): string {
     return value.replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
+const FOLDER_MBID_PATTERN = /\{mbid-([0-9a-f-]{36})\}/i;
+const FOLDER_MBID_GLOBAL_PATTERN = /\s*\{mbid-[0-9a-f-]{36}\}\s*/gi;
+
+export function parseFolderMbid(segment: string | null | undefined): string | null {
+    if (!segment) return null;
+    const match = FOLDER_MBID_PATTERN.exec(segment);
+    return match?.[1]?.toLowerCase() ?? null;
+}
+
+export function stripFolderMbidSuffix(value: string | null | undefined): string | null {
+    if (!value) return null;
+    const cleaned = value.replace(FOLDER_MBID_GLOBAL_PATTERN, " ").replace(/\s+/g, " ").trim();
+    return cleaned || null;
+}
+
+export function parseFolderAlbumTitle(albumFolder: string | null | undefined): string | null {
+    const withoutMbid = stripFolderMbidSuffix(albumFolder);
+    if (!withoutMbid) return null;
+    const withoutYear = withoutMbid.replace(/\s*\(\d{4}\)\s*$/, "").trim();
+    return withoutYear || withoutMbid;
+}
+
 export function releaseMbidOf(file: AutoImportFile): string | null {
     return readTag(file.tags, "musicbrainz_albumid", "MusicBrainz Album Id")?.toLowerCase() ?? null;
 }
 
-export function planFolderAutoImport(input: {
-    files: AutoImportFile[];
-    libraries: AutoImportLibrary[];
-    findRelease: (releaseMbid: string) => AutoImportRelease | null;
-    /** Catalog candidates for files without a release id. Omitted: tags only. */
-    findCandidates?: (query: CandidateQuery) => AutoImportCandidateRelease[];
-    /** Artist MBID from the folder name ("{mbid-…}") when tags lack one. */
-    folderArtistMbid?: string | null;
-    /** ADR-13 step 3: AcoustID evidence for tie-breaks and verification. */
-    fingerprints?: FingerprintEvidence;
-}): FolderAutoImportPlan {
-    const { files } = input;
-    if (files.length === 0) return { decision: "review", reason: "No files in this folder" };
-    if (files.some((file) => file.ignored)) {
-        return { decision: "review", reason: "A file in this folder is ignored" };
-    }
-
-    const roots = new Set(files.map((file) => normalizePath(file.libraryRoot)));
-    if (roots.size !== 1) return { decision: "review", reason: "Files are in more than one library root" };
-    const [root] = [...roots];
-    const library = input.libraries.find((candidate) => normalizePath(candidate.rootPath) === root);
-    if (!library) return { decision: "review", reason: `No enabled library uses root ${root}` };
-
-    const releaseMbids = new Set(files.map(releaseMbidOf));
-    if (releaseMbids.size === 1 && releaseMbids.has(null) && input.findCandidates) {
-        return planByDistance(files, library.id, input.findCandidates, input.folderArtistMbid ?? null, input.fingerprints);
-    }
-    if (releaseMbids.has(null)) {
-        return { decision: "review", reason: releaseMbids.size === 1
-            ? "A file has no MusicBrainz release id tag"
-            : "Some files have a MusicBrainz release id tag and some do not" };
-    }
-    if (releaseMbids.size !== 1) {
-        return { decision: "review", reason: "Files carry different MusicBrainz release ids" };
-    }
-    const [releaseMbid] = [...releaseMbids] as string[];
-    const release = input.findRelease(releaseMbid);
-    if (!release) {
-        return {
-            decision: "review",
-            reason: `MusicBrainz release ${releaseMbid} is not in the catalog; add or refresh the artist first`,
-        };
-    }
-
+function matchFilesToRelease(
+    files: AutoImportFile[],
+    libraryId: number,
+    release: AutoImportRelease,
+    releaseMbid: string,
+): FolderAutoImportPlan {
     const byTrackMbid = new Map<string, AutoImportReleaseTrack>();
     const byRecording = new Map<string, AutoImportReleaseTrack[]>();
     const byPosition = new Map<string, AutoImportReleaseTrack>();
@@ -236,7 +220,79 @@ export function planFolderAutoImport(input: {
         mappings.push({ unmappedFileId: file.id, trackId: track.id });
     }
 
-    return { decision: "import", libraryId: library.id, editionId: release.id, mappings };
+    return { decision: "import", libraryId, editionId: release.id, mappings };
+}
+
+export function planFolderAutoImport(input: {
+    files: AutoImportFile[];
+    libraries: AutoImportLibrary[];
+    findRelease: (releaseMbid: string) => AutoImportRelease | null;
+    /** Catalog candidates for files without a release id. Omitted: tags only. */
+    findCandidates?: (query: CandidateQuery) => AutoImportCandidateRelease[];
+    /** Artist MBID from the folder name ("{mbid-…}") when tags lack one. */
+    folderArtistMbid?: string | null;
+    /** Artist name from the folder name (with "{mbid-…}" stripped) when tags lack one. */
+    folderArtistName?: string | null;
+    /** Release MBID from the album folder name ("{mbid-…}") when tags lack one. */
+    folderReleaseMbid?: string | null;
+    /** Album title from the album folder name (with "{mbid-…}" stripped) when tags lack one. */
+    folderAlbumTitle?: string | null;
+    /** ADR-13 step 3: AcoustID evidence for tie-breaks and verification. */
+    fingerprints?: FingerprintEvidence;
+}): FolderAutoImportPlan {
+    const { files } = input;
+    if (files.length === 0) return { decision: "review", reason: "No files in this folder" };
+    if (files.some((file) => file.ignored)) {
+        return { decision: "review", reason: "A file in this folder is ignored" };
+    }
+
+    const roots = new Set(files.map((file) => normalizePath(file.libraryRoot)));
+    if (roots.size !== 1) return { decision: "review", reason: "Files are in more than one library root" };
+    const [root] = [...roots];
+    const library = input.libraries.find((candidate) => normalizePath(candidate.rootPath) === root);
+    if (!library) return { decision: "review", reason: `No enabled library uses root ${root}` };
+
+    const releaseMbids = new Set(files.map(releaseMbidOf));
+    const folderReleaseMbid = input.folderReleaseMbid?.trim().toLowerCase() || null;
+    if (releaseMbids.size === 1 && releaseMbids.has(null)) {
+        if (folderReleaseMbid) {
+            const folderRelease = input.findRelease(folderReleaseMbid);
+            if (folderRelease) {
+                return matchFilesToRelease(files, library.id, folderRelease, folderReleaseMbid);
+            }
+        }
+        if (input.findCandidates) {
+            return planByDistance(
+                files,
+                library.id,
+                input.findCandidates,
+                input.folderArtistMbid ?? null,
+                input.fingerprints,
+                {
+                    artistName: input.folderArtistName ?? null,
+                    albumTitle: input.folderAlbumTitle ?? null,
+                },
+            );
+        }
+    }
+    if (releaseMbids.has(null)) {
+        return { decision: "review", reason: releaseMbids.size === 1
+            ? "A file has no MusicBrainz release id tag"
+            : "Some files have a MusicBrainz release id tag and some do not" };
+    }
+    if (releaseMbids.size !== 1) {
+        return { decision: "review", reason: "Files carry different MusicBrainz release ids" };
+    }
+    const [releaseMbid] = [...releaseMbids] as string[];
+    const release = input.findRelease(releaseMbid);
+    if (!release) {
+        return {
+            decision: "review",
+            reason: `MusicBrainz release ${releaseMbid} is not in the catalog; add or refresh the artist first`,
+        };
+    }
+
+    return matchFilesToRelease(files, library.id, release, releaseMbid);
 }
 
 // ---------------------------------------------------------------------------
@@ -286,14 +342,18 @@ export function titleDistance(left: string | null, right: string | null): number
     return full === 0 ? 0 : Math.min(full, Math.min(1, stripped + QUALIFIER_MISMATCH_PENALTY));
 }
 
-function toLocal(file: AutoImportFile, fingerprints?: FingerprintEvidence): LocalTrackInfo {
+function toLocal(
+    file: AutoImportFile,
+    fingerprints?: FingerprintEvidence,
+    folderFallback?: { artistName?: string | null; albumTitle?: string | null },
+): LocalTrackInfo {
     const t = file.tags;
     const fp = fingerprints?.get(file.id);
     return {
         id: file.id,
         title: readTag(t, "title"),
-        artist: readTag(t, "albumartist", "album artist", "artist"),
-        album: readTag(t, "album"),
+        artist: readTag(t, "albumartist", "album artist", "artist") ?? folderFallback?.artistName ?? null,
+        album: readTag(t, "album") ?? folderFallback?.albumTitle ?? null,
         trackNumber: leadingInt(readTag(t, "track", "tracknumber")),
         discNumber: leadingInt(readTag(t, "disc", "discnumber", "disk")),
         discCount: leadingInt(readTag(t, "disctotal", "totaldiscs")) ?? leadingInt(readTag(t, "disc", "discnumber")?.split("/")[1] ?? null),
@@ -333,9 +393,12 @@ function planByDistance(
     findCandidates: (query: CandidateQuery) => AutoImportCandidateRelease[],
     folderArtistMbid: string | null,
     fingerprints?: FingerprintEvidence,
+    folderFallback?: { artistName?: string | null; albumTitle?: string | null },
 ): FolderAutoImportPlan {
-    const album = mostCommon(files.map((file) => readTag(file.tags, "album")));
-    const artistName = mostCommon(files.map((file) => readTag(file.tags, "albumartist", "album artist", "artist")));
+    const cleanFolderAlbum = stripFolderMbidSuffix(folderFallback?.albumTitle);
+    const cleanFolderArtist = stripFolderMbidSuffix(folderFallback?.artistName);
+    const album = mostCommon(files.map((file) => readTag(file.tags, "album"))) ?? cleanFolderAlbum;
+    const artistName = mostCommon(files.map((file) => readTag(file.tags, "albumartist", "album artist", "artist"))) ?? cleanFolderArtist;
     const artistMbid = (mostCommon(files.map((file) => readTag(file.tags, "musicbrainz_albumartistid", "MusicBrainz Album Artist Id")))
         ?? folderArtistMbid)?.toLowerCase() ?? null;
     if (!album) return { decision: "review", reason: "Files have no MusicBrainz release id and no album tag" };
@@ -346,7 +409,7 @@ function planByDistance(
     if (candidates.length === 0) {
         return { decision: "review", needsEvidence: "online", reason: `No catalog release matches album "${album}"${artistName ? ` by ${artistName}` : ""}` };
     }
-    const locals = files.map((file) => toLocal(file, fingerprints));
+    const locals = files.map((file) => toLocal(file, fingerprints, { artistName: cleanFolderArtist, albumTitle: cleanFolderAlbum }));
     const best = getBestRelease(locals, candidates.map(toMbRelease));
     if (!best) return { decision: "review", needsEvidence: "online", reason: "No candidate release is closer than distance 1" };
     if (fingerprints === undefined && shouldFingerprint(best)) {

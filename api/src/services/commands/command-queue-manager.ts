@@ -66,6 +66,7 @@ import {
     FILE_CHECKPOINT_COMMAND_STALL_REASON,
     FILE_CHECKPOINT_RESUME_PHASE,
     fileCheckpointCommandStallError,
+    isProgressResumableMaintenanceCommand,
     nextFileCheckpointResumeCount,
 } from "./command-liveness-policy.js";
 
@@ -1785,7 +1786,7 @@ ${orderBy}
     }): { requeued: number; failed: number } {
         if (options.types.length === 0) return { requeued: 0, failed: 0 };
         const rows = db.prepare(`
-            SELECT id, name, worker_id, attempt
+            SELECT id, name, worker_id, attempt, started_at, last_progress_at, progress
             FROM commands
             WHERE status = 'started'
               AND name IN (${buildTypeInClause(options.types)})
@@ -1795,6 +1796,9 @@ ${orderBy}
             name: CommandName;
             worker_id: string | null;
             attempt: number;
+            started_at: string | null;
+            last_progress_at: string | null;
+            progress: number | null;
         }>;
 
         let requeued = 0;
@@ -1817,6 +1821,21 @@ ${orderBy}
                     prepare: () => options.prepareCheckpoint!(row),
                 })
                 : null;
+            const startedMs = row.started_at ? parseSqliteDate(row.started_at) : NaN;
+            const progressMs = row.last_progress_at ? parseSqliteDate(row.last_progress_at) : NaN;
+            const madeProgress = isProgressResumableMaintenanceCommand(row.name) && (
+                (Number.isFinite(startedMs) && Number.isFinite(progressMs) && progressMs > startedMs)
+                || (Number(row.progress) || 0) > 0
+            );
+            if ((!resumed || resumed.outcome === "not-checkpoint") && madeProgress) {
+                // Forward progress proved this maintenance pass is healthy; only
+                // consecutive restarts without progress should trip the cap.
+                db.prepare(`
+                    UPDATE commands
+                    SET attempt = 0
+                    WHERE id = ? AND status = 'started' AND worker_id = ?
+                `).run(row.id, restartOwner);
+            }
             const result = resumed && resumed.outcome !== "not-checkpoint"
                 ? resumed
                 : this.recoverOwnedCommand({

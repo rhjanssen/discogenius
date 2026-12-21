@@ -8,6 +8,7 @@ import {
     probeAudioStreamMetrics,
     shouldProbeAudioMetrics,
 } from "./audioUtils.js";
+import { stripFolderMbidSuffix } from "./folder-auto-import-plan.js";
 
 export async function persistRootReviewCandidates(candidates: ImportCandidate[]) {
     if (candidates.length === 0) {
@@ -110,8 +111,8 @@ export async function persistRootReviewCandidates(candidates: ImportCandidate[])
                 metrics.bitDepth,
                 metrics.channels,
                 metrics.codec,
-                candidate.group.commonTags.artist || file.metadata?.common?.artist || file.metadata?.common?.albumartist || null,
-                candidate.group.commonTags.album || file.metadata?.common?.album || null,
+                stripFolderMbidSuffix(candidate.group.commonTags.artist || file.metadata?.common?.artist || file.metadata?.common?.albumartist || null),
+                stripFolderMbidSuffix(candidate.group.commonTags.album || file.metadata?.common?.album || null),
                 file.metadata?.common?.title || path.parse(file.name).name,
                 metrics.audioQuality,
                 candidate.matches[0]?.rejections?.join("; ") || "Manual review required after root folder scan",
