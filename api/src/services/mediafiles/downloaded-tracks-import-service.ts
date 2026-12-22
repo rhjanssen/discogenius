@@ -11,6 +11,7 @@ import {
     isAudioTagMaintenanceEnabled,
     type RetagApplyResult,
 } from "./audio-tag-service.js";
+import { removeInterruptedRewrites } from "./media-file-rewrite.js";
 import { VideoTagService } from "./video-tag-service.js";
 import { getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { getExistingLibraryFiles } from "../download/download-recovery.js";
@@ -628,61 +629,15 @@ const MEDIA_EXTENSIONS = new Set([
     ".avi",
 ]);
 
-function workspaceContainsMediaFiles(dir: string): boolean {
-    if (!fs.existsSync(dir)) {
-        return false;
-    }
-
-    const stack = [dir];
-    while (stack.length > 0) {
-        const current = stack.pop();
-        if (!current) {
-            continue;
-        }
-
-        let entries: fs.Dirent[];
-        try {
-            entries = fs.readdirSync(current, { withFileTypes: true });
-        } catch {
-            continue;
-        }
-
-        for (const entry of entries) {
-            const fullPath = `${current}/${entry.name}`;
-            if (entry.isDirectory()) {
-                stack.push(fullPath);
-                continue;
-            }
-
-            if (entry.isFile() && MEDIA_EXTENSIONS.has(entry.name.slice(entry.name.lastIndexOf(".")).toLowerCase())) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
 const AUDIO_IMPORT_EXTENSIONS = new Set([
     ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma", ".ape", ".mp2",
 ]);
 
-function listWorkspaceAudioFiles(dir: string): string[] {
-    const files: string[] = [];
-    const stack = [dir];
-    while (stack.length > 0) {
-        const current = stack.pop();
-        if (!current) continue;
-        const entries = fs.readdirSync(current, { withFileTypes: true });
-        for (const entry of entries) {
-            const fullPath = path.join(current, entry.name);
-            if (entry.isDirectory()) stack.push(fullPath);
-            else if (entry.isFile() && AUDIO_IMPORT_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-                files.push(fullPath);
-            }
-        }
-    }
-    return files.sort((left, right) => left.localeCompare(right));
+function listWorkspaceFiles(dir: string, extensions: ReadonlySet<string>): string[] {
+    return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && extensions.has(path.extname(entry.name).toLowerCase()))
+        .map((entry) => path.join(entry.parentPath, entry.name))
+        .sort((left, right) => left.localeCompare(right));
 }
 
 interface PreparedImportQuality {
@@ -707,7 +662,7 @@ async function prepareWorkspaceForLibraryProfile(
     const profile = new QualityProfileRepository(db).get(library.quality_profile_id);
     const outcomes = new Map<string, PreparedImportQuality>();
 
-    const files = listWorkspaceAudioFiles(downloadPath);
+    const files = listWorkspaceFiles(downloadPath, AUDIO_IMPORT_EXTENSIONS);
     const assessed: Array<{ filePath: string; decision: ImportQualityDecision }> = [];
     for (const filePath of files) {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
@@ -1541,7 +1496,14 @@ export class DownloadedTracksImportService {
         cancellationCheckpoint("preparing import");
         let organizeResult: OrganizeResult;
         let preparedImportQuality = new Map<string, PreparedImportQuality>();
-        const workspaceHasMedia = workspaceContainsMediaFiles(downloadPath);
+        const workspaceExists = fs.existsSync(downloadPath);
+        if (workspaceExists) {
+            // A restart during tagging leaves a half-written copy, which would
+            // otherwise be imported as one of the tracks.
+            const interrupted = removeInterruptedRewrites(downloadPath);
+            if (interrupted > 0) console.warn(`[ImportDownload] Removed ${interrupted} unfinished tag file(s) from ${downloadPath}`);
+        }
+        const workspaceHasMedia = workspaceExists && listWorkspaceFiles(downloadPath, MEDIA_EXTENSIONS).length > 0;
         if (!workspaceHasMedia) {
             const recovered = recoverExistingLibraryImport(type, providerId, provider, job.payload.libraryId);
             if (!recovered) {
