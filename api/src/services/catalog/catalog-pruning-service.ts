@@ -1,7 +1,11 @@
-import { db, withSqliteWriteGate } from "../../database.js";
+import type Database from "better-sqlite3";
+
+import { rewriteWithout } from "../../database/rewrite-without.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { getMusicBrainzReleaseGroupIncludeDecision } from "../metadata/musicbrainz-release-group-filter.js";
 import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
+import { withGlobalSqliteWriteLock } from "../commands/worker/sqlite-write-lock.js";
 
 export interface CatalogPruningSummary {
   acquisitionPlansPruned: number;
@@ -10,115 +14,100 @@ export interface CatalogPruningSummary {
   recordingsPruned: number;
   artistsPruned: number;
   timedOut: boolean;
+  /** More rows are unused than a pass deletes. `compactWithoutUnusedCatalog` handles those. */
+  backlog: boolean;
 }
 
 export interface CatalogPruningOptions {
-  /** Maximum rows deleted per stage per pass so one pass stays bounded. */
-  maxPlansPerPass?: number;
-  maxAlbumsPerPass?: number;
-  maxEditionsPerPass?: number;
-  maxRecordingsPerPass?: number;
-  maxArtistsPerPass?: number;
+  /** Rows of one kind a pass deletes one by one. */
+  maxRowsPerStage?: number;
   isCancelled?: () => boolean;
   isTimedOut?: () => boolean;
   yieldToEventLoop?: () => Promise<void>;
 }
 
-const DEFAULT_MAX_PLANS_PER_PASS = 25_000;
-const DEFAULT_MAX_ALBUMS_PER_PASS = 5_000;
-const DEFAULT_MAX_EDITIONS_PER_PASS = 5_000;
-const DEFAULT_MAX_RECORDINGS_PER_PASS = 25_000;
-const DEFAULT_MAX_ARTISTS_PER_PASS = 5_000;
-
+const MAX_PLANS_PER_PASS = 25_000;
+const MAX_ROWS_PER_STAGE = 5_000;
 const PLAN_BATCH_SIZE = 500;
-const ALBUM_BATCH_SIZE = 50;
-const EDITION_BATCH_SIZE = 50;
-const RECORDING_BATCH_SIZE = 200;
-const ARTIST_BATCH_SIZE = 100;
+const DELETE_BATCH_SIZE = 20;
+/** Ids looked at per read, so no read holds its snapshot for long. */
+const SCAN_WINDOW = 2_000;
 
-const ALBUM_SAFETY_PREDICATE_SQL = `
-  NOT EXISTS (SELECT 1 FROM LibraryAlbums la WHERE la.release_group_id = Albums.id)
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN LibraryEditions le ON le.edition_id = e.id
-    WHERE e.release_group_id = Albums.id
-  )
-  AND NOT EXISTS (SELECT 1 FROM LibraryUserExclusions ue WHERE ue.release_group_id = Albums.id)
-  AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.release_group_id = Albums.id OR tf.canonical_release_group_mbid = Albums.mbid)
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN TrackFiles tf ON tf.album_edition_id = e.id OR tf.canonical_release_mbid = e.mbid
-    WHERE e.release_group_id = Albums.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN AcquisitionPlans ap ON ap.edition_id = e.id
-    WHERE e.release_group_id = Albums.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN ProviderEditionMatches pem ON pem.edition_id = e.id
-    JOIN AcquisitionPlanSources aps ON aps.provider_edition_match_id = pem.id
-    WHERE e.release_group_id = Albums.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN Tracks t ON t.album_edition_id = e.id
-    JOIN AcquisitionPlanTracks apt ON apt.track_id = t.id
-    WHERE e.release_group_id = Albums.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN Tracks t ON t.album_edition_id = e.id
-    JOIN ProviderTrackMatches ptm ON ptm.track_id = t.id
-    JOIN AcquisitionPlanTracks apt ON apt.provider_track_match_id = ptm.id
-    WHERE e.release_group_id = Albums.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN Tracks t ON t.album_edition_id = e.id
-    JOIN LibraryVideos lv ON lv.inline_track_id = t.id
-    WHERE e.release_group_id = Albums.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM AlbumEditions e
-    JOIN Tracks t ON t.album_edition_id = e.id
-    JOIN TrackFiles tf ON tf.track_id = t.id
-    WHERE e.release_group_id = Albums.id
-  )
+/**
+ * What must stay, as lists of ids. The library is small and the catalog is not,
+ * so a scan reads these lists once instead of asking about every album. To check
+ * one row under the write lock the same list is asked for that id only.
+ */
+const USED_EDITIONS = [
+  "SELECT edition_id AS id FROM LibraryEditions",
+  "SELECT edition_id AS id FROM LibraryUserExclusions WHERE edition_id IS NOT NULL",
+  "SELECT edition_id AS id FROM AcquisitionPlans",
+  `SELECT match.edition_id AS id FROM AcquisitionPlanSources source
+    JOIN ProviderEditionMatches match ON match.id = source.provider_edition_match_id`,
+  "SELECT track.album_edition_id AS id FROM AcquisitionPlanTracks planned JOIN Tracks track ON track.id = planned.track_id",
+  `SELECT track.album_edition_id AS id FROM AcquisitionPlanTracks planned
+    JOIN ProviderTrackMatches match ON match.id = planned.provider_track_match_id
+    JOIN Tracks track ON track.id = match.track_id`,
+  "SELECT track.album_edition_id AS id FROM LibraryVideos video JOIN Tracks track ON track.id = video.inline_track_id",
+  "SELECT track.album_edition_id AS id FROM TrackFiles file JOIN Tracks track ON track.id = file.track_id",
+  "SELECT album_edition_id AS id FROM TrackFiles WHERE album_edition_id IS NOT NULL",
+  "SELECT edition.id FROM TrackFiles file JOIN AlbumEditions edition ON edition.mbid = file.canonical_release_mbid",
+  "SELECT id FROM AlbumEditions WHERE prune_sidecar_edition(mbid)",
+];
+
+/**
+ * Albums of followed artists stay. A collaboration with a followed artist stays
+ * while its type is one the filters include; a compilation by Various Artists
+ * does not.
+ */
+const USED_ALBUMS = [
+  "SELECT release_group_id AS id FROM LibraryAlbums",
+  "SELECT release_group_id AS id FROM LibraryUserExclusions",
+  ...USED_EDITIONS.map((editions) =>
+    `SELECT edition.release_group_id AS id FROM (${editions}) used JOIN AlbumEditions edition ON edition.id = used.id`),
+  "SELECT release_group_id AS id FROM TrackFiles WHERE release_group_id IS NOT NULL",
+  "SELECT album.id FROM TrackFiles file JOIN Albums album ON album.mbid = file.canonical_release_group_mbid",
+  "SELECT id FROM Albums WHERE prune_sidecar_album(mbid)",
+  "SELECT album.id FROM LibraryArtists followed JOIN Albums album ON album.artist_metadata_id = followed.artist_metadata_id",
+  `SELECT album.id FROM LibraryArtists followed
+    JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
+    JOIN ReleaseGroupArtistCredits credit ON credit.artist_id = followed.artist_metadata_id
+    JOIN Albums album ON album.id = credit.release_group_id
+    WHERE followed.credited_scope IN ('release_credit', 'release_and_track_credit')
+      AND LOWER(TRIM(COALESCE(album.artist_mbid, ''))) <> '${VARIOUS_ARTISTS_MBID}'
+      AND prune_included_type(album.primary_type, album.secondary_types)`,
+];
+
+/** Albums whose type the filters leave out stay listed, without editions: those are fetched again when needed. */
+const EXCLUDED_ALBUM_SQL = `
+  (Albums.primary_type IS NOT NULL OR Albums.secondary_types IS NOT NULL)
+  AND NOT prune_included_type(Albums.primary_type, Albums.secondary_types)
+  AND NOT EXISTS (SELECT 1 FROM LibraryAlbums la WHERE la.release_group_id = Albums.id)
 `;
 
-const EDITION_SAFETY_PREDICATE_SQL = `
-  NOT EXISTS (SELECT 1 FROM LibraryEditions le WHERE le.edition_id = AlbumEditions.id)
-  AND NOT EXISTS (SELECT 1 FROM LibraryUserExclusions ue WHERE ue.edition_id = AlbumEditions.id)
-  AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.album_edition_id = AlbumEditions.id OR tf.canonical_release_mbid = AlbumEditions.mbid)
-  AND NOT EXISTS (SELECT 1 FROM AcquisitionPlans ap WHERE ap.edition_id = AlbumEditions.id)
-  AND NOT EXISTS (
-    SELECT 1 FROM ProviderEditionMatches pem
-    JOIN AcquisitionPlanSources aps ON aps.provider_edition_match_id = pem.id
-    WHERE pem.edition_id = AlbumEditions.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM Tracks t
-    JOIN AcquisitionPlanTracks apt ON apt.track_id = t.id
-    WHERE t.album_edition_id = AlbumEditions.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM Tracks t
-    JOIN ProviderTrackMatches ptm ON ptm.track_id = t.id
-    JOIN AcquisitionPlanTracks apt ON apt.provider_track_match_id = ptm.id
-    WHERE t.album_edition_id = AlbumEditions.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM Tracks t
-    JOIN LibraryVideos lv ON lv.inline_track_id = t.id
-    WHERE t.album_edition_id = AlbumEditions.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM Tracks t
-    JOIN TrackFiles tf ON tf.track_id = t.id
-    WHERE t.album_edition_id = AlbumEditions.id
-  )
+const RECORDING_SAFETY_PREDICATE_SQL = `
+  is_video = 0
+  AND NOT EXISTS (SELECT 1 FROM Tracks t WHERE t.recording_id = Recordings.id)
+  AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.recording_id = Recordings.id OR tf.canonical_recording_mbid = Recordings.mbid)
+  AND NOT EXISTS (SELECT 1 FROM LibraryVideos lv WHERE lv.video_recording_id = Recordings.id)
+  AND NOT EXISTS (SELECT 1 FROM ProviderTrackMatches ptm WHERE ptm.recording_id = Recordings.id)
+  AND NOT EXISTS (SELECT 1 FROM ProviderVideoMatches pvm WHERE pvm.recording_id = Recordings.id)
+  AND NOT EXISTS (SELECT 1 FROM ArtistTopTracks att WHERE att.recording_id = Recordings.id)
+  AND NOT prune_queued_recording(Recordings.id, Recordings.mbid)
+`;
+
+const ARTIST_SAFETY_PREDICATE_SQL = `
+  NOT EXISTS (SELECT 1 FROM LibraryArtists la WHERE la.artist_metadata_id = ArtistMetadata.id)
+  AND NOT EXISTS (SELECT 1 FROM Albums al WHERE al.artist_metadata_id = ArtistMetadata.id OR al.artist_mbid = ArtistMetadata.mbid)
+  AND NOT EXISTS (SELECT 1 FROM AlbumEditions ae WHERE ae.artist_metadata_id = ArtistMetadata.id OR ae.artist_mbid = ArtistMetadata.mbid)
+  AND NOT EXISTS (SELECT 1 FROM ReleaseGroupArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
+  AND NOT EXISTS (SELECT 1 FROM ReleaseArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
+  AND NOT EXISTS (SELECT 1 FROM TrackArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
+  AND NOT EXISTS (SELECT 1 FROM RecordingArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
+  AND NOT EXISTS (SELECT 1 FROM Recordings r WHERE r.artist_metadata_id = ArtistMetadata.id OR r.artist_mbid = ArtistMetadata.mbid)
+  AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.artist_metadata_id = ArtistMetadata.id OR tf.canonical_artist_mbid = ArtistMetadata.mbid)
+  AND NOT EXISTS (SELECT 1 FROM ProviderArtistMatches pam WHERE pam.artist_id = ArtistMetadata.id AND pam.decision_source = 'manual')
+  AND NOT prune_sidecar_artist(ArtistMetadata.id, ArtistMetadata.mbid)
 `;
 
 function loadSidecarReleaseGroupMbids(): Set<string> {
@@ -171,12 +160,73 @@ function loadStandaloneDownloadQueueRecordingRefs(): { mbids: Set<string>; ids: 
   return { mbids, ids };
 }
 
+let queuedRecordings: ReturnType<typeof loadStandaloneDownloadQueueRecordingRefs> = { mbids: new Set(), ids: new Set() };
+
+/** Makes what SQL cannot look up by index available to the conditions above. */
+function registerPruningFunctions(target: Database.Database = db): void {
+  const albumSidecars = loadSidecarReleaseGroupMbids();
+  const editionSidecars = loadSidecarReleaseMbids();
+  const artistSidecars = loadSidecarArtistIds();
+  const filtering = getConfigSection("filtering");
+  const included = new Map<string, number>();
+  const flag = (value: boolean) => (value ? 1 : 0);
+  queuedRecordings = loadStandaloneDownloadQueueRecordingRefs();
+
+  target.function("prune_sidecar_album", (mbid) => flag(albumSidecars.has(String(mbid))));
+  target.function("prune_sidecar_edition", (mbid) => flag(editionSidecars.has(String(mbid))));
+  target.function("prune_sidecar_artist", (id, mbid) => flag(artistSidecars.has(String(id)) || artistSidecars.has(String(mbid))));
+  target.function("prune_queued_recording", (id, mbid) =>
+    flag(queuedRecordings.ids.has(Number(id)) || queuedRecordings.mbids.has(String(mbid))));
+  target.function("prune_included_type", (primaryType, secondaryTypes) => {
+    const key = JSON.stringify([primaryType, secondaryTypes]);
+    const answer = included.get(key) ?? flag(getMusicBrainzReleaseGroupIncludeDecision({
+      primary_type: primaryType as string | null,
+      secondary_types: secondaryTypes as string | null,
+    }, filtering).include);
+    included.set(key, answer);
+    return answer;
+  });
+}
+
+interface UnusedRows {
+  table: "Albums" | "AlbumEditions" | "Recordings" | "ArtistMetadata";
+  where: string;
+  /** Ids to keep although `where` selects them. */
+  used?: string[];
+}
+
+const UNUSED_ALBUMS: UnusedRows = { table: "Albums", where: "TRUE", used: USED_ALBUMS };
+const UNUSED_EDITIONS: UnusedRows = {
+  table: "AlbumEditions",
+  where: `EXISTS (SELECT 1 FROM Albums WHERE Albums.id = AlbumEditions.release_group_id AND ${EXCLUDED_ALBUM_SQL})`,
+  used: USED_EDITIONS,
+};
+const UNUSED_RECORDINGS: UnusedRows = { table: "Recordings", where: RECORDING_SAFETY_PREDICATE_SQL };
+const UNUSED_ARTISTS: UnusedRows = { table: "ArtistMetadata", where: ARTIST_SAFETY_PREDICATE_SQL };
+
+const oneUnusedSql = ({ where, used }: UnusedRows) =>
+  `id = @id AND ${where}${used ? ` AND NOT EXISTS (SELECT 1 FROM (${used.join(" UNION ALL ")}) WHERE id = @id)` : ""}`;
+
+/** Ids of unused rows. Stops as soon as there are more than `limit`. */
+async function findUnused(rows: UnusedRows, limit: number, beforeRead: () => Promise<boolean>): Promise<number[]> {
+  const ids: number[] = [];
+  const used = new Set<number>();
+  for (const part of rows.used ?? []) {
+    if (!await beforeRead()) return ids;
+    for (const id of db.prepare(part).pluck().iterate() as IterableIterator<number>) used.add(id);
+  }
+  const last = db.prepare(`SELECT MAX(id) FROM ${rows.table}`).pluck().get() as number | null;
+  const window = db.prepare(`SELECT id FROM ${rows.table} WHERE id > ? AND id <= ? AND ${rows.where}`).pluck();
+  for (let from = 0; from < (last ?? 0) && ids.length <= limit; from += SCAN_WINDOW) {
+    if (!await beforeRead()) break;
+    ids.push(...(window.all(from, from + SCAN_WINDOW) as number[]).filter((id) => !used.has(id)));
+  }
+  return ids;
+}
+
 /**
- * Safely prune unreferenced non-library catalog rows in bounded, write-gated
- * batches so bloated SQLite databases can reclaim space on `CompactDatabase`.
- *
- * Every delete re-verifies library/file/queue safety predicates inside the
- * write gate so concurrent user actions or imports can never lose live rows.
+ * Deletes catalog rows nothing in the library needs, a few at a time. A large
+ * backlog is left alone: row by row it would keep a hard disk busy for days.
  */
 export async function pruneUnreferencedCatalog(
   options: CatalogPruningOptions = {},
@@ -188,13 +238,10 @@ export async function pruneUnreferencedCatalog(
     recordingsPruned: 0,
     artistsPruned: 0,
     timedOut: false,
+    backlog: false,
   };
 
-  const maxPlans = options.maxPlansPerPass ?? DEFAULT_MAX_PLANS_PER_PASS;
-  const maxAlbums = options.maxAlbumsPerPass ?? DEFAULT_MAX_ALBUMS_PER_PASS;
-  const maxEditions = options.maxEditionsPerPass ?? DEFAULT_MAX_EDITIONS_PER_PASS;
-  const maxRecordings = options.maxRecordingsPerPass ?? DEFAULT_MAX_RECORDINGS_PER_PASS;
-  const maxArtists = options.maxArtistsPerPass ?? DEFAULT_MAX_ARTISTS_PER_PASS;
+  const maxRows = options.maxRowsPerStage ?? MAX_ROWS_PER_STAGE;
   const yieldFn = options.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
   const checkCancelled = () => {
     if (options.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
@@ -211,10 +258,10 @@ export async function pruneUnreferencedCatalog(
   // Must run first because AcquisitionPlanTracks references Tracks without ON DELETE CASCADE.
   {
     let cursor = 0;
-    while (summary.acquisitionPlansPruned < maxPlans) {
+    while (summary.acquisitionPlansPruned < MAX_PLANS_PER_PASS) {
       checkCancelled();
       if (checkTimedOut()) return summary;
-      const limit = Math.min(PLAN_BATCH_SIZE, maxPlans - summary.acquisitionPlansPruned);
+      const limit = Math.min(PLAN_BATCH_SIZE, MAX_PLANS_PER_PASS - summary.acquisitionPlansPruned);
       const candidates = db.prepare(`
         SELECT p.id
         FROM AcquisitionPlans p
@@ -255,256 +302,98 @@ export async function pruneUnreferencedCatalog(
     }
   }
 
-  const filtering = getConfigSection("filtering");
+  registerPruningFunctions();
 
-  // Stage 2: Prune unreferenced non-library Albums (Various Artists + unmonitored
-  // primary artists' catalogs that are not active included collaborations).
-  {
-    const sidecarRgMbids = loadSidecarReleaseGroupMbids();
-    let cursor = 0;
-    while (summary.albumsPruned < maxAlbums) {
+  // An album without its editions must be fetched in full the next time it is opened.
+  const forgetTracks = db.prepare(`
+    UPDATE Albums SET content_hash = NULL
+    WHERE id = (SELECT release_group_id FROM AlbumEditions WHERE ${oneUnusedSql(UNUSED_EDITIONS)})
+      AND content_hash IS NOT NULL
+  `);
+  for (const [rows, counter] of [
+    [UNUSED_ALBUMS, "albumsPruned"],
+    [UNUSED_EDITIONS, "editionsPruned"],
+    [UNUSED_RECORDINGS, "recordingsPruned"],
+    [UNUSED_ARTISTS, "artistsPruned"],
+  ] as const) {
+    const ids = await findUnused(rows, maxRows, async () => {
+      checkCancelled();
+      await yieldFn();
+      return !checkTimedOut();
+    });
+    if (summary.timedOut) return summary;
+    if (ids.length > maxRows) {
+      summary.backlog = true;
+      return summary;
+    }
+    // Checked again under the write lock: an import may have started to use the row.
+    const remove = db.prepare(`DELETE FROM ${rows.table} WHERE ${oneUnusedSql(rows)}`);
+    for (let next = 0; next < ids.length; next += DELETE_BATCH_SIZE) {
       checkCancelled();
       if (checkTimedOut()) return summary;
-      const limit = Math.min(ALBUM_BATCH_SIZE, maxAlbums - summary.albumsPruned);
-      const candidates = db.prepare(`
-        SELECT
-          Albums.id,
-          Albums.mbid,
-          Albums.artist_mbid,
-          Albums.primary_type,
-          Albums.secondary_types,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM ReleaseGroupArtistCredits credit
-            JOIN LibraryArtists la
-              ON la.artist_metadata_id = credit.artist_id
-             AND la.credited_scope IN ('release_credit', 'release_and_track_credit')
-            JOIN Libraries lib
-              ON lib.id = la.library_id
-             AND lib.enabled = 1
-            WHERE credit.release_group_id = Albums.id
-          ) THEN 1 ELSE 0 END AS credited_to_monitored
-        FROM Albums
-        WHERE Albums.id > ?
-          AND NOT EXISTS (
-            SELECT 1 FROM LibraryArtists la
-            WHERE la.artist_metadata_id = Albums.artist_metadata_id
-          )
-          AND ${ALBUM_SAFETY_PREDICATE_SQL}
-        ORDER BY Albums.id ASC
-        LIMIT ?
-      `).all(cursor, limit) as Array<{
-        id: number;
-        mbid: string;
-        artist_mbid: string;
-        primary_type: string | null;
-        secondary_types: string | null;
-        credited_to_monitored: number;
-      }>;
-      if (candidates.length === 0) break;
-      cursor = candidates[candidates.length - 1].id;
-
-      const toDeleteIds = candidates
-        .filter((album) => {
-          if (sidecarRgMbids.has(album.mbid)) return false;
-          const isVa = String(album.artist_mbid || "").trim().toLowerCase() === VARIOUS_ARTISTS_MBID;
-          if (isVa) return true;
-          if (album.credited_to_monitored === 1) {
-            // Keep active collaborations whose release type is included by policy.
-            const included = getMusicBrainzReleaseGroupIncludeDecision({
-              primary_type: album.primary_type,
-              secondary_types: album.secondary_types,
-            }, filtering).include;
-            return !included;
-          }
-          return true;
-        })
-        .map((album) => album.id);
-
-      if (toDeleteIds.length > 0) {
-        const removed = await withSqliteWriteGate(() => db.prepare(`
-          DELETE FROM Albums
-          WHERE id IN (${toDeleteIds.map(() => "?").join(",")})
-            AND NOT EXISTS (
-              SELECT 1 FROM LibraryArtists la
-              WHERE la.artist_metadata_id = Albums.artist_metadata_id
-            )
-            AND ${ALBUM_SAFETY_PREDICATE_SQL}
-        `).run(...toDeleteIds).changes, "housekeeping:prune-albums");
-        summary.albumsPruned += Number(removed || 0);
-      }
+      await runGatedChunkedWrite(ids.slice(next, next + DELETE_BATCH_SIZE), (id, index) => {
+        if (index === 0) queuedRecordings = loadStandaloneDownloadQueueRecordingRefs();
+        if (rows === UNUSED_EDITIONS) forgetTracks.run({ id });
+        summary[counter] += remove.run({ id }).changes;
+      }, DELETE_BATCH_SIZE, `housekeeping:prune-${rows.table}`);
       await yieldFn();
     }
   }
-
-  // Stage 3: Prune unreferenced AlbumEditions (and their Tracks) belonging to
-  // monitored artists' filtering-excluded release groups, leaving the light
-  // Albums stub row intact and resetting content_hash so opening/re-enabling
-  // re-hydrates on demand from MusicBrainz.
-  {
-    const sidecarReleaseMbids = loadSidecarReleaseMbids();
-    let cursor = 0;
-    while (summary.editionsPruned < maxEditions) {
-      checkCancelled();
-      if (checkTimedOut()) return summary;
-      const limit = Math.min(EDITION_BATCH_SIZE, maxEditions - summary.editionsPruned);
-      const candidates = db.prepare(`
-        SELECT
-          AlbumEditions.id,
-          AlbumEditions.mbid,
-          AlbumEditions.release_group_id,
-          album.primary_type,
-          album.secondary_types
-        FROM AlbumEditions
-        JOIN Albums album ON album.id = AlbumEditions.release_group_id
-        WHERE AlbumEditions.id > ?
-          AND (album.primary_type IS NOT NULL OR album.secondary_types IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM LibraryAlbums la WHERE la.release_group_id = album.id)
-          AND ${EDITION_SAFETY_PREDICATE_SQL}
-        ORDER BY AlbumEditions.id ASC
-        LIMIT ?
-      `).all(cursor, limit) as Array<{
-        id: number;
-        mbid: string;
-        release_group_id: number;
-        primary_type: string | null;
-        secondary_types: string | null;
-      }>;
-      if (candidates.length === 0) break;
-      cursor = candidates[candidates.length - 1].id;
-
-      const excluded = candidates.filter((row) => {
-        if (sidecarReleaseMbids.has(row.mbid)) return false;
-        return !getMusicBrainzReleaseGroupIncludeDecision({
-          primary_type: row.primary_type,
-          secondary_types: row.secondary_types,
-        }, filtering).include;
-      });
-      if (excluded.length > 0) {
-        const ids = excluded.map((r) => r.id);
-        const rgIds = [...new Set(excluded.map((r) => r.release_group_id))];
-        const removed = await withSqliteWriteGate(() => db.transaction(() => {
-          const changes = db.prepare(`
-            DELETE FROM AlbumEditions
-            WHERE id IN (${ids.map(() => "?").join(",")})
-              AND NOT EXISTS (
-                SELECT 1 FROM LibraryAlbums la
-                WHERE la.release_group_id = AlbumEditions.release_group_id
-              )
-              AND ${EDITION_SAFETY_PREDICATE_SQL}
-          `).run(...ids).changes;
-          if (changes > 0) {
-            db.prepare(`
-              UPDATE Albums SET content_hash = NULL
-              WHERE id IN (${rgIds.map(() => "?").join(",")})
-            `).run(...rgIds);
-          }
-          return changes;
-        })(), "housekeeping:prune-editions");
-        summary.editionsPruned += Number(removed || 0);
-      }
-      await yieldFn();
-    }
-  }
-
-  // Stage 4: Prune orphaned audio Recordings (cascading RecordingArtistCredits
-  // and RecordingRelations). Video recordings are left untouched.
-  {
-    let cursor = 0;
-    while (summary.recordingsPruned < maxRecordings) {
-      checkCancelled();
-      if (checkTimedOut()) return summary;
-      const limit = Math.min(RECORDING_BATCH_SIZE, maxRecordings - summary.recordingsPruned);
-      const candidates = db.prepare(`
-        SELECT r.id, r.mbid
-        FROM Recordings r
-        WHERE r.id > ?
-          AND r.is_video = 0
-          AND NOT EXISTS (SELECT 1 FROM Tracks t WHERE t.recording_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.recording_id = r.id OR tf.canonical_recording_mbid = r.mbid)
-          AND NOT EXISTS (SELECT 1 FROM LibraryVideos lv WHERE lv.video_recording_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM ProviderTrackMatches ptm WHERE ptm.recording_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM ProviderVideoMatches pvm WHERE pvm.recording_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM ArtistTopTracks att WHERE att.recording_id = r.id)
-        ORDER BY r.id ASC
-        LIMIT ?
-      `).all(cursor, limit) as Array<{ id: number; mbid: string | null }>;
-      if (candidates.length === 0) break;
-      cursor = candidates[candidates.length - 1].id;
-
-      const removed = await withSqliteWriteGate(() => {
-        const queueRefs = loadStandaloneDownloadQueueRecordingRefs();
-        const ids = candidates
-          .filter((row) => !queueRefs.ids.has(row.id) && !(row.mbid && queueRefs.mbids.has(row.mbid)))
-          .map((row) => row.id);
-        return db.prepare(`
-          DELETE FROM Recordings
-          WHERE id IN (${ids.map(() => "?").join(",")})
-            AND is_video = 0
-            AND NOT EXISTS (SELECT 1 FROM Tracks t WHERE t.recording_id = Recordings.id)
-            AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.recording_id = Recordings.id OR tf.canonical_recording_mbid = Recordings.mbid)
-            AND NOT EXISTS (SELECT 1 FROM LibraryVideos lv WHERE lv.video_recording_id = Recordings.id)
-            AND NOT EXISTS (SELECT 1 FROM ProviderTrackMatches ptm WHERE ptm.recording_id = Recordings.id)
-            AND NOT EXISTS (SELECT 1 FROM ProviderVideoMatches pvm WHERE pvm.recording_id = Recordings.id)
-            AND NOT EXISTS (SELECT 1 FROM ArtistTopTracks att WHERE att.recording_id = Recordings.id)
-        `).run(...ids).changes;
-      }, "housekeeping:prune-recordings");
-      summary.recordingsPruned += Number(removed || 0);
-      await yieldFn();
-    }
-  }
-
-  // Stage 5: Prune orphaned unmonitored ArtistMetadata rows.
-  {
-    const sidecarArtistIds = loadSidecarArtistIds();
-    let cursor = 0;
-    while (summary.artistsPruned < maxArtists) {
-      checkCancelled();
-      if (checkTimedOut()) return summary;
-      const limit = Math.min(ARTIST_BATCH_SIZE, maxArtists - summary.artistsPruned);
-      const candidates = db.prepare(`
-        SELECT a.id, a.mbid
-        FROM ArtistMetadata a
-        WHERE a.id > ?
-          AND NOT EXISTS (SELECT 1 FROM LibraryArtists la WHERE la.artist_metadata_id = a.id)
-          AND NOT EXISTS (SELECT 1 FROM Albums al WHERE al.artist_metadata_id = a.id OR al.artist_mbid = a.mbid)
-          AND NOT EXISTS (SELECT 1 FROM AlbumEditions ae WHERE ae.artist_metadata_id = a.id OR ae.artist_mbid = a.mbid)
-          AND NOT EXISTS (SELECT 1 FROM ReleaseGroupArtistCredits c WHERE c.artist_id = a.id)
-          AND NOT EXISTS (SELECT 1 FROM ReleaseArtistCredits c WHERE c.artist_id = a.id)
-          AND NOT EXISTS (SELECT 1 FROM TrackArtistCredits c WHERE c.artist_id = a.id)
-          AND NOT EXISTS (SELECT 1 FROM RecordingArtistCredits c WHERE c.artist_id = a.id)
-          AND NOT EXISTS (SELECT 1 FROM Recordings r WHERE r.artist_metadata_id = a.id OR r.artist_mbid = a.mbid)
-          AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.artist_metadata_id = a.id OR tf.canonical_artist_mbid = a.mbid)
-          AND NOT EXISTS (SELECT 1 FROM ProviderArtistMatches pam WHERE pam.artist_id = a.id AND pam.decision_source = 'manual')
-        ORDER BY a.id ASC
-        LIMIT ?
-      `).all(cursor, limit) as Array<{ id: number; mbid: string | null }>;
-      if (candidates.length === 0) break;
-      cursor = candidates[candidates.length - 1].id;
-
-      const ids = candidates
-        .filter((row) => !(row.mbid && sidecarArtistIds.has(row.mbid)) && !sidecarArtistIds.has(String(row.id)))
-        .map((row) => row.id);
-      if (ids.length > 0) {
-        const removed = await withSqliteWriteGate(() => db.prepare(`
-          DELETE FROM ArtistMetadata
-          WHERE id IN (${ids.map(() => "?").join(",")})
-            AND NOT EXISTS (SELECT 1 FROM LibraryArtists la WHERE la.artist_metadata_id = ArtistMetadata.id)
-            AND NOT EXISTS (SELECT 1 FROM Albums al WHERE al.artist_metadata_id = ArtistMetadata.id OR al.artist_mbid = ArtistMetadata.mbid)
-            AND NOT EXISTS (SELECT 1 FROM AlbumEditions ae WHERE ae.artist_metadata_id = ArtistMetadata.id OR ae.artist_mbid = ArtistMetadata.mbid)
-            AND NOT EXISTS (SELECT 1 FROM ReleaseGroupArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
-            AND NOT EXISTS (SELECT 1 FROM ReleaseArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
-            AND NOT EXISTS (SELECT 1 FROM TrackArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
-            AND NOT EXISTS (SELECT 1 FROM RecordingArtistCredits c WHERE c.artist_id = ArtistMetadata.id)
-            AND NOT EXISTS (SELECT 1 FROM Recordings r WHERE r.artist_metadata_id = ArtistMetadata.id OR r.artist_mbid = ArtistMetadata.mbid)
-            AND NOT EXISTS (SELECT 1 FROM TrackFiles tf WHERE tf.artist_metadata_id = ArtistMetadata.id OR tf.canonical_artist_mbid = ArtistMetadata.mbid)
-            AND NOT EXISTS (SELECT 1 FROM ProviderArtistMatches pam WHERE pam.artist_id = ArtistMetadata.id AND pam.decision_source = 'manual')
-        `).run(...ids).changes, "housekeeping:prune-artists");
-        summary.artistsPruned += Number(removed || 0);
-      }
-      await yieldFn();
-    }
-  }
-
   return summary;
+}
+
+/**
+ * Rewrites the database without its unused catalog rows, when there are more
+ * than a housekeeping pass removes. Holds the write lock until it is done, so it
+ * belongs in `CompactDatabase`. Everything it leaves out is fetched from
+ * MusicBrainz again when someone opens it. Returns the number of albums, or null
+ * when nothing was done.
+ */
+export async function compactWithoutUnusedCatalog(threshold = MAX_ROWS_PER_STAGE): Promise<number | null> {
+  registerPruningFunctions();
+  const pause = async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return true;
+  };
+  let backlog = false;
+  for (const rows of [UNUSED_ALBUMS, UNUSED_EDITIONS, UNUSED_RECORDINGS]) {
+    backlog ||= (await findUnused(rows, threshold, pause)).length > threshold;
+  }
+  if (!backlog) return null;
+
+  return withGlobalSqliteWriteLock(async () => {
+    registerPruningFunctions();
+    const albums = await findUnused(UNUSED_ALBUMS, Infinity, pause);
+    const editions = await findUnused(UNUSED_EDITIONS, Infinity, pause);
+    await rewriteWithout(db.name, [
+      { table: "Albums", where: "id IN (SELECT id FROM temp.unused_albums)", after: [] },
+      { table: "AlbumEditions", where: "id IN (SELECT id FROM temp.unused_editions)", after: [] },
+      {
+        table: "Recordings",
+        where: RECORDING_SAFETY_PREDICATE_SQL,
+        after: ["Tracks", "TrackFiles", "LibraryVideos", "ProviderTrackMatches", "ProviderVideoMatches", "ArtistTopTracks"],
+      },
+      {
+        table: "ArtistMetadata",
+        where: ARTIST_SAFETY_PREDICATE_SQL,
+        after: [
+          "LibraryArtists", "Albums", "AlbumEditions", "Recordings", "TrackFiles", "ProviderArtistMatches",
+          "ReleaseGroupArtistCredits", "ReleaseArtistCredits", "TrackArtistCredits", "RecordingArtistCredits",
+        ],
+      },
+    ], {
+      prepare: (target) => {
+        registerPruningFunctions(target);
+        for (const [name, ids] of [["unused_albums", albums], ["unused_editions", editions]] as const) {
+          target.exec(`CREATE TEMP TABLE ${name} (id INTEGER PRIMARY KEY)`);
+          const insert = target.prepare(`INSERT INTO temp.${name} VALUES (?)`);
+          target.transaction(() => { for (const id of ids) insert.run(id); })();
+        }
+      },
+      finish: (target) => {
+        target.exec(`UPDATE Albums SET content_hash = NULL WHERE content_hash IS NOT NULL AND ${EXCLUDED_ALBUM_SQL}`);
+      },
+    });
+    return albums.length;
+  }, undefined, "compact:catalog");
 }

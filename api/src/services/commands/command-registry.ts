@@ -657,7 +657,7 @@ const SYSTEM_TASK_DEFINITIONS = [
     kind: "scheduled",
     commandName: "CompactDatabase",
     name: "Compact Database",
-    description: "Rewrite the database without its free space and update the query statistics.",
+    description: "Rewrite the database without free space and without the catalog of artists you do not follow. Changes wait until it is done.",
     taskName: CommandNames.CompactDatabase,
     category: "maintenance",
     riskLevel: "high",

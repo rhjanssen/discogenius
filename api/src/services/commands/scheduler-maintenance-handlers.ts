@@ -1,6 +1,6 @@
 import path from "node:path";
 import { CommandTrigger } from "./command-trigger.js";
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import {
     collectHealthDiagnosticsSnapshot,
     type HealthDiagnosticsSnapshot,
@@ -14,7 +14,7 @@ import { ArtistTopTrackService } from "../music/artist-top-track-service.js";
 
 /** VACUUM rewrites the whole file, so a schedule only pays for it when a quarter of it is free. */
 const COMPACT_FREE_PAGE_RATIO = 0.25;
-const VACUUM_LEASE_MS = 4 * 60 * 60_000;
+const COMPACT_LEASE_MS = 4 * 60 * 60_000;
 
 export interface SchedulerJobDescriptionUpdate {
     progress?: number;
@@ -182,16 +182,22 @@ export async function runLowCouplingMaintenanceJob(
         }
         case CommandNames.CompactDatabase: {
             const pages = (pragma: string) => Number(db.pragma(pragma, { simple: true }));
-            const vacuum = job.trigger === CommandTrigger.Manual
-                || pages("freelist_count") > pages("page_count") * COMPACT_FREE_PAGE_RATIO;
-            if (vacuum) {
-                // VACUUM is one native call: no heartbeat can run until it returns.
-                CommandQueueManager.renewLease(job.id, job.worker_id ?? "", VACUUM_LEASE_MS);
-                db.prepare('VACUUM;').run();
-            }
+            const sizeBefore = pages("page_count") * pages("page_size");
+            // Each step below can be one native call of hours: no heartbeat can run until it returns.
+            CommandQueueManager.renewLease(job.id, job.worker_id ?? "", COMPACT_LEASE_MS);
+            context.updateCommandDescription({ progress: 10, description: 'Compacting. Other changes wait until this is done' });
+            const { compactWithoutUnusedCatalog } = await import('../catalog/catalog-pruning-service.js');
+            const albums = await compactWithoutUnusedCatalog();
+            const vacuum = albums == null && (job.trigger === CommandTrigger.Manual
+                || pages("freelist_count") > pages("page_count") * COMPACT_FREE_PAGE_RATIO);
+            if (vacuum) await withSqliteWriteGate(() => { db.exec('VACUUM'); }, "compact:vacuum");
+            const gigabytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
             context.updateCommandDescription({
                 progress: 100,
-                description: vacuum ? 'Database compacted' : 'Too little free space to compact',
+                description: albums == null && !vacuum
+                    ? 'Too little free space to compact'
+                    : `Database compacted from ${gigabytes(sizeBefore)} to ${gigabytes(pages("page_count") * pages("page_size"))}`
+                        + (albums ? `. Removed ${albums} albums of artists you do not follow` : ''),
             });
             return;
         }

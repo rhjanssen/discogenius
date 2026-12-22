@@ -75,7 +75,7 @@ Manual operator commands (via `POST /api/v1/command`, also surfaced through
 | `DownloadMissingForce` | Queue a missing-download pass for monitored media | Type-exclusive |
 | `RescanAllRoots` | Full disk scan for all enabled root folders | Type-exclusive |
 | `CheckHealth` | Runtime/writable-path/tool/backend diagnostics | Globally exclusive |
-| `CompactDatabase` | VACUUM when a quarter of the file is free, or when started by hand | Globally exclusive |
+| `CompactDatabase` | Rewrites the file without the catalog of artists nobody follows; VACUUM when a quarter of the file is free, or when started by hand | Globally exclusive |
 | `CleanupTempFiles` | Remove orphaned staging files | Globally exclusive |
 | `UpdateLibraryMetadata` | Backfill/update library metadata sidecars | Globally exclusive |
 | `ConfigPrune` | Prune disabled metadata sources, backfill enabled ones | Globally exclusive |
