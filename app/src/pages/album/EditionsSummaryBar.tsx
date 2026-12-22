@@ -18,7 +18,6 @@ export interface EditionsSummaryBarProps {
   isLoading?: boolean;
   decisionLabel?: string | null;
   decisionAction?: string | null;
-  fileSourceSummary?: string | null;
   onBackToAutomatic?: () => void;
   onOpenDialog: () => void;
 }
@@ -44,28 +43,7 @@ const useStyles = makeStyles({
     minWidth: 0,
     flex: "1 1 320px",
   },
-  libraryRow: {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: tokens.spacingHorizontalS,
-    minWidth: 0,
-  },
-  libraryLabel: {
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorNeutralForeground2,
-    minWidth: "56px",
-  },
-  selectionItem: {
-    display: "inline-flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: tokens.spacingHorizontalXS,
-  },
-  editionTitle: {
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorNeutralForeground1,
-  },
+  loading: { justifyContent: "flex-start" },
   mutedText: {
     color: tokens.colorNeutralForeground2,
   },
@@ -80,6 +58,7 @@ const useStyles = makeStyles({
 export function EditionsSummaryBar({
   availability,
   isLoading = false,
+  decisionLabel,
   decisionAction,
   onBackToAutomatic,
   onOpenDialog,
@@ -87,27 +66,13 @@ export function EditionsSummaryBar({
   const styles = useStyles();
   const restoreFocusTarget = useRestoreFocusTarget();
 
-  if (isLoading && !availability) {
-    return (
-      <div className={styles.bar}>
-        <div className={styles.libraryRow}>
-          <Spinner size="tiny" />
-          <Text size={200} className={styles.mutedText}>
-            Loading edition…
-          </Text>
-        </div>
-      </div>
-    );
-  }
+  const releases = availability?.releases ?? [];
+  const loading = isLoading && !availability;
+  const canReset = decisionAction === "back_to_automatic" && Boolean(onBackToAutomatic);
+  if (!loading && releases.length === 0 && !decisionLabel && !canReset) return null;
 
-  if (!availability || availability.releases.length === 0) {
-    return null;
-  }
-
-  const audioLibraries = audioLibrariesForAvailability(availability);
-  const releaseById = new Map(availability.releases.map((release) => [release.id, release]));
-
-  const summary = audioLibraries.map((library) => {
+  const releaseById = new Map(releases.map((release) => [release.id, release]));
+  const summary = (availability ? audioLibrariesForAvailability(availability) : []).map((library) => {
     const monitored = library.selections.filter((selection) => selection.monitored);
     const slotLabel = library.name || (librarySlot(library) === "spatial" ? "Spatial" : "Stereo");
     const primary = monitored.find((selection) => selection.representative) ?? monitored[0];
@@ -117,25 +82,31 @@ export function EditionsSummaryBar({
 
   return (
     <div className={styles.bar} data-testid="editions-summary-bar">
-      <Text size={200} className={styles.mutedText}>
-        {summary || "No edition monitored"}
-      </Text>
+      <div className={styles.summaryList}>
+        {loading ? <Spinner size="tiny" label="Loading edition…" labelPosition="after" className={styles.loading} /> : null}
+        {releases.length > 0 ? (
+          <Text size={200} className={styles.mutedText}>{summary || "No edition monitored"}</Text>
+        ) : null}
+        {decisionLabel ? <Text size={200} className={styles.mutedText}>{decisionLabel}</Text> : null}
+      </div>
 
       <div className={styles.actions}>
-        {decisionAction === "back_to_automatic" && onBackToAutomatic ? (
+        {canReset ? (
           <Button size="small" appearance="subtle" onClick={onBackToAutomatic}>
             Back to automatic
           </Button>
         ) : null}
-        <Button
-          size="small"
-          appearance="secondary"
-          icon={<Edit20Regular />}
-          onClick={onOpenDialog}
-          {...restoreFocusTarget}
-        >
-          Edit
-        </Button>
+        {releases.length > 0 ? (
+          <Button
+            size="small"
+            appearance="secondary"
+            icon={<Edit20Regular />}
+            onClick={onOpenDialog}
+            {...restoreFocusTarget}
+          >
+            Edit
+          </Button>
+        ) : null}
       </div>
     </div>
   );

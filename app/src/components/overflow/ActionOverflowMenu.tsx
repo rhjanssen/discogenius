@@ -36,11 +36,17 @@ const OverflowMenuItem = ({ action }: { action: OverflowAction }) => {
   );
 };
 
-export const ActionOverflowMenu = ({ actions, className, iconOnly = false }: { actions: OverflowAction[]; className?: string; iconOnly?: boolean }) => {
+export const ActionOverflowMenu = ({ actions, className, iconOnly = false, alwaysVisible = false }: {
+  actions: OverflowAction[];
+  className?: string;
+  iconOnly?: boolean;
+  /** Set when some of the actions exist only in this menu. */
+  alwaysVisible?: boolean;
+}) => {
   const { ref, isOverflowing } = useOverflowMenu<HTMLButtonElement>();
   // Menu actions often open a dialog; closing it returns focus here.
   const restoreFocusTarget = useRestoreFocusTarget();
-  if (!isOverflowing) return null;
+  if (!isOverflowing && !alwaysVisible) return null;
   return (
     <Menu>
       <MenuTrigger disableButtonEnhancement>

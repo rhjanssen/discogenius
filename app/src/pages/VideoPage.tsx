@@ -9,7 +9,6 @@ import {
     Button,
     Text,
     Title1,
-    mergeClasses,
     makeStyles,
     tokens,
     Dialog,
@@ -19,7 +18,6 @@ import {
     DialogContent,
     DialogActions,
     Spinner,
-    useRestoreFocusTarget,
 } from "@fluentui/react-components";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { VideoDetailSkeleton } from "@/components/ui/LoadingSkeletons";
@@ -61,16 +59,12 @@ import type { LibraryFilesListResponseContract, VideoDetailContract } from "@con
 import { ExplicitBadge } from "@/components/ui/ExplicitBadge";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow, type ProviderQualityOffer } from "@/components/ui/ProviderQualityPill";
-import { AppTooltip } from "@/components/ui/AppTooltip";
 import { localFileQualityTooltip } from "@/utils/localQualityTooltip";
 import { ArtistPersona } from "@/components/ui/ArtistPersona";
 import { VideoAlbumAffiliation } from "@/components/ui/VideoAlbumAffiliation";
 import { ErrorState } from "@/components/ui/ContentState";
 
-import {
-    compactDetailActionButtonStyles,
-    detailActionButtonRadiusStyles,
-} from "@/components/media/detailActionStyles";
+import { DetailActions } from "@/components/media/DetailActions";
 import {
     ACTIVITY_REFRESH_EVENT,
     LIBRARY_UPDATED_EVENT,
@@ -283,32 +277,6 @@ const useStyles = makeStyles({
         borderRadius: tokens.borderRadiusCircular,
         backgroundColor: tokens.colorNeutralForeground2,
     },
-    rightActions: {
-        display: "flex",
-        gap: tokens.spacingHorizontalXS,
-        flexWrap: "nowrap",
-        justifyContent: "center",
-        width: "100%",
-        marginTop: tokens.spacingVerticalS,
-        alignItems: "stretch",
-        "@media (min-width: 768px)": {
-            justifyContent: "flex-start",
-            alignItems: "center",
-            gap: tokens.spacingHorizontalM,
-            marginTop: tokens.spacingVerticalNone,
-            flexWrap: "wrap",
-            width: "auto",
-        },
-    },
-    actionButton: {
-        ...compactDetailActionButtonStyles,
-    },
-    primaryButton: {
-        ...detailActionButtonRadiusStyles,
-    },
-    transparentButton: {
-        ...detailActionButtonRadiusStyles,
-    },
 });
 
 /* ------------------------------------------------------------------ */
@@ -317,7 +285,6 @@ const useStyles = makeStyles({
 
 const VideoPage = () => {
     const styles = useStyles();
-    const restoreFocusTarget = useRestoreFocusTarget();
     const { videoId } = useParams<{ videoId: string }>();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -325,6 +292,7 @@ const VideoPage = () => {
     const { addToQueue } = useQueueStatus();
 
     const [isPlaying, setIsPlaying] = useState(false);
+    const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
     const [isStartingPlayback, setIsStartingPlayback] = useState(false);
     const [remoteStreamUrl, setRemoteStreamUrl] = useState<string | null>(null);
     const [selectedOfferKey, setSelectedOfferKey] = useState<string | null>(null);
@@ -749,13 +717,14 @@ const VideoPage = () => {
                                     ? `Play ${video.title}`
                                     : `Preview unavailable for ${video.title}`}
                         >
-                            {coverUrl ? (
+                            {coverUrl && failedCoverUrl !== coverUrl ? (
                                 <img
                                     {...ultraBlurHeroProps}
                                     src={coverUrl}
                                     alt=""
                                     aria-hidden="true"
                                     className={styles.thumbnailImage}
+                                    onError={() => setFailedCoverUrl(coverUrl)}
                                 />
                             ) : (
                                 <div className={styles.thumbnailPlaceholder} aria-hidden="true">
@@ -855,69 +824,42 @@ const VideoPage = () => {
                             </div>
                         </div>
 
-                        <div className={styles.rightActions}>
-                            <AppTooltip
-                                content={isLocked
-                                    ? (isMonitored
-                                        ? "Stop monitoring. Chosen by you until you pick Back to automatic."
-                                        : "Start monitoring. Chosen by you until you pick Back to automatic.")
-                                    : (isMonitored ? "Stop monitoring" : "Start monitoring")}
-                                relationship="label"
-                            >
-                                <Button
-                                    appearance={isMonitored ? "subtle" : "primary"}
-                                    icon={<Eye24 />}
-                                    onClick={() => toggleMonitor.mutate(!isMonitored)}
-                                    className={mergeClasses(styles.actionButton, isMonitored ? styles.transparentButton : styles.primaryButton)}
-                                >
-                                    {isMonitored ? "Monitored" : "Monitor"}
-                                </Button>
-                            </AppTooltip>
-
-                            <AppTooltip content={isLocked ? "Unlock" : "Lock"} relationship="label">
-                                <Button
-                                    appearance="subtle"
-                                    icon={isLocked ? <LockOpen24 /> : <LockClosed24 />}
-                                    onClick={() => toggleLock.mutate(!isLocked)}
-                                    style={isLocked ? { color: tokens.colorPaletteRedForeground1 } : undefined}
-                                    className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                                >
-                                    {isLocked ? "Unlock" : "Lock"}
-                                </Button>
-                            </AppTooltip>
-
-                            {!isDownloaded && (
-                                <AppTooltip
-                                    content={downloadOffer ? "Download from the selected provider" : "No provider offer supports video downloads"}
-                                    relationship="label"
-                                >
-                                    <Button
-                                        appearance="subtle"
-                                        icon={<ArrowDownload24 />}
-                                        onClick={handleDownload}
-                                        disabled={!downloadOffer}
-                                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                                    >
-                                        Download
-                                    </Button>
-                                </AppTooltip>
-                            )}
-                            {isDownloaded ? (
-                                <AppTooltip content="Delete downloaded video files" relationship="label">
-                                    <Button
-                                        appearance="subtle"
-                                        icon={<Delete24 />}
-                                        onClick={() => setDeleteFilesOpen(true)}
-                                        disabled={deleteFilesApplying}
-                                        {...restoreFocusTarget}
-                                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                                    >
-                                        Delete files
-                                    </Button>
-                                </AppTooltip>
-                            ) : null}
-                        </div>
                     </div>
+
+                    <DetailActions
+                        actions={[
+                            {
+                                key: "monitor",
+                                label: isMonitored ? "Monitored" : "Monitor",
+                                icon: <Eye24 />,
+                                primary: !isMonitored,
+                                tooltip: `${isMonitored ? "Stop" : "Start"} monitoring${isLocked ? ". Chosen by you until you pick Back to automatic." : ""}`,
+                                onClick: () => toggleMonitor.mutate(!isMonitored),
+                            },
+                            ...(isDownloaded ? [] : [{
+                                key: "download",
+                                label: "Download",
+                                icon: <ArrowDownload24 />,
+                                tooltip: downloadOffer ? "Download from the selected provider" : "No provider offer supports video downloads",
+                                disabled: !downloadOffer,
+                                onClick: () => void handleDownload(),
+                            }]),
+                            {
+                                key: "lock",
+                                label: isLocked ? "Unlock" : "Lock",
+                                icon: isLocked ? <LockOpen24 /> : <LockClosed24 />,
+                                tooltip: isLocked ? "Let curation decide again" : "Keep this choice, whatever curation decides",
+                                onClick: () => toggleLock.mutate(!isLocked),
+                            },
+                        ]}
+                        menuActions={isDownloaded ? [{
+                            key: "delete-files",
+                            label: "Delete files...",
+                            icon: <Delete24 />,
+                            disabled: deleteFilesApplying,
+                            onClick: () => setDeleteFilesOpen(true),
+                        }] : []}
+                    />
 
                     {(video.albums?.length ?? 0) > 0 ? (
                         <VideoAlbumAffiliation

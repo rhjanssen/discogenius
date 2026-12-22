@@ -8,7 +8,7 @@ import CommandList from "@/pages/activity/CommandList";
 const mockRetryItem = vi.fn();
 let mockActivityItems: any[] = [];
 let mockHasMoreInFlight = false;
-let mockFeed = { isInitialLoading: false, hasRefreshError: false };
+let mockFeed = { isActivityInitialLoading: false, hasActivityRefreshError: false };
 
 vi.mock("@/hooks/useQueueStatus", () => ({
   useQueueStatus: () => ({
@@ -23,21 +23,17 @@ vi.mock("@/hooks/useActivityFeed", () => ({
     isLoadingMoreActivity: false,
     loadMoreActivity: vi.fn(),
     ...mockFeed,
-    refreshErrorMessage: null,
-    refresh: vi.fn(),
+    activityRefreshErrorMessage: null,
+    refetch: vi.fn(),
   }),
 }));
 
 vi.mock("@/hooks/useActivityInFlightFeed", () => ({
   useActivityInFlightFeed: () => ({
     inFlightActivityItems: [],
-    hasMoreInFlightActivity: mockHasMoreInFlight,
-    isLoadingMoreInFlightActivity: false,
-    loadMoreInFlightActivity: vi.fn(),
-    isInitialLoading: false,
-    hasRefreshError: false,
-    refreshErrorMessage: null,
-    refresh: vi.fn(),
+    hasNextPage: mockHasMoreInFlight,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
   }),
 }));
 
@@ -50,7 +46,7 @@ describe("CommandList retry eligibility", () => {
     mockRetryItem.mockReset();
     mockActivityItems = [];
     mockHasMoreInFlight = false;
-    mockFeed = { isInitialLoading: false, hasRefreshError: false };
+    mockFeed = { isActivityInitialLoading: false, hasActivityRefreshError: false };
   });
 
   afterEach(() => {
@@ -64,8 +60,8 @@ describe("CommandList retry eligibility", () => {
   });
 
   it.each([
-    ["loads", { isInitialLoading: true, hasRefreshError: false }],
-    ["cannot be loaded", { isInitialLoading: false, hasRefreshError: true }],
+    ["loads", { isActivityInitialLoading: true, hasActivityRefreshError: false }],
+    ["cannot be loaded", { isActivityInitialLoading: false, hasActivityRefreshError: true }],
   ])("keeps the tasks usable while the activity %s", (_name, feed) => {
     mockFeed = feed;
     container = document.createElement("div");
