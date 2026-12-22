@@ -1967,16 +1967,19 @@ export class DownloadProcessor {
         this.importAdmissionWatchdog.unref();
     }
 
-    /** One read and, only when a handoff has been waiting with no import, one
-     * schedule. A second call does not loop; the interval is the retry. */
+    /** Imports refused at their last attempt are tried again here. What
+     * refused them, such as a rename in progress, may end without an event. */
     runImportAdmissionWatchdog(now: Date = new Date()): void {
         if (this.suspended || this.activeImports.size > 0) return;
         const stranded = listStrandedImportHandoffs(now);
-        if (stranded.length === 0) return;
-        const ids = stranded.map((row) => `#${row.id}`).join(', ');
-        console.error(
-            `[DOWNLOAD-PROCESSOR] Completed downloads waiting for disk admission with no import active: ${ids}`,
-        );
+        if (stranded.length === 0 && this.pendingImports.length === 0) return;
+        const blocker = CommandQueueManager.importBlocker();
+        if (stranded.length > 0 && !blocker?.running) {
+            const ids = stranded.map((row) => `#${row.id}`).join(', ');
+            console.error(
+                `[DOWNLOAD-PROCESSOR] Completed downloads waiting with no import active: ${ids}. ${blocker?.reason ?? 'Trying again'}`,
+            );
+        }
         this.scheduleNext();
     }
 

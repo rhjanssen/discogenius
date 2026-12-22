@@ -26,6 +26,7 @@ import {
 import { getDownloadQueueControlState } from "../download/download-queue-control.js";
 import { listProviderAuthPublic, type ProviderAuthPublic } from "../providers/provider-auth-state.js";
 import { CommandNames } from "./command-names.js";
+import { CommandQueueManager } from "./command-queue-manager.js";
 import { importAdmissionStallMs, listStrandedImportHandoffs } from "./import-admission.js";
 
 // Single source of truth; see the note on the constant.
@@ -824,20 +825,23 @@ function collectImportCheck(): HealthCheckResult {
       strandedCommandIds: stranded.map((row) => row.id),
     };
 
-    if (stranded.length > 0) {
-      const ids = stranded.map((row) => `#${row.id}`).join(", ");
-      return {
-        scope: "imports.health",
-        status: "error",
-        message: `${stranded.length} completed download(s) are waiting for disk admission and no import is running: ${ids}`,
-        details,
-      };
-    }
     if (stale.length > 0) {
       return {
         scope: "imports.health",
         status: "error",
         message: `${stale.length} import(s) have remained active beyond the stale threshold`,
+        details,
+      };
+    }
+    if (stranded.length > 0) {
+      const ids = stranded.map((row) => `#${row.id}`).join(", ");
+      const blocker = CommandQueueManager.importBlocker();
+      return {
+        scope: "imports.health",
+        status: blocker?.running ? "ok" : "error",
+        message: blocker
+          ? `${stranded.length} completed download(s) wait to be imported. ${blocker.reason}: ${ids}`
+          : `${stranded.length} completed download(s) are waiting for disk admission and no import is running: ${ids}`,
         details,
       };
     }

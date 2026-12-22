@@ -169,6 +169,17 @@ export class CommandManager {
         return { canStart: true };
     }
 
+    /** Name of a running command that changes library files. */
+    static runningLibraryFileWriter(): string | null {
+        const started = db.prepare("SELECT name, progress_phase FROM commands WHERE status = 'started'")
+            .all() as Array<{ name: string; progress_phase: string | null }>;
+        const writer = started.find((job) => {
+            if ((DOWNLOAD_COMMAND_NAMES as readonly string[]).includes(job.name)) return job.progress_phase === "importing";
+            return commandWritesLibraryFiles(this.getDefinition(job.name));
+        });
+        return writer ? this.getDefinition(writer.name).name : null;
+    }
+
     /**
      * Get command definition by job type
      */
