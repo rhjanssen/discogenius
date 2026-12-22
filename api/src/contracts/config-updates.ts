@@ -76,6 +76,7 @@ const METADATA_UPDATE_KEYS = [
   "save_nfo",
   "embed_album_review",
   "enable_fingerprinting",
+  "enable_discovery",
   "write_tidal_url",
   "mark_explicit",
   "upc_target",

@@ -1,0 +1,55 @@
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { DiscoverAlbumContract, PopularMusicContract } from "@contracts/discover";
+import { api } from "@/services/api";
+import DiscoverPage from "./DiscoverPage";
+
+const album = (mbid: string): DiscoverAlbumContract => ({
+  mbid, title: `Album ${mbid}`, artistName: "Bastille", artistMbid: "bastille", releaseDate: "2026-12-01", type: "Album", cover: null, monitored: false,
+});
+
+function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContract) {
+  vi.spyOn(api, "getFollowedReleases").mockResolvedValue({ recent, upcoming: [] });
+  vi.spyOn(api, "getPopularMusic").mockResolvedValue(popular);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <FluentProvider theme={webLightTheme}><MemoryRouter><DiscoverPage /></MemoryRouter></FluentProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => { vi.restoreAllMocks(); });
+
+it("adds an album or an artist only when you ask for it", async () => {
+  const monitorAlbum = vi.spyOn(api, "monitorAlbum").mockResolvedValue(undefined);
+  const monitorArtist = vi.spyOn(api, "monitorArtist").mockResolvedValue(undefined);
+  renderPage([album("1")], {
+    enabled: true, freshReleases: [], albums: [album("2")],
+    artists: [{ mbid: "a", name: "Bakermat", followed: false }, { mbid: "b", name: "Bastille", followed: true }],
+  });
+
+  const popular = await screen.findByRole("region", { name: "Popular albums" });
+  expect(within(popular).getByRole("link", { name: /Album 2/ })).toHaveAttribute("href", "/album/2");
+  expect(monitorAlbum).not.toHaveBeenCalled();
+  fireEvent.click(within(popular).getByRole("button", { name: /monitor/i }));
+  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("2", { allLibraries: true }));
+
+  expect(screen.queryByRole("button", { name: "Monitor Bastille" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Monitor Bakermat" }));
+  await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("a", expect.anything(), "Bakermat"));
+});
+
+it("still shows your own artists when ListenBrainz does not answer", async () => {
+  renderPage([album("1")], { enabled: true, freshReleases: null, albums: null, artists: null });
+  expect(await screen.findByRole("region", { name: "New from your artists" })).toBeInTheDocument();
+  expect(await screen.findByText(/some lists are missing/)).toBeInTheDocument();
+});
+
+it("does not mention ListenBrainz when it is switched off", async () => {
+  renderPage([], { enabled: false, freshReleases: null, albums: null, artists: null });
+  expect(await screen.findByText("Nothing new yet")).toBeInTheDocument();
+  expect(screen.queryByText(/could not be reached/)).toBeNull();
+});

@@ -5,6 +5,7 @@ import {
     Radio,
     RadioGroup,
     Spinner,
+    Switch,
     Text,
     makeStyles,
     tokens,
@@ -24,6 +25,8 @@ export interface MetadataSourceSettingsSectionProps {
     onUpdateCatalog: (updates: Partial<CatalogConfigContract>) => void | Promise<void>;
     onHostChange: (host: string) => void;
     onTestConnection: () => void;
+    discoveryEnabled: boolean;
+    onDiscoveryChange: (enabled: boolean) => void;
 }
 
 const MEDIA = {
@@ -85,6 +88,7 @@ const useStyles = makeStyles({
         gap: tokens.spacingVerticalNone,
         flex: 1,
     },
+    discovery: { width: "100%", justifyContent: "space-between" },
     mutedText: {
         color: tokens.colorNeutralForeground2,
     },
@@ -96,6 +100,8 @@ export const MetadataSourceSettingsSection = ({
     onUpdateCatalog,
     onHostChange,
     onTestConnection,
+    discoveryEnabled,
+    onDiscoveryChange,
 }: MetadataSourceSettingsSectionProps) => {
     const styles = useStyles();
     const metadataSource = catalogConfig?.source ?? "servarr";
@@ -177,6 +183,22 @@ export const MetadataSourceSettingsSection = ({
                         </Button>
                     </div>
                 ) : null}
+            </SettingsCard>
+            <SettingsCard>
+                <Switch
+                    className={styles.discovery}
+                    checked={discoveryEnabled}
+                    onChange={(_, data) => onDiscoveryChange(data.checked)}
+                    label={(
+                        <div className={styles.qualityContent}>
+                            <Text weight="semibold">Popular music on Discover</Text>
+                            <Text size={200} className={styles.mutedText}>
+                                Load new and popular music from ListenBrainz. Nothing about your library is sent.
+                            </Text>
+                        </div>
+                    )}
+                    labelPosition="before"
+                />
             </SettingsCard>
         </SettingsSection>
     );

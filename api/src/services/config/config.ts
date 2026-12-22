@@ -130,6 +130,7 @@ export interface MetadataConfig {
   save_nfo: boolean;
   embed_album_review?: boolean;
   enable_fingerprinting: boolean;
+  enable_discovery: boolean;           // Popular and new music from ListenBrainz on the Discover page
   write_tidal_url: boolean;
   mark_explicit: boolean;
   upc_target: "UPC" | "EAN" | "BARCODE";
@@ -357,6 +358,7 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     save_nfo: true,
     embed_album_review: true,
     enable_fingerprinting: true,
+    enable_discovery: true,
     write_tidal_url: false,
     mark_explicit: true,
     upc_target: "BARCODE",
@@ -471,6 +473,7 @@ function normalizeMetadataConfig(raw?: Partial<MetadataConfig>): MetadataConfig 
     save_nfo: raw?.save_nfo ?? DEFAULT_CONFIG.metadata.save_nfo,
     embed_album_review: raw?.embed_album_review ?? DEFAULT_CONFIG.metadata.embed_album_review,
     enable_fingerprinting: raw?.enable_fingerprinting ?? DEFAULT_CONFIG.metadata.enable_fingerprinting,
+    enable_discovery: raw?.enable_discovery ?? DEFAULT_CONFIG.metadata.enable_discovery,
     write_tidal_url: raw?.write_tidal_url ?? DEFAULT_CONFIG.metadata.write_tidal_url,
     mark_explicit: raw?.mark_explicit ?? DEFAULT_CONFIG.metadata.mark_explicit,
     upc_target: raw?.upc_target ?? DEFAULT_CONFIG.metadata.upc_target,
