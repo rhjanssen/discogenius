@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite } from "../../database.js";
 import type {
   RecordingWorkLink,
   RelationshipBundle,
@@ -8,12 +8,6 @@ import type {
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 
 const BATCH = 100;
-
-function chunks(ids: string[]): string[][] {
-  const out: string[][] = [];
-  for (let index = 0; index < ids.length; index += BATCH) out.push(ids.slice(index, index + BATCH));
-  return out;
-}
 
 export type CreditSnapshot = {
   known: Set<string>;
@@ -150,23 +144,23 @@ function prepareRelationshipStatements(db: Database.Database) {
   const recordingId = db.prepare(`SELECT id FROM Recordings WHERE mbid = ?`);
   const editionId = db.prepare(`SELECT id FROM AlbumEditions WHERE mbid = ?`);
   const deleteRecordingCredits = db.prepare(
-    `DELETE FROM CatalogRelationshipCredits WHERE scope = 'recording' AND recording_id IN ${SQL_JSON_LIST}`,
+    `DELETE FROM CatalogRelationshipCredits WHERE scope = 'recording' AND recording_id = ?`,
   );
   const deleteRecordingWorks = db.prepare(
-    `DELETE FROM RecordingWorks WHERE recording_id IN ${SQL_JSON_LIST}`,
+    `DELETE FROM RecordingWorks WHERE recording_id = ?`,
   );
-  const updateRecordings = db.prepare(
-    `UPDATE Recordings SET relationship_credits_at = CURRENT_TIMESTAMP WHERE id IN ${SQL_JSON_LIST}`,
+  const updateRecording = db.prepare(
+    `UPDATE Recordings SET relationship_credits_at = CURRENT_TIMESTAMP WHERE id = ?`,
   );
   const insertWork = db.prepare(`
     INSERT OR REPLACE INTO RecordingWorks (recording_id, work_mbid, work_title, link_order, instrumental)
     VALUES (?, ?, ?, ?, ?)
   `);
   const deleteWorkCredits = db.prepare(
-    `DELETE FROM CatalogRelationshipCredits WHERE scope = 'work' AND work_mbid IN ${SQL_JSON_LIST}`,
+    `DELETE FROM CatalogRelationshipCredits WHERE scope = 'work' AND work_mbid = ?`,
   );
   const deleteReleaseCredits = db.prepare(
-    `DELETE FROM CatalogRelationshipCredits WHERE scope = 'release' AND edition_id IN ${SQL_JSON_LIST}`,
+    `DELETE FROM CatalogRelationshipCredits WHERE scope = 'release' AND edition_id = ?`,
   );
 
   const writeCredit = (credit: RelationshipCredit, recording: number | null, edition: number | null): void => {
@@ -191,7 +185,7 @@ function prepareRelationshipStatements(db: Database.Database) {
     editionId,
     deleteRecordingCredits,
     deleteRecordingWorks,
-    updateRecordings,
+    updateRecording,
     insertWork,
     deleteWorkCredits,
     deleteReleaseCredits,
@@ -200,110 +194,43 @@ function prepareRelationshipStatements(db: Database.Database) {
 }
 
 /**
- * Asynchronously apply relationship credit refresh, taking the SQLite write gate
- * per batch instead of across the entire refresh, and yielding to the event loop
- * between batches so peer writers (heartbeats, imports, downloads) are not starved.
+ * Replace the stored relationship credits with what the provider sent, in
+ * short write chunks.
  *
  * A null bundle means the provider did not supply relationships (WS): keep
  * the stored rows. An empty credit list for a queried MBID clears them.
  * Does not insert ArtistMetadata rows.
  */
-export async function applyRelationshipRefreshAsync(
-  db: Database.Database,
-  bundle: RelationshipBundle | null,
-): Promise<void> {
+export async function applyRelationshipRefreshAsync(bundle: RelationshipBundle | null): Promise<void> {
   if (!bundle) return;
-  const {
-    recordingId,
-    editionId,
-    deleteRecordingCredits,
-    deleteRecordingWorks,
-    updateRecordings,
-    insertWork,
-    deleteWorkCredits,
-    deleteReleaseCredits,
-    writeCredit,
-  } = prepareRelationshipStatements(db);
+  const statements = prepareRelationshipStatements(db);
   const { recordingCreditsByMbid, workCreditsByMbid, releaseCreditsByMbid, worksByRecordingMbid } =
     groupCreditsAndWorks(bundle);
+  const present = (mbids: string[], select: Database.Statement) => mbids.flatMap((value) => {
+    const mbid = value.trim().toLowerCase();
+    const row = select.get(mbid) as { id: number } | undefined;
+    return row ? [{ mbid, id: row.id }] : [];
+  });
 
-  const recordingChunks = chunks(bundle.queriedRecordingMbids);
-  for (let i = 0; i < recordingChunks.length; i++) {
-    const batch = recordingChunks[i];
-    const present = batch.flatMap((mbid) => {
-      const normalized = mbid.trim().toLowerCase();
-      const row = recordingId.get(normalized) as { id: number } | undefined;
-      return row ? [{ mbid: normalized, id: row.id }] : [];
-    });
-    if (present.length > 0) {
-      const idJson = jsonList(present.map((row) => row.id));
-      await withSqliteWriteGate(() => {
-        db.transaction(() => {
-          deleteRecordingCredits.run(idJson);
-          deleteRecordingWorks.run(idJson);
-          updateRecordings.run(idJson);
-          for (const item of present) {
-            const credits = recordingCreditsByMbid.get(item.mbid);
-            if (credits) {
-              for (const credit of credits) writeCredit(credit, item.id, null);
-            }
-            const works = worksByRecordingMbid.get(item.mbid);
-            if (works) {
-              for (const work of works) {
-                if (!work.workMbid || !work.title) continue;
-                insertWork.run(item.id, work.workMbid, work.title, work.order, work.instrumental ? 1 : 0);
-              }
-            }
-          }
-        })();
-      }, "servarr:relationship-credits");
+  await runGatedChunkedWrite(present(bundle.queriedRecordingMbids, statements.recordingId), ({ mbid, id }) => {
+    statements.deleteRecordingCredits.run(id);
+    statements.deleteRecordingWorks.run(id);
+    statements.updateRecording.run(id);
+    for (const credit of recordingCreditsByMbid.get(mbid) ?? []) statements.writeCredit(credit, id, null);
+    for (const work of worksByRecordingMbid.get(mbid) ?? []) {
+      if (!work.workMbid || !work.title) continue;
+      statements.insertWork.run(id, work.workMbid, work.title, work.order, work.instrumental ? 1 : 0);
     }
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
+  }, BATCH, "servarr:relationship-credits");
 
   const workMbids = [...new Set(bundle.works.map((work) => work.workMbid.trim().toLowerCase()).filter(Boolean))];
-  const workChunks = chunks(workMbids);
-  for (let i = 0; i < workChunks.length; i++) {
-    const batch = workChunks[i];
-    const idJson = jsonList(batch);
-    await withSqliteWriteGate(() => {
-      db.transaction(() => {
-        deleteWorkCredits.run(idJson);
-        for (const workMbid of batch) {
-          const credits = workCreditsByMbid.get(workMbid);
-          if (credits) {
-            for (const credit of credits) writeCredit(credit, null, null);
-          }
-        }
-      })();
-    }, "servarr:relationship-credits");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
+  await runGatedChunkedWrite(workMbids, (workMbid) => {
+    statements.deleteWorkCredits.run(workMbid);
+    for (const credit of workCreditsByMbid.get(workMbid) ?? []) statements.writeCredit(credit, null, null);
+  }, BATCH, "servarr:relationship-credits");
 
-  const releaseChunks = chunks(bundle.queriedReleaseMbids);
-  for (let i = 0; i < releaseChunks.length; i++) {
-    const batch = releaseChunks[i];
-    const present = batch.flatMap((mbid) => {
-      const normalized = mbid.trim().toLowerCase();
-      const row = editionId.get(normalized) as { id: number } | undefined;
-      return row ? [{ mbid: normalized, id: row.id }] : [];
-    });
-    if (present.length > 0) {
-      const idJson = jsonList(present.map((row) => row.id));
-      await withSqliteWriteGate(() => {
-        db.transaction(() => {
-          deleteReleaseCredits.run(idJson);
-          for (const item of present) {
-            const credits = releaseCreditsByMbid.get(item.mbid);
-            if (credits) {
-              for (const credit of credits) writeCredit(credit, null, item.id);
-            }
-          }
-        })();
-      }, "servarr:relationship-credits");
-    }
-    if (i < releaseChunks.length - 1) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-  }
+  await runGatedChunkedWrite(present(bundle.queriedReleaseMbids, statements.editionId), ({ mbid, id }) => {
+    statements.deleteReleaseCredits.run(id);
+    for (const credit of releaseCreditsByMbid.get(mbid) ?? []) statements.writeCredit(credit, null, id);
+  }, BATCH, "servarr:relationship-credits");
 }

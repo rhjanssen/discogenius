@@ -28,7 +28,7 @@ import {
 } from "../../test-support/active-schema-fixture.js";
 const { tempDir } = prepareActiveSchemaEnv("manual-edition-coverage");
 
-const { LibraryCurationService } = await import("./library-curation-service.js");
+const { curateLibrary } = await import("../../test-support/curate-library.js");
 
 const { db, dbModule } = await openActiveSchemaDb();
 
@@ -193,7 +193,7 @@ function chooseStandardManually(options: { locked: boolean }): void {
 }
 
 function curate(curationVersion = 2): void {
-  new LibraryCurationService(db).curateLibrary({
+  curateLibrary(db, {
     libraryId: LIBRARY_ID,
     curationVersion,
     acquisitionPlannerVersion: 1,

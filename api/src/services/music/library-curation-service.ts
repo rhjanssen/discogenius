@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { emitLibraryUpdated } from "../commands/app-events.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { getConfigSection } from "../config/config.js";
 import {
   comparePrimaryEditionCandidates,
@@ -128,6 +128,32 @@ export interface EvaluatedEditionPlanSummary {
     quality_tier: string;
   } | null;
   sourceItemByRecording: Map<number, number>;
+}
+
+interface CurationInput {
+  libraryId: number;
+  providerPriority: string[];
+  curationVersion: number;
+  /** Curate only these LibraryArtists. Omit for the whole library. */
+  scope?: { libraryArtistIds: readonly number[] };
+  /** Plan summaries from `evaluateCandidatePlansAsync`. Omit to evaluate here. */
+  precomputedPlans?: ReadonlyMap<number, EvaluatedEditionPlanSummary>;
+}
+
+/** Everything `applyCuration` needs to write one decision. */
+export interface CurationPass {
+  libraryId: number;
+  curationVersion: number;
+  result: LibraryCurationResult;
+  releaseGroupIdByReleaseId: ReadonlyMap<number, number>;
+  scopes: readonly LibraryReleaseScopeInput[];
+  reasonByEditionId: ReadonlyMap<number, string>;
+  scopedLibraryArtistIds?: readonly number[];
+  evaluatedEditionIds: readonly number[];
+  userDecisions: string;
+  staleFileEditionIds: ReadonlySet<number>;
+  /** Albums that were monitored and may leave; null while automatic curation is off. */
+  replaceableReleaseGroups: ReadonlyArray<{ releaseGroupId: number; replacementTitle: string | null }> | null;
 }
 
 export class LibraryCurationService {
@@ -393,22 +419,77 @@ export class LibraryCurationService {
     }
   }
 
-  curateLibrary(input: {
-    libraryId: number;
-    providerPriority: string[];
-    acquisitionPlannerVersion: number;
-    curationVersion: number;
-    /** Curate only these LibraryArtists. Omit for the whole library. */
-    scope?: { libraryArtistIds: readonly number[] };
-    /**
-     * "caller": the caller evaluated candidate plans read-only before taking
-     * the write gate (passed via `precomputedPlans`) and persists plans for
-     * `selectedEditionIds` afterwards, each under its own short write gate.
-     */
-    planning?: "inline" | "caller";
-    /** Read-only plan summaries pre-evaluated outside the write gate. */
-    precomputedPlans?: ReadonlyMap<number, EvaluatedEditionPlanSummary>;
-  }): LibraryCurationResult {
+  /** The user's decisions and settings a curation decision was based on. */
+  private userDecisions(libraryId: number): string {
+    const rows = [
+      "SELECT release_group_id FROM LibraryAlbums WHERE library_id = ? AND locked = 1 ORDER BY 1",
+      "SELECT edition_id, representative FROM LibraryEditions WHERE library_id = ? AND selection_mode = 'manual' ORDER BY 1",
+      "SELECT id, credited_scope FROM LibraryArtists WHERE library_id = ? AND policy IN ('all', 'new') ORDER BY 1",
+      "SELECT enabled, quality_profile_id FROM Libraries WHERE id = ?",
+    ].map((sql) => this.db.prepare(sql).raw().all(libraryId));
+    return JSON.stringify([
+      rows,
+      [...excludedReleaseGroupIds(this.db, libraryId)].sort(),
+      [...excludedEditionIds(this.db, libraryId)].sort(),
+      getConfigSection("filtering"),
+    ]);
+  }
+
+  /**
+   * Whether a decision still fits the database. It was made without the write
+   * gate, so meanwhile the user may have chosen something else, an import may
+   * have added files, or a refresh may have removed or moved an edition.
+   */
+  isCurrent(pass: CurationPass): boolean {
+    if (pass.userDecisions !== this.userDecisions(pass.libraryId)) return false;
+    const groups = new Map((this.db.prepare(`SELECT id, release_group_id FROM AlbumEditions WHERE id IN ${SQL_JSON_LIST}`)
+      .raw().all(jsonList(pass.result.selectedEditionIds)) as Array<[number, number]>));
+    if (pass.result.selectedEditionIds.some((id) => groups.get(id) !== pass.releaseGroupIdByReleaseId.get(id))) return false;
+    const stale = this.staleFileEditions(pass.libraryId, pass.scopedLibraryArtistIds ? pass.evaluatedEditionIds : null);
+    return stale.every((row) => pass.staleFileEditionIds.has(row.edition_id));
+  }
+
+  /**
+   * File-owning automatic editions whose accepted matches predate the current
+   * matcher. `editionIds` null means the whole library; a scoped pass must not
+   * scan every TrackFile once per artist.
+   */
+  private staleFileEditions(libraryId: number, editionIds: readonly number[] | null): Array<{
+    edition_id: number;
+    release_group_id: number;
+    title: string;
+  }> {
+    return this.db.prepare(`
+      SELECT DISTINCT file.album_edition_id AS edition_id,
+             edition.release_group_id AS release_group_id,
+             edition.title AS title
+      FROM TrackFiles file
+      JOIN AlbumEditions edition ON edition.id = file.album_edition_id
+      JOIN LibraryEditions monitored
+        ON monitored.library_id = file.library_id
+       AND monitored.edition_id = file.album_edition_id
+       AND monitored.selection_mode = 'auto'
+      WHERE file.library_id = ?
+        AND file.album_edition_id ${editionIds ? `IN ${SQL_JSON_LIST}` : "IS NOT NULL"}
+        AND EXISTS (
+          SELECT 1
+          FROM Tracks track
+          JOIN ProviderTrackMatches match
+            ON match.track_id = track.id
+           AND match.match_state = 'accepted'
+           AND match.decision_source = 'automatic'
+           AND match.matcher_version < ?
+          WHERE track.album_edition_id = file.album_edition_id
+        )
+    `).all(
+      libraryId,
+      ...(editionIds ? [jsonList(editionIds)] : []),
+      PROVIDER_TRACK_MATCHER_VERSION,
+    ) as Array<{ edition_id: number; release_group_id: number; title: string }>;
+  }
+
+  /** Work out what this pass would monitor. Reads only, so it needs no write gate. */
+  decideCuration(input: CurationInput): CurationPass | null {
     const library = this.db.prepare(`
       SELECT library.id, quality.allowed_source_formats
       FROM Libraries library
@@ -417,12 +498,13 @@ export class LibraryCurationService {
     `).get(input.libraryId) as LibraryPolicyRow | undefined;
     if (!library) throw new Error(`Library ${input.libraryId} does not exist`);
     const timer = createCurationPhaseTimer();
+    const userDecisions = this.userDecisions(input.libraryId);
 
     const filtering = getConfigSection("filtering");
     const requireProviderAvailability = filtering.require_provider_availability !== false;
     const selection = this.selectCandidateEditions(input, filtering);
     if (!selection) {
-      return emptyCurationResult();
+      return null;
     }
     const { scopedArtistIds, libraryArtists, candidateScopes, evaluatedEditions } = selection;
     const evaluatedEditionIds = evaluatedEditions.map((release) => release.edition_id);
@@ -482,7 +564,6 @@ export class LibraryCurationService {
       }
     }
 
-    const planInline = input.planning !== "caller";
     // Evaluate candidate plans read-only in memory — never persist
     // AcquisitionPlans for the ~97% of candidate editions curation does not
     // select. Selected editions get persisted plans after the decision lands.
@@ -629,67 +710,11 @@ export class LibraryCurationService {
     // File-owning editions whose accepted automatic matches predate the
     // current matcher stay monitored, but they are not coverage. Planning
     // without them lets a current edition keep the recordings; the stale
-    // edition is put back afterwards. Scope to candidate editions when curating
-    // specific artists so an ApplyCuration pass does not rescan every TrackFile
-    // in the library once per artist.
-    const candidateEditionIdList = [...candidateScopes.keys()];
-    const staleFileEditions = scopedArtistIds
-      ? (candidateEditionIdList.length === 0
-          ? []
-          : chunked(candidateEditionIdList, 800).flatMap((chunk) => this.db.prepare(`
-              SELECT DISTINCT file.album_edition_id AS edition_id,
-                     edition.release_group_id AS release_group_id,
-                     edition.title AS title
-              FROM TrackFiles file
-              JOIN AlbumEditions edition ON edition.id = file.album_edition_id
-              JOIN LibraryEditions monitored
-                ON monitored.library_id = file.library_id
-               AND monitored.edition_id = file.album_edition_id
-               AND monitored.selection_mode = 'auto'
-              WHERE file.library_id = ?
-                AND file.album_edition_id IN (${chunk.map(() => "?").join(",")})
-                AND EXISTS (
-                  SELECT 1
-                  FROM Tracks track
-                  JOIN ProviderTrackMatches match
-                    ON match.track_id = track.id
-                   AND match.match_state = 'accepted'
-                   AND match.decision_source = 'automatic'
-                   AND match.matcher_version < ?
-                  WHERE track.album_edition_id = file.album_edition_id
-                )
-            `).all(input.libraryId, ...chunk, PROVIDER_TRACK_MATCHER_VERSION) as Array<{
-              edition_id: number;
-              release_group_id: number;
-              title: string;
-            }>))
-      : this.db.prepare(`
-          SELECT DISTINCT file.album_edition_id AS edition_id,
-                 edition.release_group_id AS release_group_id,
-                 edition.title AS title
-          FROM TrackFiles file
-          JOIN AlbumEditions edition ON edition.id = file.album_edition_id
-          JOIN LibraryEditions monitored
-            ON monitored.library_id = file.library_id
-           AND monitored.edition_id = file.album_edition_id
-           AND monitored.selection_mode = 'auto'
-          WHERE file.library_id = ?
-            AND file.album_edition_id IS NOT NULL
-            AND EXISTS (
-              SELECT 1
-              FROM Tracks track
-              JOIN ProviderTrackMatches match
-                ON match.track_id = track.id
-               AND match.match_state = 'accepted'
-               AND match.decision_source = 'automatic'
-               AND match.matcher_version < ?
-              WHERE track.album_edition_id = file.album_edition_id
-            )
-        `).all(input.libraryId, PROVIDER_TRACK_MATCHER_VERSION) as Array<{
-          edition_id: number;
-          release_group_id: number;
-          title: string;
-        }>;
+    // edition is put back afterwards.
+    const staleFileEditions = this.staleFileEditions(
+      input.libraryId,
+      scopedArtistIds ? evaluatedEditionIds : null,
+    );
     const staleFileEditionIds = new Set(staleFileEditions.map((row) => row.edition_id));
 
     for (const libraryArtist of libraryArtists) {
@@ -904,74 +929,70 @@ export class LibraryCurationService {
     }
 
     const monitoredGroupsBefore = new Set(monitoredEditionRows.map((row) => row.release_group_id));
-    timer.phase("persist", () => this.repository.replaceAutomaticCuration({
+    const candidatesByGroup = new Map<number, CurationEditionCandidate[]>();
+    for (const candidate of allCandidates) {
+      candidatesByGroup.set(candidate.releaseGroupId, [
+        ...(candidatesByGroup.get(candidate.releaseGroupId) ?? []),
+        candidate,
+      ]);
+    }
+    const representatives = allCandidates.filter((candidate) =>
+      reconciledRepresentativeMap.get(candidate.releaseGroupId) === candidate.editionId);
+    timer.report(`library ${input.libraryId}: ${evaluatedEditions.length} edition(s)`);
+    return {
       libraryId: input.libraryId,
+      curationVersion: input.curationVersion,
       result: combinedResult,
       releaseGroupIdByReleaseId,
       scopes: selectedScopes,
-      curationVersion: input.curationVersion,
       reasonByEditionId,
       scopedLibraryArtistIds: scopedArtistIds ?? undefined,
-    }));
-
-    if (redundancyEnabled) {
-      const stillMonitored = new Set(
-        evaluatedReleaseGroupIds.length === 0
-          ? []
-          : chunked(evaluatedReleaseGroupIds, 800).flatMap((chunk) => (this.db.prepare(`
-              SELECT release_group_id FROM LibraryAlbums
-              WHERE library_id = ? AND release_group_id IN (${chunk.map(() => "?").join(",")})
-            `).all(input.libraryId, ...chunk) as Array<{ release_group_id: number }>).map((row) => row.release_group_id)),
-      );
-      const candidateGroups = new Set(allCandidates.map((candidate) => candidate.releaseGroupId));
-      const replaced: Array<{ releaseGroupId: number; replacementTitle: string | null }> = [];
-      for (const releaseGroupId of monitoredGroupsBefore) {
-        if (stillMonitored.has(releaseGroupId) || !candidateGroups.has(releaseGroupId)) continue;
-        if (excludedReleaseGroupIdsSet.has(releaseGroupId)) continue;
-        replaced.push({
-          releaseGroupId,
-          replacementTitle: replacementTitleFor(
+      evaluatedEditionIds,
+      userDecisions,
+      staleFileEditionIds,
+      replaceableReleaseGroups: redundancyEnabled
+        ? [...monitoredGroupsBefore]
+          .filter((id) => candidatesByGroup.has(id)
+            && !reconciledRepresentativeMap.has(id)
+            && !excludedReleaseGroupIdsSet.has(id))
+          .map((releaseGroupId) => ({
             releaseGroupId,
-            allCandidates,
-            reconciledRepresentativeMap,
-            editionTitleById,
-          ),
-        });
-      }
+            replacementTitle: replacementTitleFor(
+              candidatesByGroup.get(releaseGroupId)!,
+              representatives,
+              editionTitleById,
+            ),
+          }))
+        : null,
+    };
+  }
+
+  /** Persist a decision. The caller holds the write gate. */
+  applyCuration(pass: CurationPass): void {
+    this.repository.replaceAutomaticCuration(pass);
+    if (pass.replaceableReleaseGroups) {
+      const stillMonitored = new Set((this.db.prepare(`
+        SELECT release_group_id FROM LibraryAlbums
+        WHERE library_id = ? AND release_group_id IN ${SQL_JSON_LIST}
+      `).all(
+        pass.libraryId,
+        jsonList(pass.replaceableReleaseGroups.map((group) => group.releaseGroupId)),
+      ) as Array<{ release_group_id: number }>).map((row) => row.release_group_id));
       syncCurationOutcomes(
         this.db,
-        input.libraryId,
-        combinedResult.selectedReleaseGroupIds,
-        replaced,
+        pass.libraryId,
+        pass.result.selectedReleaseGroupIds,
+        pass.replaceableReleaseGroups.filter((group) => !stillMonitored.has(group.releaseGroupId)),
       );
     }
 
     // Remove any stale persisted plans for candidate editions curation left
     // unmonitored (and not pinned by an active download), keeping
     // AcquisitionPlans proportional to LibraryEditions.
-    this.discardUnselectedPlans(input.libraryId, evaluatedEditionIds, selectedEditionIdsSet);
-
-    timer.report(`library ${input.libraryId}: ${evaluatedEditions.length} edition(s)`);
-    if (!planInline) return combinedResult;
-
-    for (const editionId of combinedResult.selectedEditionIds) {
-      timer.phase("replan-selected", () => this.acquisitionPlanning.compute({
-        libraryId: input.libraryId,
-        editionId,
-        providerPriority: input.providerPriority,
-        plannerVersion: input.acquisitionPlannerVersion,
-      }));
-    }
-
-    emitLibraryUpdated({
-      reason: "library-curated",
-      libraryIds: [input.libraryId],
-    });
-
-    return combinedResult;
+    this.discardUnselectedPlans(pass.libraryId, pass.evaluatedEditionIds, new Set(pass.result.selectedEditionIds));
   }
 
-  /** The editions a `curateLibrary` call with the same library and scope evaluates. */
+  /** The editions `decideCuration` with the same library and scope evaluates. */
   candidateEditionIds(input: { libraryId: number; scope?: { libraryArtistIds: readonly number[] } }): number[] {
     const selection = this.selectCandidateEditions(input, getConfigSection("filtering"));
     return selection ? selection.evaluatedEditions.map((release) => release.edition_id) : [];
@@ -1022,27 +1043,20 @@ function secondaryTypeRankFor(raw: string | null): number {
   return 0;
 }
 
+/** The selected album that shares most with an album that leaves. */
 function replacementTitleFor(
-  releaseGroupId: number,
-  candidates: readonly CurationEditionCandidate[],
-  representatives: ReadonlyMap<number, number>,
+  leaving: readonly CurationEditionCandidate[],
+  representatives: readonly CurationEditionCandidate[],
   editionTitleById: ReadonlyMap<number, string>,
 ): string | null {
-  const dropped = new Set<number>();
-  for (const candidate of candidates) {
-    if (candidate.releaseGroupId !== releaseGroupId) continue;
-    for (const unitId of candidate.attainableUnitIds) dropped.add(unitId);
-  }
+  const dropped = new Set(leaving.flatMap((candidate) => [...candidate.attainableUnitIds]));
   let best: { title: string; overlap: number } | null = null;
-  for (const [otherGroupId, editionId] of representatives) {
-    if (otherGroupId === releaseGroupId) continue;
-    const candidate = candidates.find((item) => item.editionId === editionId);
-    if (!candidate) continue;
+  for (const candidate of representatives) {
     let overlap = 0;
     for (const unitId of candidate.attainableUnitIds) {
       if (dropped.has(unitId)) overlap += 1;
     }
-    const title = editionTitleById.get(editionId);
+    const title = editionTitleById.get(candidate.editionId);
     if (!title || overlap === 0) continue;
     if (!best || overlap > best.overlap) best = { title, overlap };
   }

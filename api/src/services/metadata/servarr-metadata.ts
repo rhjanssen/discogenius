@@ -1321,7 +1321,7 @@ export class ServarrMetadataService {
     try {
       const bundle = await provider.getRelationshipBundle(recordings, releases);
       const { applyRelationshipRefreshAsync } = await import("./relationship-credit-store.js");
-      await applyRelationshipRefreshAsync(db, bundle);
+      await applyRelationshipRefreshAsync(bundle);
     } catch (error) {
       console.warn(`[Catalog] Relationship credits were not refreshed: ${error instanceof Error ? error.message : error}`);
     }

@@ -228,21 +228,15 @@ function qualifiersIn(fragment: string): string[] {
   // of them: "live, 5.1 mix" is a live performance in surround, and returning
   // early on the format loses the `live` that makes it a different performance.
   // 1,261 corpus recordings carry both.
-  let rest = fragment;
+  // The surrounding spaces keep "edit" from matching inside "editorial".
+  let rest = ` ${fragment} `;
   for (const qualifier of MIX_FORMAT_QUALIFIERS) {
-    const pattern = new RegExp(`(^| )${qualifier}( |$)`, "g");
-    if (!pattern.test(rest)) continue;
+    if (!rest.includes(` ${qualifier} `)) continue;
     found.push(qualifier);
-    rest = rest.replace(new RegExp(`(^| )${qualifier}( |$)`, "g"), " ").trim();
+    rest = rest.split(` ${qualifier} `).join(" ");
   }
-  for (const qualifier of PERFORMANCE_QUALIFIERS) {
-    // Word-boundary match so "edit" does not fire inside "editorial".
-    const pattern = new RegExp(`(^| )${qualifier.replace(/ /g, " ")}( |$)`);
-    if (pattern.test(rest)) found.push(qualifier);
-  }
-  for (const qualifier of NEUTRAL_QUALIFIERS) {
-    const pattern = new RegExp(`(^| )${qualifier.replace(/ /g, " ")}( |$)`);
-    if (pattern.test(rest)) found.push(qualifier);
+  for (const qualifier of [...PERFORMANCE_QUALIFIERS, ...NEUTRAL_QUALIFIERS]) {
+    if (rest.includes(` ${qualifier} `)) found.push(qualifier);
   }
   return found;
 }
@@ -446,6 +440,12 @@ interface CandidateEdge {
   kind: CoverageEvidenceKind;
 }
 
+function append(lists: Map<string, number[]>, key: string, id: number): void {
+  const list = lists.get(key);
+  if (list) list.push(id);
+  else lists.set(key, [id]);
+}
+
 /**
  * Resolve coverage units for exactly the Recordings handed in.
  *
@@ -504,9 +504,7 @@ export function resolveCoverageUnits(
     for (const raw of recording.isrcs || []) {
       const isrc = normalizeIsrc(raw);
       if (!isrc) continue;
-      const list = byIsrc.get(isrc) || [];
-      list.push(recording.recordingId);
-      byIsrc.set(isrc, list);
+      append(byIsrc, isrc, recording.recordingId);
     }
   }
   for (const list of byIsrc.values()) {
@@ -523,16 +521,15 @@ export function resolveCoverageUnits(
   const maskedIds: number[] = [];
   for (const recording of byId.values()) {
     if (recording.lengthMs == null || !Number.isFinite(Number(recording.lengthMs))) continue;
-    const version = classifyRecordingVersion(recording.title, recording.disambiguation);
-    if (!version.baseTitle) continue;
-    const qualifierKey = [...performanceQualifiers(version)].sort().join(",");
+    const { baseTitle, versionKey } = factsById.get(recording.recordingId)!;
+    if (!baseTitle) continue;
 
-    const exactKey = `${version.baseTitle} ${qualifierKey}`;
-    byTitle.set(exactKey, [...(byTitle.get(exactKey) ?? []), recording.recordingId]);
+    const exactKey = `${baseTitle} ${versionKey}`;
+    append(byTitle, exactKey, recording.recordingId);
 
-    const shapeKey = `${titleBucketKey(version.baseTitle)} ${qualifierKey}`;
-    byShape.set(shapeKey, [...(byShape.get(shapeKey) ?? []), recording.recordingId]);
-    if (version.baseTitle.includes("#")) maskedIds.push(recording.recordingId);
+    const shapeKey = `${titleBucketKey(baseTitle)} ${versionKey}`;
+    append(byShape, shapeKey, recording.recordingId);
+    if (baseTitle.includes("#")) maskedIds.push(recording.recordingId);
   }
   for (const list of byTitle.values()) {
     const unique = [...new Set(list)].sort((a, b) => a - b);
@@ -544,9 +541,8 @@ export function resolveCoverageUnits(
   }
   // A masked spelling reaches its unmasked twin only through the shape bucket.
   for (const maskedId of maskedIds) {
-    const recording = byId.get(maskedId)!;
-    const version = classifyRecordingVersion(recording.title, recording.disambiguation);
-    const shapeKey = `${titleBucketKey(version.baseTitle)} ${[...performanceQualifiers(version)].sort().join(",")}`;
+    const { baseTitle, versionKey } = factsById.get(maskedId)!;
+    const shapeKey = `${titleBucketKey(baseTitle)} ${versionKey}`;
     for (const candidateId of byShape.get(shapeKey) ?? []) {
       addEdge(maskedId, candidateId, "title_duration");
     }

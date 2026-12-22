@@ -5,7 +5,7 @@ import { prepareActiveSchemaEnv, openActiveSchemaDb, closeActiveSchemaDb } from 
 const { tempDir } = prepareActiveSchemaEnv("matcher-rollout-safety");
 const { db, dbModule } = await openActiveSchemaDb();
 const { AcquisitionPlanningService, ACQUISITION_PLANNER_VERSION } = await import("./acquisition-planning-service.js");
-const { LibraryCurationService } = await import("./library-curation-service.js");
+const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { evaluateAcquisitionDownload } = await import("./acquisition-download-command.js");
 const { queueAcquisitionPlan } = await import("./acquisition-plan-executor.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
@@ -166,7 +166,7 @@ test("v4 automatic matches stay monitored, keep their files, and still download"
     assert.equal(sharedItems.some((row) => row.provider_id === "shared-intro"), false);
   }
 
-  new LibraryCurationService(db).curateLibrary({
+  curateLibrary(db, {
     libraryId: library.id,
     providerPriority: ["tidal"],
     acquisitionPlannerVersion: ACQUISITION_PLANNER_VERSION,
