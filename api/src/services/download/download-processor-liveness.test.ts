@@ -1035,7 +1035,7 @@ test('a stranded import does not block a queued RetagArtist', async () => {
     assert.equal(retagStart.canStart, true);
     const cleanup = CommandManager.canStartCommand(CommandNames.CleanupTempFiles);
     assert.equal(cleanup.canStart, false);
-    assert.match(cleanup.reason || '', /completed download is waiting for disk admission/);
+    assert.match(cleanup.reason || '', /completed download is imported first/);
     assert.equal(
         CommandManager.canStartCommand(CommandNames.CheckUpgrades).canStart,
         true,

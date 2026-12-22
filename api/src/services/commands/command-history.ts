@@ -13,6 +13,7 @@ import {
     type HistoryEventType,
 } from "./history-events.js";
 import {CommandModel} from "./command-model.js";
+import { CommandManager } from "./command.js";
 import {CommandName, CommandNames, DOWNLOAD_OR_IMPORT_COMMAND_NAMES} from "./command-names.js";
 import {CommandQueueManager} from "./command-queue-manager.js";
 import {
@@ -601,6 +602,19 @@ const parseSqliteDate = (value: unknown) => {
     return undefined;
 };
 
+function describeWait(job: CommandModel): string | undefined {
+    if (job.progress_phase === "resumed after restart") return "Resumed after restart";
+    if (job.status !== "queued") return undefined;
+    if (job.progress_phase === "waiting for download or import") return "Waiting for download or import to finish";
+    if (job.progress_phase === "waiting for database") return "Waiting for the database to be free";
+    if ((DOWNLOAD_OR_IMPORT_COMMAND_NAMES as readonly string[]).includes(job.name)) return undefined;
+    const paused = job.progress_phase === "checkpoint ready" ? `Paused at ${Math.round(job.progress || 0)}%, continues from there` : null;
+    const { reason } = CommandManager.canStartCommand(job.name, job.payload, job.ref_id, {
+        excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
+    });
+    return [paused, reason && `Waiting: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`].filter(Boolean).join(". ") || undefined;
+}
+
 export const mapJob = (job: CommandModel, options: { queuePosition?: number; descriptionContext?: DescriptionLookupContext } = {}) => {
     const downloadState = job.payload?.downloadState && typeof job.payload.downloadState === "object"
         ? job.payload.downloadState as Record<string, unknown>
@@ -659,13 +673,7 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
         startTime: parseSqliteDate(job.started_at) ?? parseSqliteDate(job.created_at) ?? Date.now(),
         endTime: parseSqliteDate(job.completed_at),
         status: job.status,
-        statusMessage: job.progress_phase === "resumed after restart"
-            ? "Resumed after restart"
-            : job.status === "queued" && job.progress_phase === "waiting for download or import"
-                ? "Waiting for download or import to finish"
-                : job.status === "queued" && job.progress_phase === "waiting for database"
-                    ? "Waiting for the database to be free"
-                    : undefined,
+        statusMessage: describeWait(job),
         error: job.error,
         failure: presentFailure(job.error, {
             provider: typeof downloadState?.fallbackProvider === "string"

@@ -854,7 +854,7 @@ test.describe('Queue, history and tasks pages', () => {
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     await expect(page.locator('section[aria-label="Running"]')).toContainText('Import Album');
-    await expect(page.locator('section[aria-label="Queued"]')).toContainText('Download Album');
+    await expect(page.locator('section[aria-label="Waiting"]')).toContainText('Download Album');
     await expect(page.locator('#recent-commands')).toContainText('Download Album');
   });
 
@@ -998,7 +998,7 @@ test.describe('Queue, history and tasks pages', () => {
     await expect(page.getByText('Nothing is downloading or waiting')).toBeVisible();
     await expect(page.getByText('From A Bakermat Point Of View')).toHaveCount(0);
     await expect(page.getByText('Network timeout while downloading album')).toHaveCount(0);
-    await expect(page.getByText('Queued')).toHaveCount(0);
+    await expect(page.getByText('Waiting', { exact: true })).toHaveCount(0);
   });
 
   test('queue page refreshes authoritative identity on started events before offering album actions', async ({ page }) => {

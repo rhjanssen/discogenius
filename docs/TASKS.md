@@ -52,9 +52,6 @@ Status: pending | in progress | decided | revisit
 
 ## UI and terminology pass after runtime stability
 
-- pending: distinguish Running, Waiting, and Waiting to continue. Maintenance
-  work can yield its slot without losing progress; a waiting row must not say
-  it is currently processing.
 - pending: use one status contract across Activity and Queue. Show durable
   completed/total counts, the current artist/album/file, and a percentage only
   when the total is known. Keep these updated through events plus reconciliation;
