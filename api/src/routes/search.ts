@@ -1,3 +1,4 @@
+import { toFtsPrefixQuery } from "../utils/fts.js";
 import { Router } from "express";
 import { db } from "../database.js";
 
@@ -21,15 +22,6 @@ import type {
 const router = Router();
 const SEARCH_TYPES = ["artists", "albums", "tracks", "videos"] as const;
 type SearchType = (typeof SEARCH_TYPES)[number];
-
-function toFtsPrefixQuery(value: string): string | null {
-    const tokens = value.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) || [];
-    if (tokens.length === 0) return null;
-    return tokens
-        .slice(0, 8)
-        .map((token) => `"${token.replace(/"/g, '""')}"*`)
-        .join(" AND ");
-}
 
 function normalizeSearchTypes(input: unknown): SearchType[] {
     const allSearchTypes: SearchType[] = [...SEARCH_TYPES];
@@ -232,21 +224,11 @@ router.get("/", async (req, res) => {
                         matchedAlbumMbids = (db.prepare(`
                             SELECT DISTINCT rg.mbid
                             FROM Albums rg
-                            JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
                             LEFT JOIN AlbumEditions e ON e.release_group_id = rg.id
-                            WHERE a.name LIKE ?
+                            WHERE rg.artist_mbid IN (SELECT mbid FROM ArtistMetadata WHERE name LIKE ?)
                               AND ${titleConditions}
                             LIMIT ?
                         `).all(`%${artistParam}%`, ...titleParams, limit) as Array<{ mbid: string }>).map((row) => row.mbid);
-                    }
-                    if (matchedAlbumMbids.length === 0 && titleQuery === "") {
-                        matchedAlbumMbids = (db.prepare(`
-                            SELECT rg.mbid
-                            FROM Albums rg
-                            JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
-                            WHERE a.name LIKE ?
-                            LIMIT ?
-                        `).all(`%${artistParam}%`, limit) as Array<{ mbid: string }>).map((row) => row.mbid);
                     }
                 } else {
                     const exactArtistMbids = (db.prepare(`
@@ -279,18 +261,35 @@ router.get("/", async (req, res) => {
                         matchedAlbumMbids = [...matchedAlbumMbids, ...ftsHits].slice(0, limit);
                     }
 
-                    if (matchedAlbumMbids.length === 0 && query.trim().length > 0) {
-                        const tokens = query.trim().split(/\s+/).filter(Boolean);
+                    // "artist album" queries: no title holds every word. The trigram
+                    // index needs three characters, so shorter words only narrow down.
+                    const tokens = query.trim().split(/\s+/).filter(Boolean).slice(0, 8);
+                    const indexedTokens = tokens.filter((token) => token.length >= 3);
+                    if (matchedAlbumMbids.length === 0 && indexedTokens.length > 0) {
+                        const candidates = indexedTokens.map(() => "title LIKE ?").join(" OR ");
                         const likeConditions = tokens.map(() => "(rg.title LIKE ? OR e.title LIKE ? OR a.name LIKE ?)").join(" AND ");
+                        const indexedParams = indexedTokens.map((token) => `%${token}%`);
                         const tokenParams = tokens.flatMap((t) => [`%${t}%`, `%${t}%`, `%${t}%`]);
                         const fallbackMbids = db.prepare(`
+                            WITH matched AS MATERIALIZED (
+                                SELECT rowid / 4 AS id, entity_type FROM CatalogSubstringSearch WHERE ${candidates}
+                            ), candidate AS MATERIALIZED (
+                                SELECT id FROM matched WHERE entity_type = 'album'
+                                UNION
+                                SELECT album.id
+                                FROM matched
+                                CROSS JOIN ArtistMetadata artist ON artist.id = matched.id
+                                CROSS JOIN Albums album ON album.artist_mbid = artist.mbid
+                                WHERE matched.entity_type = 'artist'
+                            )
                             SELECT DISTINCT rg.mbid
-                            FROM Albums rg
+                            FROM candidate
+                            CROSS JOIN Albums rg ON rg.id = candidate.id
                             LEFT JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
                             LEFT JOIN AlbumEditions e ON e.release_group_id = rg.id
                             WHERE ${likeConditions}
                             LIMIT ?
-                        `).all(...tokenParams, limit) as Array<{ mbid: string }>;
+                        `).all(...indexedParams, ...tokenParams, limit) as Array<{ mbid: string }>;
                         matchedAlbumMbids = fallbackMbids.map((r) => r.mbid);
                     }
                 }

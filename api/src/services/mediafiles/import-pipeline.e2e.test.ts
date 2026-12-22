@@ -68,6 +68,7 @@ function album(key: string, title: string): AlbumFixture {
 const FIRST = album("first", "First Album");
 const SECOND = album("second", "Second Album");
 const THIRD = album("third", "Third Album");
+const INTERRUPTED = album("interrupted", "Interrupted Album");
 
 before(async () => {
   for (const dir of [musicRoot, process.env.SPATIAL_PATH!, process.env.VIDEO_PATH!, downloadRoot]) {
@@ -201,8 +202,7 @@ async function startFromQueueWake<T>(work: () => Promise<T>): Promise<T> {
   return woken;
 }
 
-async function importAlbum(fixture: AlbumFixture): Promise<void> {
-  const staging = stage(fixture);
+async function importAlbum(fixture: AlbumFixture, staging = stage(fixture)): Promise<void> {
   const job = importJob(fixture, staging);
   const states: Array<{ state?: string; description?: string }> = [];
   await importModule.DownloadedTracksImportService.process(job, { updateState: (state) => states.push(state) });
@@ -247,6 +247,16 @@ test("a download import started from a queue wake completes the whole pipeline",
   seed(FIRST);
   await startFromQueueWake(() => importAlbum(FIRST));
   await assertImported(FIRST);
+});
+
+test("an import resumed after a restart ignores the tag copy the killed process was writing", async () => {
+  seed(INTERRUPTED);
+  const staging = stage(INTERRUPTED);
+  const [track] = fs.readdirSync(staging);
+  const halfWritten = fs.readFileSync(path.join(staging, track)).subarray(0, 30);
+  fs.writeFileSync(path.join(staging, ".discogenius-tags-12345678-1234-1234-1234-123456789abc.flac"), halfWritten);
+  await importAlbum(INTERRUPTED, staging);
+  await assertImported(INTERRUPTED);
 });
 
 test("an import completes while a retag of another album runs", async () => {

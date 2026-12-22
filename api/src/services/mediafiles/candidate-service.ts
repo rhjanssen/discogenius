@@ -1,3 +1,4 @@
+import { toFtsPrefixQuery } from "../../utils/fts.js";
 import { db } from "../../database.js";
 
 /**
@@ -31,15 +32,6 @@ export interface CatalogVideoCandidate {
 
 // Same tokeniser search.ts uses for the CatalogSearch FTS table so album-title
 // discovery here behaves identically to the global search box.
-function toFtsPrefixQuery(value: string): string | null {
-    const tokens = value.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) || [];
-    if (tokens.length === 0) return null;
-    return tokens
-        .slice(0, 8)
-        .map((token) => `"${token.replace(/"/g, '""')}"*`)
-        .join(" AND ");
-}
-
 /**
  * Local-catalog candidate discovery (Lidarr: CandidateService.GetDbCandidates).
  *

@@ -108,7 +108,6 @@ export function liveAlbumOnlyRecordingSql(
       FROM Tracks _t
       JOIN AlbumEditions _ar
         ON _ar.id = _t.album_edition_id
-        OR (_t.release_mbid IS NOT NULL AND _ar.mbid = _t.release_mbid)
       JOIN Albums _a ON _a.mbid = _ar.release_group_mbid
       WHERE ${onRecording}
         AND ${liveAlbum}
@@ -118,7 +117,6 @@ export function liveAlbumOnlyRecordingSql(
       FROM Tracks _t
       JOIN AlbumEditions _ar
         ON _ar.id = _t.album_edition_id
-        OR (_t.release_mbid IS NOT NULL AND _ar.mbid = _t.release_mbid)
       JOIN Albums _a ON _a.mbid = _ar.release_group_mbid
       WHERE ${onRecording}
         AND ${nonLiveAlbum}

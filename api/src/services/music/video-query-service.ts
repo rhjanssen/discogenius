@@ -1000,167 +1000,73 @@ function getVideoAlbumRefs(recordingId: string): VideoAlbumRefContract[] {
     recordingIdExpr: "audio.id",
     recordingMbidExpr: "audio.mbid",
   });
-  const videoOrRelatedAudio = `
-    CAST(t.recording_id AS TEXT) = CAST(? AS TEXT)
-    OR t.recording_mbid = (
-      SELECT mbid FROM Recordings
-      WHERE CAST(id AS TEXT) = CAST(? AS TEXT) AND mbid IS NOT NULL
-    )
-    OR t.recording_id IN (
-      SELECT rr.target_recording_id
-      FROM RecordingRelations rr
-      JOIN Recordings audio ON audio.id = rr.target_recording_id
-      JOIN Recordings video ON video.id = rr.source_recording_id
-      WHERE CAST(rr.source_recording_id AS TEXT) = CAST(? AS TEXT)
-        AND rr.relation_type IN ('provider_video_for', 'music_video_for')
-        AND rr.target_recording_id IS NOT NULL
-        AND ${mayFollowRelatedAudio}
-    )
-  `;
-  // Prefer a track row that belongs to the video recording itself; fall back to
-  // the related audio recording's position on the same release group. Prefer
-  // the selected-library / richest edition over the earliest-dated single.
-  const trackPickOrder = `
-    CASE
-      WHEN CAST(t.recording_id AS TEXT) = CAST(? AS TEXT) THEN 0
-      WHEN t.recording_mbid = (
-        SELECT mbid FROM Recordings
-        WHERE CAST(id AS TEXT) = CAST(? AS TEXT) AND mbid IS NOT NULL
-      ) THEN 0
-      ELSE 1
-    END ASC,
-    COALESCE(ar.track_count, 0) DESC,
-    COALESCE(ar.media_count, 0) DESC,
-    CASE
-      WHEN ar.mbid = ${preferredLibraryReleaseMbidSql("ar.release_group_id")} THEN 0
-      ELSE 1
-    END ASC,
-    CASE WHEN ar.date IS NULL THEN 1 ELSE 0 END,
-    ar.date ASC,
-    t.medium_position ASC,
-    t.position ASC
-  `;
   const rows = db.prepare(`
+    WITH source AS (
+      SELECT ? AS recording_id, 0 AS is_related
+      UNION
+      SELECT audio.id, 1
+      FROM RecordingRelations relation
+      JOIN Recordings audio ON audio.id = relation.target_recording_id
+      JOIN Recordings video ON video.id = relation.source_recording_id
+      WHERE relation.source_recording_id = ?
+        AND relation.relation_type IN ('provider_video_for', 'music_video_for')
+        AND ${mayFollowRelatedAudio}
+    ),
+    -- One track per album: the video's own track before the related audio's,
+    -- and the selected or richest edition before the earliest single.
+    placed AS (
+      SELECT
+        ar.release_group_id,
+        t.mbid AS track_mbid,
+        t.position AS track_number,
+        t.medium_position AS volume_number,
+        COALESCE(
+          NULLIF(ar.track_count, 0),
+          (SELECT COUNT(*) FROM Tracks edition_track WHERE edition_track.album_edition_id = ar.id)
+        ) AS track_count,
+        COALESCE(NULLIF(ar.media_count, 0), 1) AS media_count,
+        ROW_NUMBER() OVER (
+          PARTITION BY ar.release_group_id
+          ORDER BY
+            source.is_related,
+            COALESCE(ar.track_count, 0) DESC,
+            COALESCE(ar.media_count, 0) DESC,
+            CASE WHEN ar.mbid = ${preferredLibraryReleaseMbidSql("ar.release_group_id")} THEN 0 ELSE 1 END,
+            ar.date IS NULL,
+            ar.date,
+            t.medium_position,
+            t.position
+        ) AS choice
+      FROM source
+      JOIN Tracks t ON t.recording_id = source.recording_id
+      JOIN AlbumEditions ar ON ar.id = t.album_edition_id
+    )
     SELECT
       a.mbid AS id,
       a.title,
       a.images AS album_images,
-      CASE WHEN EXISTS (
+      EXISTS (
         SELECT 1
         FROM LibraryAlbums library_group
         JOIN Libraries library
           ON library.id = library_group.library_id
          AND library.enabled = 1
         WHERE library_group.release_group_id = a.id
-      ) THEN 1 ELSE 0 END AS wanted,
-      (
-        SELECT t.mbid
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id = t.album_edition_id
-          OR (t.release_mbid IS NOT NULL AND ar.mbid = t.release_mbid)
-        WHERE ar.release_group_mbid = a.mbid
-          AND (${videoOrRelatedAudio})
-        ORDER BY ${trackPickOrder}
-        LIMIT 1
-      ) AS track_mbid,
-      (
-        SELECT t.position
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id = t.album_edition_id
-          OR (t.release_mbid IS NOT NULL AND ar.mbid = t.release_mbid)
-        WHERE ar.release_group_mbid = a.mbid
-          AND (${videoOrRelatedAudio})
-        ORDER BY ${trackPickOrder}
-        LIMIT 1
-      ) AS track_number,
-      (
-        SELECT t.medium_position
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id = t.album_edition_id
-          OR (t.release_mbid IS NOT NULL AND ar.mbid = t.release_mbid)
-        WHERE ar.release_group_mbid = a.mbid
-          AND (${videoOrRelatedAudio})
-        ORDER BY ${trackPickOrder}
-        LIMIT 1
-      ) AS volume_number,
-      (
-        SELECT COALESCE(
-          NULLIF(ar.track_count, 0),
-          (
-            SELECT COUNT(*)
-            FROM Tracks t2
-            WHERE t2.album_edition_id = ar.id
-               OR (t2.release_mbid IS NOT NULL AND t2.release_mbid = ar.mbid)
-          )
-        )
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id = t.album_edition_id
-          OR (t.release_mbid IS NOT NULL AND ar.mbid = t.release_mbid)
-        WHERE ar.release_group_mbid = a.mbid
-          AND (${videoOrRelatedAudio})
-        ORDER BY ${trackPickOrder}
-        LIMIT 1
-      ) AS track_count,
-      (
-        SELECT COALESCE(NULLIF(ar.media_count, 0), 1)
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id = t.album_edition_id
-          OR (t.release_mbid IS NOT NULL AND ar.mbid = t.release_mbid)
-        WHERE ar.release_group_mbid = a.mbid
-          AND (${videoOrRelatedAudio})
-        ORDER BY ${trackPickOrder}
-        LIMIT 1
-      ) AS media_count
-    FROM Albums a
-    WHERE a.mbid IN (
-      SELECT ar.release_group_mbid
-      FROM Tracks t
-      JOIN AlbumEditions ar
-        ON ar.id = t.album_edition_id
-        OR (t.release_mbid IS NOT NULL AND ar.mbid = t.release_mbid)
-      WHERE ${videoOrRelatedAudio}
-    )
+      ) AS wanted,
+      placed.track_mbid,
+      placed.track_number,
+      placed.volume_number,
+      placed.track_count,
+      placed.media_count
+    FROM placed
+    JOIN Albums a ON a.id = placed.release_group_id
+    WHERE placed.choice = 1
     ORDER BY
       ${VIDEO_ALBUM_ASSOCIATION_KIND_SQL} ASC,
       wanted DESC,
-      COALESCE((
-        SELECT COALESCE(
-          NULLIF(ar.track_count, 0),
-          (
-            SELECT COUNT(*)
-            FROM Tracks t2
-            WHERE t2.album_edition_id = ar.id
-               OR (t2.release_mbid IS NOT NULL AND t2.release_mbid = ar.mbid)
-          )
-        )
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id = t.album_edition_id
-          OR (t.release_mbid IS NOT NULL AND ar.mbid = t.release_mbid)
-        WHERE ar.release_group_mbid = a.mbid
-          AND (${videoOrRelatedAudio})
-        ORDER BY ${trackPickOrder}
-        LIMIT 1
-      ), 0) DESC,
+      placed.track_count DESC,
       a.title COLLATE NOCASE ASC
-  `).all(
-    // Per position subquery: videoOrRelatedAudio (3) + trackPickOrder (2)
-    // × 5 subqueries (track_mbid, track_number, volume_number, track_count, media_count)
-    recordingId, recordingId, recordingId, recordingId, recordingId,
-    recordingId, recordingId, recordingId, recordingId, recordingId,
-    recordingId, recordingId, recordingId, recordingId, recordingId,
-    recordingId, recordingId, recordingId, recordingId, recordingId,
-    recordingId, recordingId, recordingId, recordingId, recordingId,
-    // ORDER BY largest track_count among matching editions: videoOrRelatedAudio (3) + trackPickOrder (2)
-    recordingId, recordingId, recordingId, recordingId, recordingId,
-    // IN-clause Tracks branch: videoOrRelatedAudio (3)
-    recordingId, recordingId, recordingId,
-  ) as Array<{
+  `).all(Number(recordingId), Number(recordingId)) as Array<{
     id: string;
     title: string;
     album_images: string | null;

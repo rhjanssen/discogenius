@@ -426,7 +426,6 @@ export async function pruneUnreferencedCatalog(
           AND NOT EXISTS (SELECT 1 FROM ProviderTrackMatches ptm WHERE ptm.recording_id = r.id)
           AND NOT EXISTS (SELECT 1 FROM ProviderVideoMatches pvm WHERE pvm.recording_id = r.id)
           AND NOT EXISTS (SELECT 1 FROM ArtistTopTracks att WHERE att.recording_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM TrackLibraryIndex tli WHERE tli.recording_id = r.id)
         ORDER BY r.id ASC
         LIMIT ?
       `).all(cursor, limit) as Array<{ id: number; mbid: string | null }>;
@@ -448,7 +447,6 @@ export async function pruneUnreferencedCatalog(
             AND NOT EXISTS (SELECT 1 FROM ProviderTrackMatches ptm WHERE ptm.recording_id = Recordings.id)
             AND NOT EXISTS (SELECT 1 FROM ProviderVideoMatches pvm WHERE pvm.recording_id = Recordings.id)
             AND NOT EXISTS (SELECT 1 FROM ArtistTopTracks att WHERE att.recording_id = Recordings.id)
-            AND NOT EXISTS (SELECT 1 FROM TrackLibraryIndex tli WHERE tli.recording_id = Recordings.id)
         `).run(...ids).changes;
       }, "housekeeping:prune-recordings");
       summary.recordingsPruned += Number(removed || 0);

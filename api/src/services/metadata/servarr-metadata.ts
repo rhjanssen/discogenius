@@ -1,3 +1,4 @@
+import { ARTIST_ALBUM_MBIDS_SQL } from "../music/artist-album-scope-sql.js";
 import { createHash } from "node:crypto";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
@@ -516,11 +517,10 @@ export class ServarrMetadataService {
 
   getCachedReleaseGroupsForArtist(artistMbid: string): MusicBrainzReleaseGroupForMatching[] {
     const rows = db.prepare(`
-      SELECT DISTINCT rg.mbid, rg.title, rg.primary_type, rg.secondary_types, rg.first_release_date, rg.disambiguation, rg.links
+      SELECT rg.mbid, rg.title, rg.primary_type, rg.secondary_types, rg.first_release_date, rg.disambiguation, rg.links
       FROM Albums rg
-      LEFT JOIN ArtistReleaseGroups scope ON scope.release_group_mbid = rg.mbid
-      WHERE rg.artist_mbid = ? OR scope.artist_mbid = ?
-    `).all(artistMbid, artistMbid) as Array<{
+      WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
+    `).all(artistMbid, 1, artistMbid) as Array<{
       mbid: string;
       title: string;
       primary_type: string | null;

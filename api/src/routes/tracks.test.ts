@@ -304,8 +304,8 @@ test("GET monitored tracks pages popularity from the library index using the sel
     INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms)
     VALUES ('track-catalog-popular', 'release-mbid', 'recording-catalog-popular', 1, 2, '2', 'Catalog Popular Track', 180000)
   `).run();
-  const { TrackLibraryIndexService } = await import("../services/music/track-library-index-service.js");
-  TrackLibraryIndexService.rebuild();
+  const { refreshTrackLibraryPopularity } = await import("../services/music/track-library-index-service.js");
+  await refreshTrackLibraryPopularity();
 
   try {
     const pageIds = async (dir: string, offset: string) => {
@@ -328,6 +328,5 @@ test("GET monitored tracks pages popularity from the library index using the sel
     );
   } finally {
     db.prepare("DELETE FROM TrackLibraryIndex").run();
-    db.prepare("DELETE FROM TrackLibraryProjectionState").run();
   }
 });

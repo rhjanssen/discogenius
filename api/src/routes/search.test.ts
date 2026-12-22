@@ -440,6 +440,28 @@ dbModule.db.prepare(`
   assert.equal(res.body.results.albums[0].name, "Bad Blood");
 });
 
+test("a query with the artist and a word of the edition title finds the album", async () => {
+  dbModule.db.exec(`
+    INSERT INTO ArtistMetadata (mbid, name) VALUES ('bastille-mbid', 'Bastille'), ('bakermat-mbid', 'Bakermat');
+    INSERT INTO Albums (mbid, artist_mbid, title, primary_type) VALUES
+      ('bb-mbid', 'bastille-mbid', 'Bad Blood', 'Album'),
+      ('ww-mbid', 'bastille-mbid', 'Wild World', 'Album'),
+      ('blood-mbid', 'bakermat-mbid', 'Bad Blood', 'Single');
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+      SELECT 'atbb-edition', id, mbid, artist_mbid, 'All This Bad Blood' FROM Albums WHERE mbid = 'bb-mbid';
+  `);
+  const albumIds = async (query: string) => {
+    const res = createMockResponse();
+    await getSearchHandler()({ query: { query, type: "albums", limit: "10" } }, res);
+    assert.equal(res.statusCode, 200);
+    return res.body.results.albums.map((album: { id: string }) => album.id);
+  };
+
+  assert.deepEqual(await albumIds("Bastille Blood"), ["bb-mbid"]);
+  assert.deepEqual(await albumIds("Bastille This Blood"), ["bb-mbid"]);
+  assert.deepEqual(await albumIds("Bastille Pompeii"), []);
+});
+
 test("remote artist results answer without per-artist artwork lookups", async () => {
   const { catalogProviderRegistry } = await import("../services/catalog/index.js");
   const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");

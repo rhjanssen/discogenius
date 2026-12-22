@@ -51,7 +51,6 @@ const SMALL_TABLES = new Set([
   "quality_profiles",
   "scheduled_tasks",
   "ProviderAuthState",
-  "TrackLibraryProjectionState",
   "LibraryFileCounters",
   "sqlite_master",
 ]);
@@ -83,10 +82,10 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Queue stats count every command row, history included." },
   { path: "track list", table: "Albums", sql: /FROM Albums release_group INDEXED BY idx_albums_release_date.*LIMIT \? OFFSET \?/,
     why: "Ordered top-K index walk over idx_albums_release_date stops as soon as LIMIT rows are produced." },
-  { path: "track list", table: "LibraryEditions", sql: /SELECT COUNT\(\*\) AS total FROM \( SELECT DISTINCT library_release\.edition_id FROM LibraryEditions/,
-    why: "Without TrackLibraryIndex, unfiltered monitored total counts distinct selected editions via covering index." },
-  { path: "track list", table: "LibraryAlbums", sql: /SELECT COUNT\(DISTINCT available_file\.track_id\) AS total FROM LibraryAlbums/,
-    why: "Without TrackLibraryIndex, unfiltered monitored total checks extra audio TrackFiles on monitored albums via covering index." },
+  { path: "track list", table: "LibraryAlbums", sql: /SELECT release_group_id FROM LibraryAlbums/,
+    why: "A list beyond the library adds the library's own albums to those of the monitored artists." },
+  { path: "track list", table: "TrackLibraryIndex", sql: /FROM TrackLibraryIndex/,
+    why: "Counting and filtering the library reads one narrow row per library track, never the rest of the catalogue." },
   { path: "matcher replay", table: "ProviderEditionMatches", sql: /SELECT DISTINCT edition_match\.provider_edition_item_id AS release_item_id/,
     why: "The priority list walks every accepted edition match once per process and is cached." },
   { path: "library stats", table: "ArtistMetadata", sql: /SELECT COUNT\(\*\) FROM ArtistMetadata/,
@@ -160,7 +159,10 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     CommandQueueManager.complete(id, "plan-worker");
   } },
   { path: "track list", run: () => {
-    for (const monitored of [undefined, true, false]) listTracks({ limit: 50, offset: 0, monitored });
+    for (const monitored of [undefined, true, false]) {
+      listTracks({ limit: 50, offset: 0, monitored });
+      listTracks({ limit: 50, offset: 0, monitored, search: "plan", downloaded: false, libraryFilter: "spatial" });
+    }
   } },
   { path: "unmatched artists", run: () => {
     ProviderArtistIdentityService.countUnmatched();

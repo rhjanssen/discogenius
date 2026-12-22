@@ -58,7 +58,7 @@ test("fresh database initializes the current development baseline", () => {
     "metadata_identity_status",
     "ArtistStatistics",
     "ArtistTopTracks", "ArtistTopTrackProjectionState",
-    "TrackLibraryIndex", "TrackLibraryProjectionState",
+    "TrackLibraryIndex",
     // FTS5 virtual tables register in sqlite_master with type='table'.
     "TrackSearch", "CatalogSearch",
   ];
@@ -104,6 +104,45 @@ test("re-initializing an existing schema-46 database opens it without a wipe", (
       .get(tableName) as { name: string } | undefined;
     assert.ok(row, `Expected table '${tableName}' to survive re-initialization`);
   }
+});
+
+test("a 2.31 track index is replaced by one that holds the current library", () => {
+  const { db } = dbModule;
+  const libraryId = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").pluck().get();
+  db.exec(`
+    INSERT INTO ArtistMetadata (id, mbid, name) VALUES (901, 'index-artist', 'Bakermat');
+    INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title) VALUES (901, 'index-album', 901, 'index-artist', 'One Day');
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_metadata_id, artist_mbid, title)
+      VALUES (901, 'index-edition', 901, 'index-album', 901, 'index-artist', 'One Day');
+    INSERT INTO Recordings (id, mbid, artist_mbid, title) VALUES (901, 'index-recording', 'index-artist', 'One Day');
+    INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title)
+      VALUES (901, 'index-track-1', 901, 'index-edition', 901, 'index-recording', 1, 1, 'One Day'),
+             (902, 'index-track-2', 901, 'index-edition', 901, 'index-recording', 1, 2, 'One Day (edit)');
+  `);
+  db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, 901, 'auto', 1)").run(libraryId);
+  db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, 901, 'auto', 1)").run(libraryId);
+  for (const name of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_track_library_%'").pluck().all()) {
+    db.exec(`DROP TRIGGER ${name}`);
+  }
+  db.exec(`
+    DROP TABLE TrackLibraryIndex;
+    CREATE TABLE TrackLibraryIndex (
+      track_id INTEGER PRIMARY KEY, album_edition_id INTEGER NOT NULL, recording_id INTEGER, popularity REAL NOT NULL DEFAULT 0,
+      downloaded BOOLEAN NOT NULL DEFAULT 0, has_stereo BOOLEAN NOT NULL DEFAULT 0, has_spatial BOOLEAN NOT NULL DEFAULT 0,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE TrackLibraryProjectionState (singleton_id INTEGER PRIMARY KEY, row_count INTEGER, updated_at DATETIME);
+    CREATE TRIGGER trg_track_library_invalidate_libraryalbums_insert AFTER INSERT ON LibraryAlbums
+      BEGIN DELETE FROM TrackLibraryProjectionState WHERE singleton_id = 1; END;
+    INSERT INTO TrackLibraryIndex (track_id, album_edition_id, popularity) VALUES (901, 901, 77);
+  `);
+
+  dbModule.initDatabase();
+
+  const index = () => db.prepare("SELECT track_id, popularity FROM TrackLibraryIndex ORDER BY track_id").all();
+  assert.deepEqual(index(), [{ track_id: 901, popularity: 77 }, { track_id: 902, popularity: 0 }]);
+  db.prepare("DELETE FROM LibraryAlbums WHERE release_group_id = 901").run();
+  assert.deepEqual(index(), []);
 });
 
 test("an older populated database fails with reset guidance", () => {

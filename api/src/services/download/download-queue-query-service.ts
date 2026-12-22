@@ -267,14 +267,19 @@ function resolveCanonicalAlbumMetadata(input: {
     LEFT JOIN ProviderItems provider_artist
       ON provider_artist.id = provider_credit.artist_item_id
     WHERE release_match.match_state = 'accepted'
-      AND (
-        (? IS NOT NULL AND plan_source.id IS NOT NULL)
-        OR (
-          ? IS NOT NULL
-          AND provider_item.provider_id = ?
-          AND (? IS NULL OR provider_item.provider = ?)
-        )
-        OR (? IS NOT NULL AND release_group.mbid = ?)
+      AND release_match.id IN (
+        SELECT provider_edition_match_id FROM AcquisitionPlanSources WHERE plan_id = ?
+        UNION
+        SELECT edition_match.id
+        FROM ProviderItems item
+        JOIN ProviderEditionMatches edition_match ON edition_match.provider_edition_item_id = item.id
+        WHERE item.provider = ? AND item.entity_type = 'release' AND item.provider_id = ?
+        UNION
+        SELECT edition_match.id
+        FROM Albums album
+        JOIN AlbumEditions edition ON edition.release_group_id = album.id
+        JOIN ProviderEditionMatches edition_match ON edition_match.edition_id = edition.id
+        WHERE album.mbid = ?
       )
     ORDER BY
       CASE WHEN plan_source.id IS NOT NULL THEN 0 ELSE 1 END,
@@ -284,16 +289,12 @@ function resolveCanonicalAlbumMetadata(input: {
       release_match.id
     LIMIT 1
   `).get(
-    // 1 = the headline-quality expression, 2 = plan_source.plan_id,
-    // 3 = the "was this row reached through the plan" guard.
+    // The headline-quality expression, the plan_source join and the lookup.
     acquisitionPlanId,
     acquisitionPlanId,
     acquisitionPlanId,
-    providerId,
-    providerId,
     provider,
-    provider,
-    releaseGroupMbid,
+    providerId,
     releaseGroupMbid,
     providerId,
   ) as {
