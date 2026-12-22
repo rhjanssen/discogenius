@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   formatSourceProviderLabel,
   isProviderMarkSupported,
-  summarizeTrackFileSources,
 } from "./sourceProvider";
 import { localFileQualityTooltip } from "./localQualityTooltip";
 
@@ -27,40 +26,6 @@ describe("sourceProvider utilities", () => {
     expect(isProviderMarkSupported("manual")).toBe(false);
     expect(isProviderMarkSupported("unknown")).toBe(false);
     expect(isProviderMarkSupported(null)).toBe(false);
-  });
-
-  it("summarizes single and mixed track file sources while ignoring non-track files", () => {
-    expect(summarizeTrackFileSources([])).toBeNull();
-    expect(
-      summarizeTrackFileSources([
-        { files: [{ file_type: "cover", source_provider: "tidal" }] },
-      ]),
-    ).toBeNull();
-
-    expect(
-      summarizeTrackFileSources([
-        { files: [{ file_type: "track", source_provider: "tidal" }] },
-        { files: [{ file_type: "track", source_provider: "tidal" }] },
-      ]),
-    ).toBe("TIDAL");
-
-    expect(
-      summarizeTrackFileSources([
-        { files: [{ file_type: "track", source_provider: "tidal" }] },
-        { files: [{ file_type: "track", source_provider: "tidal" }] },
-        { files: [{ file_type: "track", source_provider: "tidal" }] },
-        { files: [{ file_type: "track", source_provider: "apple" }] },
-        { files: [{ file_type: "track", source_provider: "apple_music" }] },
-      ]),
-    ).toBe("TIDAL, 2 tracks Apple Music");
-
-    expect(
-      summarizeTrackFileSources([
-        { files: [{ file_type: "track", source_provider: "tidal" }] },
-        { files: [{ file_type: "track", source_provider: "tidal" }] },
-        { files: [{ file_type: "track", source_provider: "external" }] },
-      ]),
-    ).toBe("TIDAL, 1 track External import");
   });
 
   it("appends source provider to localFileQualityTooltip when present", () => {

@@ -81,6 +81,34 @@ test.describe('Artist page', () => {
     await expect(page.getByRole('button', { name: /^Monitored$/i })).toBeVisible();
   });
 
+  test('a saved filter that hides everything can still be cleared', async ({ page }) => {
+    await stubShellApis(page);
+    await stubArtistPage(page, {
+      artistId,
+      artistName,
+      monitored: true,
+      rowsBySection: {
+        tracks: [{
+          modules: [{
+            type: 'TRACK_LIST',
+            title: 'Top tracks',
+            items: [{ id: '1', title: 'Only Track', duration: 205, is_monitored: true }],
+          }],
+        }],
+      },
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem('discogenius_artist_filters_v2', JSON.stringify({ libraryFilter: 'video' }));
+    });
+
+    await page.goto(`${baseURL}/artist/${artistId}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Nothing matches these filters')).toBeVisible();
+
+    await page.getByRole('button', { name: /filter/i }).click();
+    await page.getByRole('menuitem', { name: 'All Types' }).click();
+    await expect(page.getByText('Only Track')).toBeVisible();
+  });
+
   test('artist page has no critical console errors', async ({ page }) => {
     const errors: string[] = [];
     page.on('console', (msg) => {

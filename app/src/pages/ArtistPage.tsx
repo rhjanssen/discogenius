@@ -1570,6 +1570,8 @@ const ArtistPage = () => {
   };
 
   sectionControlsClaimed.current = false;
+  const sections = modules.map((mod, i) => renderModule(mod, i));
+  const filtersHideEverything = modules.length > 0 && !contentLoading && sections.every((section) => !section);
 
   return (
     <div className={styles.container}>
@@ -1684,7 +1686,13 @@ const ArtistPage = () => {
 
         {/* Dynamic Modules */}
         <div className={styles.modules}>
-          {modules.map((mod, i) => renderModule(mod, i))}
+          {sections}
+          {filtersHideEverything && (
+            <>
+              {renderSectionControls()}
+              <EmptyState title="Nothing matches these filters" minHeight="220px" />
+            </>
+          )}
           {contentLoading && modules.length === 0 && (
             <Spinner label="Loading artist library..." />
           )}

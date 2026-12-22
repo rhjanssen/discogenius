@@ -56,6 +56,8 @@ const useStyles = makeStyles({
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
     fontSize: tokens.fontSizeBase100,
     lineHeight: tokens.lineHeightBase100,
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
     "& .fui-Button__icon": { marginRight: 0 },
     "@media (min-width: 768px)": {
       flexDirection: "row",
@@ -65,6 +67,7 @@ const useStyles = makeStyles({
       fontSize: tokens.fontSizeBase300,
       lineHeight: tokens.lineHeightBase300,
       whiteSpace: "nowrap",
+      overflowWrap: "normal",
     },
   },
 });
