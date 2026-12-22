@@ -174,3 +174,22 @@ test("completed monitoring jobs await a competing writer before queuing their te
         unrelatedContext.emitDestroy();
     }
 });
+
+test("a waiting task says what it waits for, and that it keeps its progress", async () => {
+    const { mapJob } = await import("./command-history.js");
+    const { CommandQueueManager, CommandNames } = queueModule;
+    const status = (id: number) => mapJob(CommandQueueManager.get(id)!).statusMessage;
+
+    const rename = CommandQueueManager.push(CommandNames.RetagArtist, { artistId: "1" } as never, "1");
+    assert.equal(status(rename), undefined, "nothing holds it back");
+    CommandQueueManager.claimForExecution(rename, "worker", 60_000);
+    CommandQueueManager.updateState(rename, { progress: 43, workerId: "worker" });
+    CommandQueueManager.continueOwnedCommand(rename, "worker", {});
+    assert.equal(status(rename), "Paused at 43%, continues from there");
+
+    const cleanup = CommandQueueManager.push(CommandNames.CleanupTempFiles, {});
+    CommandQueueManager.claimForExecution(cleanup, "cleaner", 60_000);
+    assert.equal(status(rename), 'Paused at 43%, continues from there. Waiting: "Cleanup Temporary Files" is running');
+    const move = CommandQueueManager.push(CommandNames.MoveArtist, { artistId: "2" } as never, "2");
+    assert.equal(status(move), 'Waiting: "Cleanup Temporary Files" is running');
+});

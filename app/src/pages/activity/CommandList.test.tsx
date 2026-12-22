@@ -8,6 +8,7 @@ import CommandList from "@/pages/activity/CommandList";
 const mockRetryItem = vi.fn();
 let mockActivityItems: any[] = [];
 let mockHasMoreInFlight = false;
+let mockInFlightItems: any[] = [];
 let mockFeed = { isActivityInitialLoading: false, hasActivityRefreshError: false };
 
 vi.mock("@/hooks/useQueueStatus", () => ({
@@ -30,7 +31,7 @@ vi.mock("@/hooks/useActivityFeed", () => ({
 
 vi.mock("@/hooks/useActivityInFlightFeed", () => ({
   useActivityInFlightFeed: () => ({
-    inFlightActivityItems: [],
+    inFlightActivityItems: mockInFlightItems,
     hasNextPage: mockHasMoreInFlight,
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
@@ -45,6 +46,7 @@ describe("CommandList retry eligibility", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     mockRetryItem.mockReset();
     mockActivityItems = [];
+    mockInFlightItems = [];
     mockHasMoreInFlight = false;
     mockFeed = { isActivityInitialLoading: false, hasActivityRefreshError: false };
   });
@@ -75,6 +77,23 @@ describe("CommandList retry eligibility", () => {
       );
     });
     expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toContain("Run now");
+  });
+
+  it("shows the progress of a running task and why another one waits", () => {
+    mockInFlightItems = [
+      { id: 1, type: "RetagArtist", description: "Retag", status: "started", progress: 40, startTime: 1 },
+      { id: 2, type: "MoveArtist", description: "Move", status: "queued", progress: 0, startTime: 1, statusMessage: 'Waiting: "Retag Artist" is running' },
+    ];
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(<FluentProvider theme={webLightTheme}><MemoryRouter><CommandList /></MemoryRouter></FluentProvider>);
+    });
+    expect(container.querySelector('section[aria-label="Running"] [role="progressbar"][aria-valuenow]')?.getAttribute("aria-valuenow")).toBe("0.4");
+    const waiting = container.querySelector('section[aria-label="Waiting"]');
+    expect(waiting?.textContent).toContain('Waiting: "Retag Artist" is running');
+    expect(waiting?.querySelector('[aria-valuenow]')).toBeNull();
   });
 
   it("shows Retry for failed DownloadAlbum even when >100 in-flight commands exist, and hides Retry for DownloadMissing", () => {

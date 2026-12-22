@@ -8,6 +8,7 @@ import {
     MenuList,
     MenuPopover,
     MenuTrigger,
+    ProgressBar,
     Spinner,
     Text,
 } from "@fluentui/react-components";
@@ -270,7 +271,7 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
             case "error":
                 return <SemanticStatusIcon status="error" size={24} title="Failed" />;
             default:
-                return <QueuedStatusIcon size={24} aria-label="Queued" />;
+                return <QueuedStatusIcon size={24} aria-label="Waiting" />;
         }
     };
 
@@ -323,6 +324,9 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                 <Text size={200} className={styles.activityInlineDescription}>
                                     {description}
                                 </Text>
+                            ) : null}
+                            {source === "running" && Number(job.progress) > 0 ? (
+                                <ProgressBar value={Number(job.progress) / 100} aria-label={`Progress of ${formatJobType(job)}`} />
                             ) : null}
                             {currentError ? (
                                 <FailureNotice failure={job.failure} fallbackText={currentError} className={styles.activityErrorText} />
@@ -405,11 +409,11 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                 </>
             ) : (
                 <>
-                    <SettingsSection id="active-commands" title="Now" description="Commands that are running or waiting for a worker.">
+                    <SettingsSection id="active-commands" title="Now" description="Tasks that run now, and those that wait and why.">
                         {hasActiveOrPendingEntries ? (
                             <div className={styles.activityList}>
                                 {renderSection("Running", runningEntries, "running")}
-                                {renderSection("Queued", queuedEntries, "queued")}
+                                {renderSection("Waiting", queuedEntries, "queued")}
                                 {hasMoreInFlightActivity ? (
                                     <div className={styles.loadMoreRow}>
                                         <div ref={activeSentinel} aria-hidden="true" />

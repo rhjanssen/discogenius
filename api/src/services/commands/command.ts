@@ -53,12 +53,12 @@ export class CommandManager {
         // A pending journal is a half-finished rename. Folder-scoped retag and
         // import must wait for it too; they no longer take the global disk slot.
         if (commandWritesLibraryFiles(definition) && FileMutationJournal.hasPending()) {
-            return { canStart: false, reason: 'Recover pending file mutations before modifying library files' };
+            return { canStart: false, reason: 'Interrupted file changes are recovered first' };
         }
         // An aged import waits ahead of backup and other global maintenance.
         // It does not park a library retag: that work locks one album folder.
         if (diskScope === "global" && jobType !== CommandNames.ImportDownload && hasAgedImportHandoff()) {
-            return { canStart: false, reason: 'A completed download is waiting for disk admission' };
+            return { canStart: false, reason: 'A completed download is imported first' };
         }
 
         // Dynamic exclusivity: RescanFolders with addNewArtists behaves as exclusive + type-exclusive
@@ -101,7 +101,7 @@ export class CommandManager {
             if (runningIsExclusive) {
                 return {
                     canStart: false,
-                    reason: `Exclusive command "${runningDef.name}" is running`
+                    reason: `"${runningDef.name}" is running`
                 };
             }
         }
@@ -110,7 +110,7 @@ export class CommandManager {
         if (effectiveIsExclusive && processingJobs.length > 0) {
             return {
                 canStart: false,
-                reason: `Cannot start exclusive command while ${processingJobs.length} commands are running`
+                reason: `It runs alone, and ${processingJobs.length} other task${processingJobs.length === 1 ? " is" : "s are"} running`
             };
         }
 
@@ -120,7 +120,7 @@ export class CommandManager {
             if (sameTypeRunning) {
                 return {
                     canStart: false,
-                    reason: `Another ${definition.name} command is already running`
+                    reason: `Another "${definition.name}" is running`
                 };
             }
         }
@@ -131,7 +131,7 @@ export class CommandManager {
             if (sameRefRunning) {
                 return {
                     canStart: false,
-                    reason: `A ${definition.name} for this item is already running`,
+                    reason: `"${definition.name}" already runs for this item`,
                 };
             }
         }
@@ -143,7 +143,7 @@ export class CommandManager {
             if (runningSameTypeCount >= maxConcurrent) {
                 return {
                     canStart: false,
-                    reason: `${definition.name} reached max concurrency (${runningSameTypeCount}/${maxConcurrent})`,
+                    reason: `${runningSameTypeCount} of these run at the same time at most`,
                 };
             }
         }
@@ -161,7 +161,7 @@ export class CommandManager {
                 const runningDef = this.getDefinition(blocking.name);
                 return {
                     canStart: false,
-                    reason: `Disk-intensive command "${runningDef.name}" is running`
+                    reason: `"${runningDef.name}" is running`
                 };
             }
         }
