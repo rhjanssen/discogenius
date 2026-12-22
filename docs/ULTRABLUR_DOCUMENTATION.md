@@ -33,8 +33,8 @@ CORS note: same-origin `/media-cover` URLs stay canvas-untainted when the hero s
 | `app/src/providers/UltraBlurProvider.tsx` | Holds `artworkUrl`, exposes `setArtwork` / `setArtworkFromImage` |
 | `app/src/providers/UltraBlurContext.ts` | Context + `useUltraBlurContext()` |
 | `app/src/ultrablur/useUltraBlur.ts` | Client colour extraction + in-memory cache; `seedUltraBlurColorCache` |
-| `app/src/ultrablur/extractColorsFromImage.ts` | Sample four corner regions from an `HTMLImageElement` |
-| `app/src/ultrablur/renderUltraBlurBitmap.ts` | One-shot canvas bake → PNG data URL (blur baked in) |
+| `app/src/ultrablur/extractColorsFromImage.ts` | Pick four colours of different hue from an `HTMLImageElement` |
+| `app/src/ultrablur/renderUltraBlurBitmap.ts` | One-shot canvas bake → PNG data URL |
 | `app/src/ultrablur/UltraBlurBackground.tsx` | Fixed full-viewport layers + theme overlay; opacity cross-fade only |
 | `app/src/ultrablur/colors.ts` | Colour types and theme default corners |
 
@@ -65,12 +65,13 @@ Used on artist / album / video detail heroes. Fallback `setArtwork(url)` still w
 
 `renderUltraBlurDataUrl(colors, isDarkMode)`:
 
-- Samples dominant saturated colour per cover corner (not a flat quadrant mean).
-- Builds a low-res IDW falloff (~2.0) so corners overlap in the centre instead of
-  reading as four blobs.
-- Mixes the field toward dark void / light paper (smoked glass) without grey
-  desaturation that crushed chroma.
-- Blurs once, crops the pad, returns PNG.
+- Takes the four palette colours, gives each the same lightness from Fluent's
+  brand ramp, and paints them as four glows set in from the corners. The palette
+  picks differ in hue: two shades of one hue would come out as one colour.
+- Dark mode dims towards the outermost corners, so the wash has depth like
+  Plexamp's; light mode stays white with a pastel tint.
+- The glows are smooth by themselves, so nothing is blurred afterwards. Random
+  rounding hides the steps between two 8-bit values.
 
 `UltraBlurBackground` uses that data URL as `background-image`. Display layers
 intentionally avoid CSS blur and vignette overlays.
