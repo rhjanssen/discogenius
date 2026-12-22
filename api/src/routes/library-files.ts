@@ -17,6 +17,9 @@ import { requiresBrowserCompatibleAudioStream, spawnBrowserCompatibleAudioTransc
 import { rootScanRouteService } from "../services/mediafiles/root-scan-route-service.js";
 import { isRequestValidationError, parseBoundedQueryInteger, RequestValidationError, getObjectBody, getRequiredInteger, getOptionalBoolean, rejectUnknownKeys } from "../utils/request-validation.js";
 import { previewLibraryCleanup } from "../services/mediafiles/library-cleanup-plan.js";
+import { readFileLyrics } from "../services/extras/lyrics/lyrics-resolver.js";
+import { lyricLines } from "../services/extras/lyrics/lyric-sidecar.js";
+import type { TrackFileLyricsContract } from "../contracts/lyrics.js";
 import { libraryByteStreamPlan } from "../services/music/segmented-playback-cache.js";
 
 import { parseFileSelectionIds } from "../services/mediafiles/file-selection.js";
@@ -343,6 +346,27 @@ router.get("/content", (req, res) => {
     // Read and return content
     const content = fs.readFileSync(resolvedPath, "utf-8");
     res.type("text/plain").send(content);
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.get("/:id/lyrics", async (req, res) => {
+  try {
+    const file = findLibraryFileById(Number(req.params.id));
+    if (!file) {
+      return res.status(404).json({ detail: "File not found in library" });
+    }
+    const lyrics = await readFileLyrics(resolveStoredLibraryPath({
+      filePath: file.file_path,
+      libraryRoot: file.library_root,
+      relativePath: file.relative_path,
+    }));
+    const body: TrackFileLyricsContract = {
+      synchronized: lyrics?.synchronized ?? false,
+      lines: lyrics ? lyricLines(lyrics) : [],
+    };
+    res.json(body);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

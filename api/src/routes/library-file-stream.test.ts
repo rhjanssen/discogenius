@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import express from "express";
+import type { TrackFileLyricsContract } from "../contracts/lyrics.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-file-stream-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
@@ -58,4 +59,33 @@ test("an ALAC file streams as it is, or as AAC for a browser that cannot decode 
   };
   assert.deepEqual(await convert("compatible=1"), { codec: "aac", seconds: 4 });
   assert.deepEqual(await convert("compatible=1&start=3"), { codec: "aac", seconds: 1 });
+});
+
+test("the lyrics of a file come from its sidecar, in playing order and without LRC tags", async () => {
+  const lyricsUrl = url.replace(/stream\/(\d+)$/u, "$1/lyrics");
+  const lyrics = async () => await (await fetch(lyricsUrl)).json() as TrackFileLyricsContract;
+  const lrc = path.join(tempDir, "track.lrc");
+  const plain = path.join(tempDir, "track.txt");
+  assert.deepEqual(await lyrics(), { synchronized: false, lines: [] });
+
+  fs.writeFileSync(plain, "First line\n\nSecond verse\n");
+  assert.deepEqual(await lyrics(), {
+    synchronized: false,
+    lines: [{ time: null, text: "First line" }, { time: null, text: "" }, { time: null, text: "Second verse" }],
+  });
+
+  fs.writeFileSync(lrc, "[ar:Bastille]\n[00:12.50]Verse\n[00:20.00][01:05.25]<00:20.00>Chorus <00:21.00>twice\n");
+  assert.deepEqual(await lyrics(), {
+    synchronized: true,
+    lines: [{ time: 12.5, text: "Verse" }, { time: 20, text: "Chorus twice" }, { time: 65.25, text: "Chorus twice" }],
+  });
+
+  fs.writeFileSync(lrc, "[offset:+1500]\n[00:01.00]Verse\n[00:20.00]Chorus\n");
+  assert.deepEqual((await lyrics()).lines.map((line) => line.time), [0, 18.5]);
+
+  fs.renameSync(lrc, plain);
+  assert.equal((await lyrics()).synchronized, true);
+  assert.ok(fs.existsSync(plain) && !fs.existsSync(lrc), "reading leaves the files as they are");
+  fs.rmSync(plain);
+  assert.equal((await fetch(lyricsUrl.replace(/\d+\/lyrics$/u, "999/lyrics"))).status, 404);
 });

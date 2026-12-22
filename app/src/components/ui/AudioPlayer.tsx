@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback } from "react";
+import React, { useRef, useState, useEffect, useCallback, useImperativeHandle, type MutableRefObject } from "react";
 import {
     Button,
     Text,
@@ -41,6 +41,10 @@ interface AudioPlayerProps {
     autoPlay?: boolean;
     /** Shows previous and next; a missing handler disables its button. */
     skip?: { onPrevious?: () => void; onNext?: () => void };
+    /** Reports the position in seconds, also while the user drags. */
+    onTimeChange?: (seconds: number) => void;
+    /** Receives the function that moves playback to a position. */
+    seekRef?: MutableRefObject<((seconds: number) => void) | null>;
 }
 
 const useStyles = makeStyles({
@@ -127,6 +131,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     onPlaybackError,
     autoPlay = true,
     skip,
+    onTimeChange,
+    seekRef,
 }) => {
     const styles = useStyles();
     const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -327,6 +333,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         setCurrentTime(nextTime);
     }, [duration, isConvertedStream, src]);
 
+    useImperativeHandle(seekRef, () => seekToTime, [seekToTime]);
+    useEffect(() => { onTimeChange?.(currentTime); }, [currentTime, onTimeChange]);
+
     const handleSeekKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
         const seekStepSeconds = Math.min(5, Math.max(1, Math.round(duration / 100)));
         let nextTime: number | undefined;
@@ -378,7 +387,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
     return (
         <div className={styles.container} data-testid="audio-player">
-            {/* eslint-disable-next-line jsx-a11y/media-has-caption -- Music playback has no timed-text resource. */}
+            {/* eslint-disable-next-line jsx-a11y/media-has-caption -- The player bar shows the lyrics. */}
             <audio
                 ref={audioRef}
                 className={styles.audioElement}
