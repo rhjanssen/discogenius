@@ -259,7 +259,7 @@ export class RefreshAlbumService {
             JOIN Albums release_group ON release_group.id = release.release_group_id
             WHERE item.provider = ?
               AND item.entity_type = 'release'
-              AND CAST(item.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND item.provider_id = CAST(? AS TEXT)
         `).get(providerId, albumId) as { release_group_mbid?: string | null; release_mbid?: string | null } | undefined;
 
         return {
@@ -569,7 +569,7 @@ export class RefreshAlbumService {
             FROM ProviderItems
             WHERE provider = ?
               AND entity_type = 'release'
-              AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+              AND provider_id = CAST(? AS TEXT)
             LIMIT 1
         `).get(provider.id, albumId) as { id: number } | undefined;
 
@@ -640,7 +640,7 @@ export class RefreshAlbumService {
             LEFT JOIN Albums album ON album.id = release.release_group_id
             WHERE pi.provider = ?
               AND pi.entity_type = 'release'
-              AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND pi.provider_id = CAST(? AS TEXT)
             ORDER BY pi.updated_at DESC
             LIMIT 1
         `).get(provider.id, albumId) as any;
@@ -690,7 +690,7 @@ export class RefreshAlbumService {
                 UPDATE ProviderItems SET updated_at = CURRENT_TIMESTAMP
                 WHERE provider = ?
                   AND entity_type = 'release'
-                  AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND provider_id = CAST(? AS TEXT)
             `).run(provider.id, albumId);
         })(), "refresh-album:offer-supplements");
 
@@ -723,7 +723,7 @@ export class RefreshAlbumService {
             LEFT JOIN Albums a ON a.id = release.release_group_id
             WHERE pi.provider = ?
               AND pi.entity_type = 'release'
-              AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND pi.provider_id = CAST(? AS TEXT)
             ORDER BY pi.updated_at DESC
             LIMIT 1
         `).get(provider.id, albumId) as any;
@@ -825,7 +825,7 @@ export class RefreshAlbumService {
                 UPDATE ProviderItems SET updated_at = CURRENT_TIMESTAMP
                 WHERE provider = ?
                   AND entity_type = 'release'
-                  AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND provider_id = CAST(? AS TEXT)
             `).run(provider.id, albumId);
         }, "refresh-album:details-timestamp");
 
@@ -974,7 +974,7 @@ export class RefreshAlbumService {
                 FROM ProviderItems
                 WHERE provider = 'soundcloud'
                   AND entity_type = 'release'
-                  AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND provider_id = CAST(? AS TEXT)
                 LIMIT 1
             `).get(albumId) as { id: number } | undefined;
             if (!releaseItem) return;
@@ -1310,7 +1310,7 @@ export class RefreshAlbumService {
         const offerExisted = db.prepare(`
             SELECT 1 FROM ProviderItems
             WHERE provider = ? AND entity_type = 'release'
-              AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+              AND provider_id = CAST(? AS TEXT)
             LIMIT 1
         `).get(providerId, album.provider_id) as any;
         void albumModuleMap;

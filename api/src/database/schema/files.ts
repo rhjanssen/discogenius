@@ -1,6 +1,10 @@
 import type Database from "better-sqlite3";
 
-export function createTrackFileForeignKeyTriggers(db: Database.Database): void {
+export function ensureTrackFileForeignKeyTriggers(db: Database.Database): void {
+  const installed = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'trg_trackfiles_canonical_fks_ai'")
+    .pluck().get() as string | undefined;
+  // Up to 2.32.0 the triggers compared provider ids as CAST(...), which read every item of the provider.
+  if (installed?.includes("pi.provider_id = NEW.provider_id")) return;
   const body = `
     UPDATE TrackFiles SET
       release_group_id = COALESCE(release_group_id, (SELECT id FROM Albums WHERE mbid = NEW.canonical_release_group_mbid)),
@@ -20,11 +24,13 @@ export function createTrackFileForeignKeyTriggers(db: Database.Database): void {
          WHERE pi.entity_type = 'video'
            AND NEW.file_type = 'video'
            AND pi.provider = NEW.provider
-           AND CAST(pi.provider_id AS TEXT) = CAST(NEW.provider_id AS TEXT))
+           AND pi.provider_id = NEW.provider_id)
       )
     WHERE id = NEW.id;
   `;
-  db.exec(`
+  db.transaction(() => db.exec(`
+    DROP TRIGGER IF EXISTS trg_trackfiles_canonical_fks_ai;
+    DROP TRIGGER IF EXISTS trg_trackfiles_canonical_fks_au;
     CREATE TRIGGER trg_trackfiles_canonical_fks_ai
     AFTER INSERT ON TrackFiles
     BEGIN ${body} END;
@@ -34,7 +40,7 @@ export function createTrackFileForeignKeyTriggers(db: Database.Database): void {
                     provider_id, file_type
     ON TrackFiles
     BEGIN ${body} END;
-  `);
+  `))();
 }
 
 export function createMetadataIdentitySchema(db: Database.Database): void {

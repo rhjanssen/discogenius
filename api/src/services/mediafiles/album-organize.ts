@@ -357,7 +357,7 @@ export function resolveMatchedCanonicalAlbumTrackRow(params: {
       t.recording_mbid AS canonical_recording_mbid
     FROM Tracks t
     WHERE t.release_mbid = ?
-      AND CAST(t.id AS TEXT) = ?
+      AND t.id = ?
     LIMIT 1
   `).get(
     params.fallbackAlbumId,

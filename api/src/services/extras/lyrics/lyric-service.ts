@@ -280,7 +280,7 @@ function loadProviderTrack(provider: string, providerMediaId: string | number): 
     FROM ProviderItems pi
     ${providerTrackProjectionJoins("pi")}
     WHERE pi.provider = ?
-      AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+      AND pi.provider_id = CAST(? AS TEXT)
       AND pi.entity_type = 'track'
     ORDER BY pi.updated_at DESC
     LIMIT 1
@@ -301,7 +301,7 @@ function getProviderItemRecordingId(provider: string, providerMediaId: string): 
      AND track_match.match_state = 'accepted'
     WHERE item.provider = ?
       AND item.entity_type = 'track'
-      AND CAST(item.provider_id AS TEXT) = CAST(? AS TEXT)
+      AND item.provider_id = CAST(? AS TEXT)
   `).get(provider, providerMediaId) as { recording_id?: number | null } | undefined;
 
   return row?.recording_id == null ? null : Number(row.recording_id);
@@ -434,7 +434,7 @@ function findCachedCounterpart(media: ProviderTrackLyricsRow): LyricCandidateRow
       ON (
         (lf.provider = candidate.provider
           AND lf.provider_entity_type = 'track'
-          AND CAST(lf.provider_id AS TEXT) = CAST(candidate.provider_id AS TEXT))
+          AND lf.provider_id = candidate.provider_id)
         OR (candidate_track.mbid IS NOT NULL AND lf.canonical_track_mbid = candidate_track.mbid)
         OR (candidate_recording.mbid IS NOT NULL AND lf.canonical_recording_mbid = candidate_recording.mbid)
       )
@@ -443,7 +443,7 @@ function findCachedCounterpart(media: ProviderTrackLyricsRow): LyricCandidateRow
       AND CAST(candidate_artist.mbid AS TEXT) = CAST(? AS TEXT)
       AND NOT (
         candidate.provider = ?
-        AND CAST(candidate.provider_id AS TEXT) = CAST(? AS TEXT)
+        AND candidate.provider_id = CAST(? AS TEXT)
       )
       AND candidate.entity_type = 'track'
       AND COALESCE(candidate_track.title, candidate_recording.title, candidate.title) IS NOT NULL
@@ -509,7 +509,7 @@ function findSourceCandidates(media: ProviderTrackLyricsRow): CandidateRow[] {
       AND CAST(candidate_artist.mbid AS TEXT) = CAST(? AS TEXT)
       AND NOT (
         candidate.provider = ?
-        AND CAST(candidate.provider_id AS TEXT) = CAST(? AS TEXT)
+        AND candidate.provider_id = CAST(? AS TEXT)
       )
       AND candidate.entity_type = 'track'
       AND COALESCE(candidate_track.title, candidate_recording.title, candidate.title) IS NOT NULL

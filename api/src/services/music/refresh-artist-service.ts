@@ -852,7 +852,7 @@ export class RefreshArtistService {
                 FROM ProviderItems
                 WHERE provider = 'soundcloud'
                   AND entity_type = 'release'
-                  AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND provider_id = CAST(? AS TEXT)
                 LIMIT 1
             `).get(providerAlbumId) as { id: number } | undefined;
             if (!releaseRow) {
@@ -1342,7 +1342,7 @@ export class RefreshArtistService {
 
         const resolveArtistMbid = (): string | null =>
             loadArtistMetadataIdentity(artistId)?.mbid
-            || (db.prepare("SELECT mbid FROM ArtistMetadata WHERE CAST(id AS TEXT) = CAST(? AS TEXT) OR mbid = ?")
+            || (db.prepare("SELECT mbid FROM ArtistMetadata WHERE id = ? OR mbid = ?")
                 .get(artistId, artistId) as { mbid?: string | null } | undefined)?.mbid
             || (isMusicBrainzMbid(artistId) ? artistId : null);
 

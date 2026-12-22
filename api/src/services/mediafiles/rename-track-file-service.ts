@@ -1301,7 +1301,7 @@ export class RenameTrackFileService {
          AND track_match.match_state = 'accepted'
         WHERE provider_track.provider = ?
           AND provider_track.entity_type = 'track'
-          AND CAST(provider_track.provider_id AS TEXT) = CAST(? AS TEXT)
+          AND provider_track.provider_id = CAST(? AS TEXT)
       `).get(provider, providerId) as { recording_id?: number | null } | undefined;
       if (byOffer?.recording_id != null) {
         audioRecordingIds.add(Number(byOffer.recording_id));
@@ -1330,7 +1330,7 @@ export class RenameTrackFileService {
          OR (
            tf.provider = pi.provider
            AND tf.provider_entity_type = 'video'
-           AND CAST(tf.provider_id AS TEXT) = CAST(pi.provider_id AS TEXT)
+           AND tf.provider_id = pi.provider_id
          )
        )
       WHERE rr.target_recording_id IN (${recordingPlaceholders})
@@ -1520,7 +1520,7 @@ export class RenameTrackFileService {
           AND (
             (? IS NOT NULL AND (mf.canonical_release_group_mbid = ? OR album_group.mbid = ?))
             OR (? IS NOT NULL AND (mf.canonical_release_mbid = ? OR album_release.mbid = ?))
-            OR (? IS NULL AND ? IS NULL AND ? IS NOT NULL AND CAST(mf.provider_id AS TEXT) = CAST(? AS TEXT))
+            OR (? IS NULL AND ? IS NULL AND ? IS NOT NULL AND mf.provider_id = CAST(? AS TEXT))
           )
       `).all(
         sidecarArtistId,
@@ -1571,7 +1571,7 @@ export class RenameTrackFileService {
             OR (? IS NOT NULL AND lf.canonical_track_mbid = ?)
             OR (? IS NOT NULL AND lyric_recording.mbid = ?)
             OR (? IS NOT NULL AND lyric_track.mbid = ?)
-            OR (? IS NULL AND ? IS NULL AND ? IS NOT NULL AND CAST(lf.provider_id AS TEXT) = CAST(? AS TEXT))
+            OR (? IS NULL AND ? IS NULL AND ? IS NOT NULL AND lf.provider_id = CAST(? AS TEXT))
           )
       `).all(
         sidecarArtistId,

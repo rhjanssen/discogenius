@@ -22,7 +22,7 @@ function resolveArtistProjectionIdentity(artistId: string, artistMbid?: string |
     SELECT metadata.id AS artistMetadataId, metadata.mbid AS artistMbid
     FROM ArtistMetadata metadata
     WHERE metadata.mbid = @artistMbid
-       OR CAST(metadata.id AS TEXT) = @artistId
+       OR metadata.id = @artistId
        OR metadata.mbid = @artistId
     ORDER BY CASE WHEN metadata.mbid = @artistMbid THEN 0 ELSE 1 END
     LIMIT 1

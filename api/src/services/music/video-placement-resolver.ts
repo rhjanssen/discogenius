@@ -52,7 +52,7 @@ export function resolvePersistedVideoPlacement(
     JOIN Libraries library
       ON library.id = selected.library_id AND library.enabled = 1
     LEFT JOIN Tracks track ON track.id = selected.inline_track_id
-    WHERE CAST(selected.video_recording_id AS TEXT) = CAST(? AS TEXT)
+    WHERE selected.video_recording_id = ?
     -- An inline placement is the more specific answer, so it wins when a video
     -- is somehow selected by two libraries; ids break any remaining tie.
     ORDER BY CASE selected.placement_mode WHEN 'inline' THEN 0 ELSE 1 END,

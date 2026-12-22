@@ -333,7 +333,7 @@ export async function deleteVideoLibraryFiles(
     FROM Recordings
     WHERE is_video = 1
       AND (
-        CAST(id AS TEXT) = CAST(? AS TEXT)
+        id = ?
         OR mbid = ?
       )
     LIMIT 1
@@ -368,7 +368,7 @@ export async function deleteVideoLibraryFiles(
              provider_entity_type = 'video'
              AND (
                ${providerItems.map(() =>
-        "(provider = ? AND CAST(provider_id AS TEXT) = CAST(? AS TEXT))"
+        "(provider = ? AND provider_id = CAST(? AS TEXT))"
       ).join(" OR ")}
              )
            )

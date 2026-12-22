@@ -139,7 +139,7 @@ export class DownloadMissingService {
                         OR (
                             lf.provider_entity_type = 'video'
                             AND lf.provider = ${providerColumn}
-                            AND CAST(lf.provider_id AS TEXT) = CAST(${providerIdColumn} AS TEXT)
+                            AND lf.provider_id = CAST(${providerIdColumn} AS TEXT)
                         )
                       )
                 )
@@ -242,7 +242,7 @@ export class DownloadMissingService {
             const relatedAudioStmt = db.prepare(`
                 SELECT CAST(target_recording_id AS TEXT) AS audio_recording_id
                 FROM RecordingRelations
-                WHERE CAST(source_recording_id AS TEXT) = ?
+                WHERE source_recording_id = ?
                   AND relation_type = 'provider_video_for'
                 ORDER BY COALESCE(confidence, 0) DESC, id ASC
                 LIMIT 1
@@ -255,7 +255,7 @@ export class DownloadMissingService {
                 LEFT JOIN ProviderItems provider_item
                   ON provider_item.entity_type = 'video'
                  AND provider_item.provider = lf.provider
-                 AND CAST(provider_item.provider_id AS TEXT) = CAST(lf.provider_id AS TEXT)
+                 AND provider_item.provider_id = lf.provider_id
                 LEFT JOIN ProviderVideoMatches video_match
                   ON video_match.provider_video_item_id = provider_item.id
                  AND video_match.match_state = 'accepted'
@@ -265,7 +265,7 @@ export class DownloadMissingService {
                   ON CAST(rr.source_recording_id AS TEXT) = CAST(COALESCE(lf.recording_id, video_match.recording_id) AS TEXT)
                  AND rr.relation_type = 'provider_video_for'
                 WHERE lf.file_type = 'video'
-                  AND CAST(rr.target_recording_id AS TEXT) = ?
+                  AND rr.target_recording_id = ?
             `);
             const offersByInlineSlot = new Map<string, Array<{ video: any; index: number }>>();
             for (const entry of preferredPerRecording) {

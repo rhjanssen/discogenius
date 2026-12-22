@@ -385,7 +385,7 @@ export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) =
                     const actionable = AudioTagService.getRetagWorkIds({ artistId }).length;
                     const total = db.prepare(`
                         SELECT COUNT(*) AS count FROM TrackFiles
-                        WHERE CAST(artist_metadata_id AS TEXT) = ? AND file_type IN ('track', 'video')
+                        WHERE artist_metadata_id = ? AND file_type IN ('track', 'video')
                     `).get(artistId) as { count: number } | undefined;
                     return { checked: Number(total?.count ?? 0), actionable, collisions: 0, sample: [] };
                 }

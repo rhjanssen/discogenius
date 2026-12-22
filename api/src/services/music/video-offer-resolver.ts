@@ -30,7 +30,7 @@ function findDirectProviderVideoOffer(
         JOIN Recordings recording ON recording.id = match.recording_id
         WHERE item.entity_type = 'video'
           AND item.provider = ?
-          AND CAST(item.provider_id AS TEXT) = ?
+          AND item.provider_id = ?
           AND ${providerItemAvailableSql("item.availability", "item.provider")}
         LIMIT 1
     `).get(String(provider), String(providerId)) as {
@@ -75,7 +75,7 @@ export function resolveVideoOfferForProvider(provider: string, recordingRef: str
         JOIN Recordings recording ON recording.id = match.recording_id
         WHERE item.entity_type = 'video'
           AND item.provider = ?
-          AND (CAST(match.recording_id AS TEXT) = ? OR recording.mbid = ?)
+          AND (match.recording_id = ? OR recording.mbid = ?)
           AND ${providerItemAvailableSql("item.availability", "item.provider")}
     `).all(String(provider), key, key) as Array<{
         provider: string;
@@ -225,7 +225,7 @@ export function resolvePreferredVideoOffer(recordingRef: string | null | undefin
          AND match.match_state = 'accepted'
         JOIN Recordings recording ON recording.id = match.recording_id
         WHERE item.entity_type = 'video'
-          AND (CAST(match.recording_id AS TEXT) = ? OR recording.mbid = ?)
+          AND (match.recording_id = ? OR recording.mbid = ?)
           AND ${providerItemAvailableSql("item.availability", "item.provider")}
     `).all(key, key) as Array<{
         provider: string;

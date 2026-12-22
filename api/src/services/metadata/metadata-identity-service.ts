@@ -92,7 +92,7 @@ async function updateArtistIdentityColumns(artistId: string, result: MetadataIde
                 mbid = COALESCE(?, mbid),
                 status = ?,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE mbid = ? OR CAST(id AS TEXT) = ?
+            WHERE mbid = ? OR id = ?
         `).run(mbid || null, result.status, artistId, artistId);
 
         db.prepare(`
@@ -102,7 +102,7 @@ async function updateArtistIdentityColumns(artistId: string, result: MetadataIde
                 metadata_match_method = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE artist_metadata_id IN (
-                SELECT id FROM ArtistMetadata WHERE mbid = ? OR CAST(id AS TEXT) = ?
+                SELECT id FROM ArtistMetadata WHERE mbid = ? OR id = ?
             )
         `).run(result.status, result.method, artistId, artistId);
     })(), "metadata-identity:artist");
@@ -276,7 +276,7 @@ export class MetadataIdentityService {
             LEFT JOIN AlbumEditions edition ON edition.id = edition_match.edition_id
             LEFT JOIN Albums album ON album.id = edition.release_group_id
             WHERE item.entity_type = 'release'
-              AND CAST(item.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND item.provider_id = CAST(? AS TEXT)
               AND (? IS NULL OR item.provider = ?)
             ORDER BY item.id, edition_match.id
         `).all(albumId, options.provider || null, options.provider || null) as ProviderAlbumOffer[];
@@ -342,7 +342,7 @@ export class MetadataIdentityService {
              AND track_match.match_state = 'accepted'
             LEFT JOIN Recordings recording ON recording.id = track_match.recording_id
             WHERE item.entity_type = 'track'
-              AND CAST(item.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND item.provider_id = CAST(? AS TEXT)
               AND (? IS NULL OR item.provider = ?)
             ORDER BY item.id, track_match.id
         `).all(mediaId, options.provider || null, options.provider || null) as ProviderTrackOffer[];
@@ -408,7 +408,7 @@ export class MetadataIdentityService {
              AND video_match.match_state = 'accepted'
             LEFT JOIN Recordings recording ON recording.id = video_match.recording_id
             WHERE item.entity_type = 'video'
-              AND CAST(item.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND item.provider_id = CAST(? AS TEXT)
               AND (? IS NULL OR item.provider = ?)
             ORDER BY item.id, video_match.id
         `).all(videoId, options.provider || null, options.provider || null) as Array<{

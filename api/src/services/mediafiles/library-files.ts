@@ -748,7 +748,7 @@ function resolveExpectedLibraryRootKey(
        AND video_match.match_state = 'accepted'
       JOIN Recordings r ON r.id = video_match.recording_id
       WHERE pi.entity_type = 'video'
-        AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+        AND pi.provider_id = CAST(? AS TEXT)
         AND r.is_video = 1
       LIMIT 1
     `).get(videoProviderId);
@@ -1313,7 +1313,7 @@ export class LibraryFilesService {
               ON video_match.provider_video_item_id = item.id
              AND video_match.match_state = 'accepted'
             WHERE item.provider = ? AND item.entity_type = 'video'
-              AND CAST(item.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND item.provider_id = CAST(? AS TEXT)
           `).get(provider, providerId) as { recording_id?: number | null } | undefined;
           return byOffer?.recording_id == null ? null : Number(byOffer.recording_id);
         })();
@@ -1834,7 +1834,7 @@ export class LibraryFilesService {
             WHERE provider = ?
               AND provider_entity_type = 'track'
               AND provider_id IS NOT NULL
-              AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+              AND provider_id = CAST(? AS TEXT)
               AND file_type = 'track'
               AND library_slot = ?
             ORDER BY id ASC
@@ -1871,7 +1871,7 @@ export class LibraryFilesService {
               WHERE provider = ?
                 AND provider_entity_type = 'track'
                 AND provider_id IS NOT NULL
-                AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+                AND provider_id = CAST(? AS TEXT)
                 AND file_type = 'track'
               ORDER BY id ASC
               LIMIT 1

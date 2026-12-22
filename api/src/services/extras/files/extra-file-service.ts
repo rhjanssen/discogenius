@@ -120,7 +120,7 @@ export class ExtraFileService {
     const predicates: string[] = ["file_type IN ('track', 'video')"];
     const values: unknown[] = [];
     if (provider && providerId) {
-      predicates.push("provider = ?", "CAST(provider_id AS TEXT) = CAST(? AS TEXT)");
+      predicates.push("provider = ?", "provider_id = CAST(? AS TEXT)");
       values.push(provider, providerId);
       if (providerEntityType) {
         predicates.push("provider_entity_type = ?");

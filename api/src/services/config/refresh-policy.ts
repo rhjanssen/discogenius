@@ -37,7 +37,7 @@ export function getLatestArtistReleaseTimestamp(artistId: string | number): numb
     WITH target_artist(mbid) AS (
       SELECT mbid
       FROM ArtistMetadata
-      WHERE CAST(id AS TEXT) = ? OR mbid = ?
+      WHERE id = ? OR mbid = ?
       UNION
       SELECT ?
     )
@@ -155,7 +155,7 @@ export function shouldRefreshVideos(options: {
     WITH target_artist(mbid) AS (
       SELECT mbid
       FROM ArtistMetadata
-      WHERE CAST(id AS TEXT) = ? OR mbid = ?
+      WHERE id = ? OR mbid = ?
       UNION
       SELECT ?
     )
