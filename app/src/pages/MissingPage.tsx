@@ -207,7 +207,7 @@ export default function MissingPage() {
           emptyContent={(
             <EmptyState
               title="Nothing is missing"
-              description="Every monitored album is complete."
+              description="Every monitored album that is out is complete."
               icon={<CheckmarkCircle24Regular />}
             />
           )}
