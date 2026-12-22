@@ -10,15 +10,12 @@ process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
-let AlbumLibraryIndexService: typeof import("./album-library-index-service.js").AlbumLibraryIndexService;
 let TrackLibraryIndexService: typeof import("./track-library-index-service.js").TrackLibraryIndexService;
-let ALBUM_LIBRARY_INDEX_JOIN_SQL: typeof import("./album-library-index-service.js").ALBUM_LIBRARY_INDEX_JOIN_SQL;
 let TRACK_LIBRARY_INDEX_INSERT_SQL: typeof import("./track-library-index-service.js").TRACK_LIBRARY_INDEX_INSERT_SQL;
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
-  ({ AlbumLibraryIndexService, ALBUM_LIBRARY_INDEX_JOIN_SQL } = await import("./album-library-index-service.js"));
   ({ TrackLibraryIndexService, TRACK_LIBRARY_INDEX_INSERT_SQL } = await import("./track-library-index-service.js"));
 });
 
@@ -34,18 +31,7 @@ test("track library index classifies spatial vs stereo once per library", () => 
   assert.equal((TRACK_LIBRARY_INDEX_INSERT_SQL.match(/json_each/g) || []).length, 1);
 });
 
-test("album library index joins LibraryEditions through the album's editions", () => {
-  assert.match(
-    ALBUM_LIBRARY_INDEX_JOIN_SQL,
-    /AlbumEditions release\s+ON release\.release_group_id = library_group\.release_group_id/,
-  );
-  assert.match(
-    ALBUM_LIBRARY_INDEX_JOIN_SQL,
-    /library_release\.edition_id = release\.id/,
-  );
-});
-
-test("library indexes derive monitoring, selected tracks, and quality from normalized authorities", () => {
+test("the track library index derives selected tracks and quality from normalized authorities", () => {
   const { db } = dbModule;
 
   const artist = db.prepare(`
@@ -146,22 +132,7 @@ test("library indexes derive monitoring, selected tracks, and quality from norma
     ) VALUES (?, ?, ?, ?, ?)
   `).run(plan.id, track.id, source.id, trackMatch.id, variant.id);
 
-  assert.deepEqual(AlbumLibraryIndexService.rebuild(), { rows: 1 });
   assert.deepEqual(TrackLibraryIndexService.rebuild(), { rows: 1 });
-  assert.deepEqual(
-    db.prepare(`
-      SELECT included, monitored_lock,
-             has_stereo_provider, has_spatial_provider
-      FROM AlbumLibraryIndex
-      WHERE release_group_id = ?
-    `).get(releaseGroup.id),
-    {
-      included: 1,
-      monitored_lock: 1,
-      has_stereo_provider: 1,
-      has_spatial_provider: 0,
-    },
-  );
   assert.deepEqual(
     db.prepare(`
       SELECT popularity, downloaded, has_stereo, has_spatial
@@ -183,53 +154,9 @@ test("library indexes derive monitoring, selected tracks, and quality from norma
   `).run(variant.id);
   // Provider variants are source capability. The index reads the library
   // quality profile, so a variant UPDATE must not wipe the projection.
-  assert.equal(AlbumLibraryIndexService.isReady(), true);
   assert.equal(TrackLibraryIndexService.isReady(), true);
 
-  db.prepare(`
-    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title)
-    VALUES ('group-catalog-only', ?, 'artist-1', 'Catalog Only')
-  `).run(artist.id);
-  assert.equal(AlbumLibraryIndexService.isReady(), true);
-  assert.equal(
-    (db.prepare(`SELECT COUNT(*) AS n FROM AlbumLibraryIndex`).get() as { n: number }).n,
-    1,
-  );
-
-  const releaseGroup2 = db.prepare(`
-    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title)
-    VALUES ('group-2', ?, 'artist-1', 'Second Library Album')
-    RETURNING id
-  `).get(artist.id) as { id: number };
-  const release2 = db.prepare(`
-    INSERT INTO AlbumEditions (
-      mbid, release_group_id, release_group_mbid, artist_metadata_id,
-      artist_mbid, title
-    ) VALUES ('release-2', ?, 'group-2', ?, 'artist-1', 'Second Library Album')
-    RETURNING id
-  `).get(releaseGroup2.id, artist.id) as { id: number };
-  db.prepare(`
-    INSERT INTO LibraryAlbums (
-      library_id, release_group_id, selection_mode, locked, reason, curation_version
-    ) VALUES (?, ?, 'auto', 0, 'test', 1)
-  `).run(library.id, releaseGroup2.id);
-  db.prepare(`
-    INSERT INTO LibraryEditions (
-      library_id, edition_id, selection_mode, reason, curation_version
-    ) VALUES (?, ?, 'auto', 'test', 1)
-  `).run(library.id, release2.id);
-  assert.deepEqual(AlbumLibraryIndexService.rebuild(), { rows: 2 });
-
-  AlbumLibraryIndexService.rebuild();
   TrackLibraryIndexService.rebuild();
-  assert.deepEqual(
-    db.prepare(`
-      SELECT has_stereo_provider, has_spatial_provider
-      FROM AlbumLibraryIndex
-      WHERE release_group_id = ?
-    `).get(releaseGroup.id),
-    { has_stereo_provider: 1, has_spatial_provider: 0 },
-  );
   assert.deepEqual(
     db.prepare(`
       SELECT has_stereo, has_spatial
@@ -256,18 +183,8 @@ test("library indexes derive monitoring, selected tracks, and quality from norma
   db.prepare(`
     UPDATE Libraries SET quality_profile_id = ? WHERE id = ?
   `).run(spatialProfile.id, library.id);
-  assert.equal(AlbumLibraryIndexService.isReady(), true);
   assert.equal(TrackLibraryIndexService.isReady(), true);
-  AlbumLibraryIndexService.rebuild();
   TrackLibraryIndexService.rebuild();
-  assert.deepEqual(
-    db.prepare(`
-      SELECT has_stereo_provider, has_spatial_provider
-      FROM AlbumLibraryIndex
-      WHERE release_group_id = ?
-    `).get(releaseGroup.id),
-    { has_stereo_provider: 0, has_spatial_provider: 1 },
-  );
   assert.deepEqual(
     db.prepare(`
       SELECT has_stereo, has_spatial
@@ -284,14 +201,5 @@ test("library indexes derive monitoring, selected tracks, and quality from norma
   db.prepare(`
     DELETE FROM LibraryAlbums WHERE library_id = ? AND release_group_id = ?
   `).run(library.id, releaseGroup.id);
-  AlbumLibraryIndexService.rebuild();
   assert.deepEqual(TrackLibraryIndexService.rebuild(), { rows: 0 });
-  assert.equal(
-    db.prepare(`
-      SELECT included
-      FROM AlbumLibraryIndex
-      WHERE release_group_id = ?
-    `).get(releaseGroup.id),
-    undefined,
-  );
 });

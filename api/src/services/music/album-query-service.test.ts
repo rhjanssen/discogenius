@@ -20,8 +20,6 @@ before(async () => {
 
 beforeEach(() => {
   const { db } = dbModule;
-  db.prepare("DELETE FROM AlbumLibraryProjectionState").run();
-  db.prepare("DELETE FROM AlbumLibraryIndex").run();
   db.prepare("DELETE FROM AcquisitionPlanTracks").run();
   db.prepare("DELETE FROM AcquisitionPlanSources").run();
   // Release the deferred plan reference before its rows go.
