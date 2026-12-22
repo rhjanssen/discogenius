@@ -1,6 +1,7 @@
 import { CommandPriority, CommandTrigger } from "./command-trigger.js";
 import { commandDiskScope } from "./command-registry.js";
 import { CommandManager } from "./command.js";
+import { FileMutationJournal } from "../mediafiles/file-mutation-journal.js";
 import { db, isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
 import { describeSqliteWriter, SLOW_SQLITE_WRITE_WAIT_MS } from "../../database/sqlite-write-mutex.js";
 import { providerRequestState } from "../providers/provider-request-state.js";
@@ -1068,6 +1069,45 @@ ${orderBy}
         return true;
     }
 
+    /** Why no completed download can be imported now. `running` tells that a command explains it. */
+    static importBlocker(job?: CommandModel): { reason: string; running: boolean } | null {
+        const { canStart, reason } = CommandManager.canStartCommand(CommandNames.ImportDownload, job?.payload, job?.ref_id ?? null, {
+            excludeCommandId: job?.id, excludeRunningTypes: DOWNLOAD_COMMAND_NAMES,
+        });
+        if (!canStart) {
+            if (!FileMutationJournal.hasPending()) return { reason: reason ?? "Another command is running", running: true };
+            const writer = CommandManager.runningLibraryFileWriter();
+            return writer
+                ? { reason: `"${writer}" is changing library files`, running: true }
+                : { reason: reason ?? "Interrupted file changes must be recovered first", running: false };
+        }
+        // A steady stream of completed downloads must not take every disk
+        // slot ahead of a file operation explicitly requested in the UI.
+        // Only yield to eligible work, so delayed retries or commands still
+        // blocked by exclusivity cannot strand an import handoff.
+        // Folder-scoped retag and rename lock one album. They must not
+        // make an import wait behind a queued library retag. Only a global
+        // disk command (move artist, cleanup) still gets this yield.
+        const diskTypes = NON_DOWNLOAD_COMMAND_NAMES.filter(name => commandDiskScope(CommandManager.getDefinition(name)) === "global");
+        const waiting = db.prepare(`
+            SELECT * FROM commands WHERE status = 'queued'
+              AND name IN (${diskTypes.map(() => '?').join(',')})
+              AND trigger = ? AND priority >= ?
+              AND (retry_after IS NULL OR julianday(retry_after) <= julianday('now'))
+            ORDER BY ${buildExecutionOrderClause()}
+            LIMIT 20
+        `).all(...diskTypes, CommandTrigger.Manual, CommandPriority.Interactive);
+        for (const row of waiting) {
+            const candidate = hydrateJobRow(row as Parameters<typeof hydrateJobRow>[0]);
+            if (candidate && CommandManager.canStartCommand(candidate.name, candidate.payload, candidate.ref_id, {
+                excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
+            }).canStart) {
+                return { reason: `"${CommandManager.getDefinition(candidate.name).name}" goes first`, running: true };
+            }
+        }
+        return null;
+    }
+
     /** The download keeps its queue identity while its import takes the shared
      * disk slot. Check and reserve atomically against scheduler claims. */
     static claimImportForExecution(id: number, workerId: string, now: Date = new Date()): boolean {
@@ -1075,46 +1115,7 @@ ${orderBy}
         return db.transaction(() => {
             const job = this.get(id);
             if (!job || job.status !== "started" || job.worker_id !== workerId || job.progress_phase === "importing") return false;
-            if (!CommandManager.canStartCommand(CommandNames.ImportDownload, job.payload, job.ref_id, {
-                excludeCommandId: id, excludeRunningTypes: DOWNLOAD_COMMAND_NAMES,
-            }).canStart) return false;
-            // A steady stream of completed downloads must not take every disk
-            // slot ahead of a file operation explicitly requested in the UI.
-            // Only yield to eligible work, so delayed retries or commands still
-            // blocked by exclusivity cannot strand an import handoff.
-            // Folder-scoped retag and rename lock one album. They must not
-            // make an import wait behind a queued library retag. Only a global
-            // disk command (move artist, cleanup) still gets this yield.
-            const diskTypes = NON_DOWNLOAD_COMMAND_NAMES.filter(name => commandDiskScope(CommandManager.getDefinition(name)) === "global");
-            if (diskTypes.length === 0) {
-                return db.prepare(`UPDATE commands
-                    SET progress_phase = 'importing',
-                        blocked_reason = NULL,
-                        last_progress_at = ?,
-                        heartbeat_at = ?,
-                        updated_at = ?
-                    WHERE id = ? AND status = 'started' AND worker_id = ?`).run(
-                    nowTimestamp,
-                    nowTimestamp,
-                    nowTimestamp,
-                    id,
-                    workerId,
-                ).changes === 1;
-            }
-            const waiting = db.prepare(`
-                SELECT * FROM commands WHERE status = 'queued'
-                  AND name IN (${diskTypes.map(() => '?').join(',')})
-                  AND trigger = ? AND priority >= ?
-                  AND (retry_after IS NULL OR julianday(retry_after) <= julianday('now'))
-                ORDER BY ${buildExecutionOrderClause()}
-                LIMIT 20
-            `).all(...diskTypes, CommandTrigger.Manual, CommandPriority.Interactive);
-            for (const row of waiting) {
-                const candidate = hydrateJobRow(row as Parameters<typeof hydrateJobRow>[0]);
-                if (candidate && CommandManager.canStartCommand(candidate.name, candidate.payload, candidate.ref_id, {
-                    excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
-                }).canStart) return false;
-            }
+            if (this.importBlocker(job)) return false;
             return db.prepare(`UPDATE commands
                 SET progress_phase = 'importing',
                     blocked_reason = NULL,

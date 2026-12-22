@@ -19,7 +19,6 @@ import { db, runGatedChunkedWrite, withSqliteWriteGate } from '../../database.js
 import { startExecutionHeartbeat } from '../commands/worker/execution-heartbeat.js';
 import {CommandModel, CommandModelOf} from "../commands/command-model.js";
 import { DOWNLOAD_COMMAND_NAMES, DOWNLOAD_OR_IMPORT_COMMAND_NAMES, CommandNames } from "../commands/command-names.js";
-import { CommandManager } from "../commands/command.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { addPhaseTimings, PhaseTimer } from "../commands/phase-timer.js";
 import { parseSqliteDate } from "../commands/command-ordering.js";
@@ -1974,7 +1973,7 @@ export class DownloadProcessor {
         if (this.suspended || this.activeImports.size > 0) return;
         const stranded = listStrandedImportHandoffs(now);
         if (stranded.length === 0 && this.pendingImports.length === 0) return;
-        const blocker = CommandManager.importBlocker();
+        const blocker = CommandQueueManager.importBlocker();
         if (stranded.length > 0 && !blocker?.running) {
             const ids = stranded.map((row) => `#${row.id}`).join(', ');
             console.error(

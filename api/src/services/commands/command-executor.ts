@@ -67,15 +67,6 @@ function retryDelayForAttempt(attempt: number, baseMs: number, maxMs: number): n
  */
 /** True while any started command may own a file mutation intent. A download
  * in its import phase writes library files like ImportDownload. */
-function libraryFileWriterRunning(): boolean {
-    const started = db.prepare("SELECT name, progress_phase FROM commands WHERE status = 'started'")
-        .all() as Array<{ name: string; progress_phase: string | null }>;
-    return started.some((job) => {
-        if ((DOWNLOAD_COMMAND_NAMES as readonly string[]).includes(job.name)) return job.progress_phase === "importing";
-        return commandWritesLibraryFiles(CommandManager.getDefinition(job.name));
-    });
-}
-
 /**
  * Settle file mutations nobody owns any more. Recovery used to run only at
  * startup and after a stale library command, but a pending intent also stops
@@ -85,7 +76,7 @@ function libraryFileWriterRunning(): boolean {
  */
 export async function recoverAbandonedFileMutations(): Promise<string[] | null> {
     // Isolated artwork intents do not block library work but are still retried here.
-    if ((!FileMutationJournal.hasPending() && !ArtworkMutationJournal.hasPending()) || libraryFileWriterRunning()) return null;
+    if ((!FileMutationJournal.hasPending() && !ArtworkMutationJournal.hasPending()) || CommandManager.runningLibraryFileWriter()) return null;
     return FileMutationJournal.recoverPending({ abandonedArtworkOnly: true });
 }
 

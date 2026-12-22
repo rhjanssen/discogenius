@@ -31,6 +31,7 @@ const {
     CommandQueueManager,
 } = await import('../commands/command-queue-manager.js');
 const { CommandManager } = await import('../commands/command.js');
+const { FileMutationJournal } = await import('../mediafiles/file-mutation-journal.js');
 const { collectHealthDiagnosticsSnapshot } = await import('../commands/health.js');
 const { hasAgedImportHandoff, hasPendingImportHandoff } = await import('../commands/import-admission.js');
 const { yieldToPendingImports } = await import('../commands/audio-file-maintenance.js');
@@ -1323,6 +1324,31 @@ test('an import that waits for a running command is explained, and tried again b
     processor.runImportAdmissionWatchdog();
     assert.equal(schedules, 1, 'a refused import is tried again before it counts as stranded');
     CommandQueueManager.cancel(row.id);
+});
+
+test('imports health tells work in progress from work that needs attention', () => {
+    const row = seedImportHandoff('health-causes', { readyAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+    const imports = () => collectHealthDiagnosticsSnapshot().subsystems.imports;
+
+    const hasPending = FileMutationJournal.hasPending;
+    FileMutationJournal.hasPending = () => true;
+    try {
+        assert.equal(imports().status, 'error', 'an interrupted file change nobody works on');
+        const rename = CommandQueueManager.push(CommandNames.RenameArtist, { artistId: '1' }, 'health-rename');
+        claim(rename, 'rename-owner');
+        assert.equal(imports().status, 'ok');
+        assert.match(imports().message, /Rename.*is changing library files/);
+        CommandQueueManager.complete(rename, 'rename-owner');
+    } finally {
+        FileMutationJournal.hasPending = hasPending;
+    }
+
+    const cleanup = CommandQueueManager.push(CommandNames.CleanupTempFiles, {});
+    claim(cleanup, 'cleanup-owner');
+    const stalled = CommandQueueManager.push(CommandNames.ImportUnmappedFiles, { items: [] } as never, 'health-stalled');
+    db.prepare("UPDATE commands SET status = 'started', started_at = '2020-01-01T00:00:00Z', last_progress_at = '2020-01-01T00:00:00Z' WHERE id = ?").run(stalled);
+    assert.match(imports().message, /beyond the stale threshold/, 'an explained wait does not hide a stalled import');
+    for (const id of [row.id, cleanup, stalled]) db.prepare("DELETE FROM commands WHERE id = ?").run(id);
 });
 
 test('import progress counts organized files rather than previously completed downloads', () => {
