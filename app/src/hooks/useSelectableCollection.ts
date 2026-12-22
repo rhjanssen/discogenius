@@ -28,7 +28,7 @@ export function useSelectableCollection<T>({
       // re-renders, and since callers often pass an inline getItemId (new
       // identity per render → new visibleRowIdSet → this effect refires), a
       // fresh-but-equal array turns that into an infinite update loop
-      // ("Maximum update depth exceeded" on the dashboard queue).
+      // ("Maximum update depth exceeded" on the queue page).
       return next.length === current.length ? current : next;
     });
   }, [visibleRowIdSet]);

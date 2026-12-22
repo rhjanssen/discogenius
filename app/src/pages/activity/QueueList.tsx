@@ -21,7 +21,6 @@ import {
     MenuTrigger,
     mergeClasses,
     ProgressBar,
-    Subtitle2,
     Spinner,
     Text,
     useRestoreFocusTarget,
@@ -53,25 +52,19 @@ import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useQueue } from "@/hooks/useQueue";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import type { QueueItemContract as QueueItem } from "@contracts/status";
-import { useQueueHistoryFeed } from "@/hooks/useQueueHistoryFeed";
 import { useSelectableCollection } from "@/hooks/useSelectableCollection";
 import { MediaTypeBadge } from "@/components/ui/MediaTypeBadge";
 import { QueuedStatusIcon, SemanticStatusIcon } from "@/components/ui/SemanticStatusIcon";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
-import { ErrorState } from "@/components/ui/ContentState";
+import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
 import { QueueListSkeleton } from "@/components/ui/LoadingSkeletons";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { queueProviderOffers } from "@/utils/queueProviderOffers";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 import type { DownloadProgress } from "@/queue/queueProgress";
-import { useDashboardStyles } from "./dashboardStyles";
-import { QueueHistoryPanel } from "./QueueHistoryPanel";
-import {
-    defaultQueueHistoryFilters,
-    type QueueHistoryFilters,
-} from "./queueHistoryFilters";
+import { useActivityStyles } from "./activityStyles";
 import { mergeQueueItemsWithProgress, queueItemGroupKey } from "./queueItemProgress";
 import { getQueueItemNavPath } from "./queueNavigation";
 import {
@@ -292,16 +285,16 @@ function inferAlbumTrackStatus(
     return persistedStatus ?? 'queued';
 }
 
-function renderPendingIndicator(styles: ReturnType<typeof useDashboardStyles>) {
+function renderPendingIndicator(styles: ReturnType<typeof useActivityStyles>) {
     return <QueuedStatusIcon className={styles.downloadStatusPendingIcon} aria-label="Waiting" />;
 }
 
-function renderDownloadedCheck(styles: ReturnType<typeof useDashboardStyles>) {
+function renderDownloadedCheck(styles: ReturnType<typeof useActivityStyles>) {
     return <SemanticStatusIcon status="success" className={styles.downloadStatusCompleteIcon} title="Downloaded" />;
 }
 
 function renderTrackStatusIndicator(
-    styles: ReturnType<typeof useDashboardStyles>,
+    styles: ReturnType<typeof useActivityStyles>,
     options: {
         isFailed?: boolean;
         isCompleted?: boolean;
@@ -513,8 +506,8 @@ function isPendingReorderableGroup(group: { status: string; items: ReorderableQu
     return group.status === 'queued' && getMovablePendingJobIds(group.items).length === group.items.length;
 }
 
-const QueueTab = () => {
-    const styles = useDashboardStyles();
+const QueueList = () => {
+    const styles = useActivityStyles();
     const {
         queueItems: downloadQueue,
         isQueueInitialLoading: loading,
@@ -536,17 +529,6 @@ const QueueTab = () => {
     // Removing a download that is already running throws away its progress, so it asks first.
     const [pendingRemoval, setPendingRemoval] = useState<{ title: string; remove: () => Promise<void> } | null>(null);
     const restoreFocusTarget = useRestoreFocusTarget();
-    const [historyFilters, setHistoryFilters] = useState<QueueHistoryFilters>(defaultQueueHistoryFilters);
-    const {
-        queueHistoryItems,
-        hasMoreQueueHistory,
-        isLoadingMoreQueueHistory,
-        loadMoreQueueHistory,
-        isQueueHistoryInitialLoading,
-        hasQueueHistoryRefreshError,
-        queueHistoryRefreshErrorMessage,
-        refetch: refreshQueueHistory,
-    } = useQueueHistoryFeed({ filters: historyFilters });
     const [draggingGroupId, setDraggingGroupId] = useState<string | null>(null);
     const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
     const [busyGroupIds, setBusyGroupIds] = useState<string[]>([]);
@@ -1114,597 +1096,538 @@ const QueueTab = () => {
     };
 
     const hasQueueRows = groupedDownloads.length > 0;
-    const isInitialLoading = (loading && !hasQueueRows) || (!hasQueueRows && isQueueHistoryInitialLoading && !hasQueueRefreshError);
+    const isInitialLoading = loading && !hasQueueRows;
     // Shared delayed-loading policy: no skeleton flash for sub-second loads.
     const showInitialSkeleton = useDelayedVisible(isInitialLoading);
-
-    const handleRetryQueueFeeds = async () => {
-        await Promise.all([
-            refreshQueue(),
-            refreshQueueHistory(),
-        ]);
-    };
 
     if (isInitialLoading) {
         if (!showInitialSkeleton) {
             return <div className={styles.tabSection} />;
         }
-        // Mirror the real Active/History dual-column layout so the skeleton
-        // matches the predictable page structure (Fluent skeleton guidance).
-        return (
-            <div className={styles.tabSection}>
-                <div className={styles.queueColumnsWrapper}>
-                    <section className={styles.queueSection} aria-label="Download queue">
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>Download queue</Subtitle2>
-                            </div>
-                        </div>
-                        <QueueListSkeleton rows={4} />
-                    </section>
-                    <section className={styles.queueSection} aria-label="History">
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>History</Subtitle2>
-                            </div>
-                        </div>
-                        <QueueListSkeleton rows={4} />
-                    </section>
-                </div>
-            </div>
-        );
+        return <QueueListSkeleton rows={6} />;
     }
 
     return (
         <div className={styles.tabSection}>
             {recoveryMessage && <MessageBar intent="warning"><MessageBarBody>{recoveryMessage}</MessageBarBody></MessageBar>}
-            {/* An empty queue is one line, not half the screen beside History. */}
-            <div className={mergeClasses(styles.queueColumnsWrapper, !hasQueueRows && !hasQueueRefreshError && styles.queueColumnsSingle)}>
-                {hasQueueRows ? (
-                    <section className={styles.queueSection} aria-label="Download queue">
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>Download queue</Subtitle2>
-                            </div>
-                            {isSelectionMode && hasPendingReorderUi ? (
-                                <div className={styles.queueSectionActions}>
-                                    <Text className={styles.queueSectionSelectionCount}>
-                                        {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
-                                    </Text>
-                                    <Button
-                                        size="small"
-                                        appearance="subtle"
-                                        onClick={() => {
-                                            setIsSelectionMode(true);
-                                            pendingGroupSelection.selectAllVisible();
-                                        }}
-                                        disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
-                                    >
-                                        Select all
-                                    </Button>
-                                    <Button size="small" appearance="subtle" onClick={exitSelectionMode} disabled={isQueueMutationPending}>
-                                        Clear
-                                    </Button>
-                                </div>
-                            ) : null}
+            {hasQueueRows ? (
+                <section className={styles.queueSection} aria-label="Download queue">
+                    {isSelectionMode && hasPendingReorderUi ? (
+                        <div className={styles.queueSectionActions}>
+                            <Text className={styles.queueSectionSelectionCount}>
+                                {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
+                            </Text>
+                            <Button
+                                size="small"
+                                appearance="subtle"
+                                onClick={() => {
+                                    setIsSelectionMode(true);
+                                    pendingGroupSelection.selectAllVisible();
+                                }}
+                                disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
+                            >
+                                Select all
+                            </Button>
+                            <Button size="small" appearance="subtle" onClick={exitSelectionMode} disabled={isQueueMutationPending}>
+                                Clear
+                            </Button>
                         </div>
+                    ) : null}
 
-                        <div className={styles.downloadList}>
-                            {visibleGroupedDownloads.map((group) => {
-                                const isVideo = group.type === 'video';
-                                const coverUrl = isVideo ? mediaCoverProxySrc(group) : mediaCoverSrc(group);
-                                const isFailed = group.status === 'failed';
-                                const groupedTrackItems = group.items.filter((item) => item.type === 'track');
+                    <div className={styles.downloadList}>
+                        {visibleGroupedDownloads.map((group) => {
+                            const isVideo = group.type === 'video';
+                            const coverUrl = isVideo ? mediaCoverProxySrc(group) : mediaCoverSrc(group);
+                            const isFailed = group.status === 'failed';
+                            const groupedTrackItems = group.items.filter((item) => item.type === 'track');
 
-                                const activeItem = group.items.find(i => i.status === 'downloading' || i.status === 'started');
-                                const firstItem = group.items[0];
-                                const prog = activeItem
-                                    ? mergeProgressSnapshots(getEmbeddedQueueItemProgress(activeItem), getProgress(activeItem.id))
-                                    : firstItem
-                                        ? mergeProgressSnapshots(getEmbeddedQueueItemProgress(firstItem), getProgress(firstItem.id))
-                                        : undefined;
-                                const activeStage = activeItem?.stage || firstItem?.stage;
-                                const isImportPending = !isFailed && (prog?.state === 'importPending'
-                                    || (group.status !== 'downloading' && activeStage === 'import'));
-                                const isDownloading = group.status === 'downloading' && !isImportPending;
-                                const isImporting = isDownloading && (activeStage === 'import' || prog?.state === 'importing');
-                                const shouldRenderGroupedTrackRows = group.type === 'album' && groupedTrackItems.length > 0;
-                                const groupError = firstItem?.error || (isFailed ? prog?.statusMessage : undefined);
-                                const groupNavPath = getQueueGroupNavPath(group.type, firstItem);
-                                const qualityOffers = queueProviderOffers({
-                                    type: group.type,
-                                    quality: group.quality ?? firstItem?.quality,
-                                    provider: firstItem?.provider,
-                                    providerId: firstItem?.providerId,
-                                    url: firstItem?.url,
-                                });
-                                const isPendingReorderable = isPendingReorderableGroup(group);
-                                const pendingGroupIndex = isPendingReorderable
-                                    ? pendingReorderGroups.findIndex((pendingGroup) => pendingGroup.id === group.id)
-                                    : -1;
-                                const isFirstPendingGroup = pendingGroupIndex === 0;
-                                const isLastPendingGroup = pendingGroupIndex === pendingReorderGroups.length - 1;
-                                const isGroupSelected = selectedPendingGroupIdSet.has(group.id);
-                                const isGroupBusy = busyGroupIdSet.has(group.id);
-                                const isGroupDragging = draggingGroupId === group.id
-                                    || (draggingGroupId !== null
-                                        && isSelectionMode
-                                        && selectedPendingGroupIdSet.has(draggingGroupId)
-                                        && isGroupSelected);
-                                const isDropBefore = dropTarget?.groupId === group.id && dropTarget.position === 'before';
-                                const isDropAfter = dropTarget?.groupId === group.id && dropTarget.position === 'after';
-                                const useSelectionActionState = isSelectionMode && isGroupSelected;
-                                const disableMoveTop = isQueueMutationPending || (useSelectionActionState ? !canMoveSelectedTop : isFirstPendingGroup);
-                                const disableMoveUp = isQueueMutationPending || (useSelectionActionState ? !canMoveSelectedUp : isFirstPendingGroup);
-                                const disableMoveDown = isQueueMutationPending || (useSelectionActionState ? !canMoveSelectedDown : isLastPendingGroup);
-                                const disableMoveBottom = isQueueMutationPending || (
-                                    useSelectionActionState
-                                        ? !canMoveSelectedBottom
-                                        : (isLastPendingGroup && !hasMoreQueueItems)
-                                );
-                                return (
-                                    <div key={group.id} className={styles.downloadGroup} data-queue-group-id={group.id}>
-                                        <div
-                                            role="group"
-                                            aria-label={`${group.title} queue item`}
-                                            className={mergeClasses(
-                                                styles.downloadItem,
-                                                isPendingReorderable ? styles.downloadItemReorderable : '',
-                                                isGroupSelected ? styles.downloadItemSelected : '',
-                                                isGroupBusy ? styles.downloadItemBusy : '',
-                                                isGroupDragging ? styles.downloadItemDragging : '',
-                                                isDropBefore ? styles.downloadItemDropBefore : '',
-                                                isDropAfter ? styles.downloadItemDropAfter : '',
-                                            )}
-                                            style={{ opacity: isFailed ? 0.9 : 1 }}
-                                            onContextMenu={(e) => handleGroupContextMenu(e, group.id)}
-                                            onTouchStart={(e) => handleGroupTouchStart(e, group.id)}
-                                            onTouchEnd={handleGroupTouchEnd}
-                                            onTouchMove={handleGroupTouchMove}
-                                            onDragOver={isPendingReorderable ? (event) => handleDragOver(event, group.id) : undefined}
-                                            onDragLeave={isPendingReorderable ? () => handleDragLeave(group.id) : undefined}
-                                            onDrop={isPendingReorderable ? (event) => { void handleDrop(event, group.id); } : undefined}
-                                        >
-                                            {isPendingReorderable ? (
-                                                <div className={styles.downloadSelectionCell} data-queue-control="true">
-                                                    {isSelectionMode ? (
-                                                        <Checkbox
-                                                            aria-label={`Select ${group.title}`}
-                                                            checked={isGroupSelected}
-                                                            onClick={(event) => {
-                                                                pendingQueueRangeSelectionRef.current = event.shiftKey;
-                                                            }}
-                                                            onChange={(event, data) => pendingGroupSelection.toggleItem(
-                                                                group.id,
-                                                                data.checked === true,
-                                                                {
-                                                                    range: pendingQueueRangeSelectionRef.current
-                                                                        || Boolean((event.nativeEvent as MouseEvent).shiftKey),
-                                                                },
-                                                            )}
-                                                        />
-                                                    ) : null}
-                                                    <div
-                                                        className={mergeClasses(
-                                                            styles.downloadDragHandle,
-                                                            isGroupDragging ? styles.downloadDragHandleDragging : '',
+                            const activeItem = group.items.find(i => i.status === 'downloading' || i.status === 'started');
+                            const firstItem = group.items[0];
+                            const prog = activeItem
+                                ? mergeProgressSnapshots(getEmbeddedQueueItemProgress(activeItem), getProgress(activeItem.id))
+                                : firstItem
+                                    ? mergeProgressSnapshots(getEmbeddedQueueItemProgress(firstItem), getProgress(firstItem.id))
+                                    : undefined;
+                            const activeStage = activeItem?.stage || firstItem?.stage;
+                            const isImportPending = !isFailed && (prog?.state === 'importPending'
+                                || (group.status !== 'downloading' && activeStage === 'import'));
+                            const isDownloading = group.status === 'downloading' && !isImportPending;
+                            const isImporting = isDownloading && (activeStage === 'import' || prog?.state === 'importing');
+                            const shouldRenderGroupedTrackRows = group.type === 'album' && groupedTrackItems.length > 0;
+                            const groupError = firstItem?.error || (isFailed ? prog?.statusMessage : undefined);
+                            const groupNavPath = getQueueGroupNavPath(group.type, firstItem);
+                            const qualityOffers = queueProviderOffers({
+                                type: group.type,
+                                quality: group.quality ?? firstItem?.quality,
+                                provider: firstItem?.provider,
+                                providerId: firstItem?.providerId,
+                                url: firstItem?.url,
+                            });
+                            const isPendingReorderable = isPendingReorderableGroup(group);
+                            const pendingGroupIndex = isPendingReorderable
+                                ? pendingReorderGroups.findIndex((pendingGroup) => pendingGroup.id === group.id)
+                                : -1;
+                            const isFirstPendingGroup = pendingGroupIndex === 0;
+                            const isLastPendingGroup = pendingGroupIndex === pendingReorderGroups.length - 1;
+                            const isGroupSelected = selectedPendingGroupIdSet.has(group.id);
+                            const isGroupBusy = busyGroupIdSet.has(group.id);
+                            const isGroupDragging = draggingGroupId === group.id
+                                || (draggingGroupId !== null
+                                    && isSelectionMode
+                                    && selectedPendingGroupIdSet.has(draggingGroupId)
+                                    && isGroupSelected);
+                            const isDropBefore = dropTarget?.groupId === group.id && dropTarget.position === 'before';
+                            const isDropAfter = dropTarget?.groupId === group.id && dropTarget.position === 'after';
+                            const useSelectionActionState = isSelectionMode && isGroupSelected;
+                            const disableMoveTop = isQueueMutationPending || (useSelectionActionState ? !canMoveSelectedTop : isFirstPendingGroup);
+                            const disableMoveUp = isQueueMutationPending || (useSelectionActionState ? !canMoveSelectedUp : isFirstPendingGroup);
+                            const disableMoveDown = isQueueMutationPending || (useSelectionActionState ? !canMoveSelectedDown : isLastPendingGroup);
+                            const disableMoveBottom = isQueueMutationPending || (
+                                useSelectionActionState
+                                    ? !canMoveSelectedBottom
+                                    : (isLastPendingGroup && !hasMoreQueueItems)
+                            );
+                            return (
+                                <div key={group.id} className={styles.downloadGroup} data-queue-group-id={group.id}>
+                                    <div
+                                        role="group"
+                                        aria-label={`${group.title} queue item`}
+                                        className={mergeClasses(
+                                            styles.downloadItem,
+                                            isPendingReorderable ? styles.downloadItemReorderable : '',
+                                            isGroupSelected ? styles.downloadItemSelected : '',
+                                            isGroupBusy ? styles.downloadItemBusy : '',
+                                            isGroupDragging ? styles.downloadItemDragging : '',
+                                            isDropBefore ? styles.downloadItemDropBefore : '',
+                                            isDropAfter ? styles.downloadItemDropAfter : '',
+                                        )}
+                                        style={{ opacity: isFailed ? 0.9 : 1 }}
+                                        onContextMenu={(e) => handleGroupContextMenu(e, group.id)}
+                                        onTouchStart={(e) => handleGroupTouchStart(e, group.id)}
+                                        onTouchEnd={handleGroupTouchEnd}
+                                        onTouchMove={handleGroupTouchMove}
+                                        onDragOver={isPendingReorderable ? (event) => handleDragOver(event, group.id) : undefined}
+                                        onDragLeave={isPendingReorderable ? () => handleDragLeave(group.id) : undefined}
+                                        onDrop={isPendingReorderable ? (event) => { void handleDrop(event, group.id); } : undefined}
+                                    >
+                                        {isPendingReorderable ? (
+                                            <div className={styles.downloadSelectionCell} data-queue-control="true">
+                                                {isSelectionMode ? (
+                                                    <Checkbox
+                                                        aria-label={`Select ${group.title}`}
+                                                        checked={isGroupSelected}
+                                                        onClick={(event) => {
+                                                            pendingQueueRangeSelectionRef.current = event.shiftKey;
+                                                        }}
+                                                        onChange={(event, data) => pendingGroupSelection.toggleItem(
+                                                            group.id,
+                                                            data.checked === true,
+                                                            {
+                                                                range: pendingQueueRangeSelectionRef.current
+                                                                    || Boolean((event.nativeEvent as MouseEvent).shiftKey),
+                                                            },
                                                         )}
-                                                        draggable={!isQueueMutationPending}
-                                                        onDragStart={(event) => handleDragStart(event, group.id)}
-                                                        onDragEnd={handleDragEnd}
-                                                        aria-hidden="true"
-                                                        title="Drag to reorder"
-                                                    >
-                                                        ⋮⋮
-                                                    </div>
+                                                    />
+                                                ) : null}
+                                                <div
+                                                    className={mergeClasses(
+                                                        styles.downloadDragHandle,
+                                                        isGroupDragging ? styles.downloadDragHandleDragging : '',
+                                                    )}
+                                                    draggable={!isQueueMutationPending}
+                                                    onDragStart={(event) => handleDragStart(event, group.id)}
+                                                    onDragEnd={handleDragEnd}
+                                                    aria-hidden="true"
+                                                    title="Drag to reorder"
+                                                >
+                                                    ⋮⋮
                                                 </div>
-                                            ) : null}
-                                            <CoverThumb
-    src={coverUrl}
-    className={isVideo ? styles.downloadCoverVideo : styles.downloadCover}
-    fallback={(
-        <div className={isVideo ? styles.downloadCoverPlaceholderVideo : styles.downloadCoverPlaceholder}>
+                                            </div>
+                                        ) : null}
+                                        <CoverThumb
+                                            src={coverUrl}
+                                            className={isVideo ? styles.downloadCoverVideo : styles.downloadCover}
+                                            fallback={(
+                                                <div className={isVideo ? styles.downloadCoverPlaceholderVideo : styles.downloadCoverPlaceholder}>
                                                     {isVideo ? <Video24 style={{ width: 16, height: 16 }} /> : <MusicNote224 style={{ width: 16, height: 16 }} />}
                                                 </div>
-    )}
-/>
-                                            <div className={styles.downloadInfo}>
-                                                <div className={mergeClasses(styles.downloadHeaderRow, styles.downloadHeaderRowInline)}>
-                                                    <div className={mergeClasses(styles.downloadTitleRow, styles.downloadTitleRowInline)}>
-                                                        {groupNavPath ? (
-                                                            <Link
-                                                                to={groupNavPath}
-                                                                className={mergeClasses(styles.downloadTitle, styles.downloadTitleLink)}
-                                                                data-queue-group-title={group.title}
-                                                            >
-                                                                {group.title}
-                                                            </Link>
-                                                        ) : (
-                                                            <Text className={styles.downloadTitle} truncate data-queue-group-title={group.title}>{group.title}</Text>
-                                                        )}
-                                                    </div>
-                                                    <div className={mergeClasses(styles.downloadArtistMetaRow, styles.downloadArtistMetaRowInline)}>
-                                                        <Text className={styles.downloadArtist} truncate>{group.artist}</Text>
-                                                        <div className={mergeClasses(styles.downloadBadgeRow, styles.downloadBadgeRowInline)}>
-                                                            {qualityOffers.length > 0
-                                                                ? <ProviderQualityRow size="small" offers={qualityOffers} />
-                                                                : (group.quality
-                                                                    ? <QualityBadge quality={group.quality} size="small" />
-                                                                    : null)}
-                                                            <MediaTypeBadge kind={group.type === 'video' ? 'video' : group.type === 'album' ? 'album' : 'track'} size="small" />
-                                                        </div>
+                                            )}
+                                        />
+                                        <div className={styles.downloadInfo}>
+                                            <div className={mergeClasses(styles.downloadHeaderRow, styles.downloadHeaderRowInline)}>
+                                                <div className={mergeClasses(styles.downloadTitleRow, styles.downloadTitleRowInline)}>
+                                                    {groupNavPath ? (
+                                                        <Link
+                                                            to={groupNavPath}
+                                                            className={mergeClasses(styles.downloadTitle, styles.downloadTitleLink)}
+                                                            data-queue-group-title={group.title}
+                                                        >
+                                                            {group.title}
+                                                        </Link>
+                                                    ) : (
+                                                        <Text className={styles.downloadTitle} truncate data-queue-group-title={group.title}>{group.title}</Text>
+                                                    )}
+                                                </div>
+                                                <div className={mergeClasses(styles.downloadArtistMetaRow, styles.downloadArtistMetaRowInline)}>
+                                                    <Text className={styles.downloadArtist} truncate>{group.artist}</Text>
+                                                    <div className={mergeClasses(styles.downloadBadgeRow, styles.downloadBadgeRowInline)}>
+                                                        {qualityOffers.length > 0
+                                                            ? <ProviderQualityRow size="small" offers={qualityOffers} />
+                                                            : (group.quality
+                                                                ? <QualityBadge quality={group.quality} size="small" />
+                                                                : null)}
+                                                        <MediaTypeBadge kind={group.type === 'video' ? 'video' : group.type === 'album' ? 'album' : 'track'} size="small" />
                                                     </div>
                                                 </div>
-
-                                                {!isDownloading && !isFailed && !isImportPending && prog?.statusMessage && (
-                                                    <Text className={styles.downloadMeta} truncate title={prog.statusMessage}>
-                                                        {prog.statusMessage}
-                                                    </Text>
-                                                )}
-                                                {isDownloading && prog && (
-                                                    <div className={styles.downloadProgress}>
-                                                        <div className={styles.progressBarWrapper}>
-                                                            <ProgressBar
-                                                                thickness="medium"
-                                                                color="brand"
-                                                                aria-label={`Download progress for ${group.title}`}
-                                                                value={typeof prog.progress === "number" ? prog.progress / 100 : undefined}
-                                                            />
-                                                        </div>
-                                                        <Text className={styles.progressText}>
-                                                            {typeof prog.progress === "number"
-                                                                ? `${prog.progress}%`
-                                                                : null}
-                                                            {(() => {
-                                                                const catalogTotal = prog.tracks?.length || 0;
-                                                                const total = catalogTotal > 0
-                                                                    ? catalogTotal
-                                                                    : (prog.totalFiles ?? null);
-                                                                if (total == null || total <= 0) {
-                                                                    return typeof prog.progress === "number" ? "" : "…";
-                                                                }
-                                                                const current = prog.currentFileNum != null
-                                                                    ? Math.min(prog.currentFileNum, total)
-                                                                    : null;
-                                                                const prefix = typeof prog.progress === "number" ? " · " : "";
-                                                                return `${prefix}${current ?? "…"}/${total} files`;
-                                                            })()}
-                                                        </Text>
-                                                    </div>
-                                                )}
                                             </div>
-                                            {isFailed && (
-                                                <Badge appearance="tint" color="danger" size="small">Failed</Badge>
+
+                                            {!isDownloading && !isFailed && !isImportPending && prog?.statusMessage && (
+                                                <Text className={styles.downloadMeta} truncate title={prog.statusMessage}>
+                                                    {prog.statusMessage}
+                                                </Text>
                                             )}
-                                            {!isDownloading && !isFailed && (
-                                                isImportPending
-                                                    ? (
-                                                        <div className={styles.downloadStateIndicator} title="Waiting to import">
-                                                            {renderPendingIndicator(styles)}
-                                                            <Text className={styles.downloadStatusText}>Waiting to import</Text>
-                                                        </div>
-                                                      )
-                                                    : renderPendingIndicator(styles)
-                                            )}
-                                            {isDownloading && (
-                                                isImporting
-                                                    ? (
-                                                        <div className={styles.downloadStateIndicator} title="Importing">
-                                                            <Spinner size="extra-tiny" aria-label="importing" />
-                                                            <Text className={styles.downloadStatusText}>Importing</Text>
-                                                        </div>
-                                                      )
-                                                    : (
-                                                        <div className={styles.downloadStateIndicator} title="Downloading">
-                                                            <Spinner size="extra-tiny" aria-label="downloading" />
-                                                            <Text className={styles.downloadStatusText}>Downloading</Text>
-                                                        </div>
-                                                     )
-                                            )}
-                                            <div className={styles.downloadActions} data-queue-control="true">
-                                                {isPendingReorderable ? (
-                                                    <div className={styles.downloadReorderActions}>
-                                                        <Button
-                                                            size="small"
-                                                            appearance="subtle"
-                                                            icon={<ArrowUpload24 />}
-                                                            aria-label={`Move ${group.title} to top`}
-                                                            title="Move to top"
-                                                            disabled={disableMoveTop}
-                                                            onClick={() => { void handleGroupMove(group.id, 'top'); }}
-                                                            className={styles.reorderDesktopOnly}
+                                            {isDownloading && prog && (
+                                                <div className={styles.downloadProgress}>
+                                                    <div className={styles.progressBarWrapper}>
+                                                        <ProgressBar
+                                                            thickness="medium"
+                                                            color="brand"
+                                                            aria-label={`Download progress for ${group.title}`}
+                                                            value={typeof prog.progress === "number" ? prog.progress / 100 : undefined}
                                                         />
-                                                        <Button
-                                                            size="small"
-                                                            appearance="subtle"
-                                                            icon={<ArrowUp24 />}
-                                                            aria-label={`Move ${group.title} up`}
-                                                            title="Move up"
-                                                            disabled={disableMoveUp}
-                                                            onClick={() => { void handleGroupMove(group.id, 'up'); }}
-                                                            className={styles.reorderDesktopOnly}
-                                                        />
-                                                        <Button
-                                                            size="small"
-                                                            appearance="subtle"
-                                                            icon={<ArrowDown24 />}
-                                                            aria-label={`Move ${group.title} down`}
-                                                            title="Move down"
-                                                            disabled={disableMoveDown}
-                                                            onClick={() => { void handleGroupMove(group.id, 'down'); }}
-                                                            className={styles.reorderDesktopOnly}
-                                                        />
-                                                        <Button
-                                                            size="small"
-                                                            appearance="subtle"
-                                                            icon={<ArrowDownload24 />}
-                                                            aria-label={`Move ${group.title} to bottom`}
-                                                            title="Move to bottom"
-                                                            disabled={disableMoveBottom}
-                                                            onClick={() => { void handleGroupMove(group.id, 'bottom'); }}
-                                                            className={styles.reorderDesktopOnly}
-                                                        />
-                                                        <Menu>
-                                                            <MenuTrigger disableButtonEnhancement>
-                                                                <Button
-                                                                    size="small"
-                                                                    appearance="subtle"
-                                                                    icon={<MoreHorizontal24 />}
-                                                                    aria-label={`Queue actions for ${group.title}`}
-                                                                    disabled={isQueueMutationPending}
-                                                                    className={styles.reorderMobileOnly}
-                                                                />
-                                                            </MenuTrigger>
-                                                            <MenuPopover>
-                                                                <MenuList>
-                                                                    <MenuItem disabled={disableMoveTop} onClick={() => { void handleGroupMove(group.id, 'top'); }}>
-                                                                        Move to top
-                                                                    </MenuItem>
-                                                                    <MenuItem disabled={disableMoveUp} onClick={() => { void handleGroupMove(group.id, 'up'); }}>
-                                                                        Move up
-                                                                    </MenuItem>
-                                                                    <MenuItem disabled={disableMoveDown} onClick={() => { void handleGroupMove(group.id, 'down'); }}>
-                                                                        Move down
-                                                                    </MenuItem>
-                                                                    <MenuItem disabled={disableMoveBottom} onClick={() => { void handleGroupMove(group.id, 'bottom'); }}>
-                                                                        Send to bottom
-                                                                    </MenuItem>
-                                                                </MenuList>
-                                                            </MenuPopover>
-                                                        </Menu>
                                                     </div>
-                                                ) : null}
-                                                {isFailed && group.items.length === 1 && (
+                                                    <Text className={styles.progressText}>
+                                                        {typeof prog.progress === "number"
+                                                            ? `${prog.progress}%`
+                                                            : null}
+                                                        {(() => {
+                                                            const catalogTotal = prog.tracks?.length || 0;
+                                                            const total = catalogTotal > 0
+                                                                ? catalogTotal
+                                                                : (prog.totalFiles ?? null);
+                                                            if (total == null || total <= 0) {
+                                                                return typeof prog.progress === "number" ? "" : "…";
+                                                            }
+                                                            const current = prog.currentFileNum != null
+                                                                ? Math.min(prog.currentFileNum, total)
+                                                                : null;
+                                                            const prefix = typeof prog.progress === "number" ? " · " : "";
+                                                            return `${prefix}${current ?? "…"}/${total} files`;
+                                                        })()}
+                                                    </Text>
+                                                </div>
+                                            )}
+                                        </div>
+                                        {isFailed && (
+                                            <Badge appearance="tint" color="danger" size="small">Failed</Badge>
+                                        )}
+                                        {!isDownloading && !isFailed && (
+                                            isImportPending
+                                                ? (
+                                                    <div className={styles.downloadStateIndicator} title="Waiting to import">
+                                                        {renderPendingIndicator(styles)}
+                                                        <Text className={styles.downloadStatusText}>Waiting to import</Text>
+                                                    </div>
+                                                  )
+                                                : renderPendingIndicator(styles)
+                                        )}
+                                        {isDownloading && (
+                                            isImporting
+                                                ? (
+                                                    <div className={styles.downloadStateIndicator} title="Importing">
+                                                        <Spinner size="extra-tiny" aria-label="importing" />
+                                                        <Text className={styles.downloadStatusText}>Importing</Text>
+                                                    </div>
+                                                  )
+                                                : (
+                                                    <div className={styles.downloadStateIndicator} title="Downloading">
+                                                        <Spinner size="extra-tiny" aria-label="downloading" />
+                                                        <Text className={styles.downloadStatusText}>Downloading</Text>
+                                                    </div>
+                                                 )
+                                        )}
+                                        <div className={styles.downloadActions} data-queue-control="true">
+                                            {isPendingReorderable ? (
+                                                <div className={styles.downloadReorderActions}>
                                                     <Button
                                                         size="small"
                                                         appearance="subtle"
-                                                        icon={<ArrowClockwise24 />}
-                                                        aria-label={`Retry ${group.title}`}
-                                                        onClick={() => retryItem(group.items[0].id)}
+                                                        icon={<ArrowUpload24 />}
+                                                        aria-label={`Move ${group.title} to top`}
+                                                        title="Move to top"
+                                                        disabled={disableMoveTop}
+                                                        onClick={() => { void handleGroupMove(group.id, 'top'); }}
+                                                        className={styles.reorderDesktopOnly}
                                                     />
-                                                )}
+                                                    <Button
+                                                        size="small"
+                                                        appearance="subtle"
+                                                        icon={<ArrowUp24 />}
+                                                        aria-label={`Move ${group.title} up`}
+                                                        title="Move up"
+                                                        disabled={disableMoveUp}
+                                                        onClick={() => { void handleGroupMove(group.id, 'up'); }}
+                                                        className={styles.reorderDesktopOnly}
+                                                    />
+                                                    <Button
+                                                        size="small"
+                                                        appearance="subtle"
+                                                        icon={<ArrowDown24 />}
+                                                        aria-label={`Move ${group.title} down`}
+                                                        title="Move down"
+                                                        disabled={disableMoveDown}
+                                                        onClick={() => { void handleGroupMove(group.id, 'down'); }}
+                                                        className={styles.reorderDesktopOnly}
+                                                    />
+                                                    <Button
+                                                        size="small"
+                                                        appearance="subtle"
+                                                        icon={<ArrowDownload24 />}
+                                                        aria-label={`Move ${group.title} to bottom`}
+                                                        title="Move to bottom"
+                                                        disabled={disableMoveBottom}
+                                                        onClick={() => { void handleGroupMove(group.id, 'bottom'); }}
+                                                        className={styles.reorderDesktopOnly}
+                                                    />
+                                                    <Menu>
+                                                        <MenuTrigger disableButtonEnhancement>
+                                                            <Button
+                                                                size="small"
+                                                                appearance="subtle"
+                                                                icon={<MoreHorizontal24 />}
+                                                                aria-label={`Queue actions for ${group.title}`}
+                                                                disabled={isQueueMutationPending}
+                                                                className={styles.reorderMobileOnly}
+                                                            />
+                                                        </MenuTrigger>
+                                                        <MenuPopover>
+                                                            <MenuList>
+                                                                <MenuItem disabled={disableMoveTop} onClick={() => { void handleGroupMove(group.id, 'top'); }}>
+                                                                    Move to top
+                                                                </MenuItem>
+                                                                <MenuItem disabled={disableMoveUp} onClick={() => { void handleGroupMove(group.id, 'up'); }}>
+                                                                    Move up
+                                                                </MenuItem>
+                                                                <MenuItem disabled={disableMoveDown} onClick={() => { void handleGroupMove(group.id, 'down'); }}>
+                                                                    Move down
+                                                                </MenuItem>
+                                                                <MenuItem disabled={disableMoveBottom} onClick={() => { void handleGroupMove(group.id, 'bottom'); }}>
+                                                                    Send to bottom
+                                                                </MenuItem>
+                                                            </MenuList>
+                                                        </MenuPopover>
+                                                    </Menu>
+                                                </div>
+                                            ) : null}
+                                            {isFailed && group.items.length === 1 && (
                                                 <Button
                                                     size="small"
                                                     appearance="subtle"
-                                                    icon={<Delete24 />}
-                                                    aria-label={`Remove ${group.title} from queue`}
-                                                    onClick={() => {
-                                                        if (group.status === 'downloading') {
-                                                            setPendingRemoval({ title: group.title, remove: () => handleDeleteAction(group) });
-                                                        } else {
-                                                            void handleDeleteAction(group);
-                                                        }
-                                                    }}
-                                                    {...restoreFocusTarget}
+                                                    icon={<ArrowClockwise24 />}
+                                                    aria-label={`Retry ${group.title}`}
+                                                    onClick={() => retryItem(group.items[0].id)}
                                                 />
-                                            </div>
-                                            {isFailed && groupError ? (
-                                                <FailureNotice
-                                                    failure={firstItem?.error ? firstItem.failure : null}
-                                                    fallbackText={groupError}
-                                                    className={styles.queueFailureNotice}
-                                                />
-                                            ) : null}
+                                            )}
+                                            <Button
+                                                size="small"
+                                                appearance="subtle"
+                                                icon={<Delete24 />}
+                                                aria-label={`Remove ${group.title} from queue`}
+                                                onClick={() => {
+                                                    if (group.status === 'downloading') {
+                                                        setPendingRemoval({ title: group.title, remove: () => handleDeleteAction(group) });
+                                                    } else {
+                                                        void handleDeleteAction(group);
+                                                    }
+                                                }}
+                                                {...restoreFocusTarget}
+                                            />
                                         </div>
+                                        {isFailed && groupError ? (
+                                            <FailureNotice
+                                                failure={firstItem?.error ? firstItem.failure : null}
+                                                fallbackText={groupError}
+                                                className={styles.queueFailureNotice}
+                                            />
+                                        ) : null}
+                                    </div>
 
-                                        {shouldRenderGroupedTrackRows && groupedTrackItems.map(item => {
-                                            const itemProg = mergeProgressSnapshots(getEmbeddedQueueItemProgress(item), getProgress(item.id));
-                                            const matchedTrack = group.type === 'album' ? findProgressTrackState(item.title, prog?.tracks, item.providerId) : undefined;
-                                            const albumTrackIndex = group.type === 'album'
-                                                ? (prog?.tracks?.findIndex((track) =>
-                                                    matchesProviderTrackId(track.providerTrackId, item.providerId)
-                                                    || matchesActiveTrack(track.title, item.title)) ?? -1)
-                                                : -1;
-                                            const inferredAlbumStatus = group.type === 'album' && prog?.tracks?.length
-                                                ? inferAlbumTrackStatus(albumTrackIndex, prog, prog.tracks, matchedTrack?.status)
-                                                : undefined;
-                                            const derivedStatus = inferredAlbumStatus
-                                                ?? matchedTrack?.status
-                                                ?? (item.status === 'failed'
-                                                    ? 'error'
-                                                    : item.status === 'downloading' || item.status === 'started'
-                                                        ? 'downloading'
-                                                        : item.status === 'completed'
-                                                            ? 'completed'
-                                                            : 'queued');
-                                            const isItemDownloading = derivedStatus === 'downloading';
-                                            const isItemFailed = derivedStatus === 'error';
-                                            const isItemCompleted = derivedStatus === 'completed';
-                                            const isItemImportPhase = item.stage === 'import' || itemProg?.state === 'importing' || itemProg?.state === 'importPending' || prog?.state === 'importing' || prog?.state === 'importPending';
-                                            const itemErrorMessage = item.error || (isItemFailed ? prog?.statusMessage : undefined);
-                                            const itemNavPath = item.album_id ? `/album/${item.album_id}` : null;
-                                            return (
-                                                <div key={item.id} className={styles.downloadSubItem} data-queue-subitem-row="true">
-                                                    <div className={styles.downloadTrackLead}>
-                                                        <div className={styles.downloadStatusLead}>
-                                                            {renderTrackStatusIndicator(styles, {
-                                                                isFailed: isItemFailed,
-                                                                isCompleted: isItemCompleted,
-                                                                isActive: isItemDownloading,
-                                                                isQueued: !isItemDownloading && !isItemFailed && !isItemCompleted,
-                                                                phase: isItemImportPhase ? 'import' : 'download',
-                                                            })}
-                                                        </div>
-                                                        <Text className={styles.downloadTrackNumber}>
-                                                            {formatQueueTrackNumber(
-                                                                item.currentTrackNum || matchedTrack?.trackNum,
-                                                                item.currentVolumeNum || matchedTrack?.volumeNum,
-                                                                prog?.tracks,
-                                                            )}
-                                                        </Text>
+                                    {shouldRenderGroupedTrackRows && groupedTrackItems.map(item => {
+                                        const itemProg = mergeProgressSnapshots(getEmbeddedQueueItemProgress(item), getProgress(item.id));
+                                        const matchedTrack = group.type === 'album' ? findProgressTrackState(item.title, prog?.tracks, item.providerId) : undefined;
+                                        const albumTrackIndex = group.type === 'album'
+                                            ? (prog?.tracks?.findIndex((track) =>
+                                                matchesProviderTrackId(track.providerTrackId, item.providerId)
+                                                || matchesActiveTrack(track.title, item.title)) ?? -1)
+                                            : -1;
+                                        const inferredAlbumStatus = group.type === 'album' && prog?.tracks?.length
+                                            ? inferAlbumTrackStatus(albumTrackIndex, prog, prog.tracks, matchedTrack?.status)
+                                            : undefined;
+                                        const derivedStatus = inferredAlbumStatus
+                                            ?? matchedTrack?.status
+                                            ?? (item.status === 'failed'
+                                                ? 'error'
+                                                : item.status === 'downloading' || item.status === 'started'
+                                                    ? 'downloading'
+                                                    : item.status === 'completed'
+                                                        ? 'completed'
+                                                        : 'queued');
+                                        const isItemDownloading = derivedStatus === 'downloading';
+                                        const isItemFailed = derivedStatus === 'error';
+                                        const isItemCompleted = derivedStatus === 'completed';
+                                        const isItemImportPhase = item.stage === 'import' || itemProg?.state === 'importing' || itemProg?.state === 'importPending' || prog?.state === 'importing' || prog?.state === 'importPending';
+                                        const itemErrorMessage = item.error || (isItemFailed ? prog?.statusMessage : undefined);
+                                        const itemNavPath = item.album_id ? `/album/${item.album_id}` : null;
+                                        return (
+                                            <div key={item.id} className={styles.downloadSubItem} data-queue-subitem-row="true">
+                                                <div className={styles.downloadTrackLead}>
+                                                    <div className={styles.downloadStatusLead}>
+                                                        {renderTrackStatusIndicator(styles, {
+                                                            isFailed: isItemFailed,
+                                                            isCompleted: isItemCompleted,
+                                                            isActive: isItemDownloading,
+                                                            isQueued: !isItemDownloading && !isItemFailed && !isItemCompleted,
+                                                            phase: isItemImportPhase ? 'import' : 'download',
+                                                        })}
                                                     </div>
-                                                    <div className={styles.downloadInfo}>
-                                                        {itemNavPath ? (
-                                                            <Link
-                                                                to={itemNavPath}
-                                                                className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText, styles.downloadTitleLink)}
-                                                            >
-                                                                {item.title || "Unknown Track"}
-                                                            </Link>
-                                                        ) : (
-                                                            <Text className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText)} truncate>{item.title || "Unknown Track"}</Text>
+                                                    <Text className={styles.downloadTrackNumber}>
+                                                        {formatQueueTrackNumber(
+                                                            item.currentTrackNum || matchedTrack?.trackNum,
+                                                            item.currentVolumeNum || matchedTrack?.volumeNum,
+                                                            prog?.tracks,
                                                         )}
-                                                        {isItemFailed && itemErrorMessage && (
-                                                            <FailureNotice
-                                                                failure={item.error ? item.failure : null}
-                                                                fallbackText={itemErrorMessage}
-                                                            />
-                                                        )}
-                                                    </div>
-                                                    <div className={styles.downloadActions} data-queue-control="true">
-                                                        {isItemFailed && (
-                                                            <Button size="small" appearance="subtle" icon={<ArrowClockwise24 />} aria-label={`Retry ${item.title || "track"}`} onClick={() => retryItem(item.id)} />
-                                                        )}
-                                                        <Button size="small" appearance="subtle" icon={<Delete24 />} aria-label={`Remove ${item.title || "track"} from queue`}
-                                                            onClick={() => {
-                                                                if (isItemDownloading) {
-                                                                    setPendingRemoval({ title: item.title || "this track", remove: () => deleteItem(item.id) });
-                                                                } else {
-                                                                    void deleteItem(item.id);
-                                                                }
-                                                            }}
-                                                            {...restoreFocusTarget}
-                                                        />
-                                                    </div>
+                                                    </Text>
                                                 </div>
-                                            );
-                                        })}
-
-                                        {group.type === 'album' && groupedTrackItems.length === 0 && isDownloading && prog && prog.tracks && prog.tracks.length > 0 && (
-                                            <div>
-                                                {prog.tracks.map((t, idx) => {
-                                                    const tracks = prog.tracks || [];
-                                                    const visualStatus = inferAlbumTrackStatus(idx, prog, tracks, t.status);
-                                                    const isTrackDownloading = visualStatus === 'downloading';
-                                                    const isTrackCompleted = visualStatus === 'completed';
-                                                    const isTrackFailed = visualStatus === 'error';
-                                                    const trackLabel = formatQueueTrackNumber(
-                                                        t.trackNum,
-                                                        t.volumeNum,
-                                                        tracks,
-                                                        idx + 1,
-                                                    );
-
-                                                    return (
-                                                        <div key={idx} className={styles.downloadSubItem}>
-                                                            <div className={styles.downloadTrackLead}>
-                                                                <div className={styles.downloadStatusLead}>
-                                                                    {renderTrackStatusIndicator(styles, {
-                                                                        isFailed: isTrackFailed,
-                                                                        isCompleted: isTrackCompleted,
-                                                                        isActive: isTrackDownloading,
-                                                                        isQueued: visualStatus === 'queued',
-                                                                        isSkipped: visualStatus === 'skipped',
-                                                                        phase: isImporting ? 'import' : 'download',
-                                                                    })}
-                                                                </div>
-                                                                <Text className={styles.downloadTrackNumber}>
-                                                                    {trackLabel}
-                                                                </Text>
-                                                            </div>
-                                                            <div className={styles.downloadInfo}>
-                                                                {groupNavPath ? (
-                                                                    <Link
-                                                                        to={groupNavPath}
-                                                                        className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText, styles.downloadTitleLink)}
-                                                                    >
-                                                                        {t.title || "Unknown Track"}
-                                                                    </Link>
-                                                                ) : (
-                                                                    <Text className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText)} truncate>{t.title || "Unknown Track"}</Text>
-                                                                )}
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
+                                                <div className={styles.downloadInfo}>
+                                                    {itemNavPath ? (
+                                                        <Link
+                                                            to={itemNavPath}
+                                                            className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText, styles.downloadTitleLink)}
+                                                        >
+                                                            {item.title || "Unknown Track"}
+                                                        </Link>
+                                                    ) : (
+                                                        <Text className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText)} truncate>{item.title || "Unknown Track"}</Text>
+                                                    )}
+                                                    {isItemFailed && itemErrorMessage && (
+                                                        <FailureNotice
+                                                            failure={item.error ? item.failure : null}
+                                                            fallbackText={itemErrorMessage}
+                                                        />
+                                                    )}
+                                                </div>
+                                                <div className={styles.downloadActions} data-queue-control="true">
+                                                    {isItemFailed && (
+                                                        <Button size="small" appearance="subtle" icon={<ArrowClockwise24 />} aria-label={`Retry ${item.title || "track"}`} onClick={() => retryItem(item.id)} />
+                                                    )}
+                                                    <Button size="small" appearance="subtle" icon={<Delete24 />} aria-label={`Remove ${item.title || "track"} from queue`}
+                                                        onClick={() => {
+                                                            if (isItemDownloading) {
+                                                                setPendingRemoval({ title: item.title || "this track", remove: () => deleteItem(item.id) });
+                                                            } else {
+                                                                void deleteItem(item.id);
+                                                            }
+                                                        }}
+                                                        {...restoreFocusTarget}
+                                                    />
+                                                </div>
                                             </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                            {hasMoreActiveGroups ? (
-                                <>
-                                    <div ref={activeSentinelRef} aria-hidden="true" />
-                                    <div className={styles.loadMoreRow}>
-                                        <Button
-                                            appearance="subtle"
-                                            disabled={isLoadingMoreQueueItems}
-                                            onClick={() => {
-                                                if (hasMoreLocalActiveGroups) {
-                                                    setVisibleActiveLimit(prev => prev + ACTIVE_PAGE_SIZE);
-                                                } else if (hasMoreQueueItems) {
-                                                    void loadMoreQueueItems();
-                                                }
-                                            }}
-                                        >
-                                            {isLoadingMoreQueueItems
-                                                ? "Loading..."
-                                                : hasMoreLocalActiveGroups
-                                                    ? `Load more (${Math.max(0, groupedDownloads.length - visibleActiveLimit)} remaining)`
-                                                    : "Load more"}
-                                        </Button>
-                                    </div>
-                                </>
-                            ) : null}
-                        </div>
-                    </section>
-                ) : (
-                    <section className={styles.queueSection} aria-label="Download queue">
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>Download queue</Subtitle2>
-                            </div>
-                        </div>
-                        {hasQueueRefreshError ? (
-                            <ErrorState
-                                title="Queue unavailable"
-                                description={queueRefreshErrorMessage ?? "The queue feed did not finish loading."}
-                                minHeight="220px"
-                                actions={(
-                                    <Button appearance="primary" onClick={() => { void handleRetryQueueFeeds(); }}>
-                                        Retry
-                                    </Button>
-                                )}
-                            />
-                        ) : (
-                            <Text className={styles.queueEmptyLine}>Nothing is downloading or waiting.</Text>
-                        )}
-                    </section>
-                )}
+                                        );
+                                    })}
 
-                <QueueHistoryPanel
-                    items={queueHistoryItems}
-                    hasMore={hasMoreQueueHistory}
-                    isLoadingMore={isLoadingMoreQueueHistory}
-                    onLoadMore={() => { void loadMoreQueueHistory(); }}
-                    hasRefreshError={hasQueueHistoryRefreshError}
-                    refreshErrorMessage={queueHistoryRefreshErrorMessage}
-                    onRetryFeeds={handleRetryQueueFeeds}
-                    onRetryItem={retryItem}
-                    filters={historyFilters}
-                    onFiltersChange={setHistoryFilters}
+                                    {group.type === 'album' && groupedTrackItems.length === 0 && isDownloading && prog && prog.tracks && prog.tracks.length > 0 && (
+                                        <div>
+                                            {prog.tracks.map((t, idx) => {
+                                                const tracks = prog.tracks || [];
+                                                const visualStatus = inferAlbumTrackStatus(idx, prog, tracks, t.status);
+                                                const isTrackDownloading = visualStatus === 'downloading';
+                                                const isTrackCompleted = visualStatus === 'completed';
+                                                const isTrackFailed = visualStatus === 'error';
+                                                const trackLabel = formatQueueTrackNumber(
+                                                    t.trackNum,
+                                                    t.volumeNum,
+                                                    tracks,
+                                                    idx + 1,
+                                                );
+
+                                                return (
+                                                    <div key={idx} className={styles.downloadSubItem}>
+                                                        <div className={styles.downloadTrackLead}>
+                                                            <div className={styles.downloadStatusLead}>
+                                                                {renderTrackStatusIndicator(styles, {
+                                                                    isFailed: isTrackFailed,
+                                                                    isCompleted: isTrackCompleted,
+                                                                    isActive: isTrackDownloading,
+                                                                    isQueued: visualStatus === 'queued',
+                                                                    isSkipped: visualStatus === 'skipped',
+                                                                    phase: isImporting ? 'import' : 'download',
+                                                                })}
+                                                            </div>
+                                                            <Text className={styles.downloadTrackNumber}>
+                                                                {trackLabel}
+                                                            </Text>
+                                                        </div>
+                                                        <div className={styles.downloadInfo}>
+                                                            {groupNavPath ? (
+                                                                <Link
+                                                                    to={groupNavPath}
+                                                                    className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText, styles.downloadTitleLink)}
+                                                                >
+                                                                    {t.title || "Unknown Track"}
+                                                                </Link>
+                                                            ) : (
+                                                                <Text className={mergeClasses(styles.downloadTitle, styles.downloadSubtleText)} truncate>{t.title || "Unknown Track"}</Text>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                        {hasMoreActiveGroups ? (
+                            <>
+                                <div ref={activeSentinelRef} aria-hidden="true" />
+                                <div className={styles.loadMoreRow}>
+                                    <Button
+                                        appearance="subtle"
+                                        disabled={isLoadingMoreQueueItems}
+                                        onClick={() => {
+                                            if (hasMoreLocalActiveGroups) {
+                                                setVisibleActiveLimit(prev => prev + ACTIVE_PAGE_SIZE);
+                                            } else if (hasMoreQueueItems) {
+                                                void loadMoreQueueItems();
+                                            }
+                                        }}
+                                    >
+                                        {isLoadingMoreQueueItems
+                                            ? "Loading..."
+                                            : hasMoreLocalActiveGroups
+                                                ? `Load more (${Math.max(0, groupedDownloads.length - visibleActiveLimit)} remaining)`
+                                                : "Load more"}
+                                    </Button>
+                                </div>
+                            </>
+                        ) : null}
+                    </div>
+                </section>
+            ) : hasQueueRefreshError ? (
+                <ErrorState
+                    title="Queue unavailable"
+                    description={queueRefreshErrorMessage ?? "The queue feed did not finish loading."}
+                    minHeight="220px"
+                    actions={<Button appearance="primary" onClick={() => void refreshQueue()}>Retry</Button>}
                 />
-            </div>
+            ) : (
+                <EmptyState
+                    title="Nothing is downloading or waiting"
+                    icon={<ArrowDownload24 />}
+                    minHeight="220px"
+                    compactMobile
+                />
+            )}
 
             <Dialog open={pendingRemoval !== null} onOpenChange={(_, data) => { if (!data.open) setPendingRemoval(null); }}>
                 <DialogSurface>
@@ -1733,4 +1656,4 @@ const QueueTab = () => {
     );
 };
 
-export default QueueTab;
+export default QueueList;

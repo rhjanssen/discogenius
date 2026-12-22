@@ -3,11 +3,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ActivityTab from "@/pages/dashboard/ActivityTab";
+import CommandList from "@/pages/activity/CommandList";
 
 const mockRetryItem = vi.fn();
 let mockActivityItems: any[] = [];
 let mockHasMoreInFlight = false;
+let mockFeed = { isInitialLoading: false, hasRefreshError: false };
 
 vi.mock("@/hooks/useQueueStatus", () => ({
   useQueueStatus: () => ({
@@ -21,8 +22,7 @@ vi.mock("@/hooks/useActivityFeed", () => ({
     hasMoreActivity: false,
     isLoadingMoreActivity: false,
     loadMoreActivity: vi.fn(),
-    isInitialLoading: false,
-    hasRefreshError: false,
+    ...mockFeed,
     refreshErrorMessage: null,
     refresh: vi.fn(),
   }),
@@ -41,7 +41,7 @@ vi.mock("@/hooks/useActivityInFlightFeed", () => ({
   }),
 }));
 
-describe("ActivityTab retry eligibility", () => {
+describe("CommandList retry eligibility", () => {
   let root: Root | null = null;
   let container: HTMLDivElement | null = null;
 
@@ -50,6 +50,7 @@ describe("ActivityTab retry eligibility", () => {
     mockRetryItem.mockReset();
     mockActivityItems = [];
     mockHasMoreInFlight = false;
+    mockFeed = { isInitialLoading: false, hasRefreshError: false };
   });
 
   afterEach(() => {
@@ -60,6 +61,24 @@ describe("ActivityTab retry eligibility", () => {
     root = null;
     container = null;
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["loads", { isInitialLoading: true, hasRefreshError: false }],
+    ["cannot be loaded", { isInitialLoading: false, hasRefreshError: true }],
+  ])("keeps the tasks usable while the activity %s", (_name, feed) => {
+    mockFeed = feed;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <FluentProvider theme={webLightTheme}>
+          <MemoryRouter><CommandList><button>Run now</button></CommandList></MemoryRouter>
+        </FluentProvider>,
+      );
+    });
+    expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toContain("Run now");
   });
 
   it("shows Retry for failed DownloadAlbum even when >100 in-flight commands exist, and hides Retry for DownloadMissing", () => {
@@ -94,7 +113,7 @@ describe("ActivityTab retry eligibility", () => {
       root!.render(
         <FluentProvider theme={webLightTheme}>
           <MemoryRouter>
-            <ActivityTab activityFilter="all" isActive />
+            <CommandList />
           </MemoryRouter>
         </FluentProvider>,
       );

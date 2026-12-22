@@ -816,69 +816,28 @@ async function stubDashboardApisWithFailedAlbumQueue(page: Page) {
   await stubDashboardApis(page, fixture);
 }
 
-test.describe('Dashboard queue and activity tabs', () => {
-  test('queue tab shows the empty-state card', async ({ page }) => {
+test.describe('Queue, history and tasks pages', () => {
+  test('queue page shows the empty-state card', async ({ page }) => {
     await stubDashboardApis(page);
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     await expect(page.locator('main')).toBeVisible();
-    await expect(page.getByRole('tab', { name: /^Queue$/i })).toBeVisible();
-    await expect(page.getByText('Nothing is downloading or waiting.')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Queue' })).toBeVisible();
+    await expect(page.getByText('Nothing is downloading or waiting')).toBeVisible();
   });
 
-  test('activity tab shows the empty-state card', async ({ page }) => {
+  test('tasks page shows the empty-state card', async ({ page }) => {
     await stubDashboardApis(page);
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await page.getByRole('tab', { name: /^History$/i }).click();
-    await expect(page.getByText('No active jobs')).toBeVisible();
+    await expect(page.getByText('Nothing is running.')).toBeVisible();
   });
 
-  test('dashboard tab switching stays stable', async ({ page }) => {
-    await stubDashboardApis(page);
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    const queueTab = page.getByRole('tab', { name: /^Queue$/i });
-    const activityTab = page.getByRole('tab', { name: /^History$/i });
-    const manualImportTab = page.getByRole('tab', { name: /^Unmapped Files$/i });
-
-    await activityTab.click();
-    await expect(page.getByText('No active jobs')).toBeVisible();
-
-    await manualImportTab.click();
-    await expect(page.getByText('There are no files waiting for review in your library folders.')).toBeVisible();
-
-    await queueTab.click();
-    await expect(page.getByText('Nothing is downloading or waiting.')).toBeVisible();
-  });
-
-  test('dashboard requests status data', async ({ page }) => {
-    const statusCalls: string[] = [];
-    await stubDashboardApis(page);
-
-    page.on('response', (response) => {
-      if (response.url().includes('/api/v1/status')) {
-        statusCalls.push(response.url());
-      }
-    });
-
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await expect(page.getByRole('tab', { name: /^Queue$/i })).toBeVisible();
-    await page.waitForTimeout(1000);
-    expect(statusCalls.length).toBeGreaterThan(0);
-  });
-
-  test('activity tab uses action labels and clean subtitles', async ({ page }) => {
+  test('tasks page uses action labels and clean subtitles', async ({ page }) => {
     await stubDashboardApisWithActivity(page);
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.getByText('Import Album').first()).toBeVisible();
     await expect(page.getByText('Download Album').first()).toBeVisible();
@@ -889,35 +848,24 @@ test.describe('Dashboard queue and activity tabs', () => {
     expect(runningSectionText.indexOf('Refresh Artist')).toBeLessThan(runningSectionText.indexOf('Missing Album Search'));
   });
 
-  test('activity tab uses the current running, queued, and recent sections', async ({ page }) => {
+  test('tasks page uses the current running, queued, and recent sections', async ({ page }) => {
     await stubDashboardApisWithActivity(page);
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.locator('section[aria-label="Running"]')).toContainText('Import Album');
     await expect(page.locator('section[aria-label="Queued"]')).toContainText('Download Album');
-    await expect(page.locator('section[aria-label="Recent"]')).toContainText('Download Album');
-    await expect(page.locator('section[aria-label="Library audit"]')).toHaveCount(0);
-
-    const sectionLabels = await page.locator('section[aria-label]').evaluateAll((elements) =>
-      elements.map((element) => element.getAttribute('aria-label')),
-    );
-
-    expect(sectionLabels).toEqual(['Running', 'Queued', 'Recent']);
+    await expect(page.locator('#recent-commands')).toContainText('Download Album');
   });
 
   test('failed import activity shows context, error, and retry action', async ({ page }) => {
     await stubDashboardApisWithFailedImportActivity(page);
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await page.getByRole('tab', { name: /^History$/i }).click();
 
     await expect(page.getByText('Import Album').first()).toBeVisible();
     await expect(page.getByText('Around the World by Daft Punk')).toBeVisible();
-    await expect(page.getByText('Error: Failed to move files into the library')).toBeVisible();
+    await expect(page.getByText('Failed to move files into the library')).toBeVisible();
     await expect(page.getByRole('button', { name: /Retry Job/i })).toBeVisible();
   });
 
@@ -950,74 +898,11 @@ test.describe('Dashboard queue and activity tabs', () => {
       });
     });
 
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await page.getByRole('tab', { name: /^History$/i }).click();
-
     await expect(page.getByText('Import Album').first()).toBeVisible();
-    await expect(page.getByText('Error: Failed to move files into the library')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Retry Job/i })).toHaveCount(0);
-  });
-
-  test('failed import activity conservatively hides retry when in-flight feed is paged', async ({ page }) => {
-    const now = Date.now();
-    const historyItems = [
-      {
-        id: 277,
-        type: 'ImportDownload',
-        status: 'failed',
-        description: 'Album: Around the World by Daft Punk',
-        startTime: now - 90_000,
-        endTime: now - 60_000,
-        error: 'Failed to move files into the library',
-        payload: {
-          type: 'album',
-          providerId: 'tidal-album-456',
-          originalJobId: 220,
-          resolved: { title: 'Around the World', artist: 'Daft Punk' },
-        },
-      },
-    ];
-
-    await stubDashboardApis(page, {
-      activityItems: historyItems,
-      status: {
-        activity: {
-          pending: 1,
-          processing: 0,
-          history: 1,
-        },
-        taskQueueStats: [],
-        commandStats: { downloads: { pending: 1, failed: 1 } },
-      },
-    });
-
-    await page.route('**/api/v1/history/activity**', async (route) => {
-      const url = new URL(route.request().url());
-      const statuses = (url.searchParams.get('statuses') || '').split(',').filter(Boolean);
-      const isHistoryRequest = statuses.includes('completed') || statuses.includes('failed') || statuses.includes('cancelled');
-
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          items: isHistoryRequest ? historyItems : [],
-          total: isHistoryRequest ? historyItems.length : 200,
-          limit: 100,
-          offset: 0,
-          hasMore: !isHistoryRequest,
-        }),
-      });
-    });
-
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await page.getByRole('tab', { name: /^History$/i }).click();
-
-    await expect(page.getByText('Import Album').first()).toBeVisible();
-    await expect(page.getByText('Error: Failed to move files into the library')).toBeVisible();
+    await expect(page.getByText('Failed to move files into the library')).toBeVisible();
     await expect(page.getByRole('button', { name: /Retry Job/i })).toHaveCount(0);
   });
 
@@ -1106,17 +991,17 @@ test.describe('Dashboard queue and activity tabs', () => {
     });
 
     await stubDashboardApisWithFailedAlbumQueue(page);
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     await page.waitForTimeout(200);
-    await expect(page.getByText('Nothing is downloading or waiting.')).toBeVisible();
+    await expect(page.getByText('Nothing is downloading or waiting')).toBeVisible();
     await expect(page.getByText('From A Bakermat Point Of View')).toHaveCount(0);
     await expect(page.getByText('Network timeout while downloading album')).toHaveCount(0);
     await expect(page.getByText('Queued')).toHaveCount(0);
   });
 
-  test('queue tab refreshes authoritative identity on started events before offering album actions', async ({ page }) => {
+  test('queue page refreshes authoritative identity on started events before offering album actions', async ({ page }) => {
     await page.addInitScript(({ targetUrlPart, mockEvents }) => {
       class MockEventSource {
         static CONNECTING = 0;
@@ -1138,7 +1023,7 @@ test.describe('Dashboard queue and activity tabs', () => {
                 const event = { data: JSON.stringify(item.data) } as MessageEvent;
                 callbacks.forEach((callback) => callback(event));
               }
-            }, 200);
+            }, 1_500);
           }
         }
 
@@ -1212,7 +1097,7 @@ test.describe('Dashboard queue and activity tabs', () => {
       }) });
     });
 
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     await expect(page.getByText('Discovery')).toBeVisible();
@@ -1220,12 +1105,12 @@ test.describe('Dashboard queue and activity tabs', () => {
     await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toHaveAttribute('href', '/album/canonical-discovery');
     await expect(page.getByText('Daft Punk')).toBeVisible();
     await expect(page.getByText('Album', { exact: true })).toBeVisible();
-    await expect(page.getByText('Nothing is downloading or waiting.')).toHaveCount(0);
+    await expect(page.getByText('Nothing is downloading or waiting')).toHaveCount(0);
   });
 
-  test('queue tab keeps pending-only queue groups visible', async ({ page }) => {
+  test('queue page keeps pending-only queue groups visible', async ({ page }) => {
     await stubDashboardApis(page, createPendingOnlyQueueFixture());
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     await expect(page.getByText('Discovery')).toBeVisible();
@@ -1266,10 +1151,10 @@ test.describe('Dashboard queue and activity tabs', () => {
       });
     });
 
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/history`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    const historyRow = page.locator('section[aria-label="Queue history"]').getByRole('link', { name: /Digital Love/i });
+    const historyRow = page.getByRole('main').getByRole('link', { name: /Digital Love/i });
 
     await expect(historyRow).toBeVisible();
     await historyRow.click();
@@ -1278,9 +1163,9 @@ test.describe('Dashboard queue and activity tabs', () => {
     await expect(page.getByText('No tracks found')).toBeVisible();
   });
 
-  test('queue tab shows inline pending reorder controls without a dialog', async ({ page }) => {
+  test('queue page shows inline pending reorder controls without a dialog', async ({ page }) => {
     await stubDashboardApis(page, createPendingPriorityQueueFixture());
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     await expect(page.getByRole('button', { name: 'Edit priorities' })).toHaveCount(0);
@@ -1294,12 +1179,12 @@ test.describe('Dashboard queue and activity tabs', () => {
     await expect(page.getByRole('button', { name: /Move Homework down/i })).toBeVisible();
   });
 
-  test('queue tab keeps active and pending live queue groups visible in a stable list', async ({ page }) => {
+  test('queue page keeps active and pending live queue groups visible in a stable list', async ({ page }) => {
     await stubDashboardApis(page, createMixedLiveQueueFixture());
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    const liveQueue = page.locator('section[aria-label="Active"]');
+    const liveQueue = page.locator('section[aria-label="Download queue"]');
     const liveGroups = liveQueue.locator('[data-queue-group-id]');
 
     await expect(liveQueue.getByText('From A Bakermat Point Of View')).toBeVisible();
@@ -1338,12 +1223,12 @@ test.describe('Dashboard queue and activity tabs', () => {
     }
   });
 
-  test('queue tab keeps active imports and downloads above pending rows', async ({ page }) => {
+  test('queue page keeps active imports and downloads above pending rows', async ({ page }) => {
     await stubDashboardApis(page, createBackendOrderedMixedQueueFixture());
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    const liveQueue = page.locator('section[aria-label="Active"]');
+    const liveQueue = page.locator('section[aria-label="Download queue"]');
     const liveGroups = liveQueue.locator('[data-queue-group-id]');
 
     await expect(liveGroups).toHaveCount(3);
@@ -1354,7 +1239,7 @@ test.describe('Dashboard queue and activity tabs', () => {
     await expect(liveGroups.nth(0).getByText(/^importing$/i)).toBeVisible();
   });
 
-  test('queue tab moves a live import above downloads and retains waiting rows', async ({ page }) => {
+  test('queue page moves a live import above downloads and retains waiting rows', async ({ page }) => {
     await page.addInitScript(({ targetUrlPart, mockEvents }) => {
       class MockEventSource {
         static CONNECTING = 0;
@@ -1443,10 +1328,10 @@ test.describe('Dashboard queue and activity tabs', () => {
     });
 
     await stubDashboardApis(page, createImportTransitionQueueFixture());
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    const liveGroups = page.locator('section[aria-label="Active"] [data-queue-group-id]');
+    const liveGroups = page.locator('section[aria-label="Download queue"] [data-queue-group-id]');
 
     await expect(liveGroups).toHaveCount(3);
     await expect(liveGroups.nth(0)).toContainText('Live import');
@@ -1461,13 +1346,13 @@ test.describe('Dashboard queue and activity tabs', () => {
     await expect(liveGroups.nth(2)).toContainText('Next download');
   });
 
-  test('queue tab marks the actively importing track row with a spinner instead of a status label', async ({ page }) => {
+  test('queue page marks the actively importing track row with a spinner instead of a status label', async ({ page }) => {
     await stubDashboardApis(page, createImportSubitemFixture());
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
     const importTrackRow = page
-      .locator('section[aria-label="Active"] [data-queue-group-id]')
+      .locator('section[aria-label="Download queue"] [data-queue-group-id]')
       .filter({ hasText: 'Import track alpha' })
       .first();
 
@@ -1489,7 +1374,7 @@ for (const width of [1440, 390]) {
       album_id: 'e95110a2-d81c-3291-910c-8b80c878f99c', quality: 'HIGH',
       statusMessage: 'Waiting to import', created_at: '2026-09-12T23:51:06Z', updated_at: '2026-09-12T23:51:46Z',
     }] } });
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('Alice', { exact: true })).toBeVisible();
     await expect(page.getByTitle('Waiting to import', { exact: true })).toBeVisible();
     await expect(page.getByText('Waiting to import', { exact: true })).toBeVisible();

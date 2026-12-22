@@ -1,51 +1,70 @@
-import { useEffect, useMemo, useState, type MouseEvent, type ReactElement, type SyntheticEvent } from "react";
+import { Fragment, type MouseEvent, type ReactElement } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Badge,
   CounterBadge,
   Hamburger,
   Nav,
-  NavCategory,
-  NavCategoryItem,
   NavDivider,
   NavDrawer,
   NavDrawerBody,
   NavDrawerHeader,
   NavItem,
-  NavSubItem,
-  NavSubItemGroup,
+  NavSectionHeader,
   Tooltip,
   makeStyles,
   mergeClasses,
   tokens,
-  type NavItemValue,
-  type OnNavItemSelectData,
 } from "@fluentui/react-components";
 import {
+  Album20Filled,
+  Album20Regular,
+  ArrowDownload20Filled,
+  ArrowDownload20Regular,
+  DocumentSearch20Filled,
+  DocumentSearch20Regular,
   HeartPulse20Filled,
   HeartPulse20Regular,
-  Library20Filled,
-  Library20Regular,
-  Pulse20Filled,
-  Pulse20Regular,
+  History20Filled,
+  History20Regular,
+  MusicNote220Filled,
+  MusicNote220Regular,
+  Person20Filled,
+  Person20Regular,
   Settings20Filled,
   Settings20Regular,
+  TaskListLtr20Filled,
+  TaskListLtr20Regular,
+  Video20Filled,
+  Video20Regular,
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
 import { acrylicFillStyles } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
-import { navTree, resolveActiveNav, type NavBadgeKey, type NavEntry, type NavLeaf } from "./navRoutes";
+import { navSections, resolveActiveNav, type NavBadgeKey, type NavLeaf } from "./navRoutes";
 
-const LibraryIcon = bundleIcon(Library20Filled, Library20Regular);
-const ActivityIcon = bundleIcon(Pulse20Filled, Pulse20Regular);
-const SettingsIcon = bundleIcon(Settings20Filled, Settings20Regular);
-const SystemIcon = bundleIcon(HeartPulse20Filled, HeartPulse20Regular);
-const bundledIcons: Record<string, ReactElement> = {
-  library: <LibraryIcon />,
-  activity: <ActivityIcon />,
-  "/settings": <SettingsIcon />,
-  system: <SystemIcon />,
+const Person20 = bundleIcon(Person20Filled, Person20Regular);
+const Album20 = bundleIcon(Album20Filled, Album20Regular);
+const MusicNote220 = bundleIcon(MusicNote220Filled, MusicNote220Regular);
+const Video20 = bundleIcon(Video20Filled, Video20Regular);
+const DocumentSearch20 = bundleIcon(DocumentSearch20Filled, DocumentSearch20Regular);
+const ArrowDownload20 = bundleIcon(ArrowDownload20Filled, ArrowDownload20Regular);
+const History20 = bundleIcon(History20Filled, History20Regular);
+const TaskListLtr20 = bundleIcon(TaskListLtr20Filled, TaskListLtr20Regular);
+const HeartPulse20 = bundleIcon(HeartPulse20Filled, HeartPulse20Regular);
+const Settings20 = bundleIcon(Settings20Filled, Settings20Regular);
+const icons: Record<string, ReactElement> = {
+  "/": <Person20 />,
+  "/albums": <Album20 />,
+  "/tracks": <MusicNote220 />,
+  "/videos": <Video20 />,
+  "/unmapped": <DocumentSearch20 />,
+  "/activity/queue": <ArrowDownload20 />,
+  "/activity/history": <History20 />,
+  "/system/tasks": <TaskListLtr20 />,
+  "/system/status": <HeartPulse20 />,
+  "/settings": <Settings20 />,
 };
 
 export interface NavBadgeCounts {
@@ -117,7 +136,9 @@ const useStyles = makeStyles({
   },
   railIcon: {
     position: "relative",
-    display: "inline-flex",
+    // Fluent stacks the filled and regular glyph in this grid area.
+    display: "grid",
+    gridTemplateAreas: "'overlay-area'",
   },
   railBadge: {
     position: "absolute",
@@ -133,7 +154,7 @@ const useStyles = makeStyles({
 
 function useActiveNav() {
   const location = useLocation();
-  return useMemo(() => resolveActiveNav(location.pathname), [location.pathname]);
+  return resolveActiveNav(location.pathname);
 }
 
 function useNavigateTo(onNavigate?: () => void) {
@@ -190,6 +211,7 @@ function LeafLabel({ leaf, badges, className }: { leaf: NavLeaf; badges: NavBadg
     <span className={className}>
       <span>{leaf.label}</span>
       <LeafCount leaf={leaf} badges={badges} />
+      {leaf.badge === "health" ? <HealthDot health={badges.health} /> : null}
     </span>
   );
 }
@@ -204,88 +226,15 @@ export interface AppNavDrawerProps {
 /** NavigationView Left (inline, expanded width) and LeftMinimal / compact-expand (overlay). */
 export function AppNavDrawer({ type, open, badges, onOpenChange }: AppNavDrawerProps) {
   const styles = useStyles();
-  const { selectedValue, selectedCategoryValue } = useActiveNav();
+  const selectedValue = useActiveNav();
   const navigateTo = useNavigateTo(type === "overlay" ? () => onOpenChange(false) : undefined);
-  const itemClass = styles.transparentItem;
-
-  const [openCategories, setOpenCategories] = useState<NavItemValue[]>(() =>
-    selectedCategoryValue ? [selectedCategoryValue] : ["library"],
-  );
-
-  useEffect(() => {
-    if (!selectedCategoryValue) return;
-    setOpenCategories((prev) =>
-      prev.includes(selectedCategoryValue) ? prev : [...prev, selectedCategoryValue],
-    );
-  }, [selectedCategoryValue]);
-
-  const handleNavCategoryToggle = (
-    _event: Event | SyntheticEvent<Element, Event>,
-    data: OnNavItemSelectData,
-  ) => {
-    const category = data.categoryValue;
-    if (!category) return;
-    setOpenCategories((prev) =>
-      prev.includes(category) ? prev.filter((item) => item !== category) : [...prev, category],
-    );
-  };
-
-  const renderEntry = (entry: NavEntry, index: number) => {
-    if (entry.kind === "divider") return <NavDivider key={`divider-${index}`} />;
-    if (entry.kind === "item") {
-      return (
-        <NavItem
-          key={entry.value}
-          className={itemClass}
-          icon={bundledIcons[entry.value]}
-          value={entry.value}
-          href={entry.value}
-          onClick={navigateTo(entry.value)}
-        >
-          {entry.label}
-        </NavItem>
-      );
-    }
-    // A collapsed category carries its children's counts so they stay visible.
-    const hiddenCounts = openCategories.includes(entry.value)
-      ? []
-      : entry.items.filter((leaf) => badgeCount(leaf.badge, badges) > 0);
-    return (
-      <NavCategory key={entry.value} value={entry.value}>
-        <NavCategoryItem className={itemClass} icon={bundledIcons[entry.value]}>
-          <span className={styles.itemContent}>
-            <span>{entry.label}</span>
-            {entry.badge === "health" ? <HealthDot health={badges.health} /> : null}
-            {hiddenCounts.map((leaf) => <LeafCount key={leaf.value} leaf={leaf} badges={badges} />)}
-          </span>
-        </NavCategoryItem>
-        <NavSubItemGroup>
-          {entry.items.map((leaf) => (
-            <NavSubItem
-              key={leaf.value}
-              className={itemClass}
-              value={leaf.value}
-              href={leaf.value}
-              onClick={navigateTo(leaf.value)}
-            >
-              <LeafLabel leaf={leaf} badges={badges} className={styles.itemContent} />
-            </NavSubItem>
-          ))}
-        </NavSubItemGroup>
-      </NavCategory>
-    );
-  };
 
   return (
     <NavDrawer
       aria-label="Primary navigation"
       type={type}
       open={open}
-      multiple
       selectedValue={selectedValue}
-      selectedCategoryValue={selectedCategoryValue ?? ""}
-      openCategories={openCategories}
-      onNavCategoryItemToggle={handleNavCategoryToggle}
       onOpenChange={(_, data) => onOpenChange(data.open)}
       className={type === "inline" ? styles.inlineDrawer : styles.overlayDrawer}
     >
@@ -296,62 +245,74 @@ export function AppNavDrawer({ type, open, badges, onOpenChange }: AppNavDrawerP
           </Tooltip>
         </NavDrawerHeader>
       ) : null}
-      <NavDrawerBody className={styles.drawerBody}>{navTree.map(renderEntry)}</NavDrawerBody>
+      <NavDrawerBody className={styles.drawerBody}>
+        {navSections.map((section) => (
+          <Fragment key={section.label}>
+            <NavSectionHeader>{section.label}</NavSectionHeader>
+            {section.items.map((leaf) => (
+              <NavItem
+                key={leaf.value}
+                className={styles.transparentItem}
+                icon={icons[leaf.value]}
+                value={leaf.value}
+                href={leaf.value}
+                onClick={navigateTo(leaf.value)}
+              >
+                <LeafLabel leaf={leaf} badges={badges} className={styles.itemContent} />
+              </NavItem>
+            ))}
+          </Fragment>
+        ))}
+      </NavDrawerBody>
     </NavDrawer>
   );
 }
 
-/**
- * NavigationView LeftCompact: one icon per top-level entry, labelled by its
- * tooltip. A category opens its first page and stays selected for every page
- * inside it.
- */
+/** NavigationView LeftCompact: the same destinations as icons, labelled by their tooltips. */
 export function AppNavRail({ badges }: { badges: NavBadgeCounts }) {
   const styles = useStyles();
-  const { selectedValue, selectedCategoryValue } = useActiveNav();
+  const selectedValue = useActiveNav();
   const navigateTo = useNavigateTo();
-  const railSelected = selectedCategoryValue ?? selectedValue;
 
   return (
     <nav aria-label="Primary navigation">
-      <Nav selectedValue={railSelected} className={styles.rail}>
-        {navTree.map((entry, index) => {
-          if (entry.kind === "divider") return <NavDivider key={`divider-${index}`} />;
-          const href = entry.kind === "category" ? entry.items[0].value : entry.value;
-          const counted = (entry.kind === "category" ? entry.items : [entry])
-            .filter((leaf) => leaf.badge === "queue" || leaf.badge === "unmapped")
-            .map((leaf) => ({ count: badgeCount(leaf.badge, badges), noun: countNoun[leaf.badge as "queue" | "unmapped"] }))
-            .filter(({ count }) => count > 0);
-          const count = counted.reduce((sum, item) => sum + item.count, 0);
-          const showDot = entry.badge === "health" && badges.health !== "healthy";
-          const label = [
-            entry.label,
-            ...counted.map((item) => `${item.count} ${item.noun}`),
-            showDot ? `System health: ${healthLabel[badges.health]}` : null,
-          ].filter(Boolean).join(", ");
-          return (
-            <Tooltip key={entry.value} content={entry.label} relationship="description" positioning="after">
-              <NavItem
-                className={mergeClasses(styles.transparentItem, styles.railItem)}
-                value={entry.value}
-                href={href}
-                aria-label={label}
-                onClick={navigateTo(href)}
-                icon={
-                  <span className={styles.railIcon}>
-                    {bundledIcons[entry.value]}
-                    {count > 0 ? (
-                      <CounterBadge className={styles.railBadge} count={count} overflowCount={99} size="small" color="brand" aria-hidden />
-                    ) : null}
-                    {showDot ? (
-                      <Badge className={styles.railDot} size="extra-small" shape="circular" color={badges.health === "unhealthy" ? "danger" : "warning"} aria-hidden />
-                    ) : null}
-                  </span>
-                }
-              />
-            </Tooltip>
-          );
-        })}
+      <Nav selectedValue={selectedValue} className={styles.rail}>
+        {navSections.map((section, index) => (
+          <Fragment key={section.label}>
+            {index > 0 ? <NavDivider /> : null}
+            {section.items.map((leaf) => {
+              const count = badgeCount(leaf.badge, badges);
+              const showDot = leaf.badge === "health" && badges.health !== "healthy";
+              const label = [
+                leaf.label,
+                count > 0 ? `${count} ${countNoun[leaf.badge as "queue" | "unmapped"]}` : null,
+                showDot ? `System health: ${healthLabel[badges.health]}` : null,
+              ].filter(Boolean).join(", ");
+              return (
+                <Tooltip key={leaf.value} content={leaf.label} relationship="description" positioning="after">
+                  <NavItem
+                    className={mergeClasses(styles.transparentItem, styles.railItem)}
+                    value={leaf.value}
+                    href={leaf.value}
+                    aria-label={label}
+                    onClick={navigateTo(leaf.value)}
+                    icon={
+                      <span className={styles.railIcon}>
+                        {icons[leaf.value]}
+                        {count > 0 ? (
+                          <CounterBadge className={styles.railBadge} count={count} overflowCount={99} size="small" color="brand" aria-hidden />
+                        ) : null}
+                        {showDot ? (
+                          <Badge className={styles.railDot} size="extra-small" shape="circular" color={badges.health === "unhealthy" ? "danger" : "warning"} aria-hidden />
+                        ) : null}
+                      </span>
+                    }
+                  />
+                </Tooltip>
+              );
+            })}
+          </Fragment>
+        ))}
       </Nav>
     </nav>
   );

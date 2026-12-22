@@ -52,17 +52,8 @@ async function expectAlbumDeepScrolledToTargetTrack(page: Page) {
     expect(targetTrackInViewport).toBe(true);
 }
 
-async function seedLibraryTracksTab(page: Page) {
-    await page.addInitScript(() => {
-        window.localStorage.setItem('discogenius_library_settings', JSON.stringify({
-            settingsVersion: 2,
-            selectedTab: 'tracks',
-        }));
-    });
-}
-
 async function stubLibraryTrackListFixtures(page: Page) {
-    const primaryTracks = createAlbumTracks(albumId);
+    const primaryTracks = createAlbumTracks(albumId).filter((track) => track.id === targetTrackId);
 
     await page.route((url) => url.pathname === '/api/v1/track', async (route) => {
         await route.fulfill({
@@ -291,9 +282,8 @@ test.describe('Album scroll behavior', () => {
         await stubShellApis(page);
         await stubAlbumPageFixtures(page);
         await stubLibraryTrackListFixtures(page);
-        await seedLibraryTracksTab(page);
 
-        await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${baseURL}/tracks`, { waitUntil: 'domcontentloaded' });
 
         const trackList = page.getByRole('grid', { name: 'Track list' });
         await expect(trackList).toBeVisible();

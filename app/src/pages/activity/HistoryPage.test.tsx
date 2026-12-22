@@ -4,8 +4,6 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueueItemContract } from "@contracts/status";
 import { ThemeProviderContext, type ThemeProviderState } from "@/providers/themeContext";
-import { QueueHistoryPanel } from "./QueueHistoryPanel";
-import { defaultQueueHistoryFilters } from "./queueHistoryFilters";
 
 const LIGHT_THEME = {
   theme: "light",
@@ -41,40 +39,48 @@ const failed: QueueItemContract = {
   artist: "Racoon",
 };
 
-function renderPanel(onRetryItem = vi.fn()) {
+const feed = vi.hoisted(() => ({ items: [] as unknown[], retryItem: vi.fn() }));
+
+vi.mock("@/hooks/useQueueHistoryFeed", () => ({
+  useQueueHistoryFeed: () => ({
+    queueHistoryItems: feed.items,
+    hasMoreQueueHistory: false,
+    isLoadingMoreQueueHistory: false,
+    isQueueHistoryInitialLoading: false,
+    hasQueueHistoryRefreshError: false,
+  }),
+}));
+
+vi.mock("@/hooks/useQueueStatus", () => ({
+  useQueueStatus: () => ({ retryItem: feed.retryItem }),
+}));
+
+import HistoryPage from "./HistoryPage";
+
+function renderPage(items: QueueItemContract[]) {
+  feed.items = items;
   render(
     <FluentProvider theme={webLightTheme}>
       <ThemeProviderContext.Provider value={LIGHT_THEME}>
         <MemoryRouter>
-          <QueueHistoryPanel
-            items={[failed]}
-            hasMore={false}
-            isLoadingMore={false}
-            onLoadMore={() => undefined}
-            hasRefreshError={false}
-            onRetryFeeds={() => undefined}
-            onRetryItem={onRetryItem}
-            filters={defaultQueueHistoryFilters}
-            onFiltersChange={() => undefined}
-          />
+          <HistoryPage />
         </MemoryRouter>
       </ThemeProviderContext.Provider>
     </FluentProvider>,
   );
-  return onRetryItem;
 }
 
 afterEach(cleanup);
 
-describe("QueueHistoryPanel", () => {
+describe("HistoryPage", () => {
   it("retries a failed history row by its command id", () => {
-    const onRetryItem = renderPanel();
+    renderPage([failed]);
     fireEvent.click(screen.getByRole("button", { name: "Retry Liverpool Rain" }));
-    expect(onRetryItem).toHaveBeenCalledWith(42288, "history");
+    expect(feed.retryItem).toHaveBeenCalledWith(42288, "history");
   });
 
   it("shows the cause and next step, with the raw error behind Details", async () => {
-    renderPanel();
+    renderPage([failed]);
 
     expect(screen.getByText("Import incomplete: 1 file(s) went missing before tagging")).toBeTruthy();
     expect(screen.getByText("Rescan this artist's folder, then retry.")).toBeTruthy();
@@ -82,5 +88,11 @@ describe("QueueHistoryPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(await screen.findByText(RAW_ERROR)).toBeTruthy();
+  });
+
+  it("says so when nothing has been downloaded", () => {
+    renderPage([]);
+    expect(screen.getByRole("heading", { level: 1, name: "History" })).toBeTruthy();
+    expect(screen.getByText("Nothing has been downloaded yet")).toBeTruthy();
   });
 });

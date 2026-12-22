@@ -1,6 +1,12 @@
 import { useBreakpoint } from "@/hooks/useBreakpoint";
+import { useDelayedVisible } from "@/hooks/useDelayedVisible";
+import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
+import { useQueueHistoryFeed } from "@/hooks/useQueueHistoryFeed";
+import { useQueueStatus } from "@/hooks/useQueueStatus";
+import { QueueListSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { CoverThumb } from "@/components/ui/CoverThumb";
-import { useEffect, useRef } from "react";
+import { useRef, useState } from "react";
 import {
     Button,
     Menu,
@@ -12,7 +18,6 @@ import {
     MenuPopover,
     MenuTrigger,
     mergeClasses,
-    Subtitle2,
     Text,
     tokens,
     makeStyles,
@@ -27,6 +32,8 @@ import {
     Video24Filled,
     Filter24Regular,
     Filter24Filled,
+    History24Regular,
+    History24Filled,
     bundleIcon,
 } from "@fluentui/react-icons";
 import { Link } from "react-router-dom";
@@ -39,12 +46,13 @@ import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { queueProviderOffers } from "@/utils/queueProviderOffers";
-import { useDashboardStyles } from "./dashboardStyles";
-import { formatRelativeTime } from "./dashboardUtils";
+import { useActivityStyles } from "./activityStyles";
+import { formatRelativeTime } from "./activityUtils";
 import {
     QUEUE_HISTORY_MEDIA_KIND_OPTIONS,
     QUEUE_HISTORY_OUTCOME_OPTIONS,
     countActiveQueueHistoryFilters,
+    defaultQueueHistoryFilters,
     hasActiveQueueHistoryFilters,
     type QueueHistoryFilters,
     type QueueHistoryMediaKindFilter,
@@ -55,6 +63,7 @@ import { getQueueItemNavPath } from "./queueNavigation";
 const ArrowClockwise24 = bundleIcon(ArrowClockwise24Filled, ArrowClockwise24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
+const History24 = bundleIcon(History24Filled, History24Regular);
 const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 
 const useFilterStyles = makeStyles({
@@ -184,8 +193,6 @@ function QueueHistoryFilterMenu({
                     className={activeCount > 0 ? styles.activeTriggerButton : undefined}
                     appearance="subtle"
                     icon={<Filter24 />}
-                    size="small"
-                    title="Filter history"
                     aria-label={`Filter history${activeCount > 0 ? ` (${activeCount})` : ""}`}
                 >
                     {activeCount > 0 ? `Filter (${activeCount})` : "Filter"}
@@ -216,76 +223,42 @@ function QueueHistoryFilterMenu({
     );
 }
 
-export type QueueHistoryPanelProps = {
-    items: QueueItem[];
-    hasMore: boolean;
-    isLoadingMore: boolean;
-    onLoadMore: () => void | Promise<void>;
-    hasRefreshError: boolean;
-    refreshErrorMessage?: string | null;
-    onRetryFeeds: () => void | Promise<void>;
-    /** History rows are finished commands, so their ids are command ids. */
-    onRetryItem: (id: number, source: "history") => void;
-    filters: QueueHistoryFilters;
-    onFiltersChange: (next: QueueHistoryFilters) => void;
-};
-
-export function QueueHistoryPanel({
-    items,
-    hasMore,
-    isLoadingMore,
-    onLoadMore,
-    hasRefreshError,
-    refreshErrorMessage,
-    onRetryFeeds,
-    onRetryItem,
-    filters,
-    onFiltersChange,
-}: QueueHistoryPanelProps) {
-    const styles = useDashboardStyles();
+/** Finished downloads and imports, newest first. */
+export default function HistoryPage() {
+    const [filters, setFilters] = useState<QueueHistoryFilters>(defaultQueueHistoryFilters);
+    const { retryItem } = useQueueStatus();
+    const {
+        queueHistoryItems: items,
+        hasMoreQueueHistory: hasMore,
+        isLoadingMoreQueueHistory: isLoadingMore,
+        loadMoreQueueHistory: loadMore,
+        isQueueHistoryInitialLoading,
+        hasQueueHistoryRefreshError,
+        queueHistoryRefreshErrorMessage,
+        refetch,
+    } = useQueueHistoryFeed({ filters });
+    const showSkeleton = useDelayedVisible(isQueueHistoryInitialLoading);
+    const styles = useActivityStyles();
     const desktopAutoLoad = useBreakpoint() === "expanded";
-    const historySentinelRef = useRef<HTMLDivElement | null>(null);
+    const sentinelRef = useRef<HTMLDivElement | null>(null);
     const hasHistoryRows = items.length > 0;
     const filtersActive = hasActiveQueueHistoryFilters(filters);
 
-    useEffect(() => {
-        if (!desktopAutoLoad || !hasHistoryRows || !hasMore) {
-            return;
-        }
+    useInfiniteScroll({
+        sentinelRef,
+        hasMore,
+        isLoading: isLoadingMore,
+        enabled: desktopAutoLoad,
+        onLoadMore: async () => { await loadMore(); },
+    });
 
-        const observer = new IntersectionObserver(
-            (entries) => {
-                for (const entry of entries) {
-                    if (!entry.isIntersecting) continue;
-                    if (entry.target === historySentinelRef.current && hasMore && !isLoadingMore) {
-                        void onLoadMore();
-                    }
-                }
-            },
-            { rootMargin: "200px" },
-        );
-
-        const historySentinel = historySentinelRef.current;
-        if (historySentinel) observer.observe(historySentinel);
-
-        return () => observer.disconnect();
-    }, [desktopAutoLoad, hasHistoryRows, hasMore, isLoadingMore, onLoadMore, items.length]);
-
-    const sectionHeader = (
-        <div className={styles.queueSectionHeader}>
-            <div className={styles.queueSectionHeading}>
-                <Subtitle2 className={styles.queueSectionTitle}>History</Subtitle2>
-            </div>
-            <div className={styles.queueSectionActions}>
-                <QueueHistoryFilterMenu filters={filters} onFiltersChange={onFiltersChange} />
-            </div>
-        </div>
-    );
-
-    if (hasHistoryRows) {
-        return (
-            <section className={styles.queueSection} aria-label="Queue history">
-                {sectionHeader}
+    return (
+        <div className={styles.page}>
+            <PageHeader
+                title="History"
+                actions={<QueueHistoryFilterMenu filters={filters} onFiltersChange={setFilters} />}
+            />
+            {hasHistoryRows ? (
                 <div className={styles.downloadList}>
                     {items.map((item) => {
                         const row = mapQueueHistoryItemToRow(item);
@@ -309,16 +282,16 @@ export function QueueHistoryPanel({
                                 )}
                             >
                                 <CoverThumb
-    src={row.coverUrl}
-    className={isVideo ? styles.downloadCoverVideo : styles.downloadCover}
-    fallback={(
-        <div className={isVideo ? styles.downloadCoverPlaceholderVideo : styles.downloadCoverPlaceholder}>
-                                        {isVideo
-                                            ? <Video24 style={{ width: 16, height: 16 }} />
-                                            : <MusicNote224 style={{ width: 16, height: 16 }} />}
-                                    </div>
-    )}
-/>
+                                    src={row.coverUrl}
+                                    className={isVideo ? styles.downloadCoverVideo : styles.downloadCover}
+                                    fallback={(
+                                        <div className={isVideo ? styles.downloadCoverPlaceholderVideo : styles.downloadCoverPlaceholder}>
+                                            {isVideo
+                                                ? <Video24 style={{ width: 16, height: 16 }} />
+                                                : <MusicNote224 style={{ width: 16, height: 16 }} />}
+                                        </div>
+                                    )}
+                                />
                                 <div className={styles.downloadInfo}>
                                     <div className={mergeClasses(styles.downloadHeaderRow, styles.downloadHeaderRowInline)}>
                                         <div className={mergeClasses(styles.downloadTitleRow, styles.downloadTitleRowInline)}>
@@ -360,7 +333,7 @@ export function QueueHistoryPanel({
                                 </div>
                                 {isFailed ? (
                                     <div className={styles.downloadActions} data-queue-control="true">
-                                        <Button size="small" appearance="subtle" icon={<ArrowClockwise24 />} onClick={() => onRetryItem(item.id, "history")} title="Retry" aria-label={`Retry ${row.title}`} />
+                                        <Button size="small" appearance="subtle" icon={<ArrowClockwise24 />} onClick={() => void retryItem(item.id, "history")} title="Retry" aria-label={`Retry ${row.title}`} />
                                     </div>
                                 ) : null}
                                 {row.error ? (
@@ -377,47 +350,33 @@ export function QueueHistoryPanel({
                     })}
                     {hasMore ? (
                         <>
-                            <div ref={historySentinelRef} aria-hidden="true" />
+                            <div ref={sentinelRef} aria-hidden="true" />
                             <div className={styles.loadMoreRow}>
-                                <Button appearance="subtle" onClick={() => void onLoadMore()} disabled={isLoadingMore}>
+                                <Button appearance="subtle" onClick={() => void loadMore()} disabled={isLoadingMore}>
                                     {isLoadingMore ? "Loading..." : "Load more"}
                                 </Button>
                             </div>
                         </>
                     ) : null}
                 </div>
-            </section>
-        );
-    }
-
-    if (hasRefreshError) {
-        return (
-            <section className={styles.queueSection} aria-label="Queue history">
-                {sectionHeader}
+            ) : isQueueHistoryInitialLoading ? (
+                showSkeleton ? <QueueListSkeleton rows={6} /> : null
+            ) : hasQueueHistoryRefreshError ? (
                 <ErrorState
-                    title="Queue history unavailable"
-                    description={refreshErrorMessage ?? "The queue history feed did not finish loading."}
+                    title="History unavailable"
+                    description={queueHistoryRefreshErrorMessage ?? "The history feed did not finish loading."}
                     minHeight="220px"
-                    actions={(
-                        <Button appearance="primary" onClick={() => { void onRetryFeeds(); }}>
-                            Retry
-                        </Button>
-                    )}
+                    actions={<Button appearance="primary" onClick={() => void refetch()}>Retry</Button>}
                 />
-            </section>
-        );
-    }
-
-    return (
-        <section className={styles.queueSection} aria-label="Queue history">
-            {sectionHeader}
-            <EmptyState
-                title={filtersActive ? "No matching history" : "No history yet"}
-                description={filtersActive ? "Try clearing outcome or library filters." : undefined}
-                icon={<ArrowClockwise24 />}
-                minHeight="220px"
-                compactMobile
-            />
-        </section>
+            ) : (
+                <EmptyState
+                    title={filtersActive ? "No matching history" : "Nothing has been downloaded yet"}
+                    description={filtersActive ? "Try clearing the outcome or library filters." : undefined}
+                    icon={<History24 />}
+                    minHeight="220px"
+                    compactMobile
+                />
+            )}
+        </div>
     );
 }

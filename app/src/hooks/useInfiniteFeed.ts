@@ -10,7 +10,7 @@ type FeedPage<TItem> = {
     total: number;
 };
 
-type UseDashboardInfiniteFeedOptions<TItem> = {
+type UseInfiniteFeedOptions<TItem> = {
     queryKey: QueryKey;
     pageSize: number;
     timeoutMs?: number;
@@ -36,7 +36,7 @@ export function ignoreProgressTickEvents(event: GlobalEventPayload): boolean {
     return status !== "started";
 }
 
-const DASHBOARD_FEED_GLOBAL_EVENTS = [
+const FEED_GLOBAL_EVENTS = [
     "command.added",
     "command.updated",
     "command.deleted",
@@ -48,7 +48,7 @@ const DASHBOARD_FEED_GLOBAL_EVENTS = [
     "file.upgraded",
 ] as const;
 
-export function useDashboardInfiniteFeed<TItem>({
+export function useInfiniteFeed<TItem>({
     queryKey,
     pageSize,
     timeoutMs = 10_000,
@@ -59,10 +59,10 @@ export function useDashboardInfiniteFeed<TItem>({
     refetchIntervalMs = false,
     refetchOnMount,
     globalEventFilter,
-}: UseDashboardInfiniteFeedOptions<TItem>) {
+}: UseInfiniteFeedOptions<TItem>) {
     useDebouncedQueryInvalidation({
         queryKeys: [queryKey],
-        globalEvents: [...DASHBOARD_FEED_GLOBAL_EVENTS],
+        globalEvents: [...FEED_GLOBAL_EVENTS],
         windowEvents: [ACTIVITY_REFRESH_EVENT],
         debounceMs: 500,
         enabled,

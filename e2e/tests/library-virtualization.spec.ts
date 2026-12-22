@@ -73,8 +73,7 @@ for (const { tab, first, last } of [
   test(`${tab} keeps the DOM bounded while scrolling through ${TOTAL / 50} pages`, async ({ page }) => {
     await stubLargeLibrary(page);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('tab', { name: new RegExp(`^${tab}$`) }).click();
+    await page.goto(`${baseURL}/${tab.toLowerCase()}`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByText(first, { exact: true })).toBeVisible();
     const firstPageNodes = await domNodeCount(page);
 

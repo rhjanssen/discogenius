@@ -7,6 +7,7 @@ import { FluentThemeProvider } from "@/providers/FluentThemeProvider";
 import { AppAuthProvider } from "@/providers/AppAuthProvider";
 import { UltraBlurProvider } from "@/providers/UltraBlurProvider";
 import { QueueStatusProvider } from "@/providers/QueueStatusProvider";
+import { LIBRARY_TABS } from "@/pages/library/libraryTabs";
 import AppBootstrapGate from "@/components/AppBootstrapGate";
 import Layout from "@/components/Layout";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -19,7 +20,10 @@ const AdminLogin = lazyWithRetry(() => import("@/pages/AdminLogin"));
 const Library = lazyWithRetry(() => import("@/pages/Library"));
 const ArtistPage = lazyWithRetry(() => import("@/pages/ArtistPage"));
 const AlbumPage = lazyWithRetry(() => import("@/pages/AlbumPage"));
-const Dashboard = lazyWithRetry(() => import("@/pages/dashboard"));
+const QueuePage = lazyWithRetry(() => import("@/pages/activity/QueuePage"));
+const HistoryPage = lazyWithRetry(() => import("@/pages/activity/HistoryPage"));
+const UnmappedFilesPage = lazyWithRetry(() => import("@/pages/activity/UnmappedFilesPage"));
+const TasksPage = lazyWithRetry(() => import("@/pages/TasksPage"));
 const VideoPage = lazyWithRetry(() => import("@/pages/VideoPage"));
 const SettingsPage = lazyWithRetry(() => import("@/pages/SettingsPage"));
 const StatusPage = lazyWithRetry(() => import("@/pages/StatusPage"));
@@ -76,14 +80,17 @@ export function AppRoutes() {
               </SuspendedPage>
             }
           />
-          <Route
-            path="/"
-            element={
-              <SuspendedPage pageName="Library">
-                <Library />
-              </SuspendedPage>
-            }
-          />
+          {LIBRARY_TABS.map((tab) => (
+            <Route
+              key={tab.key}
+              path={tab.path}
+              element={
+                <SuspendedPage pageName="Library">
+                  <Library tab={tab.key} />
+                </SuspendedPage>
+              }
+            />
+          ))}
           <Route
             path="/library"
             element={<Navigate to="/" replace />}
@@ -91,8 +98,8 @@ export function AppRoutes() {
           <Route
             path="/unmapped"
             element={
-              <SuspendedPage pageName="Unmapped Files">
-                <Dashboard tab="manualImport" />
+              <SuspendedPage pageName="Unmapped files">
+                <UnmappedFilesPage />
               </SuspendedPage>
             }
           />
@@ -120,8 +127,6 @@ export function AppRoutes() {
               </SuspendedPage>
             }
           />
-
-
           <Route
             path="/dashboard"
             element={<Navigate to="/activity/queue" replace />}
@@ -129,26 +134,32 @@ export function AppRoutes() {
           <Route
             path="/activity/queue"
             element={
-              <SuspendedPage pageName="Activity Queue">
-                <Dashboard tab="queue" />
+              <SuspendedPage pageName="Queue">
+                <QueuePage />
               </SuspendedPage>
             }
           />
           <Route
             path="/activity/history"
             element={
-              <SuspendedPage pageName="Activity History">
-                <Dashboard tab="activity" />
+              <SuspendedPage pageName="History">
+                <HistoryPage />
               </SuspendedPage>
             }
           />
-
-
           <Route
             path="/settings"
             element={
               <SuspendedPage pageName="Settings">
                 <SettingsPage />
+              </SuspendedPage>
+            }
+          />
+          <Route
+            path="/system/tasks"
+            element={
+              <SuspendedPage pageName="Tasks">
+                <TasksPage />
               </SuspendedPage>
             }
           />

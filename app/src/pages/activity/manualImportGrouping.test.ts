@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { UnmappedFile } from "./ManualImportTab";
+import type { UnmappedFile } from "./UnmappedFilesPage";
 import { groupUnmappedFilesForReview, normalizeComparableText } from "./manualImportGrouping";
 
 function ampersandFile(id: number): UnmappedFile {

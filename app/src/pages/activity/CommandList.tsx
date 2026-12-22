@@ -1,10 +1,14 @@
 import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
     Button,
+    Menu,
+    MenuItemRadio,
+    MenuList,
+    MenuPopover,
+    MenuTrigger,
     Spinner,
-    Subtitle2,
     Text,
 } from "@fluentui/react-components";
 import {
@@ -12,8 +16,11 @@ import {
   ArrowClockwise20Filled,
   Clock24Regular,
   Clock24Filled,
+  Filter24Regular,
+  Filter24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
+import { SettingsSection } from "@/components/settings/SettingsSection";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
 import { CancelledStatusIcon, QueuedStatusIcon, SemanticStatusIcon } from "@/components/ui/SemanticStatusIcon";
@@ -24,22 +31,26 @@ import { useActivityInFlightFeed } from "@/hooks/useActivityInFlightFeed";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import type { ActivityJobContract as ActivityJob } from "@contracts/status";
 import CachedRefreshNotice from "./CachedRefreshNotice";
-import { useDashboardStyles } from "./dashboardStyles";
+import { useActivityStyles } from "./activityStyles";
 import {
     formatJobDescription,
     formatJobType,
     formatRelativeTime,
     getActivityTypeIcon,
     matchesActivityFilter,
-} from "./dashboardUtils";
+} from "./activityUtils";
 
 const ArrowClockwise20 = bundleIcon(ArrowClockwise20Filled, ArrowClockwise20Regular);
+const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 const Clock24 = bundleIcon(Clock24Filled, Clock24Regular);
 
-type ActivityTabProps = {
-    activityFilter: string;
-    isActive: boolean;
-};
+const COMMAND_FILTERS = [
+    { value: "all", label: "All" },
+    { value: "downloads", label: "Downloads & upgrades" },
+    { value: "imports", label: "Imports" },
+    { value: "metadata", label: "Metadata & scans" },
+    { value: "curation", label: "Curation" },
+] as const;
 
 type ActivitySource = "running" | "queued" | "history";
 type EventLevel = "success" | "warning" | "error" | "info";
@@ -147,11 +158,13 @@ function buildSectionEntries(jobs: ActivityJob[], source: ActivitySource, activi
     return entries;
 }
 
-const ActivityTab = ({
-    activityFilter,
-    isActive,
-}: ActivityTabProps) => {
-    const styles = useDashboardStyles();
+/**
+ * Commands the worker is running or has waiting, then the finished ones.
+ * `children` go between them, because the finished list grows as you scroll.
+ */
+const CommandList = ({ children }: { children?: ReactNode }) => {
+    const [activityFilter, setActivityFilter] = useState<string>("all");
+    const styles = useActivityStyles();
     const { retryItem } = useQueueStatus();
     const {
         activityItems,
@@ -162,25 +175,25 @@ const ActivityTab = ({
         hasActivityRefreshError,
         activityRefreshErrorMessage,
         refetch: refetchActivity,
-    } = useActivityFeed({ enabled: isActive });
+    } = useActivityFeed();
     const {
         inFlightActivityItems,
         hasNextPage: hasMoreInFlightActivity,
         isFetchingNextPage: isLoadingMoreInFlightActivity,
         fetchNextPage: loadMoreInFlightActivity,
-    } = useActivityInFlightFeed({ enabled: isActive });
+    } = useActivityInFlightFeed();
 
     const desktopAutoLoad = useBreakpoint() === "expanded";
     const activeSentinel = useRef<HTMLDivElement | null>(null);
     const historySentinel = useRef<HTMLDivElement | null>(null);
     useInfiniteScroll({
         sentinelRef: activeSentinel, hasMore: Boolean(hasMoreInFlightActivity),
-        isLoading: isLoadingMoreInFlightActivity, enabled: isActive && desktopAutoLoad,
+        isLoading: isLoadingMoreInFlightActivity, enabled: desktopAutoLoad,
         onLoadMore: async () => { await loadMoreInFlightActivity(); },
     });
     useInfiniteScroll({
         sentinelRef: historySentinel, hasMore: hasMoreActivity,
-        isLoading: isLoadingMoreActivity, enabled: isActive && desktopAutoLoad,
+        isLoading: isLoadingMoreActivity, enabled: desktopAutoLoad,
         onLoadMore: async () => { await loadMoreActivity(); },
     });
 
@@ -373,38 +386,8 @@ const ActivityTab = ({
     const showInitialSkeleton = useDelayedVisible(showInitialLoadingState);
     const hasActiveOrPendingEntries = runningEntries.length > 0 || queuedEntries.length > 0;
 
-    if (showInitialLoadingState && !showUnavailableState) {
-        if (!showInitialSkeleton) {
-            return <div className={styles.tabSection} />;
-        }
-        // Mirror the real Active/History dual-column layout so the skeleton
-        // matches the predictable page structure (Fluent skeleton guidance).
-        return (
-            <div className={styles.tabSection}>
-                <div className={styles.queueColumnsWrapper}>
-                    <div className={styles.queueSection}>
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>Active</Subtitle2>
-                            </div>
-                        </div>
-                        <ActivityListSkeleton rows={4} />
-                    </div>
-                    <div className={styles.queueSection}>
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>History</Subtitle2>
-                            </div>
-                        </div>
-                        <ActivityListSkeleton rows={4} />
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
     return (
-        <div className={styles.tabSection}>
+        <div className={styles.page}>
             <CachedRefreshNotice
                 visible={showCachedNotice}
                 cachedLabel="activity"
@@ -412,19 +395,17 @@ const ActivityTab = ({
             />
 
             {showUnavailableState ? (
-                <ErrorState
-                    title="Activity unavailable"
-                    description={activityRefreshErrorMessage || "Unable to load activity right now."}
-                    actions={<Button onClick={() => void refetchActivity()}>Retry</Button>}
-                />
+                <>
+                    <ErrorState
+                        title="Activity unavailable"
+                        description={activityRefreshErrorMessage || "Unable to load activity right now."}
+                        actions={<Button onClick={() => void refetchActivity()}>Retry</Button>}
+                    />
+                    {children}
+                </>
             ) : (
-                <div className={styles.queueColumnsWrapper}>
-                    <div className={styles.queueSection}>
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>Active</Subtitle2>
-                            </div>
-                        </div>
+                <>
+                    <SettingsSection id="active-commands" title="Now" description="Commands that are running or waiting for a worker.">
                         {hasActiveOrPendingEntries ? (
                             <div className={styles.activityList}>
                                 {renderSection("Running", runningEntries, "running")}
@@ -439,50 +420,67 @@ const ActivityTab = ({
                                 ) : null}
                             </div>
                         ) : (
-                            <EmptyState
-                                title="No active jobs"
-                                icon={<Clock24 />}
-                                minHeight="220px"
-                                compactMobile
-                            />
+                            <Text className={styles.activityIdleLine}>{showInitialLoadingState ? "Loading…" : "Nothing is running."}</Text>
                         )}
-                    </div>
+                    </SettingsSection>
 
-                    <div className={styles.queueSection}>
-                        <div className={styles.queueSectionHeader}>
-                            <div className={styles.queueSectionHeading}>
-                                <Subtitle2 className={styles.queueSectionTitle}>History</Subtitle2>
-                            </div>
-                        </div>
-                        {historyEntries.length > 0 ? (
+                    {children}
+
+                    <SettingsSection
+                        id="recent-commands"
+                        title="Recent"
+                        description="Finished commands, newest first."
+                        actions={(
+                            <Menu
+                                checkedValues={{ filter: [activityFilter] }}
+                                onCheckedValueChange={(_, data) => setActivityFilter(data.checkedItems[0] ?? "all")}
+                            >
+                                <MenuTrigger disableButtonEnhancement>
+                                    <Button appearance="subtle" icon={<Filter24 />} aria-label="Filter commands">
+                                        {activityFilter === "all"
+                                            ? "Filter"
+                                            : COMMAND_FILTERS.find((option) => option.value === activityFilter)?.label}
+                                    </Button>
+                                </MenuTrigger>
+                                <MenuPopover>
+                                    <MenuList>
+                                        {COMMAND_FILTERS.map((option) => (
+                                            <MenuItemRadio key={option.value} name="filter" value={option.value}>
+                                                {option.label}
+                                            </MenuItemRadio>
+                                        ))}
+                                    </MenuList>
+                                </MenuPopover>
+                            </Menu>
+                        )}
+                    >
+                        {historyEntries.length > 0 || hasMoreActivity ? (
                             <div className={styles.activityList}>
-                                <section className={styles.activitySection} aria-label="Recent">
-                                    <div className={styles.activitySectionItems}>
-                                        {historyEntries.map((entry) => renderActivityEntry(entry))}
-                                        {hasMoreActivity ? (
-                                            <div className={styles.loadMoreRow}>
-                                                <div ref={historySentinel} aria-hidden="true" />
-                                                <Button appearance="subtle" onClick={() => void loadMoreActivity()} disabled={isLoadingMoreActivity}>
-                                                    {isLoadingMoreActivity ? "Loading..." : "Load more"}
-                                                </Button>
-                                            </div>
-                                        ) : null}
+                                {historyEntries.map((entry) => renderActivityEntry(entry))}
+                                {hasMoreActivity ? (
+                                    <div className={styles.loadMoreRow}>
+                                        <div ref={historySentinel} aria-hidden="true" />
+                                        <Button appearance="subtle" onClick={() => void loadMoreActivity()} disabled={isLoadingMoreActivity}>
+                                            {isLoadingMoreActivity ? "Loading..." : "Load more"}
+                                        </Button>
                                     </div>
-                                </section>
+                                ) : null}
                             </div>
+                        ) : showInitialLoadingState ? (
+                            showInitialSkeleton ? <ActivityListSkeleton rows={6} /> : null
                         ) : (
                             <EmptyState
-                                title="No job history yet"
+                                title={activityFilter === "all" ? "No commands have run yet" : "No matching commands"}
                                 icon={<Clock24 />}
                                 minHeight="220px"
                                 compactMobile
                             />
                         )}
-                    </div>
-                </div>
+                    </SettingsSection>
+                </>
             )}
         </div>
     );
 };
 
-export default ActivityTab;
+export default CommandList;

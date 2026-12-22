@@ -1,7 +1,4 @@
-import { useLocation } from "react-router-dom";
-import { useEffect } from "react";
 import { Link, Title1, Body1, makeStyles, tokens } from "@fluentui/react-components";
-import { useTheme } from "@/providers/themeContext";
 
 const useStyles = makeStyles({
   root: {
@@ -34,13 +31,7 @@ const useStyles = makeStyles({
 });
 
 const NotFound = () => {
-  const location = useLocation();
-  const { setBrandKeyColor } = useTheme();
   const styles = useStyles();
-
-  useEffect(() => {
-    setBrandKeyColor(null);
-  }, [location.pathname, setBrandKeyColor]);
 
   return (
     <div className={styles.root}>

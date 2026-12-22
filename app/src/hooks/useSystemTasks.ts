@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/services/api";
+import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
+import { ignoreProgressTickEvents } from "@/hooks/useInfiniteFeed";
 import { useToast } from "@/hooks/useToast";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 import type { SystemTaskContract, UpdateSystemTaskRequestContract } from "@contracts/system-task";
@@ -9,6 +11,13 @@ export const systemTasksQueryKey = ["systemTasks"] as const;
 export function useSystemTasks() {
     const queryClient = useQueryClient();
     const { toast } = useToast();
+
+    useDebouncedQueryInvalidation({
+        queryKeys: [systemTasksQueryKey],
+        globalEvents: ["command.added", "command.updated"],
+        debounceMs: 500,
+        globalEventFilter: ignoreProgressTickEvents,
+    });
 
     const query = useQuery<SystemTaskContract[]>({
         queryKey: systemTasksQueryKey,

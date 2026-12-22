@@ -3,10 +3,10 @@ import { expect, test } from '@playwright/test';
 import { baseURL, stubShellApis } from '../utils/mockShell';
 
 test.describe('Offline', () => {
-  test('the shell says it is offline, and a tab opened offline loads once the connection returns', async ({ page, context }) => {
+  test('the shell says it is offline, and a page opened offline loads once the connection returns', async ({ page, context }) => {
     await stubShellApis(page);
     await page.goto(`${baseURL}/`, { waitUntil: 'networkidle' });
-    await expect(page.getByRole('tab', { name: 'Albums' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Albums' })).toBeVisible();
     const offlineNotice = page.getByTestId('offline-notice');
     await expect(offlineNotice).toHaveCount(0);
 
@@ -18,7 +18,7 @@ test.describe('Offline', () => {
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/v1/album') albumRequests += 1;
     });
-    await page.getByRole('tab', { name: 'Albums' }).click();
+    await page.getByRole('link', { name: 'Albums' }).click();
     await expect(offlineNotice).toBeVisible();
     expect(albumRequests).toBe(0);
 

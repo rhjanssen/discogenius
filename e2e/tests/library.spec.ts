@@ -297,42 +297,21 @@ test.describe('Library page tabs & filtering', () => {
     expect(queueRequests).toBe(0);
   });
 
-  test('library loads with Artists tab by default', async ({ page }) => {
-    await stubPopulatedLibraryShell(page);
-    await page.addInitScript(() => {
-      localStorage.removeItem('discogenius_library_settings');
-    });
-    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-
-    await expect(page.locator('main')).toBeVisible();
-    await expect(page.getByRole('tablist')).toBeVisible();
-    await expect(page.getByRole('tablist')).toContainText('Artists');
-  });
-
-  test('library tab switching works (desktop)', async ({ page }) => {
+  test('each library view has its own page, and a phone switches between them from the title', async ({ page }) => {
     await stubPopulatedLibraryShell(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await expect(page.locator('main')).toBeVisible();
-    await expect(page.getByRole('tablist')).toBeVisible();
-
-    const tabNames = ['Artists', 'Albums', 'Tracks', 'Videos'];
-    for (const name of tabNames) {
-      const tab = page.getByRole('tab', { name: new RegExp(`^${name}$`) }).first();
-      const button = page.getByRole('button', { name: new RegExp(`^${name}$`) }).first();
-
-      if (await tab.isVisible().catch(() => false)) {
-        await tab.click({ force: true });
-        await expect(tab).toHaveAttribute('aria-selected', 'true');
-        continue;
-      }
-
-      if (await button.isVisible().catch(() => false)) {
-        await button.click();
-      }
+    await expect(page.getByRole('heading', { level: 1, name: 'Artists' })).toBeVisible();
+    for (const name of ['Albums', 'Tracks', 'Videos']) {
+      await page.getByRole('link', { name, exact: true }).click();
+      await expect(page).toHaveURL(`${baseURL}/${name.toLowerCase()}`);
+      await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
     }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('main').getByRole('button', { name: /Videos/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Albums' }).or(page.getByRole('menuitemradio', { name: 'Albums' })).click();
+    await expect(page).toHaveURL(`${baseURL}/albums`);
   });
 
   test('sort menu opens and selections persist', async ({ page }) => {

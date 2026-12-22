@@ -18,9 +18,16 @@ const {
   PENDING_ACTIVITY_COMMAND_NAMES,
   resolveRefreshArtistMaxConcurrent,
 } = await import("./command-registry.js");
+const { listSystemTasks } = await import("./system-task-service.js");
 const { updateConfig } = await import("../config/config.js");
 const { NON_DOWNLOAD_COMMAND_NAMES } = await import("./command-names.js");
 const { commandExecutors } = await import("./executors/registry.js");
+
+test("every scheduled task has a description and can be run now", () => {
+  const scheduled = listSystemTasks().filter((task) => task.kind === "scheduled");
+  assert.ok(scheduled.some((task) => task.id === "compact-database"));
+  assert.deepEqual(scheduled.filter((task) => !task.canRunNow || !task.description).map((task) => task.id), []);
+});
 
 test("command registry exposes canonical command and task metadata", () => {
   const healthCheck = getCommandDefinition("CheckHealth");

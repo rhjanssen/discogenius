@@ -60,7 +60,6 @@ import type { DataGridColumn } from "@/components/DataGrid";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { useTheme } from "@/providers/themeContext";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { api, type ArtistPolicy, type StreamingProviderStatus } from "@/services/api";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
@@ -72,13 +71,14 @@ import {
 } from "@/utils/appEvents";
 import { formatDurationSeconds } from "@/utils/format";
 import { CardGridSkeleton, DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
-import { collectionContentInset, compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
+import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
 import {
   LibraryArtistsNoResults,
   LibraryArtistsSelectionBar,
   useLibraryArtistColumns,
 } from "@/pages/library/LibraryArtistsTab";
 import { LibraryToolbar } from "@/pages/library/LibraryToolbar";
+import type { LibraryTabKey } from "@/pages/library/libraryTabs";
 import { useLibraryFileMaintenance } from "@/pages/library/LibraryFileTools";
 import {
   buildArtistLibraryUpdate,
@@ -170,9 +170,6 @@ const useStyles = makeStyles({
       gap: tokens.spacingHorizontalM,
     },
   },
-  contentPadding: {
-    ...collectionContentInset,
-  },
   pageBody: {
     display: "flex",
     flexDirection: "column",
@@ -234,7 +231,7 @@ function loadPersistedLibrarySettings() {
   }
 }
 
-const Library = () => {
+const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   const styles = useStyles();
   const cardStyles = useCardStyles();
   const dgCell = useDataGridCellStyles();
@@ -243,9 +240,6 @@ const Library = () => {
   const fileMaintenance = useLibraryFileMaintenance();
 
   const persistedSettings = loadPersistedLibrarySettings();
-  const [selectedTab, setSelectedTab] = useState<string>(
-    persistedSettings?.selectedTab ?? "artists"
-  );
   const {
     artists,
     albums,
@@ -276,7 +270,7 @@ const Library = () => {
     artistsRefreshErrorMessage,
     albumsHasRefreshError,
     albumsRefreshErrorMessage,
-  } = useLibrary({ activeTab: selectedTab as 'artists' | 'albums' | 'tracks' | 'videos' });
+  } = useLibrary({ activeTab: selectedTab });
   const { data: streamingProviders } = useQuery({
     queryKey: ["streamingProviders"],
     queryFn: () => api.getStreamingProviders(),
@@ -300,7 +294,7 @@ const Library = () => {
     persistedSettings?.statusFilters ?? defaultStatusFilters
   );
   const [isSelectionMode, setIsSelectionMode] = useState(false);
-  const activeMonitoredCount = stats?.[selectedTab as "artists" | "albums" | "tracks" | "videos"]?.monitored;
+  const activeMonitoredCount = stats?.[selectedTab]?.monitored;
   const effectiveStatusFilters = useMemo<StatusFilters>(() => (
     activeMonitoredCount === 0 && statusFilters.onlyMonitored && !statusFilters.onlyUnmonitored
       ? { ...statusFilters, onlyMonitored: false }
@@ -322,7 +316,6 @@ const Library = () => {
   useEffect(() => {
     const settings = {
       settingsVersion: LIBRARY_SETTINGS_VERSION,
-      selectedTab,
       libraryFilter,
       statusFilters,
       viewMode,
@@ -334,7 +327,7 @@ const Library = () => {
     } catch (e) {
       console.warn('Failed to save library settings to localStorage:', e);
     }
-  }, [selectedTab, libraryFilter, statusFilters, viewMode, sortBy, sortDirection]);
+  }, [libraryFilter, statusFilters, viewMode, sortBy, sortDirection]);
 
   const monitoredFilter = useMemo(() => {
     if (effectiveStatusFilters.onlyMonitored && !effectiveStatusFilters.onlyUnmonitored) return true;
@@ -733,13 +726,6 @@ const Library = () => {
     videoSelection.clearSelection();
   };
 
-
-  const { setBrandKeyColor } = useTheme();
-
-  // Leaving an artwork page restores the logo brand colour.
-  useEffect(() => {
-    setBrandKeyColor(null);
-  }, [setBrandKeyColor]);
 
   const activeInfiniteScroll = useMemo(() => {
     if (selectedTab === "albums") {
@@ -1604,8 +1590,8 @@ const Library = () => {
     topContent?: React.ReactNode;
   }) => (
     <div className={styles.tabPanel}>
-      {topContent ? <div className={styles.contentPadding}>{topContent}</div> : null}
-      <div className={mergeClasses(styles.tabScroller, styles.contentPadding)}>
+      {topContent}
+      <div className={styles.tabScroller}>
         {children}
         <div ref={sentinelRef} className={styles.sentinel} />
         {isFetching ? <div className={styles.fetchMoreRow}><Text size={200}>Loading more...</Text></div> : null}
@@ -1619,12 +1605,9 @@ const Library = () => {
 
   return (
     <div className={styles.container}>
-      <h1 className="visually-hidden">Library</h1>
       <div className={styles.pageBody}>
         <LibraryToolbar
           selectedTab={selectedTab}
-          onSelectedTabChange={setSelectedTab}
-          stats={stats}
           importProvider={importProvider}
           onOpenImport={() => setImportModalOpen(true)}
           isSelectionMode={isSelectionMode}
@@ -1650,7 +1633,7 @@ const Library = () => {
         />
         {fileMaintenance.dialogs}
         {selectedTab === "artists" && (
-          <div id="library-panel-artists" role="tabpanel" aria-labelledby="library-tab-artists" className={styles.virtuosoContainer}>
+          <div className={styles.virtuosoContainer}>
             {loading ? renderPane({
               sentinelRef: activeSentinelRef,
               isFetching: false,
@@ -1690,7 +1673,7 @@ const Library = () => {
         )}
 
         {selectedTab === "albums" && (
-          <div id="library-panel-albums" role="tabpanel" aria-labelledby="library-tab-albums" className={styles.virtuosoContainer}>
+          <div className={styles.virtuosoContainer}>
             {loading ? renderPane({
               sentinelRef: activeSentinelRef,
               isFetching: false,
@@ -1731,7 +1714,7 @@ const Library = () => {
         )}
 
         {selectedTab === "tracks" && (
-          <div id="library-panel-tracks" role="tabpanel" aria-labelledby="library-tab-tracks" className={styles.virtuosoContainer}>
+          <div className={styles.virtuosoContainer}>
             {tracksLoading ? renderPane({
               sentinelRef: activeSentinelRef,
               isFetching: false,
@@ -1778,7 +1761,7 @@ const Library = () => {
         )}
 
         {selectedTab === "videos" && (
-          <div id="library-panel-videos" role="tabpanel" aria-labelledby="library-tab-videos" className={styles.virtuosoContainer}>
+          <div className={styles.virtuosoContainer}>
             {videosLoading ? renderPane({
               sentinelRef: activeSentinelRef,
               isFetching: false,

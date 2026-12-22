@@ -654,7 +654,7 @@ const SYSTEM_TASK_DEFINITIONS = [
   },
   {
     id: "compact-database",
-    kind: "manual",
+    kind: "scheduled",
     commandName: "CompactDatabase",
     name: "Compact Database",
     description: "Run SQLite VACUUM and ANALYZE.",

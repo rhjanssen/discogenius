@@ -26,7 +26,7 @@ test.describe('Restart resilience', () => {
     await page.waitForTimeout(300);
 
     // Verify the page is still functional after interaction
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.locator('main')).toBeVisible();
 
     // No error overlays or chunk load errors
@@ -83,66 +83,7 @@ test.describe('Restart resilience', () => {
     expect(foreignRequests).toEqual([]);
   });
 
-  test('mobile bottom tab navigation works', async ({ page }) => {
-    // Set mobile viewport
-    await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await expect(page.locator('main')).toBeVisible();
-    await page.waitForTimeout(500);
-
-    // Bottom tabs should be visible on mobile — use the bottom tab bar container
-    // The bottom tabs are in a fixed-position div at the bottom
-    // Navigate via bottom tab Dashboard button (aria-label match)
-    const dashboardBtn = page.getByRole('link', { name: /^Dashboard\b/i }).last();
-    await dashboardBtn.click();
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 5_000 });
-
-    const settingsBtn = page.getByRole('link', { name: /^Settings$/i }).last();
-    await settingsBtn.click();
-    await expect(page).toHaveURL(/\/settings/, { timeout: 5_000 });
-
-    // Back to library
-    const libraryBtn = page.getByRole('link', { name: /^Library$/i }).last();
-    await libraryBtn.click();
-    await expect(page).toHaveURL(`${baseURL}/`, { timeout: 5_000 });
-  });
-
-  test('activity tab is reachable on mobile through the dashboard', async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await expect(page.locator('main')).toBeVisible();
-
-    const dashboardBtn = page.getByRole('link', { name: /^Dashboard\b/i }).last();
-    await expect(dashboardBtn).toBeVisible({ timeout: 3_000 });
-    await dashboardBtn.click();
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 5_000 });
-
-    const dashboardViewPicker = page.getByRole('button', { name: /^Queue$/i }).first();
-    await expect(dashboardViewPicker).toBeVisible({ timeout: 5_000 });
-    await dashboardViewPicker.click();
-    await page.getByRole('menuitemradio', { name: /^History$/i }).click();
-    await expect(page.getByRole('button', { name: /^History$/i }).first()).toBeVisible();
-
-    await expect(page.getByRole('button', { name: /^Filter$/i })).toBeVisible();
-  });
-
-  test('desktop view keeps the top navigation actions available', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-    await expect(page.locator('main')).toBeVisible();
-    await expect(page.locator('nav')).toBeVisible();
-    await expect(page.getByRole('link', { name: /^Dashboard\b/i }).first()).toBeVisible();
-    await expect(page.getByRole('link', { name: /^Library$/i }).first()).toBeVisible();
-    await expect(page.getByRole('link', { name: /^Settings$/i }).first()).toBeVisible();
-  });
-
-  test('dashboard stays navigable after background updates', async ({ page }) => {
+  test('the queue stays navigable after background updates', async ({ page }) => {
     const artistId = 'resilience-artist';
     const artistName = 'Resilience Artist';
 
@@ -176,9 +117,9 @@ test.describe('Restart resilience', () => {
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('main')).toBeVisible();
-    await page.getByRole('link', { name: /^Dashboard\b/i }).first().click();
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
-    await expect(page.getByRole('link', { name: /^Library$/i }).first()).toBeVisible();
+    await page.getByRole('link', { name: /^Queue\b/i }).first().click();
+    await expect(page).toHaveURL(/\/activity\/queue/, { timeout: 10_000 });
+    await expect(page.getByRole('link', { name: /^Artists$/i }).first()).toBeVisible();
 
     await page.evaluate(() => {
       window.dispatchEvent(new Event('discogenius:activity-refresh'));
@@ -189,8 +130,8 @@ test.describe('Restart resilience', () => {
     await page.getByRole('link', { name: /^Settings$/i }).first().click();
     await expect(page).toHaveURL(/\/settings/, { timeout: 10_000 });
 
-    await page.getByRole('link', { name: /^Dashboard\b/i }).first().click();
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
+    await page.getByRole('link', { name: /^Queue\b/i }).first().click();
+    await expect(page).toHaveURL(/\/activity\/queue/, { timeout: 10_000 });
     await expect(page.locator('main')).toBeVisible();
 
     const searchBox = page.getByRole('combobox', { name: /search/i }).first();

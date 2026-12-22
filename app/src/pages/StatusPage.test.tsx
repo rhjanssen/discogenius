@@ -4,6 +4,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HealthCheckResultContract, SystemStatusContract } from "@contracts/system-status";
 import { api } from "@/services/api";
+
+vi.mock("@/hooks/useLibrary", () => ({
+  useLibraryStats: () => ({
+    data: {
+      artists: { total: 12, monitored: 9, downloaded: 9 },
+      albums: { total: 33, monitored: 26, downloaded: 22 },
+      tracks: { total: 373_000, monitored: 170, downloaded: 143 },
+      videos: { total: 12, monitored: 0, downloaded: 0 },
+    },
+  }),
+}));
+
 import StatusPage, { CheckList } from "./StatusPage";
 import { backendBadge } from "./backendBadge";
 
@@ -149,6 +161,7 @@ describe("Status page health checks", () => {
 
     await waitFor(() => {
       expect(screen.getByText("v2.27.0")).toBeTruthy();
+      expect(screen.getByText("26 monitored · 33 in catalogue")).toBeTruthy();
     });
     expect(screen.getByText("Problems found")).toBeTruthy();
     expect(screen.getByText("Provider action required (deezer: ARL expired)")).toBeTruthy();

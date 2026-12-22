@@ -428,7 +428,7 @@ const useStyles = makeStyles({
     backgroundColor: materialTokens.fillCardSecondary,
     border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
   },
-  // Mirrors dashboardStyles.downloadItem (Active queue rows).
+  // Mirrors activityStyles.downloadItem (Active queue rows).
   queueItem: {
     display: "flex",
     alignItems: "center",
@@ -489,7 +489,7 @@ const useStyles = makeStyles({
     backgroundColor: materialTokens.fillCardSecondary,
     border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
   },
-  // Mirrors dashboardStyles.activityItem (centered row, compact padding).
+  // Mirrors activityStyles.activityItem (centered row, compact padding).
   activityItem: {
     display: "flex",
     alignItems: "center",

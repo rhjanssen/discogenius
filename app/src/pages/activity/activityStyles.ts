@@ -3,28 +3,7 @@ import { collectionRowPadding } from "@/components/ui/sharedLayoutStyles";
 import { cardSecondarySurfaceStyles, cardSurfaceStyles } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 
-export const useDashboardStyles = makeStyles({
-    brandHeader: {
-        display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalS,
-    },
-    brandLogo: {
-        width: "32px",
-        height: "32px",
-        objectFit: "contain",
-    },
-    statHeader: {
-        display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalXS,
-    },
-    statIcon: {
-        width: "16px",
-        height: "16px",
-        flexShrink: 0,
-        color: tokens.colorBrandForeground1,
-    },
+export const useActivityStyles = makeStyles({
     emptyState: {
         ...cardSurfaceStyles,
         textAlign: "center",
@@ -37,68 +16,24 @@ export const useDashboardStyles = makeStyles({
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
     },
-    emptyStateIcon: {
-        width: "64px",
-        height: "64px",
-        color: tokens.colorNeutralForeground4,
-        opacity: 0.6,
+    page: {
+        display: "flex",
+        flexDirection: "column",
+        gap: tokens.spacingVerticalL,
     },
-    emptyStateTitle: {
-        color: tokens.colorNeutralForeground1,
-        fontWeight: tokens.fontWeightBold,
-        textAlign: "center",
-    },
-    emptyStateSubtitle: {
+    activityIdleLine: {
         color: tokens.colorNeutralForeground3,
-        textAlign: "center",
-        maxWidth: "560px",
     },
     tabSection: {
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalS,
     },
-    queueColumnsWrapper: {
-        display: "flex",
-        flexDirection: "column" as const,
-        gap: tokens.spacingVerticalS,
-        "@media (min-width: 960px)": {
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: tokens.spacingHorizontalL,
-            alignItems: "start",
-        },
-    },
-    queueColumnsSingle: {
-        "@media (min-width: 960px)": {
-            gridTemplateColumns: "1fr",
-        },
-    },
-    queueEmptyLine: {
-        color: tokens.colorNeutralForeground3,
-    },
     queueSection: {
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalS,
         minWidth: 0,
-    },
-    queueSectionHeader: {
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: tokens.spacingHorizontalM,
-        flexWrap: "wrap",
-    },
-    queueSectionHeading: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalXXS,
-        minWidth: 0,
-    },
-    queueSectionTitle: {
-        color: tokens.colorNeutralForeground2,
-        margin: 0,
     },
     queueSectionActions: {
         display: "flex",
@@ -111,9 +46,6 @@ export const useDashboardStyles = makeStyles({
     queueSectionSelectionCount: {
         color: tokens.colorNeutralForeground3,
         whiteSpace: "nowrap",
-    },
-    queueSectionHint: {
-        color: tokens.colorNeutralForeground3,
     },
     syncNotice: {
         display: "flex",
@@ -137,14 +69,6 @@ export const useDashboardStyles = makeStyles({
     },
 
     // Queue styles
-    queueCard: {
-        ...cardSurfaceStyles,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalS,
-        borderRadius: tokens.borderRadiusMedium,
-    },
     downloadList: {
         ...cardSecondarySurfaceStyles,
         display: "flex",
@@ -560,9 +484,6 @@ export const useDashboardStyles = makeStyles({
         color: tokens.colorNeutralForeground2,
         fontSize: tokens.fontSizeBase200,
     },
-    activitySectionCount: {
-        color: tokens.colorNeutralForeground3,
-    },
     activityItem: {
         display: "flex",
         alignItems: "center",
@@ -652,16 +573,6 @@ export const useDashboardStyles = makeStyles({
         "@media (min-width: 700px)": {
             flex: "1 1 16rem",
         },
-    },
-    activitySecondaryText: {
-        color: tokens.colorNeutralForeground2,
-        marginTop: tokens.spacingVerticalSNudge,
-    },
-    activityLoadingRow: {
-        display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalS,
-        padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
     },
     activityErrorText: {
         color: tokens.colorPaletteRedForeground1,

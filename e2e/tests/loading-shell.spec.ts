@@ -87,7 +87,7 @@ test.describe('Shell loading states', () => {
 
     await expect(page.getByRole('status', { name: /loading discogenius/i })).toBeVisible();
     await expect(page.getByText('Discogenius')).toBeVisible();
-    await expect(page.locator('nav')).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toHaveCount(0);
     await expect(page.locator('main')).toHaveCount(0);
 
     releaseAppAuthCheck?.();
@@ -124,12 +124,12 @@ test.describe('Shell loading states', () => {
     await page.goto(`${baseURL}/search`, { waitUntil: 'domcontentloaded' });
 
     await expect(page.getByRole('status', { name: /loading discogenius/i })).toHaveCount(0);
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.locator('main')).toBeVisible();
 
     releaseProviderAuthCheck?.();
 
-    await expect(page.locator('nav')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     await expect(page.locator('main')).toBeVisible();
   });
 
@@ -210,7 +210,7 @@ test.describe('Shell loading states', () => {
     await expect(page.locator('main')).toBeVisible();
   });
 
-  test('dashboard initial load does not paginate through queue offsets beyond the first page', async ({ page }) => {
+  test('the queue page does not paginate through queue offsets beyond the first page', async ({ page }) => {
     const seenOffsets: number[] = [];
 
     await stubShellApis(page);
@@ -226,7 +226,7 @@ test.describe('Shell loading states', () => {
       });
     });
 
-    await page.goto(`${baseURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/activity/queue`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('main')).toBeVisible();
     await page.waitForTimeout(1200);
 

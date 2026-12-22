@@ -513,7 +513,7 @@ const Auth = () => {
   } | null;
   const isAddingProvider = authNavigationState?.mode === "add-provider";
   const { toast } = useToast();
-  const { theme, setTheme, setBrandKeyColor, isDarkMode } = useTheme();
+  const { theme, setTheme, isDarkMode } = useTheme();
 
   const isLikelyNavigationAbort = (error: any) => {
     const failedFetch = String(error?.message || '').includes('Failed to fetch');
@@ -558,11 +558,6 @@ const Auth = () => {
       if (isMountedRef.current) setProvidersLoading(false);
     }
   }, []);
-
-  // Use the logo brand colour on the auth page.
-  useEffect(() => {
-    setBrandKeyColor(null);
-  }, [setBrandKeyColor]);
 
   useEffect(() => {
     void loadStreamingProviders();
