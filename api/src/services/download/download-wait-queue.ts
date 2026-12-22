@@ -298,7 +298,7 @@ export class DownloadWaitQueue {
       SELECT * FROM DownloadQueue
       WHERE media_kind = 'video'
         AND COALESCE(provider, '') = COALESCE(?, '')
-        AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+        AND provider_id = CAST(? AS TEXT)
       LIMIT 1
     `).get(input.provider ?? null, providerId) as Record<string, unknown> | undefined;
     return row ? hydrateWaitRow(row) : null;

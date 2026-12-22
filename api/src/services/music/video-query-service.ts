@@ -162,7 +162,7 @@ function persistedPlacementForDetail(videoRecordingId: string): VideoDetailContr
   const selection = db.prepare(`
     SELECT placement_selection_mode
     FROM LibraryVideos
-    WHERE CAST(video_recording_id AS TEXT) = CAST(? AS TEXT)
+    WHERE video_recording_id = ?
     ORDER BY id
   `).get(videoRecordingId) as { placement_selection_mode?: string } | undefined;
   return {
@@ -253,7 +253,7 @@ function getCanonicalVideoSelectSql(whereClause: string): string {
             OR (
               provider_item.provider_id IS NOT NULL
               AND lf.provider = provider_item.provider
-              AND CAST(lf.provider_id AS TEXT) = CAST(provider_item.provider_id AS TEXT)
+              AND lf.provider_id = provider_item.provider_id
             )
           )
       ) THEN 1 ELSE 0 END AS downloaded
@@ -463,7 +463,7 @@ export function getVideoDetail(videoId: string): VideoDetailContract | null {
 
   const canonicalRow = db.prepare(`
     SELECT *
-    FROM (${getCanonicalVideoSelectSql("WHERE recording.is_video = 1 AND CAST(recording.id AS TEXT) = CAST(? AS TEXT)")}) canonical_video
+    FROM (${getCanonicalVideoSelectSql("WHERE recording.is_video = 1 AND recording.id = ?")}) canonical_video
   `).get(recordingId) as (VideoRow & { downloaded?: number }) | undefined;
 
   if (canonicalRow) {
@@ -670,7 +670,7 @@ function associatedVideoSelectSql(input: {
             OR (
               pi.provider_id IS NOT NULL
               AND lf.provider = pi.provider
-              AND CAST(lf.provider_id AS TEXT) = CAST(pi.provider_id AS TEXT)
+              AND lf.provider_id = pi.provider_id
             )
           )
       ) THEN 1 ELSE 0 END AS downloaded,
@@ -887,7 +887,7 @@ function getAvailableVideoOfferRows(recordingId: string): AvailableVideoOfferRow
           SELECT NULLIF(TRIM(tf.quality), '')
           FROM TrackFiles tf
           WHERE tf.provider = pi.provider
-            AND CAST(tf.provider_id AS TEXT) = CAST(pi.provider_id AS TEXT)
+            AND tf.provider_id = pi.provider_id
             AND (tf.provider_entity_type = 'video' OR tf.library_slot = 'video' OR tf.file_type = 'video')
             AND tf.quality IS NOT NULL
             AND TRIM(tf.quality) != ''
@@ -904,7 +904,7 @@ function getAvailableVideoOfferRows(recordingId: string): AvailableVideoOfferRow
     WHERE pi.entity_type = 'video'
       AND (pi.availability IS NULL
            OR LOWER(CAST(pi.availability AS TEXT)) NOT IN ('0', 'false', 'unavailable', 'no', ''))
-      AND CAST(video_match.recording_id AS TEXT) = CAST(? AS TEXT)
+      AND video_match.recording_id = ?
   `).all(recordingId) as AvailableVideoOfferRow[];
   rows.sort((a, b) => compareVideoOffersByQualityThenProvider(
     { provider: a.provider, quality: a.quality, provider_id: a.provider_id },
@@ -1123,7 +1123,7 @@ function resolveVideoRecordingId(videoId: string): string | null {
     SELECT id
     FROM Recordings
     WHERE is_video = 1
-      AND (CAST(id AS TEXT) = CAST(? AS TEXT) OR mbid = ?)
+      AND (id = ? OR mbid = ?)
     LIMIT 1
   `).get(videoId, videoId) as { id?: number | string } | undefined;
   if (direct?.id != null) {
@@ -1142,7 +1142,7 @@ function resolveVideoRecordingId(videoId: string): string | null {
       ON recording.id = video_match.recording_id
      AND recording.is_video = 1
     WHERE provider_item.entity_type = 'video'
-      AND CAST(provider_item.provider_id AS TEXT) = CAST(? AS TEXT)
+      AND provider_item.provider_id = CAST(? AS TEXT)
   `).all(videoId) as Array<{ recording_id: string }>;
   const distinct = new Set(
     matched

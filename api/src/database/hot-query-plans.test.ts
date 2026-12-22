@@ -6,9 +6,8 @@ import Database from "better-sqlite3";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../test-support/active-schema-fixture.js";
 import { seedCanonicalAlbum } from "../test-support/normalized-provider-fixtures.js";
 
-// Plans are read without sqlite_stat1, so they show what the indexes allow
-// before housekeeping's ANALYZE. A hot path must not depend on statistics to
-// avoid a full scan.
+// The planner statistics are the fixed rows of ensurePlannerStatistics, so these
+// are the plans of every installation.
 const { tempDir } = prepareActiveSchemaEnv("hot-query-plans");
 const musicRoot = path.join(tempDir, "music");
 fs.mkdirSync(musicRoot, { recursive: true });
@@ -60,6 +59,7 @@ const SMALL_TABLES = new Set([
   "ProviderAuthState",
   "LibraryFileCounters",
   "sqlite_master",
+  "sqlite_stat1",
 ]);
 
 /**
@@ -81,11 +81,9 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
   })),
   { path: "artist statistics", table: "LibraryAlbums", sql: /library_state AS \( SELECT library_group\.release_group_id/,
     why: "library_state groups every LibraryAlbums row before it joins the one artist's scope." },
-  { path: "tags and credits", table: "ArtistMetadata", sql: /CAST\(artist\.id AS TEXT\) IN/,
-    why: "Matching the id as TEXT stops SQLite from using the primary key." },
   { path: "download missing", table: "LibraryEditions", sql: /FROM LibraryEditions le .*\(\? IS NULL OR am\.mbid = \?\)/,
     why: "The optional artist filter `(? IS NULL OR am.mbid = ?)` cannot drive an index." },
-  { path: "download missing", table: "SelectedAcquisitionPlans", sql: /FROM SelectedAcquisitionPlans plan .*\? IS NULL OR primary_artist\.mbid/,
+  { path: "download missing", table: "LibraryEditions", sql: /FROM SelectedAcquisitionPlans plan .*\? IS NULL OR primary_artist\.mbid/,
     why: "The same optional artist filter, on every current plan." },
   { path: "queue", table: "commands", sql: /GROUP BY name, status/,
     why: "Queue stats count every command row, history included." },
@@ -270,15 +268,16 @@ function fullScans(sql: string, plan: string[]): string[] {
 }
 
 /**
- * An index search that still reads most of the table: all files of a library,
- * or all provider items of a type. Provider artists are few and exempt.
+ * An index search that still reads most of the table: all files or editions of a library,
+ * or all provider items of a type. Provider artists are few and exempt. So is
+ * a plain list of the library's own albums or editions.
  */
 function wholeTableSearches(sql: string, plan: string[]): string[] {
   // The foreign-key checks of an insert only run while a violation is open.
   if (/^\s*INSERT/i.test(sql) || /entity_type = 'artist'/.test(sql)) return [];
   return plan.filter((detail) => {
     const [, target, columns] = /^SEARCH (\w+) USING .*\((library_id|entity_type|match_state)=\?\)/.exec(detail) ?? [];
-    return columns && ["TrackFiles", "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches"]
+    return columns && ["TrackFiles", ...(/\bJOIN\b/i.test(sql) ? ["LibraryAlbums", "LibraryEditions"] : []), "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches"]
       .includes(realTable(sql, plan, target) ?? "");
   });
 }

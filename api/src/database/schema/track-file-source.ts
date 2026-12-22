@@ -66,7 +66,7 @@ function backfillTrackFileSource(db: Database.Database): void {
         FROM ProviderItems pi
         WHERE pi.provider = TrackFiles.provider
           AND pi.entity_type IN ('track', 'video')
-          AND CAST(pi.provider_id AS TEXT) = CAST(TrackFiles.provider_id AS TEXT)
+          AND pi.provider_id = TrackFiles.provider_id
         LIMIT 1
       )
       WHERE provider_item_id IS NULL

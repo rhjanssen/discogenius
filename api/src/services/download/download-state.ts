@@ -234,10 +234,10 @@ export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Ma
   if (ids.length === 0) return result;
 
   const resolveArtistRow = db.prepare(
-    "SELECT mbid FROM ArtistMetadata WHERE CAST(id AS TEXT) = ? OR mbid = ? LIMIT 1",
+    "SELECT mbid FROM ArtistMetadata WHERE id = ? OR mbid = ? LIMIT 1",
   );
   const resolveMetadataByMbid = db.prepare("SELECT id, mbid FROM ArtistMetadata WHERE mbid = ? LIMIT 1");
-  const resolveMetadataById = db.prepare("SELECT id, mbid FROM ArtistMetadata WHERE CAST(id AS TEXT) = ? LIMIT 1");
+  const resolveMetadataById = db.prepare("SELECT id, mbid FROM ArtistMetadata WHERE id = ? LIMIT 1");
   const targets = ids.map((inputId) => {
     const artistRow = resolveArtistRow.get(inputId, inputId) as { mbid?: string | null } | undefined;
     let artistMbid = String(artistRow?.mbid || inputId);
@@ -550,7 +550,7 @@ export function updateArtistDownloadStatusFromMedia(mediaId: string, provider?: 
     JOIN AlbumEditions release ON release.id = track.album_edition_id
     JOIN Albums rg ON rg.id = release.release_group_id
     LEFT JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
-    WHERE CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+    WHERE pi.provider_id = CAST(? AS TEXT)
       AND pi.entity_type = 'track'
       AND (? IS NULL OR pi.provider = ?)
     UNION
@@ -563,7 +563,7 @@ export function updateArtistDownloadStatusFromMedia(mediaId: string, provider?: 
      AND video_match.match_state = 'accepted'
     JOIN Recordings recording ON recording.id = video_match.recording_id
     LEFT JOIN ArtistMetadata a ON a.mbid = recording.artist_mbid
-    WHERE CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+    WHERE pi.provider_id = CAST(? AS TEXT)
       AND pi.entity_type = 'video'
       AND (? IS NULL OR pi.provider = ?)
     UNION
@@ -583,7 +583,7 @@ export function updateArtistDownloadStatusFromMedia(mediaId: string, provider?: 
     FROM Recordings recording
     LEFT JOIN ArtistMetadata a ON a.mbid = recording.artist_mbid
     WHERE recording.mbid = ?
-       OR CAST(recording.id AS TEXT) = CAST(? AS TEXT)
+       OR recording.id = ?
   `).all(
     mediaId,
     provider || null,

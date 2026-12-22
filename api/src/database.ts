@@ -12,7 +12,7 @@ import {
   createCatalogSchema,
 } from "./database/schema/catalog.js";
 import {
-  createTrackFileForeignKeyTriggers,
+  ensureTrackFileForeignKeyTriggers,
   createMetadataIdentitySchema,
   createExtraFileSchema,
   createMediaCoverProxyCacheSchema,
@@ -42,6 +42,7 @@ import { migrateRelationshipCredits } from "./database/schema/relationship-credi
 import { migrateLibraryUserDecisions } from "./database/schema/library-user-decisions.js";
 import { migrateDownloadQueueEditionIdentity } from "./database/schema/download-queue-edition-identity.js";
 import { migrateDropDownconvertSetting } from "./database/schema/drop-downconvert-setting.js";
+import { ensurePlannerStatistics } from "./database/schema/planner-statistics.js";
 import { migrateTrackFileSource } from "./database/schema/track-file-source.js";
 import { migrateTrackFileByteFacts } from "./database/schema/track-file-byte-facts.js";
 import { migrateUnmappedFileMtime } from "./database/schema/unmapped-file-mtime.js";
@@ -547,6 +548,8 @@ export function initDatabase() {
   // One album row per library+edition, DB-enforced. user_version stays 46.
   migrateDownloadQueueEditionIdentity(db);
   ensureLibraryLookupIndexes();
+  ensureTrackFileForeignKeyTriggers(db);
+  ensurePlannerStatistics(db);
   ensureEditionBarcodeIndex(db);
   ensureLibraryProjections();
   const rebuiltSearchIndexes = ensureSearchIndexes(db);
@@ -928,7 +931,7 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   createExtraFileSchema(schemaDb);
   createMediaCoverProxyCacheSchema(schemaDb);
   createArtworkStateSchema(schemaDb);
-  createTrackFileForeignKeyTriggers(schemaDb);
+  ensureTrackFileForeignKeyTriggers(schemaDb);
 
   // ====================================================================
   // UNMAPPED FILES TABLE (local files not mapped to canonical metadata/provider evidence)

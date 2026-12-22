@@ -255,7 +255,7 @@ router.post('/', async (req: Request, res: Response) => {
         db.prepare(`
           UPDATE LibraryVideos
           SET preferred_offer_key = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE CAST(video_recording_id AS TEXT) = CAST(? AS TEXT)
+          WHERE video_recording_id = ?
         `).run(preferredOfferKey, canonicalRecordingId);
       }
       return result;

@@ -164,7 +164,7 @@ function persistNormalizedProviderVideo(input: {
             canonical_recording_mbid = ?
         WHERE provider = ?
           AND (provider_entity_type = 'video' OR library_slot = 'video')
-          AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+          AND provider_id = CAST(? AS TEXT)
     `).run(input.recordingId, canonicalMbid, input.provider, providerId);
 }
 
@@ -189,7 +189,7 @@ function getArtistMusicBrainzId(artistId: string): string | null {
     const row = db.prepare(`
         SELECT mbid
         FROM ArtistMetadata
-        WHERE CAST(id AS TEXT) = CAST(? AS TEXT)
+        WHERE id = ?
            OR mbid = ?
            OR foreign_artist_id = ?
         LIMIT 1
@@ -1115,7 +1115,7 @@ function recordingVideoProvider(
           AND video_match.recording_id = @recordingId
           AND (
             @excludeProvider IS NULL
-            OR NOT (pi.provider = @excludeProvider AND CAST(pi.provider_id AS TEXT) = CAST(@excludeProviderId AS TEXT))
+            OR NOT (pi.provider = @excludeProvider AND pi.provider_id = CAST(@excludeProviderId AS TEXT))
           )
         ORDER BY pi.updated_at DESC
         LIMIT 1
@@ -1211,7 +1211,7 @@ function otherOffersFromProvider(
           AND video_match.match_state = 'accepted'
           AND item.entity_type = 'video'
           AND item.provider = ?
-          AND CAST(item.provider_id AS TEXT) != CAST(? AS TEXT)
+          AND item.provider_id != CAST(? AS TEXT)
     `).all(recordingId, provider, providerId) as Array<{
         title: string | null;
         duration_ms: number | null;
@@ -1667,7 +1667,7 @@ function repairProviderVideoRecordingAssignments(artistMbid: string, recordingId
             canonical_recording_mbid = (SELECT mbid FROM Recordings WHERE id = ?)
         WHERE provider = ?
           AND (provider_entity_type = 'video' OR library_slot = 'video')
-          AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+          AND provider_id = CAST(? AS TEXT)
     `);
     // Merging one canonical video into another carries the selections with it:
     // a library that wanted the duplicate wants the survivor. A selection the
@@ -1698,7 +1698,7 @@ function repairProviderVideoRecordingAssignments(artistMbid: string, recordingId
             canonical_recording_mbid = NULL
         WHERE provider = ?
           AND (provider_entity_type = 'video' OR library_slot = 'video')
-          AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+          AND provider_id = CAST(? AS TEXT)
           AND recording_id = ?
     `);
 

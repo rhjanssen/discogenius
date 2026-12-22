@@ -189,12 +189,9 @@ export async function runLowCouplingMaintenanceJob(
                 CommandQueueManager.renewLease(job.id, job.worker_id ?? "", VACUUM_LEASE_MS);
                 db.prepare('VACUUM;').run();
             }
-            // Sampling is enough for the planner and keeps the writer free.
-            db.pragma('analysis_limit = 1000');
-            db.prepare('ANALYZE;').run();
             context.updateCommandDescription({
                 progress: 100,
-                description: vacuum ? 'Database compacted and analyzed' : 'Database analyzed; too little free space to compact',
+                description: vacuum ? 'Database compacted' : 'Too little free space to compact',
             });
             return;
         }

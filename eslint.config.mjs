@@ -44,6 +44,10 @@ export default tseslint.config(
       "@typescript-eslint/no-require-imports": "off",
       "@typescript-eslint/no-misused-promises": "error",
       "@typescript-eslint/no-floating-promises": "error",
+      "no-restricted-syntax": ["error", ...["TemplateElement[value.raw", "Literal[value"].map((node) => ({
+        selector: `${node}=/CAST\\((\\w+\\.)?(id|\\w+_id) AS TEXT\\)\\s*(=|IN\\b)\\s*(CAST\\()?[?@($]/]`,
+        message: "A cast hides the column from its index, so SQLite reads the whole table. Compare the column itself.",
+      }))],
     },
   },
   {

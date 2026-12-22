@@ -129,7 +129,7 @@ export async function resolveProviderArtistIds(
  * remains the hole-fill fallback when no provider returns text.
  */
 export async function refreshArtistBiography(artistId: string, options: RefreshOptions = {}): Promise<void> {
-    const existing = db.prepare("SELECT overview, mbid FROM ArtistMetadata WHERE mbid = ? OR CAST(id AS TEXT) = ?")
+    const existing = db.prepare("SELECT overview, mbid FROM ArtistMetadata WHERE mbid = ? OR id = ?")
         .get(artistId, artistId) as {
             overview?: string | null;
             mbid?: string | null;
@@ -168,7 +168,7 @@ export async function refreshArtistBiography(artistId: string, options: RefreshO
                 UPDATE ArtistMetadata SET
                     overview = ?,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE mbid = ? OR CAST(id AS TEXT) = ?
+                WHERE mbid = ? OR id = ?
             `).run(editorial.text, artistMbid || artistId, artistId), "refresh-artist:biography");
             return;
         }

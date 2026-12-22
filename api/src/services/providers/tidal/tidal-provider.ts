@@ -65,7 +65,7 @@ export function getTidalAlbumDownloadTrackInfo(providerIds: string[]): TidalAlbu
     JOIN ProviderItems provider_release
       ON provider_release.provider = 'tidal'
      AND provider_release.entity_type = 'release'
-     AND CAST(provider_release.provider_id AS TEXT) = input_albums.provider_id
+     AND provider_release.provider_id = input_albums.provider_id
     JOIN ProviderEditionMatches release_match
       ON release_match.provider_edition_item_id = provider_release.id
      AND release_match.match_state = 'accepted'

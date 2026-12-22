@@ -120,7 +120,7 @@ export const LEGACY_FOLDER_SCAN_RELEASE_ARTIST_SCOPE_SQL = `
 export function providerUnambiguousAlbumIdSql(itemAlias: string): string {
   return `
     (
-      SELECT CAST(release_item.provider_id AS TEXT)
+      SELECT release_item.provider_id
       FROM ProviderEditionMembers member
       JOIN ProviderItems release_item ON release_item.id = member.provider_edition_item_id
       WHERE member.member_item_id = ${itemAlias}.id
@@ -296,7 +296,7 @@ export function providerItemOnAnyReleaseSql(placeholders: string): string {
       JOIN ProviderItems scope_release
         ON scope_release.id = scope_member.provider_edition_item_id
       WHERE scope_member.member_item_id = pi.id
-        AND CAST(scope_release.provider_id AS TEXT) IN (${placeholders})
+        AND scope_release.provider_id IN (${placeholders})
     )
   `;
 }

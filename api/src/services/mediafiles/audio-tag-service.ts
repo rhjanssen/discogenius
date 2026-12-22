@@ -1684,7 +1684,7 @@ export class AudioTagService {
       where.push(`lf.artist_metadata_id IN (
         SELECT artist.id
         FROM ArtistMetadata artist
-        WHERE CAST(artist.id AS TEXT) IN ${SQL_JSON_LIST}
+        WHERE artist.id IN ${SQL_JSON_LIST}
            OR artist.mbid IN ${SQL_JSON_LIST}
       )`);
       params.push(jsonList(artistIds), jsonList(artistIds));
@@ -1695,23 +1695,23 @@ export class AudioTagService {
 
     if (editionTarget) {
       where.push(`(
-        CAST(lf.album_edition_id AS TEXT) = ?
+        lf.album_edition_id = ?
         OR lf.canonical_release_mbid = ?
         OR lf.album_edition_id IN (
-          SELECT ed.id FROM AlbumEditions ed WHERE CAST(ed.id AS TEXT) = ? OR ed.mbid = ?
+          SELECT ed.id FROM AlbumEditions ed WHERE ed.id = ? OR ed.mbid = ?
         )
       )`);
       params.push(editionTarget, editionTarget, editionTarget, editionTarget);
     } else if (options.albumId) {
       const albumTarget = String(options.albumId).trim();
       where.push(`(
-        CAST(lf.release_group_id AS TEXT) = ?
+        lf.release_group_id = ?
         OR lf.canonical_release_group_mbid = ?
         OR lf.canonical_release_mbid = ?
         OR lf.album_edition_id IN (
           SELECT ed.id FROM AlbumEditions ed
           JOIN Albums alb ON alb.id = ed.release_group_id
-          WHERE CAST(alb.id AS TEXT) = ? OR alb.mbid = ? OR ed.mbid = ?
+          WHERE alb.id = ? OR alb.mbid = ? OR ed.mbid = ?
         )
       )`);
       params.push(albumTarget, albumTarget, albumTarget, albumTarget, albumTarget, albumTarget);

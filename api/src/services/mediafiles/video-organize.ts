@@ -83,14 +83,14 @@ export function resolveOrganizeVideoTitle(
       JOIN Recordings recording ON recording.id = video_match.recording_id
       WHERE provider_item.provider = ?
         AND provider_item.entity_type = 'video'
-        AND CAST(provider_item.provider_id AS TEXT) = CAST(? AS TEXT)
+        AND provider_item.provider_id = CAST(? AS TEXT)
       LIMIT 1
     `).get(videoProvider, providerId) as { title?: string | null } | undefined)?.title,
     videoData?.title,
     videoData?.name,
     (db.prepare(`
       SELECT title FROM ProviderItems
-      WHERE provider = ? AND entity_type = 'video' AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+      WHERE provider = ? AND entity_type = 'video' AND provider_id = CAST(? AS TEXT)
       LIMIT 1
     `).get(videoProvider, providerId) as { title?: string | null } | undefined)?.title,
   ];
@@ -118,7 +118,7 @@ export function lookupCatalogVideoAfterUpsert(
      AND video_match.match_state = 'accepted'
     JOIN Recordings recording ON recording.id = video_match.recording_id
     WHERE pi.provider = ? AND pi.entity_type = 'video'
-      AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+      AND pi.provider_id = CAST(? AS TEXT)
     HAVING COUNT(DISTINCT recording.id) = 1
   `).get(provider, providerId) as { title?: string | null; video_variant?: string | null } | undefined;
 }

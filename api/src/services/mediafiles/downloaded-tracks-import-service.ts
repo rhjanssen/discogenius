@@ -1360,7 +1360,7 @@ function agreedReleaseGroupMbidForProviderRelease(
         JOIN Albums release_group
           ON release_group.id = release.release_group_id
         WHERE provider_release.entity_type = 'release'
-          AND CAST(provider_release.provider_id AS TEXT) = CAST(? AS TEXT)
+          AND provider_release.provider_id = CAST(? AS TEXT)
           AND (? IS NULL OR provider_release.provider = ?)
     `).get(providerId, provider, provider) as { release_group_mbid?: string | null } | undefined;
     return row?.release_group_mbid ?? null;
@@ -1384,7 +1384,7 @@ function agreedReleaseGroupMbidForProviderTrack(
         JOIN Tracks track ON track.id = track_match.track_id
         JOIN AlbumEditions release ON release.id = track.album_edition_id
         JOIN Albums release_group ON release_group.id = release.release_group_id
-        WHERE CAST(provider_track.provider_id AS TEXT) = CAST(? AS TEXT)
+        WHERE provider_track.provider_id = CAST(? AS TEXT)
           AND provider_track.entity_type = 'track'
           AND (? IS NULL OR provider_track.provider = ?)
     `).get(providerId, provider, provider) as { release_group_mbid?: string | null } | undefined;

@@ -86,7 +86,7 @@ export class LyricFileService {
       WHERE (
           provider = ?
           AND provider_entity_type = 'track'
-          AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+          AND provider_id = CAST(? AS TEXT)
         )
       ORDER BY last_updated DESC, id DESC
       LIMIT 1

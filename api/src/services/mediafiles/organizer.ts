@@ -457,7 +457,7 @@ export class OrganizerService {
       const directArtist = db.prepare(`
         SELECT ${artistFolderSelect}
         FROM ArtistMetadata a
-        WHERE CAST(a.id AS TEXT) = CAST(? AS TEXT) OR a.mbid = ?
+        WHERE a.id = ? OR a.mbid = ?
         LIMIT 1
       `).get(fallbackArtistId, fallbackArtistId) as any;
 
@@ -780,7 +780,7 @@ export class OrganizerService {
        AND video_match.match_state = 'accepted'
       LEFT JOIN Recordings recording ON recording.id = video_match.recording_id
       WHERE pi.provider = ? AND pi.entity_type = 'video'
-        AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+        AND pi.provider_id = CAST(? AS TEXT)
       LIMIT 1
     `).get(params.provider, params.providerTrackId) as {
       title?: string | null;
@@ -1809,7 +1809,7 @@ export class OrganizerService {
           OR file_path = ?
           OR (
             provider_entity_type = 'video'
-            AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+            AND provider_id = CAST(? AS TEXT)
           )
         )
     `).run(`${stemPrefix}.jpg`, `${stemPrefix}.nfo`, String(existing.provider_id || ""));
@@ -2071,7 +2071,7 @@ export class OrganizerService {
       SELECT DISTINCT provider
       FROM ProviderItems
       WHERE entity_type = ?
-        AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)
+        AND provider_id = CAST(? AS TEXT)
     `).all(entityType, providerId) as Array<{ provider?: string }>;
     const providers = rows
       .map((row) => String(row.provider || "").trim())
@@ -2201,7 +2201,7 @@ export class OrganizerService {
         FROM ProviderItems release_item
         WHERE release_item.provider = ?
           AND release_item.entity_type = 'release'
-          AND CAST(release_item.provider_id AS TEXT) = CAST(? AS TEXT)
+          AND release_item.provider_id = CAST(? AS TEXT)
         LIMIT 1
       `).get(streamingProviderId, albumIds[0]) as any;
       if (!album) throw new Error(`Album ${albumIds[0]} offer not found in ProviderItems after scan`);
@@ -2303,7 +2303,7 @@ export class OrganizerService {
           const trackRow = db.prepare(`
             SELECT 1 FROM ProviderItems pi
             WHERE pi.entity_type = 'track'
-              AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND pi.provider_id = CAST(? AS TEXT)
               AND ${providerItemOnAnyReleaseSql(placeholders)}
             LIMIT 1
           `).get(trackId, ...albumIds) as any;
@@ -2500,7 +2500,7 @@ export class OrganizerService {
                   LEFT JOIN ArtistMetadata canonical_artist
                     ON canonical_artist.id = canonical_recording.artist_metadata_id
                   WHERE pi.entity_type = 'track'
-                    AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+                    AND pi.provider_id = CAST(? AS TEXT)
                     AND ${providerItemOnAnyReleaseSql(placeholders)}
                 `).get(trackId, ...albumIds) as any)
               : null;
@@ -3152,7 +3152,7 @@ export class OrganizerService {
           FROM ProviderItems pi
           WHERE pi.provider = ?
             AND pi.entity_type = 'track'
-            AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+            AND pi.provider_id = CAST(? AS TEXT)
           ORDER BY pi.updated_at DESC
           LIMIT 1
         `).get(streamingProviderId, providerId) as { album_id?: string | null } | undefined;
@@ -3205,7 +3205,7 @@ export class OrganizerService {
           ON canonical_artist.id = release_group.artist_metadata_id
         WHERE pi.provider = ?
           AND pi.entity_type = 'release'
-          AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+          AND pi.provider_id = CAST(? AS TEXT)
           AND (? IS NULL OR canonical_release.mbid = ?)
           AND (? IS NULL OR release_group.mbid = ?)
         HAVING COUNT(DISTINCT release_group.mbid) = 1
@@ -3253,7 +3253,7 @@ export class OrganizerService {
           ON canonical_artist.id = canonical_recording.artist_metadata_id
         WHERE pi.provider = ?
           AND pi.entity_type = 'track'
-          AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+          AND pi.provider_id = CAST(? AS TEXT)
       `).get(trackPositionReleaseMbid, trackPositionReleaseMbid, streamingProviderId, providerId) as any;
       if (!trackRow) throw new Error(`Track ${providerId} offer not found in ProviderItems after scan`);
 
@@ -3270,12 +3270,12 @@ export class OrganizerService {
           FROM TrackFiles
           WHERE file_type = 'track'
             AND (
-              (provider = ? AND provider_entity_type = 'track' AND CAST(provider_id AS TEXT) = CAST(? AS TEXT))
+              (provider = ? AND provider_entity_type = 'track' AND provider_id = CAST(? AS TEXT))
               OR (? IS NOT NULL AND canonical_track_mbid = ?)
               OR (? IS NOT NULL AND canonical_recording_mbid = ?)
             )
           ORDER BY
-            CASE WHEN provider = ? AND CAST(provider_id AS TEXT) = CAST(? AS TEXT) THEN 0 ELSE 1 END,
+            CASE WHEN provider = ? AND provider_id = CAST(? AS TEXT) THEN 0 ELSE 1 END,
             id DESC
           LIMIT 1
         `).get(
@@ -3840,7 +3840,7 @@ export class OrganizerService {
             ON managed_artist.mbid = canonical_artist.mbid
           WHERE provider_artist.provider = ?
             AND provider_artist.entity_type = 'artist'
-            AND CAST(provider_artist.provider_id AS TEXT) = CAST(? AS TEXT)
+            AND provider_artist.provider_id = CAST(? AS TEXT)
         `).get(videoProvider, providerArtistId) as { artist_id?: string | null } | undefined;
         if (artistMatch?.artist_id) {
           canonicalArtistId = artistMatch.artist_id;
@@ -3897,7 +3897,7 @@ export class OrganizerService {
             LIMIT 1
           ) AS path
         FROM ArtistMetadata a
-        WHERE CAST(a.id AS TEXT) = CAST(? AS TEXT) OR a.mbid = ?
+        WHERE a.id = ? OR a.mbid = ?
       `).get(artistId, artistId) as any;
       let artistName = existingArtist?.name as string | undefined;
       const artistMbId = existingArtist?.mbid ? String(existingArtist.mbid) : "";

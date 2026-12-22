@@ -153,7 +153,7 @@ function applyVideoMonitorState(videoIds: string[], monitored: boolean): void {
     const videoLibraryIds = resolveVideoLibraryIds(db);
     const recordings = db.prepare(`
         SELECT id FROM Recordings
-        WHERE is_video = 1 AND CAST(id AS TEXT) IN (${buildPlaceholders(videoIds.length)})
+        WHERE is_video = 1 AND id IN (${buildPlaceholders(videoIds.length)})
     `).all(...videoIds) as Array<{ id: number }>;
 
     const tx = db.transaction(() => {
@@ -196,7 +196,7 @@ function applyVideoLockState(videoIds: string[], locked: boolean): void {
             SET selection_mode = ?, updated_at = CURRENT_TIMESTAMP
             WHERE video_recording_id IN (
               SELECT id FROM Recordings
-              WHERE is_video = 1 AND CAST(id AS TEXT) IN (${videoPlaceholders})
+              WHERE is_video = 1 AND id IN (${videoPlaceholders})
             )
         `).run(locked ? "manual" : "auto", ...videoIds);
     });
@@ -244,7 +244,7 @@ function queueTrackDownloads(trackIds: string[]): number[] {
           JOIN LibraryAlbums release_group
             ON release_group.library_id = library_release.library_id
            AND release_group.release_group_id = release.release_group_id
-          WHERE CAST(track.id AS TEXT) = ? OR track.mbid = ?
+          WHERE track.id = ? OR track.mbid = ?
           ORDER BY plan.id
         `).all(trackId, trackId) as Array<{ plan_id: number; track_id: number }>;
         for (const assignment of assignments) {
@@ -281,7 +281,7 @@ function queueVideoDownloads(videoIds: string[]): number[] {
               ON video_match.recording_id = r.id
              AND video_match.match_state = 'accepted'
             LEFT JOIN ProviderItems pi ON pi.id = video_match.provider_video_item_id
-            WHERE CAST(r.id AS TEXT) = ? AND r.is_video = 1
+            WHERE r.id = ? AND r.is_video = 1
             ORDER BY
               CASE WHEN pi.provider_id IS NULL THEN 1 ELSE 0 END,
               CASE video_match.decision_source WHEN 'manual' THEN 0 ELSE 1 END,
@@ -568,7 +568,7 @@ export class LibraryBulkActionService {
                   ar.artist_mbid
                 FROM Tracks t
                 JOIN AlbumEditions ar ON ar.mbid = t.release_mbid
-                WHERE CAST(t.id AS TEXT) IN (${buildPlaceholders(ids.length)})
+                WHERE t.id IN (${buildPlaceholders(ids.length)})
                    OR t.mbid IN (${buildPlaceholders(ids.length)})
             `,
             [...ids, ...ids],
@@ -629,7 +629,7 @@ export class LibraryBulkActionService {
                 FROM Recordings r
                 LEFT JOIN ArtistMetadata metadata ON metadata.mbid = r.artist_mbid
                 LEFT JOIN ArtistMetadata artist ON artist.mbid = metadata.mbid
-                WHERE CAST(r.id AS TEXT) IN (${buildPlaceholders(ids.length)})
+                WHERE r.id IN (${buildPlaceholders(ids.length)})
                   AND r.is_video = 1
             `,
             ids,

@@ -380,7 +380,7 @@ export class ManualImportService {
                     LEFT JOIN Albums release_group ON release_group.id = canonical_release.release_group_id
                     WHERE pi.entity_type = 'release'
                       AND pi.provider = ?
-                      AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+                      AND pi.provider_id = CAST(? AS TEXT)
                     ORDER BY pi.updated_at DESC
                     LIMIT 1
                 `).get(provider.id, albumId) as any : null;
@@ -467,7 +467,7 @@ export class ManualImportService {
                         LEFT JOIN Recordings recording ON recording.id = video_match.recording_id
                         WHERE pi.entity_type = 'video'
                           AND pi.provider = ?
-                          AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+                          AND pi.provider_id = CAST(? AS TEXT)
                         ORDER BY pi.updated_at DESC
                         LIMIT 1
                       `).get(provider.id, item.providerId) as { video_variant?: string | null; recording_title?: string | null } | undefined)
@@ -703,7 +703,7 @@ export class ManualImportService {
                                  AND match.match_state = 'accepted'
                                 WHERE item.entity_type = 'video'
                                   AND item.provider = ?
-                                  AND CAST(item.provider_id AS TEXT) = CAST(? AS TEXT)
+                                  AND item.provider_id = CAST(? AS TEXT)
                                 ORDER BY
                                   CASE match.decision_source WHEN 'manual' THEN 0 ELSE 1 END,
                                   match.confidence DESC,

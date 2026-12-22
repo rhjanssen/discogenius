@@ -211,7 +211,7 @@ router.patch("/:videoId", async (req, res) => {
 
     const recording = db.prepare(`
       SELECT id FROM Recordings
-      WHERE is_video = 1 AND CAST(id AS TEXT) = CAST(? AS TEXT)
+      WHERE is_video = 1 AND id = ?
     `).get(videoId) as { id: number } | undefined;
     if (!recording) {
       return res.status(404).json({ detail: "Video not found" });

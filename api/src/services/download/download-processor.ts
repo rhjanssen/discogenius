@@ -363,7 +363,7 @@ export function listProviderAlbumFallbackTracks(
             ON release_item.id = member.provider_edition_item_id
            AND release_item.entity_type = 'release'
            AND release_item.provider = ?
-           AND CAST(release_item.provider_id AS TEXT) = CAST(? AS TEXT)
+           AND release_item.provider_id = CAST(? AS TEXT)
         JOIN ProviderItems pi
             ON pi.id = member.member_item_id
            AND pi.entity_type = 'track'

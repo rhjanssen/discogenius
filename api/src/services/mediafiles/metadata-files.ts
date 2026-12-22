@@ -229,7 +229,7 @@ function loadAlbumProviderItem(albumId: string, provider: string): AlbumProvider
             LIMIT 1
           )
         WHERE pi.entity_type = 'release'
-          AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+          AND pi.provider_id = CAST(? AS TEXT)
           AND pi.provider = ?
         ORDER BY pi.updated_at DESC
         LIMIT 1
@@ -280,7 +280,7 @@ function loadVideoProviderItem(videoId: string, provider: string): VideoProvider
         LEFT JOIN Albums album ON album.id = release.release_group_id
         WHERE pi.entity_type = 'video'
           AND pi.provider = ?
-          AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+          AND pi.provider_id = CAST(? AS TEXT)
         ORDER BY pi.updated_at DESC
         LIMIT 1
     `).get(provider, videoId) as VideoProviderItemRow | undefined) ?? null;
@@ -615,7 +615,7 @@ function resolveCanonicalVideoCoverId(context: {
         ON video_match.provider_video_item_id = pi.id
        AND video_match.match_state = 'accepted'
       WHERE pi.provider = ?
-        AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+        AND pi.provider_id = CAST(? AS TEXT)
         AND pi.entity_type = 'video'
       ORDER BY pi.updated_at DESC
       LIMIT 1
@@ -673,9 +673,9 @@ export async function saveArtistNfoFile(
             COALESCE(NULLIF(TRIM(artist.sort_name), ''), artist.name) AS sort_name,
             NULLIF(TRIM(artist.overview), '') AS biography
         FROM ArtistMetadata artist
-        WHERE CAST(artist.id AS TEXT) = CAST(? AS TEXT)
+        WHERE artist.id = ?
            OR artist.mbid = ?
-        ORDER BY CASE WHEN CAST(artist.id AS TEXT) = CAST(? AS TEXT) THEN 0 ELSE 1 END
+        ORDER BY CASE WHEN artist.id = ? THEN 0 ELSE 1 END
         LIMIT 1
     `).get(artistId, artistId, artistId) as {
         id: string;
@@ -713,7 +713,7 @@ export async function saveArtistNfoFile(
               AND artist_meta.mbid = ?
               AND pi.provider IS NOT NULL
               AND pi.provider_id IS NOT NULL
-            ORDER BY pi.provider ASC, CAST(pi.provider_id AS TEXT) ASC
+            ORDER BY pi.provider ASC, pi.provider_id ASC
         `).all(localArtist.mbid) as Array<{ provider: string; provider_id: string }>
         : [];
 
@@ -794,7 +794,7 @@ export async function saveAlbumNfoFile(
             JOIN Albums release_group ON release_group.id = release.release_group_id
             WHERE pi.provider = ?
               AND pi.entity_type = 'release'
-              AND CAST(pi.provider_id AS TEXT) = CAST(? AS TEXT)
+              AND pi.provider_id = CAST(? AS TEXT)
             ORDER BY
               CASE WHEN release_match.decision_source = 'manual' THEN 0 ELSE 1 END,
               release_match.confidence DESC,

@@ -223,14 +223,15 @@ export class LibraryCurationRepository {
       const scopedArtistIds = input.scopedLibraryArtistIds ?? null;
       const artistPlaceholders = scopedArtistIds?.map(() => "?").join(",") ?? "";
       const ownedByThisPass = scopedArtistIds
-        ? ` AND EXISTS (
-              SELECT 1 FROM LibraryEditionScopes scope
+        ? ` AND monitored_edition.id IN (
+              SELECT scope.library_edition_id FROM LibraryEditionScopes scope
               JOIN LibraryArtists library_artist ON library_artist.id = scope.library_artist_id
+              JOIN LibraryEditions scoped_edition ON scoped_edition.id = scope.library_edition_id
+              JOIN AlbumEditions release ON release.id = scoped_edition.edition_id
               LEFT JOIN LibraryAlbums album
-                ON album.library_id = monitored_edition.library_id
-               AND album.release_group_id = edition.release_group_id
-              WHERE scope.library_edition_id = monitored_edition.id
-                AND scope.library_artist_id IN (${artistPlaceholders})
+                ON album.library_id = scoped_edition.library_id
+               AND album.release_group_id = release.release_group_id
+              WHERE scope.library_artist_id IN (${artistPlaceholders})
                 AND (library_artist.policy <> 'none' OR album.decision = 'user')
             )`
         : "";

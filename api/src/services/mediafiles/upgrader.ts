@@ -688,7 +688,7 @@ export class UpgraderService {
                  AND (? IS NOT NULL AND rel_match.edition_id = ?)
                 WHERE track_item.provider = ?
                   AND track_item.entity_type = 'track'
-                  AND CAST(track_item.provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND track_item.provider_id = CAST(? AS TEXT)
                 ORDER BY
                   CASE WHEN rel_match.id IS NOT NULL THEN 0 ELSE 1 END,
                   release_item.id ASC
@@ -702,7 +702,7 @@ export class UpgraderService {
                 FROM ProviderItems release_item
                 WHERE release_item.provider = ?
                   AND release_item.entity_type = 'release'
-                  AND CAST(release_item.provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND release_item.provider_id = CAST(? AS TEXT)
                 LIMIT 1
             `),
             selectPlanTrackItem: db.prepare(`
@@ -766,7 +766,7 @@ export class UpgraderService {
                  AND member_item.entity_type = 'track'
                 WHERE member.provider_edition_item_id = ?
                   AND member_item.provider = ?
-                  AND CAST(member_item.provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND member_item.provider_id = CAST(? AS TEXT)
                 LIMIT 1
             `),
             selectVideoTrackItem: db.prepare(`
@@ -790,7 +790,7 @@ export class UpgraderService {
                 FROM ProviderItems
                 WHERE entity_type = 'video'
                   AND (? IS NULL OR id = ?)
-                  AND (? IS NULL OR (provider = ? AND CAST(provider_id AS TEXT) = CAST(? AS TEXT)))
+                  AND (? IS NULL OR (provider = ? AND provider_id = CAST(? AS TEXT)))
                 LIMIT 1
             `),
             selectTrackVariants: db.prepare(`
@@ -853,7 +853,7 @@ export class UpgraderService {
                  AND member_item.entity_type = 'track'
                 WHERE release_item.provider = ?
                   AND release_item.entity_type = 'release'
-                  AND CAST(release_item.provider_id AS TEXT) = CAST(? AS TEXT)
+                  AND release_item.provider_id = CAST(? AS TEXT)
             `),
             selectWaitingQueueStmt: db.prepare(`
                 SELECT id

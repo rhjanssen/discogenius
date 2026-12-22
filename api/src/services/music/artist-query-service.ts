@@ -936,10 +936,10 @@ export class ArtistQueryService {
       SELECT jq.id, jq.name, jq.status, jq.ref_id, jq.created_at, jq.started_at
       FROM commands jq
       INNER JOIN Tracks track
-        ON CAST(track.id AS TEXT) = CAST(jq.ref_id AS TEXT)
+        ON track.id = jq.ref_id
         OR track.mbid = jq.ref_id
         OR track.mbid = json_extract(jq.payload, '$.canonicalTrackMbid')
-        OR CAST(track.id AS TEXT) = CAST(json_extract(jq.payload, '$.canonicalTrackId') AS TEXT)
+        OR track.id = json_extract(jq.payload, '$.canonicalTrackId')
       INNER JOIN AlbumEditions release
         ON release.mbid = track.release_mbid
       INNER JOIN Albums rg
@@ -953,13 +953,13 @@ export class ArtistQueryService {
       SELECT jq.id, jq.name, jq.status, jq.ref_id, jq.created_at, jq.started_at
       FROM commands jq
       INNER JOIN Recordings recording
-        ON CAST(recording.id AS TEXT) = CAST(jq.ref_id AS TEXT)
-        OR CAST(recording.id AS TEXT) = CAST(json_extract(jq.payload, '$.canonicalRecordingId') AS TEXT)
+        ON recording.id = jq.ref_id
+        OR recording.id = json_extract(jq.payload, '$.canonicalRecordingId')
         OR recording.mbid = json_extract(jq.payload, '$.canonicalRecordingMbid')
       WHERE recording.is_video = 1
         AND (
           recording.artist_mbid = ?
-          OR CAST(recording.artist_metadata_id AS TEXT) = CAST(? AS TEXT)
+          OR recording.artist_metadata_id = ?
         )
         AND jq.name IN ('DownloadVideo', 'ImportDownload')
         AND jq.status IN ('queued', 'started')

@@ -699,7 +699,7 @@ class LibraryMetadataBackfillService {
         ON lf.provider IS NOT NULL
        AND pi.provider = lf.provider
        AND pi.entity_type = 'video'
-       AND CAST(pi.provider_id AS TEXT) = CAST(lf.provider_id AS TEXT)
+       AND pi.provider_id = lf.provider_id
       LEFT JOIN ProviderVideoMatches video_match
         ON video_match.provider_video_item_id = pi.id
        AND video_match.match_state = 'accepted'
@@ -840,7 +840,7 @@ class LibraryMetadataBackfillService {
       JOIN ProviderItems pi
         ON pi.provider = lf.provider
        AND pi.entity_type = 'video'
-       AND CAST(pi.provider_id AS TEXT) = CAST(lf.provider_id AS TEXT)
+       AND pi.provider_id = lf.provider_id
       LEFT JOIN ProviderVideoMatches video_match
         ON video_match.provider_video_item_id = pi.id
        AND video_match.match_state = 'accepted'
@@ -917,7 +917,7 @@ class LibraryMetadataBackfillService {
       JOIN ProviderItems pi
         ON pi.provider = lf.provider
        AND pi.entity_type = 'video'
-       AND CAST(pi.provider_id AS TEXT) = CAST(lf.provider_id AS TEXT)
+       AND pi.provider_id = lf.provider_id
       JOIN ProviderVideoMatches video_match
         ON video_match.provider_video_item_id = pi.id
        AND video_match.match_state = 'accepted'

@@ -138,9 +138,9 @@ export function buildRenameFilters(options: RenameScopeOptions = {}): { where: s
         lf.canonical_release_mbid = ?
         OR (
           lf.file_type = 'track' AND (
-            CAST(lf.album_edition_id AS TEXT) = ?
+            lf.album_edition_id = ?
             OR lf.album_edition_id IN (
-              SELECT ed.id FROM AlbumEditions ed WHERE CAST(ed.id AS TEXT) = ? OR ed.mbid = ?
+              SELECT ed.id FROM AlbumEditions ed WHERE ed.id = ? OR ed.mbid = ?
             )
           )
         )
@@ -153,11 +153,11 @@ export function buildRenameFilters(options: RenameScopeOptions = {}): { where: s
         OR lf.canonical_release_mbid = ?
         OR (
           lf.file_type = 'track' AND (
-            CAST(lf.release_group_id AS TEXT) = ?
+            lf.release_group_id = ?
             OR lf.album_edition_id IN (
               SELECT ed.id FROM AlbumEditions ed
               JOIN Albums alb ON alb.id = ed.release_group_id
-              WHERE CAST(alb.id AS TEXT) = ? OR alb.mbid = ? OR ed.mbid = ?
+              WHERE alb.id = ? OR alb.mbid = ? OR ed.mbid = ?
             )
           )
         )

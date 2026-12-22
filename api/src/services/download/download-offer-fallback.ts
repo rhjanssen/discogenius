@@ -296,7 +296,7 @@ export function listRankedAlbumTrackOffers(options: {
     WHERE track_match.match_state = 'accepted'
       AND item.provider = ?
       AND parent.provider = ?
-      AND CAST(parent.provider_id AS TEXT) = CAST(? AS TEXT)
+      AND parent.provider_id = CAST(? AS TEXT)
       AND (
         (? != '' AND track.mbid = ?)
         OR (? != '' AND recording.mbid = ?)
@@ -344,7 +344,7 @@ export function listRankedVideoOffers(recordingRef: string | null | undefined): 
      AND video_match.match_state = 'accepted'
     JOIN Recordings recording ON recording.id = video_match.recording_id
     WHERE item.entity_type = 'video'
-      AND (CAST(video_match.recording_id AS TEXT) = ? OR recording.mbid = ?)
+      AND (video_match.recording_id = ? OR recording.mbid = ?)
       AND ${availabilitySql("item.availability", "item.provider")}
   `).all(key, key) as Array<{
     provider_item_id: number;
