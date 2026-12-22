@@ -78,6 +78,8 @@ function monitoredEditionCount(): number {
 
 test("curating an artist lets other writers in before its decision lands", async () => {
   seedArtistWithTidalEditions();
+  // The first use of the gate loads it, and would let whoever asks later go first.
+  await dbModule.withSqliteWriteGate(() => undefined, "test:load");
 
   const curating = CurationService.processAll(ARTIST_MBID);
   // A user action or a worker write arriving while a large catalogue curates.
