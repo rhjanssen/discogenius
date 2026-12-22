@@ -59,6 +59,7 @@ test("a long read keeps the WAL large but never costs writers the mutex; the WAL
     assert.equal(fs.statSync(wal).size, 0);
   } finally {
     reader.close();
+    await stopWalMaintenance();
   }
 });
 
