@@ -27,7 +27,6 @@ import {
   Grid24Regular,
   AppsListDetail24Regular,
   TextBulletListLtr24Regular,
-  Play24Regular,
   ArrowSortDownLines24Regular,
   FolderSync24Regular,
   ArrowSync24Filled,
@@ -39,7 +38,6 @@ import {
   Grid24Filled,
   AppsListDetail24Filled,
   TextBulletListLtr24Filled,
-  Play24Filled,
   ArrowSortDownLines24Filled,
   FolderSync24Filled,
   bundleIcon
@@ -65,7 +63,7 @@ import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
 import { MediaCard } from "@/components/cards/MediaCard";
-import { useCardStyles, useGridStyles } from "@/components/cards/cardStyles";
+import { useGridStyles } from "@/components/cards/cardStyles";
 import FilterMenu from "@/components/FilterMenu";
 import { libraryTypeFilterGroup, statusFilterGroups } from "@/components/library/libraryFilterGroups";
 import { StatusFilters, defaultStatusFilters, matchesStatusFilters } from "@/utils/statusFilters";
@@ -111,7 +109,6 @@ const LockOpen24 = bundleIcon(LockOpen24Filled, LockOpen24Regular);
 const Grid24 = bundleIcon(Grid24Filled, Grid24Regular);
 const AppsListDetail24 = bundleIcon(AppsListDetail24Filled, AppsListDetail24Regular);
 const TextBulletListLtr24 = bundleIcon(TextBulletListLtr24Filled, TextBulletListLtr24Regular);
-const Play24 = bundleIcon(Play24Filled, Play24Regular);
 const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDownLines24Regular);
 const FolderSync24 = bundleIcon(FolderSync24Filled, FolderSync24Regular);
 
@@ -194,22 +191,6 @@ const useStyles = makeStyles({
     alignItems: "flex-start",
     gap: tokens.spacingVerticalXXS,
   },
-  placeholderInitial: {
-    width: "100%",
-    height: "100%",
-    backgroundColor: tokens.colorNeutralBackground3,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: tokens.fontSizeHero700,
-    fontWeight: tokens.fontWeightBold,
-    color: tokens.colorNeutralForeground3,
-  },
-  playIcon: {
-    width: "32px",
-    height: "32px",
-    color: tokens.colorNeutralForeground3,
-  },
   avatarPlaceholder: {
     backgroundColor: tokens.colorNeutralBackground3,
     display: "flex",
@@ -259,7 +240,6 @@ const ArtistPage = () => {
   const styles = useStyles();
   const gridStyles = useGridStyles();
   const detailActionButtonClass = useDetailActionButtonClass();
-  const cardStyles = useCardStyles();
   const { artistId } = useParams<{ artistId: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -791,11 +771,7 @@ const ArtistPage = () => {
         alt=""
         title={name}
         mini
-        placeholder={(
-          <div className={styles.placeholderInitial}>
-            {name?.charAt(0)?.toUpperCase() || '?'}
-          </div>
-        )}
+        placeholder={name?.charAt(0)?.toUpperCase() || '?'}
       />
     );
   };
@@ -845,11 +821,6 @@ const ArtistPage = () => {
           videoAspect
           onClick={() => navigateToVideo(navigate, item.id)}
           onMonitorToggle={isLocked ? undefined : (e) => toggleVideoMonitored(e, providerId, !isVideoMonitored)}
-          placeholder={
-            <div className={cardStyles.placeholderBg}>
-              <Play24 className={styles.playIcon} />
-            </div>
-          }
           statusBadge={isLocked ? (
             <Badge appearance="filled" color="informative" icon={<LockClosed24 />}>
               Locked

@@ -147,6 +147,8 @@ export interface SystemStatusContract {
   };
   controls: {
     downloadQueue: {
+      /** DISCOGENIUS_DISABLE_DOWNLOADS=1: this server never downloads. */
+      disabled: boolean;
       isPaused: boolean;
       persisted: boolean;
       updatedAt: string | null;

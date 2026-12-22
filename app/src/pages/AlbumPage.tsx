@@ -48,7 +48,7 @@ import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
 import { TrackInfoDialog, type TrackFileInfo } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
-import { useCardStyles, useGridStyles } from "@/components/cards/cardStyles";
+import { useGridStyles } from "@/components/cards/cardStyles";
 import {
   albumPageQueryKey,
   albumReleaseAvailabilityQueryKey,
@@ -269,11 +269,6 @@ const useStyles = makeStyles({
     minWidth: 0,
     scrollMarginTop: "96px",
   },
-  playIcon: {
-    width: "32px",
-    height: "32px",
-    color: tokens.colorNeutralForeground3,
-  },
   sectionSpacing: {
     marginTop: tokens.spacingVerticalXXL,
   },
@@ -323,7 +318,6 @@ const EMPTY_ASSOCIATED_VIDEOS: AlbumAssociatedVideo[] = [];
 const AlbumPage = () => {
   const styles = useStyles();
   const gridStyles = useGridStyles();
-  const cardStyles = useCardStyles();
   const { albumId } = useParams<{ albumId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -1394,11 +1388,6 @@ const AlbumPage = () => {
                       monitoringLocked={Boolean(video.monitored_lock)}
                       videoAspect
                       onClick={() => navigate(`/video/${videoId}`)}
-                      placeholder={
-                        <div className={cardStyles.placeholderBg}>
-                          <Play24 className={styles.playIcon} />
-                        </div>
-                      }
                     />
                   </div>
                 );

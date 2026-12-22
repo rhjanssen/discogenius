@@ -23,7 +23,6 @@ import {
   ArrowImport24Filled,
   ArrowImport24Regular,
   MusicNote224Filled,
-  Person24Filled,
   LockClosed24Filled,
   LockOpen24Filled,
   Speaker224Filled,
@@ -38,7 +37,6 @@ import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { albumSelectedQualityOffers } from "@/utils/albumSelectedQualityOffers";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
 import { MediaCard } from "@/components/cards/MediaCard";
-import { useCardStyles } from "@/components/cards/cardStyles";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
 import { LibrarySelectionBar } from "@/components/library/LibrarySelectionBar";
 import { useAlbumTableColumns } from "@/components/library/useAlbumTableColumns";
@@ -92,7 +90,6 @@ const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
 const Speaker224 = bundleIcon(Speaker224Filled, Speaker224Regular);
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
-const Person24 = bundleIcon(Person24Filled, Person24Regular);
 const LockClosed24 = bundleIcon(LockClosed24Filled, LockClosed24Regular);
 const LockOpen24 = bundleIcon(LockOpen24Filled, LockOpen24Regular);
 const Rename24 = bundleIcon(Rename24Filled, Rename24Regular);
@@ -193,12 +190,6 @@ const useStyles = makeStyles({
     justifyContent: "center",
     padding: tokens.spacingVerticalM,
   },
-  placeholderIcon: {
-    fontSize: "48px",
-    width: "48px",
-    height: "48px",
-    color: tokens.colorNeutralForeground4,
-  },
   compactIcon: {
     width: "16px",
     height: "16px",
@@ -233,7 +224,6 @@ function loadPersistedLibrarySettings() {
 
 const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   const styles = useStyles();
-  const cardStyles = useCardStyles();
   const dgCell = useDataGridCellStyles();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -863,11 +853,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
           [artist],
           "all",
         )}
-        placeholder={
-          <div className={cardStyles.placeholderBg}>
-            <Person24 className={styles.placeholderIcon} />
-          </div>
-        }
+        placeholder={<Person24Regular />}
         statusBadge={
           !artist.last_scanned ? renderNotScannedBadge() : undefined
         }
@@ -989,11 +975,6 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         monitored={album.is_monitored}
         monitoringLocked={isLocked}
         onMonitorToggle={(e) => handleToggleAlbumMonitored(e, album)}
-        placeholder={
-          <div className={cardStyles.placeholderBg}>
-            <MusicNote224 className={styles.placeholderIcon} />
-          </div>
-        }
         downloadStatus={itemProgress?.state}
         downloadProgress={itemProgress?.progress}
         downloadError={itemProgress?.statusMessage}
