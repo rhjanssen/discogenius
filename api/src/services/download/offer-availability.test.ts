@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-offer-availability-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.offer-availability.test.db");
@@ -14,7 +15,6 @@ databaseModule.initDatabase();
 const { db } = databaseModule;
 const {
   assessOfferDownloadFailure,
-  countDownloadBugOffers,
   releaseUnconfirmedDownloadUnavailability,
 } = await import("./offer-availability.js");
 
@@ -71,9 +71,13 @@ test("a ripper Unavailable line stays retryable until a preview check fails", as
     assert.equal(result.downloadBug, attempt === 2);
   }
   assert.equal(availabilityOf("bug").availability, "available");
-  assert.equal(countDownloadBugOffers(db), 1);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) FROM config WHERE key LIKE 'download.offer_bug.%'").pluck().get(),
+    1,
+    "the status page counts it as a download bug",
+  );
 
-  const released = await releaseUnconfirmedDownloadUnavailability(db);
+  const released = await releaseUnconfirmedDownloadUnavailability(db, yieldToEventLoop);
   assert.equal(released.items, 0, "a preview-confirmed mark is not cleared");
   assert.equal(availabilityOf("confirmed").availability, "unavailable");
 });
@@ -94,7 +98,7 @@ test("network failures never count toward an unavailable mark", async () => {
   assert.equal(availabilityOf("net").availability, "available");
 });
 
-test("startup clear drops ripper unavailable marks and keeps catalog policy marks", async () => {
+test("housekeeping drops ripper unavailable marks and keeps catalog policy marks", async () => {
   insertTrack("ripper", "unavailable", "Failed to dl aac-lc: Unavailable");
   db.prepare(`
     INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability, availability_reason)
@@ -104,7 +108,7 @@ test("startup clear drops ripper unavailable marks and keeps catalog policy mark
     INSERT INTO config (key, value, description) VALUES ('download.offer_failure.apple-music.track.ripper', '{"count":2}', 'streak')
   `).run();
 
-  const released = await releaseUnconfirmedDownloadUnavailability(db);
+  const released = await releaseUnconfirmedDownloadUnavailability(db, yieldToEventLoop);
   assert.equal(released.items, 1);
   assert.equal(released.streaks, 1);
   assert.equal(availabilityOf("ripper").availability, "available");

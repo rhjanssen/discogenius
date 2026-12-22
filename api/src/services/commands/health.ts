@@ -410,9 +410,8 @@ type AlbumCommandWindowRow = {
 
 /**
  * Failed DownloadAlbum commands inside `window` that a later completed
- * DownloadAlbum for the same album and library replaced. Short-circuits when
- * no DownloadAlbum failed in the window, avoiding payload reads over completed
- * downloads and eliminating SQLite automatic covering indexes.
+ * DownloadAlbum for the same album and library replaced. The index holds every
+ * payload field read here, so no payload is loaded.
  */
 function findSupersededAlbumFailureIds(window: string): number[] {
   const failures = (db.prepare(`
@@ -422,9 +421,10 @@ function findSupersededAlbumFailureIds(window: string): number[] {
       NULLIF(CAST(json_extract(payload, '$.releaseGroupMbid') AS TEXT), '') AS rg,
       NULLIF(CAST(json_extract(payload, '$.albumId') AS TEXT), '') AS al,
       COALESCE(json_extract(payload, '$.libraryId'), 0) AS lib
-    FROM commands INDEXED BY idx_commands_status_name_completed
+    FROM commands INDEXED BY idx_commands_album_outcome
     WHERE status = 'failed'
       AND name = 'DownloadAlbum'
+      AND json_valid(payload)
       AND completed_at >= datetime('now', ?)
   `).all(window) as AlbumCommandWindowRow[]).filter((row) => row.rg !== null || row.al !== null);
 
@@ -446,9 +446,10 @@ function findSupersededAlbumFailureIds(window: string): number[] {
       NULLIF(CAST(json_extract(payload, '$.releaseGroupMbid') AS TEXT), '') AS rg,
       NULLIF(CAST(json_extract(payload, '$.albumId') AS TEXT), '') AS al,
       COALESCE(json_extract(payload, '$.libraryId'), 0) AS lib
-    FROM commands INDEXED BY idx_commands_status_name_completed
+    FROM commands INDEXED BY idx_commands_album_outcome
     WHERE status = 'completed'
       AND name = 'DownloadAlbum'
+      AND json_valid(payload)
       AND completed_at >= COALESCE(?, datetime('now', ?))
   `).all(earliestCompletedAt, window) as Array<Omit<AlbumCommandWindowRow, "completed_at">>;
 

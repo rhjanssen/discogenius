@@ -14,6 +14,7 @@ import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { videoCoverLocalUrl } from "../metadata/media-cover-service.js";
 import { queueAcquisitionPlan } from "./acquisition-plan-executor.js";
 import { AlbumCommandService } from "./album-command-service.js";
+import { resolveScopedLibraryIds, setAlbumLockInLibraries } from "./library-album-monitoring.js";
 import {
     resolveVideoLibraryIds,
     selectLibraryVideo,
@@ -177,22 +178,12 @@ function applyVideoMonitorState(videoIds: string[], monitored: boolean): void {
 }
 
 function applyAlbumLockState(releaseGroupMbids: string[], locked: boolean): void {
-    const nextStatus = locked ? 1 : 0;
-    const albumPlaceholders = buildPlaceholders(releaseGroupMbids.length);
-
-    const tx = db.transaction(() => {
-        db.prepare(`
-            UPDATE LibraryAlbums
-            SET locked = ?,
-                selection_mode = CASE WHEN ? = 1 THEN 'manual' ELSE selection_mode END,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE release_group_id IN (
-              SELECT id FROM Albums WHERE mbid IN (${albumPlaceholders})
-            )
-        `).run(nextStatus, nextStatus, ...releaseGroupMbids);
-    });
-
-    tx();
+    const libraryIds = resolveScopedLibraryIds(db, { kind: "all-audio-libraries" });
+    const albumIds = db.prepare(`SELECT id FROM Albums WHERE mbid IN (${buildPlaceholders(releaseGroupMbids.length)})`)
+        .pluck().all(...releaseGroupMbids) as number[];
+    db.transaction(() => {
+        for (const albumId of albumIds) setAlbumLockInLibraries(db, libraryIds, albumId, locked);
+    })();
 }
 
 function applyVideoLockState(videoIds: string[], locked: boolean): void {

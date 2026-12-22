@@ -6,6 +6,7 @@ import { migrateLibraryUserDecisions } from "./library-user-decisions.js";
 function db(): Database.Database {
   const d = new Database(":memory:");
   d.exec(`
+    CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT, description TEXT);
     CREATE TABLE Libraries (id INTEGER PRIMARY KEY);
     CREATE TABLE Albums (id INTEGER PRIMARY KEY);
     CREATE TABLE AlbumEditions (id INTEGER PRIMARY KEY, release_group_id INTEGER);

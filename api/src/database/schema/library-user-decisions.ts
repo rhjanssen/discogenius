@@ -1,5 +1,7 @@
 import type Database from "better-sqlite3";
 
+const REPAIRED_KEY = "schema.migration.library-user-decisions";
+
 /**
  * User-decision provenance and curation reasons.
  *
@@ -62,20 +64,26 @@ export function migrateLibraryUserDecisions(db: Database.Database): void {
   `);
 
   if (!tableExists("LibraryAlbums")) return;
+  if (db.prepare("SELECT 1 FROM config WHERE key = ?").get(REPAIRED_KEY)) return;
+  db.transaction(() => {
+    repairRecordedDecisions(db);
+    db.prepare("INSERT INTO config (key, value, description) VALUES (?, 'applied', ?)")
+      .run(REPAIRED_KEY, "Album locks and manual edition choices from older releases are recorded as user decisions");
+  })();
+}
 
+function repairRecordedDecisions(db: Database.Database): void {
   // An import is not an edition choice. Rows that only an import marked
-  // 'manual' go back to automatic before the lock pass below. Idempotent.
+  // 'manual' go back to automatic before the lock pass below.
   db.exec(`
     UPDATE LibraryAlbums SET selection_mode = 'auto'
     WHERE selection_mode = 'manual' AND locked = 0 AND reason = 'canonical_manual_import';
   `);
-  if (tableExists("LibraryEditions")) {
-    db.exec(`
-      UPDATE LibraryEditions SET selection_mode = 'auto'
-      WHERE selection_mode = 'manual' AND reason = 'canonical_manual_import';
-    `);
-  }
-  // A manual choice is a user decision. Locked rows already are. Idempotent.
+  db.exec(`
+    UPDATE LibraryEditions SET selection_mode = 'auto'
+    WHERE selection_mode = 'manual' AND reason = 'canonical_manual_import';
+  `);
+  // A manual choice is a user decision. Locked rows already are.
   db.exec(`
     UPDATE LibraryAlbums
     SET locked = 1
@@ -95,12 +103,8 @@ export function migrateLibraryUserDecisions(db: Database.Database): void {
     UPDATE LibraryAlbums
     SET decision = 'user'
     WHERE locked = 1 AND decision != 'user';
+    UPDATE LibraryEditions
+    SET decision = 'user'
+    WHERE selection_mode = 'manual' AND decision != 'user';
   `);
-  if (tableExists("LibraryEditions") && columnNames("LibraryEditions").has("decision")) {
-    db.exec(`
-      UPDATE LibraryEditions
-      SET decision = 'user'
-      WHERE selection_mode = 'manual' AND decision != 'user'
-    `);
-  }
 }

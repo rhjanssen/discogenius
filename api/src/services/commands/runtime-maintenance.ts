@@ -524,16 +524,14 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   checkCancelled();
   await yieldFn();
   reportProgress(75, "Refreshing download state");
-  await withSqliteWriteGate(() => {
-    const released = releaseUnconfirmedDownloadUnavailability(db);
-    if (released.items || released.streaks) {
-      console.warn(
-        `[HOUSEKEEPING] Cleared ${released.items} unconfirmed unavailable offer(s) `
-        + `and ${released.streaks} failure streak(s)`,
-      );
-    }
-    refreshDownloadState(summary);
-  }, "housekeeping:download-state");
+  const released = await releaseUnconfirmedDownloadUnavailability(db, yieldFn);
+  if (released.items || released.streaks) {
+    console.warn(
+      `[HOUSEKEEPING] Cleared ${released.items} unconfirmed unavailable offer(s) `
+      + `and ${released.streaks} failure streak(s)`,
+    );
+  }
+  await withSqliteWriteGate(() => refreshDownloadState(summary), "housekeeping:download-state");
 
   // Step 8: Refresh artist statistics
   if (isTimedOut()) { summary.timedOut = true; return summary; }
@@ -554,20 +552,13 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   checkCancelled();
   await yieldFn();
   reportProgress(90, "Pruning command history");
-  // Known-fixed video retag error from schema 46 (`file.artist_id`). Keeping
-  // those rows made Activity and health look broken after the 2.13.0 join fix.
-  const staleVideoRetag = await withSqliteWriteGate(() => db.prepare(`
-    DELETE FROM commands
-    WHERE status = 'failed'
-      AND error LIKE '%no such column: file.artist_id%'
-  `).run(), "housekeeping:stale-history");
   // Prune finished commands rows older than 1 day
   const pruneResult = await withSqliteWriteGate(() => db.prepare(`
     DELETE FROM commands
     WHERE status IN ('completed', 'failed', 'cancelled')
       AND COALESCE(completed_at, updated_at) < datetime('now', '-1 day')
   `).run(), "housekeeping:history");
-  summary.historyJobsPruned = pruneResult.changes + staleVideoRetag.changes;
+  summary.historyJobsPruned = pruneResult.changes;
   try {
     await withSqliteWriteGate(() => DownloadWaitQueue.recoverOrphanClaims(), "housekeeping:orphan-claims");
   } catch (orphanErr) {

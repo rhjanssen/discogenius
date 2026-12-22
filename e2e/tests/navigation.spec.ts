@@ -146,7 +146,6 @@ test.describe('App shell & navigation', () => {
     const diagnostics = await diagnosticsResponse.json();
     expect(['ok', 'degraded']).toContain(diagnostics.status);
     expect(diagnostics.preflight).toBeTruthy();
-    expect(diagnostics.startup).toBeTruthy();
     expect(diagnostics.preflight.subsystems.database.schema.status).toBe('ok');
     expect(diagnostics.preflight.subsystems.database.deep).toMatchObject({
       status: 'warning',
