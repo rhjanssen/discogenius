@@ -6,7 +6,7 @@ import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { QueueListSkeleton } from "@/components/ui/LoadingSkeletons";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CoverThumb } from "@/components/ui/CoverThumb";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import {
     Button,
     Menu,
@@ -17,11 +17,12 @@ import {
     MenuList,
     MenuPopover,
     MenuTrigger,
+    Tab,
+    TabList,
     mergeClasses,
     Text,
     tokens,
     makeStyles,
-    type MenuProps,
 } from "@fluentui/react-components";
 import {
     ArrowClockwise24Regular,
@@ -36,7 +37,8 @@ import {
     History24Filled,
     bundleIcon,
 } from "@fluentui/react-icons";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import type { FileHistoryEvent } from "@contracts/history";
 import type { QueueItemContract as QueueItem } from "@contracts/status";
 import { MediaTypeBadge } from "@/components/ui/MediaTypeBadge";
 import { QueuedStatusIcon, SemanticStatusIcon } from "@/components/ui/SemanticStatusIcon";
@@ -47,16 +49,14 @@ import { FailureNotice } from "@/components/ui/FailureNotice";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { queueProviderOffers } from "@/utils/queueProviderOffers";
 import { useActivityStyles } from "./activityStyles";
+import { FileHistoryList } from "./FileHistoryList";
 import { formatRelativeTime } from "./activityUtils";
 import {
     QUEUE_HISTORY_MEDIA_KIND_OPTIONS,
     QUEUE_HISTORY_OUTCOME_OPTIONS,
-    countActiveQueueHistoryFilters,
     defaultQueueHistoryFilters,
     hasActiveQueueHistoryFilters,
     type QueueHistoryFilters,
-    type QueueHistoryMediaKindFilter,
-    type QueueHistoryOutcomeFilter,
 } from "./queueHistoryFilters";
 import { getQueueItemNavPath } from "./queueNavigation";
 
@@ -155,39 +155,17 @@ function renderHistoryStatusIndicator(
     return <QueuedStatusIcon size={24} aria-label="Waiting" />;
 }
 
-function QueueHistoryFilterMenu({
-    filters,
-    onFiltersChange,
-}: {
-    filters: QueueHistoryFilters;
-    onFiltersChange: (next: QueueHistoryFilters) => void;
-}) {
+type FilterGroup = { name: string; label: string; options: ReadonlyArray<{ value: string; label: string }>; checked: string[] };
+
+function HistoryFilterMenu({ groups, onChange }: { groups: FilterGroup[]; onChange: (name: string, checked: string[]) => void }) {
     const styles = useFilterStyles();
-    const activeCount = countActiveQueueHistoryFilters(filters);
-    const checkedValues: Record<string, string[]> = {
-        outcome: filters.outcomes,
-        mediaKind: filters.mediaKinds,
-    };
-
-    const handleCheckedValueChange: MenuProps["onCheckedValueChange"] = (_event, data) => {
-        if (data.name === "outcome") {
-            onFiltersChange({
-                ...filters,
-                outcomes: data.checkedItems as QueueHistoryOutcomeFilter[],
-            });
-            return;
-        }
-
-        if (data.name === "mediaKind") {
-            onFiltersChange({
-                ...filters,
-                mediaKinds: data.checkedItems as QueueHistoryMediaKindFilter[],
-            });
-        }
-    };
+    const activeCount = groups.reduce((count, group) => count + group.checked.length, 0);
 
     return (
-        <Menu checkedValues={checkedValues} onCheckedValueChange={handleCheckedValueChange}>
+        <Menu
+            checkedValues={Object.fromEntries(groups.map((group) => [group.name, group.checked]))}
+            onCheckedValueChange={(_event, data) => onChange(data.name, data.checkedItems)}
+        >
             <MenuTrigger disableButtonEnhancement>
                 <Button
                     className={activeCount > 0 ? styles.activeTriggerButton : undefined}
@@ -200,32 +178,73 @@ function QueueHistoryFilterMenu({
             </MenuTrigger>
             <MenuPopover>
                 <MenuList>
-                    <MenuGroup>
-                        <MenuGroupHeader>Outcome</MenuGroupHeader>
-                        {QUEUE_HISTORY_OUTCOME_OPTIONS.map((option) => (
-                            <MenuItemCheckbox key={option.value} name="outcome" value={option.value}>
-                                {option.label}
-                            </MenuItemCheckbox>
-                        ))}
-                    </MenuGroup>
-                    <MenuDivider />
-                    <MenuGroup>
-                        <MenuGroupHeader>Library</MenuGroupHeader>
-                        {QUEUE_HISTORY_MEDIA_KIND_OPTIONS.map((option) => (
-                            <MenuItemCheckbox key={option.value} name="mediaKind" value={option.value}>
-                                {option.label}
-                            </MenuItemCheckbox>
-                        ))}
-                    </MenuGroup>
+                    {groups.map((group, index) => (
+                        <Fragment key={group.name}>
+                            {index > 0 ? <MenuDivider /> : null}
+                            <MenuGroup>
+                                <MenuGroupHeader>{group.label}</MenuGroupHeader>
+                                {group.options.map((option) => (
+                                    <MenuItemCheckbox key={option.value} name={group.name} value={option.value}>
+                                        {option.label}
+                                    </MenuItemCheckbox>
+                                ))}
+                            </MenuGroup>
+                        </Fragment>
+                    ))}
                 </MenuList>
             </MenuPopover>
         </Menu>
     );
 }
 
-/** Finished downloads and imports, newest first. */
+const FILE_EVENT_OPTIONS: ReadonlyArray<{ value: FileHistoryEvent; label: string }> = [
+    { value: "imported", label: "Added" },
+    { value: "renamed", label: "Renamed" },
+    { value: "deleted", label: "Deleted or replaced" },
+];
+
+/** What was downloaded, and what happened to the files. */
 export default function HistoryPage() {
+    const styles = useActivityStyles();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const view = searchParams.get("view") === "files" ? "files" : "downloads";
     const [filters, setFilters] = useState<QueueHistoryFilters>(defaultQueueHistoryFilters);
+    const [fileEvents, setFileEvents] = useState<FileHistoryEvent[]>([]);
+
+    return (
+        <div className={styles.page}>
+            <PageHeader
+                title="History"
+                actions={view === "files" ? (
+                    <HistoryFilterMenu
+                        groups={[{ name: "event", label: "Event", options: FILE_EVENT_OPTIONS, checked: fileEvents }]}
+                        onChange={(_name, checked) => setFileEvents(checked as FileHistoryEvent[])}
+                    />
+                ) : (
+                    <HistoryFilterMenu
+                        groups={[
+                            { name: "outcomes", label: "Outcome", options: QUEUE_HISTORY_OUTCOME_OPTIONS, checked: filters.outcomes },
+                            { name: "mediaKinds", label: "Library", options: QUEUE_HISTORY_MEDIA_KIND_OPTIONS, checked: filters.mediaKinds },
+                        ]}
+                        onChange={(name, checked) => setFilters((current) => ({ ...current, [name]: checked }))}
+                    />
+                )}
+            />
+            <TabList
+                aria-label="History"
+                selectedValue={view}
+                onTabSelect={(_event, data) => setSearchParams(data.value === "files" ? { view: "files" } : {}, { replace: true })}
+            >
+                <Tab value="downloads">Downloads</Tab>
+                <Tab value="files">Files</Tab>
+            </TabList>
+            {view === "files" ? <FileHistoryList events={fileEvents} /> : <DownloadHistoryList filters={filters} />}
+        </div>
+    );
+}
+
+/** Finished downloads and imports, newest first. */
+function DownloadHistoryList({ filters }: { filters: QueueHistoryFilters }) {
     const { retryItem } = useQueueStatus();
     const {
         queueHistoryItems: items,
@@ -253,11 +272,7 @@ export default function HistoryPage() {
     });
 
     return (
-        <div className={styles.page}>
-            <PageHeader
-                title="History"
-                actions={<QueueHistoryFilterMenu filters={filters} onFiltersChange={setFilters} />}
-            />
+        <>
             {hasHistoryRows ? (
                 <div className={styles.downloadList}>
                     {items.map((item) => {
@@ -377,6 +392,6 @@ export default function HistoryPage() {
                     compactMobile
                 />
             )}
-        </div>
+        </>
     );
 }
