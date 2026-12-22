@@ -7,10 +7,10 @@ import {
   resetActiveSchemaRows,
   seedLibraryArtistMonitoring,
 } from "../../test-support/active-schema-fixture.js";
-import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
 
 const { tempDir } = prepareActiveSchemaEnv("catalog-pruning");
 const { db, dbModule } = await openActiveSchemaDb();
+const { VARIOUS_ARTISTS_MBID } = await import("../mediafiles/audio-tag-service.js");
 const { pruneUnreferencedCatalog } = await import("./catalog-pruning-service.js");
 const { updateConfig } = await import("../config/config.js");
 

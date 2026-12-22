@@ -13,11 +13,11 @@ import {
   resetActiveSchemaRows,
 } from "../../test-support/active-schema-fixture.js";
 import { seedSelectedAcquisitionPlan } from "../../test-support/acquisition-plan-fixture.js";
-import { getDownloadWorkspacePath } from "../download/download-routing.js";
 
 // Production-service test → ACTIVE schema, never domain-baseline.
 const { tempDir } = prepareActiveSchemaEnv("import-operation-identity");
 const { db, dbModule } = await openActiveSchemaDb();
+const { getDownloadWorkspacePath } = await import("../download/download-routing.js");
 const {
   persistPreparedImportQuality,
   persistDownloadedProviderProvenance,

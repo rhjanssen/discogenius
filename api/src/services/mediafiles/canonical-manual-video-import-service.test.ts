@@ -6,10 +6,10 @@ import {
   prepareActiveSchemaEnv,
   resetActiveSchemaRows,
 } from "../../test-support/active-schema-fixture.js";
-import { CanonicalManualVideoImportService } from "./canonical-manual-video-import-service.js";
 
 const { tempDir } = prepareActiveSchemaEnv("canonical-manual-video-import");
 const { db, dbModule } = await openActiveSchemaDb();
+const { CanonicalManualVideoImportService } = await import("./canonical-manual-video-import-service.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 

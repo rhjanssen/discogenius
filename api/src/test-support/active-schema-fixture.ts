@@ -43,6 +43,11 @@ export async function openActiveSchemaDb(): Promise<{
   db: typeof import("../database.js").db;
   dbModule: typeof import("../database.js");
 }> {
+  const { DB_PATH } = await import("../services/config/bootstrap.js");
+  if (DB_PATH !== process.env.DB_PATH) {
+    throw new Error(`This test would write to ${DB_PATH}. A static import read the configuration before `
+      + "prepareActiveSchemaEnv ran: import that service with await import() after it.");
+  }
   const dbModule = await import("../database.js");
   dbModule.initDatabase();
   // Most active-schema service fixtures predate the user-facing video toggle

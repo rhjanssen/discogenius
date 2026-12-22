@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
-import { CanonicalManualImportService } from "./canonical-manual-import-service.js";
 import {
   closeActiveSchemaDb,
   openActiveSchemaDb,
@@ -22,6 +21,8 @@ import {
  */
 const { tempDir } = prepareActiveSchemaEnv("canonical-manual-import");
 const { db, dbModule } = await openActiveSchemaDb();
+const { CanonicalManualImportService } = await import("./canonical-manual-import-service.js");
+type CanonicalManualImportService = InstanceType<typeof CanonicalManualImportService>;
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
