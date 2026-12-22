@@ -3,6 +3,7 @@ import type { AuthStatusContract } from '@contracts/auth';
 import { parseMissingEditionsResponseContract, type MissingEditionsResponseContract } from '@contracts/wanted';
 import { parseAuthStatusContract } from '@contracts/auth';
 import type { AppReleaseInfoContract } from '@contracts/release';
+import { parseFileHistoryResponseContract, type FileHistoryResponseContract } from '@contracts/history';
 import { parseAppReleaseInfoContract } from '@contracts/release';
 import type {
   CatalogConfigContract,
@@ -1589,6 +1590,11 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ ...payload, url, type, providerId }),
     });
+  }
+
+  async getFileHistory(params: { limit: number; offset: number; events: string[]; timeoutMs?: number }): Promise<FileHistoryResponseContract> {
+    const query = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset), events: params.events.join(",") });
+    return this.request(`/v1/history/files?${query}`, { timeoutMs: params.timeoutMs }, parseFileHistoryResponseContract);
   }
 
   async retryQueueItem(id: number, source: "queue" | "history" = "queue") {

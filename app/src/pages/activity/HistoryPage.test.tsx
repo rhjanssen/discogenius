@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import type { FileHistoryItemContract } from "@contracts/history";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueueItemContract } from "@contracts/status";
 import { ThemeProviderContext, type ThemeProviderState } from "@/providers/themeContext";
@@ -55,15 +57,21 @@ vi.mock("@/hooks/useQueueStatus", () => ({
   useQueueStatus: () => ({ retryItem: feed.retryItem }),
 }));
 
+const files = vi.hoisted(() => ({ getFileHistory: vi.fn() }));
+vi.mock("@/services/api", () => ({ api: files }));
+vi.mock("@/hooks/useGlobalEvents", () => ({ useGlobalEvents: () => null }));
+
 import HistoryPage from "./HistoryPage";
 
-function renderPage(items: QueueItemContract[]) {
+function renderPage(items: QueueItemContract[], path = "/activity/history") {
   feed.items = items;
   render(
     <FluentProvider theme={webLightTheme}>
       <ThemeProviderContext.Provider value={LIGHT_THEME}>
-        <MemoryRouter>
-          <HistoryPage />
+        <MemoryRouter initialEntries={[path]}>
+          <QueryClientProvider client={new QueryClient()}>
+            <HistoryPage />
+          </QueryClientProvider>
         </MemoryRouter>
       </ThemeProviderContext.Provider>
     </FluentProvider>,
@@ -94,5 +102,26 @@ describe("HistoryPage", () => {
     renderPage([]);
     expect(screen.getByRole("heading", { level: 1, name: "History" })).toBeTruthy();
     expect(screen.getByText("Nothing has been downloaded yet")).toBeTruthy();
+  });
+
+  it("shows on its own tab what happened to the files, and filters it", async () => {
+    const base = { title: null, previousPath: null, replacementPath: null, wasMissing: false, quality: null, date: "2026-12-01T10:00:00Z" };
+    const items: FileHistoryItemContract[] = [
+      { ...base, id: 3, event: "deleted", path: "/music/old.m4a", replacementPath: "/music/new.flac" },
+      { ...base, id: 2, event: "renamed", path: "/music/b.flac", previousPath: "/music/a.flac" },
+      { ...base, id: 1, event: "deleted", path: "/music/gone.flac", wasMissing: true },
+    ];
+    files.getFileHistory.mockResolvedValue({ items, hasMore: false });
+    renderPage([]);
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+
+    expect(await screen.findByText("By /music/new.flac")).toBeTruthy();
+    expect(screen.getByText("Was /music/a.flac")).toBeTruthy();
+    expect(screen.getAllByText("Replaced").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("No longer on disk").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter history" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Renamed" }));
+    await vi.waitFor(() => expect(files.getFileHistory).toHaveBeenLastCalledWith(expect.objectContaining({ events: ["renamed"] })));
   });
 });

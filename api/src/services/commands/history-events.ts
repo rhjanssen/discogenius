@@ -1,4 +1,5 @@
 import { db } from "../../database.js";
+import { FILE_HISTORY_EVENTS, type FileHistoryEvent, type FileHistoryResponseContract } from "../../contracts/history.js";
 import { appEvents, AppEvent } from "./app-events.js";
 
 export const HISTORY_EVENT_TYPES = {
@@ -16,8 +17,6 @@ export const HISTORY_EVENT_TYPES = {
 
 export type HistoryEventType = typeof HISTORY_EVENT_TYPES[keyof typeof HISTORY_EVENT_TYPES];
 
-export const HISTORY_EVENT_TYPE_VALUES = Object.values(HISTORY_EVENT_TYPES) as HistoryEventType[];
-
 type HistoryEventData = Record<string, unknown>;
 
 export type RecordHistoryEventInput = {
@@ -29,35 +28,6 @@ export type RecordHistoryEventInput = {
   quality?: string | null;
   sourceTitle?: string | null;
   data?: HistoryEventData | null;
-};
-
-export type HistoryEventItem = {
-  id: number;
-  artistId: string | null;
-  albumId: string | null;
-  mediaId: string | null;
-  libraryFileId: string | null;
-  eventType: HistoryEventType;
-  quality: string | null;
-  sourceTitle: string | null;
-  data: HistoryEventData | null;
-  date: string;
-};
-
-export type ListHistoryEventsOptions = {
-  artistId?: number | string;
-  albumId?: number | string;
-  mediaId?: number | string;
-  eventType?: HistoryEventType;
-  limit?: number;
-  offset?: number;
-};
-
-export type ListHistoryEventsResult = {
-  items: HistoryEventItem[];
-  total: number;
-  limit: number;
-  offset: number;
 };
 
 export type HistoryEventFeedItem = {
@@ -78,21 +48,6 @@ function toNullableText(value: number | string | null | undefined): string | nul
   }
 
   return text;
-}
-
-function parseData(value: string | null): HistoryEventData | null {
-  if (!value) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(value);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? parsed as HistoryEventData
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 export function recordHistoryEvent(input: RecordHistoryEventInput): number {
@@ -134,88 +89,71 @@ export function recordHistoryEvent(input: RecordHistoryEventInput): number {
   return id;
 }
 
-export function listHistoryEvents(options: ListHistoryEventsOptions = {}): ListHistoryEventsResult {
-  const limit = Math.min(200, Math.max(1, options.limit ?? 50));
-  const offset = Math.max(0, options.offset ?? 0);
+const FILE_EVENT_TYPES: Record<FileHistoryEvent, HistoryEventType> = {
+  imported: HISTORY_EVENT_TYPES.TrackFileImported,
+  renamed: HISTORY_EVENT_TYPES.TrackFileRenamed,
+  deleted: HISTORY_EVENT_TYPES.TrackFileDeleted,
+};
 
-  const whereClauses: string[] = [];
-  const whereParams: string[] = [];
+type FileEventRow = {
+  id: number;
+  event: FileHistoryEvent;
+  title: string | null;
+  path: string | null;
+  previous_path: string | null;
+  replacement_path: string | null;
+  was_missing: number | null;
+  quality: string | null;
+  date: string;
+};
 
-  if (options.artistId !== undefined) {
-    whereClauses.push("artist_id = ?");
-    whereParams.push(String(options.artistId));
-  }
-
-  if (options.albumId !== undefined) {
-    whereClauses.push("album_id = ?");
-    whereParams.push(String(options.albumId));
-  }
-
-  if (options.mediaId !== undefined) {
-    whereClauses.push("media_id = ?");
-    whereParams.push(String(options.mediaId));
-  }
-
-  if (options.eventType !== undefined) {
-    whereClauses.push("event_type = ?");
-    whereParams.push(options.eventType);
-  }
-
-  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
-
-  const totalRow = db.prepare(`
-    SELECT COUNT(*) AS count
-    FROM history_events
-    ${whereSql}
-  `).get(...whereParams) as { count?: number } | undefined;
-
+/** What happened to files in the library, newest first. */
+export function listFileHistory(options: {
+  events: readonly FileHistoryEvent[];
+  limit: number;
+  offset: number;
+}): FileHistoryResponseContract {
+  const events = options.events.length > 0 ? options.events : FILE_HISTORY_EVENTS;
   const rows = db.prepare(`
     SELECT
-      id,
-      artist_id,
-      album_id,
-      media_id,
-      library_file_id,
-      event_type,
-      quality,
-      source_title,
-      data,
-      date
-    FROM history_events
-    ${whereSql}
-    ORDER BY date DESC, id DESC
+      history.id,
+      kind.key AS event,
+      history.source_title AS title,
+      COALESCE(history.data ->> 'importedPath', history.data ->> 'toPath', history.data ->> 'deletedPath') AS path,
+      history.data ->> 'fromPath' AS previous_path,
+      history.data ->> 'replacementPath' AS replacement_path,
+      history.data ->> 'missing' AS was_missing,
+      history.quality,
+      strftime('%Y-%m-%dT%H:%M:%SZ', history.date) AS date
+    FROM json_each(?) kind
+    JOIN history_events history ON history.id IN (
+      SELECT id FROM history_events
+      WHERE event_type = kind.value
+      ORDER BY date DESC, id DESC
+      LIMIT ?
+    )
+    ORDER BY history.date DESC, history.id DESC
     LIMIT ? OFFSET ?
-  `).all(...whereParams, limit, offset) as Array<{
-    id: number;
-    artist_id: string | null;
-    album_id: string | null;
-    media_id: string | null;
-    library_file_id: string | null;
-    event_type: HistoryEventType;
-    quality: string | null;
-    source_title: string | null;
-    data: string | null;
-    date: string;
-  }>;
-
-  const items: HistoryEventItem[] = rows.map((row) => ({
-    id: row.id,
-    artistId: row.artist_id,
-    albumId: row.album_id,
-    mediaId: row.media_id,
-    libraryFileId: row.library_file_id,
-    eventType: row.event_type,
-    quality: row.quality,
-    sourceTitle: row.source_title,
-    data: parseData(row.data),
-    date: row.date,
-  }));
+  `).all(
+    JSON.stringify(Object.fromEntries(events.map((event) => [event, FILE_EVENT_TYPES[event]]))),
+    options.offset + options.limit + 1,
+    options.limit + 1,
+    options.offset,
+  ) as FileEventRow[];
 
   return {
-    items,
-    total: Number(totalRow?.count || 0),
-    limit,
-    offset,
+    items: rows.slice(0, options.limit).map((row) => ({
+      id: row.id,
+      event: row.event,
+      title: row.title,
+      path: row.path,
+      previousPath: row.previous_path,
+      replacementPath: row.replacement_path,
+      wasMissing: row.was_missing === 1,
+      quality: row.quality,
+      date: row.date,
+    })),
+    hasMore: rows.length > options.limit,
   };
 }
 
