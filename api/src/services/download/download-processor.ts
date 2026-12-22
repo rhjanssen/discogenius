@@ -7,7 +7,6 @@ import {
     clearOfferFailureStateOnSuccess,
     clearOfferFailureStreak,
     hasOfferFailureStreakOrNeedsCookies,
-    releaseUnconfirmedDownloadUnavailability,
     type OfferFailureTarget,
 } from "./offer-availability.js";
 import { providerRequestWorkerData } from "../providers/provider-request-state.js";
@@ -1995,21 +1994,6 @@ export class DownloadProcessor {
 
         this.startHeartbeatLoop();
         this.startImportAdmissionWatchdog();
-
-        try {
-            const releasedCounts = await withSqliteWriteGate(
-                () => releaseUnconfirmedDownloadUnavailability(db),
-                "download:release-unconfirmed-unavailable",
-            );
-            if (releasedCounts.items || releasedCounts.streaks) {
-                console.warn(
-                    `[DOWNLOAD-PROCESSOR] Cleared ${releasedCounts.items} unconfirmed unavailable offer(s) `
-                    + `and ${releasedCounts.streaks} failure streak(s)`,
-                );
-            }
-        } catch (error) {
-            console.error("[DOWNLOAD-PROCESSOR] Failed to clear unconfirmed unavailable offers:", error);
-        }
 
         // Clean up finished/aged staging orphans across library staging roots
         // and the fallback download directory after recovery has claimed active

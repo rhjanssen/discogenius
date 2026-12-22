@@ -32,22 +32,22 @@ function columnExists(db: Database.Database, table: string, column: string): boo
   return columns.some(entry => entry.name === column);
 }
 
-function addColumn(db: Database.Database, table: string, column: string, definition: string): void {
-  if (!tableExists(db, table) || columnExists(db, table, column)) return;
+/** Returns whether the column is new, so its backfill runs once and not at every start. */
+function addColumn(db: Database.Database, table: string, column: string, definition: string): boolean {
+  if (!tableExists(db, table) || columnExists(db, table, column)) return false;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  return true;
 }
 
 export function migrateRetagAlbumScheduling(db: Database.Database): void {
   const apply = db.transaction(() => {
     addColumn(db, "CommandFileWorkPlans", "plan_complete", "INTEGER NOT NULL DEFAULT 1");
     addColumn(db, "CommandRenamePlans", "plan_complete", "INTEGER NOT NULL DEFAULT 1");
-    addColumn(db, "TrackFiles", "managed_tag_fingerprint", "TEXT");
-    if (columnExists(db, "TrackFiles", "managed_tag_fingerprint") && columnExists(db, "TrackFiles", "file_hash")) {
+    if (addColumn(db, "TrackFiles", "managed_tag_fingerprint", "TEXT")) {
       db.prepare(`
         UPDATE TrackFiles
         SET managed_tag_fingerprint = file_hash
-        WHERE managed_tag_fingerprint IS NULL
-          AND file_hash LIKE 'retag:v1:%'
+        WHERE file_hash LIKE 'retag:v1:%'
       `).run();
     }
     const hasConfig = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'").get();

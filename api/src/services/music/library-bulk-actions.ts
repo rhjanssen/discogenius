@@ -177,22 +177,25 @@ function applyVideoMonitorState(videoIds: string[], monitored: boolean): void {
 }
 
 function applyAlbumLockState(releaseGroupMbids: string[], locked: boolean): void {
-    const nextStatus = locked ? 1 : 0;
-    const albumPlaceholders = buildPlaceholders(releaseGroupMbids.length);
+    const mode = locked ? "manual" : "auto";
+    const decision = locked ? "user" : "curation";
+    const albumIdsSql = `SELECT id FROM Albums WHERE mbid IN (${buildPlaceholders(releaseGroupMbids.length)})`;
 
-    const tx = db.transaction(() => {
+    db.transaction(() => {
         db.prepare(`
             UPDATE LibraryAlbums
-            SET locked = ?,
-                selection_mode = CASE WHEN ? = 1 THEN 'manual' ELSE selection_mode END,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE release_group_id IN (
-              SELECT id FROM Albums WHERE mbid IN (${albumPlaceholders})
-            )
-        `).run(nextStatus, nextStatus, ...releaseGroupMbids);
-    });
-
-    tx();
+            SET locked = ?, selection_mode = ?, decision = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE release_group_id IN (${albumIdsSql})
+        `).run(locked ? 1 : 0, mode, decision, ...releaseGroupMbids);
+        if (!locked) {
+            db.prepare(`
+                UPDATE LibraryEditions
+                SET selection_mode = 'auto', decision = 'curation', updated_at = CURRENT_TIMESTAMP
+                WHERE edition_id IN (SELECT id FROM AlbumEditions WHERE release_group_id IN (${albumIdsSql}))
+                  AND (selection_mode = 'manual' OR decision = 'user')
+            `).run(...releaseGroupMbids);
+        }
+    })();
 }
 
 function applyVideoLockState(videoIds: string[], locked: boolean): void {

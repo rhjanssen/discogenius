@@ -47,7 +47,7 @@ import {
   trackRuntimeRequest,
 } from "./services/commands/runtime-diagnostics.js";
 import { runRuntimeMaintenance } from "./services/commands/runtime-maintenance.js";
-import { collectHealthDiagnosticsSnapshot, getRecentHealthDiagnosticsSnapshot } from "./services/commands/health.js";
+import { getRecentHealthDiagnosticsSnapshot } from "./services/commands/health.js";
 import { listProviderAuthPublic } from "./services/providers/provider-auth-state.js";
 import { CommandExecutor } from "./services/commands/command-executor.js";
 import { CommandWorkerPool } from "./services/commands/worker/command-worker-pool.js";
@@ -194,13 +194,6 @@ const { recoverArtworkMaterializeFollowUps } = await import("./services/metadata
 const artworkFollowUpErrors = await recoverArtworkMaterializeFollowUps();
 for (const error of artworkFollowUpErrors) console.error(`[ArtworkFollowUp] ${error}`);
 startRuntimeDiagnostics();
-const startupHealthSnapshot = collectHealthDiagnosticsSnapshot();
-if (startupHealthSnapshot.status !== "healthy") {
-  console.warn("[HEALTH] Startup preflight found issues:");
-  for (const issue of startupHealthSnapshot.issues) {
-    console.warn(`[HEALTH] ${issue.scope}: ${issue.message}`);
-  }
-}
 // Curation chaining (RefreshArtist → RescanFolders → CurateArtist) is driven
 // from inside the command workers (see command-worker-entry) so its addJob
 // enqueues run off the main thread. Initialising it here too would double-enqueue
@@ -281,7 +274,6 @@ function getHealthSnapshot() {
   return {
     status: preflight.status,
     runtime: preflight.runtime,
-    startup: startupHealthSnapshot,
     preflight,
   };
 }
@@ -409,6 +401,13 @@ const server = app.listen(port, () => {
   }
 
   setTimeout(() => {
+    const health = getRecentHealthDiagnosticsSnapshot();
+    if (health.status !== "healthy") {
+      console.warn("[HEALTH] Startup preflight found issues:");
+      for (const issue of health.issues) {
+        console.warn(`[HEALTH] ${issue.scope}: ${issue.message}`);
+      }
+    }
     void (async () => {
       if (process.env.DISCOGENIUS_DISABLE_MONITORING === "1") {
         console.log("[APP] Monitoring disabled via DISCOGENIUS_DISABLE_MONITORING=1");

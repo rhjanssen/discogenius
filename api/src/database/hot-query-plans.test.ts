@@ -27,7 +27,7 @@ const { servarrMetadata } = await import("../services/metadata/servarr-metadata.
 const { catalogProviderRegistry } = await import("../services/catalog/index.js");
 const { listTracks } = await import("../services/music/track-query-service.js");
 const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
-const { replayMatcherVersionBatch, resetStoredMatcherReplayForTests } = await import("../services/music/matcher-replay-service.js");
+const { replayReleases, staleReleaseIds } = await import("../services/music/matcher-replay-service.js");
 const { readLibraryStats } = await import("../services/music/library-stats-reader.js");
 const { DownloadQueueQueryService } = await import("../services/download/download-queue-query-service.js");
 const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
@@ -62,11 +62,13 @@ const SMALL_TABLES = new Set([
  */
 const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: string }> = [
   ...([
-    ["ArtistReleaseGroupCuration", "Albums"],
-    ["LibraryCurationOutcomes", "Albums"],
-    ["LibraryUserExclusions", "AlbumEditions"],
-  ] as const).map(([table, parent]) => ({
-    path: "refresh", table, sql: new RegExp(`^INSERT INTO ${parent} \\(`),
+    ["start", "LibraryVideos", "Libraries"],
+    ["start", "LibraryUserExclusions", "Libraries"],
+    ["refresh", "ArtistReleaseGroupCuration", "Albums"],
+    ["refresh", "LibraryCurationOutcomes", "Albums"],
+    ["refresh", "LibraryUserExclusions", "AlbumEditions"],
+  ] as const).map(([path, table, parent]) => ({
+    path, table, sql: new RegExp(`^INSERT INTO ${parent} \\(`),
     why: `The ${parent} upsert compiles the ${table} foreign-key child check, and that child column has no leading index. `
       + "SQLite runs a parent-insert child check only while deferred FK violations are outstanding, so this one is in the plan but not run today.",
   })),
@@ -86,8 +88,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "A list beyond the library adds the library's own albums to those of the monitored artists." },
   { path: "track list", table: "TrackLibraryIndex", sql: /FROM TrackLibraryIndex/,
     why: "Counting and filtering the library reads one narrow row per library track, never the rest of the catalogue." },
-  { path: "matcher replay", table: "ProviderEditionMatches", sql: /SELECT DISTINCT edition_match\.provider_edition_item_id AS release_item_id/,
-    why: "The priority list walks every accepted edition match once per process and is cached." },
   { path: "library stats", table: "ArtistMetadata", sql: /SELECT COUNT\(\*\) FROM ArtistMetadata/,
     why: "Global stats total counts via covering index." },
   { path: "library stats", table: "LibraryArtists", sql: /FROM LibraryArtists library_artist/,
@@ -138,6 +138,7 @@ async function refreshCatalog(): Promise<void> {
 }
 
 const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
+  { path: "start", run: () => dbModule.initDatabase() },
   { path: "refresh", run: refreshCatalog },
   { path: "scan", run: () => DiskScanService.scan({ artistIds: [artistId], filter: "matched" }) },
   { path: "artist statistics", run: () => ArtistStatisticsService.refreshAsync([artistId]) },
@@ -168,10 +169,7 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     ProviderArtistIdentityService.countUnmatched();
     ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 });
   } },
-  { path: "matcher replay", run: async () => {
-    resetStoredMatcherReplayForTests();
-    await replayMatcherVersionBatch({ limit: 1 });
-  } },
+  { path: "matcher replay", run: () => replayReleases(staleReleaseIds()) },
   { path: "library stats", run: () => {
     readLibraryStats(db);
   } },
@@ -193,14 +191,22 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
 async function captureStatements(run: () => unknown): Promise<Set<string>> {
   const statements = new Set<string>();
   const prepare = Database.prototype.prepare;
+  const exec = Database.prototype.exec;
   Database.prototype.prepare = function (this: Database.Database, source: string) {
     statements.add(source);
     return prepare.call(this, source);
   } as typeof prepare;
+  Database.prototype.exec = function (this: Database.Database, source: string) {
+    if (!/\b(CREATE|DROP)\b/i.test(source)) {
+      for (const sql of source.replace(/--.*$/gm, "").split(";")) if (sql.trim()) statements.add(sql);
+    }
+    return exec.call(this, source);
+  } as typeof exec;
   try {
     await run();
   } finally {
     Database.prototype.prepare = prepare;
+    Database.prototype.exec = exec;
   }
   return statements;
 }

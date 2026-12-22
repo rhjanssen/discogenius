@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import Database from "better-sqlite3";
 import { prepareActiveSchemaEnv, openActiveSchemaDb, closeActiveSchemaDb } from "../../test-support/active-schema-fixture.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 
 const { tempDir } = prepareActiveSchemaEnv("matcher-replay");
 const { db, dbModule } = await openActiveSchemaDb();
-const {
-  countStaleAutomaticMatches,
-  replayMatcherVersionBatch,
-  resetStoredMatcherReplayForTests,
-} = await import("./matcher-replay-service.js");
+const { replayReleases, runStoredMatcherReplay, staleReleaseIds } = await import("./matcher-replay-service.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 db.prepare(
@@ -96,8 +94,13 @@ function seedRelease(input: {
   }
 }
 
-test("replay walks stale releases in batches and a second pass is a no-op", async () => {
-  resetStoredMatcherReplayForTests();
+async function collectStaleReleaseIds(): Promise<number[]> {
+  const ids: number[] = [];
+  for await (const id of staleReleaseIds()) ids.push(id);
+  return ids;
+}
+
+test("replay brings every stale release up to date and leaves nothing to replay", async () => {
   seedRelease({
     editionId: 1,
     releaseItemId: 10,
@@ -113,29 +116,14 @@ test("replay walks stale releases in batches and a second pass is a no-op", asyn
       { trackId: 3, title: "Three", position: 1, itemId: 103, providerTrackId: "t-3" },
     ],
   });
-  assert.equal(countStaleAutomaticMatches(), 3);
 
-  const first = await replayMatcherVersionBatch({ limit: 1 });
-  assert.equal(first, 1);
-  const versions = db.prepare(`
-    SELECT provider_edition_match_id AS edition_match_id, matcher_version
-    FROM ProviderTrackMatches
-    WHERE match_state = 'accepted'
-    ORDER BY id
-  `).all() as Array<{ edition_match_id: number; matcher_version: number }>;
-  assert.equal(versions.filter((row) => row.matcher_version === PROVIDER_TRACK_MATCHER_VERSION).length, 2);
-  assert.equal(versions.filter((row) => row.matcher_version === 4).length, 1);
+  assert.deepEqual(await replayReleases(staleReleaseIds()), { replayed: 2, inUse: [] });
 
-  const second = await replayMatcherVersionBatch({ limit: 1 });
-  assert.equal(second, 1);
-  assert.equal(countStaleAutomaticMatches(), 0);
-  const third = await replayMatcherVersionBatch({ limit: 1 });
-  assert.equal(third, 0);
-  assert.equal(countStaleAutomaticMatches(), 0);
+  assert.deepEqual([1, 2, 3].map(matcherVersion), Array(3).fill(PROVIDER_TRACK_MATCHER_VERSION));
+  assert.deepEqual(await collectStaleReleaseIds(), []);
 });
 
 test("replay drops a shared item and keeps a duplicate listing of one track", async () => {
-  resetStoredMatcherReplayForTests();
   seedRelease({
     editionId: 3,
     releaseItemId: 30,
@@ -175,8 +163,7 @@ test("replay drops a shared item and keeps a duplicate listing of one track", as
     ) VALUES (42, 401, 42, 40, 41, 41, 'accepted', 'automatic', 1, 'fixture', 4)
   `).run();
 
-  const committed = await replayMatcherVersionBatch({ limit: 6 });
-  assert.equal(committed, 2);
+  assert.equal((await replayReleases(staleReleaseIds())).replayed, 2);
 
   const sharedAccepted = db.prepare(`
     SELECT COUNT(*) AS n FROM ProviderTrackMatches
@@ -189,13 +176,10 @@ test("replay drops a shared item and keeps a duplicate listing of one track", as
     WHERE provider_track_item_id = 401 AND match_state = 'accepted' AND matcher_version = ?
   `).get(PROVIDER_TRACK_MATCHER_VERSION) as { n: number };
   assert.equal(duplicateAccepted.n, 1, "a duplicate listing of one track stays accepted");
-
-  const again = await replayMatcherVersionBatch({ limit: 6 });
-  assert.equal(again, 0);
+  assert.deepEqual(await collectStaleReleaseIds(), []);
 });
 
-test("a monitored edition with a missing file is replayed before an earlier stale row", async () => {
-  resetStoredMatcherReplayForTests();
+test("a monitored edition is replayed before an earlier stale row", async () => {
   seedRelease({
     editionId: 5,
     releaseItemId: 50,
@@ -215,16 +199,8 @@ test("a monitored edition with a missing file is replayed before an earlier stal
     INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, reason, curation_version)
     VALUES (?, 6, 'auto', 'fixture', 1)
   `).run(library.id);
-  const first = await replayMatcherVersionBatch({ limit: 1 });
-  assert.equal(first, 1);
-  const needed = db.prepare(`
-    SELECT matcher_version FROM ProviderTrackMatches WHERE id = 61
-  `).get() as { matcher_version: number };
-  const early = db.prepare(`
-    SELECT matcher_version FROM ProviderTrackMatches WHERE id = 51
-  `).get() as { matcher_version: number };
-  assert.equal(needed.matcher_version, PROVIDER_TRACK_MATCHER_VERSION);
-  assert.equal(early.matcher_version, 4);
+  assert.deepEqual(await collectStaleReleaseIds(), [60, 50]);
+  await replayReleases([50, 60]);
 });
 
 function matcherVersion(trackMatchId: number): number {
@@ -234,7 +210,6 @@ function matcherVersion(trackMatchId: number): number {
 }
 
 test("an in-use plan defers only its release and the replay continues", async () => {
-  resetStoredMatcherReplayForTests();
   seedRelease({
     editionId: 70,
     releaseItemId: 700,
@@ -274,22 +249,29 @@ test("an in-use plan defers only its release and the replay continues", async ()
     VALUES ('DownloadAlbum', ?, 'started')
   `).run(JSON.stringify({ acquisitionPlanId: 7001 }));
 
-  await replayMatcherVersionBatch({ limit: 6 });
+  const running = runStoredMatcherReplay(20);
+  while (matcherVersion(720) !== PROVIDER_TRACK_MATCHER_VERSION) await sleep(5);
   assert.equal(matcherVersion(710), PROVIDER_TRACK_MATCHER_VERSION);
-  assert.equal(matcherVersion(700), 4);
-  assert.equal(matcherVersion(720), 4);
-
-  await replayMatcherVersionBatch({ limit: 6 });
-  assert.equal(matcherVersion(720), PROVIDER_TRACK_MATCHER_VERSION, "the cursor walk is not pinned by the in-use release");
   assert.equal(matcherVersion(700), 4);
 
   db.prepare("DELETE FROM commands WHERE json_extract(payload, '$.acquisitionPlanId') = 7001").run();
-  await replayMatcherVersionBatch({ limit: 6 });
+  await running;
   assert.equal(matcherVersion(700), PROVIDER_TRACK_MATCHER_VERSION);
 });
 
+test("a finished replay is remembered: the next start reads no matches", async (t) => {
+  const prepared: string[] = [];
+  const prepare = Database.prototype.prepare;
+  t.mock.method(Database.prototype, "prepare", function (this: Database.Database, sql: string) {
+    prepared.push(sql);
+    return prepare.call(this, sql);
+  });
+  await runStoredMatcherReplay();
+  assert.ok(prepared.length > 0);
+  assert.deepEqual(prepared.filter((sql) => sql.includes("Matches")), []);
+});
+
 test("a version-only replay bumps the plan hash without rebuilding it", async () => {
-  resetStoredMatcherReplayForTests();
   seedRelease({
     editionId: 80,
     releaseItemId: 800,
@@ -322,7 +304,7 @@ test("a version-only replay bumps the plan hash without rebuilding it", async ()
     SELECT id FROM AcquisitionPlanTracks WHERE plan_id = ? ORDER BY id
   `).all(planId);
 
-  await replayMatcherVersionBatch({ limit: 6 });
+  await replayReleases(staleReleaseIds());
   assert.equal(matcherVersion(800), PROVIDER_TRACK_MATCHER_VERSION);
   const after = db.prepare(`
     SELECT id, policy_hash, computed_at, state FROM AcquisitionPlans WHERE id = ?
@@ -366,7 +348,6 @@ test("a version-only replay bumps the plan hash without rebuilding it", async ()
 });
 
 test("artist rematch defers an in-use release and commits its neighbour", async () => {
-  resetStoredMatcherReplayForTests();
   seedRelease({
     editionId: 90,
     releaseItemId: 900,

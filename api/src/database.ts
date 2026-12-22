@@ -546,7 +546,6 @@ export function initDatabase() {
   ensureDownloadQueueSchema();
   // One album row per library+edition, DB-enforced. user_version stays 46.
   migrateDownloadQueueEditionIdentity(db);
-  pruneStaleArtistIdCommandFailures();
   ensureLibraryLookupIndexes();
   ensureEditionBarcodeIndex(db);
   ensureLibraryProjections();
@@ -635,6 +634,10 @@ function ensureLibraryLookupIndexes(): void {
       ON commands(REPLACE(SUBSTR(COALESCE(completed_at, updated_at, started_at, created_at), 1, 19), 'T', ' ') DESC, id DESC)
       WHERE name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')
         AND status IN ('completed', 'failed', 'cancelled');
+    CREATE INDEX IF NOT EXISTS idx_commands_album_outcome
+      ON commands(status, completed_at, updated_at,
+        json_extract(payload, '$.releaseGroupMbid'), json_extract(payload, '$.albumId'), json_extract(payload, '$.libraryId'))
+      WHERE name = 'DownloadAlbum' AND json_valid(payload);
     CREATE INDEX IF NOT EXISTS idx_file_mutation_journal_recovery_error
       ON FileMutationJournal(id) WHERE recovery_error IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_library_cleanup_journal_recovery_error
@@ -652,9 +655,6 @@ export function ensureLibraryFileCounters(schemaDb: Database.Database): void {
       file_count INTEGER NOT NULL DEFAULT 0,
       total_size_bytes INTEGER NOT NULL DEFAULT 0
     );
-
-    INSERT OR IGNORE INTO LibraryFileCounters (singleton_id, file_count, total_size_bytes)
-    SELECT 1, COUNT(*), COALESCE(SUM(file_size), 0) FROM TrackFiles;
 
     CREATE TRIGGER IF NOT EXISTS trg_track_files_counter_insert
     AFTER INSERT ON TrackFiles
@@ -683,6 +683,11 @@ export function ensureLibraryFileCounters(schemaDb: Database.Database): void {
       WHERE singleton_id = 1;
     END;
   `);
+  if (schemaDb.prepare("SELECT 1 FROM LibraryFileCounters").get()) return;
+  schemaDb.exec(`
+    INSERT INTO LibraryFileCounters (singleton_id, file_count, total_size_bytes)
+    SELECT 1, COUNT(*), COALESCE(SUM(file_size), 0) FROM TrackFiles
+  `);
 }
 
 
@@ -708,14 +713,6 @@ function ensureDownloadQueueSchema(): void {
   if (alreadyCutOver) {
     // The one-shot already ran; still drop queued Download* rows that are not
     // claimed wait items (pause/cutover leftovers that would age /health).
-    db.prepare(`
-      DELETE FROM commands
-      WHERE name IN ('DownloadTrack', 'DownloadVideo', 'DownloadAlbum')
-        AND status = 'queued'
-        AND id NOT IN (
-          SELECT command_id FROM DownloadQueue WHERE command_id IS NOT NULL
-        )
-    `).run();
     db.exec(`
       UPDATE DownloadQueue
       SET command_id = NULL, claimed_at = NULL, updated_at = CURRENT_TIMESTAMP
@@ -754,18 +751,6 @@ function ensureDownloadQueueSchema(): void {
   );
   if ((wiped.changes ?? 0) > 0) {
     console.log(`[SQLite] Wait-queue cutover removed ${wiped.changes} leftover download commands.`);
-  }
-}
-
-/** 2.13.0 fixed the video retag JOIN; leftover failures still painted Activity red. */
-function pruneStaleArtistIdCommandFailures(): void {
-  const result = db.prepare(`
-    DELETE FROM commands
-    WHERE status = 'failed'
-      AND error LIKE '%no such column: file.artist_id%'
-  `).run();
-  if ((result.changes ?? 0) > 0) {
-    console.log(`[SQLite] Removed ${result.changes} stale file.artist_id command failure(s).`);
   }
 }
 

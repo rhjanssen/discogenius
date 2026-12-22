@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
+import { readIdWindows } from "../../utils/id-windows.js";
 import {
   ProviderReleaseIngestionService,
   type StoredReplayPlan,
@@ -18,107 +19,58 @@ import {
   assertAcquisitionPlansQuiescent,
 } from "./acquisition-plan-ownership.js";
 
-/**
- * How many provider releases one scheduling pass prepares.
- *
- * Each release then commits in its own write-gate transaction. One plan owned
- * by a download defers that release only, and a version-only bump does not
- * rebuild the plan inside the gate.
- */
-export const MATCHER_REPLAY_BATCH_RELEASES = 6;
+const COMPLETED_VERSION_KEY = "matcher_replay.completed_version";
+/** Ids per statement. Each one can cost a seek on a hard disk, and this runs on the main thread. */
+const EDITION_WINDOW = 10;
+const MATCH_WINDOW = 1_000;
+const IN_USE_RETRY_MS = 60_000;
 
-const MATCH_SCAN_LIMIT = 2_000;
-const RETRY_MS = 5_000;
-
-const failedReleaseIds = new Set<number>();
-/** In-use plans retry after the rest of the walk, not for the process lifetime. */
-const deferredInUseReleaseIds = new Set<number>();
-/** Priority ids already committed. The cached list is not re-queried. */
-const consumedPriorityReleaseIds = new Set<number>();
-let cachedPriorityReleaseIds: number[] | null = null;
-let matchCursor = 0;
 let started = false;
 
-function staleMatchSql(extra: string): string {
-  return `
-    track_match.decision_source = 'automatic'
-    AND track_match.matcher_version < ?
-    AND edition_match.provider_edition_item_id NOT IN ${SQL_JSON_LIST}
-    ${extra}
-  `;
-}
-
-export function countStaleAutomaticMatches(): number {
-  const row = db.prepare(`
-    SELECT COUNT(*) AS n
-    FROM ProviderTrackMatches
-    WHERE decision_source = 'automatic'
-      AND matcher_version < ?
-  `).get(PROVIDER_TRACK_MATCHER_VERSION) as { n: number };
-  return row.n;
-}
-
-function excludedReleaseIds(): string {
-  return jsonList([...failedReleaseIds, ...deferredInUseReleaseIds]);
-}
+const STALE_MATCH_SQL = `
+  track_match.decision_source = 'automatic'
+  AND track_match.matcher_version < ${PROVIDER_TRACK_MATCHER_VERSION}
+`;
 
 /**
- * Monitored editions that still owe a download go first, so Download Missing
- * converges before the rest of the catalogue.
- *
- * The join is cached for the process. It also matched when nothing was
- * prioritised, and repeating it on every batch kept the event loop busy for
- * the whole walk. Filtering deferred, failed, and already committed ids is
- * in memory. A `(decision_source, matcher_version)` index would be built at
- * startup against the track-match table, which is the cost this avoids.
+ * Provider releases with automatic matches older than the current matcher.
+ * Monitored editions come first, so Download Missing converges before the rest
+ * of the catalogue.
  */
-function loadPriorityReleaseIds(): number[] {
-  if (cachedPriorityReleaseIds != null) return cachedPriorityReleaseIds;
-  cachedPriorityReleaseIds = (db.prepare(`
-    SELECT DISTINCT edition_match.provider_edition_item_id AS release_item_id
-    FROM ProviderEditionMatches edition_match
-    JOIN LibraryEditions monitored
-      ON monitored.edition_id = edition_match.edition_id
-    WHERE edition_match.match_state = 'accepted'
-      AND EXISTS (
-        SELECT 1 FROM ProviderTrackMatches track_match
-        WHERE track_match.provider_edition_match_id = edition_match.id
-          AND track_match.decision_source = 'automatic'
-          AND track_match.matcher_version < ?
-      )
-      AND EXISTS (
-        SELECT 1
-        FROM Tracks track
-        JOIN Recordings recording
-          ON recording.id = track.recording_id
-         AND recording.is_video = 0
-        WHERE track.album_edition_id = monitored.edition_id
-          AND NOT EXISTS (
-            SELECT 1 FROM TrackFiles file
-            WHERE file.library_id = monitored.library_id
-              AND file.album_edition_id = monitored.edition_id
-              AND file.track_id = track.id
-              AND file.file_class = 'audio'
-          )
-      )
-  `).all(PROVIDER_TRACK_MATCHER_VERSION) as Array<{ release_item_id: number }>)
-    .map((row) => row.release_item_id);
-  return cachedPriorityReleaseIds;
-}
-
-function takePriorityReleaseIds(limit: number): number[] {
-  const excluded = new Set<number>([
-    ...failedReleaseIds,
-    ...deferredInUseReleaseIds,
-    ...consumedPriorityReleaseIds,
-  ]);
-  const ids: number[] = [];
-  for (const id of loadPriorityReleaseIds()) {
-    if (excluded.has(id)) continue;
-    ids.push(id);
-    if (ids.length >= limit) break;
+export async function* staleReleaseIds(): AsyncGenerator<number> {
+  const seen = new Set<number>();
+  for (const walk of [
+    readIdWindows<{ release_item_id: number }>(db, "LibraryEditions", EDITION_WINDOW, `
+      SELECT edition_match.provider_edition_item_id AS release_item_id
+      FROM LibraryEditions monitored
+      JOIN ProviderEditionMatches edition_match
+        ON edition_match.edition_id = monitored.edition_id
+       AND edition_match.match_state = 'accepted'
+      WHERE monitored.id > ? AND monitored.id <= ?
+        AND EXISTS (
+          SELECT 1 FROM ProviderTrackMatches track_match
+          WHERE track_match.provider_edition_match_id = edition_match.id
+            AND ${STALE_MATCH_SQL}
+        )
+    `),
+    readIdWindows<{ release_item_id: number }>(db, "ProviderTrackMatches", MATCH_WINDOW, `
+      SELECT edition_match.provider_edition_item_id AS release_item_id
+      FROM ProviderTrackMatches track_match
+      JOIN ProviderEditionMatches edition_match
+        ON edition_match.id = track_match.provider_edition_match_id
+      WHERE track_match.id > ? AND track_match.id <= ?
+        AND ${STALE_MATCH_SQL}
+    `),
+  ]) {
+    for (const rows of walk) {
+      for (const { release_item_id: id } of rows) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        yield id;
+      }
+      await yieldToEventLoop();
+    }
   }
-  return ids;
 }
 
 function acquisitionPlanIdsTouchedByRelease(releaseItemId: number): number[] {
@@ -238,152 +190,60 @@ async function commitReplayRelease(
   }, "matcher-replay:release");
 }
 
-function peekCursorReleaseIds(limit: number): { ids: number[]; nextCursor: number } {
-  const rows = db.prepare(`
-    SELECT track_match.id AS match_id,
-           edition_match.provider_edition_item_id AS release_item_id
-    FROM ProviderTrackMatches track_match
-    JOIN ProviderEditionMatches edition_match
-      ON edition_match.id = track_match.provider_edition_match_id
-    WHERE track_match.id > ?
-      AND ${staleMatchSql("")}
-    ORDER BY track_match.id
-    LIMIT ?
-  `).all(
-    matchCursor,
-    PROVIDER_TRACK_MATCHER_VERSION,
-    excludedReleaseIds(),
-    MATCH_SCAN_LIMIT,
-  ) as Array<{ match_id: number; release_item_id: number }>;
-
-  const ids: number[] = [];
-  const seen = new Set<number>();
-  let nextCursor = matchCursor;
-  for (const row of rows) {
-    if (!seen.has(row.release_item_id)) {
-      if (seen.size >= limit) break;
-      seen.add(row.release_item_id);
-      ids.push(row.release_item_id);
-    }
-    nextCursor = row.match_id;
-  }
-  if (rows.length > 0 && ids.length === 0) {
-    nextCursor = rows[rows.length - 1].match_id;
-  }
-  return { ids, nextCursor };
-}
-
 /**
- * Replay one batch of stored automatic matches at the current matcher version.
- *
- * Restart-safe: the cursor is the set of automatic rows still older than the
- * current version, walked by primary key. A second pass is a no-op. One
- * failure is remembered for this process and skipped; the next boot tries it
- * again. Returns how many releases were committed.
+ * Replay the stored automatic matches of these provider releases at the current
+ * matcher version. A release whose plan is owned by a download is returned for
+ * a later attempt; one that fails is logged and left to its artist's refresh.
  */
-function selectReplayReleaseIds(limit: number): {
-  ids: number[];
-  peeked: { ids: number[]; nextCursor: number } | null;
-} {
-  const priorityIds = takePriorityReleaseIds(limit);
-  if (priorityIds.length > 0) return { ids: priorityIds, peeked: null };
-  const peeked = peekCursorReleaseIds(limit);
-  return { ids: peeked.ids, peeked };
-}
-
-export async function replayMatcherVersionBatch(options?: { limit?: number }): Promise<number> {
-  const limit = Math.max(1, options?.limit ?? MATCHER_REPLAY_BATCH_RELEASES);
-  let selection = selectReplayReleaseIds(limit);
-  if (
-    selection.ids.length === 0
-    && deferredInUseReleaseIds.size > 0
-    && countStaleAutomaticMatches() > failedReleaseIds.size
-  ) {
-    // The walk passed every release that was free to commit. Try the ones a
-    // download was holding, once. Do not loop inside this pass.
-    deferredInUseReleaseIds.clear();
-    matchCursor = 0;
-    selection = selectReplayReleaseIds(limit);
-  }
-  if (selection.ids.length === 0) {
-    if (matchCursor !== 0 && countStaleAutomaticMatches() > failedReleaseIds.size) {
-      matchCursor = 0;
-    }
-    return 0;
-  }
-
+export async function replayReleases(
+  releaseIds: Iterable<number> | AsyncIterable<number>,
+): Promise<{ replayed: number; inUse: number[] }> {
   const service = new ProviderReleaseIngestionService(db);
-  const plans: StoredReplayPlan[] = [];
-  for (const releaseId of selection.ids) {
+  const inUse: number[] = [];
+  let replayed = 0;
+  for await (const releaseId of releaseIds) {
     await yieldToEventLoop();
     try {
       const plan = service.prepareStoredReplay(releaseId);
-      if (plan) {
-        plans.push(plan);
-      } else {
-        // Not a stored release. Remember it so a bad id cannot pin the
-        // priority walk and starve the rest of the catalogue.
-        failedReleaseIds.add(releaseId);
-      }
-    } catch (error) {
-      failedReleaseIds.add(releaseId);
-      console.warn(`[matcher-replay] prepare failed for provider release ${releaseId}:`, error);
-    }
-  }
-  if (plans.length === 0) {
-    if (selection.peeked) matchCursor = selection.peeked.nextCursor;
-    return 0;
-  }
-
-  let committed = 0;
-  for (const plan of plans) {
-    await yieldToEventLoop();
-    try {
+      if (!plan) continue;
       await commitReplayRelease(service, plan);
-      consumedPriorityReleaseIds.add(plan.providerEditionItemId);
-      committed += 1;
+      replayed += 1;
     } catch (error) {
-      if (error instanceof AcquisitionPlanInUseError) {
-        deferredInUseReleaseIds.add(plan.providerEditionItemId);
-        console.warn(
-          `[matcher-replay] deferring provider release ${plan.providerEditionItemId}:`,
-          error.message,
-        );
-        continue;
-      }
-      failedReleaseIds.add(plan.providerEditionItemId);
-      console.warn(
-        `[matcher-replay] commit failed for provider release ${plan.providerEditionItemId}:`,
-        error,
-      );
+      if (error instanceof AcquisitionPlanInUseError) inUse.push(releaseId);
+      else console.warn(`[matcher-replay] provider release ${releaseId} failed:`, error);
     }
   }
-
-  if (selection.peeked) matchCursor = selection.peeked.nextCursor;
-  return committed;
+  return { replayed, inUse };
 }
 
-function schedule(delayMs: number): void {
-  const timer = setTimeout(() => {
-    void runStoredMatcherReplay();
-  }, delayMs);
-  timer.unref?.();
+function replayCompleted(): boolean {
+  return db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(COMPLETED_VERSION_KEY)
+    === String(PROVIDER_TRACK_MATCHER_VERSION);
 }
 
-async function runStoredMatcherReplay(): Promise<void> {
-  try {
-    const committed = await replayMatcherVersionBatch();
-    if (committed === 0 && countStaleAutomaticMatches() === 0) {
-      console.log(
-        `[matcher-replay] stored automatic matches are at matcher version ${PROVIDER_TRACK_MATCHER_VERSION}`,
-      );
-      return;
-    }
-    schedule(committed > 0 ? 0 : RETRY_MS);
-  } catch (error) {
-    console.warn("[matcher-replay] batch failed; retrying:", error);
-    schedule(RETRY_MS);
+/**
+ * Bring every stored automatic match to the current matcher version, once per
+ * version: matches written since are already current, so later starts have
+ * nothing to look for.
+ */
+export async function runStoredMatcherReplay(inUseRetryMs = IN_USE_RETRY_MS): Promise<void> {
+  if (replayCompleted()) return;
+  let { replayed, inUse } = await replayReleases(staleReleaseIds());
+  while (inUse.length > 0) {
+    await sleep(inUseRetryMs);
+    const retry = await replayReleases(inUse);
+    replayed += retry.replayed;
+    inUse = retry.inUse;
   }
+  await withSqliteWriteGate(() => db.prepare(`
+    INSERT INTO config (key, value, description) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+  `).run(
+    COMPLETED_VERSION_KEY,
+    String(PROVIDER_TRACK_MATCHER_VERSION),
+    "Matcher version up to which every stored automatic match was replayed",
+  ), "matcher-replay:completed");
+  console.log(`[matcher-replay] ${replayed} provider release(s) replayed at matcher version ${PROVIDER_TRACK_MATCHER_VERSION}`);
 }
 
 /**
@@ -397,15 +257,7 @@ export function startStoredMatcherReplay(): void {
     return;
   }
   started = true;
-  schedule(0);
-}
-
-/** Test hook. Production replay is process-lifetime and does not reset. */
-export function resetStoredMatcherReplayForTests(): void {
-  failedReleaseIds.clear();
-  deferredInUseReleaseIds.clear();
-  consumedPriorityReleaseIds.clear();
-  cachedPriorityReleaseIds = null;
-  matchCursor = 0;
-  started = false;
+  void runStoredMatcherReplay().catch((error) => {
+    console.warn("[matcher-replay] stopped; the next start continues:", error);
+  });
 }
