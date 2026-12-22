@@ -31,7 +31,7 @@ describe("BackupsPage", () => {
   });
 
   const confirm = async (name: string) =>
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
+    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name }));
 
   it("restores after a restart, and that can be cancelled", async () => {
     expect(await screen.findByText("3.00 GB")).toBeInTheDocument();
