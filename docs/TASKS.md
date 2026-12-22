@@ -7,7 +7,6 @@ Status: pending | in progress | decided | revisit
 
 ## Matching and catalogue
 
-- pending: albums credited to "Various Artists" cannot be fetched by monitoring them. Provider matching and curation start from an artist, and refreshing "Various Artists" is refused. Such an album needs matching that starts from the album. Until then Discover shows no monitor button on it.
 - Catalog refresh still fail-closed (leave in this backlog; same class as the artwork/`LibraryVideos` guards if they start blocking live artists):
   - Sidecar `canonical_track_mbid` on `MetadataFiles` / `LyricFiles` / `ExtraFiles` for an obsolete track. Detach the MBID (never delete the file) if a live refresh hits this.
   - Owned `TrackFiles` (keep fail-closed: the file is that track).

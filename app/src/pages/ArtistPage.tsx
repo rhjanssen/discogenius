@@ -1075,6 +1075,8 @@ const ArtistPage = () => {
         ? 'No provider offers are matched yet'
       : 'Download missing releases';
 
+  /** Stands for thousands of unrelated compilations, so only chosen albums are monitored. */
+  const isVariousArtists = artistInfo?.mbid === "89ad4ac3-39f7-470e-963a-56509c546377";
   const monitorMenu = (
     <Menu>
       <MenuTrigger disableButtonEnhancement>
@@ -1092,8 +1094,8 @@ const ArtistPage = () => {
           checkedValues={{ policy: artistPolicy ? [artistPolicy] : [] }}
           onCheckedValueChange={(_, { checkedItems }) => void applyArtistLibraryChange("policy", checkedItems[0] as ArtistPolicy)}
         >
-          <MenuItemRadio name="policy" value="all">All eligible releases</MenuItemRadio>
-          <MenuItemRadio name="policy" value="new">Only new releases</MenuItemRadio>
+          {!isVariousArtists && <MenuItemRadio name="policy" value="all">All eligible releases</MenuItemRadio>}
+          {!isVariousArtists && <MenuItemRadio name="policy" value="new">Only new releases</MenuItemRadio>}
           <MenuItemRadio name="policy" value="none">Only albums I choose</MenuItemRadio>
           <MenuDivider />
           <MenuItem icon={<EyeOff24 />} onClick={() => void applyArtistLibraryChange("unmonitor")}>
@@ -1110,8 +1112,8 @@ const ArtistPage = () => {
       label: "Monitor",
       icon: <Eye24 />,
       primary: true,
-      tooltip: "Add to library and monitor",
-      disabled: artistLibraryActionBusy,
+      tooltip: isVariousArtists ? "Monitor its albums one by one" : "Add to library and monitor",
+      disabled: artistLibraryActionBusy || isVariousArtists,
       onClick: () => void applyArtistLibraryChange("monitor", "all"),
       control: isMonitored ? monitorMenu : undefined,
     },

@@ -10,10 +10,10 @@ import { writeMetadata } from "./audioUtils.js";
 import {
   AudioTagService,
   MULTI_VALUE_SEPARATOR,
-  VARIOUS_ARTISTS_MBID,
   planAlbumArtistTags,
   type ManagedTag,
 } from "./audio-tag-service.js";
+import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 import { writeMediaTagsWithTagLib } from "./media-tag-io.js";
 import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
 import type { RelationshipCredit, RecordingWorkLink } from "../catalog/relationship-credit-model.js";
