@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
 import { clearUserExclusions, recordAlbumUserExclusion } from "./library-user-decisions.js";
 
 /**
@@ -142,9 +143,53 @@ export function monitorAlbumInLibraries(
       options.actor,
       options.actor,
     ).changes;
-    if (options.actor === "user") clearUserExclusions(db, libraryId, releaseGroupId);
+    if (options.actor === "user") {
+      clearUserExclusions(db, libraryId, releaseGroupId);
+      addArtistOfChosenAlbum(db, libraryId, releaseGroupId);
+    }
   }
   return changed;
+}
+
+/**
+ * Curation and refresh only see artists in the library, so the artist of a
+ * chosen album joins too, without being followed. "Various Artists" is not an
+ * artist to refresh.
+ */
+export function addArtistOfChosenAlbum(db: Database.Database, libraryId: number, releaseGroupId: number): void {
+  db.prepare(`
+    INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, library_origin, metadata_status)
+    SELECT ?, artist.id, 'none', 'album', 'verified'
+    FROM Albums album
+    JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
+    WHERE album.id = ? AND LOWER(artist.mbid) <> ?
+    ON CONFLICT(library_id, artist_metadata_id) DO NOTHING
+  `).run(libraryId, releaseGroupId, VARIOUS_ARTISTS_MBID);
+}
+
+/**
+ * The reverse: an artist who was only here for chosen albums leaves with the
+ * last one. Call it after pruning files, which skips artists outside the library.
+ */
+export function removeArtistWithoutChosenAlbum(
+  db: Database.Database,
+  libraryIds: readonly number[],
+  releaseGroupId: number,
+): void {
+  const remove = db.prepare(`
+    DELETE FROM LibraryArtists
+    WHERE library_id = ?
+      AND library_origin = 'album'
+      AND artist_metadata_id = (SELECT artist_metadata_id FROM Albums WHERE id = ?)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM LibraryAlbums chosen
+        JOIN Albums album ON album.id = chosen.release_group_id
+        WHERE chosen.library_id = LibraryArtists.library_id
+          AND album.artist_metadata_id = LibraryArtists.artist_metadata_id
+      )
+  `);
+  for (const libraryId of libraryIds) remove.run(libraryId, releaseGroupId);
 }
 
 /**

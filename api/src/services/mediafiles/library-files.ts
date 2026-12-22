@@ -55,7 +55,7 @@ import { resolveVideoTypeSuffix } from "./video-naming.js";
 import { isNonProviderSource, normalizeSourceProvider } from "../../utils/source-provider.js";
 import { resolvePersistedVideoPlacement } from "../music/video-placement-resolver.js";
 import {
-  buildLibraryArtistMonitoredExistsSql,
+  buildLibraryArtistActivePolicyExistsSql,
   isArtistLibraryMonitored,
   loadArtistMetadataIdentity,
   resolveArtistMetadataId,
@@ -3978,7 +3978,7 @@ export class LibraryFilesService {
     const artists = db.prepare(`
       SELECT a.mbid AS id
       FROM ArtistMetadata a
-      WHERE ${buildLibraryArtistMonitoredExistsSql("a")}
+      WHERE ${buildLibraryArtistActivePolicyExistsSql("a")}
     `).all() as Array<{ id: string }>;
     const secondaryTypes = db.prepare(`
       SELECT release_group.secondary_types
@@ -3993,7 +3993,6 @@ export class LibraryFilesService {
     let files = 0;
     let artistCount = 0;
     for (const artist of artists) {
-      if (!isArtistLibraryMonitored(artist.id)) continue;
       const candidates = this.selectUnmonitoredFileRows(artist.id);
       const decisions = classifyUnmonitoredFileDeletes(db, candidates.map((row) => row.id), {
         mode: "coverage",
@@ -4040,7 +4039,7 @@ export class LibraryFilesService {
     const artists = db.prepare(`
       SELECT a.mbid AS id
       FROM ArtistMetadata a
-      WHERE ${buildLibraryArtistMonitoredExistsSql("a")}
+      WHERE ${buildLibraryArtistActivePolicyExistsSql("a")}
     `).all() as Array<{ id: string }>;
     let deleted = 0;
     let missing = 0;

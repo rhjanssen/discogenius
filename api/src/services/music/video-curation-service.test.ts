@@ -15,6 +15,7 @@ import {
   openActiveSchemaDb,
   prepareActiveSchemaEnv,
   resetActiveSchemaRows,
+  seedLibraryArtistMonitoring,
 } from "../../test-support/active-schema-fixture.js";
 const { tempDir } = prepareActiveSchemaEnv("video-curation-service");
 
@@ -69,6 +70,7 @@ function seed(options: { monitorEdition?: boolean } = {}): void {
       (${LIVE_VIDEO}, ${STUDIO_AUDIO}, 'provider_video_for', 'tidal', 0.9),
       (${LYRIC_VIDEO}, ${STUDIO_AUDIO}, 'provider_video_for', 'tidal', 0.93);
   `);
+  seedLibraryArtistMonitoring(db, ARTIST_MBID);
   for (const [recordingId, providerId] of [
     [OFFICIAL_VIDEO, "pv-official"], [LIVE_VIDEO, "pv-live"], [LYRIC_VIDEO, "pv-lyric"],
   ] as const) {
@@ -283,43 +285,12 @@ test("the slot constraint is enforced by the database, not only by ranking", () 
   assert.throws(() => claim(LIVE_VIDEO), /UNIQUE/i);
 });
 
-test("audio curation never runs for a video library", async () => {
-  // A Video Library has no Albums, Editions or acquisition plans. Running audio
-  // curation for one made the audio planner reject its `video` quality policy
-  // and abort the cycle — taking video curation down with it, since that runs
-  // afterwards. The library selection excludes video libraries outright.
+test("curating an artist skips the video library for albums and still curates its videos", async () => {
+  // Running audio curation for a Video Library made the audio planner reject its
+  // `video` quality policy and abort the cycle before video curation ran.
   seed();
-  const curationModule = await import("./curation-service.js");
-  const artistMetadataId = 1;
-  for (const library of db.prepare("SELECT id FROM Libraries").all() as Array<{ id: number }>) {
-    db.prepare(`
-      INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, credited_scope)
-      VALUES (?, ?, 'all', 'primary_only')
-    `).run(library.id, artistMetadataId);
-  }
-
-  const audioLibraryIds = (db.prepare(`
-    SELECT library.id
-    FROM Libraries library
-    JOIN LibraryArtists library_artist ON library_artist.library_id = library.id
-    JOIN quality_profiles quality_profile ON quality_profile.id = library.quality_profile_id
-    WHERE library.enabled = 1
-      AND library_artist.artist_metadata_id = ?
-      AND library_artist.policy IN ('all', 'new')
-      AND NOT EXISTS (
-        SELECT 1
-        FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-        WHERE allowed.value = 'video'
-      )
-    ORDER BY library.id
-  `).all(artistMetadataId) as Array<{ id: number }>).map((row) => row.id);
-
-  const videoLibraryIds = resolveVideoLibraryIds(db);
-  assert.ok(videoLibraryIds.length > 0, "the fixture has a video library to exclude");
-  for (const videoLibraryId of videoLibraryIds) {
-    assert.ok(!audioLibraryIds.includes(videoLibraryId),
-      `video library ${videoLibraryId} must not be curated as an audio library`);
-  }
-  assert.ok(audioLibraryIds.length > 0, "the audio libraries are still curated");
-  assert.ok(typeof curationModule.CurationService.processAll === "function");
+  setLayout("separated");
+  const { CurationService } = await import("./curation-service.js");
+  await CurationService.processAll(ARTIST_MBID);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM LibraryVideos").pluck().get(), 3);
 });

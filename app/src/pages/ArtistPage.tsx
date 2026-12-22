@@ -11,6 +11,7 @@ import {
   MenuTrigger,
   MenuPopover,
   MenuList,
+  MenuDivider,
   MenuItem,
   MenuItemRadio,
   makeStyles,
@@ -20,7 +21,6 @@ import {
   ArrowSync24Regular,
   Eye24Regular,
   EyeOff24Regular,
-  Pause24Regular,
   ArrowDownload24Regular,
   LockClosed24Regular,
   LockOpen24Regular,
@@ -33,7 +33,6 @@ import {
   ArrowSync24Filled,
   Eye24Filled,
   EyeOff24Filled,
-  Pause24Filled,
   ArrowDownload24Filled,
   LockClosed24Filled,
   LockOpen24Filled,
@@ -106,7 +105,6 @@ import {
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
-const Pause24 = bundleIcon(Pause24Filled, Pause24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const LockClosed24 = bundleIcon(LockClosed24Filled, LockClosed24Regular);
 const LockOpen24 = bundleIcon(LockOpen24Filled, LockOpen24Regular);
@@ -432,7 +430,6 @@ const ArtistPage = () => {
     ?? (artistInfo?.policy === "all" || artistInfo?.policy === "new" || artistInfo?.policy === "none"
       ? artistInfo.policy
       : null);
-  const isPaused = isMonitored && artistPolicy === "none";
 
   useEffect(() => {
     setArtistPictureFailed(false);
@@ -1164,27 +1161,22 @@ const ArtistPage = () => {
       <MenuTrigger disableButtonEnhancement>
         <Button
           appearance="subtle"
-          icon={isPaused ? <Pause24 /> : <Eye24 />}
+          icon={<Eye24 />}
           disabled={artistLibraryActionBusy}
           className={detailActionButtonClass}
         >
-          {isPaused ? "Paused" : "Monitored"}
+          {artistPolicy === "none" ? "Chosen albums" : "Monitored"}
         </Button>
       </MenuTrigger>
       <MenuPopover>
-        <MenuList>
-          {isPaused ? (
-            <MenuItem icon={<Eye24 />} onClick={() => void applyArtistLibraryChange("policy", "all")}>
-              All eligible releases
-            </MenuItem>
-          ) : (
-            <MenuItem icon={<Pause24 />} onClick={() => void applyArtistLibraryChange("policy", "none")}>
-              Pause
-            </MenuItem>
-          )}
-          <MenuItem icon={<Eye24 />} onClick={() => void applyArtistLibraryChange("policy", "new")}>
-            Only new releases
-          </MenuItem>
+        <MenuList
+          checkedValues={{ policy: artistPolicy ? [artistPolicy] : [] }}
+          onCheckedValueChange={(_, { checkedItems }) => void applyArtistLibraryChange("policy", checkedItems[0] as ArtistPolicy)}
+        >
+          <MenuItemRadio name="policy" value="all">All eligible releases</MenuItemRadio>
+          <MenuItemRadio name="policy" value="new">Only new releases</MenuItemRadio>
+          <MenuItemRadio name="policy" value="none">Only albums I choose</MenuItemRadio>
+          <MenuDivider />
           <MenuItem icon={<EyeOff24 />} onClick={() => void applyArtistLibraryChange("unmonitor")}>
             Unmonitor
           </MenuItem>

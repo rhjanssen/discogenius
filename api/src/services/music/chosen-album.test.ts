@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { after, beforeEach, test } from "node:test";
+import {
+  closeActiveSchemaDb,
+  openActiveSchemaDb,
+  prepareActiveSchemaEnv,
+  resetActiveSchemaRows,
+} from "../../test-support/active-schema-fixture.js";
+import { seedArtistWithTidalEditions } from "../../test-support/tidal-editions-fixture.js";
+
+const { tempDir } = prepareActiveSchemaEnv("chosen-album");
+const { db, dbModule } = await openActiveSchemaDb();
+after(() => closeActiveSchemaDb(dbModule, tempDir));
+const { AlbumCommandService } = await import("./album-command-service.js");
+const { CurationService } = await import("./curation-service.js");
+const { applyArtistMonitoringState, updateArtistLibraryState } = await import("./artist-monitoring.js");
+const { setArtistLibraryPolicy } = await import("./managed-artists.js");
+const { RefreshArtistService } = await import("./refresh-artist-service.js");
+const { LibraryReleaseSelectionService } = await import("./library-release-selection-service.js");
+const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
+const { catalogProviderRegistry } = await import("../catalog/index.js");
+
+const ARTIST = "0a000000-0000-4000-8000-000000000001";
+const ALL = { kind: "all-audio-libraries" } as const;
+const artistMetadataId = 1;
+
+beforeEach(() => {
+  resetActiveSchemaRows(db);
+  db.prepare("DELETE FROM LibraryUserExclusions").run();
+  db.prepare("DELETE FROM commands").run();
+  seedArtistWithTidalEditions(db, ARTIST, [101, 102, 103]);
+});
+
+const memberships = () => db.prepare(
+  "SELECT DISTINCT policy FROM LibraryArtists WHERE artist_metadata_id = ?",
+).pluck().all(artistMetadataId);
+const monitoredEditions = () => db.prepare(
+  "SELECT DISTINCT edition_id FROM LibraryEditions ORDER BY edition_id",
+).pluck().all();
+const monitoredAlbums = () => db.prepare(
+  "SELECT DISTINCT release_group_id FROM LibraryAlbums ORDER BY release_group_id",
+).pluck().all();
+const monitoredVideos = () => db.prepare("SELECT COUNT(*) FROM LibraryVideos").pluck().get();
+const queuedIntakes = () => (db.prepare(
+  "SELECT payload FROM commands WHERE name = 'RefreshArtist'",
+).pluck().all() as string[]).map((payload) => JSON.parse(payload)).map(({ artistId, workflow }) => ({ artistId, workflow }));
+
+const chooseAlbum = (albumMbid: string) => AlbumCommandService.setAlbumMonitored(albumMbid, true, ALL);
+
+test("monitoring one album of an unfollowed artist brings in that album only", async () => {
+  await chooseAlbum("group-2");
+  assert.deepEqual(memberships(), ["none"]);
+  assert.deepEqual(queuedIntakes(), [{ artistId: ARTIST, workflow: "monitoring-intake" }]);
+
+  db.prepare("INSERT INTO Recordings (id, mbid, title, artist_mbid, is_video) VALUES (900, 'video', 'Pompeii', ?, 1)").run(ARTIST);
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [102]);
+  assert.deepEqual(monitoredAlbums(), [2]);
+  assert.equal(monitoredVideos(), 0);
+
+  applyArtistMonitoringState(ARTIST, true);
+  await CurationService.processAll(ARTIST);
+  assert.equal(monitoredVideos(), 1);
+});
+
+test("a chosen album outside the release type filter still gets its edition", async () => {
+  db.prepare("UPDATE Albums SET primary_type = 'Other' WHERE id = 2").run();
+  await chooseAlbum("group-2");
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [102]);
+});
+
+test("choosing an edition of an unfollowed artist adds the artist without following them", () => {
+  const libraryId = db.prepare(
+    "SELECT id FROM Libraries WHERE enabled = 1 AND name = 'Stereo'",
+  ).pluck().get() as number;
+  new LibraryReleaseSelectionService(db).selectRelease({
+    releaseGroupMbid: "group-2", libraryId, editionId: 102,
+  });
+  assert.deepEqual(memberships(), ["none"]);
+});
+
+test("refreshing the artist of a chosen album does not start following them", async () => {
+  await chooseAlbum("group-2");
+  const original = servarrMetadata.syncArtist;
+  servarrMetadata.syncArtist = (async () => ({ artistname: "Bastille" })) as unknown as typeof original;
+  try {
+    await RefreshArtistService.upsertMusicBrainzArtist(ARTIST, { monitorArtist: true });
+  } finally {
+    servarrMetadata.syncArtist = original;
+  }
+  assert.deepEqual(memberships(), ["none"]);
+});
+
+test("following the artist of a chosen album later brings in the rest", async () => {
+  await chooseAlbum("group-2");
+  applyArtistMonitoringState(ARTIST, true);
+  assert.deepEqual(memberships(), ["all"]);
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [101, 102, 103]);
+});
+
+test("switching the artist to all releases fetches them without waiting for the next cycle", async () => {
+  await chooseAlbum("group-2");
+  db.prepare("DELETE FROM commands").run();
+  await updateArtistLibraryState({ artistId: ARTIST, policy: "all" });
+  assert.deepEqual(memberships(), ["all"]);
+  assert.deepEqual(queuedIntakes(), [{ artistId: ARTIST, workflow: "monitoring-intake" }]);
+});
+
+test("the artist leaves with the last chosen album, not before", async () => {
+  await chooseAlbum("group-1");
+  await chooseAlbum("group-2");
+  await AlbumCommandService.setAlbumMonitored("group-1", false, ALL);
+  assert.deepEqual(memberships(), ["none"]);
+  await AlbumCommandService.setAlbumMonitored("group-2", false, ALL);
+  assert.deepEqual(memberships(), []);
+});
+
+test("a paused artist keeps every album when a new one is chosen", async () => {
+  applyArtistMonitoringState(ARTIST, true);
+  db.prepare(`
+    INSERT INTO LibraryUserExclusions (library_id, release_group_id)
+    SELECT id, 3 FROM Libraries
+  `).run();
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [101, 102]);
+  setArtistLibraryPolicy(artistMetadataId, "none");
+
+  await chooseAlbum("group-3");
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [101, 102, 103]);
+
+  for (const album of ["group-1", "group-2", "group-3"]) {
+    await AlbumCommandService.setAlbumMonitored(album, false, ALL);
+  }
+  assert.deepEqual(memberships(), ["none"], "the user paused this artist, so they stay");
+});
+
+test("an album that is not in the catalogue yet is fetched and monitored", async () => {
+  const unknown = "0b000000-0000-4000-8000-000000000009";
+  const originalGetActive = catalogProviderRegistry.getActive;
+  const originalSync = servarrMetadata.syncReleaseGroup;
+  catalogProviderRegistry.getActive = () => ({
+    id: "servarr-metadata",
+    getReleaseGroup: async () => ({ artistid: ARTIST }),
+  }) as never;
+  servarrMetadata.syncReleaseGroup = (async () => {
+    db.prepare(`
+      INSERT OR IGNORE INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title, primary_type)
+      VALUES (9, ?, 1, ?, 'Found by search', 'Album')
+    `).run(unknown, ARTIST);
+  }) as unknown as typeof originalSync;
+  try {
+    assert.equal((await chooseAlbum(unknown)).success, true);
+  } finally {
+    catalogProviderRegistry.getActive = originalGetActive;
+    servarrMetadata.syncReleaseGroup = originalSync;
+  }
+  assert.deepEqual(monitoredAlbums(), [9]);
+  assert.deepEqual(memberships(), ["none"]);
+});

@@ -210,9 +210,7 @@ router.post("/:albumId/monitor", async (req, res) => {
     rejectUnknownKeys(body, ["monitored", "libraryId", "allLibraries"], "Album monitor");
     const monitored = getOptionalBoolean(body, "monitored") ?? true;
     const scope = parseAlbumLibraryScope(body);
-    const result = await runAlbumUserWrite(() =>
-      AlbumCommandService.setAlbumMonitored(albumId, monitored, scope),
-    );
+    const result = await AlbumCommandService.setAlbumMonitored(albumId, monitored, scope);
 
     if (result.status === 404) {
       return res.status(404).json({ detail: "Album not found" });

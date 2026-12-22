@@ -1788,7 +1788,8 @@ export class DiskScanService {
 
         await flushUnmappedClears();
 
-        if (shouldPromoteArtist && options?.promoteOnMatch !== false) {
+        // Someone already in the library keeps the policy the user gave them.
+        if (shouldPromoteArtist && options?.promoteOnMatch !== false && !isArtistLibraryMonitored(artistId)) {
             await withSqliteWriteGate(() => syncLibraryArtistMonitoring(artistId, true), "scan:promote-artist");
         }
 

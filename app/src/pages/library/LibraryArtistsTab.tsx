@@ -10,7 +10,6 @@ import {
   EyeOff24Regular,
   ArrowSortDownLines24Regular,
   Search24Regular,
-  Pause24Regular,
   Tag24Regular,
   Rename24Regular,
   Video24Regular,
@@ -18,7 +17,6 @@ import {
   ArrowDownload24Filled,
   Eye24Filled,
   EyeOff24Filled,
-  Pause24Filled,
   ArrowSortDownLines24Filled,
   Search24Filled,
   Tag24Filled,
@@ -40,7 +38,6 @@ const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
-const Pause24 = bundleIcon(Pause24Filled, Pause24Regular);
 const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDownLines24Regular);
 const Search24 = bundleIcon(Search24Filled, Search24Regular);
 const Tag24 = bundleIcon(Tag24Filled, Tag24Regular);
@@ -180,8 +177,8 @@ export function LibraryArtistsSelectionBar({
         },
         {
           key: "pause",
-          label: "Pause",
-          icon: <Pause24 />,
+          label: "Only chosen albums",
+          icon: <Eye24 />,
           onClick: onPause,
           disabled: selectedCount === 0,
         },
