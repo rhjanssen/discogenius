@@ -1306,7 +1306,7 @@ export class OrganizerService {
             removeEmptyParents(path.dirname(resolvedFilePath), sourceRoot);
           }
         } else {
-          fs.rmSync(resolvedFilePath, { force: true });
+          removeLibraryFile(resolvedFilePath);
 
           const sourceRoot = this.resolveLibraryRoot(resolvedFilePath, sidecar.library_root);
           if (sourceRoot) {
@@ -1772,6 +1772,10 @@ export class OrganizerService {
       filePath: existing.file_path,
       libraryRoot: existing.library_root,
     });
+    removeLibraryFile(resolvedExisting);
+    for (const sidecarExt of [".jpg", ".png", ".nfo"]) {
+      removeLibraryFile(resolvedExisting.replace(/\.mp4$/i, sidecarExt));
+    }
     try {
       recordHistoryEvent({
         artistId: existing.artist_id,
@@ -1789,19 +1793,6 @@ export class OrganizerService {
       });
     } catch (historyError) {
       console.warn(`[Organizer] Failed to record replaced video history for ${existing.provider_id}:`, historyError);
-    }
-    try {
-      if (fs.existsSync(resolvedExisting)) {
-        removeLibraryFile(resolvedExisting);
-      }
-      for (const sidecarExt of [".jpg", ".png", ".nfo"]) {
-        const sidecar = resolvedExisting.replace(/\.mp4$/i, sidecarExt);
-        if (fs.existsSync(sidecar)) {
-          removeLibraryFile(sidecar);
-        }
-      }
-    } catch (error) {
-      console.warn(`[Organizer] Failed to delete displaced video at ${resolvedExisting}:`, error);
     }
     db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(existing.id);
     const stemPrefix = resolvedExisting.replace(/\.mp4$/i, "");

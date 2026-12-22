@@ -71,6 +71,27 @@ test("a file that cannot be moved to the bin stays where it is", () => {
   assert.equal(fs.existsSync(file), true);
 });
 
+test("a file reached through a link to the library goes to the bin too", () => {
+  keepFor(7);
+  write("Artist", "Album", "01.flac");
+  const link = path.join(tempDir, "link");
+  fs.symlinkSync(music, link, "junction");
+
+  bin.removeLibraryFile(path.join(link, "Artist", "Album", "01.flac"));
+
+  assert.deepEqual(fs.readdirSync(recycled(today, "Artist", "Album")), ["01.flac"]);
+});
+
+test("a bin that cannot be read does not stop the other libraries from being emptied", async () => {
+  keepFor(7);
+  write(bin.RECYCLE_BIN_DIR_NAME);
+  const old = path.join(tempDir, "spatial", bin.RECYCLE_BIN_DIR_NAME, "2026-01-01");
+  fs.mkdirSync(old, { recursive: true });
+
+  assert.equal(await bin.emptyExpiredRecycleBins(Date.parse("2026-02-01")), 1);
+  assert.equal(fs.existsSync(old), false);
+});
+
 test("the bin drops days past the retention and nothing else", async () => {
   keepFor(7);
   write(bin.RECYCLE_BIN_DIR_NAME, "2026-01-01", "old.flac");

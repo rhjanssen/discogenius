@@ -432,7 +432,7 @@ export class CanonicalManualImportService {
 
     const toUnlink = await withSqliteWriteGate(() => this.finishReplacement(replaced), "manual-import:replace-finish");
     for (const filePath of toUnlink) {
-      if (fs.existsSync(filePath)) removeLibraryFile(filePath);
+      removeLibraryFile(filePath);
       console.log(`[Manual Import] Replaced ${filePath} (deleted)`);
     }
     return {

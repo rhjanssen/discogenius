@@ -22,15 +22,19 @@ function unusedPath(filePath: string): string {
   return candidate;
 }
 
-/** Moves the file to the recycle bin. False when the bin is off: the caller deletes. */
+/** Moves the file to the recycle bin. False when the bin is off or the file is in no library: the caller deletes. */
 export function recycleLibraryFile(filePath: string): boolean {
   if (getConfigSection("monitoring").recycle_bin_days === 0) return false;
+  // Real paths: a stored path can name the library through a link or in another case.
+  const source = path.join(fs.realpathSync.native(path.dirname(filePath)), path.basename(filePath));
   const root = libraryRoots()
-    .filter((candidate) => path.resolve(filePath).startsWith(candidate + path.sep))
+    .filter((candidate) => fs.existsSync(candidate))
+    .map((candidate) => fs.realpathSync.native(candidate))
+    .filter((candidate) => source.startsWith(candidate + path.sep))
     .sort((left, right) => right.length - left.length)[0];
   if (!root) return false;
   const day = new Date().toISOString().slice(0, 10);
-  const destination = unusedPath(path.join(root, RECYCLE_BIN_DIR_NAME, day, path.relative(root, filePath)));
+  const destination = unusedPath(path.join(root, RECYCLE_BIN_DIR_NAME, day, path.relative(root, source)));
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   try {
     fs.renameSync(filePath, destination);
@@ -43,6 +47,7 @@ export function recycleLibraryFile(filePath: string): boolean {
 }
 
 export function removeLibraryFile(filePath: string): void {
+  if (!fs.existsSync(filePath)) return;
   if (!recycleLibraryFile(filePath)) fs.rmSync(filePath, { force: true });
 }
 
@@ -53,11 +58,15 @@ export async function emptyExpiredRecycleBins(nowMs = Date.now()): Promise<numbe
   for (const root of libraryRoots()) {
     const bin = path.join(root, RECYCLE_BIN_DIR_NAME);
     if (!fs.existsSync(bin)) continue;
-    for (const day of await fs.promises.readdir(bin)) {
-      const deletedAt = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : NaN;
-      if (Number.isNaN(deletedAt) || (retention > 0 && nowMs < deletedAt + (retention + 1) * DAY_MS)) continue;
-      await fs.promises.rm(path.join(bin, day), { recursive: true, force: true });
-      removed += 1;
+    try {
+      for (const day of await fs.promises.readdir(bin)) {
+        const deletedAt = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : NaN;
+        if (Number.isNaN(deletedAt) || (retention > 0 && nowMs < deletedAt + (retention + 1) * DAY_MS)) continue;
+        await fs.promises.rm(path.join(bin, day), { recursive: true, force: true });
+        removed += 1;
+      }
+    } catch (error) {
+      console.warn(`[RecycleBin] Could not empty ${bin}; housekeeping tries again next time:`, error);
     }
   }
   return removed;
