@@ -47,10 +47,6 @@ beforeEach(() => {
   dbModule.db.prepare("DELETE FROM runtime_controls").run();
   dbModule.db.prepare("DELETE FROM scheduled_tasks").run();
   dbModule.db.prepare("DELETE FROM ProviderAuthState").run();
-  dbModule.db.prepare(`
-    INSERT OR REPLACE INTO TrackLibraryProjectionState (singleton_id, row_count, updated_at)
-    VALUES (1, 0, CURRENT_TIMESTAMP)
-  `).run();
   healthModule.clearHealthCapabilityCache();
 });
 
@@ -267,7 +263,6 @@ test("bounded diagnostics flag aging work, failed imports, and overdue tasks", (
       CURRENT_TIMESTAMP
     )
   `).run();
-  dbModule.db.prepare("DELETE FROM TrackLibraryProjectionState").run();
 
   process.env.DISCOGENIUS_QUEUE_AGE_WARNING_MS = "1000";
   process.env.DISCOGENIUS_QUEUE_AGE_ERROR_MS = "2000";
@@ -280,10 +275,6 @@ test("bounded diagnostics flag aging work, failed imports, and overdue tasks", (
     assert.match(snapshot.subsystems.imports.message, /1 unresolved failure/i);
     assert.equal(snapshot.subsystems.scheduledTasks.status, "warning");
     assert.equal(snapshot.subsystems.statistics.status, "ok");
-    assert.deepEqual(
-      snapshot.subsystems.statistics.details?.staleProjections,
-      ["track-library"],
-    );
   } finally {
     delete process.env.DISCOGENIUS_QUEUE_AGE_WARNING_MS;
     delete process.env.DISCOGENIUS_QUEUE_AGE_ERROR_MS;

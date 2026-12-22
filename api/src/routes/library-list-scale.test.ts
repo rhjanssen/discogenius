@@ -5,14 +5,13 @@ import { seedScaleFixture } from "../test-support/scale-fixture.js";
 
 const { tempDir } = prepareActiveSchemaEnv("library-list-scale");
 process.env.DISCOGENIUS_DISABLE_DOWNLOADS = "1";
-// Building the projection over 140k monitored tracks is setup, not the read under test.
+// Seeding 168k files is setup, not the read under test.
 process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER ??= "20";
 
 const { db, dbModule } = await openActiveSchemaDb();
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const { listTracks } = await import("../services/music/track-query-service.js");
-const { TrackLibraryIndexService } = await import("../services/music/track-library-index-service.js");
 
 const SORTS = ["popularity", "releaseDate", "name", "scannedAt"] as const;
 const DEEP_OFFSET = 120_000;
@@ -35,7 +34,7 @@ function fastestMs(run: () => unknown): number {
 test("monitored Tracks pages on the 168k fixture are served in under 50 ms at any offset", async () => {
   const summary = seedScaleFixture(db);
   assert.equal(summary.trackFiles, 168_000);
-  const { rows } = await TrackLibraryIndexService.rebuildGated();
+  const rows = db.prepare("SELECT COUNT(*) FROM TrackLibraryIndex").pluck().get() as number;
   assert.ok(rows > DEEP_OFFSET + 50, `expected more than ${DEEP_OFFSET + 50} monitored tracks, indexed ${rows}`);
 
   for (const sort of SORTS) {

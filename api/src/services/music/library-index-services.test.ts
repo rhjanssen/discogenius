@@ -10,13 +10,12 @@ process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
-let TrackLibraryIndexService: typeof import("./track-library-index-service.js").TrackLibraryIndexService;
-let TRACK_LIBRARY_INDEX_INSERT_SQL: typeof import("./track-library-index-service.js").TRACK_LIBRARY_INDEX_INSERT_SQL;
+let refreshTrackLibraryPopularity: typeof import("./track-library-index-service.js").refreshTrackLibraryPopularity;
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
-  ({ TrackLibraryIndexService, TRACK_LIBRARY_INDEX_INSERT_SQL } = await import("./track-library-index-service.js"));
+  ({ refreshTrackLibraryPopularity } = await import("./track-library-index-service.js"));
 });
 
 after(() => {
@@ -24,14 +23,7 @@ after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("track library index classifies spatial vs stereo once per library", () => {
-  assert.match(TRACK_LIBRARY_INDEX_INSERT_SQL, /library_class AS MATERIALIZED/);
-  assert.match(TRACK_LIBRARY_INDEX_INSERT_SQL, /library_class\.is_spatial = 0/);
-  assert.match(TRACK_LIBRARY_INDEX_INSERT_SQL, /library_class\.is_spatial = 1/);
-  assert.equal((TRACK_LIBRARY_INDEX_INSERT_SQL.match(/json_each/g) || []).length, 1);
-});
-
-test("the track library index derives selected tracks and quality from normalized authorities", () => {
+test("the track library index keeps the higher popularity of the catalogue and the selected provider track", async () => {
   const { db } = dbModule;
 
   const artist = db.prepare(`
@@ -132,74 +124,15 @@ test("the track library index derives selected tracks and quality from normalize
     ) VALUES (?, ?, ?, ?, ?)
   `).run(plan.id, track.id, source.id, trackMatch.id, variant.id);
 
-  assert.deepEqual(TrackLibraryIndexService.rebuild(), { rows: 1 });
-  assert.deepEqual(
-    db.prepare(`
-      SELECT popularity, downloaded, has_stereo, has_spatial
-      FROM TrackLibraryIndex
-      WHERE track_id = ?
-    `).get(track.id),
-    {
-      popularity: 42,
-      downloaded: 0,
-      has_stereo: 1,
-      has_spatial: 0,
-    },
-  );
+  const popularity = () => db.prepare("SELECT popularity FROM TrackLibraryIndex WHERE track_id = ?").pluck().get(track.id);
+  assert.equal(popularity(), 42);
+  assert.equal(await refreshTrackLibraryPopularity(), 0, "nothing changed, nothing written");
 
-  db.prepare(`
-    UPDATE ProviderItemAudioVariants
-    SET quality_class = 'spatial'
-    WHERE id = ?
-  `).run(variant.id);
-  // Provider variants are source capability. The index reads the library
-  // quality profile, so a variant UPDATE must not wipe the projection.
-  assert.equal(TrackLibraryIndexService.isReady(), true);
+  db.prepare("UPDATE ProviderItems SET popularity = 90 WHERE id = ?").run(providerTrack.id);
+  assert.equal(await refreshTrackLibraryPopularity(), 1);
+  assert.equal(popularity(), 90);
 
-  TrackLibraryIndexService.rebuild();
-  assert.deepEqual(
-    db.prepare(`
-      SELECT has_stereo, has_spatial
-      FROM TrackLibraryIndex
-      WHERE track_id = ?
-    `).get(track.id),
-    { has_stereo: 1, has_spatial: 0 },
-  );
-
-  // The library profile, not an individual source variant, classifies the
-  // selected media as nonspatial or spatial.
-  const spatialProfile = db.prepare(`
-    INSERT INTO quality_profiles (
-      name, upgrade_allowed, cutoff, items, allowed_source_formats,
-      preference_order, continue_upgrades, fallback_policy,
-      output_format, transcode_policy
-    ) VALUES (
-      'Index Spatial', 0, 'DOLBY_ATMOS', '["DOLBY_ATMOS"]',
-      '["spatial"]', '["spatial"]', 0, 'best_allowed',
-      '{"codec":"preserve"}', 'preserve'
-    )
-    RETURNING id
-  `).get() as { id: number };
-  db.prepare(`
-    UPDATE Libraries SET quality_profile_id = ? WHERE id = ?
-  `).run(spatialProfile.id, library.id);
-  assert.equal(TrackLibraryIndexService.isReady(), true);
-  TrackLibraryIndexService.rebuild();
-  assert.deepEqual(
-    db.prepare(`
-      SELECT has_stereo, has_spatial
-      FROM TrackLibraryIndex
-      WHERE track_id = ?
-    `).get(track.id),
-    { has_stereo: 0, has_spatial: 1 },
-  );
-
-  // Unmonitoring is the row going away — the index then has nothing to include.
-  db.prepare(`
-    DELETE FROM LibraryEditions WHERE library_id = ?
-  `).run(library.id);
-  db.prepare(`
-    DELETE FROM LibraryAlbums WHERE library_id = ? AND release_group_id = ?
-  `).run(library.id, releaseGroup.id);
-  assert.deepEqual(TrackLibraryIndexService.rebuild(), { rows: 0 });
+  db.prepare("UPDATE ProviderTrackMatches SET match_state = 'rejected' WHERE id = ?").run(trackMatch.id);
+  await refreshTrackLibraryPopularity();
+  assert.equal(popularity(), 42, "a rejected match does not count");
 });

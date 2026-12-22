@@ -10,13 +10,11 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let trackQueryModule: typeof import("./track-query-service.js");
-let trackIndexModule: typeof import("./track-library-index-service.js");
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
   trackQueryModule = await import("./track-query-service.js");
-  trackIndexModule = await import("./track-library-index-service.js");
 });
 
 beforeEach(() => {
@@ -106,7 +104,6 @@ function seedSelectedReleaseWithoutPlanOrFiles(): { trackIds: number[] } {
 test("a selected release's canonical tracks are listed before any plan or file exists", () => {
   const { db } = dbModule;
   const { trackIds } = seedSelectedReleaseWithoutPlanOrFiles();
-  trackIndexModule.TrackLibraryIndexService.rebuild();
 
   // The projection that backs the fast COUNT path sees both tracks...
   const indexedIds = (db.prepare("SELECT track_id FROM TrackLibraryIndex ORDER BY track_id").all() as Array<{ track_id: number }>)
@@ -149,7 +146,6 @@ test("tracks of an unmonitored release group stay out of the monitored listing",
   // Unmonitoring is the row going away, not a flag flipping.
   db.prepare("DELETE FROM LibraryEditions").run();
   db.prepare("DELETE FROM LibraryAlbums").run();
-  trackIndexModule.TrackLibraryIndexService.rebuild();
 
   const result = trackQueryModule.listTracks({
     monitored: true,
@@ -187,4 +183,18 @@ test("unmonitored catalog tracks of a stored artist are listed when the filter a
     visible.items.map((item: any) => item.title).sort(),
     ["Pompeii", "Things We Lost in the Fire"],
   );
+});
+
+test("searching the library finds a track by its title, its album and its artist", () => {
+  seedSelectedReleaseWithoutPlanOrFiles();
+  const titles = (search: string) => trackQueryModule
+    .listTracks({ monitored: true, search, limit: 100, offset: 0 } as any)
+    .items.map((item: any) => item.title).sort();
+  const both = ["Pompeii", "Things We Lost in the Fire"];
+
+  assert.deepEqual(titles("pompei"), ["Pompeii"]);
+  assert.deepEqual(titles("lost fire"), ["Things We Lost in the Fire"]);
+  assert.deepEqual(titles("Bad Bl"), both);
+  assert.deepEqual(titles("Bastille"), both);
+  assert.deepEqual(titles("Bakermat"), []);
 });

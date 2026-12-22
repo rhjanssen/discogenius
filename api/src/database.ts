@@ -21,7 +21,7 @@ import {
   createArtistTopTrackProjectionSchema,
   dropAlbumLibraryProjection,
   createTrackLibraryProjectionSchema,
-  syncTrackLibraryProjectionInvalidationTriggers,
+  ensureTrackLibraryProjection,
 } from "./database/schema/projections.js";
 import {
   createTrackSearchIndex,
@@ -609,10 +609,6 @@ function ensureLibraryLookupIndexes(): void {
       ON LibraryEditions(edition_id);
     CREATE INDEX IF NOT EXISTS idx_acquisition_plans_catalog_edition
       ON AcquisitionPlans(edition_id);
-    CREATE INDEX IF NOT EXISTS idx_track_library_recording
-      ON TrackLibraryIndex(recording_id);
-    CREATE INDEX IF NOT EXISTS idx_track_library_edition
-      ON TrackLibraryIndex(album_edition_id);
     CREATE INDEX IF NOT EXISTS idx_artist_top_tracks_recording
       ON ArtistTopTracks(recording_id);
     CREATE INDEX IF NOT EXISTS idx_artist_top_tracks_track
@@ -692,7 +688,7 @@ export function ensureLibraryFileCounters(schemaDb: Database.Database): void {
 
 function ensureLibraryProjections(): void {
   dropAlbumLibraryProjection(db);
-  syncTrackLibraryProjectionInvalidationTriggers(db);
+  ensureTrackLibraryProjection(db);
 }
 
 const DOWNLOAD_QUEUE_CUTOVER_KEY = "download_queue.wait_table_cutover";

@@ -23,7 +23,6 @@ const { writeMediaTagsWithTagLib } = await import("./mediafiles/media-tag-io.js"
 const { normalizeComparableText, stringSimilarity } = await import("./mediafiles/import-matching-utils.js");
 const { lookupAcoustIdDetailed, generateFingerprint } = await import("./mediafiles/fingerprint.js");
 const { listTracks } = await import("./music/track-query-service.js");
-const { TrackLibraryIndexService } = await import("./music/track-library-index-service.js");
 const { deleteArtistFromLibrary } = await import("./music/artist-delete-service.js");
 
 const ffmpeg = resolveFfmpegBinary();
@@ -431,8 +430,9 @@ test("F-40: AcoustID retries error code 14, ignores code 5, and fpcalc tolerates
   }
 });
 
-test("F-45: listTracks ignores stale TrackLibraryIndex and rebuildGated clears projection state", async () => {
+test("F-45: the monitored track list follows every library change at once", async () => {
   resetActiveSchemaRows(dbModule.db);
+  const monitoredTotal = () => listTracks({ monitored: true, limit: 10, offset: 0 }).total;
   const lib = dbModule.db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
   const artist = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('a-45', 'Artist 45') RETURNING id").get() as { id: number };
   dbModule.db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) VALUES (?, ?, 'all')").run(lib.id, artist.id);
@@ -441,26 +441,27 @@ test("F-45: listTracks ignores stale TrackLibraryIndex and rebuildGated clears p
   const rec = dbModule.db.prepare("INSERT INTO Recordings (mbid, artist_mbid, title, length_ms, is_video) VALUES ('rec-45', 'a-45', 'Song 45', 180000, 0) RETURNING id").get() as { id: number };
   dbModule.db.prepare("INSERT INTO Tracks (album_edition_id, mbid, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, 'trk-45', 'ed-45', ?, 'rec-45', 1, 1, 'Song 45')").run(edition.id, rec.id);
 
-  // Build index while monitored -> 1 row.
   dbModule.db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(lib.id, album.id);
   dbModule.db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, decision, curation_version) VALUES (?, ?, 'auto', 'curation', 1)").run(lib.id, edition.id);
-  assert.deepEqual(TrackLibraryIndexService.rebuild(), { rows: 1 });
+  assert.equal(monitoredTotal(), 1);
 
-  // Unmonitor without rebuilding TrackLibraryIndex -> listTracks must reflect live state (0 rows).
+
+  dbModule.db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(lib.id);
+  assert.equal(monitoredTotal(), 0, "a disabled library has no tracks");
+  dbModule.db.prepare("UPDATE Libraries SET enabled = 1 WHERE id = ?").run(lib.id);
+  assert.equal(monitoredTotal(), 1);
+
+  dbModule.db.prepare("INSERT INTO Tracks (album_edition_id, mbid, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, 'trk-45b', 'ed-45', ?, 'rec-45', 1, 2, 'Song 45 again')").run(edition.id, rec.id);
+  assert.equal(monitoredTotal(), 2, "a catalogue refresh adds its new track");
+  dbModule.db.prepare("DELETE FROM Tracks WHERE mbid = 'trk-45b'").run();
+  assert.equal(monitoredTotal(), 1);
+
   dbModule.db.prepare("DELETE FROM LibraryEditions WHERE edition_id = ?").run(edition.id);
-  dbModule.db.prepare("DELETE FROM LibraryAlbums WHERE release_group_id = ?").run(album.id);
-  const live = listTracks({ monitored: true, limit: 10, offset: 0 });
-  assert.equal(live.total, 0, "listTracks must not return stale TrackLibraryIndex rows after unmonitor");
-
-  // Re-monitor and verify rebuildGated clears projection state atomically.
-  dbModule.db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(lib.id, album.id);
+  assert.equal(monitoredTotal(), 0);
   dbModule.db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, decision, curation_version) VALUES (?, ?, 'auto', 'curation', 1)").run(lib.id, edition.id);
-  let readyDuringYield: boolean | null = null;
-  await TrackLibraryIndexService.rebuildGated(async () => {
-    readyDuringYield = TrackLibraryIndexService.isReady();
-  });
-  assert.equal(readyDuringYield, false, "TrackLibraryIndexService.isReady() must be false mid-rebuild");
-  assert.equal(TrackLibraryIndexService.isReady(), true);
+  assert.equal(monitoredTotal(), 1);
+  dbModule.db.prepare("DELETE FROM LibraryAlbums WHERE release_group_id = ?").run(album.id);
+  assert.equal(monitoredTotal(), 0);
 });
 
 test("F-47: deleteArtistFromLibrary with deleteFiles succeeds using ArtistMetadata integer PK", async () => {

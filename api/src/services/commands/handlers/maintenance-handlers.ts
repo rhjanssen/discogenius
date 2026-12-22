@@ -2,7 +2,6 @@ import { runRuntimeMaintenance } from "../runtime-maintenance.js";
 import { runLowCouplingMaintenanceJob } from "../scheduler-maintenance-handlers.js";
 import { queueUpdateLibraryMetadata } from "../scheduler.js";
 import { CommandQueueManager } from "../command-queue-manager.js";
-import { TrackLibraryIndexService } from "../../music/track-library-index-service.js";
 import { CommandTrigger } from "../command-trigger.js";
 import type {CommandModel} from "../command-model.js";
 import type { CommandHandler } from "./handler-context.js";
@@ -54,7 +53,7 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
         progress: 100,
         description: prefix + parts.join(', '),
     });
-    if (!summary.timedOut && TrackLibraryIndexService.needsRebuild()) {
+    if (!summary.timedOut) {
         queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled });
     }
 };

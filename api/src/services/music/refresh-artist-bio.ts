@@ -1,3 +1,4 @@
+import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { streamingProviderManager } from "../providers/index.js";
 import { firstProviderEditorialText } from "../providers/provider-editorial-text.js";
@@ -14,11 +15,9 @@ export function artistCatalogFingerprint(artistMbid: string | null): string | nu
     const releaseGroups = db.prepare(`
         SELECT rg.mbid, rg.content_hash
         FROM Albums rg
-        LEFT JOIN ArtistReleaseGroups scope ON scope.release_group_mbid = rg.mbid
-        WHERE rg.artist_mbid = ? OR scope.artist_mbid = ?
-        GROUP BY rg.mbid, rg.content_hash
+        WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
         ORDER BY rg.mbid
-    `).all(artistMbid, artistMbid) as Array<{ mbid: string; content_hash: string | null }>;
+    `).all(artistMbid, 1, artistMbid) as Array<{ mbid: string; content_hash: string | null }>;
     return JSON.stringify({ artist: artist?.content_hash || null, releaseGroups });
 }
 

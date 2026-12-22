@@ -1,3 +1,4 @@
+import { ARTIST_ALBUM_MBIDS_SQL } from "../music/artist-album-scope-sql.js";
 import { CONTENT_TYPES_BY_EXTENSION, decodeImage, decodeArtworkImage, extensionForImageUrl, fetchArtworkWithFallbacks } from "./media-cover-image.js";
 import { commitArtworkProxies, hasCurrentArtworkProxies } from "./media-cover-proxy-storage.js";
 import { artworkFileIdentity, artworkStatMatchesIdentity } from "./artwork-mutation-journal.js";
@@ -2221,9 +2222,7 @@ export function listArtistCoverPrecacheTargets(artistMbid: string): {
       JOIN Albums rg ON rg.id = edition.release_group_id
       JOIN LibraryEditions library_edition
         ON library_edition.edition_id = edition.id
-      LEFT JOIN ArtistReleaseGroups scope
-        ON scope.release_group_mbid = rg.mbid
-      WHERE (rg.artist_mbid = ? OR scope.artist_mbid = ?)
+      WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
         AND (
           SELECT COUNT(DISTINCT other_library.edition_id)
           FROM AlbumEditions other_edition
@@ -2232,7 +2231,7 @@ export function listArtistCoverPrecacheTargets(artistMbid: string): {
           WHERE other_edition.release_group_id = rg.id
         ) >= 2
       ORDER BY library_edition.representative DESC, edition.mbid, library_edition.library_id
-    `).all(mbid, mbid) as Array<{ release_mbid: string; library_id: number; album_mbid: string }>).map((row) => ({
+    `).all(mbid, 1, mbid) as Array<{ release_mbid: string; library_id: number; album_mbid: string }>).map((row) => ({
       releaseMbid: row.release_mbid,
       libraryId: row.library_id,
       albumMbid: row.album_mbid,
@@ -2244,10 +2243,8 @@ export function listArtistCoverPrecacheTargets(artistMbid: string): {
       JOIN Albums rg ON rg.id = edition.release_group_id
       JOIN LibraryEditions library_edition
         ON library_edition.edition_id = edition.id
-      LEFT JOIN ArtistReleaseGroups scope
-        ON scope.release_group_mbid = rg.mbid
-      WHERE rg.artist_mbid = ? OR scope.artist_mbid = ?
-    `).all(mbid, mbid) as Array<{ album_mbid: string }>).map((row) => row.album_mbid);
+      WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
+    `).all(mbid, 1, mbid) as Array<{ album_mbid: string }>).map((row) => row.album_mbid);
 
   } catch (error) {
     console.warn("[MediaCoverService] Failed to list artist cover precache targets:", error);
