@@ -134,6 +134,7 @@ async function requestListenBrainz<Payload>(path: string): Promise<Payload> {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.headers.get("content-type")?.includes("json")) throw new Error("the answer is a web page, not data");
   const body = await response.json() as { payload?: Payload };
   if (!body.payload) throw new Error("the answer has no payload");
   return body.payload;

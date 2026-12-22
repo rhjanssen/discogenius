@@ -169,6 +169,14 @@ export class CommandManager {
         return { canStart: true };
     }
 
+    /** Why no completed download can be imported now. `running` is the command it waits for. */
+    static importBlocker(): { reason: string; running: boolean } | null {
+        const { canStart, reason } = this.canStartCommand(CommandNames.ImportDownload, undefined, null, {
+            excludeRunningTypes: DOWNLOAD_COMMAND_NAMES,
+        });
+        return canStart || !reason ? null : { reason, running: !FileMutationJournal.hasPending() };
+    }
+
     /**
      * Get command definition by job type
      */

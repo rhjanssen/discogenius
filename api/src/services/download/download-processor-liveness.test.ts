@@ -1032,9 +1032,9 @@ test('a stranded import does not block a queued RetagArtist', async () => {
     const retag = CommandQueueManager.push(CommandNames.RetagArtist, { artistId: 'bastille' } as any, 'bastille');
     const retagStart = CommandManager.canStartCommand(CommandNames.RetagArtist, { artistId: 'bastille' }, 'bastille');
     assert.equal(retagStart.canStart, true);
-    const backup = CommandManager.canStartCommand(CommandNames.BackupDatabase);
-    assert.equal(backup.canStart, false);
-    assert.match(backup.reason || '', /completed download is waiting for disk admission/);
+    const cleanup = CommandManager.canStartCommand(CommandNames.CleanupTempFiles);
+    assert.equal(cleanup.canStart, false);
+    assert.match(cleanup.reason || '', /completed download is waiting for disk admission/);
     assert.equal(
         CommandManager.canStartCommand(CommandNames.CheckUpgrades).canStart,
         true,
@@ -1048,7 +1048,7 @@ test('a stranded import does not block a queued RetagArtist', async () => {
 
     assert.deepEqual(dispatched.map((entry) => entry.commandId), [row.id]);
     assert.equal(CommandQueueManager.complete(row.id, row.owner), true);
-    assert.equal(CommandManager.canStartCommand(CommandNames.BackupDatabase).canStart, true);
+    assert.equal(CommandManager.canStartCommand(CommandNames.CleanupTempFiles).canStart, true);
     assert.equal(CommandQueueManager.get(retag)?.status, 'queued');
 });
 
@@ -1301,6 +1301,30 @@ test('import admission watchdog raises and clears the imports health signal', as
     assert.equal(schedules, 2, 'a cleared handoff does not schedule again');
 });
 
+test('an import that waits for a running command is explained, and tried again by the watchdog', async () => {
+    const cleanup = CommandQueueManager.push(CommandNames.CleanupTempFiles, {});
+    claim(cleanup, 'cleanup-owner');
+    const row = seedImportHandoff('waits-for-cleanup', { readyAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+    const waiting = collectHealthDiagnosticsSnapshot();
+    assert.equal(waiting.subsystems.imports.status, 'ok');
+    assert.match(waiting.subsystems.imports.message, /Cleanup Temporary Files.*is running/);
+
+    const processor = new DownloadProcessor() as any;
+    const dispatched: Array<{ commandId: number; workerId: string }> = [];
+    stubImportDispatch(processor, dispatched);
+    await processor.processQueue(true);
+    assert.deepEqual(dispatched, []);
+
+    CommandQueueManager.complete(cleanup, 'cleanup-owner');
+    db.prepare("UPDATE commands SET payload = json_set(payload, '$.downloadImportHandoff.readyAt', ?) WHERE id = ?")
+        .run(new Date().toISOString(), row.id);
+    let schedules = 0;
+    processor.scheduleNext = () => { schedules += 1; };
+    processor.runImportAdmissionWatchdog();
+    assert.equal(schedules, 1, 'a refused import is tried again before it counts as stranded');
+    CommandQueueManager.cancel(row.id);
+});
+
 test('import progress counts organized files rather than previously completed downloads', () => {
     const id = pushTrack('import-progress');
     const owner = 'import-progress-owner';
@@ -1468,7 +1492,7 @@ test('dead import handoff leases do not block maintenance, and yieldToPendingImp
     const dead = seedImportHandoff('dead-lease-no-starve', { lease: 'dead' });
     assert.equal(hasPendingImportHandoff(), false, 'dead lease must not count as a pending import');
     assert.equal(hasAgedImportHandoff(), false, 'dead lease must not block global maintenance');
-    assert.equal(CommandManager.canStartCommand(CommandNames.BackupDatabase).canStart, true);
+    assert.equal(CommandManager.canStartCommand(CommandNames.CleanupTempFiles).canStart, true);
     CommandQueueManager.cancel(dead.id);
 
     // Even with a live handoff, yieldToPendingImports stops waiting after maxWaitMs.

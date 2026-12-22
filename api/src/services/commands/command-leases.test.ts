@@ -79,10 +79,10 @@ test("folder-scoped rename does not block an import or another retag", async () 
     assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.RetagArtist, {}, null, {
         excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
     }).canStart, true, "a folder-scoped retag keeps moving while an import runs");
-    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.BackupDatabase).canStart, false);
+    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.CleanupTempFiles).canStart, false);
     queueModule.CommandQueueManager.complete(download, "download-owner");
     queueModule.CommandQueueManager.complete(rename, "rename-owner");
-    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.BackupDatabase).canStart, true);
+    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.CleanupTempFiles).canStart, true);
 });
 
 test("import handoffs yield to an interactive global disk command, not to a retag", () => {
@@ -143,10 +143,10 @@ test("an aged import handoff gets the next disk slot ahead of queued manual main
     dbModule.db.prepare("UPDATE commands SET trigger = 1, priority = 2 WHERE id = ?").run(retag);
     const { CommandManager } = await import("./command.js");
     assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.RetagFiles, { ids: [1] }).canStart, true);
-    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.BackupDatabase).canStart, false);
+    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.CleanupTempFiles).canStart, false);
     assert.equal(queueModule.CommandQueueManager.claimImportForExecution(download, "download-owner"), true);
     assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.RetagFiles, { ids: [1] }).canStart, true, "an admitted import does not take the global disk slot");
-    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.BackupDatabase).canStart, false, "global maintenance still waits for the import");
+    assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.CleanupTempFiles).canStart, false, "global maintenance still waits for the import");
 });
 
 test("interactive scans blocked by running catalog work do not strand import handoffs", () => {

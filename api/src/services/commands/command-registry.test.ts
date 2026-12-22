@@ -37,8 +37,7 @@ test("command registry exposes canonical command and task metadata", () => {
 
   const databaseBackup = getCommandDefinition("BackupDatabase");
   assert.equal(databaseBackup.name, "Backup Database");
-  assert.equal(databaseBackup.requiresDiskAccess, true);
-  assert.equal(databaseBackup.diskScope, undefined);
+  assert.equal(databaseBackup.requiresDiskAccess, false, "a backup writes no library files, so imports go on");
   const retagArtist = getCommandDefinition("RetagArtist");
   assert.equal(retagArtist.requiresDiskAccess, false);
   assert.equal(retagArtist.diskScope, "folder");

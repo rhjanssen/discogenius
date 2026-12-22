@@ -79,12 +79,15 @@ test("popular music marks what you have, survives a failing list and adds nothin
     const path = new URL(input).pathname;
     requested.push(path);
     return answers[path]
-      ? new Response(JSON.stringify({ payload: answers[path] }))
-      : new Response("down", { status: 503 });
+      ? Response.json({ payload: answers[path] })
+      : new Response("<!DOCTYPE html>", { headers: { "content-type": "text/html" } });
   });
   const before = [count("ArtistMetadata"), count("LibraryArtists"), count("Albums"), count("LibraryAlbums")];
 
+  const warnings = mock.method(console, "warn", () => {});
   const popular = await getPopularMusic();
+  assert.match(warnings.mock.calls.map((call) => call.arguments.join(" ")).join("\n"), /albums could not be loaded: the answer is a web page/);
+  warnings.mock.restore();
   assert.deepEqual(popular.freshReleases?.map(({ mbid }) => mbid), ["loud", "quiet"]);
   assert.match(popular.freshReleases?.[0].cover ?? "", /^\/media-cover-proxy\//);
   assert.equal(popular.freshReleases?.[1].cover, null);

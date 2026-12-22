@@ -80,7 +80,7 @@ export interface CommandDefinition {
   fileWorkCheckpoint?: "retag" | "rename";
   /**
    * How this command shares the disk.
-   * - `global`: one at a time against every other disk command (backup, cleanup, move artist).
+   * - `global`: one at a time against every other disk command (cleanup, move artist).
    * - `folder`: per-album locks plus the HDD I/O permit. Runs beside other folder-scoped commands.
    * - `none`: no disk admission.
    * Omitted means `global` when `requiresDiskAccess` is set, otherwise `none`.
@@ -199,7 +199,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.BackupDatabase]: {
     type: CommandNames.BackupDatabase,
     name: "Backup Database",
-    requiresDiskAccess: true,
+    requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: false,
