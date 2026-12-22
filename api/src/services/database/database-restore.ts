@@ -59,6 +59,7 @@ function dropUnfinishedWork(filePath: string): void {
       for (const journal of ["FileMutationJournal", "LibraryCleanupJournal", "ArtworkMutationJournal"]) {
         copy.exec(`DELETE FROM ${journal}`);
       }
+      copy.exec("DELETE FROM ArtworkCacheRetirement WHERE phase = 'prepared'");
       copy.exec("DELETE FROM DownloadQueue; DELETE FROM commands WHERE status IN ('queued', 'started')");
     })();
   } finally {
@@ -66,19 +67,32 @@ function dropUnfinishedWork(filePath: string): void {
   }
 }
 
-/** The current database becomes a backup itself, so a restore can be undone. */
-function setAside(): void {
-  if (!fs.existsSync(DB_PATH)) return;
-  try {
-    const current = new Database(DB_PATH);
-    try { current.pragma("wal_checkpoint(TRUNCATE)"); } finally { current.close(); }
-  } catch (error) {
-    console.warn("[Restore] The current database is damaged; it is kept as it is:", error);
+/**
+ * Puts the copy in place of the current database, which becomes a backup
+ * itself, so a restore can be undone. When a step fails the current one returns.
+ */
+function swapIn(copy: string): void {
+  if (fs.existsSync(DB_PATH)) {
+    try {
+      const current = new Database(DB_PATH);
+      try { current.pragma("wal_checkpoint(TRUNCATE)"); } finally { current.close(); }
+    } catch (error) {
+      console.warn("[Restore] The current database is damaged; it is kept as it is:", error);
+    }
   }
-  const target = newBackupPath();
-  fs.renameSync(DB_PATH, target);
-  if (fs.existsSync(`${DB_PATH}-wal`)) fs.renameSync(`${DB_PATH}-wal`, `${target}-wal`);
   fs.rmSync(`${DB_PATH}-shm`, { force: true });
+  const kept = newBackupPath();
+  const moved: Array<[from: string, to: string]> = [];
+  try {
+    for (const [from, to] of [[`${DB_PATH}-wal`, `${kept}-wal`], [DB_PATH, kept], [copy, DB_PATH]]) {
+      if (from !== copy && !fs.existsSync(from)) continue;
+      fs.renameSync(from, to);
+      moved.push([from, to]);
+    }
+  } catch (error) {
+    for (const [from, to] of moved.reverse()) fs.renameSync(to, from);
+    throw error;
+  }
 }
 
 let restored = false;
@@ -95,21 +109,24 @@ export function restoreRequestedBackup(): void {
   const request = getRestoreRequest();
   if (!request || request.error) return;
   const copy = `${DB_PATH}.restoring`;
+  const removeCopy = () => {
+    for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(copy + suffix, { force: true });
+  };
   try {
     const source = backupFile(request.name);
     if (!source) throw new Error("The backup is no longer there");
     console.log(`[Restore] Putting back ${request.name}. This can take a few minutes for a large database.`);
     assertUsable(source);
+    removeCopy();
     fs.copyFileSync(source, copy);
     dropUnfinishedWork(copy);
-    setAside();
-    fs.renameSync(copy, DB_PATH);
+    swapIn(copy);
     cancelRestore();
     restored = true;
     console.log(`[Restore] ${request.name} is in use.`);
   } catch (error) {
     console.error("[Restore] Failed:", error);
-    fs.rmSync(copy, { force: true });
+    removeCopy();
     saveRequest({ name: request.name, error: error instanceof Error ? error.message : String(error) });
   }
 }

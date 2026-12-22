@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, mock, test } from "node:test";
 import Database from "better-sqlite3";
 
 import { prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
@@ -10,7 +10,7 @@ const { tempDir } = prepareActiveSchemaEnv("database-restore");
 const dbModule = await import("../../database.js");
 const { DB_PATH } = await import("../config/bootstrap.js");
 const { BACKUPS_DIR, listBackups } = await import("./backup-files.js");
-const { backupDatabase } = await import("./database-backup.js");
+const { RETAINED_BACKUPS, backupDatabase } = await import("./database-backup.js");
 const { cancelRestore, getRestoreRequest, requestRestore, startedFromBackup } = await import("./database-restore.js");
 const { db } = dbModule;
 
@@ -33,6 +33,8 @@ test("a start puts the backup back, without its unfinished work, and keeps the d
     .filter((column) => column.name === "id" || (column.notnull && column.dflt_value == null));
   db.prepare(`INSERT OR IGNORE INTO FileMutationJournal (${columns.map(({ name }) => name).join()}) VALUES (${columns.map(() => "?").join()})`)
     .run(...columns.map(() => "1"));
+  db.prepare(`INSERT INTO ArtworkCacheRetirement (command_id, source_path, file_identity, source_snapshot, byte_size, phase)
+    SELECT id, 'cover.jpg', '1', '{}', 1, 'prepared' FROM commands WHERE status = 'started'`).run();
   const { backupPath } = await backupDatabase();
   addArtist("Bakermat");
 
@@ -45,7 +47,7 @@ test("a start puts the backup back, without its unfinished work, and keeps the d
 
   assert.deepEqual(artists(), ["Bastille"]);
   assert.deepEqual(db.prepare("SELECT status FROM commands WHERE name = 'RefreshArtist'").pluck().all(), ["completed"]);
-  assert.equal(db.prepare("SELECT (SELECT COUNT(*) FROM DownloadQueue) + (SELECT COUNT(*) FROM FileMutationJournal)").pluck().get(), 0);
+  assert.equal(db.prepare("SELECT (SELECT COUNT(*) FROM DownloadQueue) + (SELECT COUNT(*) FROM FileMutationJournal) + (SELECT COUNT(*) FROM ArtworkCacheRetirement)").pluck().get(), 0);
   assert.equal(getRestoreRequest(), null);
   addArtist("New");
   restart();
@@ -67,6 +69,34 @@ test("when it fails the app keeps its database and says why", async () => {
   assert.deepEqual(artists(), before);
   assert.deepEqual(getRestoreRequest(), { name: path.basename(backupPath), error: "The backup is no longer there" });
   assert.deepEqual(fs.readdirSync(path.dirname(DB_PATH)).filter((name) => name.includes("restoring")), []);
+});
+
+test("the database returns when the backup cannot take its place", async () => {
+  const before = artists();
+  const { backupPath } = await backupDatabase();
+  const kept = listBackups().length;
+  requestRestore(backupPath);
+  const rename = fs.renameSync;
+  const failing = mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (from.endsWith(".restoring")) throw new Error("disk error");
+    rename(from, to);
+  });
+  restart();
+  failing.mock.restore();
+  assert.deepEqual(artists(), before);
+  assert.equal(listBackups().length, kept);
+  assert.equal(getRestoreRequest()?.error, "disk error");
+});
+
+test("a new backup leaves the one that is about to be restored", async () => {
+  const oldest = path.join(BACKUPS_DIR, "discogenius_backup_2000-01-01.db");
+  fs.copyFileSync((await backupDatabase()).backupPath, oldest);
+  requestRestore(oldest);
+  for (let count = listBackups().length; count <= RETAINED_BACKUPS; count += 1) await backupDatabase();
+  assert.ok(fs.existsSync(oldest));
+  cancelRestore();
+  await backupDatabase();
+  assert.equal(fs.existsSync(oldest), false);
 });
 
 test("a damaged database can be replaced", async () => {

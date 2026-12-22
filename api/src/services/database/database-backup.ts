@@ -6,6 +6,7 @@ import { resolveWorkerEntry } from "../../utils/worker-entry.js";
 import { recordDatabaseIntegrity, type DeepDatabaseHealthResult } from "../commands/health.js";
 import { DB_PATH } from "../config/bootstrap.js";
 import { BACKUPS_DIR, listBackups, newBackupPath } from "./backup-files.js";
+import { getRestoreRequest } from "./database-restore.js";
 import type { DatabaseIntegrityAudit } from "./database-backup-worker.js";
 
 export const RETAINED_BACKUPS = 7;
@@ -51,7 +52,10 @@ export async function backupDatabase(): Promise<{
   }
   const integrity = recordDatabaseIntegrity(audit, performance.now() - startedAt);
 
-  const expired = integrity.status === "healthy" ? listBackups().slice(RETAINED_BACKUPS) : [];
+  const toRestore = getRestoreRequest()?.name;
+  const expired = integrity.status === "healthy"
+    ? listBackups().slice(RETAINED_BACKUPS).filter(({ name }) => name !== toRestore)
+    : [];
   for (const { name } of expired) fs.rmSync(path.join(BACKUPS_DIR, name), { force: true });
 
   console.log(`[Backup] Created database backup at ${backupPath} (${integrity.status}, ${expired.length} old backup(s) pruned).`);
