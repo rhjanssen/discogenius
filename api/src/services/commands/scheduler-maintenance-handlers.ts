@@ -1,8 +1,8 @@
+import path from "node:path";
 import { CommandTrigger } from "./command-trigger.js";
 import { db } from "../../database.js";
 import {
     collectHealthDiagnosticsSnapshot,
-    runDeepDatabaseHealthCheck,
     type HealthDiagnosticsSnapshot,
 } from "./health.js";
 import { libraryMetadataBackfillService, type MetadataFillOptions } from "../mediafiles/library-metadata-backfill.js";
@@ -12,6 +12,10 @@ import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { ArtistTopTrackService } from "../music/artist-top-track-service.js";
 import { TrackLibraryIndexService } from "../music/track-library-index-service.js";
+
+/** VACUUM rewrites the whole file, so a schedule only pays for it when a quarter of it is free. */
+const COMPACT_FREE_PAGE_RATIO = 0.25;
+const VACUUM_LEASE_MS = 4 * 60 * 60_000;
 
 export interface SchedulerJobDescriptionUpdate {
     progress?: number;
@@ -170,15 +174,7 @@ export async function runLowCouplingMaintenanceJob(
             return;
         }
         case CommandNames.CheckHealth: {
-            context.updateCommandDescription({
-                progress: 10,
-                description: "Running deep database integrity checks",
-            });
-            // CheckHealth executes in the command worker pool in production.
-            // Keep quick_check/foreign_key_check off the API event loop and
-            // persist the result for lightweight /health reads.
-            const deepResult = runDeepDatabaseHealthCheck();
-            const snapshot = collectHealthDiagnosticsSnapshot({ deepResult });
+            const snapshot = collectHealthDiagnosticsSnapshot();
             context.updateCommandDescription({
                 progress: 100,
                 description: formatHealthCheckDescription(snapshot),
@@ -186,23 +182,32 @@ export async function runLowCouplingMaintenanceJob(
             return;
         }
         case CommandNames.CompactDatabase: {
-            db.prepare('VACUUM;').run();
+            const pages = (pragma: string) => Number(db.pragma(pragma, { simple: true }));
+            const vacuum = job.trigger === CommandTrigger.Manual
+                || pages("freelist_count") > pages("page_count") * COMPACT_FREE_PAGE_RATIO;
+            if (vacuum) {
+                // VACUUM is one native call: no heartbeat can run until it returns.
+                CommandQueueManager.renewLease(job.id, job.worker_id ?? "", VACUUM_LEASE_MS);
+                db.prepare('VACUUM;').run();
+            }
+            // Sampling is enough for the planner and keeps the writer free.
+            db.pragma('analysis_limit = 1000');
             db.prepare('ANALYZE;').run();
             context.updateCommandDescription({
                 progress: 100,
-                description: 'Database compacted and analyzed',
+                description: vacuum ? 'Database compacted and analyzed' : 'Database analyzed; too little free space to compact',
             });
             return;
         }
         case CommandNames.BackupDatabase: {
-            context.updateCommandDescription({ progress: 10, description: 'Creating database backup' });
-            const pathModule = await import('path');
-            const { executeDatabaseBackup } = await import('./runtime-maintenance.js');
-            const { backupPath, prunedCount } = await executeDatabaseBackup();
-            const fileName = pathModule.default.basename(backupPath);
+            context.updateCommandDescription({ progress: 10, description: 'Creating and checking database backup' });
+            const { backupDatabase } = await import('../database/database-backup.js');
+            const { backupPath, prunedCount, integrity } = await backupDatabase();
             context.updateCommandDescription({
                 progress: 100,
-                description: `Created database backup ${fileName}` + (prunedCount > 0 ? ` (${prunedCount} old backup(s) pruned)` : ''),
+                description: `Created database backup ${path.basename(backupPath)}`
+                    + (integrity.status === "healthy" ? '' : ' (the integrity check found errors)')
+                    + (prunedCount > 0 ? ` (${prunedCount} old backup(s) pruned)` : ''),
             });
             return;
         }

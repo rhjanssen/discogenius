@@ -24,15 +24,14 @@ services:
       - DISCOGENIUS_DISABLE_MONITORING=${DISCOGENIUS_DISABLE_MONITORING:-0}
       - DISCOGENIUS_DISABLE_SCHEDULER=${DISCOGENIUS_DISABLE_SCHEDULER:-0}
       - DISCOGENIUS_DISABLE_DOWNLOADS=${DISCOGENIUS_DISABLE_DOWNLOADS:-0}
-      - DISCOGENIUS_WRITE_PROFILE_MS=${DISCOGENIUS_WRITE_PROFILE_MS:-0}
+      - DISCOGENIUS_WRITE_PROFILE_MS=${DISCOGENIUS_WRITE_PROFILE_MS:-1000}
       # Catalog source factory default is online Servarr Metadata (see config.ts).
       # Do not set DISCOGENIUS_CATALOG_SOURCE here — when set (via .env or environment)
       # it overrides Settings and survives a wiped config/DB. Use musicbrainz-local
       # only when intentionally forcing local MusicBrainz (docs/MB_LOCAL_MODE.md).
-      # Log any main-thread DB read that blocks the event loop longer than this
-      # many ms (0 = off). Set e.g. DISCOGENIUS_READ_PROFILE_MS=50 to find the
-      # queries that make the UI sluggish under heavy refresh/import load.
-      - DISCOGENIUS_READ_PROFILE_MS=${DISCOGENIUS_READ_PROFILE_MS:-0}
+      # Log any DB read slower than this many ms, with its SQL (0 = off). Use
+      # e.g. 50 to find the queries that make the UI sluggish under load.
+      - DISCOGENIUS_READ_PROFILE_MS=${DISCOGENIUS_READ_PROFILE_MS:-2000}
       # Log a per-phase breakdown of any curation pass slower than this many ms
       # (0 = off). Curation is the last mostly-synchronous stretch of a command,
       # so when a command dies without a stack this says which phase held it.

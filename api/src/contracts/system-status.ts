@@ -79,7 +79,6 @@ export interface DeepDatabaseHealthResultContract {
     violationCount: number;
     sample: Array<Record<string, unknown>>;
   };
-  executedOffMainThread: boolean;
   persisted: boolean;
   error?: string;
   persistenceError?: string;

@@ -131,20 +131,32 @@ test("runtime diagnostics retain bounded API latency percentiles and exclude str
   assert.ok(after.requestLatency.p99Ms >= after.requestLatency.p95Ms);
 });
 
-test("deep database audit persists quick_check and foreign-key evidence", () => {
-  const result = healthModule.runDeepDatabaseHealthCheck();
-  assert.equal(result.status, "healthy");
-  assert.equal(result.quickCheck.status, "ok");
-  assert.equal(result.foreignKeys.violationCount, 0);
-  assert.equal(result.persisted, true);
+async function runBackup() {
+  const { backupDatabase } = await import("../database/database-backup.js");
+  return backupDatabase();
+}
+
+test("a backup records quick_check and foreign-key evidence", async () => {
+  const { backupPath, integrity } = await runBackup();
+  assert.equal(integrity.status, "healthy");
+  assert.deepEqual(integrity.quickCheck.results, ["ok"]);
+  assert.equal(integrity.foreignKeys.violationCount, 0);
+  assert.equal(integrity.persisted, true);
+  assert.deepEqual(
+    fs.readdirSync(path.dirname(backupPath)).filter((name) => name.startsWith(path.basename(backupPath))),
+    [path.basename(backupPath)],
+    "the backup is one file",
+  );
 
   const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
   assert.equal(snapshot.subsystems.database.deep.status, "ok");
-  assert.equal(snapshot.subsystems.database.lastDeepResult?.checkedAt, result.checkedAt);
-  assert.equal(snapshot.subsystems.database.lastDeepResult?.persisted, true);
+  assert.equal(snapshot.subsystems.database.lastDeepResult?.checkedAt, integrity.checkedAt);
 });
 
-test("deep database audit records foreign-key violations as unhealthy", () => {
+test("a backup with foreign-key violations is unhealthy and keeps every older backup", async () => {
+  const backupsDir = path.join(tempDir, "Backups");
+  const older = Array.from({ length: 8 }, (_, index) => `discogenius_backup_2026-01-0${index + 1}T00-00-00-000Z.db`);
+  for (const name of older) fs.writeFileSync(path.join(backupsDir, name), "older backup");
   dbModule.db.pragma("foreign_keys = OFF");
   dbModule.db.exec(`
     CREATE TABLE health_diagnostic_parent (id INTEGER PRIMARY KEY);
@@ -156,11 +168,13 @@ test("deep database audit records foreign-key violations as unhealthy", () => {
   `);
 
   try {
-    const result = healthModule.runDeepDatabaseHealthCheck();
-    assert.equal(result.status, "unhealthy");
-    assert.equal(result.quickCheck.status, "ok");
-    assert.ok(result.foreignKeys.violationCount >= 1);
-    assert.equal(result.persisted, true);
+    const { integrity, prunedCount } = await runBackup();
+    assert.equal(integrity.status, "unhealthy");
+    assert.equal(integrity.quickCheck.status, "ok");
+    assert.equal(integrity.foreignKeys.violationCount, 1);
+    assert.equal(integrity.foreignKeys.sample[0].table, "health_diagnostic_child");
+    assert.equal(prunedCount, 0);
+    assert.ok(older.every((name) => fs.existsSync(path.join(backupsDir, name))));
 
     const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
     assert.equal(snapshot.subsystems.database.deep.status, "error");
@@ -172,18 +186,57 @@ test("deep database audit records foreign-key violations as unhealthy", () => {
     `);
     dbModule.db.pragma("foreign_keys = ON");
   }
+
+  const { backupPath } = await runBackup();
+  const kept = fs.readdirSync(backupsDir).filter((name) => name.endsWith(".db"));
+  assert.equal(kept.length, 7);
+  assert.ok(kept.includes(path.basename(backupPath)));
+  assert.ok(!kept.includes(older[0]));
 });
 
-test("deep audit rebuilds damaged FTS blobs from canonical data", () => {
+test("damaged FTS blobs found in the backup are rebuilt from canonical data", async () => {
   dbModule.db.prepare("INSERT INTO ArtistMetadata(mbid, name) VALUES('fts-repair-test', 'Bastille')").run();
   dbModule.db.unsafeMode(true);
   try { dbModule.db.exec("UPDATE CatalogSearch_data SET block = x'00' WHERE id > 10"); }
   finally { dbModule.db.unsafeMode(false); }
-  const result = healthModule.runDeepDatabaseHealthCheck();
-  assert.equal(result.status, "healthy");
-  assert.ok(result.quickCheck.results.some(line => line.includes("rebuilt CatalogSearch")));
+  const { integrity } = await runBackup();
+  assert.equal(integrity.status, "healthy");
+  assert.deepEqual(integrity.quickCheck.results, ["rebuilt CatalogSearch", "ok"]);
   assert.equal((dbModule.db.prepare("SELECT COUNT(*) AS n FROM CatalogSearch WHERE CatalogSearch MATCH 'Bastille'").get() as { n: number }).n, 1);
   assert.equal((dbModule.db.prepare("SELECT COUNT(*) AS n FROM ArtistMetadata WHERE mbid = 'fts-repair-test'").get() as { n: number }).n, 1);
+});
+
+test("damage that stops the check itself is recorded as unhealthy", async () => {
+  dbModule.db.exec("CREATE TABLE damaged_probe (id INTEGER PRIMARY KEY, value TEXT)");
+  dbModule.db.unsafeMode(true);
+  try {
+    dbModule.db.pragma("writable_schema = ON");
+    dbModule.db.exec("UPDATE sqlite_master SET sql = 'CREATE TABLE damaged_probe (' WHERE name = 'damaged_probe'");
+    const { integrity } = await runBackup();
+    assert.equal(integrity.status, "unhealthy");
+    assert.equal(integrity.quickCheck.status, "error");
+    assert.match(integrity.quickCheck.results.join(" "), /malformed/);
+    assert.equal(healthModule.collectHealthDiagnosticsSnapshot().subsystems.database.deep.status, "error");
+  } finally {
+    dbModule.db.exec("UPDATE sqlite_master SET sql = 'CREATE TABLE damaged_probe (id INTEGER PRIMARY KEY, value TEXT)' WHERE name = 'damaged_probe'");
+    dbModule.db.pragma("writable_schema = OFF");
+    dbModule.db.unsafeMode(false);
+    dbModule.db.exec("DROP TABLE damaged_probe");
+  }
+});
+
+test("a backup finishes while other connections keep writing", async () => {
+  dbModule.db.exec("CREATE TABLE backup_probe (id INTEGER PRIMARY KEY, value BLOB)");
+  dbModule.db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8000) INSERT INTO backup_probe SELECT i, randomblob(4000) FROM n");
+  const write = dbModule.db.prepare("UPDATE backup_probe SET value = randomblob(4000) WHERE id = 1");
+  const writer = setInterval(() => write.run(), 1);
+  try {
+    const { integrity } = await runBackup();
+    assert.equal(integrity.status, "healthy");
+  } finally {
+    clearInterval(writer);
+    dbModule.db.exec("DROP TABLE backup_probe");
+  }
 });
 
 test("bounded diagnostics flag aging work, failed imports, and overdue tasks", () => {
@@ -239,7 +292,7 @@ test("bounded diagnostics flag aging work, failed imports, and overdue tasks", (
 
 test("superseded past failures do not count and past failures alone do not degrade health (#171)", () => {
   // Record a passing deep check so only command/import health determines overall status.
-  healthModule.runDeepDatabaseHealthCheck();
+  healthModule.recordDatabaseIntegrity({ quickCheck: ["ok"], foreignKeyViolationCount: 0, foreignKeySample: [] }, 1);
 
   dbModule.db.prepare(`
     INSERT INTO commands (
@@ -308,7 +361,7 @@ test("superseded past failures do not count and past failures alone do not degra
 });
 
 test("DownloadAlbum superseding matches across mismatched releaseGroupMbid and albumId payload keys (#184)", () => {
-  healthModule.runDeepDatabaseHealthCheck();
+  healthModule.recordDatabaseIntegrity({ quickCheck: ["ok"], foreignKeyViolationCount: 0, foreignKeySample: [] }, 1);
 
   dbModule.db.prepare(`
     INSERT INTO commands (
@@ -466,27 +519,6 @@ test("import health measures import progress rather than download start or pendi
   const importCheck = healthModule.collectHealthDiagnosticsSnapshot().subsystems.imports;
   assert.equal(importCheck.status, "error");
   assert.equal((importCheck.details?.stale as unknown[]).length, 1);
-});
-
-test("production command-worker execution keeps deep PRAGMAs off the main thread", async () => {
-  const commandId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
-  const claimed = queueModule.CommandQueueManager.claimForExecution(
-    commandId,
-    `health-worker-test:${commandId}`,
-    60_000,
-  );
-  assert.ok(claimed);
-
-  workerPoolModule.CommandWorkerPool.start();
-  await workerPoolModule.CommandWorkerPool.run(claimed, {
-    leaseMs: 60_000,
-    heartbeatMs: 1_000,
-  });
-
-  const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
-  assert.equal(snapshot.subsystems.database.lastDeepResult?.executedOffMainThread, true);
-  assert.equal(snapshot.subsystems.database.lastDeepResult?.persisted, true);
-  assert.equal(queueModule.CommandQueueManager.get(commandId)?.status, "completed");
 });
 
 test("polled health reuses one snapshot for ten seconds, then collects a fresh one", () => {

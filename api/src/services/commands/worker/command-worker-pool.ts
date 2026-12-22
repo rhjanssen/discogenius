@@ -1,9 +1,8 @@
-import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { readIntEnv } from "../../../utils/env.js";
+import { resolveWorkerEntry } from "../../../utils/worker-entry.js";
 import { mediaFileLockWorkerData, MEDIA_FILE_LOCK_OWNER_KEY, releaseExitedMediaFileOwner } from "../../mediafiles/media-file-lock.js";
 import { markThreadInPlaceUndosOrphaned } from "../../mediafiles/in-place-tag-undo.js";
 import { diskAdmissionWorkerData, DISK_ADMISSION_OWNER_KEY, releaseExitedDiskAdmissionOwner } from "../disk-admission.js";
@@ -121,48 +120,17 @@ export class CommandWorkerPool {
         return this.started;
     }
 
-    /**
-     * Resolve how to spawn a worker for the current runtime.
-     *
-     * Production runs compiled JS under plain node: spawn `command-worker-entry.js`
-     * directly. Dev/tests run TypeScript source under tsx, whose loader does not
-     * reach worker threads — so spawn the plain-JS `command-worker-bootstrap.mjs`,
-     * which registers tsx inside the worker and then imports the `.ts` entry
-     * (passed via workerData.__entry). See command-worker-bootstrap.mjs.
-     */
     private static resolveSpawn(workerId: string): { entry: string; workerData: Record<string, unknown> } {
-        const here = path.dirname(fileURLToPath(import.meta.url));
-        const isCompiled = here.includes(`${path.sep}dist${path.sep}`) || here.endsWith(`${path.sep}dist`);
-        const baseWorkerData: Record<string, unknown> = {
+        const { entry, workerData } = resolveWorkerEntry(import.meta.url, "command-worker-entry", {
             [COMMAND_WORKER_MARKER]: true,
             [COMMAND_WORKER_ID]: workerId,
             ...sqliteWriteMutexWorkerData(),
             ...mediaFileLockWorkerData(),
             ...diskAdmissionWorkerData(),
             ...providerRequestWorkerData(),
-        };
-
-        if (this.testWorkerEntryUrl) {
-            return {
-                entry: path.join(here, "command-worker-bootstrap.mjs"),
-                workerData: {
-                    ...baseWorkerData,
-                    __entry: this.testWorkerEntryUrl,
-                },
-            };
-        }
-
-        if (isCompiled) {
-            return { entry: path.join(here, "command-worker-entry.js"), workerData: baseWorkerData };
-        }
-
-        return {
-            entry: path.join(here, "command-worker-bootstrap.mjs"),
-            workerData: {
-                ...baseWorkerData,
-                __entry: pathToFileURL(path.join(here, "command-worker-entry.ts")).href,
-            },
-        };
+        });
+        if (this.testWorkerEntryUrl) workerData.__entry = this.testWorkerEntryUrl;
+        return { entry, workerData };
     }
 
     static start(): void {

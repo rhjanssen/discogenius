@@ -2,8 +2,8 @@
  * The only checkpointer while the app runs: application connections have
  * autocheckpoint off, so page copies and fsyncs never happen inside the writer
  * mutex. PASSIVE runs beside writers. Only a WAL past the high-water mark takes
- * the mutex, for a TRUNCATE that finds its frames already copied; readers may
- * still make it time out. Report the outcome so operators can verify it.
+ * the mutex, for a TRUNCATE that finds its frames already copied. Report the
+ * outcome so operators can verify it.
  */
 import fs from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
@@ -25,11 +25,12 @@ export interface WalMaintenanceAttempt {
   /** Wall time of the checkpoint itself, excluding the gate wait. */
   tookMs: number;
   waitedForGateMs: number;
-  mode: "TRUNCATE" | "PASSIVE";
   error?: string;
 }
 
-export type WalWorkerToMain = { kind: "walAttempt"; attempt: WalMaintenanceAttempt };
+export type WalWorkerToMain =
+  | { kind: "walAttempt"; attempt: WalMaintenanceAttempt }
+  | { kind: "walBlocked"; walBytes: number };
 
 export type MainToWalWorker =
   | { kind: "shutdown" };
@@ -40,7 +41,7 @@ interface WalMaintenanceConfig {
   intervalMs: number;
   /** Force a checkpoint window once the WAL exceeds this many bytes. */
   highWaterBytes: number;
-  /** How long TRUNCATE may block THIS thread hunting for a reader gap. */
+  /** How long TRUNCATE may wait, with the writer mutex held, for running reads. */
   checkpointTimeoutMs: number;
 }
 
@@ -94,47 +95,55 @@ const EAGER_CHECKPOINT_FRAMES = 1_000;
 const MAX_CHECKPOINT_DELAY_MS = 60_000;
 let lastPassiveAt = 0;
 
-function pendingFrames(): number {
-  const [state] = db.pragma("wal_checkpoint(NOOP)") as Array<{ log: number; checkpointed: number }>;
-  return state.log - state.checkpointed;
+type CheckpointState = { busy: number; log: number; checkpointed: number };
+
+function checkpoint(mode: "NOOP" | "PASSIVE" | "TRUNCATE"): CheckpointState {
+  const [state] = db.pragma(`wal_checkpoint(${mode})`) as CheckpointState[];
+  return state;
 }
 
-function copyFramesBesideWriters(): void {
-  const pending = pendingFrames();
-  if (pending <= 0) return;
-  if (pending < EAGER_CHECKPOINT_FRAMES && Date.now() - lastPassiveAt < MAX_CHECKPOINT_DELAY_MS) return;
-  db.pragma("wal_checkpoint(PASSIVE)");
+/** Copy frames beside the writers. True when an open read snapshot stopped it far from the end. */
+function copyFrames(): boolean {
   lastPassiveAt = Date.now();
+  // `log` is the end of the WAL when the copy started, so frames that writers
+  // add meanwhile do not look like a reader.
+  const state = checkpoint("PASSIVE");
+  return state.log - state.checkpointed >= EAGER_CHECKPOINT_FRAMES;
 }
+
+let blockedByReader = false;
 
 async function tick(): Promise<void> {
   const before = walBytes();
-  copyFramesBesideWriters();
-  if (before < config!.highWaterBytes) return;
+  const state = checkpoint("NOOP");
+  const pending = state.log - state.checkpointed;
+  if (before < config!.highWaterBytes) {
+    blockedByReader = false;
+    if (pending >= EAGER_CHECKPOINT_FRAMES
+      || (pending > 0 && Date.now() - lastPassiveAt >= MAX_CHECKPOINT_DELAY_MS)) copyFrames();
+    return;
+  }
 
-  // Past the mark, force the window the WAL never gets on its own.
+  // While a read is older than most of the WAL a TRUNCATE cannot succeed, and
+  // it would only keep every writer waiting. Report it once, look again next
+  // tick. The second pass leaves little to copy with the mutex held.
+  if (copyFrames() || copyFrames()) {
+    if (!blockedByReader) port.postMessage({ kind: "walBlocked", walBytes: before } satisfies WalWorkerToMain);
+    blockedByReader = true;
+    return;
+  }
+  blockedByReader = false;
+
   let outcome: WalMaintenanceAttempt;
   try {
     const { value, waitedMs } = await withWriteGate("wal:checkpoint", () => {
       const previousTimeout = db.pragma("busy_timeout", { simple: true });
       const startedAt = Date.now();
       try {
-        // A *finite* wait, not zero: the readers this has to outlast are
-        // individual auto-commit statements, so gaps do occur — they just
-        // never coincide with the instant a zero-timeout attempt fires.
+        // With every frame copied and no writer active, new readers no longer
+        // use the WAL. Only statements that already run have to finish.
         db.pragma(`busy_timeout = ${config!.checkpointTimeoutMs}`);
-        const rows = db.pragma("wal_checkpoint(TRUNCATE)") as Array<{
-          busy?: number;
-          log?: number;
-          checkpointed?: number;
-        }>;
-        const row = rows?.[0] ?? {};
-        return {
-          busy: Number(row.busy ?? 0),
-          log: Number(row.log ?? 0),
-          checkpointed: Number(row.checkpointed ?? 0),
-          tookMs: Date.now() - startedAt,
-        };
+        return { ...checkpoint("TRUNCATE"), tookMs: Date.now() - startedAt };
       } finally {
         db.pragma(`busy_timeout = ${previousTimeout}`);
       }
@@ -143,7 +152,6 @@ async function tick(): Promise<void> {
       at: new Date().toISOString(),
       walBytesBefore: before,
       walBytesAfter: walBytes(),
-      mode: "TRUNCATE",
       waitedForGateMs: waitedMs,
       ...value,
     };
@@ -152,7 +160,6 @@ async function tick(): Promise<void> {
       at: new Date().toISOString(),
       walBytesBefore: before,
       walBytesAfter: walBytes(),
-      mode: "TRUNCATE",
       waitedForGateMs: 0,
       busy: 1,
       log: 0,
@@ -161,7 +168,6 @@ async function tick(): Promise<void> {
       error: String(error?.message || error),
     };
   }
-
   port.postMessage({ kind: "walAttempt", attempt: outcome } satisfies WalWorkerToMain);
 }
 

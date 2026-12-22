@@ -16,7 +16,6 @@ import { validateExecutionManifest } from './execution-manifest.js';
 import { applyTrackProgress } from '../../contracts/track-progress.js';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from '../../database.js';
 import { startExecutionHeartbeat } from '../commands/worker/execution-heartbeat.js';
 import {CommandModel, CommandModelOf} from "../commands/command-model.js";
@@ -57,6 +56,7 @@ import {
 } from "../../database/sqlite-write-mutex.js";
 import { downloadBackendRegistry } from './download-backend.js';
 import { readIntEnv } from '../../utils/env.js';
+import { resolveWorkerEntry } from '../../utils/worker-entry.js';
 import { formatDisambiguatedTitle, formatTrackDisplayTitle } from '../../utils/display-title.js';
 import { resolveEnabledAudioLibraryTarget } from '../music/acquisition-download-command.js';
 import fs from 'fs';
@@ -3933,30 +3933,13 @@ type DownloadWorkerRequest = {
 };
 
 function resolveDownloadWorkerSpawn(): { entry: string; workerData: Record<string, unknown> } {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const isCompiled = here.includes(`${path.sep}dist${path.sep}`) || here.endsWith(`${path.sep}dist`);
-    const workerData: Record<string, unknown> = {
+    return resolveWorkerEntry(import.meta.url, "download-processor-worker-entry", {
         [DOWNLOAD_WORKER_MARKER]: true,
         ...sqliteWriteMutexWorkerData(),
         ...mediaFileLockWorkerData(),
         ...diskAdmissionWorkerData(),
         ...providerRequestWorkerData(),
-    };
-
-    if (isCompiled) {
-        return {
-            entry: path.join(here, 'download-processor-worker-entry.js'),
-            workerData,
-        };
-    }
-
-    return {
-        entry: path.join(here, '..', 'commands', 'worker', 'command-worker-bootstrap.mjs'),
-        workerData: {
-            ...workerData,
-            __entry: pathToFileURL(path.join(here, 'download-processor-worker-entry.ts')).href,
-        },
-    };
+    });
 }
 
 export class DownloadProcessorWorkerProxy {

@@ -3,7 +3,7 @@ import { db, withSqliteWriteGate } from "../database.js";
 import path from "node:path";
 import { Router } from "express";
 import { HEALTH_SNAPSHOT_MAX_AGE_MS, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
-import { executeDatabaseBackup } from "../services/commands/runtime-maintenance.js";
+import { queueBackupDatabase } from "../services/commands/scheduler.js";
 import { CONFIG_DIR } from "../services/config/config.js";
 import { UnmappedFileRepository } from "../repositories/mediafiles/UnmappedFileRepository.js";
 import type { NavBadgesContract } from "../contracts/system-status.js";
@@ -139,18 +139,8 @@ router.get("/backups", (_req, res) => {
   }
 });
 
-router.post("/backups", async (_req, res) => {
-  try {
-    const result = await executeDatabaseBackup();
-    res.json({
-      success: true,
-      fileName: path.basename(result.backupPath),
-      backupPath: result.backupPath,
-      prunedCount: result.prunedCount,
-    });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
+router.post("/backups", (_req, res) => {
+  res.status(202).json({ commandId: queueBackupDatabase() });
 });
 
 router.get("/backups/:fileName/download", (req, res) => {

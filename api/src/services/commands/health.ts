@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { isMainThread } from "node:worker_threads";
 import { db } from "../../database.js";
 import { BASE_SCHEMA_VERSION } from "../../database/schema/version.js";
 import { rebuildSearchIndex } from "../../database/schema/search.js";
 import { Config, CONFIG_DIR, getConfigSection } from "../config/config.js";
 import { getCurrentAppReleaseInfo } from "../config/app-release.js";
 import { DB_PATH } from "../config/bootstrap.js";
+import type { DatabaseIntegrityAudit } from "../database/database-backup-worker.js";
 import { getRuntimeDiagnosticsSnapshot } from "./runtime-diagnostics.js";
 import {
   checkCommandAvailability,
@@ -48,7 +48,6 @@ export interface DeepDatabaseHealthResult {
     violationCount: number;
     sample: Array<Record<string, unknown>>;
   };
-  executedOffMainThread: boolean;
   persisted: boolean;
   error?: string;
   persistenceError?: string;
@@ -956,7 +955,7 @@ function deepHealthCheckResult(result: DeepDatabaseHealthResult | null, schema: 
 
   const checkedAtMs = Date.parse(result.checkedAt);
   const ageMs = Number.isFinite(checkedAtMs) ? Math.max(0, Date.now() - checkedAtMs) : null;
-  const staleAfterMs = readNumberEnv("DISCOGENIUS_DEEP_HEALTH_STALE_MS", 24 * 60 * 60_000, 60_000);
+  const staleAfterMs = readNumberEnv("DISCOGENIUS_DEEP_HEALTH_STALE_MS", 14 * 24 * 60 * 60_000, 60_000);
   if (result.status === "unhealthy") {
     return {
       scope: "database.deep",
@@ -1026,78 +1025,35 @@ function rebuildFtsSearchIndexes(results: string[]): string[] {
   return rebuilt;
 }
 
-function runQuickCheck(): { passed: boolean; results: string[] } {
-  const quickRows = db.pragma("quick_check") as Array<Record<string, unknown>>;
-  const results = quickRows.flatMap((row) => Object.values(row).map(String));
-  return { passed: results.length === 1 && results[0] === "ok", results };
-}
-
 /**
- * Run the expensive integrity audit used by the CheckHealth command.
- *
- * Production CheckHealth commands execute in the command worker pool, so the
- * synchronous better-sqlite3 PRAGMAs do not block the API event loop. This
- * function is intentionally never called by /health or /system/status.
+ * Store the result of checking a database copy. Damaged search indexes are
+ * rebuilt in the live database; every other fault stays an error.
  */
-export function runDeepDatabaseHealthCheck(): DeepDatabaseHealthResult {
-  const startedAt = process.hrtime.bigint();
-  let result: DeepDatabaseHealthResult;
-  try {
-    let { passed: quickPassed, results: quickResults } = runQuickCheck();
-    if (!quickPassed && quickResults.some((line) => /fts5:/i.test(line))) {
-      const rebuilt = rebuildFtsSearchIndexes(quickResults);
-      const retried = runQuickCheck();
-      quickPassed = retried.passed;
-      quickResults = rebuilt.length > 0
-        ? [`rebuilt ${rebuilt.join(", ")}`, ...retried.results]
-        : retried.results;
-    }
-    let foreignKeyViolationCount = 0;
-    const foreignKeySample: Array<Record<string, unknown>> = [];
-    for (const row of db.prepare("SELECT * FROM pragma_foreign_key_check").iterate() as Iterable<Record<string, unknown>>) {
-      foreignKeyViolationCount += 1;
-      if (foreignKeySample.length < 20) foreignKeySample.push(row);
-    }
-    const foreignKeysPassed = foreignKeyViolationCount === 0;
-    result = {
-      checkedAt: new Date().toISOString(),
-      durationMs: Number((Number(process.hrtime.bigint() - startedAt) / 1_000_000).toFixed(2)),
-      status: quickPassed && foreignKeysPassed ? "healthy" : "unhealthy",
-      quickCheck: {
-        status: quickPassed ? "ok" : "error",
-        message: quickPassed ? "PRAGMA quick_check passed" : "PRAGMA quick_check reported database errors",
-        results: quickResults.slice(0, 20),
-      },
-      foreignKeys: {
-        status: foreignKeysPassed ? "ok" : "error",
-        violationCount: foreignKeyViolationCount,
-        sample: foreignKeySample,
-      },
-      executedOffMainThread: !isMainThread,
-      persisted: false,
-    };
-  } catch (error) {
-    result = {
-      checkedAt: new Date().toISOString(),
-      durationMs: Number((Number(process.hrtime.bigint() - startedAt) / 1_000_000).toFixed(2)),
-      status: "unhealthy",
-      quickCheck: {
-        status: "error",
-        message: "Database integrity check could not complete",
-        results: [],
-      },
-      foreignKeys: {
-        status: "error",
-        violationCount: 0,
-        sample: [],
-      },
-      executedOffMainThread: !isMainThread,
-      persisted: false,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-
-  return persistDeepHealthResult(result).result;
+export function recordDatabaseIntegrity(audit: DatabaseIntegrityAudit, durationMs: number): DeepDatabaseHealthResult {
+  const rebuilt = rebuildFtsSearchIndexes(audit.quickCheck);
+  const unrepaired = audit.quickCheck.filter((line) => line !== "ok"
+    && !rebuilt.some((table) => /fts5:/i.test(line) && line.includes(`"${table}"`)));
+  const quickPassed = unrepaired.length === 0;
+  const foreignKeysPassed = audit.foreignKeyViolationCount === 0;
+  return persistDeepHealthResult({
+    checkedAt: new Date().toISOString(),
+    durationMs: Math.round(durationMs),
+    status: quickPassed && foreignKeysPassed ? "healthy" : "unhealthy",
+    quickCheck: {
+      status: quickPassed ? "ok" : "error",
+      message: quickPassed ? "PRAGMA quick_check passed" : "PRAGMA quick_check reported database errors",
+      results: [
+        ...(rebuilt.length > 0 ? [`rebuilt ${rebuilt.join(", ")}`] : []),
+        ...(quickPassed ? ["ok"] : unrepaired),
+      ].slice(0, 20),
+    },
+    foreignKeys: {
+      status: foreignKeysPassed ? "ok" : "error",
+      violationCount: audit.foreignKeyViolationCount,
+      sample: audit.foreignKeySample,
+    },
+    persisted: false,
+  }).result;
 }
 
 /**
