@@ -42,7 +42,13 @@ import {
 } from "@fluentui/react-icons";
 import type { ReactElement } from "react";
 import { useNavigate } from "react-router-dom";
-import FilterMenu, { type ProviderFilterOption } from "@/components/FilterMenu";
+import FilterMenu, { type FilterGroup } from "@/components/FilterMenu";
+import {
+  libraryTypeFilterGroup,
+  optionalFilterGroup,
+  statusFilterGroups,
+  type LibraryTypeFilter,
+} from "@/components/library/libraryFilterGroups";
 import type { StatusFilters } from "@/utils/statusFilters";
 import type { StreamingProviderStatus } from "@/services/api";
 import { useBreakpoint } from "@/hooks/useBreakpoint";
@@ -139,11 +145,11 @@ export type LibraryToolbarProps = {
   sortDirection: LibrarySortDirection;
   onSortByChange: (sortBy: LibrarySortBy) => void;
   onSortDirectionChange: (direction: LibrarySortDirection) => void;
-  libraryFilter?: "all" | "stereo" | "spatial" | "video";
-  onLibraryFilterChange?: (filter: "all" | "stereo" | "spatial" | "video") => void;
+  libraryFilter?: LibraryTypeFilter;
+  onLibraryFilterChange?: (filter: LibraryTypeFilter) => void;
   albumProviderFilter?: string;
   onAlbumProviderFilterChange?: (provider: string | undefined) => void;
-  providerFilterOptions?: ProviderFilterOption[];
+  providerFilterOptions?: Array<{ id: string; name: string }>;
   albumQualityTierFilter?: string;
   onAlbumQualityTierFilterChange?: (tier: string | undefined) => void;
   statusFilters: StatusFilters;
@@ -154,6 +160,34 @@ export type LibraryToolbarProps = {
   viewMode: LibraryViewMode;
   onViewModeChange: (mode: LibraryViewMode) => void;
 };
+
+const QUALITY_TIER_OPTIONS = ["MAX", "HIGH", "NORMAL", "LOW"].map((tier) => ({ value: tier, label: tier }));
+
+function buildFilterGroups(props: LibraryToolbarProps): FilterGroup[] {
+  const groups: FilterGroup[] = [];
+  if (props.libraryFilter && props.onLibraryFilterChange) {
+    groups.push(libraryTypeFilterGroup(props.libraryFilter, props.onLibraryFilterChange));
+  }
+  if (props.selectedTab !== "artists" && props.onAlbumProviderFilterChange && props.providerFilterOptions?.length) {
+    const options = props.providerFilterOptions.map(({ id, name }) => ({ value: id, label: name }));
+    groups.push(optionalFilterGroup(
+      { name: "provider", label: "Provider", allLabel: "All providers", options },
+      props.albumProviderFilter,
+      props.onAlbumProviderFilterChange,
+    ));
+  }
+  if ((props.selectedTab === "albums" || props.selectedTab === "tracks") && props.onAlbumQualityTierFilterChange) {
+    groups.push(optionalFilterGroup(
+      { name: "quality", label: "Quality", allLabel: "All qualities", options: QUALITY_TIER_OPTIONS },
+      props.albumQualityTierFilter,
+      props.onAlbumQualityTierFilterChange,
+    ));
+  }
+  return [...groups, ...statusFilterGroups(props.statusFilters, props.onStatusFiltersChange, {
+    lock: !props.showLockFilter,
+    download: !props.showDownloadFilter,
+  })];
+}
 
 function LibrarySortMenu({
   selectedTab,
@@ -248,23 +282,10 @@ function LibraryMobileActionsMenu(props: LibraryToolbarProps) {
     sortDirection,
     onSortByChange,
     onSortDirectionChange,
-    libraryFilter,
-    onLibraryFilterChange,
-    albumProviderFilter,
-    onAlbumProviderFilterChange,
-    providerFilterOptions,
-    albumQualityTierFilter,
-    onAlbumQualityTierFilterChange,
-    statusFilters,
-    onStatusFiltersChange,
-    showDownloadFilter,
-    showLockFilter,
     canToggleView,
     viewMode,
     onViewModeChange,
   } = props;
-  const showProviderFilters = selectedTab === "albums" || selectedTab === "tracks" || selectedTab === "videos";
-  const showQualityTierFilter = selectedTab === "albums" || selectedTab === "tracks";
   const switchingToList = viewMode === "grid";
   const targetLabel = switchingToList ? (selectedTab === "artists" ? "Table" : "List") : "Grid";
   const targetIcon = switchingToList
@@ -305,17 +326,7 @@ function LibraryMobileActionsMenu(props: LibraryToolbarProps) {
             )}
           />
           <FilterMenu
-            libraryFilter={libraryFilter}
-            onLibraryFilterChange={onLibraryFilterChange}
-            providerFilter={showProviderFilters ? albumProviderFilter : undefined}
-            onProviderFilterChange={showProviderFilters ? onAlbumProviderFilterChange : undefined}
-            providerOptions={showProviderFilters ? providerFilterOptions : undefined}
-            qualityTierFilter={showQualityTierFilter ? albumQualityTierFilter : undefined}
-            onQualityTierFilterChange={showQualityTierFilter ? onAlbumQualityTierFilterChange : undefined}
-            statusFilters={statusFilters}
-            onStatusFiltersChange={onStatusFiltersChange}
-            showDownloadFilter={showDownloadFilter}
-            showLockFilter={showLockFilter}
+            groups={buildFilterGroups(props)}
             trigger={<MenuItem icon={<Filter24 />}>Filters</MenuItem>}
           />
           {canToggleView ? (
@@ -349,25 +360,12 @@ function LibraryControlActions(props: LibraryToolbarProps & { className?: string
     sortDirection,
     onSortByChange,
     onSortDirectionChange,
-    libraryFilter,
-    onLibraryFilterChange,
-    albumProviderFilter,
-    onAlbumProviderFilterChange,
-    providerFilterOptions,
-    albumQualityTierFilter,
-    onAlbumQualityTierFilterChange,
-    statusFilters,
-    onStatusFiltersChange,
-    showDownloadFilter,
-    showLockFilter,
     canToggleView,
     viewMode,
     onViewModeChange,
     className,
     mobileHiddenLabelClassName,
   } = props;
-  const showProviderFilters = selectedTab === "albums" || selectedTab === "tracks" || selectedTab === "videos";
-  const showQualityTierFilter = selectedTab === "albums" || selectedTab === "tracks";
 
   return (
     <div className={styles.compactActions}>
@@ -404,17 +402,7 @@ function LibraryControlActions(props: LibraryToolbarProps & { className?: string
         mobileHiddenLabelClassName={mobileHiddenLabelClassName}
       />
       <FilterMenu
-        libraryFilter={libraryFilter}
-        onLibraryFilterChange={onLibraryFilterChange}
-        providerFilter={showProviderFilters ? albumProviderFilter : undefined}
-        onProviderFilterChange={showProviderFilters ? onAlbumProviderFilterChange : undefined}
-        providerOptions={showProviderFilters ? providerFilterOptions : undefined}
-        qualityTierFilter={showQualityTierFilter ? albumQualityTierFilter : undefined}
-        onQualityTierFilterChange={showQualityTierFilter ? onAlbumQualityTierFilterChange : undefined}
-        statusFilters={statusFilters}
-        onStatusFiltersChange={onStatusFiltersChange}
-        showDownloadFilter={showDownloadFilter}
-        showLockFilter={showLockFilter}
+        groups={buildFilterGroups(props)}
         className={className}
         hideLabelOnMobile
       />

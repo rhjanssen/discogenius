@@ -1,19 +1,12 @@
 export interface StatusFilters {
-  // Monitoring status
   onlyMonitored: boolean;
   onlyUnmonitored: boolean;
-  // Lock status
   onlyLocked: boolean;
   onlyUnlocked: boolean;
-  // Download status
   onlyDownloaded: boolean;
   onlyNotDownloaded: boolean;
-  // Redundancy status (primary vs redundant)
-  onlyPrimary: boolean;
-  onlyRedundant: boolean;
 }
 
-// Default: no active filters = show everything except hidden
 export const defaultStatusFilters: StatusFilters = {
   onlyMonitored: true,
   onlyUnmonitored: false,
@@ -21,6 +14,16 @@ export const defaultStatusFilters: StatusFilters = {
   onlyUnlocked: false,
   onlyDownloaded: false,
   onlyNotDownloaded: false,
-  onlyPrimary: false,
-  onlyRedundant: false,
 };
+
+/** A pair with neither or both options on does not filter. */
+const allows = (only: boolean, onlyNot: boolean, state: boolean) => only === onlyNot || only === state;
+
+export function matchesStatusFilters(
+  filters: StatusFilters,
+  item: { monitored: boolean; locked: boolean; downloaded: boolean },
+): boolean {
+  return allows(filters.onlyMonitored, filters.onlyUnmonitored, item.monitored)
+    && allows(filters.onlyLocked, filters.onlyUnlocked, item.locked)
+    && allows(filters.onlyDownloaded, filters.onlyNotDownloaded, item.downloaded);
+}

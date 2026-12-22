@@ -3,26 +3,17 @@ import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { useQueueHistoryFeed } from "@/hooks/useQueueHistoryFeed";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
+import FilterMenu from "@/components/FilterMenu";
 import { QueueListSkeleton } from "@/components/ui/LoadingSkeletons";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CoverThumb } from "@/components/ui/CoverThumb";
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
     Button,
-    Menu,
-    MenuDivider,
-    MenuGroup,
-    MenuGroupHeader,
-    MenuItemCheckbox,
-    MenuList,
-    MenuPopover,
-    MenuTrigger,
     Tab,
     TabList,
     mergeClasses,
     Text,
-    tokens,
-    makeStyles,
 } from "@fluentui/react-components";
 import {
     ArrowClockwise24Regular,
@@ -31,8 +22,6 @@ import {
     ArrowClockwise24Filled,
     MusicNote224Filled,
     Video24Filled,
-    Filter24Regular,
-    Filter24Filled,
     History24Regular,
     History24Filled,
     bundleIcon,
@@ -64,13 +53,6 @@ const ArrowClockwise24 = bundleIcon(ArrowClockwise24Filled, ArrowClockwise24Regu
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const History24 = bundleIcon(History24Filled, History24Regular);
-const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
-
-const useFilterStyles = makeStyles({
-    activeTriggerButton: {
-        color: tokens.colorBrandForeground1,
-    },
-});
 
 type QueueHistoryMediaBadge = {
     kind: "album" | "track" | "video";
@@ -155,48 +137,6 @@ function renderHistoryStatusIndicator(
     return <QueuedStatusIcon size={24} aria-label="Waiting" />;
 }
 
-type FilterGroup = { name: string; label: string; options: ReadonlyArray<{ value: string; label: string }>; checked: string[] };
-
-function HistoryFilterMenu({ groups, onChange }: { groups: FilterGroup[]; onChange: (name: string, checked: string[]) => void }) {
-    const styles = useFilterStyles();
-    const activeCount = groups.reduce((count, group) => count + group.checked.length, 0);
-
-    return (
-        <Menu
-            checkedValues={Object.fromEntries(groups.map((group) => [group.name, group.checked]))}
-            onCheckedValueChange={(_event, data) => onChange(data.name, data.checkedItems)}
-        >
-            <MenuTrigger disableButtonEnhancement>
-                <Button
-                    className={activeCount > 0 ? styles.activeTriggerButton : undefined}
-                    appearance="subtle"
-                    icon={<Filter24 />}
-                    aria-label={`Filter history${activeCount > 0 ? ` (${activeCount})` : ""}`}
-                >
-                    {activeCount > 0 ? `Filter (${activeCount})` : "Filter"}
-                </Button>
-            </MenuTrigger>
-            <MenuPopover>
-                <MenuList>
-                    {groups.map((group, index) => (
-                        <Fragment key={group.name}>
-                            {index > 0 ? <MenuDivider /> : null}
-                            <MenuGroup>
-                                <MenuGroupHeader>{group.label}</MenuGroupHeader>
-                                {group.options.map((option) => (
-                                    <MenuItemCheckbox key={option.value} name={group.name} value={option.value}>
-                                        {option.label}
-                                    </MenuItemCheckbox>
-                                ))}
-                            </MenuGroup>
-                        </Fragment>
-                    ))}
-                </MenuList>
-            </MenuPopover>
-        </Menu>
-    );
-}
-
 const FILE_EVENT_OPTIONS: ReadonlyArray<{ value: FileHistoryEvent; label: string }> = [
     { value: "imported", label: "Added" },
     { value: "renamed", label: "Renamed" },
@@ -215,18 +155,32 @@ export default function HistoryPage() {
         <div className={styles.page}>
             <PageHeader
                 title="History"
-                actions={view === "files" ? (
-                    <HistoryFilterMenu
-                        groups={[{ name: "event", label: "Event", options: FILE_EVENT_OPTIONS, checked: fileEvents }]}
-                        onChange={(_name, checked) => setFileEvents(checked as FileHistoryEvent[])}
-                    />
-                ) : (
-                    <HistoryFilterMenu
-                        groups={[
-                            { name: "outcomes", label: "Outcome", options: QUEUE_HISTORY_OUTCOME_OPTIONS, checked: filters.outcomes },
-                            { name: "mediaKinds", label: "Library", options: QUEUE_HISTORY_MEDIA_KIND_OPTIONS, checked: filters.mediaKinds },
+                actions={(
+                    <FilterMenu
+                        groups={view === "files" ? [
+                            {
+                                name: "event",
+                                label: "Event",
+                                options: FILE_EVENT_OPTIONS,
+                                checked: fileEvents,
+                                onChange: (checked) => setFileEvents(checked as FileHistoryEvent[]),
+                            },
+                        ] : [
+                            {
+                                name: "outcomes",
+                                label: "Outcome",
+                                options: QUEUE_HISTORY_OUTCOME_OPTIONS,
+                                checked: filters.outcomes,
+                                onChange: (checked) => setFilters({ ...filters, outcomes: checked as QueueHistoryFilters["outcomes"] }),
+                            },
+                            {
+                                name: "mediaKinds",
+                                label: "Library",
+                                options: QUEUE_HISTORY_MEDIA_KIND_OPTIONS,
+                                checked: filters.mediaKinds,
+                                onChange: (checked) => setFilters({ ...filters, mediaKinds: checked as QueueHistoryFilters["mediaKinds"] }),
+                            },
                         ]}
-                        onChange={(name, checked) => setFilters((current) => ({ ...current, [name]: checked }))}
                     />
                 )}
             />

@@ -112,4 +112,26 @@ describe("LibraryToolbar", () => {
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
+
+  it("tells which filter is chosen, and passes on a new choice", () => {
+    const props = toolbarProps({
+      selectedTab: "albums",
+      libraryFilter: "spatial",
+      onAlbumProviderFilterChange: vi.fn(),
+      providerFilterOptions: [{ id: "tidal", name: "TIDAL" }],
+      albumProviderFilter: "tidal",
+    });
+    mocks.breakpoint = "expanded";
+    renderToolbar(props);
+    // Spatial, TIDAL and Monitored.
+    fireEvent.click(screen.getByLabelText("Filters (3)"));
+    expect(screen.getByRole("menuitemradio", { name: "Spatial only" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitemradio", { name: "All types" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Monitored" })).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Locked" }));
+    expect(props.onStatusFiltersChange).toHaveBeenCalledWith({ ...props.statusFilters, onlyLocked: true });
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "All providers" }));
+    expect(props.onAlbumProviderFilterChange).toHaveBeenCalledWith(undefined);
+  });
 });
