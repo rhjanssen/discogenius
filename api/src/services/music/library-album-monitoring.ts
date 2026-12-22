@@ -241,3 +241,38 @@ export function unmonitorAlbumInLibraries(
   }
   return removed;
 }
+
+/**
+ * Lock an Album against curation in these Libraries, or hand it back. Unlocking
+ * also releases the Editions the user chose by hand, so curation may choose
+ * again. Returns the number of monitored rows it changed; an unmonitored Album
+ * has nothing to protect.
+ */
+export function setAlbumLockInLibraries(
+  db: Database.Database,
+  libraryIds: readonly number[],
+  releaseGroupId: number,
+  locked: boolean,
+): number {
+  const [mode, decision, reason] = locked ? ["manual", "user", "user"] : ["auto", "curation", "curation"];
+  const updateAlbum = db.prepare(`
+    UPDATE LibraryAlbums
+    SET locked = ?, selection_mode = ?, decision = ?, reason = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE library_id = ? AND release_group_id = ?
+  `);
+  const releaseEditions = db.prepare(`
+    UPDATE LibraryEditions
+    SET selection_mode = 'auto', decision = 'curation', updated_at = CURRENT_TIMESTAMP
+    WHERE library_id = ?
+      AND edition_id IN (SELECT id FROM AlbumEditions WHERE release_group_id = ?)
+      AND (selection_mode = 'manual' OR decision = 'user')
+  `);
+  return db.transaction(() => {
+    let changed = 0;
+    for (const libraryId of libraryIds) {
+      changed += updateAlbum.run(Number(locked), mode, decision, reason, libraryId, releaseGroupId).changes;
+      if (!locked) releaseEditions.run(libraryId, releaseGroupId);
+    }
+    return changed;
+  })();
+}
