@@ -121,10 +121,10 @@ export function useFileActions(target: FileActionTarget, onDeleted: () => unknow
 
   return {
     actions: [
-      { key: "rename-files", label: busy === "rename" ? "Loading rename..." : "Rename files...", icon: <FolderSync24 />, disabled: busy === "rename", onClick: previewRename },
-      { key: "retag-files", label: busy === "retag" ? "Loading tags..." : "Write tags...", icon: <Tag24 />, disabled: busy === "retag", onClick: previewRetag },
-      { key: "strip-tags", label: "Strip tags...", icon: <TagDismiss24 />, disabled: busy === "strip", onClick: () => setOpenDialog("strip") },
-      { key: "delete-files", label: "Delete files...", icon: <Delete24 />, disabled: busy === "delete", onClick: () => setOpenDialog("delete") },
+      { key: "rename-files", label: busy === "rename" ? "Loading rename..." : "Rename files...", icon: <FolderSync24 />, disabled: busy !== null, onClick: previewRename },
+      { key: "retag-files", label: busy === "retag" ? "Loading tags..." : "Write tags...", icon: <Tag24 />, disabled: busy !== null, onClick: previewRetag },
+      { key: "strip-tags", label: "Strip tags...", icon: <TagDismiss24 />, disabled: busy !== null, onClick: () => setOpenDialog("strip") },
+      { key: "delete-files", label: "Delete files...", icon: <Delete24 />, disabled: busy !== null, onClick: () => setOpenDialog("delete") },
     ],
     dialogs: (
       <>

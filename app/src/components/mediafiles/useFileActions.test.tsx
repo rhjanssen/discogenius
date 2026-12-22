@@ -50,3 +50,13 @@ it("keeps the question open when deleting fails, so it can be tried again", asyn
   await waitFor(() => expect(screen.getByRole("button", { name: "Delete files" })).toBeEnabled());
   expect(onDeleted).not.toHaveBeenCalled();
 });
+
+it("starts no other file action while one is loading", async () => {
+  let finish = (_result: unknown) => {};
+  vi.spyOn(api, "getLibraryRenamePreview").mockReturnValue(new Promise((resolve) => { finish = resolve; }) as never);
+  fireEvent.click(screen.getByText("Rename files..."));
+  await waitFor(() => expect(screen.getByText("Write tags...")).toBeDisabled());
+  expect(screen.getByText("Delete files...")).toBeDisabled();
+  finish({ items: [] });
+  expect(await screen.findByRole("dialog", { name: "Preview Album Rename" })).toBeInTheDocument();
+});
