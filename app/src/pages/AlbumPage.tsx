@@ -9,11 +9,6 @@ import {
   Text,
   Title1,
   Title2,
-  Menu,
-  MenuTrigger,
-  MenuPopover,
-  MenuList,
-  MenuItem,
   Spinner,
   Dialog,
   DialogSurface,
@@ -24,9 +19,6 @@ import {
   Checkbox,
   makeStyles,
   tokens,
-  Overflow,
-  OverflowItem,
-  mergeClasses,
   Tab,
   TabList,
   createFocusOutlineStyle,
@@ -35,20 +27,20 @@ import { MediaCard } from "@/components/cards/MediaCard";
 import {
   ArrowDownload24Regular,
   Eye24Regular,
-  Info24Regular,
   Tag24Regular,
   MusicNote224Regular,
-  ChevronDown16Regular,
   FolderSync24Regular,
   Play24Regular,
   Play24Filled,
   ArrowDownload24Filled,
   Eye24Filled,
-  Info24Filled,
   Tag24Filled,
   MusicNote224Filled,
-  ChevronDown16Filled,
   FolderSync24Filled,
+  TagDismiss24Filled,
+  TagDismiss24Regular,
+  Delete24Filled,
+  Delete24Regular,
   bundleIcon
 } from "@fluentui/react-icons";
 import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
@@ -63,7 +55,6 @@ import {
   acquisitionPlanDisplayQuality,
   formatAcquisitionPlanCoverageSummary,
 } from "@/utils/acquisitionPlanCoverage";
-import { AppTooltip } from "@/components/ui/AppTooltip";
 import { ArtistPersona } from "@/components/ui/ArtistPersona";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
@@ -93,13 +84,9 @@ import { getAlbumRouteTrackTarget } from "@/utils/albumNavigation";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { formatDescriptiveTrackPosition } from "@/utils/trackPosition";
 import { readArtistViewMode, type ArtistViewMode } from "@/utils/artistViewMode";
-import {
-  compactDetailActionButtonStyles,
-  detailActionButtonRadiusStyles,
-  detailActionMobileOverflowItemStyles,
-  detailActionMobileOverflowRowStyles,
-} from "@/components/media/detailActionStyles";
-import { ActionOverflowMenu, type OverflowAction } from "@/components/overflow/ActionOverflowMenu";
+import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
+import { DetailActions, type DetailAction } from "@/components/media/DetailActions";
+import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { getAlbumMonitorActionPresentation } from "@/pages/album/albumMonitorAction";
 import {
   RenamePreviewDialog,
@@ -121,11 +108,11 @@ import { summarizeTrackFileSources } from "@/utils/sourceProvider";
 
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
-const Info24 = bundleIcon(Info24Filled, Info24Regular);
 const Tag24 = bundleIcon(Tag24Filled, Tag24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
-const ChevronDown16 = bundleIcon(ChevronDown16Filled, ChevronDown16Regular);
 const FolderSync24 = bundleIcon(FolderSync24Filled, FolderSync24Regular);
+const TagDismiss24 = bundleIcon(TagDismiss24Filled, TagDismiss24Regular);
+const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const Play24 = bundleIcon(Play24Filled, Play24Regular);
 
 function albumAssociatedVideoElementId(videoId: string): string {
@@ -144,92 +131,6 @@ const useStyles = makeStyles({
   stateShell: {
     width: "100%",
     alignSelf: "stretch",
-  },
-  header: {
-    position: "relative",
-    display: "flex",
-    alignItems: "flex-start",
-    boxSizing: "border-box",
-    padding: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalNone,
-    paddingBottom: tokens.spacingVerticalXS,
-    borderRadius: tokens.borderRadiusXLarge,
-    overflow: "hidden",
-    gap: tokens.spacingHorizontalM,
-    "@media (min-width: 768px)": {
-      padding: tokens.spacingHorizontalL,
-      paddingTop: tokens.spacingVerticalS,
-      paddingBottom: tokens.spacingVerticalS,
-      gap: tokens.spacingHorizontalXL,
-    },
-  },
-  headerContent: {
-    position: "relative",
-    zIndex: 1,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    gap: tokens.spacingVerticalS,
-    width: "100%",
-    textAlign: "center",
-    "@media (min-width: 768px)": {
-      flexDirection: "row",
-      alignItems: "stretch",
-      textAlign: "left",
-      gap: tokens.spacingHorizontalXL,
-    },
-  },
-  coverArt: {
-    // Mobile covers read small next to Title1; step up toward the desktop 220.
-    width: "200px",
-    height: "200px",
-    objectFit: "cover",
-    borderRadius: tokens.borderRadiusLarge,
-    boxShadow: tokens.shadow28,
-    flexShrink: 0,
-    "@media (min-width: 480px)": {
-      width: "220px",
-      height: "220px",
-    },
-    "@media (min-width: 768px)": {
-      width: "220px",
-      height: "220px",
-      boxShadow: tokens.shadow64,
-    },
-  },
-  coverPlaceholder: {
-    width: "200px",
-    height: "200px",
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackgroundAlpha2,
-    color: tokens.colorNeutralForeground4,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-    "@media (min-width: 480px)": {
-      width: "220px",
-      height: "220px",
-    },
-    "@media (min-width: 768px)": {
-      width: "220px",
-      height: "220px",
-    },
-  },
-  albumInfo: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    gap: tokens.spacingVerticalS,
-    minWidth: 0,
-    width: "100%",
-    alignItems: "center",
-    textAlign: "center",
-    "@media (min-width: 768px)": {
-      alignItems: "flex-start",
-      justifyContent: "flex-end",
-      textAlign: "left",
-    },
   },
   titleBlock: {
     display: "flex",
@@ -348,110 +249,6 @@ const useStyles = makeStyles({
     flexShrink: 0,
     borderRadius: tokens.borderRadiusCircular,
     backgroundColor: tokens.colorNeutralForeground2,
-  },
-  actions: {
-    display: "flex",
-    flexWrap: "nowrap",
-    justifyContent: "center",
-    width: "100%",
-    marginTop: tokens.spacingVerticalNone,
-    alignItems: "stretch",
-    ...detailActionMobileOverflowRowStyles,
-    "& > *": {
-      ...detailActionMobileOverflowItemStyles,
-    },
-    "@media (min-width: 768px)": {
-      justifyContent: "flex-start",
-      alignItems: "center",
-      gap: tokens.spacingHorizontalM,
-      marginTop: tokens.spacingVerticalNone,
-      flexWrap: "nowrap",
-      overflow: "visible",
-      paddingTop: tokens.spacingVerticalNone,
-      paddingBottom: tokens.spacingVerticalNone,
-      "& > *": {
-        flex: "0 0 auto",
-        minWidth: "auto",
-        maxWidth: "none",
-        flexShrink: 0,
-      },
-    },
-  },
-  // Secondary detail action
-  transparentButton: {
-    ...detailActionButtonRadiusStyles,
-  },
-  // Primary action button
-  primaryButton: {
-    ...detailActionButtonRadiusStyles,
-  },
-  actionButton: {
-    ...compactDetailActionButtonStyles,
-  },
-  // Two adjacent Buttons sharing one rounded frame. The wrapper owns hover
-  // shadow so the halves stay one unit. On mobile it fills one overflow slot.
-  splitDownload: {
-    display: "inline-flex",
-    alignItems: "stretch",
-    position: "relative",
-    borderRadius: tokens.borderRadiusXLarge,
-    minWidth: 0,
-    width: "100%",
-    transitionProperty: "box-shadow, transform",
-    transitionDuration: tokens.durationFast,
-    transitionTimingFunction: tokens.curveEasyEase,
-    "&:hover": {
-      boxShadow: tokens.shadow8,
-    },
-    "&:active": {
-      boxShadow: tokens.shadow2,
-    },
-    "& > *:last-child": {
-      flex: "0 0 auto",
-      alignSelf: "stretch",
-    },
-    "@media (min-width: 768px)": {
-      width: "auto",
-      flex: "0 0 auto",
-    },
-  },
-  splitDownloadPrimary: {
-    borderTopRightRadius: 0,
-    borderBottomRightRadius: 0,
-    flex: "1 1 0",
-    minWidth: 0,
-    maxWidth: "none",
-    "&:hover": {
-      boxShadow: "none",
-      transform: "none",
-    },
-    "&:active": {
-      boxShadow: "none",
-      transform: "none",
-    },
-  },
-  splitDownloadMenu: {
-    flex: "0 0 auto",
-    padding: tokens.spacingHorizontalNone,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "stretch",
-    borderTopLeftRadius: 0,
-    borderBottomLeftRadius: 0,
-    borderLeftColor: tokens.colorNeutralStroke2,
-    "& .fui-Button__icon": {
-      marginLeft: "0",
-      marginRight: "0",
-    },
-    "&:hover": {
-      boxShadow: "none",
-      transform: "none",
-    },
-    "&:active": {
-      boxShadow: "none",
-      transform: "none",
-    },
   },
   metaAttribution: {
     marginTop: tokens.spacingVerticalXS,
@@ -578,59 +375,6 @@ const useStyles = makeStyles({
   },
   lockColorRed: {
     color: tokens.colorPaletteRedForeground1,
-  },
-  // Cover overlay for hover info
-  coverContainer: {
-    position: "relative",
-    flexShrink: 0,
-    alignSelf: "center",
-    display: "inline-flex",
-    lineHeight: 0,
-    width: "fit-content",
-    maxWidth: "100%",
-    overflow: "hidden",
-    borderRadius: tokens.borderRadiusLarge,
-    "@media (min-width: 768px)": {
-      alignSelf: "flex-start",
-    },
-  },
-  coverOverlay: {
-    position: "absolute",
-    right: tokens.spacingHorizontalS,
-    bottom: tokens.spacingVerticalS,
-    width: "36px",
-    height: "36px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 0,
-    color: "white",
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
-    border: `1px solid ${tokens.colorNeutralStrokeOnBrand2}`,
-    borderRadius: tokens.borderRadiusCircular,
-    opacity: 0.82,
-    transition: `opacity ${tokens.durationNormal} ${tokens.curveEasyEase}`,
-    cursor: "pointer",
-    "&:hover": {
-      opacity: 1,
-    },
-    "&:focus-visible": {
-      opacity: 1,
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: "2px",
-    },
-    "@media (prefers-reduced-motion: reduce)": {
-      transitionDuration: "0.01ms",
-    },
-    "@media (forced-colors: active)": {
-      color: "ButtonText",
-      backgroundColor: "ButtonFace",
-      border: "1px solid ButtonText",
-    },
-  },
-  coverInfoIcon: {
-    color: "inherit",
-    fontSize: "28px",
   },
 });
 
@@ -1547,29 +1291,40 @@ const AlbumPage = () => {
     }
   };
 
-  const albumActions: OverflowAction[] = [
-    { key: 'monitor', label: monitorAction.label, disabled: monitorAction.disabled, onClick: handleToggleMonitor },
-    ...(album?.decision_action === "back_to_automatic"
-      ? [{ key: 'automatic', label: 'Back to automatic', disabled: false, onClick: () => void handleBackToAutomatic() }]
-      : []),
+  const actions: DetailAction[] = [
     {
-      key: 'download',
-      // Say how many editions this queues. It is not the selected tab.
-      label: downloadingAlbum
-        ? 'Adding...'
-        : queuedEditions.length > 1
-          ? `Download all ${queuedEditions.length} editions`
-          : 'Download monitored edition',
+      key: "monitor",
+      label: monitorAction.label,
+      icon: <Eye24 />,
+      primary: !isMonitored,
+      tooltip: monitorAction.tooltip,
+      disabled: monitorAction.disabled,
+      onClick: handleToggleMonitor,
+    },
+    {
+      key: "download",
+      label: downloadButtonLabel,
+      icon: <ArrowDownload24 />,
+      tooltip: hasAnyProviderOffer ? downloadScopeDescription : missingOfferDescription,
       disabled: downloadingAlbum || !hasAnyProviderOffer,
       onClick: handleDownloadPrimary,
     },
-    ...(album?.stereo_provider_id ? [{ key: 'download-stereo', label: 'Download stereo', disabled: downloadingAlbum, onClick: () => handleDownloadAlbum('stereo') }] : []),
-    ...(album?.spatial_provider_id ? [{ key: 'download-spatial', label: 'Download spatial', disabled: downloadingAlbum, onClick: () => handleDownloadAlbum('spatial') }] : []),
-    { key: 'rename-files', label: renameApplying ? 'Loading rename...' : 'Preview Rename', disabled: renameApplying, onClick: openRenamePreview },
-    { key: 'retag-files', label: retagApplying ? 'Loading tags...' : 'Write Tags', disabled: retagApplying, onClick: openRetagPreview },
-    { key: 'strip-tags', label: stripTagsApplying ? 'Queueing…' : 'Strip Tags…', disabled: stripTagsApplying, onClick: () => setStripTagsOpen(true) },
-    { key: 'delete-files', label: 'Delete files…', disabled: deleteFilesApplying, onClick: () => setDeleteFilesOpen(true) },
   ];
+
+  const menuActions: OverflowAction[] = [
+    ...(hasStereoOffer && hasSpatialOffer ? [
+      { key: "download-stereo", label: "Download stereo only", icon: <ArrowDownload24 />, disabled: downloadingAlbum, onClick: () => handleDownloadAlbum("stereo") },
+      { key: "download-spatial", label: "Download spatial only", icon: <ArrowDownload24 />, disabled: downloadingAlbum, onClick: () => handleDownloadAlbum("spatial") },
+    ] : []),
+    { key: "rename-files", label: renameApplying ? "Loading rename..." : "Rename files...", icon: <FolderSync24 />, disabled: renameApplying, onClick: openRenamePreview },
+    { key: "retag-files", label: retagApplying ? "Loading tags..." : "Write tags...", icon: <Tag24 />, disabled: retagApplying, onClick: openRetagPreview },
+    { key: "strip-tags", label: "Strip tags...", icon: <TagDismiss24 />, disabled: stripTagsApplying, onClick: () => setStripTagsOpen(true) },
+    { key: "delete-files", label: "Delete files...", icon: <Delete24 />, disabled: deleteFilesApplying, onClick: () => setDeleteFilesOpen(true) },
+  ];
+
+  const hasCoverFile = (album?.files || []).some(
+    (file: any) => ["cover", "image", "video_cover"].includes(file.file_type),
+  );
 
   /** Open track info dialog */
   const showIngestSkeleton = Boolean(activity?.scanning) && tracks.length === 0;
@@ -1705,240 +1460,90 @@ const AlbumPage = () => {
             </DialogBody>
           </DialogSurface>
         </Dialog>
-        {/* Header Section */}
-        <div className={styles.header}>
-          <div className={styles.headerContent}>
-            {/* Cover art with optional info overlay for local covers */}
-            {(() => {
-              const coverFiles = (album.files || []).filter(
-                (f: any) => f.file_type === 'cover' || f.file_type === 'image' || f.file_type === 'video_cover'
-              );
-              const hasCoverFile = coverFiles.length > 0;
-              return (
-                <div className={styles.coverContainer}>
-                  {albumArtworkUrl ? (
-                    <img
-                      key={albumArtworkUrl}
-                      {...ultraBlurHeroProps}
-                      src={albumArtworkUrl}
-                      alt=""
-                      className={styles.coverArt}
-                      onError={() => setCoverImageFailed(true)}
-                    />
-                  ) : (
-                    <div className={styles.coverPlaceholder}>
-                      <MusicNote224 />
-                    </div>
-                  )}
-                  {hasCoverFile && (
-                    <AppTooltip content="Artwork info" relationship="label">
-                      <button
-                        type="button"
-                        className={styles.coverOverlay}
-                        onClick={() => setCoverInfoOpen(true)}
-                        aria-label={`Artwork information for ${album.title}`}
-                      >
-                        <Info24 className={styles.coverInfoIcon} />
-                      </button>
-                    </AppTooltip>
-                  )}
-                </div>
-              );
-            })()}
-            <div className={styles.albumInfo}>
-              <div className={styles.titleBlock}>
-                <div className={styles.artistInfo}>
-                  {renderAlbumArtists()}
-                </div>
-                <Title1 as="h1" className={styles.albumTitle}>{album.title}</Title1>
-              </div>
+        <DetailHeader
+          artwork={
+            <DetailArtwork
+              image={albumArtworkUrl
+                ? { ...ultraBlurHeroProps, src: albumArtworkUrl, onError: () => setCoverImageFailed(true) }
+                : null}
+              fallback={<MusicNote224 />}
+              onInfo={hasCoverFile ? () => setCoverInfoOpen(true) : undefined}
+              infoLabel={`Artwork information for ${album.title}`}
+            />
+          }
+        >
+          <div className={styles.titleBlock}>
+            <div className={styles.artistInfo}>
+              {renderAlbumArtists()}
+            </div>
+            <Title1 as="h1" className={styles.albumTitle}>{album.title}</Title1>
+          </div>
 
-              <div className={styles.metadata}>
-                {/* Provider+quality pills sit in the middle; the year/track/
-                    duration facts go on the bottom row (column on mobile). */}
-                {headerPlanOffers.length > 0 ? (
-                  <div className={styles.metadataBadges}>
-                    <ProviderQualityRow
-                      size="medium"
-                      offers={headerPlanOffers}
-                    />
-                  </div>
-                ) : headerQualityBadges.length > 0 ? (
-                  <div className={styles.metadataBadges}>
-                    {headerQualityBadges.map((badge) => (
-                      <QualityBadge key={badge.key} quality={badge.quality} />
-                    ))}
-                  </div>
-                ) : null}
-                <div className={styles.metadataFacts}>
-                  <Text>{album.release_date ? new Date(album.release_date).getFullYear() : "—"}</Text>
+          <div className={styles.metadata}>
+            {/* Provider+quality pills sit in the middle; the year/track/
+                duration facts go on the bottom row (column on mobile). */}
+            {headerPlanOffers.length > 0 ? (
+              <div className={styles.metadataBadges}>
+                <ProviderQualityRow
+                  size="medium"
+                  offers={headerPlanOffers}
+                />
+              </div>
+            ) : headerQualityBadges.length > 0 ? (
+              <div className={styles.metadataBadges}>
+                {headerQualityBadges.map((badge) => (
+                  <QualityBadge key={badge.key} quality={badge.quality} />
+                ))}
+              </div>
+            ) : null}
+            <div className={styles.metadataFacts}>
+              <Text>{album.release_date ? new Date(album.release_date).getFullYear() : "—"}</Text>
+              <div className={styles.metadataSeparator} />
+              {/* Counts describe only the edition currently on screen. */}
+              {isEditionTrackListLoading ? (
+                <Text>Loading tracks…</Text>
+              ) : editionTrackListError ? (
+                <Text>Tracks unavailable</Text>
+              ) : (
+                <>
+                  <Text>{visibleTracks.length} Tracks</Text>
                   <div className={styles.metadataSeparator} />
-                  {/* Counts describe only the edition currently on screen. */}
-                  {isEditionTrackListLoading ? (
-                    <Text>Loading tracks…</Text>
-                  ) : editionTrackListError ? (
-                    <Text>Tracks unavailable</Text>
-                  ) : (
-                    <>
-                      <Text>{visibleTracks.length} Tracks</Text>
-                      <div className={styles.metadataSeparator} />
-                      <Text>
-                        {formatDurationSeconds(visibleTracks.reduce((acc, t) => acc + t.duration, 0))}
-                      </Text>
-                    </>
-                  )}
-                  {hasSpatialOffer && !hasStereoOffer && (
-                    <>
-                      <div className={styles.metadataSeparator} />
-                      <Text weight="semibold">Dolby Atmos only</Text>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Album Review Section */}
-              {(() => {
-                const reviewText = (album as any).review ?? (album as any).review_text ?? null;
-                const reviewAttribution = formatMetadataAttribution(
-                  (album as any).review_source,
-                  (album as any).review_last_updated
-                );
-                if (!reviewText) return null;
-
-                return (
-                  <ExpandableMetadataBlock
-                    content={parseWimpLinks(reviewText, navigate)}
-                    attribution={reviewAttribution}
-                    expanded={reviewExpanded}
-                    onToggle={() => setReviewExpanded(!reviewExpanded)}
-                    preserveWhitespace
-                  />
-                );
-              })()}
-
-              <Overflow minimumVisible={3}>
-                <div className={styles.actions}>
-                  <OverflowItem id="monitor" priority={3}>
-                    <AppTooltip
-                      content={monitorAction.tooltip}
-                      relationship="description"
-                    >
-                      <Button
-                        appearance={isMonitored ? "subtle" : "primary"}
-                        icon={<Eye24 />}
-                        onClick={handleToggleMonitor}
-                        disabled={monitorAction.disabled}
-                        className={mergeClasses(
-                          styles.actionButton,
-                          isMonitored ? styles.transparentButton : styles.primaryButton
-                        )}
-                      >
-                        {monitorAction.label}
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  {(album?.decision_label || album?.decision_action === "back_to_automatic") && (
-                    <OverflowItem id="decision" priority={2}>
-                      <div className={styles.actions}>
-                        {album.decision_label && <Text>{album.decision_label}</Text>}
-                        {album.decision_action === "back_to_automatic" && (
-                          <Button
-                            appearance="subtle"
-                            onClick={() => void handleBackToAutomatic()}
-                            className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                          >
-                            Back to automatic
-                          </Button>
-                        )}
-                      </div>
-                    </OverflowItem>
-                  )}
-
-                  {/* Download Button */}
-                  <OverflowItem id="download" priority={1}>
-                    {hasStereoOffer && hasSpatialOffer ? (
-                      <div className={styles.splitDownload}>
-                        <AppTooltip content={`${downloadScopeDescription} in stereo and spatial audio`} relationship="label">
-                          <Button
-                            icon={<ArrowDownload24 />}
-                            appearance="subtle"
-                            onClick={handleDownloadPrimary}
-                            disabled={downloadingAlbum}
-                            className={mergeClasses(styles.actionButton, styles.transparentButton, styles.splitDownloadPrimary)}
-                          >
-                            {downloadButtonLabel}
-                          </Button>
-                        </AppTooltip>
-                        <Menu>
-                          <MenuTrigger disableButtonEnhancement>
-                            <Button
-                              appearance="subtle"
-                              size="small"
-                              aria-label="Choose download version"
-                              icon={<ChevronDown16 />}
-                              disabled={downloadingAlbum}
-                              className={mergeClasses(styles.transparentButton, styles.splitDownloadMenu)}
-                            />
-                          </MenuTrigger>
-                          <MenuPopover>
-                            <MenuList>
-                              <MenuItem onClick={() => handleDownloadAlbum()}>Download all monitored editions in stereo and spatial</MenuItem>
-                              <MenuItem onClick={() => handleDownloadAlbum('stereo')}>Download all monitored editions in stereo</MenuItem>
-                              <MenuItem onClick={() => handleDownloadAlbum('spatial')}>Download all monitored editions in spatial</MenuItem>
-                            </MenuList>
-                          </MenuPopover>
-                        </Menu>
-                      </div>
-                    ) : (
-                      <AppTooltip content={hasAnyProviderOffer ? downloadScopeDescription : missingOfferDescription} relationship="label">
-                        <Button
-                          icon={<ArrowDownload24 />}
-                          appearance="subtle"
-                          onClick={handleDownloadPrimary}
-                          disabled={downloadingAlbum || !hasAnyProviderOffer}
-                          className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                        >
-                          {downloadButtonLabel}
-                        </Button>
-                      </AppTooltip>
-                    )}
-                  </OverflowItem>
-
-                  <OverflowItem id="rename-files" priority={0}>
-                    <AppTooltip content="Preview album file renames" relationship="label">
-                      <Button
-                        appearance="subtle"
-                        icon={renameApplying ? <Spinner size="tiny" /> : <FolderSync24 />}
-                        onClick={openRenamePreview}
-                        disabled={renameApplying}
-                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                      >
-                        Rename
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  <OverflowItem id="retag-files" priority={0}>
-                    <AppTooltip content="Preview album metadata tag changes" relationship="label">
-                      <Button
-                        appearance="subtle"
-                        icon={retagApplying ? <Spinner size="tiny" /> : <Tag24 />}
-                        onClick={openRetagPreview}
-                        disabled={retagApplying}
-                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                      >
-                        Tags
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  <ActionOverflowMenu actions={albumActions} className={mergeClasses(styles.actionButton, styles.transparentButton)} />
-                </div>
-              </Overflow>
+                  <Text>
+                    {formatDurationSeconds(visibleTracks.reduce((acc, t) => acc + t.duration, 0))}
+                  </Text>
+                </>
+              )}
+              {hasSpatialOffer && !hasStereoOffer && (
+                <>
+                  <div className={styles.metadataSeparator} />
+                  <Text weight="semibold">Dolby Atmos only</Text>
+                </>
+              )}
             </div>
           </div>
-        </div>
+
+          {/* Album Review Section */}
+          {(() => {
+            const reviewText = (album as any).review ?? (album as any).review_text ?? null;
+            const reviewAttribution = formatMetadataAttribution(
+              (album as any).review_source,
+              (album as any).review_last_updated
+            );
+            if (!reviewText) return null;
+
+            return (
+              <ExpandableMetadataBlock
+                content={parseWimpLinks(reviewText, navigate)}
+                attribution={reviewAttribution}
+                expanded={reviewExpanded}
+                onToggle={() => setReviewExpanded(!reviewExpanded)}
+                preserveWhitespace
+              />
+            );
+          })()}
+
+          <DetailActions actions={actions} menuActions={menuActions} />
+        </DetailHeader>
 
         {/* Editions Summary Bar */}
         <EditionsSummaryBar

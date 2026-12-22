@@ -22,8 +22,6 @@ import {
   MenuItemRadio,
   makeStyles,
   tokens,
-  Overflow,
-  OverflowItem,
   mergeClasses,
 } from "@fluentui/react-components";
 import {
@@ -38,8 +36,9 @@ import {
   AppsListDetail24Regular,
   TextBulletListLtr24Regular,
   Play24Regular,
-  Info24Regular,
   Tag24Regular,
+  TagDismiss24Regular,
+  Delete24Regular,
   ArrowSortDownLines24Regular,
   FolderSync24Regular,
   ArrowSync24Filled,
@@ -53,8 +52,9 @@ import {
   AppsListDetail24Filled,
   TextBulletListLtr24Filled,
   Play24Filled,
-  Info24Filled,
   Tag24Filled,
+  TagDismiss24Filled,
+  Delete24Filled,
   ArrowSortDownLines24Filled,
   FolderSync24Filled,
   bundleIcon
@@ -92,18 +92,12 @@ import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumPath, navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { navigateToVideo } from "@/utils/videoNavigation";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
-import {
-  compactDetailActionButtonStyles,
-  detailActionButtonRadiusStyles,
-  detailActionMobileOverflowItemStyles,
-  detailActionMobileOverflowRowStyles,
-} from "@/components/media/detailActionStyles";
-import { ActionOverflowMenu, type OverflowAction } from "@/components/overflow/ActionOverflowMenu";
-import { buildArtistOverflowActions } from "@/pages/artist/artistOverflowActions";
+import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
+import { DetailActions, useDetailActionButtonClass, type DetailAction } from "@/components/media/DetailActions";
+import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { DataGrid } from "@/components/DataGrid";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { QualityBadge } from "@/components/ui/QualityBadge";
-import { AppTooltip } from "@/components/ui/AppTooltip";
 import { albumSelectedQualityOffers } from "@/utils/albumSelectedQualityOffers";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
 import { useAlbumTableColumns } from "@/components/library/useAlbumTableColumns";
@@ -139,8 +133,9 @@ const Grid24 = bundleIcon(Grid24Filled, Grid24Regular);
 const AppsListDetail24 = bundleIcon(AppsListDetail24Filled, AppsListDetail24Regular);
 const TextBulletListLtr24 = bundleIcon(TextBulletListLtr24Filled, TextBulletListLtr24Regular);
 const Play24 = bundleIcon(Play24Filled, Play24Regular);
-const Info24 = bundleIcon(Info24Filled, Info24Regular);
 const Tag24 = bundleIcon(Tag24Filled, Tag24Regular);
+const TagDismiss24 = bundleIcon(TagDismiss24Filled, TagDismiss24Regular);
+const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDownLines24Regular);
 const FolderSync24 = bundleIcon(FolderSync24Filled, FolderSync24Regular);
 
@@ -157,132 +152,10 @@ const useStyles = makeStyles({
     width: "100%",
     alignSelf: "stretch",
   },
-  header: {
-    position: "relative",
-    display: "flex",
-    alignItems: "flex-start",
-    boxSizing: "border-box",
-    padding: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalNone,
-    paddingBottom: tokens.spacingVerticalXS,
-    borderRadius: tokens.borderRadiusXLarge,
-    overflow: "hidden",
-    gap: tokens.spacingHorizontalM,
-    "@media (min-width: 768px)": {
-      padding: tokens.spacingHorizontalL,
-      paddingTop: tokens.spacingVerticalS,
-      paddingBottom: tokens.spacingVerticalS,
-      gap: tokens.spacingHorizontalXL,
-    },
-  },
   modules: {
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalL,
-  },
-  headerContent: {
-    position: "relative",
-    zIndex: 1,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    gap: tokens.spacingVerticalS,
-    width: "100%",
-    textAlign: "center",
-    "@media (min-width: 768px)": {
-      flexDirection: "row",
-      alignItems: "stretch",
-      textAlign: "left",
-      gap: tokens.spacingHorizontalXL,
-    },
-  },
-  artistImage: {
-    // Match album-header mobile presence more closely (was 120 / 160).
-    width: "160px",
-    height: "160px",
-    borderRadius: tokens.borderRadiusCircular,
-    objectFit: "cover",
-    boxShadow: tokens.shadow28,
-    flexShrink: 0,
-    "@media (min-width: 480px)": {
-      width: "180px",
-      height: "180px",
-    },
-    "@media (min-width: 768px)": {
-      width: "200px",
-      height: "200px",
-      boxShadow: tokens.shadow64,
-    },
-  },
-  artistImageShell: {
-    position: "relative",
-    flexShrink: 0,
-    alignSelf: "center",
-    display: "inline-flex",
-    lineHeight: 0,
-    width: "fit-content",
-    maxWidth: "100%",
-    overflow: "hidden",
-    borderRadius: tokens.borderRadiusCircular,
-    "@media (min-width: 768px)": {
-      alignSelf: "flex-start",
-    },
-  },
-  artistImageOverlay: {
-    position: "absolute",
-    right: tokens.spacingHorizontalS,
-    bottom: tokens.spacingVerticalS,
-    width: "36px",
-    height: "36px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
-    border: `1px solid ${tokens.colorNeutralStrokeOnBrand2}`,
-    borderRadius: tokens.borderRadiusCircular,
-    opacity: 0.82,
-    transition: `opacity ${tokens.durationNormal} ${tokens.curveEasyEase}`,
-    cursor: "pointer",
-    "&:hover": {
-      opacity: 1,
-    },
-    "&:focus-visible": {
-      opacity: 1,
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: "2px",
-    },
-    "@media (prefers-reduced-motion: reduce)": {
-      transitionDuration: "0.01ms",
-    },
-    "@media (forced-colors: active)": {
-      color: "ButtonText",
-      backgroundColor: "ButtonFace",
-      border: "1px solid ButtonText",
-    },
-  },
-  artworkInfoIcon: {
-    color: "white",
-    fontSize: "32px",
-    "@media (forced-colors: active)": {
-      color: "ButtonText",
-    },
-  },
-  artistInfo: {
-    display: "flex",
-    flexDirection: "column",
-    // Section rhythm (title block → actions). Name↔bio lives in titleBlock.
-    gap: tokens.spacingVerticalS,
-    minWidth: 0,
-    width: "100%",
-    alignItems: "center",
-    textAlign: "center",
-    "@media (min-width: 768px)": {
-      flex: 1,
-      alignItems: "flex-start",
-      justifyContent: "flex-end",
-      textAlign: "left",
-      gap: tokens.spacingVerticalM,
-    },
   },
   titleBlock: {
     display: "flex",
@@ -312,84 +185,6 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase200,
     lineHeight: tokens.lineHeightBase200,
   },
-  actions: {
-    display: "flex",
-    flexWrap: "nowrap",
-    justifyContent: "center",
-    width: "100%",
-    ...detailActionMobileOverflowRowStyles,
-    marginTop: tokens.spacingVerticalNone,
-    scrollMarginTop: "72px",
-    alignItems: "stretch",
-    "& > *": {
-      ...detailActionMobileOverflowItemStyles,
-    },
-    "@media (min-width: 768px)": {
-      justifyContent: "flex-start",
-      alignItems: "center",
-      gap: tokens.spacingHorizontalM,
-      marginTop: tokens.spacingVerticalNone,
-      flexWrap: "nowrap",
-      overflow: "visible",
-      paddingTop: tokens.spacingVerticalNone,
-      paddingBottom: tokens.spacingVerticalNone,
-      "& > *": {
-        flex: "0 0 auto",
-        minWidth: "auto",
-        maxWidth: "none",
-        flexShrink: 0,
-      },
-    },
-  },
-  // Secondary detail action
-  transparentButton: {
-    ...detailActionButtonRadiusStyles,
-  },
-  // Primary action button (Monitor when not monitored, Scan when not scanned)
-  primaryButton: {
-    ...detailActionButtonRadiusStyles,
-  },
-  actionButton: {
-    ...compactDetailActionButtonStyles,
-  },
-  actionOverflowItem: {
-    display: "flex",
-    minWidth: 0,
-    width: "100%",
-    alignItems: "stretch",
-    "& > *": {
-      flex: "1 1 auto",
-      minWidth: 0,
-      width: "100%",
-    },
-    "@media (min-width: 768px)": {
-      width: "auto",
-      flex: "0 0 auto",
-      "& > *": {
-        flex: "0 0 auto",
-        width: "auto",
-        minWidth: "auto",
-      },
-    },
-  },
-  filterViewDesktop: {
-    display: "none",
-    "@media (min-width: 1280px)": {
-      display: "flex",
-      gap: tokens.spacingHorizontalS,
-      alignItems: "center",
-      marginLeft: "auto",
-      flexShrink: 0,
-    },
-  },
-  filterViewMobile: {
-    display: "flex",
-    gap: tokens.spacingHorizontalXS,
-    alignItems: "center",
-    "@media (min-width: 1280px)": {
-      display: "none",
-    },
-  },
   section: {
     display: "flex",
     flexDirection: "column",
@@ -397,7 +192,12 @@ const useStyles = makeStyles({
   },
   sectionHeader: {
     display: "flex",
+    flexWrap: "wrap",
     justifyContent: "space-between",
+    alignItems: "center",
+  },
+  sectionControls: {
+    display: "flex",
     alignItems: "center",
   },
   grid: {
@@ -532,6 +332,7 @@ function readArtistFilterPrefs(artistId: string | undefined): ArtistPageFilterPr
 
 const ArtistPage = () => {
   const styles = useStyles();
+  const detailActionButtonClass = useDetailActionButtonClass();
   const cardStyles = useCardStyles();
   const { artistId } = useParams<{ artistId: string }>();
   const navigate = useNavigate();
@@ -623,7 +424,7 @@ const ArtistPage = () => {
     { key: "grid" as const, label: "Grid", icon: <Grid24 /> },
     { key: "list" as const, label: "List", icon: <TextBulletListLtr24 /> },
   ]), []);
-  const renderViewModeMenu = useCallback((className?: string) => {
+  const renderViewModeMenu = useCallback(() => {
     const current = viewModeOptions.find((option) => option.key === viewMode) ?? viewModeOptions[0];
     return (
       <Menu
@@ -634,7 +435,6 @@ const ArtistPage = () => {
           <Button
             appearance="subtle"
             icon={current.icon}
-            className={className}
             title="Change layout"
             aria-label={`Layout: ${current.label}`}
           >
@@ -1330,10 +1130,11 @@ const ArtistPage = () => {
     });
   }, [libraryFilter, statusFilters]);
 
-  const mobileFilterViewRendered = useRef(false);
+  // Rendered in the header of the first visible section.
+  const sectionControlsClaimed = useRef(false);
 
-  const renderMobileFilterView = () => (
-    <div className={styles.filterViewMobile}>
+  const renderSectionControls = () => (
+    <div className={styles.sectionControls}>
       <FilterMenu
         libraryFilter={libraryFilter}
         onLibraryFilterChange={setLibraryFilter}
@@ -1341,15 +1142,14 @@ const ArtistPage = () => {
         onStatusFiltersChange={setStatusFilters}
         showDownloadFilter={true}
         showLockFilter={true}
-        className={mergeClasses(styles.actionButton, styles.transparentButton)}
       />
-      {renderViewModeMenu(mergeClasses(styles.actionButton, styles.transparentButton))}
+      {renderViewModeMenu()}
     </div>
   );
 
   const claimFirstVisible = () => {
-    if (mobileFilterViewRendered.current) return false;
-    mobileFilterViewRendered.current = true;
+    if (sectionControlsClaimed.current) return false;
+    sectionControlsClaimed.current = true;
     return true;
   };
 
@@ -1374,7 +1174,7 @@ const ArtistPage = () => {
         <div key={`${module.type}-${module.title}`} className={styles.section}>
           <div className={styles.sectionHeader}>
             <Title2 as="h2">{module.title}</Title2>
-            {isFirst && renderMobileFilterView()}
+            {isFirst && renderSectionControls()}
             {filteredCount > COLLAPSED_TOP_TRACK_COUNT && (
               <Button
                 appearance="subtle"
@@ -1416,7 +1216,7 @@ const ArtistPage = () => {
         <div key={`${module.type}-${module.title}`} className={styles.section}>
           <div className={styles.sectionHeader}>
             <Title2 as="h2">{module.title}</Title2>
-            {isFirst && renderMobileFilterView()}
+            {isFirst && renderSectionControls()}
           </div>
           <div
             ref={viewMode === "carousel" ? videoCarouselRef : undefined}
@@ -1494,7 +1294,7 @@ const ArtistPage = () => {
       <div key={`${module.type}-${module.title}`} className={styles.section}>
         <div className={styles.sectionHeader}>
           <Title2 as="h2">{module.title}</Title2>
-          {isFirst && renderMobileFilterView()}
+          {isFirst && renderSectionControls()}
         </div>
         {viewMode === 'list' && !isArtistModule && !isVideoModule ? renderListView() : renderGridOrCarousel()}
       </div>
@@ -1634,30 +1434,90 @@ const ArtistPage = () => {
       : !hasProviderMatchedItems
         ? 'No provider offers are matched yet'
       : 'Download missing releases';
-  const scanActionTitle = 'Refresh & Scan';
 
-  const artistActions: OverflowAction[] = buildArtistOverflowActions(
-    {
-      isMonitored,
-      isScanBusy,
-      isCurateBusy,
-      hasAlbums,
-      downloadActionDisabled,
-      renameApplying,
-      retagApplying,
-      stripTagsApplying,
-      deleteFilesApplying,
-    },
-    {
-      syncArtist,
-      curateArtist,
-      startDownloads,
-      openRenamePreview,
-      openRetagPreview,
-      openStripTags: () => setStripTagsOpen(true),
-      openDeleteFiles: () => setDeleteFilesOpen(true),
-    },
+  const monitorMenu = (
+    <Menu>
+      <MenuTrigger disableButtonEnhancement>
+        <Button
+          appearance="subtle"
+          icon={isPaused ? <Pause24 /> : <Eye24 />}
+          disabled={artistLibraryActionBusy}
+          className={detailActionButtonClass}
+        >
+          {isPaused ? "Paused" : "Monitored"}
+        </Button>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          {isPaused ? (
+            <MenuItem icon={<Eye24 />} onClick={() => void applyArtistLibraryChange("policy", "all")}>
+              All eligible releases
+            </MenuItem>
+          ) : (
+            <MenuItem icon={<Pause24 />} onClick={() => void applyArtistLibraryChange("policy", "none")}>
+              Pause
+            </MenuItem>
+          )}
+          <MenuItem icon={<Eye24 />} onClick={() => void applyArtistLibraryChange("policy", "new")}>
+            Only new releases
+          </MenuItem>
+          <MenuItem icon={<EyeOff24 />} onClick={() => void applyArtistLibraryChange("unmonitor")}>
+            Unmonitor
+          </MenuItem>
+        </MenuList>
+      </MenuPopover>
+    </Menu>
   );
+
+  const actions: DetailAction[] = [
+    {
+      key: "monitor",
+      label: "Monitor",
+      icon: <Eye24 />,
+      primary: true,
+      tooltip: "Add to library and monitor",
+      disabled: artistLibraryActionBusy,
+      onClick: () => void applyArtistLibraryChange("monitor", "all"),
+      control: isMonitored ? monitorMenu : undefined,
+    },
+    {
+      key: "refresh-scan",
+      label: isScanBusy ? "Scanning..." : "Refresh & Scan",
+      icon: isScanBusy ? <Spinner size="tiny" /> : <ArrowSync24 />,
+      primary: isMonitored && !hasBeenScanned,
+      disabled: isScanBusy,
+      onClick: syncArtist,
+    },
+    {
+      key: "curate",
+      label: isCurateBusy ? "Running..." : "Curate",
+      icon: isCurateBusy ? <Spinner size="tiny" /> : <ArrowSortDownLines24 />,
+      tooltip: !isMonitored
+        ? "Monitor this artist to curate its library"
+        : !hasAlbums
+          ? "Refresh & Scan first"
+          : isScanBusy
+            ? "Wait for scan to finish"
+            : "Choose the editions to keep",
+      disabled: !isMonitored || isCurateBusy || isScanBusy || !hasAlbums,
+      onClick: curateArtist,
+    },
+    {
+      key: "download-missing",
+      label: "Download Missing",
+      icon: <ArrowDownload24 />,
+      tooltip: downloadActionTitle,
+      disabled: downloadActionDisabled,
+      onClick: startDownloads,
+    },
+  ];
+
+  const menuActions: OverflowAction[] = [
+    { key: "rename-files", label: renameApplying ? "Loading rename..." : "Rename files...", icon: <FolderSync24 />, disabled: renameApplying, onClick: openRenamePreview },
+    { key: "retag-files", label: retagApplying ? "Loading tags..." : "Write tags...", icon: <Tag24 />, disabled: retagApplying, onClick: openRetagPreview },
+    { key: "strip-tags", label: "Strip tags...", icon: <TagDismiss24 />, disabled: stripTagsApplying, onClick: () => setStripTagsOpen(true) },
+    { key: "delete-files", label: "Delete files...", icon: <Delete24 />, disabled: deleteFilesApplying, onClick: () => setDeleteFilesOpen(true) },
+  ];
 
   const handleDeleteArtistFiles = async () => {
     if (!artistId) return;
@@ -1709,8 +1569,7 @@ const ArtistPage = () => {
     }
   };
 
-  // Reset mobile filter/view tracking each render so it appears on the first visible section
-  mobileFilterViewRendered.current = false;
+  sectionControlsClaimed.current = false;
 
   return (
     <div className={styles.container}>
@@ -1796,204 +1655,32 @@ const ArtistPage = () => {
             </DialogBody>
           </DialogSurface>
         </Dialog>
-        {/* Header */}
-        <div className={styles.header}>
-          <div className={styles.headerContent}>
-            {/* Artist Avatar */}
-            <div className={styles.artistImageShell}>
-              {artistPictureUrl && !artistPictureFailed ? (
-                <img
-                  {...ultraBlurHeroProps}
-                  src={artistPictureUrl} 
-                  className={styles.artistImage} 
-                  alt=""
-                  onError={() => setArtistPictureFailed(true)}
-                />
-              ) : (
-                <div
-                  className={mergeClasses(styles.artistImage, styles.avatarPlaceholder)}
-                >
-                  {artistName?.charAt(0)?.toUpperCase() || '?'}
-                </div>
-              )}
-              {hasLocalArtistPicture && (
-                <button
-                  type="button"
-                  className={styles.artistImageOverlay}
-                  onClick={() => setArtistInfoOpen(true)}
-                  aria-label={`Artwork information for ${artistName}`}
-                >
-                  <Info24 className={styles.artworkInfoIcon} />
-                </button>
-              )}
-            </div>
-            <div className={styles.artistInfo}>
-              <div className={styles.titleBlock}>
-                <Title1 as="h1" className={styles.artistTitle}>{artistName}</Title1>
-                {artistBio && (
-                  <ExpandableMetadataBlock
-                    content={parseWimpLinks(artistBio, navigate)}
-                    attribution={bioAttribution}
-                    expanded={bioExpanded}
-                    onToggle={() => setBioExpanded(!bioExpanded)}
-                  />
-                )}
-              </div>
-
-              <Overflow minimumVisible={3}>
-                <div className={styles.actions}>
-                  <OverflowItem id="monitor" priority={4}>
-                    <div className={styles.actionOverflowItem}>
-                    {!isMonitored ? (
-                      <AppTooltip content="Add to library and monitor" relationship="label">
-                        <Button
-                          appearance="primary"
-                          icon={<Eye24 />}
-                          onClick={() => void applyArtistLibraryChange("monitor", "all")}
-                          disabled={artistLibraryActionBusy}
-                          className={mergeClasses(styles.actionButton, styles.primaryButton)}
-                        >
-                          Monitor
-                        </Button>
-                      </AppTooltip>
-                    ) : (
-                      <Menu>
-                        <MenuTrigger disableButtonEnhancement>
-                          <Button
-                            appearance="subtle"
-                            icon={isPaused ? <Pause24 /> : <Eye24 />}
-                            disabled={artistLibraryActionBusy}
-                            className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                          >
-                            {isPaused ? "Paused" : "Monitored"}
-                          </Button>
-                        </MenuTrigger>
-                        <MenuPopover>
-                          <MenuList>
-                            {isPaused ? (
-                              <MenuItem icon={<Eye24 />} onClick={() => void applyArtistLibraryChange("policy", "all")} disabled={artistLibraryActionBusy}>
-                                All eligible releases
-                              </MenuItem>
-                            ) : (
-                              <MenuItem icon={<Pause24 />} onClick={() => void applyArtistLibraryChange("policy", "none")} disabled={artistLibraryActionBusy}>
-                                Pause
-                              </MenuItem>
-                            )}
-                            <MenuItem icon={<Eye24 />} onClick={() => void applyArtistLibraryChange("policy", "new")} disabled={artistLibraryActionBusy}>
-                              Only new releases
-                            </MenuItem>
-                            <MenuItem icon={<EyeOff24 />} onClick={() => void applyArtistLibraryChange("unmonitor")} disabled={artistLibraryActionBusy}>
-                              Unmonitor
-                            </MenuItem>
-                          </MenuList>
-                        </MenuPopover>
-                      </Menu>
-                    )}
-                    </div>
-                  </OverflowItem>
-
-                  <OverflowItem id="refresh-scan" priority={3}>
-                    <AppTooltip content={isScanBusy ? "Scanning..." : scanActionTitle} relationship="label">
-                      <Button
-                        appearance={isMonitored && !hasBeenScanned ? "primary" : "subtle"}
-                        icon={isScanBusy ? <Spinner size="tiny" /> : <ArrowSync24 />}
-                        onClick={syncArtist}
-                        disabled={isScanBusy}
-                        className={mergeClasses(
-                          styles.actionButton,
-                          isMonitored && !hasBeenScanned ? styles.primaryButton : styles.transparentButton
-                        )}
-                      >
-                        {isScanBusy ? "Scanning..." : "Refresh & Scan"}
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  <OverflowItem id="curate" priority={2}>
-                    <AppTooltip
-                      content={!isMonitored
-                        ? "Monitor this artist to curate its library"
-                        : !hasAlbums
-                          ? "Refresh & Scan first"
-                          : isScanBusy
-                            ? "Wait for scan to finish"
-                            : "Curate"}
-                      relationship="label"
-                    >
-                      <Button
-                        appearance="subtle"
-                        icon={isCurateBusy ? <Spinner size="tiny" /> : <ArrowSortDownLines24 />}
-                        onClick={curateArtist}
-                        disabledFocusable={!isMonitored || isCurateBusy || isScanBusy || !hasAlbums}
-                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                      >
-                        {isCurateBusy ? "Running..." : "Curate"}
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  <OverflowItem id="download-missing" priority={1}>
-                    <AppTooltip content={downloadActionTitle} relationship="label">
-                      <Button
-                        appearance="subtle"
-                        icon={<ArrowDownload24 />}
-                        onClick={startDownloads}
-                        disabledFocusable={downloadActionDisabled}
-                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                      >
-                        Download Missing
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  <OverflowItem id="rename-files" priority={0}>
-                    <AppTooltip content="Preview artist file renames" relationship="label">
-                      <Button
-                        appearance="subtle"
-                        icon={renameApplying ? <Spinner size="tiny" /> : <FolderSync24 />}
-                        onClick={openRenamePreview}
-                        disabled={renameApplying}
-                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                      >
-                        Rename
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  <OverflowItem id="retag-files" priority={0}>
-                    <AppTooltip content="Preview artist metadata tag changes" relationship="label">
-                      <Button
-                        appearance="subtle"
-                        icon={retagApplying ? <Spinner size="tiny" /> : <Tag24 />}
-                        onClick={openRetagPreview}
-                        disabled={retagApplying}
-                        className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                      >
-                        Tags
-                      </Button>
-                    </AppTooltip>
-                  </OverflowItem>
-
-                  <ActionOverflowMenu actions={artistActions} className={mergeClasses(styles.actionButton, styles.transparentButton)} />
-
-                  <div className={styles.filterViewDesktop}>
-                    <FilterMenu
-                      libraryFilter={libraryFilter}
-                      onLibraryFilterChange={setLibraryFilter}
-                      statusFilters={statusFilters}
-                      onStatusFiltersChange={setStatusFilters}
-                      showDownloadFilter={true}
-                      showLockFilter={true}
-                      className={mergeClasses(styles.actionButton, styles.transparentButton)}
-                    />
-
-                    {renderViewModeMenu(mergeClasses(styles.actionButton, styles.transparentButton))}
-                  </div>
-                </div>
-              </Overflow>
-            </div>
+        <DetailHeader
+          artwork={
+            <DetailArtwork
+              circle
+              image={artistPictureUrl && !artistPictureFailed
+                ? { ...ultraBlurHeroProps, src: artistPictureUrl, onError: () => setArtistPictureFailed(true) }
+                : null}
+              fallback={artistName?.charAt(0)?.toUpperCase() || "?"}
+              onInfo={hasLocalArtistPicture ? () => setArtistInfoOpen(true) : undefined}
+              infoLabel={`Artwork information for ${artistName}`}
+            />
+          }
+        >
+          <div className={styles.titleBlock}>
+            <Title1 as="h1" className={styles.artistTitle}>{artistName}</Title1>
+            {artistBio && (
+              <ExpandableMetadataBlock
+                content={parseWimpLinks(artistBio, navigate)}
+                attribution={bioAttribution}
+                expanded={bioExpanded}
+                onToggle={() => setBioExpanded(!bioExpanded)}
+              />
+            )}
           </div>
-        </div>
+          <DetailActions actions={actions} menuActions={menuActions} />
+        </DetailHeader>
 
         {/* Dynamic Modules */}
         <div className={styles.modules}>

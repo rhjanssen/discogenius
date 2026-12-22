@@ -1,3 +1,4 @@
+import { DetailHeader, detailArtSizeStyles } from "@/components/media/DetailHeader";
 import {
   Skeleton,
   SkeletonItem,
@@ -608,76 +609,13 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalXL,
     width: "100%",
   },
-  detailHeader: {
-    // Matches the real ArtistPage/AlbumPage header: a transparent rounded
-    // region sitting over the global UltraBlur background — NOT a bordered
-    // glass card. (No background/border/backdrop here on purpose.)
-    position: "relative",
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusXLarge,
-    overflow: "hidden",
-    "@media (min-width: 768px)": {
-      padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
-    },
-  },
-  detailHeaderRounded: {
-    paddingBottom: tokens.spacingVerticalS,
-  },
-  detailHeaderContent: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    gap: tokens.spacingVerticalS,
-    width: "100%",
-    "@media (min-width: 768px)": {
-      flexDirection: "row",
-      alignItems: "stretch",
-      gap: tokens.spacingHorizontalXL,
-    },
-  },
-  detailArt: {
-    flexShrink: 0,
-  },
-  // Artist avatar sizing (matches ArtistPage `artistImage`: 160 / 180 / 200).
   detailArtCircle: {
     borderRadius: tokens.borderRadiusCircular,
-    width: "160px",
-    height: "160px",
-    "@media (min-width: 480px)": {
-      width: "180px",
-      height: "180px",
-    },
-    "@media (min-width: 768px)": {
-      width: "200px",
-      height: "200px",
-    },
+    ...detailArtSizeStyles,
   },
-  // Album cover sizing (matches AlbumPage `coverArt`: 200 / 220 / 220).
   detailArtRounded: {
     borderRadius: tokens.borderRadiusLarge,
-    width: "200px",
-    height: "200px",
-    "@media (min-width: 480px)": {
-      width: "220px",
-      height: "220px",
-    },
-    "@media (min-width: 768px)": {
-      width: "220px",
-      height: "220px",
-    },
-  },
-  detailInfo: {
-    display: "flex",
-    flexDirection: "column",
-    // Match AlbumPage/ArtistPage info columns (section rhythm = M).
-    gap: tokens.spacingVerticalM,
-    alignItems: "center",
-    width: "100%",
-    "@media (min-width: 768px)": {
-      alignItems: "flex-start",
-      justifyContent: "flex-end",
-      flex: 1,
-    },
+    ...detailArtSizeStyles,
   },
   // Title block is tighter than section rhythm (persona/byline ↔ title).
   detailTitleBlock: {
@@ -1247,57 +1185,46 @@ export function DetailPageSkeleton({
       aria-label={label}
     >
       <Skeleton animation="wave">
-        <div className={mergeClasses(
-          styles.detailHeader,
-          artShape === "rounded" ? styles.detailHeaderRounded : undefined,
-        )}>
-          <div className={styles.detailHeaderContent}>
-            <SkeletonItem
-              className={mergeClasses(
-                styles.detailArt,
-                artShape === "circle" ? styles.detailArtCircle : styles.detailArtRounded,
-              )}
-            />
-            <div className={styles.detailInfo}>
-              {info === "bio" ? (
-                <>
-                  <div className={styles.detailTitleBlock}>
-                    <SkeletonItem className={styles.detailTitle} />
-                  </div>
-                  <div className={styles.detailBioBlock}>
-                    <SkeletonItem className={mergeClasses(styles.detailBioLine, styles.detailBioLineFirst)} />
-                    <SkeletonItem className={mergeClasses(styles.detailBioLine, styles.detailBioLineSecond)} />
-                    <SkeletonItem className={mergeClasses(styles.detailBioLine, styles.detailBioLineThird)} />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className={styles.detailTitleBlock}>
-                    <SkeletonItem className={styles.detailSubtitle} />
-                    <SkeletonItem className={styles.detailTitle} />
-                  </div>
-                  <div className={styles.detailMetadataRow}>
-                    <SkeletonItem className={mergeClasses(styles.detailMetadataPill, styles.detailPill64)} />
-                    <SkeletonItem className={mergeClasses(styles.detailMetadataPill, styles.detailPill46)} />
-                    <SkeletonItem className={mergeClasses(styles.detailMetadataPill, styles.detailPill78)} />
-                  </div>
-                </>
-              )}
-              <div className={styles.detailActions}>
-                {actionWidths.map((width, index) => (
-                  <SkeletonItem
-                    key={`${width}-${index}`}
-                    className={mergeClasses(
-                      styles.detailAction,
-                      getActionWidthClass(styles, width),
-                      index >= 3 ? styles.detailActionOptional : undefined,
-                    )}
-                  />
-                ))}
+        <DetailHeader
+          artwork={<SkeletonItem className={artShape === "circle" ? styles.detailArtCircle : styles.detailArtRounded} />}
+        >
+          {info === "bio" ? (
+            <>
+              <div className={styles.detailTitleBlock}>
+                <SkeletonItem className={styles.detailTitle} />
               </div>
-            </div>
+              <div className={styles.detailBioBlock}>
+                <SkeletonItem className={mergeClasses(styles.detailBioLine, styles.detailBioLineFirst)} />
+                <SkeletonItem className={mergeClasses(styles.detailBioLine, styles.detailBioLineSecond)} />
+                <SkeletonItem className={mergeClasses(styles.detailBioLine, styles.detailBioLineThird)} />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={styles.detailTitleBlock}>
+                <SkeletonItem className={styles.detailSubtitle} />
+                <SkeletonItem className={styles.detailTitle} />
+              </div>
+              <div className={styles.detailMetadataRow}>
+                <SkeletonItem className={mergeClasses(styles.detailMetadataPill, styles.detailPill64)} />
+                <SkeletonItem className={mergeClasses(styles.detailMetadataPill, styles.detailPill46)} />
+                <SkeletonItem className={mergeClasses(styles.detailMetadataPill, styles.detailPill78)} />
+              </div>
+            </>
+          )}
+          <div className={styles.detailActions}>
+            {actionWidths.map((width, index) => (
+              <SkeletonItem
+                key={`${width}-${index}`}
+                className={mergeClasses(
+                  styles.detailAction,
+                  getActionWidthClass(styles, width),
+                  index >= 3 ? styles.detailActionOptional : undefined,
+                )}
+              />
+            ))}
           </div>
-        </div>
+        </DetailHeader>
       </Skeleton>
 
       {/*
