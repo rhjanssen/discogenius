@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { MenuItem } from "@fluentui/react-components";
 import {
-  ArrowDownload24Filled,
-  ArrowDownload24Regular,
   ArrowSortDownLines24Filled,
   ArrowSortDownLines24Regular,
   ArrowSync24Filled,
@@ -16,7 +14,6 @@ import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 
-const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDownLines24Regular);
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 const FolderSearch24 = bundleIcon(FolderSearch24Filled, FolderSearch24Regular);
@@ -43,13 +40,6 @@ const LIBRARY_TASKS = [
     icon: <ArrowSortDownLines24 />,
     commands: ["ApplyCuration", "CurateArtist"],
     run: () => api.queueCuration(),
-  },
-  {
-    key: "download-missing",
-    label: "Download missing",
-    icon: <ArrowDownload24 />,
-    commands: ["DownloadMissing"],
-    run: () => api.runSystemTask("download-missing"),
   },
 ];
 

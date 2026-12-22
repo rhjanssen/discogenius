@@ -1,5 +1,6 @@
 import { getApiBaseUrl } from '@/utils/apiBaseUrl';
 import type { AuthStatusContract } from '@contracts/auth';
+import { parseMissingEditionsResponseContract, type MissingEditionsResponseContract } from '@contracts/wanted';
 import { parseAuthStatusContract } from '@contracts/auth';
 import type { AppReleaseInfoContract } from '@contracts/release';
 import { parseAppReleaseInfoContract } from '@contracts/release';
@@ -899,6 +900,10 @@ class ApiClient {
     });
   }
 
+  async downloadMissingEdition(id: number) {
+    return this.request(`/v1/wanted/missing/${id}/download`, { method: 'POST' });
+  }
+
   /** Clear a user decision and let the active monitoring mode choose again. */
   async revertAlbumToAutomatic(albumId: string) {
     return this.request(`/v1/album/${albumId}/decision/automatic`, { method: 'POST' });
@@ -1508,6 +1513,13 @@ class ApiClient {
 
   async getStatusOverview(options: RequestControlOptions = {}): Promise<StatusOverviewContract> {
     return this.request('/status', { timeoutMs: options.timeoutMs ?? null }, parseStatusOverviewContract);
+  }
+
+  async getMissingEditions(params: { limit: number; offset: number; timeoutMs?: number }): Promise<MissingEditionsResponseContract> {
+    return parseMissingEditionsResponseContract(await this.request(
+      `/v1/wanted/missing?limit=${params.limit}&offset=${params.offset}`,
+      { timeoutMs: params.timeoutMs },
+    ));
   }
 
   async getActivity(params?: {

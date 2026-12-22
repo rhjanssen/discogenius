@@ -1,0 +1,75 @@
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { MissingEditionContract } from "@contracts/wanted";
+import { api } from "@/services/api";
+import MissingPage from "./MissingPage";
+
+vi.mock("@/hooks/useGlobalEvents", () => ({ useGlobalEvents: () => undefined }));
+
+const edition = (id: number, values: Partial<MissingEditionContract>): MissingEditionContract => ({
+  id,
+  albumId: `album-${id}`,
+  title: `Album ${id}`,
+  editionTitle: null,
+  artistName: "Bastille",
+  cover: null,
+  releaseDate: "2022-02-04",
+  libraryName: "Stereo",
+  slot: "stereo",
+  totalTracks: 12,
+  missingTracks: 12,
+  availableTracks: 12,
+  reason: "available",
+  provider: "tidal",
+  error: null,
+  ...values,
+});
+
+function renderPage(items: MissingEditionContract[]) {
+  vi.spyOn(api, "getMissingEditions").mockResolvedValue({ items, hasMore: false, nextOffset: items.length });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <FluentProvider theme={webLightTheme}>
+        <MemoryRouter><MissingPage /></MemoryRouter>
+      </FluentProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+});
+
+it("says why each album is missing and offers a download only where that helps", async () => {
+  renderPage([
+    edition(1, {}),
+    edition(2, { missingTracks: 3, availableTracks: 1 }),
+    edition(3, { reason: "failed", error: "Rate limited" }),
+    edition(4, { reason: "unavailable", availableTracks: 0, provider: null }),
+    edition(5, { reason: "queued" }),
+  ]);
+  const row = async (title: string) => (await screen.findByText(title)).closest<HTMLElement>("[role=row]")!;
+
+  expect(await row("Album 1")).toHaveTextContent("Available on TIDAL");
+  expect(await row("Album 2")).toHaveTextContent("3 of 12 tracks");
+  expect(await row("Album 2")).toHaveTextContent("TIDAL has 1 of these 3 tracks");
+  expect(await row("Album 3")).toHaveTextContent("Download failed: Rate limited");
+  expect(await row("Album 4")).toHaveTextContent("Not available from a connected provider");
+  expect(await row("Album 5")).toHaveTextContent("In the queue");
+  for (const title of ["Album 4", "Album 5"]) {
+    expect(within(await row(title)).queryByRole("button")).toBeNull();
+  }
+
+  const download = vi.spyOn(api, "downloadMissingEdition").mockResolvedValue(undefined);
+  fireEvent.click(within(await row("Album 3")).getByRole("button", { name: "Try again: Album 3" }));
+  await waitFor(() => expect(download).toHaveBeenCalledWith(3));
+});
+
+it("tells you when the library is complete", async () => {
+  renderPage([]);
+  expect(await screen.findByText("Nothing is missing")).toBeInTheDocument();
+});

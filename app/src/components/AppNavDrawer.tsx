@@ -37,6 +37,8 @@ import {
   TaskListLtr20Regular,
   Video20Filled,
   Video20Regular,
+  CircleHint20Filled,
+  CircleHint20Regular,
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
@@ -48,6 +50,7 @@ const Person20 = bundleIcon(Person20Filled, Person20Regular);
 const Album20 = bundleIcon(Album20Filled, Album20Regular);
 const MusicNote220 = bundleIcon(MusicNote220Filled, MusicNote220Regular);
 const Video20 = bundleIcon(Video20Filled, Video20Regular);
+const CircleHint20 = bundleIcon(CircleHint20Filled, CircleHint20Regular);
 const DocumentSearch20 = bundleIcon(DocumentSearch20Filled, DocumentSearch20Regular);
 const ArrowDownload20 = bundleIcon(ArrowDownload20Filled, ArrowDownload20Regular);
 const History20 = bundleIcon(History20Filled, History20Regular);
@@ -59,6 +62,7 @@ const icons: Record<string, ReactElement> = {
   "/albums": <Album20 />,
   "/tracks": <MusicNote220 />,
   "/videos": <Video20 />,
+  "/wanted/missing": <CircleHint20 />,
   "/unmapped": <DocumentSearch20 />,
   "/activity/queue": <ArrowDownload20 />,
   "/activity/history": <History20 />,

@@ -7,7 +7,9 @@ type FeedPage<TItem> = {
     items: TItem[];
     offset: number;
     hasMore: boolean;
-    total: number;
+    total?: number;
+    /** Where the next page starts, when that is not right after this page's items. */
+    nextOffset?: number;
 };
 
 type UseInfiniteFeedOptions<TItem> = {
@@ -79,7 +81,7 @@ export function useInfiniteFeed<TItem>({
         initialPageParam: 0,
         getNextPageParam: (lastPage) => (
             lastPage.hasMore
-                ? lastPage.offset + lastPage.items.length
+                ? lastPage.nextOffset ?? lastPage.offset + lastPage.items.length
                 : undefined
         ),
         staleTime: 5_000,

@@ -1,0 +1,219 @@
+import { useRef, useState } from "react";
+import { Button, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { ArrowDownload24Filled, ArrowDownload24Regular, CheckmarkCircle24Regular, MusicNote224Regular, bundleIcon } from "@fluentui/react-icons";
+import { useNavigate } from "react-router-dom";
+import type { MissingEditionContract } from "@contracts/wanted";
+import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
+import { AppTooltip } from "@/components/ui/AppTooltip";
+import { EmptyState, ErrorState } from "@/components/ui/ContentState";
+import { CoverThumb } from "@/components/ui/CoverThumb";
+import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { useDelayedVisible } from "@/hooks/useDelayedVisible";
+import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
+import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
+import { useToast } from "@/hooks/useToast";
+import { api } from "@/services/api";
+import { navigateToAlbum } from "@/utils/albumNavigation";
+import { dispatchActivityRefresh } from "@/utils/appEvents";
+import { mediaCoverProxySrc } from "@/utils/artwork";
+import { formatSourceProviderLabel } from "@/utils/sourceProvider";
+
+const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
+
+const useStyles = makeStyles({
+  page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalL, minWidth: 0 },
+  reason: { overflowWrap: "anywhere" },
+  error: { color: tokens.colorStatusDangerForeground1 },
+  muted: { color: tokens.colorNeutralForeground2 },
+});
+
+const tracks = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
+
+function describeReason(item: MissingEditionContract): string {
+  const provider = formatSourceProviderLabel(item.provider);
+  switch (item.reason) {
+    case "downloading": return "Downloading";
+    case "queued": return "In the queue";
+    case "failed": return `Download failed: ${item.error}`;
+    case "unavailable": return "Not available from a connected provider";
+    case "available":
+      return item.availableTracks < item.missingTracks
+        ? `${provider} has ${item.availableTracks} of these ${tracks(item.missingTracks)}`
+        : `Available on ${provider}`;
+  }
+}
+
+export default function MissingPage() {
+  const styles = useStyles();
+  const dgCell = useDataGridCellStyles();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState<ReadonlySet<number | "all">>(new Set());
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const feed = useInfiniteFeed<MissingEditionContract>({
+    queryKey: ["missingEditions"],
+    pageSize: 50,
+    refreshErrorFallbackMessage: "The missing albums could not be loaded.",
+    fetchPage: async ({ limit, offset, timeoutMs }) => ({ ...await api.getMissingEditions({ limit, offset, timeoutMs }), offset }),
+    getItemId: (item) => item.id,
+    // An import reports every file, and then itself.
+    globalEventFilter: (event) => event.type !== "file.added" && ignoreProgressTickEvents(event),
+  });
+  useInfiniteScroll({
+    sentinelRef,
+    hasMore: Boolean(feed.hasNextPage),
+    isLoading: feed.isFetchingNextPage,
+    onLoadMore: async () => { await feed.fetchNextPage(); },
+  });
+  const showSkeleton = useDelayedVisible(feed.isInitialLoading);
+
+  const start = async (key: number | "all", title: string, run: () => Promise<unknown>) => {
+    setBusy((current) => new Set(current).add(key));
+    try {
+      await run();
+      toast({ title });
+      dispatchActivityRefresh();
+    } catch (error) {
+      toast({
+        title: "Download could not start",
+        description: error instanceof Error ? error.message : undefined,
+        variant: "destructive",
+      });
+    } finally {
+      setBusy((current) => new Set([...current].filter((item) => item !== key)));
+    }
+  };
+
+  const columns: DataGridColumn<MissingEditionContract>[] = [
+    {
+      key: "cover",
+      header: "",
+      width: "48px",
+      media: true,
+      render: (item) => (
+        <CoverThumb
+          src={mediaCoverProxySrc({ cover: item.cover })}
+          className={dgCell.thumbnailSquare}
+          fallback={<div className={mergeClasses(dgCell.thumbnailSquare, dgCell.thumbnailPlaceholder)}><MusicNote224Regular /></div>}
+        />
+      ),
+    },
+    {
+      key: "album",
+      header: "Album",
+      width: "minmax(0, 3fr)",
+      wrap: true,
+      render: (item) => (
+        <div className={dgCell.nameStack}>
+          <span className={dgCell.nameCell}>{item.editionTitle ?? item.title}</span>
+          <span className={dgCell.subtitleText}>{item.artistName}</span>
+          <div className={dgCell.mobileMetaLine}>
+            <span className={mergeClasses(dgCell.mobileMetaText, item.reason === "failed" && styles.error)}>
+              {item.slot === "spatial" ? `${item.libraryName} · ` : ""}{describeReason(item)}
+            </span>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "library",
+      header: "Library",
+      width: "100px",
+      hideBelowWidth: 768,
+      render: (item) => <Text size={200}>{item.libraryName}</Text>,
+    },
+    {
+      key: "released",
+      header: "Released",
+      width: "100px",
+      hideBelowWidth: 1024,
+      render: (item) => <Text size={200}>{item.releaseDate ?? "Unknown"}</Text>,
+    },
+    {
+      key: "missing",
+      header: "Missing",
+      width: "110px",
+      hideBelowWidth: 768,
+      render: (item) => (
+        <Text size={200}>
+          {item.missingTracks === item.totalTracks ? tracks(item.totalTracks) : `${item.missingTracks} of ${tracks(item.totalTracks)}`}
+        </Text>
+      ),
+    },
+    {
+      key: "reason",
+      header: "Why",
+      width: "minmax(0, 2fr)",
+      wrap: true,
+      hideBelowWidth: 768,
+      render: (item) => (
+        <Text size={200} className={mergeClasses(styles.reason, item.reason === "failed" ? styles.error : styles.muted)}>
+          {describeReason(item)}
+        </Text>
+      ),
+    },
+    {
+      key: "action",
+      header: "",
+      width: "48px",
+      align: "right",
+      render: (item) => (item.reason === "available" || item.reason === "failed") ? (
+        <AppTooltip content={item.reason === "failed" ? "Try again" : "Download"} relationship="label">
+          <Button
+            appearance="subtle"
+            icon={<ArrowDownload24 />}
+            aria-label={`${item.reason === "failed" ? "Try again" : "Download"}: ${item.title}`}
+            disabledFocusable={busy.has(item.id)}
+            onClick={() => void start(item.id, `${item.title} added to the queue`, () => api.downloadMissingEdition(item.id))}
+          />
+        </AppTooltip>
+      ) : null,
+    },
+  ];
+
+  return (
+    <div className={styles.page}>
+      <PageHeader
+        title="Missing"
+        description="Monitored albums that are not complete, and why."
+        actions={(
+          <Button
+            appearance="primary"
+            icon={<ArrowDownload24 />}
+            disabledFocusable={busy.has("all") || feed.items.length === 0}
+            onClick={() => void start("all", "Everything available is being queued", () => api.runSystemTask("download-missing"))}
+          >
+            Download all
+          </Button>
+        )}
+      />
+      {feed.isInitialLoading ? (
+        showSkeleton ? <DataGridSkeleton /> : null
+      ) : feed.hasRefreshError && feed.items.length === 0 ? (
+        <ErrorState
+          title="Missing albums unavailable"
+          description={feed.refreshErrorMessage ?? undefined}
+          actions={<Button onClick={() => void feed.refetch()}>Retry</Button>}
+        />
+      ) : (
+        <DataGrid
+          ariaLabel="Missing albums"
+          columns={columns}
+          items={feed.items}
+          getRowKey={(item) => item.id}
+          onRowClick={(item) => navigateToAlbum(navigate, item.albumId)}
+          virtualized
+          emptyContent={(
+            <EmptyState
+              title="Nothing is missing"
+              description="Every monitored album is complete."
+              icon={<CheckmarkCircle24Regular />}
+            />
+          )}
+        />
+      )}
+      <div ref={sentinelRef} aria-hidden="true" />
+    </div>
+  );
+}
