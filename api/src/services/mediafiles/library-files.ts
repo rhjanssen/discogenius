@@ -682,12 +682,14 @@ function resolveCanonicalInlineAudioExpectedPath(
 function hasStereoSiblingInMusicLibrary(row: LibraryFileRow): boolean {
   if (!row.canonical_track_mbid) return false;
   const siblings = db.prepare(`
-    SELECT file_path, library_root, quality FROM TrackFiles
+    SELECT file_path, library_root, relative_path, quality FROM TrackFiles
     WHERE canonical_track_mbid = ? AND file_type = 'track' AND file_path <> ? AND missing_since IS NULL
-  `).all(row.canonical_track_mbid, row.file_path) as Array<{ file_path: string; library_root: string; quality: string | null }>;
+  `).all(row.canonical_track_mbid, row.file_path) as Array<{ file_path: string; library_root: string; relative_path: string | null; quality: string | null }>;
   return siblings.some((sibling) => !isSpatialAudioQuality(sibling.quality)
     && resolveLibraryRootKey(sibling.library_root, sibling.file_path) === "music"
-    && fs.existsSync(sibling.file_path));
+    && fs.existsSync(resolveStoredLibraryPath({
+      filePath: sibling.file_path, libraryRoot: sibling.library_root, relativePath: sibling.relative_path,
+    })));
 }
 
 function resolveExpectedLibraryRootKey(
