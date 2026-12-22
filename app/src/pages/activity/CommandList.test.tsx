@@ -8,6 +8,7 @@ import CommandList from "@/pages/activity/CommandList";
 const mockRetryItem = vi.fn();
 let mockActivityItems: any[] = [];
 let mockHasMoreInFlight = false;
+let mockFeed = { isInitialLoading: false, hasRefreshError: false };
 
 vi.mock("@/hooks/useQueueStatus", () => ({
   useQueueStatus: () => ({
@@ -21,8 +22,7 @@ vi.mock("@/hooks/useActivityFeed", () => ({
     hasMoreActivity: false,
     isLoadingMoreActivity: false,
     loadMoreActivity: vi.fn(),
-    isInitialLoading: false,
-    hasRefreshError: false,
+    ...mockFeed,
     refreshErrorMessage: null,
     refresh: vi.fn(),
   }),
@@ -50,6 +50,7 @@ describe("CommandList retry eligibility", () => {
     mockRetryItem.mockReset();
     mockActivityItems = [];
     mockHasMoreInFlight = false;
+    mockFeed = { isInitialLoading: false, hasRefreshError: false };
   });
 
   afterEach(() => {
@@ -60,6 +61,24 @@ describe("CommandList retry eligibility", () => {
     root = null;
     container = null;
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["loads", { isInitialLoading: true, hasRefreshError: false }],
+    ["cannot be loaded", { isInitialLoading: false, hasRefreshError: true }],
+  ])("keeps the tasks usable while the activity %s", (_name, feed) => {
+    mockFeed = feed;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <FluentProvider theme={webLightTheme}>
+          <MemoryRouter><CommandList><button>Run now</button></CommandList></MemoryRouter>
+        </FluentProvider>,
+      );
+    });
+    expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toContain("Run now");
   });
 
   it("shows Retry for failed DownloadAlbum even when >100 in-flight commands exist, and hides Retry for DownloadMissing", () => {

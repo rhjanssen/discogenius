@@ -386,13 +386,6 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
     const showInitialSkeleton = useDelayedVisible(showInitialLoadingState);
     const hasActiveOrPendingEntries = runningEntries.length > 0 || queuedEntries.length > 0;
 
-    if (showInitialLoadingState && !showUnavailableState) {
-        if (!showInitialSkeleton) {
-            return <div className={styles.tabSection} />;
-        }
-        return <ActivityListSkeleton rows={6} />;
-    }
-
     return (
         <div className={styles.page}>
             <CachedRefreshNotice
@@ -402,11 +395,14 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
             />
 
             {showUnavailableState ? (
-                <ErrorState
-                    title="Activity unavailable"
-                    description={activityRefreshErrorMessage || "Unable to load activity right now."}
-                    actions={<Button onClick={() => void refetchActivity()}>Retry</Button>}
-                />
+                <>
+                    <ErrorState
+                        title="Activity unavailable"
+                        description={activityRefreshErrorMessage || "Unable to load activity right now."}
+                        actions={<Button onClick={() => void refetchActivity()}>Retry</Button>}
+                    />
+                    {children}
+                </>
             ) : (
                 <>
                     <SettingsSection id="active-commands" title="Now" description="Commands that are running or waiting for a worker.">
@@ -424,7 +420,7 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                 ) : null}
                             </div>
                         ) : (
-                            <Text className={styles.activityIdleLine}>Nothing is running.</Text>
+                            <Text className={styles.activityIdleLine}>{showInitialLoadingState ? "Loading…" : "Nothing is running."}</Text>
                         )}
                     </SettingsSection>
 
@@ -470,6 +466,8 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                     </div>
                                 ) : null}
                             </div>
+                        ) : showInitialLoadingState ? (
+                            showInitialSkeleton ? <ActivityListSkeleton rows={6} /> : null
                         ) : (
                             <EmptyState
                                 title={activityFilter === "all" ? "No commands have run yet" : "No matching commands"}
