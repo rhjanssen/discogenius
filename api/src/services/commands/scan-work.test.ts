@@ -82,7 +82,7 @@ test("new-artist discovery settles once before resumable inventory across databa
     const scan = async () => { throw new Error("No known artists should be scanned"); };
     const cleanup = async (timer: import("./phase-timer.js").PhaseTimer) => {
         inventories++;
-        await timer.time("rootInventoryMs", () => new Promise((resolve) => setTimeout(resolve, 20)));
+        timer.add("rootInventoryMs", 20);
         if (inventories === 1) {
             const { CommandContinuation } = await import("./command-continuation.js");
             throw new CommandContinuation({});
@@ -97,7 +97,7 @@ test("new-artist discovery settles once before resumable inventory across databa
     const third = claimExisting(job.id, "inventory-last");
     const result = await work.runScanWorkUnit(third, () => [], scan, cleanup, discover);
     assert.deepEqual(result.discovery, discovery);
-    assert.ok(result.phaseTimings!.rootInventoryMs >= 39, "a continued inventory slice keeps its time");
+    assert.equal(result.phaseTimings!.rootInventoryMs, 40, "a continued inventory slice keeps its time");
     assert.equal(typeof result.phaseTimings!.discoveryMs, "number");
     assert.equal(discoveries, 1, "continuations must not repeat artist discovery or imports");
     assert.equal(inventories, 2);
