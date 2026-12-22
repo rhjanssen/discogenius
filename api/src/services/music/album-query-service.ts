@@ -227,42 +227,48 @@ function albumListNeedsLibraryState(input: AlbumListQuery): boolean {
     return false;
 }
 
-function monitoredLibraryExistsSql(albumAlias: string): string {
-    return `EXISTS (
-      SELECT 1
+/**
+ * Albums in an enabled library, optionally only locked or unlocked ones, or
+ * ones in a stereo or spatial library.
+ */
+function libraryAlbumIdsSql(input: AlbumListQuery): string {
+    const having = [
+        ...(input.locked === undefined ? [] : [`MAX(library_group.locked) = ${input.locked ? 1 : 0}`]),
+        ...(input.libraryFilter === "spatial" ? ["MAX(library_class.is_spatial) = 1"] : []),
+        ...(input.libraryFilter === "stereo" ? ["MIN(library_class.is_spatial) = 0"] : []),
+    ];
+    return `
+      SELECT library_group.release_group_id
       FROM LibraryAlbums library_group
-      JOIN Libraries library
-        ON library.id = library_group.library_id
-       AND library.enabled = 1
-      WHERE library_group.release_group_id = ${albumAlias}.id
-    )`;
+      JOIN (
+        SELECT library.id AS library_id, EXISTS (
+          SELECT 1 FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
+          WHERE allowed.value = 'spatial'
+        ) AS is_spatial
+        FROM Libraries library
+        JOIN quality_profiles quality_profile ON quality_profile.id = library.quality_profile_id
+        WHERE library.enabled = 1
+      ) library_class ON library_class.library_id = library_group.library_id
+      ${having.length > 0 ? `GROUP BY library_group.release_group_id HAVING ${having.join(" AND ")}` : ""}`;
 }
 
-function getReleaseGroupOrderBy(sortParam: string | undefined, sortDir: "ASC" | "DESC"): string {
-    switch (sortParam) {
-        case "name":
-            return ` ORDER BY rg.title ${sortDir}, rg.mbid ASC`;
-        case "scannedAt":
-            return ` ORDER BY (rg.updated_at IS NULL) ASC, rg.updated_at ${sortDir}, rg.mbid ASC`;
-        case "popularity":
-            return ` ORDER BY popularity ${sortDir}, rg.title ASC, rg.mbid ASC`;
-        case "releaseDate":
-        default:
-            return ` ORDER BY (rg.first_release_date IS NULL) ASC, rg.first_release_date ${sortDir}, rg.title ASC, rg.mbid ASC`;
-    }
-}
+/** Index that already holds the albums in the default direction of a sort, so a page stops at its last row. */
+const ALBUM_SORT_INDEXES: Record<string, { index: string; dir: "ASC" | "DESC" }> = {
+    name: { index: "idx_albums_title", dir: "ASC" },
+    popularity: { index: "idx_albums_popularity", dir: "DESC" },
+    releaseDate: { index: "idx_albums_release_date", dir: "DESC" },
+};
 
-function getAlbumMembershipOrderBy(sortParam: string | undefined, sortDir: "ASC" | "DESC"): string {
-    switch (sortParam) {
+function getReleaseGroupOrderBy(sort: string, sortDir: "ASC" | "DESC"): string {
+    switch (sort) {
         case "name":
-            return ` ORDER BY album.title ${sortDir}, album.id ASC`;
+            return ` ORDER BY rg.title ${sortDir}, rg.id ASC`;
         case "scannedAt":
-            return ` ORDER BY (album.updated_at IS NULL) ASC, album.updated_at ${sortDir}, album.title ASC, album.id ASC`;
+            return ` ORDER BY (rg.updated_at IS NULL) ASC, rg.updated_at ${sortDir}, rg.id ASC`;
         case "popularity":
-            return ` ORDER BY COALESCE(album.popularity, 0) ${sortDir}, album.title ASC, album.id ASC`;
-        case "releaseDate":
+            return ` ORDER BY popularity ${sortDir}, rg.id ASC`;
         default:
-            return ` ORDER BY (album.first_release_date IS NULL) ASC, album.first_release_date ${sortDir}, album.title ASC, album.id ASC`;
+            return ` ORDER BY (rg.first_release_date IS NULL) ASC, rg.first_release_date ${sortDir}, rg.id ASC`;
     }
 }
 
@@ -326,14 +332,9 @@ export class AlbumQueryService {
         // Page from the catalog we actually store (monitored artists plus
         // credited associates), then overlay LibraryAlbums for per-library
         // status. Monitoring cannot live on Albums because it is per library.
-        // Membership is only a fast path for the default monitored=true filter;
-        // unmonitored / "all" must still list catalog rows without a LibraryAlbums
-        // row. Provider/quality filters need the plan-state join.
+        // Provider/quality filters need the plan-state join.
         const hasProviderQualityFilter = Boolean(String(input.provider || "").trim() || String(input.qualityTier || "").trim());
-        if (!hasProviderQualityFilter && input.monitored === true) {
-            return this.listAlbumsFromMembership(input);
-        }
-
+        const fromMembership = !hasProviderQualityFilter && input.monitored === true;
         const limit = input.limit;
         const offset = input.offset;
         const search = input.search;
@@ -342,7 +343,8 @@ export class AlbumQueryService {
         const libraryFilter = input.libraryFilter || "all";
         const selectedProviderAlbumExpression = selectedProviderAlbumExpressionForFilter(libraryFilter);
         const sortDir = (input.dir || "desc").toLowerCase() === "asc" ? "ASC" : "DESC";
-        const needsLibraryState = albumListNeedsLibraryState(input);
+        const needsLibraryState = !fromMembership && albumListNeedsLibraryState(input);
+        const sort = ["name", "scannedAt", "popularity"].includes(input.sort ?? "") ? input.sort! : "releaseDate";
         const params: Array<string | number> = [];
         const where: string[] = [
             "rg.artist_mbid IS NOT NULL",
@@ -365,18 +367,12 @@ export class AlbumQueryService {
 
         // Overlay only: omit the predicate when the caller wants every stored
         // album. Default library UI still sends monitored=true.
-        if (monitoredFilter === false) {
-            if (needsLibraryState) {
-                where.push(`${releaseGroupMonitoredExpression} = 0`);
-            } else {
-                where.push(`NOT ${monitoredLibraryExistsSql("rg")}`);
-            }
-        } else if (monitoredFilter === true) {
-            if (needsLibraryState) {
-                where.push(`${releaseGroupMonitoredExpression} = 1`);
-            } else {
-                where.push(monitoredLibraryExistsSql("rg"));
-            }
+        if (fromMembership) {
+            where.push(`rg.id IN (${libraryAlbumIdsSql(input)})`);
+        } else if (monitoredFilter === false && !needsLibraryState) {
+            where.push(`rg.id NOT IN (${libraryAlbumIdsSql({ limit, offset })})`);
+        } else if (monitoredFilter !== undefined) {
+            where.push(`${releaseGroupMonitoredExpression} = ${monitoredFilter ? 1 : 0}`);
         }
 
         if (downloadedFilter !== undefined) {
@@ -385,18 +381,14 @@ export class AlbumQueryService {
             params.push(...condition.params);
         }
 
-        if (libraryFilter === "spatial") {
-            where.push(getConfigSection("filtering").include_spatial === true
-                ? "spatial.selected_provider_id IS NOT NULL"
-                : "0 = 1");
-        } else if (libraryFilter === "stereo") {
-            where.push("stereo.selected_provider_id IS NOT NULL");
+        if (libraryFilter === "spatial" && getConfigSection("filtering").include_spatial !== true) {
+            where.push("0 = 1");
+        } else if (needsLibraryState && (libraryFilter === "spatial" || libraryFilter === "stereo")) {
+            where.push(`${libraryFilter}.selected_provider_id IS NOT NULL`);
         }
 
-        if (input.locked === true) {
-            where.push(`${releaseGroupMonitoredLockedExpression} = 1`);
-        } else if (input.locked === false) {
-            where.push(`${releaseGroupMonitoredLockedExpression} = 0`);
+        if (needsLibraryState && input.locked !== undefined) {
+            where.push(`${releaseGroupMonitoredLockedExpression} = ${input.locked ? 1 : 0}`);
         }
 
         const providerFilter = String(input.provider || "").trim();
@@ -452,21 +444,21 @@ export class AlbumQueryService {
           COALESCE(spatial.popularity, 0)
         )`
             : "COALESCE(rg.popularity, 0)";
+        const walk = !search && !needsLibraryState && ALBUM_SORT_INDEXES[sort]?.dir === sortDir
+            ? ALBUM_SORT_INDEXES[sort].index : null;
         const candidateFrom = needsLibraryState
             ? `FROM Albums rg
-          LEFT JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
           LEFT JOIN library_state stereo
             ON stereo.release_group_id = rg.id AND stereo.library_class = 'stereo'
           LEFT JOIN library_state spatial
             ON spatial.release_group_id = rg.id AND spatial.library_class = 'spatial'`
-            : `FROM Albums rg
-          LEFT JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid`;
+            : `FROM Albums rg ${walk ? `INDEXED BY ${walk}` : ""}`;
         const candidateQuery = `
           ${libraryStateCte}
           SELECT rg.id, rg.mbid, ${candidatePopularityExpression} AS popularity
           ${candidateFrom}
           ${whereClause}
-          ${getReleaseGroupOrderBy(input.sort, sortDir)}
+          ${getReleaseGroupOrderBy(sort, sortDir)}
           LIMIT ? OFFSET ?
         `;
         const candidates = db.prepare(candidateQuery).all(...params, limit + 1, offset) as Array<{ id: number; mbid: string }>;
@@ -480,118 +472,6 @@ export class AlbumQueryService {
         const detailByMbid = new Map(detailRows.map((row) => [String(row.mbid), row]));
         const rows = candidateMbids
             .map((mbid) => detailByMbid.get(mbid))
-            .filter((row): row is any => row != null);
-        const releaseGroupMbids = rows
-            .map((row) => row.mbid == null ? null : String(row.mbid))
-            .filter((value): value is string => Boolean(value));
-        const downloadStats = getReleaseGroupDownloadStatsMap(
-            releaseGroupMbids,
-            libraryFilter === "spatial" ? "spatial" : libraryFilter === "stereo" ? "stereo" : null,
-        );
-
-        const albumArtists = MusicBrainzArtistCreditService.getAlbumArtistsMap(releaseGroupMbids);
-        const localQualitiesMap = getAlbumLocalQualitiesMap(releaseGroupMbids);
-
-        return {
-            items: rows.map((row) => {
-                const releaseGroupMbid = row.mbid == null ? null : String(row.mbid);
-                const stats = releaseGroupMbid ? downloadStats.get(releaseGroupMbid) : null;
-                return normalizeReleaseGroupListRow(
-                    row,
-                    {
-                        downloadedPercent: stats?.downloadedPercent ?? 0,
-                        isDownloaded: stats?.isDownloaded ?? false,
-                        totalTracks: stats?.totalTracks ?? 0,
-                        downloadedTracks: stats?.downloadedTracks ?? 0,
-                    },
-                    releaseGroupMbid ? albumArtists.get(releaseGroupMbid) : undefined,
-                    releaseGroupMbid ? localQualitiesMap.get(releaseGroupMbid) : undefined,
-                );
-            }),
-            limit,
-            offset,
-            hasMore,
-        };
-    }
-
-    private static listAlbumsFromMembership(input: AlbumListQuery): AlbumsListResponseContract {
-        const limit = input.limit;
-        const offset = input.offset;
-        const libraryFilter = input.libraryFilter || "all";
-        const selectedProviderAlbumExpression = selectedProviderAlbumExpressionForFilter(libraryFilter);
-        const sortDir = (input.dir || "desc").toLowerCase() === "asc" ? "ASC" : "DESC";
-        const params: Array<string | number> = [];
-        const where = ["1 = 1"];
-        const having: string[] = [];
-
-        if (input.search) {
-            where.push("(album.title LIKE ? OR artist.name LIKE ?)");
-            const searchParam = `%${input.search}%`;
-            params.push(searchParam, searchParam);
-        }
-
-        if (input.downloaded !== undefined) {
-            const condition = downloadedCondition("album", input.downloaded, libraryFilter);
-            where.push(condition.sql);
-            params.push(...condition.params);
-        }
-
-        if (input.locked === true) {
-            having.push("MAX(library_group.locked) = 1");
-        } else if (input.locked === false) {
-            having.push("MAX(library_group.locked) = 0");
-        }
-
-        if (libraryFilter === "spatial") {
-            if (getConfigSection("filtering").include_spatial !== true) {
-                where.push("0 = 1");
-            } else {
-                having.push("MAX(library_class.is_spatial) = 1");
-            }
-        } else if (libraryFilter === "stereo") {
-            having.push("MAX(CASE WHEN library_class.is_spatial = 0 THEN 1 ELSE 0 END) = 1");
-        }
-
-        const whereClause = `WHERE ${where.join(" AND ")}`;
-        const havingClause = having.length > 0 ? `HAVING ${having.join(" AND ")}` : "";
-        const fromClause = `
-          FROM LibraryAlbums library_group
-          JOIN (
-            SELECT
-              library.id AS library_id,
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END AS is_spatial
-            FROM Libraries library
-            JOIN quality_profiles quality_profile
-              ON quality_profile.id = library.quality_profile_id
-            WHERE library.enabled = 1
-          ) library_class
-            ON library_class.library_id = library_group.library_id
-          JOIN Albums album ON album.id = library_group.release_group_id
-          ${input.search ? "LEFT JOIN ArtistMetadata artist ON artist.mbid = album.artist_mbid" : ""}
-        `;
-        const candidates = db.prepare(`
-          SELECT album.id AS id
-          ${fromClause}
-          ${whereClause}
-          GROUP BY album.id
-          ${havingClause}
-          ${getAlbumMembershipOrderBy(input.sort, sortDir)}
-          LIMIT ? OFFSET ?
-        `).all(...params, limit + 1, offset) as Array<{ id: number }>;
-        const hasMore = candidates.splice(limit).length > 0;
-
-        const candidateIds = candidates.map((row) => row.id);
-        const candidateMarks = candidateIds.map(() => "?").join(", ");
-        const detailRows = candidateIds.length === 0 ? [] : db.prepare(`
-          ${buildReleaseGroupDetailsSelect(pagedReleaseGroupIdsSql(candidateMarks), selectedProviderAlbumExpression)}
-        `).all(...candidateIds) as any[];
-        const detailById = new Map(detailRows.map((row) => [Number(row.id), row]));
-        const rows = candidates
-            .map((candidate) => detailById.get(candidate.id))
             .filter((row): row is any => row != null);
         const releaseGroupMbids = rows
             .map((row) => row.mbid == null ? null : String(row.mbid))

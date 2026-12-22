@@ -302,12 +302,8 @@ export function createCommandsSchema(db: Database.Database): void {
 }
 
 export function createCommandsIndexes(db: Database.Database): void {
-  db.exec(`CREATE INDEX idx_commands_status ON commands(status)`);
-  db.exec(`CREATE INDEX idx_commands_name ON commands(name)`);
   db.exec(`CREATE INDEX idx_commands_ref_id ON commands(ref_id)`);
   db.exec(`CREATE INDEX idx_commands_original_job_id ON commands(name, original_job_id)`);
-  db.exec(`CREATE INDEX idx_commands_priority ON commands(priority)`);
-  db.exec(`CREATE INDEX idx_commands_queue_order ON commands(queue_order)`);
   db.exec(`
     CREATE UNIQUE INDEX idx_commands_live_download_queue_order
     ON commands(queue_order)
@@ -315,14 +311,12 @@ export function createCommandsIndexes(db: Database.Database): void {
       AND name IN ('DownloadTrack', 'DownloadVideo', 'DownloadAlbum')
       AND queue_order IS NOT NULL
   `);
-  db.exec(`CREATE INDEX idx_commands_status_priority ON commands(status, priority)`);
   db.exec(`CREATE INDEX idx_commands_name_status_ref_id ON commands(name, status, ref_id)`);
   db.exec(`CREATE INDEX idx_commands_status_name_created ON commands(status, name, created_at)`);
   db.exec(`CREATE INDEX idx_commands_status_name_started ON commands(status, name, started_at)`);
   db.exec(`CREATE INDEX idx_commands_status_name_completed ON commands(status, name, completed_at DESC, id DESC)`);
   db.exec(`CREATE INDEX idx_commands_status_lease ON commands(status, lease_expires_at)`);
   db.exec(`CREATE INDEX idx_commands_status_retry_after ON commands(status, retry_after)`);
-  db.exec(`CREATE INDEX idx_commands_worker_id ON commands(worker_id)`);
   db.exec(`CREATE INDEX idx_commands_poll ON commands(status, priority DESC, trigger, queue_order ASC, created_at ASC)`);
   db.exec(`
     CREATE INDEX idx_commands_download_queue

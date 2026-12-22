@@ -3,7 +3,6 @@ import { createRelationshipCreditSchema } from "./relationship-credits.js";
 
 export function createCatalogForeignKeyIndexes(db: Database.Database): void {
   db.exec("CREATE INDEX idx_albums_artist_metadata_id ON Albums(artist_metadata_id)");
-  db.exec("CREATE INDEX idx_albums_library_release_date ON Albums((first_release_date IS NULL), first_release_date DESC)");
   db.exec("CREATE INDEX idx_album_releases_release_group_id ON AlbumEditions(release_group_id)");
   db.exec("CREATE INDEX idx_album_releases_artist_metadata_id ON AlbumEditions(artist_metadata_id)");
   db.exec("CREATE INDEX idx_album_artists_release_group_id ON AlbumArtists(release_group_id)");

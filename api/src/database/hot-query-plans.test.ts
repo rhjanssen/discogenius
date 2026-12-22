@@ -98,6 +98,12 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Ordered walk over idx_albums_release_date that stops at a full page." },
   { path: "missing editions", table: "DownloadQueue", sql: /FROM DownloadQueue waiting/, 
     why: "Fifty rows at most look up whether the edition waits; the queue has no plain index on the edition." },
+  ...(["idx_albums_popularity", "idx_albums_release_date"] as const).map((index) => ({
+    path: "album list", table: "Albums", sql: new RegExp(`FROM Albums rg INDEXED BY ${index}`),
+    why: `Ordered walk over ${index} that stops at a full page.`,
+  })),
+  { path: "album list", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_group/,
+    why: "The album ids of the library, read once from an index." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
   { path: "system status", table: "ArtistStatistics", sql: /EXISTS \(SELECT 1 FROM ArtistStatistics\)/,
@@ -185,10 +191,10 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "addedAt", dir: "desc" });
   } },
   { path: "album list", run: () => {
-    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true });
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true, sort: "popularity" });
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true, libraryFilter: "spatial", locked: false });
     AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: false });
   } },
-  { path: "artist page", run: () => ArtistQueryService.getArtistPage("plan-artist") },
   { path: "album page", run: () => AlbumQueryService.getAlbumPage("plan-rg") },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();

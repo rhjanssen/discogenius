@@ -520,8 +520,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
       : "";
     const failed = db.prepare(`
       SELECT COUNT(*) AS count
-      FROM commands f INDEXED BY idx_commands_status_name_completed
+      FROM commands f INDEXED BY idx_commands_failed
       WHERE f.status = 'failed'
+        AND json_valid(f.payload)
         AND f.name IN (${commandNames.map(() => "?").join(", ")})
         AND f.completed_at >= datetime('now', '-24 hours')
         AND NOT (
@@ -753,8 +754,9 @@ function collectImportCheck(): HealthCheckResult {
       : "";
     const failed = db.prepare(`
       SELECT COUNT(*) AS count, MAX(f.completed_at) AS latest
-      FROM commands f INDEXED BY idx_commands_status_name_completed
+      FROM commands f INDEXED BY idx_commands_failed
       WHERE f.status = 'failed'
+        AND json_valid(f.payload)
         AND f.name IN (${placeholders})
         AND f.completed_at >= datetime('now', '-7 days')
         AND (
@@ -766,7 +768,7 @@ function collectImportCheck(): HealthCheckResult {
             f.ref_id IS NOT NULL
             AND EXISTS (
               SELECT 1
-              FROM commands s INDEXED BY idx_commands_ref_id
+              FROM commands s INDEXED BY idx_commands_name_status_ref_id
               WHERE s.ref_id = f.ref_id
                 AND s.status = 'completed'
                 AND s.name IN (${placeholders})

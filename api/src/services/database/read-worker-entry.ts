@@ -15,7 +15,7 @@ export type ReadReply = { id: number; value: unknown } | { id: number; error: st
 const port = parentPort!;
 db.pragma("query_only = ON");
 
-port.on("message", async ({ id, name, args }: ReadRequest) => {
+async function answer({ id, name, args }: ReadRequest): Promise<void> {
   try {
     // Settings are written on the main thread; this thread has its own copy.
     clearConfigCache();
@@ -25,4 +25,6 @@ port.on("message", async ({ id, name, args }: ReadRequest) => {
   } catch (error) {
     port.postMessage({ id, error: error instanceof Error ? error.message : String(error) } satisfies ReadReply);
   }
-});
+}
+
+port.on("message", (request: ReadRequest) => { void answer(request); });

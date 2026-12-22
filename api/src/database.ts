@@ -557,12 +557,31 @@ export function initDatabase() {
 }
 
 /**
+ * Indexes earlier versions created. On a column with almost one value for
+ * every row (`file_type`, `library_slot`) SQLite still prefers the index over
+ * one that finds the album or artist, and then reads the whole table. The
+ * others were unused or a prefix of another index, and every write paid for them.
+ */
+const RETIRED_INDEXES = [
+  "idx_track_files_file_type", "idx_track_files_slot_type", "idx_track_files_quality",
+  "idx_track_files_library_root", "idx_track_files_fingerprint", "idx_track_files_acoustid_id",
+  "idx_albums_library_release_date",
+  "idx_commands_status", "idx_commands_name", "idx_commands_priority",
+  "idx_commands_status_priority", "idx_commands_queue_order", "idx_commands_worker_id",
+];
+
+/**
  * Additive indexes for existing schema-43 catalogs. Fresh databases already
  * get these from createLibrarySchemaV41(); IF NOT EXISTS keeps open-existing
  * startups from failing and from rebuilding the catalog.
  */
 function ensureLibraryLookupIndexes(): void {
+  db.exec(RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index};`).join("\n"));
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_track_files_videos
+      ON TrackFiles(recording_id, id) WHERE file_type = 'video';
+    CREATE INDEX IF NOT EXISTS idx_track_files_root_labels
+      ON TrackFiles(id) WHERE library_root IN ('music', 'spatial', 'videos');
     CREATE INDEX IF NOT EXISTS idx_library_artists_path
       ON LibraryArtists(path, library_id);
     CREATE INDEX IF NOT EXISTS idx_library_artists_path_folded
@@ -626,6 +645,10 @@ function ensureLibraryLookupIndexes(): void {
       ON Tracks(title, mbid);
     CREATE INDEX IF NOT EXISTS idx_tracks_updated
       ON Tracks(updated_at, id);
+    CREATE INDEX IF NOT EXISTS idx_albums_title
+      ON Albums(title, id);
+    CREATE INDEX IF NOT EXISTS idx_albums_popularity
+      ON Albums(COALESCE(popularity, 0) DESC, id);
     CREATE INDEX IF NOT EXISTS idx_albums_release_date
       ON Albums((first_release_date IS NULL), first_release_date DESC, id);
     CREATE INDEX IF NOT EXISTS idx_download_queue_unclaimed_provider
@@ -634,6 +657,9 @@ function ensureLibraryLookupIndexes(): void {
       ON commands(REPLACE(SUBSTR(COALESCE(completed_at, updated_at, started_at, created_at), 1, 19), 'T', ' ') DESC, id DESC)
       WHERE name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')
         AND status IN ('completed', 'failed', 'cancelled');
+    CREATE INDEX IF NOT EXISTS idx_commands_failed
+      ON commands(name, completed_at, updated_at, ref_id, json_extract(payload, '$.downloadState.state'))
+      WHERE status = 'failed' AND json_valid(payload);
     CREATE INDEX IF NOT EXISTS idx_commands_album_outcome
       ON commands(status, completed_at, updated_at,
         json_extract(payload, '$.releaseGroupMbid'), json_extract(payload, '$.albumId'), json_extract(payload, '$.libraryId'))
@@ -951,18 +977,12 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   createCommandsIndexes(schemaDb);
 
   // Library file indexes
-  schemaDb.exec(`CREATE INDEX idx_track_files_file_type ON TrackFiles(file_type)`);
-  schemaDb.exec(`CREATE INDEX idx_track_files_library_root ON TrackFiles(library_root)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_needs_rename ON TrackFiles(needs_rename)`);
-  schemaDb.exec(`CREATE INDEX idx_track_files_quality ON TrackFiles(quality)`);
   schemaDb.exec(`CREATE UNIQUE INDEX idx_track_files_path ON TrackFiles(file_path)`);
-  schemaDb.exec(`CREATE INDEX idx_track_files_fingerprint ON TrackFiles(fingerprint)`);
-  schemaDb.exec(`CREATE INDEX idx_track_files_acoustid_id ON TrackFiles(acoustid_id)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_artist ON TrackFiles(canonical_artist_mbid)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_release_group ON TrackFiles(canonical_release_group_mbid, library_slot)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_release ON TrackFiles(canonical_release_mbid)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_provider_resource ON TrackFiles(provider, provider_entity_type, provider_id)`);
-  schemaDb.exec(`CREATE INDEX idx_track_files_slot_type ON TrackFiles(library_slot, file_type)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_expected_path ON TrackFiles(expected_path)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_provider_id_type_slot ON TrackFiles(provider_id, file_type, library_slot)`);
   schemaDb.exec("CREATE INDEX idx_artist_statistics_mbid ON ArtistStatistics(artist_mbid)");

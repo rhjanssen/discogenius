@@ -421,20 +421,22 @@ test("mutation bursts keep a warm statistics response while one worker refreshes
     trigger: 0,
     priority: 0,
   });
-  const duringRefresh = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.equal(duringRefresh, initial, "mutations do not block HTTP on a catalogue recount");
-  const service = libraryStatsModule.LibraryStatsQueryService as unknown as {
-    pending: Promise<unknown> | null;
-  };
-  const pending = service.pending;
+  const service = libraryStatsModule.LibraryStatsQueryService;
+  const internals = service as unknown as { pending: Promise<unknown> | null };
+  // No await before the last request: the refresh must still be running.
+  const burst = [service.getSnapshot()];
+  const pending = internals.pending;
   assert.ok(pending, "invalidation starts a background refresh");
   for (let index = 0; index < 100; index++) {
     appEventsModule.appEvents.emit(appEventsModule.AppEvent.FILE_ADDED, {});
-    assert.equal(await libraryStatsModule.LibraryStatsQueryService.getSnapshot(), initial);
-    assert.equal(service.pending, pending, "a file-event burst shares one read worker");
+    burst.push(service.getSnapshot());
+    assert.equal(internals.pending, pending, "a file-event burst shares one read");
+  }
+  for (const snapshot of await Promise.all(burst)) {
+    assert.equal(snapshot, initial, "mutations do not block HTTP on a catalogue recount");
   }
   await pending;
-  const refreshed = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
+  const refreshed = await service.getSnapshot();
   assert.notEqual(refreshed, initial);
   assert.equal(refreshed.artists.monitored, 1);
 });
