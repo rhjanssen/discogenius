@@ -11,14 +11,13 @@ import {
   ArrowDownload16Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { useLayoutEffect, useRef, useState } from "react";
+import { CardGrid } from "@/components/cards/CardCollection";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { useGridStyles } from "@/components/cards/cardStyles";
 import { mediaCoverProxySrc } from "@/utils/artwork";
 import { CardGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { DownloadedBadge } from "@/components/ui/StatusBadges";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
-import { useWindowListVirtualizer } from "@/hooks/useWindowListVirtualizer";
 
 const ArrowDownload16 = bundleIcon(ArrowDownload16Filled, ArrowDownload16Regular);
 
@@ -55,9 +54,6 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackgroundAlpha,
     color: tokens.colorNeutralForeground2,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-  },
-  gridSpacer: {
-    gridColumn: "1 / -1",
   },
   offerBadges: {
     display: "flex",
@@ -120,49 +116,9 @@ const formatDuration = (seconds: number): string => {
   return `${minutes}:${remainder.toString().padStart(2, "0")}`;
 };
 
-const ESTIMATED_ROW_HEIGHT = 260;
-
 const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, selection, onSelectionIntent }: VideoGridProps) => {
   const styles = useStyles();
   const gridStyles = useGridStyles();
-  const gridRef = useRef<HTMLDivElement | null>(null);
-  // The responsive column count and card height come from the rendered grid,
-  // so windowing follows the same breakpoints as the card styles.
-  const [layout, setLayout] = useState({ columns: 1, rowHeight: ESTIMATED_ROW_HEIGHT, rowGap: 0 });
-  const hasVideos = !loading && videos.length > 0;
-
-  useLayoutEffect(() => {
-    const grid = gridRef.current;
-    if (!hasVideos || !grid) return;
-    const update = () => {
-      const style = window.getComputedStyle(grid);
-      const columns = Math.max(1, style.gridTemplateColumns.split(" ").filter(Boolean).length);
-      const rowGap = Number.parseFloat(style.rowGap) || 0;
-      const card = grid.querySelector<HTMLElement>(":scope > :not([aria-hidden])");
-      const rowHeight = card && card.offsetHeight > 0 ? card.offsetHeight + rowGap : ESTIMATED_ROW_HEIGHT;
-      setLayout((current) => (
-        current.columns === columns && current.rowGap === rowGap && Math.abs(current.rowHeight - rowHeight) < 1
-          ? current
-          : { columns, rowHeight, rowGap }
-      ));
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(grid);
-    return () => observer.disconnect();
-  }, [hasVideos]);
-
-  const windowed = useWindowListVirtualizer({
-    listRef: gridRef,
-    count: Math.ceil(videos.length / layout.columns),
-    estimateSize: layout.rowHeight,
-    enabled: hasVideos,
-    overscan: 2,
-  });
-  const firstRow = windowed.virtualItems[0]?.index ?? 0;
-  const lastRow = windowed.virtualItems[windowed.virtualItems.length - 1]?.index ?? -1;
-  const windowedVideos = videos.slice(firstRow * layout.columns, (lastRow + 1) * layout.columns);
-
   const handleVideoClick = (video: Video) => {
     if (onOpenVideo) {
       onOpenVideo(video);
@@ -196,11 +152,7 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
 
   return (
     <div className={styles.container}>
-      <div className={gridStyles.grid} ref={gridRef}>
-        {windowed.paddingTop > 0 ? (
-          <div aria-hidden className={styles.gridSpacer} style={{ height: windowed.paddingTop - layout.rowGap }} />
-        ) : null}
-        {windowedVideos.map((video) => {
+      <CardGrid items={videos} renderCard={(video) => {
           const imageUrl = mediaCoverProxySrc(video);
           const year = video.release_date ? new Date(video.release_date).getFullYear() : null;
           const subtitle = [video.artist_name || "Unknown Artist", year || ""].filter(Boolean).join(" · ");
@@ -263,13 +215,8 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
               } : undefined}
               onSelectionIntent={onSelectionIntent ? () => onSelectionIntent(video) : undefined}
             />
-
           );
-        })}
-        {windowed.paddingBottom > 0 ? (
-          <div aria-hidden className={styles.gridSpacer} style={{ height: windowed.paddingBottom - layout.rowGap }} />
-        ) : null}
-      </div>
+        }} />
     </div>
   );
 };

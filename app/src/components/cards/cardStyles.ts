@@ -356,8 +356,8 @@ export const useGridStyles = makeStyles({
         scrollBehavior: "smooth",
         "@media (prefers-reduced-motion: reduce)": { scrollBehavior: "auto" },
         paddingBottom: tokens.spacingVerticalS,
-        // Scroll snap
-        scrollSnapType: "x mandatory",
+        // Mandatory snapping would pull a long jump back to the nearest mounted card.
+        scrollSnapType: "x proximity",
         // Mirror the grid's column sizing so a card is the exact same width in both
         // views — 3-up on mobile, 4-up ≥640px, 6-up ≥900px — with matching gaps.
         // Cards beyond the visible count overflow into the horizontal scroll.
