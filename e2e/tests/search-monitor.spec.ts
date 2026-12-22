@@ -347,7 +347,7 @@ test.describe('Search → monitor → navigate flow', () => {
     await page.getByText(videoTitle, { exact: true }).first().click();
     await page.waitForURL(new RegExp(`/video/${videoId}$`), { timeout: 10_000 });
     await expect(page.locator('main')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start monitoring' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Monitor', exact: true })).toBeVisible();
   });
 
   test('library matches render before the remote lookup, typing is debounced, and stale lookups are cancelled', async ({ page }) => {

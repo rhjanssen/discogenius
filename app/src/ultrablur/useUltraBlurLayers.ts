@@ -56,7 +56,8 @@ export function useUltraBlurLayers(colors: UltraBlurColors | null, isDarkMode: b
 
     if (!imageUrl) {
       setLayers((prev) => prev.map((layer) => ({ ...layer, visible: false })));
-      later(() => setLayers((prev) => prev.filter((layer) => layer.visible)), ULTRABLUR_FADE_MS + 50);
+      // Only what was there: artwork that arrived during the fade is a newer layer.
+      later(() => setLayers((prev) => prev.filter((layer) => layer.id > id)), ULTRABLUR_FADE_MS + 50);
       return;
     }
 
