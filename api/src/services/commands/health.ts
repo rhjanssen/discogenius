@@ -79,7 +79,7 @@ export interface HealthDiagnosticsSnapshot {
     tiddl: BackendCapabilitySnapshot;
   };
   controls: {
-    downloadQueue: ReturnType<typeof getDownloadQueueControlState>;
+    downloadQueue: ReturnType<typeof getDownloadQueueControlState> & { disabled: boolean };
   };
   subsystems: {
     database: {
@@ -1267,7 +1267,7 @@ export function collectHealthDiagnosticsSnapshot(
       tiddl: capabilities.tiddl,
     },
     controls: {
-      downloadQueue: getDownloadQueueControlState(),
+      downloadQueue: { ...getDownloadQueueControlState(), disabled: downloadsDisabled },
     },
     subsystems: {
       database: {

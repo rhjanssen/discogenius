@@ -34,7 +34,7 @@ import { useLibraryStats } from "@/hooks/useLibrary";
 import { formatCompactNumber } from "@/utils/format";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
-import { backendBadge } from "@/pages/backendBadge";
+import { backendBadge, downloadsBadge } from "@/pages/statusBadges";
 import type {
     HealthCheckResultContract,
     HealthCheckStatusContract,
@@ -564,11 +564,9 @@ const StatusPage = () => {
                         actions={status ? (
                             <Badge
                                 appearance="filled"
-                                color={status.controls.downloadQueue.isPaused ? "warning" : "success"}
+                                color={downloadsBadge(status.controls.downloadQueue).color}
                             >
-                                {status.controls.downloadQueue.isPaused
-                                    ? "Downloads paused (saved)"
-                                    : "Downloads running"}
+                                {downloadsBadge(status.controls.downloadQueue).label}
                             </Badge>
                         ) : undefined}
                     >

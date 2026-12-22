@@ -130,6 +130,17 @@ export const useCardStyles = makeStyles({
     imagePlaceholderLayer: {
         position: "absolute",
         inset: 0,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: tokens.colorNeutralBackground3,
+        color: tokens.colorNeutralForeground4,
+        fontSize: tokens.fontSizeHero900,
+        fontWeight: tokens.fontWeightBold,
+        "& > svg": {
+            width: "48px",
+            height: "48px",
+        },
     },
 
     // Text content below the preview. Even vertical padding — the card carries
@@ -321,20 +332,6 @@ export const useCardStyles = makeStyles({
     },
 
     // Placeholder background and initial
-    placeholderBg: {
-        width: "100%",
-        height: "100%",
-        backgroundColor: tokens.colorNeutralBackground3,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-    },
-    placeholderInitial: {
-        fontSize: tokens.fontSizeHero900,
-        fontWeight: tokens.fontWeightBold,
-        color: tokens.colorNeutralForeground4,
-        userSelect: "none",
-    },
 });
 
 /** Shared responsive grid layout for card lists */
