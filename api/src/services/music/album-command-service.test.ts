@@ -72,13 +72,13 @@ function monitoredLibraryIds(): number[] {
   `).all() as Array<{ library_id: number }>).map((row) => row.library_id);
 }
 
-test("an explicit all-libraries monitor reaches every audio library and no video library", () => {
-  const providerResult = serviceModule.AlbumCommandService.setAlbumMonitored(
+test("an explicit all-libraries monitor reaches every audio library and no video library", async () => {
+  const providerResult = await serviceModule.AlbumCommandService.setAlbumMonitored(
     "provider-album-1", true, { kind: "all-audio-libraries" },
   );
   assert.equal(providerResult.status, 404);
 
-  const result = serviceModule.AlbumCommandService.setAlbumMonitored(
+  const result = await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", true, { kind: "all-audio-libraries" },
   );
   assert.equal(result.success, true);
@@ -94,13 +94,13 @@ test("an explicit all-libraries monitor reaches every audio library and no video
   assert.ok(rows.every((row) => row.selection_mode === "manual"));
 });
 
-test("monitoring one library leaves the others exactly as they were", () => {
-  serviceModule.AlbumCommandService.setAlbumMonitored(
+test("monitoring one library leaves the others exactly as they were", async () => {
+  await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", true, { kind: "library", libraryId: libraryId("Stereo") },
   );
   assert.deepEqual(monitoredLibraryIds(), [libraryId("Stereo")]);
 
-  serviceModule.AlbumCommandService.setAlbumMonitored(
+  await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", true, { kind: "library", libraryId: libraryId("Spatial") },
   );
   assert.deepEqual(
@@ -109,7 +109,7 @@ test("monitoring one library leaves the others exactly as they were", () => {
   );
 
   // Unmonitoring Stereo must not withdraw Spatial.
-  serviceModule.AlbumCommandService.setAlbumMonitored(
+  await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", false, { kind: "library", libraryId: libraryId("Stereo") },
   );
   assert.deepEqual(monitoredLibraryIds(), [libraryId("Spatial")]);
@@ -126,8 +126,8 @@ test("locking an unmonitored album creates no library album row", () => {
   assert.deepEqual(monitoredLibraryIds(), []);
 });
 
-test("locking one library does not touch another library's row", () => {
-  serviceModule.AlbumCommandService.setAlbumMonitored(
+test("locking one library does not touch another library's row", async () => {
+  await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", true, { kind: "all-audio-libraries" },
   );
   serviceModule.AlbumCommandService.updateAlbum(
@@ -147,8 +147,8 @@ test("locking one library does not touch another library's row", () => {
   ]);
 });
 
-test("unlock-all clears every album lock and keeps the monitored editions", () => {
-  serviceModule.AlbumCommandService.setAlbumMonitored("release-group-mbid-1", true, { kind: "all-audio-libraries" });
+test("unlock-all clears every album lock and keeps the monitored editions", async () => {
+  await serviceModule.AlbumCommandService.setAlbumMonitored("release-group-mbid-1", true, { kind: "all-audio-libraries" });
   serviceModule.AlbumCommandService.updateAlbum("release-group-mbid-1", undefined, true, { kind: "all-audio-libraries" });
   const monitoredBefore = monitoredLibraryIds();
   const result = serviceModule.AlbumCommandService.unlockAllAlbums();
@@ -157,7 +157,7 @@ test("unlock-all clears every album lock and keeps the monitored editions", () =
   assert.deepEqual(monitoredLibraryIds(), monitoredBefore);
 });
 
-test("unmonitoring an album withdraws the editions monitored under it", () => {
+test("unmonitoring an album withdraws the editions monitored under it", async () => {
   const stereo = libraryId("Stereo");
   dbModule.db.prepare(`
     INSERT INTO AlbumEditions (
@@ -165,7 +165,7 @@ test("unmonitoring an album withdraws the editions monitored under it", () => {
     )
     VALUES (10, 'edition-mbid-1', 1, 'release-group-mbid-1', 'artist-mbid-1', 'Album One')
   `).run();
-  serviceModule.AlbumCommandService.setAlbumMonitored(
+  await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", true, { kind: "library", libraryId: stereo },
   );
   dbModule.db.prepare(`
@@ -173,7 +173,7 @@ test("unmonitoring an album withdraws the editions monitored under it", () => {
     VALUES (?, 10, 'manual', 1)
   `).run(stereo);
 
-  serviceModule.AlbumCommandService.setAlbumMonitored(
+  await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", false, { kind: "library", libraryId: stereo },
   );
 
@@ -274,7 +274,7 @@ test("unmonitoring an album deletes its files and duplicate extras when cleanup 
       "stereo",
     );
 
-    const result = serviceModule.AlbumCommandService.setAlbumMonitored(
+    const result = await serviceModule.AlbumCommandService.setAlbumMonitored(
       "release-group-mbid-1",
       false,
       { kind: "library", libraryId: stereoId },

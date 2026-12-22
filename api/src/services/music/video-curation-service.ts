@@ -291,7 +291,14 @@ export function curateArtistVideos(
   const placementCandidates = loadPlacementCandidates(db, mbid);
   const summaries: VideoCurationSummary[] = [];
 
+  const follows = db.prepare(`
+    SELECT 1
+    FROM LibraryArtists library_artist
+    JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
+    WHERE library_artist.library_id = ? AND artist.mbid = ? AND library_artist.policy IN ('all', 'new')
+  `);
   for (const libraryId of resolveVideoLibraryIds(db)) {
+    if (!follows.get(libraryId, mbid)) continue;
     const decision = curateLibraryVideos({ layout, candidates, placementCandidates });
     const artistVideoIds = candidates.map((candidate) => candidate.videoRecordingId);
     db.transaction(() => {

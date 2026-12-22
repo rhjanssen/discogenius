@@ -1270,7 +1270,8 @@ export class MusicBrainzReleaseGroupReadService {
         return Boolean(queryReleaseGroup(releaseGroupMbid));
     }
 
-    private static async loadReleaseGroup(releaseGroupMbid: string): Promise<any | null> {
+    /** The album from the catalogue, fetched first when it is not there yet. */
+    static async loadReleaseGroup(releaseGroupMbid: string): Promise<any | null> {
         let releaseGroup = queryReleaseGroup(releaseGroupMbid);
         if (!releaseGroup) {
             try {

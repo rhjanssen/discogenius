@@ -19,6 +19,8 @@ import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 
 const PersonAdd24 = bundleIcon(PersonAdd24Filled, PersonAdd24Regular);
 const DISCOVER_KEY = "discover";
+/** Downloads are found through an artist, and this is not one. */
+const VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377";
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalXXL, minWidth: 0 },
@@ -86,11 +88,9 @@ type AlbumRowProps = {
   title: string;
   description?: string;
   albums: DiscoverAlbumContract[] | null | undefined;
-  /** Only albums of artists you follow are searched for, so only those get the button. */
-  canMonitor?: boolean;
 };
 
-function AlbumRow({ title, description, albums, canMonitor = false }: AlbumRowProps) {
+function AlbumRow({ title, description, albums }: AlbumRowProps) {
   const gridStyles = useGridStyles();
   const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
   const monitor = useLibraryChange<DiscoverAlbumContract>(
@@ -111,7 +111,7 @@ function AlbumRow({ title, description, albums, canMonitor = false }: AlbumRowPr
             subtitle={[album.artistName, album.releaseDate].filter(Boolean).join(" · ")}
             placeholder={<MusicNote224Regular />}
             monitored={album.monitored}
-            onMonitorToggle={canMonitor || album.monitored ? () => monitor.mutate(album) : undefined}
+            onMonitorToggle={album.artistMbid === VARIOUS_ARTISTS && !album.monitored ? undefined : () => monitor.mutate(album)}
           />
         ))}
       </div>
@@ -170,8 +170,8 @@ export default function DiscoverPage() {
       {followed.isError ? (
         <ErrorState title="New releases unavailable" error={followed.error} actions={<Button onClick={() => void followed.refetch()}>Retry</Button>} />
       ) : null}
-      <AlbumRow title="New from your artists" albums={followed.data?.recent} canMonitor />
-      <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} canMonitor />
+      <AlbumRow title="New from your artists" albums={followed.data?.recent} />
+      <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} />
       <AlbumRow title="Fresh releases" description="Released in the last two weeks, most played first." albums={lists?.freshReleases} />
       <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
       {lists ? <PopularArtists artists={lists.artists} /> : null}

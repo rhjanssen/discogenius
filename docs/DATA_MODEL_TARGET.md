@@ -33,7 +33,7 @@ Typed edges only: `ProviderArtistMatches`, `ProviderEditionMatches`, `ProviderTr
 
 Default roots are stereo, spatial, and video. They are library rows, not slots on a release group.
 
-- `LibraryArtists`. Membership after add. FK `artist_metadata_id`. Unmonitor = DELETE. `policy` (`all` / `new` / `none`) only on a kept row; `none` is pause, not leave-the-library.
+- `LibraryArtists`. Membership after add. FK `artist_metadata_id`. Unmonitor = DELETE. `policy` (`all` / `new` / `none`) only on a kept row; `none` means only the albums the user chose, not leave-the-library. `library_origin = 'album'`: the artist is only here for a chosen album and leaves with the last one.
 - `LibraryAlbums`. This release group is wanted here. Row existence.
 - `LibraryEditions`. This release is held here. Representative plus supplementals.
 - `LibraryVideos`. This video is selected here. Row existence.

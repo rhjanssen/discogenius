@@ -1,5 +1,5 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { applyArtistMonitoringState, queueArtistMonitoringIntake } from "./artist-monitoring.js";
 import {
     invalidateArtistDownloadStatus,
@@ -13,11 +13,7 @@ import { buildStreamingMediaUrl } from "../download/download-routing.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { videoCoverLocalUrl } from "../metadata/media-cover-service.js";
 import { queueAcquisitionPlan } from "./acquisition-plan-executor.js";
-import {
-    monitorAlbumInLibraries,
-    resolveScopedLibraryIds,
-    unmonitorAlbumInLibraries,
-} from "./library-album-monitoring.js";
+import { AlbumCommandService } from "./album-command-service.js";
 import {
     resolveVideoLibraryIds,
     selectLibraryVideo,
@@ -140,35 +136,6 @@ function canonicalRowsByRequestedId(rows: EntityRow[], requestedIds: string[]): 
     return matched;
 }
 
-function applyReleaseGroupWantedState(releaseGroupMbids: string[], monitored: boolean): void {
-    const normalizedReleaseGroupMbids = uniqueIds(releaseGroupMbids);
-    if (normalizedReleaseGroupMbids.length === 0) {
-        return;
-    }
-
-    // Bulk monitoring is an audio-Library action; the Video Library curates
-    // canonical video Recordings through LibraryVideos and never appears here.
-    const libraryIds = resolveScopedLibraryIds(db, { kind: "all-audio-libraries" });
-    const findReleaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = ?");
-
-    const tx = db.transaction(() => {
-        for (const releaseGroupMbid of normalizedReleaseGroupMbids) {
-            const releaseGroup = findReleaseGroup.get(releaseGroupMbid) as { id: number } | undefined;
-            if (!releaseGroup) continue;
-            if (monitored) {
-                monitorAlbumInLibraries(db, releaseGroup.id, libraryIds, {
-                    reason: "bulk_monitor_action",
-                    actor: "user",
-                });
-            } else {
-                unmonitorAlbumInLibraries(db, releaseGroup.id, libraryIds, { actor: "user" });
-            }
-        }
-    });
-
-    tx();
-}
-
 function applyArtistMonitorState(artistIds: string[], monitored: boolean): void {
     const tx = db.transaction(() => {
         for (const artistId of artistIds) {
@@ -177,10 +144,6 @@ function applyArtistMonitorState(artistIds: string[], monitored: boolean): void 
     });
 
     tx();
-}
-
-function applyAlbumMonitorState(releaseGroupMbids: string[], monitored: boolean): void {
-    applyReleaseGroupWantedState(releaseGroupMbids, monitored);
 }
 
 function applyVideoMonitorState(videoIds: string[], monitored: boolean): void {
@@ -529,7 +492,7 @@ export class LibraryBulkActionService {
         return result;
     }
 
-    private static applyAlbumAction(result: LibraryBulkActionResult, ids: string[], action: LibraryBulkAction): LibraryBulkActionResult {
+    private static async applyAlbumAction(result: LibraryBulkActionResult, ids: string[], action: LibraryBulkAction): Promise<LibraryBulkActionResult> {
         const rows = fetchRows(
             `SELECT mbid AS id FROM Albums WHERE mbid IN (${buildPlaceholders(ids.length)})`,
             ids,
@@ -565,7 +528,11 @@ export class LibraryBulkActionService {
         }
 
         if (action === "monitor" || action === "unmonitor") {
-            applyAlbumMonitorState(foundIds, action === "monitor");
+            for (const id of foundIds) {
+                await withSqliteWriteGate(() => AlbumCommandService.setReleaseGroupMonitored(
+                    id, action === "monitor", { kind: "all-audio-libraries" },
+                ), "bulk:album-monitor");
+            }
             for (const id of foundIds) {
                 invalidateReleaseGroupDownloadStatus(id);
             }

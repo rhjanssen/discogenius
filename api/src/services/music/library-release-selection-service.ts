@@ -9,7 +9,8 @@ import { parseMediaFormats } from "./media-formats.js";
 import { editionRendition, planEligibleForEdition } from "./rendition-policy.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { LibraryFilesService } from "../mediafiles/library-files.js";
-import { audioLibraryPredicate } from "./library-album-monitoring.js";
+import { queueChosenAlbumIntake } from "./artist-monitoring.js";
+import { addArtistOfChosenAlbum, audioLibraryPredicate, removeArtistWithoutChosenAlbum } from "./library-album-monitoring.js";
 import { clearUserExclusions, recordAlbumUserExclusion, recordEditionUserExclusion } from "./library-user-decisions.js";
 import {
   planHeadlineQualitySql,
@@ -731,6 +732,7 @@ export class LibraryReleaseSelectionService {
       libraryId: input.libraryId,
       reason: "acquisition-plan-selected",
     });
+    queueChosenAlbumIntake(input.releaseGroupMbid);
     return this.getAvailability(input.releaseGroupMbid);
   }
 
@@ -794,6 +796,7 @@ export class LibraryReleaseSelectionService {
     LibraryFilesService.pruneUnmonitoredForReleaseGroup(input.releaseGroupMbid, albumRemoved
       ? { immediate: true }
       : { immediate: true, editionIds: [input.editionId] });
+    if (albumRemoved) removeArtistWithoutChosenAlbum(this.db, [input.libraryId], target.releaseGroupId);
     return this.getAvailability(input.releaseGroupMbid);
   }
 
@@ -897,6 +900,7 @@ export class LibraryReleaseSelectionService {
         updated_at = CURRENT_TIMESTAMP
     `).run(libraryId, releaseGroupId);
     clearUserExclusions(this.db, libraryId, releaseGroupId);
+    addArtistOfChosenAlbum(this.db, libraryId, releaseGroupId);
   }
 
   /**
@@ -1055,6 +1059,7 @@ export class LibraryReleaseSelectionService {
       libraryId: input.libraryId,
       reason: "edition-monitored",
     });
+    queueChosenAlbumIntake(input.releaseGroupMbid);
     return this.getAvailability(input.releaseGroupMbid);
   }
 }

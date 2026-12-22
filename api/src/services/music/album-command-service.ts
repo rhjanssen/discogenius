@@ -6,12 +6,16 @@ import { LibraryFilesService } from "../mediafiles/library-files.js";
 import {
     monitorAlbumInLibraries,
     resolveScopedLibraryIds,
+    removeArtistWithoutChosenAlbum,
     unmonitorAlbumInLibraries,
     type AlbumLibraryScope,
 } from "./library-album-monitoring.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { clearUserExclusions } from "./library-user-decisions.js";
 import { CurationService } from "./curation-service.js";
+import { queueChosenAlbumIntake } from "./artist-monitoring.js";
+import { isMusicBrainzMbid } from "./refresh-artist-service.js";
+import { MusicBrainzReleaseGroupReadService } from "../metadata/musicbrainz-release-group-read-service.js";
 
 export class AlbumCommandService {
     private static releaseGroupExists(releaseGroupMbid: string): { id: number; mbid: string } | null {
@@ -19,7 +23,7 @@ export class AlbumCommandService {
             .get(releaseGroupMbid) as { id: number; mbid: string } | null;
     }
 
-    private static setReleaseGroupMonitored(
+    static setReleaseGroupMonitored(
         releaseGroupMbid: string,
         monitored: boolean,
         scope: AlbumLibraryScope,
@@ -41,8 +45,11 @@ export class AlbumCommandService {
             }
         })();
 
-        if (!monitored) {
+        if (monitored) {
+            queueChosenAlbumIntake(releaseGroupMbid);
+        } else {
             LibraryFilesService.pruneUnmonitoredForReleaseGroup(releaseGroupMbid, { immediate: true });
+            removeArtistWithoutChosenAlbum(db, libraryIds, releaseGroup.id);
         }
 
         ArtistStatisticsService.refreshForReleaseGroupMbids([releaseGroupMbid]);
@@ -107,12 +114,16 @@ export class AlbumCommandService {
     }
 
     /** Set release-group wanted state in the Libraries the caller named. */
-    static setAlbumMonitored(
+    static async setAlbumMonitored(
         albumId: string,
         monitored: boolean,
         scope: AlbumLibraryScope,
-    ): { success: boolean; albumId: string; monitored: boolean; message?: string; status?: number } {
-        if (this.setReleaseGroupMonitored(albumId, monitored, scope)) {
+    ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
+        // Search and Discover list albums the catalogue does not hold yet.
+        if (monitored && isMusicBrainzMbid(albumId) && !this.releaseGroupExists(albumId)) {
+            await MusicBrainzReleaseGroupReadService.loadReleaseGroup(albumId);
+        }
+        if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope), "route:v1:album")) {
             invalidateReleaseGroupDownloadStatus(albumId);
             return { success: true, albumId, monitored };
         }

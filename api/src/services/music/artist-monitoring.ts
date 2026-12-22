@@ -262,7 +262,7 @@ export async function updateArtistLibraryState(options: {
     }
 
     if (policy !== undefined) {
-        const identity = loadArtistWithEffectiveMonitor(artistId);
+        const identity = loadArtistMetadataIdentity(artistId);
         if (!identity) {
             return { ok: false, status: 404, detail: "Artist not found" };
         }
@@ -274,6 +274,9 @@ export async function updateArtistLibraryState(options: {
             };
         }
         await withSqliteWriteGate(() => applyArtistPolicyState(artistId, policy, options.libraryIds), "artist:monitoring");
+        if (monitored === undefined && policy !== "none" && identity.memberships.some((membership) => membership.policy === "none")) {
+            commandId = queueArtistMonitoringIntake({ artistId, priority: options.priority, trigger: options.trigger });
+        }
     }
 
     const artist = loadArtistWithEffectiveMonitor(artistId);
@@ -303,6 +306,31 @@ export function queueArtistMonitoringIntake(options: {
         priority: options.priority,
         trigger: options.trigger,
     });
+}
+
+/**
+ * No scheduled pass brings in a chosen album of an artist the user does not
+ * follow, so it gets the intake a followed artist gets. Curation then keeps to
+ * the chosen albums.
+ */
+export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
+    const artist = db.prepare(`
+        SELECT artist.mbid, artist.name
+        FROM Albums album
+        JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
+        JOIN LibraryArtists library_artist
+          ON library_artist.artist_metadata_id = artist.id AND library_artist.policy = 'none'
+        WHERE album.mbid = ?
+        LIMIT 1
+    `).get(releaseGroupMbid) as { mbid: string; name: string } | undefined;
+    if (artist) {
+        queueArtistMonitoringIntake({
+            artistId: artist.mbid,
+            artistName: artist.name,
+            priority: 1,
+            trigger: CommandTrigger.Manual,
+        });
+    }
 }
 
 /**

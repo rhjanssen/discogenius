@@ -505,7 +505,11 @@ export class RefreshArtistService {
                 stampArtistLibraryPath(metadataId, resolvedArtistFolder.path, resolvedArtistFolder.shouldReplaceExistingPath);
             }
 
-            if (shouldMonitor) {
+            // A refresh adds a followed artist to newly enabled libraries. It
+            // must not start following one who is paused or only has a chosen album.
+            const unfollowed = existingIdentity?.memberships.length
+                && existingIdentity.memberships.every((membership) => membership.policy === "none");
+            if (shouldMonitor && !unfollowed) {
                 syncLibraryArtistMonitoring(artistMbid, true);
             }
         })(), "refresh-artist:identity");

@@ -52,6 +52,7 @@ interface LibraryArtistRow {
   library_artist_id: number;
   artist_id: number;
   credited_scope: CreditedScope;
+  policy: "all" | "new" | "none";
 }
 
 interface ReleaseRow {
@@ -177,14 +178,6 @@ export class LibraryCurationService {
     candidateScopes: Map<number, LibraryReleaseScopeInput[]>;
     evaluatedEditions: ReleaseRow[];
   } | null {
-    const releaseIncluded = (release: ReleaseRow): boolean => {
-      const decision = getMusicBrainzReleaseGroupIncludeDecision(
-        { primary_type: release.primary_type, secondary_types: release.secondary_types },
-        filtering,
-      );
-      return decision.include;
-    };
-
     const scopedArtistIds = input.scope
       ? [...new Set(input.scope.libraryArtistIds)].sort((a, b) => a - b)
       : null;
@@ -200,7 +193,8 @@ export class LibraryCurationService {
       SELECT
         library_artist.id AS library_artist_id,
         managed.id AS artist_id,
-        library_artist.credited_scope
+        library_artist.credited_scope,
+        library_artist.policy
       FROM LibraryArtists library_artist
       JOIN ArtistMetadata managed ON managed.id = library_artist.artist_metadata_id
       WHERE library_artist.library_id = ?${artistFilterSql}
@@ -310,7 +304,24 @@ export class LibraryCurationService {
         .sort((left, right) =>
           left.release_group_id - right.release_group_id || left.edition_id - right.edition_id);
 
-    const evaluatedEditions = releases.filter(releaseIncluded);
+    // Of an artist the user does not follow, only the albums the user chose
+    // count, whatever their release type.
+    const unfollowedIds = new Set(libraryArtists
+      .filter((artist) => artist.policy === "none")
+      .map((artist) => artist.library_artist_id));
+    const chosenGroupIds = new Set(unfollowedIds.size === 0 ? [] : this.db.prepare(`
+      SELECT release_group_id FROM LibraryAlbums WHERE library_id = ? AND decision = 'user'
+    `).pluck().all(input.libraryId) as number[]);
+    const evaluatedEditions = releases.filter((release) => {
+      const { include } = getMusicBrainzReleaseGroupIncludeDecision(
+        { primary_type: release.primary_type, secondary_types: release.secondary_types },
+        filtering,
+      );
+      const scopes = candidateScopes.get(release.edition_id)!.filter((scope) =>
+        unfollowedIds.has(scope.libraryArtistId) ? chosenGroupIds.has(release.release_group_id) : include);
+      candidateScopes.set(release.edition_id, scopes);
+      return scopes.length > 0;
+    });
     return { scopedArtistIds, libraryArtists, candidateScopes, evaluatedEditions };
   }
 
@@ -422,9 +433,9 @@ export class LibraryCurationService {
   /** The user's decisions and settings a curation decision was based on. */
   private userDecisions(libraryId: number): string {
     const rows = [
-      "SELECT release_group_id FROM LibraryAlbums WHERE library_id = ? AND locked = 1 ORDER BY 1",
+      "SELECT release_group_id, locked FROM LibraryAlbums WHERE library_id = ? AND (locked = 1 OR decision = 'user') ORDER BY 1",
       "SELECT edition_id, representative FROM LibraryEditions WHERE library_id = ? AND selection_mode = 'manual' ORDER BY 1",
-      "SELECT id, credited_scope FROM LibraryArtists WHERE library_id = ? AND policy IN ('all', 'new') ORDER BY 1",
+      "SELECT id, credited_scope, policy FROM LibraryArtists WHERE library_id = ? ORDER BY 1",
       "SELECT enabled, quality_profile_id FROM Libraries WHERE id = ?",
     ].map((sql) => this.db.prepare(sql).raw().all(libraryId));
     return JSON.stringify([
@@ -630,6 +641,9 @@ export class LibraryCurationService {
     const monitoredEditionIdSet = new Set(monitoredEditionRows.map((row) => row.edition_id));
     const editionTitleById = new Map<number, string>();
 
+    const followedIds = new Set(libraryArtists
+      .filter((artist) => artist.policy !== "none")
+      .map((artist) => artist.library_artist_id));
     const allCandidates: CurationEditionCandidate[] = [];
     for (const release of evaluatedEditions) {
       const sourceItems = sourceItemsByEdition.get(release.edition_id);
@@ -658,8 +672,11 @@ export class LibraryCurationService {
         : true);
       const isProtected = manualEditionIds.has(release.edition_id);
       // Availability failure is not a reason to drop an edition the library
-      // already monitors while automatic curation is off.
-      const keepMonitoredDespiteAvailability = !redundancyEnabled
+      // already monitors while automatic curation is off, or that only the
+      // user's own choice put there.
+      const automatic = redundancyEnabled
+        && candidateScopes.get(release.edition_id)!.some((scope) => followedIds.has(scope.libraryArtistId));
+      const keepMonitoredDespiteAvailability = !automatic
         && statusEligible
         && monitoredEditionIdSet.has(release.edition_id);
       if (!eligible && !isProtected && !keepMonitoredDespiteAvailability) continue;
@@ -730,13 +747,14 @@ export class LibraryCurationService {
       // A file-owning edition whose automatic matches are still from an older
       // matcher does not count as coverage. It is put back after planning, so
       // a current edition of the same recordings is the one curation keeps.
-      const plannerCandidates = redundancyEnabled
+      const automatic = redundancyEnabled && followedIds.has(libraryArtist.library_artist_id);
+      const plannerCandidates = automatic
         ? scopedCandidates.filter((candidate) => !staleFileEditionIds.has(candidate.editionId))
         : scopedCandidates;
       if (plannerCandidates.length === 0) continue;
 
       const scopedResult = timer.phase("cover-optimisation", () => (
-        redundancyEnabled
+        automatic
           ? curateLibraryReleases(plannerCandidates, true, compilationPolicy, suppressedUnitIds)
           : selectPlainLidarrEditions(plannerCandidates, monitoredEditionIdSet)
       ));

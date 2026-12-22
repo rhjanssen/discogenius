@@ -556,3 +556,44 @@ test("import settlement waits for a competing writer instead of failing on SQLIT
     "the unmonitored copy is settled once the writer is free",
   );
 });
+
+test("housekeeping leaves the files of an artist who is not followed alone", async () => {
+  const { updateConfig } = await import("../config/config.js");
+  updateConfig("monitoring", { remove_unmonitored_files: true });
+  try {
+    seedArtist();
+    seedLibraryGroup("rg-chosen", 1);
+    seedLibraryGroup("rg-owned", 0);
+    const recording = db.prepare(`
+      INSERT INTO Recordings (mbid, title, artist_mbid, is_video)
+      VALUES ('rec-shared', 'Song', 'artist-mbid', 0) RETURNING id
+    `).get() as { id: number };
+    const chosen = db.prepare(`
+      INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+      SELECT 'ed-chosen', id, mbid, 'artist-mbid', 'Chosen' FROM Albums WHERE mbid = 'rg-chosen' RETURNING id
+    `).get() as { id: number };
+    db.prepare(`
+      INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version)
+      VALUES (?, ?, 'auto', 1, 1)
+    `).run(testLibraryId, chosen.id);
+    insertFile({
+      fileType: "track", slot: "stereo", rg: "rg-chosen", folder: "C:/lib/Chosen",
+      albumEditionId: chosen.id, recordingId: recording.id, rec: "rec-shared",
+    });
+    const owned = insertFile({
+      fileType: "track", slot: "stereo", rg: "rg-owned", folder: "C:/lib/Owned",
+      recordingId: recording.id, rec: "rec-shared",
+    });
+    const files = () => db.prepare("SELECT id FROM TrackFiles WHERE id = ?").get(owned);
+
+    db.prepare("UPDATE LibraryArtists SET policy = 'none'").run();
+    await LibraryFilesService.pruneUnmonitoredFilesForMonitoredArtists();
+    assert.ok(files());
+
+    db.prepare("UPDATE LibraryArtists SET policy = 'all'").run();
+    await LibraryFilesService.pruneUnmonitoredFilesForMonitoredArtists();
+    assert.equal(files(), undefined, "a followed artist is still cleaned up");
+  } finally {
+    updateConfig("monitoring", { remove_unmonitored_files: false });
+  }
+});

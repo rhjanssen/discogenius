@@ -644,14 +644,14 @@ test("release statistics stay equal across service, API, cache, projection, and 
   // Unmonitoring one Library preserves Spatial's authoritative order/state and
   // its completion. Unmonitor the remaining Album and Video explicitly, then
   // unmonitor the Artist; canonical totals and physical file inventory survive.
-  const stereoUnmonitor = albumCommandsModule.AlbumCommandService.setAlbumMonitored(
+  const stereoUnmonitor = await albumCommandsModule.AlbumCommandService.setAlbumMonitored(
     fixture.releaseGroupMbid,
     false,
     { kind: "library", libraryId: library.stereo.id },
   );
   assert.equal(stereoUnmonitor.success, true);
   await assertAllTruth("stereo unmonitor", fixture);
-  albumCommandsModule.AlbumCommandService.setAlbumMonitored(
+  await albumCommandsModule.AlbumCommandService.setAlbumMonitored(
     fixture.releaseGroupMbid,
     false,
     { kind: "library", libraryId: library.spatial.id },

@@ -268,6 +268,7 @@ export function libraryArtistMonitoredSelectSql(alias: string = "metadata"): str
   return `CASE WHEN ${buildLibraryArtistMonitoredExistsSql(alias)} THEN 1 ELSE 0 END`;
 }
 
+/** An artist the user follows: a member who is not paused. */
 export function buildLibraryArtistActivePolicyExistsSql(alias: string = "metadata"): string {
   return `EXISTS (
     SELECT 1
@@ -345,8 +346,8 @@ export function getArtistLibraryPolicy(artistId: string): ArtistPolicy | null {
 
 /**
  * Insert LibraryArtists for every enabled library. Default policy is all.
- * Does not insert for unmonitor. Existing rows keep their policy unless
- * `policy` is passed.
+ * An existing row keeps its policy, so a paused artist stays paused. An artist
+ * who is only here for a chosen album (origin `album`) can still be followed.
  */
 export function addArtistToLibraries(
   artistMetadataId: number,
@@ -380,6 +381,8 @@ export function addArtistToLibraries(
     WHERE library.enabled = 1
       AND library.id IN (${libraryIds.map(() => "?").join(",")})
     ON CONFLICT(library_id, artist_metadata_id) DO UPDATE SET
+      policy = CASE LibraryArtists.library_origin WHEN 'album' THEN excluded.policy ELSE LibraryArtists.policy END,
+      library_origin = CASE LibraryArtists.library_origin WHEN 'album' THEN excluded.library_origin ELSE LibraryArtists.library_origin END,
       path = COALESCE(excluded.path, LibraryArtists.path),
       metadata_status = excluded.metadata_status,
       updated_at = CURRENT_TIMESTAMP
@@ -413,6 +416,7 @@ export function setArtistLibraryPolicy(artistMetadataId: number, policy: ArtistP
   const result = db.prepare(`
     UPDATE LibraryArtists
     SET policy = ?,
+        library_origin = CASE library_origin WHEN 'album' THEN 'user' ELSE library_origin END,
         updated_at = CURRENT_TIMESTAMP
     WHERE artist_metadata_id = ?
       AND library_id IN (${scopedLibraryIds.map(() => "?").join(",")})
@@ -420,7 +424,7 @@ export function setArtistLibraryPolicy(artistMetadataId: number, policy: ArtistP
   return Number(result.changes || 0);
 }
 
-export function stampArtistLibraryRefresh(artistMetadataId: number, origin?: string): void {
+export function stampArtistLibraryRefresh(artistMetadataId: number): void {
   db.prepare(`
     UPDATE LibraryArtists
     SET metadata_status = 'verified',
@@ -428,11 +432,11 @@ export function stampArtistLibraryRefresh(artistMetadataId: number, origin?: str
         metadata_match_method = 'musicbrainz-metadata',
         library_origin = CASE
           WHEN library_origin = 'musicbrainz-credit' THEN 'musicbrainz-credit-hydrated'
-          ELSE COALESCE(?, library_origin)
+          ELSE library_origin
         END,
         updated_at = CURRENT_TIMESTAMP
     WHERE artist_metadata_id = ?
-  `).run(origin ?? null, artistMetadataId);
+  `).run(artistMetadataId);
 }
 
 export function stampArtistLibraryPath(artistMetadataId: number, path: string, replaceExisting: boolean): void {

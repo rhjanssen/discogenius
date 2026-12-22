@@ -92,7 +92,14 @@ export class CurationService {
         ON quality_profile.id = library.quality_profile_id
       WHERE library.enabled = 1
         AND library_artist.artist_metadata_id = ?
-        AND library_artist.policy IN ('all', 'new')
+        AND (library_artist.policy IN ('all', 'new') OR EXISTS (
+          SELECT 1
+          FROM LibraryAlbums chosen
+          JOIN Albums album ON album.id = chosen.release_group_id
+          WHERE chosen.library_id = library.id
+            AND chosen.decision = 'user'
+            AND album.artist_metadata_id = library_artist.artist_metadata_id
+        ))
         AND NOT EXISTS (
           SELECT 1
           FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed

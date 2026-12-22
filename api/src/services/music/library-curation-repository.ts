@@ -217,15 +217,21 @@ export class LibraryCurationRepository {
       // go. A manual edition stays. The album lock keeps the album row; it
       // does not freeze automatic editions under it.
       // A scoped pass owns an automatic Edition row only through the artists it
-      // curated. That set is resolved to ids up front, because the deletes
+      // curated, and of an artist the user does not follow only the albums the
+      // user chose were curated. That set is resolved to ids up front, because the deletes
       // below remove the very scope rows the predicate reads.
       const scopedArtistIds = input.scopedLibraryArtistIds ?? null;
       const artistPlaceholders = scopedArtistIds?.map(() => "?").join(",") ?? "";
       const ownedByThisPass = scopedArtistIds
         ? ` AND EXISTS (
               SELECT 1 FROM LibraryEditionScopes scope
+              JOIN LibraryArtists library_artist ON library_artist.id = scope.library_artist_id
+              LEFT JOIN LibraryAlbums album
+                ON album.library_id = monitored_edition.library_id
+               AND album.release_group_id = edition.release_group_id
               WHERE scope.library_edition_id = monitored_edition.id
                 AND scope.library_artist_id IN (${artistPlaceholders})
+                AND (library_artist.policy <> 'none' OR album.decision = 'user')
             )`
         : "";
       const automaticRows = this.db.prepare(`
