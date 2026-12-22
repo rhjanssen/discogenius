@@ -26,7 +26,9 @@ function coverOf(bands: Array<[number, number, number]>): HTMLImageElement {
 }
 
 describe("UltraBlur colours of a cover", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it("spends the four corners on different hues, not on light and dark versions of one", () => {
     const colors = extractUltraBlurColorsFromImage(coverOf([

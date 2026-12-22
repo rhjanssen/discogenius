@@ -125,10 +125,11 @@ export function ultraBlurWashExtremes(
   isDarkMode: boolean,
 ): Array<{ r: number; g: number; b: number }> {
   const { tl, tr, bl, br, paper, mix, cornerFalloff } = washInputs(colors, isDarkMode);
-  return [tl, tr, bl, br].flatMap((wash) => [1 - cornerFalloff, 1].map((light) => ({
-    r: linear01ToSrgb8((wash.r * mix + paper.r * (1 - mix)) * light, light === 1 ? 1 : 0),
-    g: linear01ToSrgb8((wash.g * mix + paper.g * (1 - mix)) * light, light === 1 ? 1 : 0),
-    b: linear01ToSrgb8((wash.b * mix + paper.b * (1 - mix)) * light, light === 1 ? 1 : 0),
+  const bounds = [{ light: 1 - cornerFalloff, dither: 0 }, { light: 1, dither: 1 }];
+  return [tl, tr, bl, br].flatMap((wash) => bounds.map(({ light, dither }) => ({
+    r: linear01ToSrgb8((wash.r * mix + paper.r * (1 - mix)) * light, dither),
+    g: linear01ToSrgb8((wash.g * mix + paper.g * (1 - mix)) * light, dither),
+    b: linear01ToSrgb8((wash.b * mix + paper.b * (1 - mix)) * light, dither),
   })));
 }
 
