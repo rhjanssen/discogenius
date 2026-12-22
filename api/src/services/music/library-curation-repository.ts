@@ -161,6 +161,32 @@ export class LibraryCurationRepository {
     return row.id;
   }
 
+  /** Drop the claims of this pass's artists that the new decision does not repeat. */
+  private releaseClaims(
+    rows: ReadonlyArray<{ id: number; edition_id: number }>,
+    scopes: readonly LibraryReleaseScopeInput[],
+    artistIds: readonly number[] | null,
+  ): void {
+    const key = (editionId: number, artistId: number, type: string, reason: string | null) =>
+      `${editionId}:${artistId}:${type}:${reason ?? ""}`;
+    const kept = new Set(scopes.map((scope) =>
+      key(scope.editionId, scope.libraryArtistId, scope.scopeType, scope.reason ?? null)));
+    const claims = this.db.prepare(`
+      SELECT library_artist_id, scope_type, reason FROM LibraryEditionScopes WHERE library_edition_id = ?
+    `);
+    const release = this.db.prepare(`
+      DELETE FROM LibraryEditionScopes
+      WHERE library_edition_id = ? AND library_artist_id = ? AND scope_type = ?
+    `);
+    for (const row of rows) {
+      for (const claim of claims.all(row.id) as Array<{ library_artist_id: number; scope_type: string; reason: string | null }>) {
+        if (artistIds && !artistIds.includes(claim.library_artist_id)) continue;
+        if (kept.has(key(row.edition_id, claim.library_artist_id, claim.scope_type, claim.reason))) continue;
+        release.run(row.id, claim.library_artist_id, claim.scope_type);
+      }
+    }
+  }
+
   replaceAutomaticCuration(input: {
     libraryId: number;
     result: LibraryCurationResult;
@@ -172,11 +198,8 @@ export class LibraryCurationRepository {
      * When the pass curated only some LibraryArtists, the rows it may replace
      * are only the ones those artists put there.
      *
-     * Automatic curation replaces its own work wholesale, which is correct for
-     * a whole-library pass and catastrophic for a scoped one: it would delete
-     * every other artist's selections and never re-insert them. Scoping the
-     * delete to this pass's artists — and keeping any Edition another artist
-     * still claims — is what makes a per-artist pass safe.
+     * Without it a pass over one artist would remove every other artist's
+     * selections. An Edition another artist still claims is kept.
      */
     scopedLibraryArtistIds?: readonly number[];
   }): void {
@@ -205,56 +228,41 @@ export class LibraryCurationRepository {
                 AND scope.library_artist_id IN (${artistPlaceholders})
             )`
         : "";
-      const replaceableEditionRowIds = (this.db.prepare(`
-        SELECT monitored_edition.id
+      const automaticRows = this.db.prepare(`
+        SELECT monitored_edition.id, monitored_edition.edition_id, edition.release_group_id
         FROM LibraryEditions monitored_edition
+        JOIN AlbumEditions edition ON edition.id = monitored_edition.edition_id
         WHERE monitored_edition.library_id = ?
           AND monitored_edition.selection_mode = 'auto'
           ${ownedByThisPass}
       `).all(
         input.libraryId,
         ...(scopedArtistIds ?? []),
-      ) as Array<{ id: number }>).map(({ id }) => id);
+      ) as Array<{ id: number; edition_id: number; release_group_id: number }>;
 
       const affectedReleaseGroupIds = new Set<number>(selectedReleaseGroupIds);
-      if (scopedArtistIds && replaceableEditionRowIds.length > 0) {
-        for (const row of this.db.prepare(`
-          SELECT DISTINCT edition.release_group_id
-          FROM LibraryEditions monitored
-          JOIN AlbumEditions edition ON edition.id = monitored.edition_id
-          WHERE monitored.id IN ${SQL_JSON_LIST}
-        `).all(jsonList(replaceableEditionRowIds)) as Array<{ release_group_id: number }>) {
-          affectedReleaseGroupIds.add(row.release_group_id);
-        }
-      }
+      for (const row of automaticRows) affectedReleaseGroupIds.add(row.release_group_id);
+      const affectedGroupsJson = jsonList([...affectedReleaseGroupIds]);
 
-      if (replaceableEditionRowIds.length > 0) {
-        const rowIds = jsonList(replaceableEditionRowIds);
-        if (scopedArtistIds) {
-          // Drop only this pass's claims. An Edition two artists both want — a
-          // collaboration credited to each — keeps the other's claim, and the
-          // sweep below removes the Edition only once nothing claims it.
-          this.db.prepare(`
-            DELETE FROM LibraryEditionScopes
-            WHERE library_artist_id IN ${SQL_JSON_LIST}
-              AND library_edition_id IN ${SQL_JSON_LIST}
-          `).run(jsonList(scopedArtistIds), rowIds);
-        } else {
-          this.db.prepare(`
-            DELETE FROM LibraryEditionScopes
-            WHERE library_edition_id IN ${SQL_JSON_LIST}
-          `).run(rowIds);
-        }
-
-        // Release the deferred plan reference before the rows go, and note that
-        // the plans themselves survive: an Edition that stops being monitored
-        // keeps its candidate offers so it can still be offered as an alternative.
+      // Write only what changed. Replacing a kept row would drop its chosen
+      // plan and rebuild the search and track indexes for every track on it.
+      this.releaseClaims(automaticRows, input.scopes, scopedArtistIds);
+      const deselectedRowIds = automaticRows
+        .filter((row) => !selectedReleaseIds.has(row.edition_id))
+        .map((row) => row.id);
+      if (deselectedRowIds.length > 0) {
+        const rowIds = jsonList(deselectedRowIds);
+        // An Edition two artists both want keeps the other's claim, and goes
+        // only once nothing claims it.
         const unclaimed = scopedArtistIds
           ? ` AND NOT EXISTS (
                 SELECT 1 FROM LibraryEditionScopes scope
                 WHERE scope.library_edition_id = LibraryEditions.id
               )`
           : "";
+        // Release the deferred plan reference before the rows go, and note that
+        // the plans themselves survive: an Edition that stops being monitored
+        // keeps its candidate offers so it can still be offered as an alternative.
         this.db.prepare(`
           UPDATE LibraryEditions
           SET preferred_plan_key = NULL
@@ -272,6 +280,7 @@ export class LibraryCurationRepository {
       this.db.prepare(`
         DELETE FROM LibraryAlbums
         WHERE library_id = ? AND locked = 0 AND selection_mode = 'auto'
+          ${scopedArtistIds ? `AND release_group_id IN ${SQL_JSON_LIST}` : ""}
           AND NOT EXISTS (
             SELECT 1
             FROM LibraryEditions monitored_edition
@@ -279,7 +288,7 @@ export class LibraryCurationRepository {
             WHERE monitored_edition.library_id = LibraryAlbums.library_id
               AND edition.release_group_id = LibraryAlbums.release_group_id
           )
-      `).run(input.libraryId);
+      `).run(input.libraryId, ...(scopedArtistIds ? [affectedGroupsJson] : []));
 
       const insertGroup = this.db.prepare(`
         INSERT INTO LibraryAlbums (
@@ -287,11 +296,12 @@ export class LibraryCurationRepository {
           reason, curation_version, updated_at
         ) VALUES (?, ?, 'auto', 0, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(library_id, release_group_id) DO UPDATE SET
-          reason = CASE WHEN LibraryAlbums.locked = 1
-            THEN LibraryAlbums.reason ELSE excluded.reason END,
-          curation_version = CASE WHEN LibraryAlbums.locked = 1
-            THEN LibraryAlbums.curation_version ELSE excluded.curation_version END,
+          reason = excluded.reason,
+          curation_version = excluded.curation_version,
           updated_at = CURRENT_TIMESTAMP
+        WHERE LibraryAlbums.locked = 0
+          AND (LibraryAlbums.reason IS NOT excluded.reason
+            OR LibraryAlbums.curation_version IS NOT excluded.curation_version)
       `);
       for (const releaseGroupId of [...selectedReleaseGroupIds].sort((a, b) => a - b)) {
         insertGroup.run(
@@ -309,9 +319,13 @@ export class LibraryCurationRepository {
         ) VALUES (?, ?, 'auto', ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         ON CONFLICT(library_id, edition_id) DO UPDATE SET
           representative = excluded.representative,
+          reason = CASE WHEN LibraryEditions.selection_mode = 'auto'
+            THEN excluded.reason ELSE LibraryEditions.reason END,
           curation_version = excluded.curation_version,
           updated_at = CURRENT_TIMESTAMP
-        RETURNING id
+        WHERE LibraryEditions.representative IS NOT excluded.representative
+          OR LibraryEditions.curation_version IS NOT excluded.curation_version
+          OR (LibraryEditions.selection_mode = 'auto' AND LibraryEditions.reason IS NOT excluded.reason)
       `);
       const repMap = new Map<number, number>(input.result.representativeEditionIdByReleaseGroup ?? []);
       if (repMap.size === 0) {
@@ -323,20 +337,18 @@ export class LibraryCurationRepository {
         }
       }
 
-      const libraryReleaseIdByReleaseId = new Map<number, number>();
       for (const editionId of [...selectedReleaseIds].sort((a, b) => a - b)) {
         const releaseGroupId = input.releaseGroupIdByReleaseId.get(editionId);
         const isRep = releaseGroupId != null && repMap.get(releaseGroupId) === editionId ? 1 : 0;
         const editionReason = input.reasonByEditionId?.get(editionId)
           ?? (isRep ? "curation_primary" : "curation_gap_fill");
-        const row = insertRelease.get(
+        insertRelease.run(
           input.libraryId,
           editionId,
           isRep,
           editionReason,
           input.curationVersion,
-        ) as { id: number };
-        libraryReleaseIdByReleaseId.set(editionId, row.id);
+        );
       }
 
       // Explicit update of representative flag for every selected release group
@@ -351,28 +363,20 @@ export class LibraryCurationRepository {
             FROM AlbumEditions
             WHERE release_group_id = ?
           )
+          AND representative <> (edition_id = ?)
       `);
       for (const [releaseGroupId, repEditionId] of repMap) {
-        updateRepresentative.run(repEditionId, input.libraryId, releaseGroupId);
+        updateRepresentative.run(repEditionId, input.libraryId, releaseGroupId, repEditionId);
       }
 
       const insertScope = this.db.prepare(`
         INSERT OR IGNORE INTO LibraryEditionScopes (
           library_edition_id, library_artist_id, scope_type, reason
-        ) VALUES (?, ?, ?, ?)
+        )
+        SELECT id, ?, ?, ? FROM LibraryEditions WHERE library_id = ? AND edition_id = ?
       `);
       for (const scope of input.scopes) {
-        const libraryEditionId = libraryReleaseIdByReleaseId.get(scope.editionId)
-          ?? (this.db.prepare(`
-            SELECT id FROM LibraryEditions WHERE library_id = ? AND edition_id = ?
-          `).get(input.libraryId, scope.editionId) as { id: number } | undefined)?.id;
-        if (libraryEditionId == null) continue;
-        insertScope.run(
-          libraryEditionId,
-          scope.libraryArtistId,
-          scope.scopeType,
-          scope.reason ?? null,
-        );
+        insertScope.run(scope.libraryArtistId, scope.scopeType, scope.reason ?? null, input.libraryId, scope.editionId);
       }
 
       // Repository Invariant Checks before completing transaction.
@@ -383,7 +387,7 @@ export class LibraryCurationRepository {
       const checkScopeEmpty = affectedRgList !== null && affectedRgList.length === 0;
 
       if (!checkScopeEmpty) {
-        const rgJson = affectedRgList ? jsonList(affectedRgList) : null;
+        const rgJson = affectedRgList ? affectedGroupsJson : null;
         const editionRgFilter = rgJson ? ` AND edition.release_group_id IN ${SQL_JSON_LIST}` : "";
         const albumRgFilter = rgJson ? ` AND monitored_album.release_group_id IN ${SQL_JSON_LIST}` : "";
         const filterArgs = rgJson ? [rgJson] : [];

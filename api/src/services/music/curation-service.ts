@@ -28,6 +28,43 @@ export class CurationService {
     };
   }
 
+  /**
+   * Curate these artists in one audio library. The decision only reads, so
+   * other writers keep running; the write gate covers no more than checking
+   * that the decision still holds and storing the differences. A decision that
+   * no longer holds is made again with the gate held, from pages now in memory.
+   */
+  static async curateLibraryArtists(libraryId: number, libraryArtistIds: readonly number[]): Promise<void> {
+    const providerPriority = getAcquisitionProviderPriority();
+    const curation = new LibraryCurationService(db);
+    const planning = new AcquisitionPlanningService(db);
+    const scope = { libraryArtistIds };
+    const precomputedPlans = await curation.evaluateCandidatePlansAsync({
+      libraryId,
+      editionIds: curation.candidateEditionIds({ libraryId, scope }),
+      providerPriority,
+    });
+    const decide = () => curation.decideCuration({
+      libraryId, curationVersion: 1, providerPriority, scope, precomputedPlans,
+    });
+    const decided = decide();
+    if (!decided) return;
+    const stored = await withSqliteWriteGate(() => {
+      const pass = curation.isCurrent(decided) ? decided : decide();
+      if (pass) curation.applyCuration(pass);
+      return pass;
+    }, "curation:audio-library");
+    if (!stored) return;
+    // Each edition's plan stands alone, so other writers may run in between.
+    for (const editionId of stored.result.selectedEditionIds) {
+      await withSqliteWriteGate(
+        () => planning.compute({ libraryId, editionId, providerPriority, plannerVersion: ACQUISITION_PLANNER_VERSION }),
+        "curation:replan-selected",
+      );
+    }
+    emitLibraryUpdated({ reason: "library-curated", libraryIds: [libraryId] });
+  }
+
   static async processAll(
     artistId: string,
   ): Promise<{ newAlbums: number; upgradedAlbums: number }> {
@@ -70,13 +107,6 @@ export class CurationService {
       JOIN LibraryArtists artist ON artist.id = scope.library_artist_id
       WHERE artist.artist_metadata_id = ?
     `).get(identity.canonicalArtistId) as { count: number }).count);
-    const providerPriority = getAcquisitionProviderPriority();
-    const curation = new LibraryCurationService(db);
-    const planning = new AcquisitionPlanningService(db);
-    const planEdition = (libraryId: number, editionId: number, label: string) => withSqliteWriteGate(
-      () => planning.compute({ libraryId, editionId, providerPriority, plannerVersion: ACQUISITION_PLANNER_VERSION }),
-      label,
-    );
     for (const library of libraries) {
       // Curate this artist, not the whole library. The optimiser has always run
       // per LibraryArtist, so the decisions are identical either way — but an
@@ -87,35 +117,7 @@ export class CurationService {
         WHERE library_id = ? AND artist_metadata_id = ?
       `).all(library.id, identity.canonicalArtistId) as Array<{ id: number }>).map(({ id }) => id);
       if (libraryArtistIds.length === 0) continue;
-      // Plans are a fingerprinted cache of provider evidence and each edition's
-      // plan stands alone, so other writers may run between editions. Only the
-      // monitoring decision must not interleave with a user's exclusion or
-      // lock, and that alone holds the gate. One gate around everything held
-      // the writer for 57 s on a large catalogue and failed every worker write
-      // that waited past its 15 s limit.
-      const scope = { libraryArtistIds };
-      // Evaluate candidate editions read-only outside the write gate so
-      // unselected editions never materialize AcquisitionPlans rows or contend
-      // on SQLite writes. Only editions curation selects persist plans.
-      const candidateIds = curation.candidateEditionIds({ libraryId: library.id, scope });
-      const precomputedPlans = await curation.evaluateCandidatePlansAsync({
-        libraryId: library.id,
-        editionIds: candidateIds,
-        providerPriority,
-      });
-      const curated = await withSqliteWriteGate(() => curation.curateLibrary({
-        libraryId: library.id,
-        curationVersion: 1,
-        acquisitionPlannerVersion: ACQUISITION_PLANNER_VERSION,
-        providerPriority,
-        scope,
-        planning: "caller",
-        precomputedPlans,
-      }), "curation:audio-library");
-      for (const editionId of curated.selectedEditionIds) {
-        await planEdition(library.id, editionId, "curation:replan-selected");
-      }
-      emitLibraryUpdated({ reason: "library-curated", libraryIds: [library.id] });
+      await this.curateLibraryArtists(library.id, libraryArtistIds);
     }
     // Videos are curated after the audio editions, because inline placement can
     // only choose among Tracks of Editions that are monitored — which the loop

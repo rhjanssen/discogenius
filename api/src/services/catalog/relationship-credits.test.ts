@@ -1,30 +1,23 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import Database from "better-sqlite3";
+import test, { after } from "node:test";
 
-import { createRelationshipCreditSchema } from "../../database/schema/relationship-credits.js";
+import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 import { fetchRelationshipBundle } from "./musicbrainz-relationship-query.js";
 import {
   creditsFromRelationRows,
   picardCreditTags,
   type RelationshipCredit,
 } from "./relationship-credit-model.js";
-import { applyRelationshipRefreshAsync, loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
+
+const { tempDir } = prepareActiveSchemaEnv("relationship-credits");
+const { db, dbModule } = await openActiveSchemaDb();
+after(() => closeActiveSchemaDb(dbModule, tempDir));
+const { applyRelationshipRefreshAsync, loadCreditSnapshot } = await import("../metadata/relationship-credit-store.js");
 
 const RECORDING = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
 const RELEASE = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
 const WORK = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
 const COMPOSER = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
-
-function openDb(): Database.Database {
-  const db = new Database(":memory:");
-  db.exec(`
-    CREATE TABLE Recordings (id INTEGER PRIMARY KEY, mbid TEXT UNIQUE, relationship_credits_at TEXT);
-    CREATE TABLE AlbumEditions (id INTEGER PRIMARY KEY, mbid TEXT UNIQUE);
-  `);
-  createRelationshipCreditSchema(db);
-  return db;
-}
 
 test("relationship rows become Picard credits and skip mastering and instrumental lyricists", () => {
   const credits = creditsFromRelationRows("recording", [
@@ -83,9 +76,13 @@ test("relationship rows become Picard credits and skip mastering and instrumenta
 });
 
 test("a missing relationship payload keeps credits and an empty mirror payload clears them", async () => {
-  const db = openDb();
-  db.prepare("INSERT INTO Recordings (mbid) VALUES (?)").run(RECORDING);
-  db.prepare("INSERT INTO AlbumEditions (mbid) VALUES (?)").run(RELEASE);
+  db.prepare("INSERT INTO Recordings (mbid, title) VALUES (?, 'Prelude')").run(RECORDING);
+  db.exec("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'bach', 'Bach')");
+  db.exec("INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title) VALUES (1, 'preludes', 1, 'bach', 'Preludes')");
+  db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+    VALUES (?, 1, 'preludes', 'bach', 'Preludes')
+  `).run(RELEASE);
   const recCredit: RelationshipCredit = {
     scope: "recording", entityMbid: RECORDING, role: "composer", attribute: "",
     artistMbid: COMPOSER, creditedName: "Bach", sortName: "Bach, J.S.", order: 1, mediumPosition: null,
@@ -98,13 +95,13 @@ test("a missing relationship payload keeps credits and an empty mirror payload c
     scope: "work", entityMbid: WORK, role: "lyricist", attribute: "",
     artistMbid: COMPOSER, creditedName: "Lyricist Bach", sortName: null, order: 1, mediumPosition: null,
   };
-  await applyRelationshipRefreshAsync(db, {
+  await applyRelationshipRefreshAsync({
     queriedRecordingMbids: [RECORDING],
     queriedReleaseMbids: [RELEASE],
     credits: [recCredit, releaseCredit, workCredit],
     works: [{ recordingMbid: RECORDING, workMbid: WORK, title: "Prelude", order: 1, instrumental: false }],
   });
-  await applyRelationshipRefreshAsync(db, null);
+  await applyRelationshipRefreshAsync(null);
   const kept = loadCreditSnapshot(db, [RECORDING], [RELEASE]);
   assert.equal(kept?.known.has(RECORDING), true);
   assert.equal(kept?.credits.length, 3);
@@ -112,7 +109,7 @@ test("a missing relationship payload keeps credits and an empty mirror payload c
   assert.equal(kept?.credits.some((c) => c.scope === "recording"), true);
   assert.equal(kept?.credits.some((c) => c.scope === "release"), true);
   assert.equal(kept?.credits.some((c) => c.scope === "work"), true);
-  await applyRelationshipRefreshAsync(db, {
+  await applyRelationshipRefreshAsync({
     queriedRecordingMbids: [RECORDING],
     queriedReleaseMbids: [RELEASE],
     credits: [],
@@ -122,12 +119,10 @@ test("a missing relationship payload keeps credits and an empty mirror payload c
   assert.equal(cleared?.known.has(RECORDING), true);
   assert.equal(cleared?.credits.length, 0);
   assert.equal(cleared?.works.length, 0);
-  db.close();
 });
 
 test("replacing relationship credits for 500 recordings stays bounded", async () => {
-  const db = openDb();
-  const insert = db.prepare("INSERT INTO Recordings (mbid) VALUES (?)");
+  const insert = db.prepare("INSERT INTO Recordings (mbid, title) VALUES (?, 'Prelude')");
   const mbids: string[] = [];
   const credits: RelationshipCredit[] = [];
   for (let index = 0; index < 500; index += 1) {
@@ -145,7 +140,7 @@ test("replacing relationship credits for 500 recordings stays bounded", async ()
     });
   }
   const started = Date.now();
-  await applyRelationshipRefreshAsync(db, {
+  await applyRelationshipRefreshAsync({
     queriedRecordingMbids: mbids,
     queriedReleaseMbids: [],
     credits,
@@ -153,9 +148,8 @@ test("replacing relationship credits for 500 recordings stays bounded", async ()
   });
   const elapsedMs = Date.now() - started;
   console.log(`relationship credit replace for 500 recordings: ${elapsedMs}ms`);
-  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM CatalogRelationshipCredits").get() as { n: number }).n, 1000);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM CatalogRelationshipCredits WHERE scope = 'recording'").get() as { n: number }).n, 1000);
   assert.ok(elapsedMs < 3000, `credit replace took ${elapsedMs}ms`);
-  db.close();
 });
 
 test("mirror relationship SQL uses uuid arrays", async () => {

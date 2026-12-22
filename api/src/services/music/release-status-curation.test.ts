@@ -26,8 +26,7 @@ const activeDbModule = await import("../../database.js");
 const { createBaselineSchemaV41 } = activeDbModule;
 after(() => closeActiveSchemaDb(activeDbModule, activeTempDir));
 import { releaseStatusPreferenceRank } from "../metadata/musicbrainz-release-group-filter.js";
-const { LibraryCurationService } = await import("./library-curation-service.js");
-type LibraryCurationService = InstanceType<typeof LibraryCurationService>;
+const { curateLibrary } = await import("../../test-support/curate-library.js");
 
 /**
  * One accepted provider offer per canonical track, so every Edition has a
@@ -139,19 +138,19 @@ function seedMixedStatusLibrary(db: Database.Database): void {
   }
 }
 
-function withLibrary(run: (db: Database.Database, service: LibraryCurationService) => void): void {
+function withLibrary(run: (db: Database.Database) => void): void {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-release-status-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     seedMixedStatusLibrary(db);
-    run(db, new LibraryCurationService(db));
+    run(db);
   } finally {
     db.close();
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-const curate = (service: LibraryCurationService) => service.curateLibrary({
+const curate = (db: Database.Database) => curateLibrary(db, {
   libraryId: 1,
   curationVersion: 1,
   acquisitionPlannerVersion: 1,
@@ -161,8 +160,8 @@ const curate = (service: LibraryCurationService) => service.curateLibrary({
 /* ── Defaults ───────────────────────────────────────────────────────── */
 
 test("a mixed-status Release Group keeps its Official Edition", () => {
-  withLibrary((db, service) => {
-    const curated = curate(service);
+  withLibrary((db) => {
+    const curated = curate(db);
     assert.ok(curated.selectedEditionIds.includes(101), "the Official issue is monitored");
     for (const excluded of [102, 103]) {
       assert.ok(
@@ -179,8 +178,8 @@ test("a mixed-status Release Group keeps its Official Edition", () => {
 });
 
 test("an ineligible Edition stays stored and usable", () => {
-  withLibrary((db, service) => {
-    curate(service);
+  withLibrary((db) => {
+    curate(db);
     const kept = db.prepare("SELECT COUNT(*) AS c FROM AlbumEditions WHERE release_group_id = 1")
       .get() as { c: number };
     assert.equal(kept.c, 4, "every Edition is still listed on the Album page");
@@ -195,21 +194,21 @@ test("an ineligible Edition stays stored and usable", () => {
 test("a Release Group whose only Edition is a pseudo-release is not curated", () => {
   // A pseudo-release is a translated tracklisting of a record that exists
   // elsewhere; monitoring it downloads a duplicate under a different name.
-  withLibrary((_db, service) => {
-    assert.ok(!curate(service).selectedEditionIds.includes(201));
+  withLibrary((db) => {
+    assert.ok(!curate(db).selectedEditionIds.includes(201));
   });
 });
 
 /* ── The filter is a preference, not a law ──────────────────────────── */
 
 test("a manual selection survives an excluded status", () => {
-  withLibrary((db, service) => {
+  withLibrary((db) => {
     db.prepare(`
       INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version)
       VALUES (1, 102, 'manual', 1, 1)
     `).run();
     assert.ok(
-      curate(service).selectedEditionIds.includes(102),
+      curate(db).selectedEditionIds.includes(102),
       "the user's own choice outranks the status filter",
     );
   });
@@ -229,9 +228,9 @@ test("an Edition with no status is not curated automatically", () => {
   // So an unset status is a genuine metadata gap rather than a mode asymmetry,
   // and "only official releases" means what it says. Cost on that library: 129
   // Release Groups of 5,322 become manual-only.
-  withLibrary((db, service) => {
+  withLibrary((db) => {
     db.prepare("UPDATE AlbumEditions SET status = NULL WHERE id = 101").run();
-    const selected = curate(service).selectedEditionIds;
+    const selected = curate(db).selectedEditionIds;
     assert.ok(!selected.includes(101), "an unset status is not eligible");
     // And the Edition is still there to monitor by hand.
     assert.ok(db.prepare("SELECT 1 FROM AlbumEditions WHERE id = 101").get());
@@ -258,8 +257,8 @@ test("the rank still orders Official above other enabled statuses", () => {
   // Only reachable when the user enables a second status; the rank exists so
   // that Official then wins an equivalent-coverage tie rather than losing it to
   // a promo that happens to sort first.
-  withLibrary((db, service) => {
-    const selected = curate(service).selectedEditionIds;
+  withLibrary((db) => {
+    const selected = curate(db).selectedEditionIds;
     assert.ok(selected.includes(101));
   });
 });

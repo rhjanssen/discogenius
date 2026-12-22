@@ -333,9 +333,7 @@ router.post("/decision/unlock-all", async (_req, res) => {
 
 router.post("/:albumId/decision/automatic", async (req, res) => {
   try {
-    const result = await runAlbumUserWrite(() =>
-      AlbumCommandService.revertAlbumToAutomatic(req.params.albumId),
-    );
+    const result = await AlbumCommandService.revertAlbumToAutomatic(req.params.albumId);
     if (result.status === 404) {
       return res.status(404).json({ detail: result.message || "Album not found" });
     }

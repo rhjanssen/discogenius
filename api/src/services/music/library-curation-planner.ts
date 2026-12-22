@@ -187,6 +187,20 @@ function unionUnits(
   return result;
 }
 
+function candidatesByUnit(
+  candidates: ReadonlyArray<CurationEditionCandidate>,
+): Map<number, Set<CurationEditionCandidate>> {
+  const result = new Map<number, Set<CurationEditionCandidate>>();
+  for (const candidate of candidates) {
+    for (const unitId of candidate.attainableUnitIds) {
+      const covering = result.get(unitId);
+      if (covering) covering.add(candidate);
+      else result.set(unitId, new Set([candidate]));
+    }
+  }
+  return result;
+}
+
 function difference(
   universe: ReadonlySet<number>,
   subtract: ReadonlySet<number>,
@@ -347,64 +361,46 @@ function pruneRedundantEditions(
   const isRep = (c: CurationEditionCandidate): boolean =>
     initialRepresentatives.get(c.releaseGroupId)?.editionId === c.editionId;
 
-  const current = [...selected];
-
-  while (true) {
-    const removableCandidates = current
-      .filter((c) => !c.protected)
-      .sort((left, right) => {
-        const leftTypeRank = left.releaseTypeRank ?? 0;
-        const rightTypeRank = right.releaseTypeRank ?? 0;
-        if (leftTypeRank !== rightTypeRank) {
-          return rightTypeRank - leftTypeRank;
-        }
-        const leftSecRank = left.secondaryTypeRank ?? 0;
-        const rightSecRank = right.secondaryTypeRank ?? 0;
-        if (leftSecRank !== rightSecRank) {
-          return rightSecRank - leftSecRank;
-        }
-        const leftRep = isRep(left) ? 1 : 0;
-        const rightRep = isRep(right) ? 1 : 0;
-        if (leftRep !== rightRep) {
-          return leftRep - rightRep;
-        }
-        const cmp = comparePrimaryEditionCandidates(left, right);
-        if (cmp !== 0) {
-          return -cmp;
-        }
-        return right.editionId - left.editionId;
-      });
-
-    let prunedAny = false;
-    for (const candidate of removableCandidates) {
-      const otherSelected = current.filter((c) => c.editionId !== candidate.editionId);
-      const coveredByOthers = unionUnits(otherSelected);
-      const candUnits = candidate.attainableUnitIds;
-      const allUnitsCovered = [...candUnits].every((u) => coveredByOthers.has(u));
-
-      if (!allUnitsCovered) continue;
-
-      const priorityOk = [...candUnits].every((unitId) => {
-        const coveringOther = otherSelected.filter((other) => other.attainableUnitIds.has(unitId));
-        return coveringOther.some((other) =>
-          compareProductPriority(other, candidate) <= 0
-          && !(policy === "original_discography" && isCompilation(other) && !isCompilation(candidate)));
-      });
-
-      if (priorityOk) {
-        const idx = current.findIndex((c) => c.editionId === candidate.editionId);
-        if (idx >= 0) {
-          current.splice(idx, 1);
-          prunedAny = true;
-          break;
-        }
+  const removable = selected
+    .filter((c) => !c.protected)
+    .sort((left, right) => {
+      const leftTypeRank = left.releaseTypeRank ?? 0;
+      const rightTypeRank = right.releaseTypeRank ?? 0;
+      if (leftTypeRank !== rightTypeRank) {
+        return rightTypeRank - leftTypeRank;
       }
-    }
+      const leftSecRank = left.secondaryTypeRank ?? 0;
+      const rightSecRank = right.secondaryTypeRank ?? 0;
+      if (leftSecRank !== rightSecRank) {
+        return rightSecRank - leftSecRank;
+      }
+      const leftRep = isRep(left) ? 1 : 0;
+      const rightRep = isRep(right) ? 1 : 0;
+      if (leftRep !== rightRep) {
+        return leftRep - rightRep;
+      }
+      const cmp = comparePrimaryEditionCandidates(left, right);
+      if (cmp !== 0) {
+        return -cmp;
+      }
+      return right.editionId - left.editionId;
+    });
 
-    if (!prunedAny) break;
+  // One round is enough: a removal only takes cover away, so an edition that
+  // had to stay before it still has to stay after it.
+  const covering = candidatesByUnit(selected);
+  const removed = new Set<CurationEditionCandidate>();
+  for (const candidate of removable) {
+    const redundant = [...candidate.attainableUnitIds].every((unitId) =>
+      [...covering.get(unitId)!].some((other) =>
+        other !== candidate
+        && compareProductPriority(other, candidate) <= 0
+        && !(policy === "original_discography" && isCompilation(other) && !isCompilation(candidate))));
+    if (!redundant) continue;
+    removed.add(candidate);
+    for (const unitId of candidate.attainableUnitIds) covering.get(unitId)!.delete(candidate);
   }
-
-  return current;
+  return selected.filter((candidate) => !removed.has(candidate));
 }
 
 export function curateLibraryReleases(
@@ -528,6 +524,7 @@ export function curateLibraryReleases(
   const finalSelectedIds = selected.map((c) => c.editionId).sort((a, b) => a - b);
   const finalSupplementalIds: number[] = [];
   const decisions: CurationEditionDecision[] = [];
+  const covering = candidatesByUnit(selected);
 
   for (const candidate of selected) {
     const isRep = finalRepresentativeMap.get(candidate.releaseGroupId) === candidate.editionId;
@@ -543,10 +540,8 @@ export function curateLibraryReleases(
       reason = isRep ? "release_group_primary" : "discography_gap_fill";
     }
 
-    const otherSelected = selected.filter((c) => c.editionId !== candidate.editionId);
-    const coveredByOthers = unionUnits(otherSelected);
     const contributedUnitIds = [...candidate.attainableUnitIds]
-      .filter((u) => !coveredByOthers.has(u))
+      .filter((u) => covering.get(u)!.size === 1)
       .sort((a, b) => a - b);
 
     decisions.push({

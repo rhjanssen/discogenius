@@ -11,7 +11,7 @@ const { tempDir: activeTempDir } = prepareActiveSchemaEnv("curation-active");
 const activeDbModule = await import("../../database.js");
 const { createBaselineSchemaV41 } = activeDbModule;
 after(() => closeActiveSchemaDb(activeDbModule, activeTempDir));
-const { LibraryCurationService } = await import("./library-curation-service.js");
+const { curateLibrary } = await import("../../test-support/curate-library.js");
 
 function seedProviderExactMatch(
   db: Database.Database,
@@ -134,11 +134,10 @@ test("library curation uses canonical scope and recording coverage without chang
     seedProviderExactMatch(db, 301, [6]);
     seedProviderExactMatch(db, 401, [7]);
 
-    const service = new LibraryCurationService(db);
     // filtering.enable_redundancy_filter defaults to true, so a Laura Palmer EP
     // whose only recording is already on Bad Blood must not stay monitored —
     // the Ampersand-Part-One-inside-& case.
-    const curated = service.curateLibrary({
+    const curated = curateLibrary(db, {
       libraryId: 1,
       curationVersion: 1,
       acquisitionPlannerVersion: 1,
@@ -276,7 +275,7 @@ test("a composite-only edition is preferred over a sibling it strictly covers", 
     createBaselineSchemaV41(db);
     seedCompositeOnlyEdition(db);
 
-    const curated = new LibraryCurationService(db).curateLibrary({
+    const curated = curateLibrary(db, {
       libraryId: 1,
       curationVersion: 1,
       acquisitionPlannerVersion: 1,
@@ -365,14 +364,13 @@ test("a scoped pass leaves the other artists' selections alone", () => {
     db.pragma("foreign_keys = ON");
     createBaselineSchemaV41(db);
     const { alpha, beta } = seedTwoArtistLibrary(db);
-    const service = new LibraryCurationService(db);
     const base = { libraryId: 1, curationVersion: 1, acquisitionPlannerVersion: 1, providerPriority: ["tidal"] };
 
-    const whole = service.curateLibrary(base);
+    const whole = curateLibrary(db, base);
     assert.deepEqual(whole.selectedEditionIds, [101, 201, 301], "the whole library curates all three");
 
     // Curating Alpha alone must not disturb Beta's own album.
-    const scoped = service.curateLibrary({ ...base, scope: { libraryArtistIds: [alpha] } });
+    const scoped = curateLibrary(db, { ...base, scope: { libraryArtistIds: [alpha] } });
     assert.ok(
       scoped.selectedEditionIds.includes(101),
       "the scoped pass still selects the artist it curated",
@@ -403,7 +401,7 @@ test("a scoped pass leaves the other artists' selections alone", () => {
     assert.deepEqual(sharedScopes, [alpha, beta], "both artists still claim the shared single");
 
     // And curating Beta alone is equally safe in the other direction.
-    service.curateLibrary({ ...base, scope: { libraryArtistIds: [beta] } });
+    curateLibrary(db, { ...base, scope: { libraryArtistIds: [beta] } });
     assert.deepEqual(
       (db.prepare(
         "SELECT edition_id FROM LibraryEditions WHERE library_id = 1 ORDER BY edition_id",
@@ -423,18 +421,17 @@ test("scoped and whole-library passes reach the same selection", () => {
     db.pragma("foreign_keys = ON");
     createBaselineSchemaV41(db);
     seedTwoArtistLibrary(db);
-    const service = new LibraryCurationService(db);
     const base = { libraryId: 1, curationVersion: 1, acquisitionPlannerVersion: 1, providerPriority: ["tidal"] };
 
     // Curating each artist in turn must land where one whole-library pass does.
-    service.curateLibrary({ ...base, scope: { libraryArtistIds: [1] } });
-    service.curateLibrary({ ...base, scope: { libraryArtistIds: [2] } });
+    curateLibrary(db, { ...base, scope: { libraryArtistIds: [1] } });
+    curateLibrary(db, { ...base, scope: { libraryArtistIds: [2] } });
     const afterScoped = db.prepare(`
       SELECT edition_id, representative, reason FROM LibraryEditions
       WHERE library_id = 1 ORDER BY edition_id
     `).all();
 
-    service.curateLibrary(base);
+    curateLibrary(db, base);
     const afterWhole = db.prepare(`
       SELECT edition_id, representative, reason FROM LibraryEditions
       WHERE library_id = 1 ORDER BY edition_id

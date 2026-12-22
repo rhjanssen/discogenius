@@ -32,7 +32,7 @@ const { AcquisitionPlanningService } = await import("./acquisition-planning-serv
 const { AlbumCommandService } = await import("./album-command-service.js");
 const { DownloadMissingService } = await import("./download-missing-service.js");
 const { DownloadWaitQueue } = await import("../download/download-wait-queue.js");
-const { LibraryCurationService } = await import("./library-curation-service.js");
+const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryReleaseSelectionService } = await import("./library-release-selection-service.js");
 
 const { db, dbModule } = await openActiveSchemaDb();
@@ -194,7 +194,7 @@ function planCount(editionId: number): number {
 }
 
 function curate(): void {
-  new LibraryCurationService(db).curateLibrary({
+  curateLibrary(db, {
     libraryId: LIBRARY_ID,
     curationVersion: 1,
     acquisitionPlannerVersion: 1,

@@ -11,8 +11,7 @@ import {
 } from "./library-album-monitoring.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { clearUserExclusions } from "./library-user-decisions.js";
-import { LibraryCurationService } from "./library-curation-service.js";
-import { ACQUISITION_PLANNER_VERSION, getAcquisitionProviderPriority } from "./acquisition-planning-service.js";
+import { CurationService } from "./curation-service.js";
 
 export class AlbumCommandService {
     private static releaseGroupExists(releaseGroupMbid: string): { id: number; mbid: string } | null {
@@ -235,12 +234,12 @@ export class AlbumCommandService {
      * Clear a user decision and let the active monitoring mode choose again.
      * Exclusions, the album lock, and manual edition choices all go.
      */
-    static revertAlbumToAutomatic(albumId: string): { success: boolean; status?: number; message?: string } {
+    static async revertAlbumToAutomatic(albumId: string): Promise<{ success: boolean; status?: number; message?: string }> {
         const releaseGroup = this.releaseGroupExists(albumId);
         if (!releaseGroup) return { success: false, status: 404, message: "Release group not found" };
 
         const libraryIds = resolveScopedLibraryIds(db, { kind: "all-audio-libraries" });
-        db.transaction(() => {
+        await withSqliteWriteGate(() => db.transaction(() => {
             const clearEdition = db.prepare(`
                 UPDATE LibraryEditions
                 SET selection_mode = 'auto',
@@ -266,7 +265,7 @@ export class AlbumCommandService {
                 clearEdition.run(libraryId, releaseGroup.id);
                 clearAlbum.run(libraryId, releaseGroup.id);
             }
-        })();
+        })(), "album:back-to-automatic");
 
         const artists = db.prepare(`
             SELECT DISTINCT library_artist.library_id AS library_id,
@@ -285,15 +284,8 @@ export class AlbumCommandService {
             list.push(row.library_artist_id);
             byLibrary.set(row.library_id, list);
         }
-        const curation = new LibraryCurationService(db);
         for (const [libraryId, libraryArtistIds] of byLibrary) {
-            curation.curateLibrary({
-                libraryId,
-                providerPriority: getAcquisitionProviderPriority(),
-                acquisitionPlannerVersion: ACQUISITION_PLANNER_VERSION,
-                curationVersion: 1,
-                scope: { libraryArtistIds },
-            });
+            await CurationService.curateLibraryArtists(libraryId, libraryArtistIds);
         }
         invalidateReleaseGroupDownloadStatus(albumId);
         emitLibraryUpdated({

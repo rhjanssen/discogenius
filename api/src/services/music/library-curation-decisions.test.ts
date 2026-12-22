@@ -21,7 +21,7 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 const { tempDir } = prepareActiveSchemaEnv("library-curation-decisions");
 const { db, dbModule } = await openActiveSchemaDb();
 const { loadDeliveredRecordings } = await import("./coverage-identity-repository.js");
-const { LibraryCurationService } = await import("./library-curation-service.js");
+const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
 const { unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
 const { updateConfig } = await import("../config/config.js");
@@ -171,7 +171,7 @@ function monitoredEditions(): number[] {
 }
 
 function curate(): void {
-  new LibraryCurationService(db).curateLibrary({
+  curateLibrary(db, {
     libraryId: libraryId(),
     providerPriority: ["tidal"],
     acquisitionPlannerVersion: ACQUISITION_PLANNER_VERSION,

@@ -17,8 +17,7 @@ const activeDbModule = await import("../../database.js");
 const { createBaselineSchemaV41 } = activeDbModule;
 after(() => closeActiveSchemaDb(activeDbModule, activeTempDir));
 import { releaseStatusPreferenceRank } from "../metadata/musicbrainz-release-group-filter.js";
-const { LibraryCurationService } = await import("./library-curation-service.js");
-type LibraryCurationService = InstanceType<typeof LibraryCurationService>;
+const { curateLibrary } = await import("../../test-support/curate-library.js");
 
 /**
  * One accepted provider offer per canonical track, so every Edition has a
@@ -114,19 +113,19 @@ function seed(db: Database.Database): void {
   for (const [editionId, trackId] of [[101, 1], [102, 2], [201, 3]]) seedProviderExactMatch(db, editionId, [trackId]);
 }
 
-function withLibrary(run: (db: Database.Database, service: LibraryCurationService) => void): void {
+function withLibrary(run: (db: Database.Database) => void): void {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-curation-files-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     seed(db);
-    run(db, new LibraryCurationService(db));
+    run(db);
   } finally {
     db.close();
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-const curate = (service: LibraryCurationService) => service.curateLibrary({
+const curate = (db: Database.Database) => curateLibrary(db, {
   libraryId: 1, curationVersion: 1, acquisitionPlannerVersion: 1, providerPriority: ["tidal"],
 });
 
@@ -144,14 +143,14 @@ function giveFilesAndMonitor(db: Database.Database, editionIds: number[]): void 
 }
 
 test("a covered compilation and a redundant studio edition are unmonitored even with files", () => {
-  withLibrary((db, service) => {
-    curate(service);
+  withLibrary((db) => {
+    curate(db);
     const chosen = monitored(db).filter((id) => id === 101 || id === 102);
     assert.equal(chosen.length, 1, "one studio edition is the representative");
     const other = chosen[0] === 101 ? 102 : 101;
     giveFilesAndMonitor(db, [other, 201]);
 
-    curate(service);
+    curate(db);
 
     const after = monitored(db);
     assert.ok(!after.includes(201), "the compilation the studio album covers is unmonitored");

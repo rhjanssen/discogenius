@@ -154,7 +154,7 @@ test("track-artist-credits:sync takes write gate only for changed credits and re
 
 test("applyRelationshipRefreshAsync yields write gate between batches allowing concurrent writers to interleave", async () => {
   const db = database.db;
-  const numRecordings = 250; // across multiple 100-item chunks
+  const numRecordings = 250;
   const recMbids: string[] = [];
 
   for (let i = 0; i < numRecordings; i++) {
@@ -188,7 +188,7 @@ test("applyRelationshipRefreshAsync yields write gate between batches allowing c
   let interleavedWaitedMs = 0;
 
   // Launch relationship refresh async
-  const refreshPromise = relStoreModule.applyRelationshipRefreshAsync(db, bundle);
+  const refreshPromise = relStoreModule.applyRelationshipRefreshAsync(bundle);
 
   // Concurrently simulate an import or heartbeat writer wanting the write gate
   const simulateHeartbeat = async () => {

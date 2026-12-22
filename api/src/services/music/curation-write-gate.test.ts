@@ -12,6 +12,8 @@ const { tempDir } = prepareActiveSchemaEnv("curation-write-gate");
 const { db, dbModule } = await openActiveSchemaDb();
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 const { CurationService } = await import("./curation-service.js");
+const { resolveScopedLibraryIds, unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
+const { withSqliteWriteMutexAsync } = await import("../../database/sqlite-write-mutex.js");
 
 const ARTIST_MBID = "bastille-gate";
 const EDITIONS = [101, 102, 103, 104];
@@ -91,4 +93,29 @@ test("curating an artist lets other writers in before its decision lands", async
     "the other writer waited for the whole curation instead of the next edition's plan",
   );
   assert.ok(monitoredEditionCount() > 0, "curation still selected the artist's editions");
+});
+
+const monitored = () => db.prepare(`
+  SELECT library_id, id, edition_id, preferred_plan_key FROM LibraryEditions ORDER BY library_id, edition_id
+`).all() as Array<{ library_id: number; id: number; edition_id: number; preferred_plan_key: string | null }>;
+
+test("curating again without news keeps every monitored edition and its chosen plan", async () => {
+  const before = monitored();
+  assert.ok(before.length > 0 && before.every((row) => row.preferred_plan_key));
+  await CurationService.processAll(ARTIST_MBID);
+  assert.deepEqual(monitored(), before);
+});
+
+test("an album the user removes while its artist is curated stays removed", async () => {
+  const albumId = monitored()[0].edition_id - 100;
+  const userWrite = withSqliteWriteMutexAsync(async () => {
+    // Long enough for the decision to be made and wait for the writer.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    unmonitorAlbumInLibraries(db, albumId, resolveScopedLibraryIds(db, { kind: "all-audio-libraries" }), { actor: "user" });
+  }, "test:user-unmonitor");
+  const curating = CurationService.processAll(ARTIST_MBID);
+  await Promise.all([userWrite, curating]);
+
+  assert.ok(monitored().length > 0);
+  assert.ok(!monitored().some((row) => row.edition_id === albumId + 100));
 });
