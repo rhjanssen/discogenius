@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { CONFIG_DIR } from "../../config/config.js";
@@ -388,23 +389,31 @@ export function saveYouTubeMusicCredentials(input: YouTubeMusicCredentialsInput)
   }
 }
 
-/** Rewrite cookies.txt so host-only music.youtube.com cookies also apply to .youtube.com. */
-export function rewriteStoredYouTubeMusicCookies(cookiesPath = YOUTUBE_MUSIC_COOKIES_FILE): void {
-  if (!fs.existsSync(cookiesPath)) return;
-  let raw: string;
+/**
+ * Run yt-dlp with its own copy of cookies.txt. yt-dlp writes the file back
+ * when it exits, so two processes on the stored file can corrupt it. The copy
+ * also applies host-only music.youtube.com cookies to .youtube.com.
+ */
+export async function withYouTubeMusicCookiesCopy<T>(
+  work: (cookiesPath: string | null) => Promise<T>,
+  storedPath = YOUTUBE_MUSIC_COOKIES_FILE,
+): Promise<T> {
+  if (!fs.existsSync(storedPath)) return work(null);
+  const raw = fs.readFileSync(storedPath, "utf8");
+  let cookies = raw;
   try {
-    raw = fs.readFileSync(cookiesPath, "utf8");
+    cookies = normalizeYouTubeMusicCookies(raw)?.netscape ?? raw;
   } catch {
-    return;
+    // A hand-edited file goes to yt-dlp as it is, which names the bad line.
   }
-  let normalized: { netscape: string; cookieHeader: string } | null;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-youtube-"));
   try {
-    normalized = normalizeYouTubeMusicCookies(raw);
-  } catch {
-    return;
+    const copy = path.join(directory, "cookies.txt");
+    fs.writeFileSync(copy, cookies, { mode: 0o600 });
+    return await work(copy);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
   }
-  if (!normalized || normalized.netscape === raw) return;
-  atomicWrite(cookiesPath, normalized.netscape);
 }
 
 export function loadYouTubeMusicHeaders(): Record<string, string> | null {

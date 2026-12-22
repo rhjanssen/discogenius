@@ -13,8 +13,7 @@ import { asProviderAuthError } from "../provider-auth-error.js";
 import { configuredVideoMaxHeight } from "../provider-quality.js";
 import {
   loadYouTubeMusicHeaders,
-  rewriteStoredYouTubeMusicCookies,
-  YOUTUBE_MUSIC_COOKIES_FILE,
+  withYouTubeMusicCookiesCopy,
 } from "./youtube-music-auth.js";
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/u;
@@ -252,7 +251,7 @@ export class YtDlpBackend implements DownloadBackend {
     cookiesPath?: string;
   } = {}) {}
 
-  buildArgs(request: DownloadRequest): string[] {
+  buildArgs(request: DownloadRequest, cookiesPath: string | null = null): string[] {
     const providerIds = String(request.providerId || "")
       .split(";")
       .map((id) => id.trim())
@@ -293,11 +292,9 @@ export class YtDlpBackend implements DownloadBackend {
       "--output",
       outputTemplate,
     ];
-    const cookiesPath = this.options.cookiesPath || YOUTUBE_MUSIC_COOKIES_FILE;
-    if (cookiesPath === YOUTUBE_MUSIC_COOKIES_FILE) {
-      rewriteStoredYouTubeMusicCookies();
-    }
-    if (fs.existsSync(cookiesPath)) args.push("--cookies", cookiesPath);
+    const potServerHome = process.env.YT_DLP_POT_SERVER_HOME?.trim();
+    if (potServerHome) args.push("--extractor-args", `youtubepot-bgutilscript:server_home=${potServerHome}`);
+    if (cookiesPath) args.push("--cookies", cookiesPath);
     const userAgent = loadYouTubeMusicHeaders()?.["User-Agent"]?.trim();
     if (userAgent) args.push("--user-agent", userAgent);
 
@@ -331,7 +328,17 @@ export class YtDlpBackend implements DownloadBackend {
   ): Promise<void> {
     if (options.signal?.aborted) throw abortError();
     await fs.promises.mkdir(request.downloadPath, { recursive: true });
-    const args = this.buildArgs(request);
+    return withYouTubeMusicCookiesCopy(
+      (cookiesPath) => this.runYtDlp(this.buildArgs(request, cookiesPath), request, options),
+      this.options.cookiesPath,
+    );
+  }
+
+  private runYtDlp(
+    args: string[],
+    request: DownloadRequest,
+    options: { signal?: AbortSignal; onProgress: (progress: DownloadProgress) => void },
+  ): Promise<void> {
     const hasCookies = args.includes("--cookies");
     const child = (this.options.spawnImpl || defaultSpawn)(
       this.options.binary || getYtDlpBinary(),
