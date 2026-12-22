@@ -141,6 +141,11 @@ interface CurationInput {
   precomputedPlans?: ReadonlyMap<number, EvaluatedEditionPlanSummary>;
 }
 
+const UNMONITORED_PLAN_SQL = `NOT EXISTS (
+  SELECT 1 FROM LibraryEditions monitored
+  WHERE monitored.library_id = plan.library_id AND monitored.edition_id = plan.edition_id
+)`;
+
 /** Everything `applyCuration` needs to write one decision. */
 export interface CurationPass {
   libraryId: number;
@@ -403,31 +408,29 @@ export class LibraryCurationService {
     return result;
   }
 
-  /** Drop stale persisted plans for evaluated editions that are not monitored and not owned by an active download. */
-  private discardUnselectedPlans(libraryId: number, editionIds: readonly number[], selectedEditionIds: ReadonlySet<number>): void {
-    const unselected = editionIds.filter((id) => !selectedEditionIds.has(id));
-    if (unselected.length === 0) return;
-    for (const chunk of chunked(unselected, 800)) {
-      this.db.prepare(`
-        DELETE FROM AcquisitionPlans
-        WHERE library_id = ?
-          AND edition_id IN (${chunk.map(() => "?").join(",")})
-          AND NOT EXISTS (
-            SELECT 1 FROM LibraryEditions monitored
-            WHERE monitored.library_id = AcquisitionPlans.library_id
-              AND monitored.edition_id = AcquisitionPlans.edition_id
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM DownloadQueue dq
-            WHERE dq.plan_id = AcquisitionPlans.id
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM commands cmd
-            WHERE cmd.status IN ('queued', 'started')
-              AND CAST(json_extract(cmd.payload, '$.acquisitionPlanId') AS INTEGER) = AcquisitionPlans.id
-          )
-      `).run(libraryId, ...chunk);
-    }
+  /** Plans of evaluated editions that this pass left unmonitored. */
+  unselectedPlanIds(pass: CurationPass): number[] {
+    const selected = new Set(pass.result.selectedEditionIds);
+    return this.db.prepare(`
+      SELECT plan.id FROM AcquisitionPlans plan
+      WHERE plan.library_id = ? AND plan.edition_id IN ${SQL_JSON_LIST} AND ${UNMONITORED_PLAN_SQL}
+    `).pluck().all(
+      pass.libraryId, jsonList(pass.evaluatedEditionIds.filter((id) => !selected.has(id))),
+    ) as number[];
+  }
+
+  /** Delete one such plan, unless its edition became monitored or a download uses it. */
+  discardUnselectedPlan(planId: number): void {
+    this.db.prepare(`
+      DELETE FROM AcquisitionPlans AS plan
+      WHERE plan.id = ? AND ${UNMONITORED_PLAN_SQL}
+        AND NOT EXISTS (SELECT 1 FROM DownloadQueue waiting WHERE waiting.plan_id = plan.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM commands command
+          WHERE command.status IN ('queued', 'started')
+            AND CAST(json_extract(command.payload, '$.acquisitionPlanId') AS INTEGER) = plan.id
+        )
+    `).run(planId);
   }
 
   /** The user's decisions and settings a curation decision was based on. */
@@ -1003,11 +1006,6 @@ export class LibraryCurationService {
         pass.replaceableReleaseGroups.filter((group) => !stillMonitored.has(group.releaseGroupId)),
       );
     }
-
-    // Remove any stale persisted plans for candidate editions curation left
-    // unmonitored (and not pinned by an active download), keeping
-    // AcquisitionPlans proportional to LibraryEditions.
-    this.discardUnselectedPlans(pass.libraryId, pass.evaluatedEditionIds, new Set(pass.result.selectedEditionIds));
   }
 
   /** The editions `decideCuration` with the same library and scope evaluates. */

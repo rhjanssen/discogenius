@@ -274,7 +274,7 @@ test("housekeeping repairs TrackFiles rows whose library_root stored a label key
   assert.equal(repairedDefault.relative_path, path.join("Artist", "Album", "02 - Track.flac"));
 
   // Second run is a no-op once repaired.
-  assert.equal(maintenance.repairTrackFileLibraryRootLabels(), 0);
+  assert.equal(await maintenance.repairTrackFileLibraryRootLabels(), 0);
   } finally {
     if (prevMusicPath === undefined) delete process.env.MUSIC_PATH;
     else process.env.MUSIC_PATH = prevMusicPath;
@@ -329,7 +329,7 @@ test("repairTrackFileLibraryRootLabels never writes escaping relative paths for 
       ) VALUES (?, ?, '03 - Outside.flac', 'keep-me', 'music', 'flac', 'track', 'stereo')
     `).run(staleLibId, fileOutside).lastInsertRowid);
 
-    const repaired = maintenance.repairTrackFileLibraryRootLabels();
+    const repaired = await maintenance.repairTrackFileLibraryRootLabels();
     assert.equal(repaired, 2);
 
     const row1 = database.db.prepare(

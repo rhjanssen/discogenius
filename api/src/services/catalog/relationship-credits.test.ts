@@ -95,12 +95,22 @@ test("a missing relationship payload keeps credits and an empty mirror payload c
     scope: "work", entityMbid: WORK, role: "lyricist", attribute: "",
     artistMbid: COMPOSER, creditedName: "Lyricist Bach", sortName: null, order: 1, mediumPosition: null,
   };
-  await applyRelationshipRefreshAsync({
+  const bundle = {
     queriedRecordingMbids: [RECORDING],
     queriedReleaseMbids: [RELEASE],
     credits: [recCredit, releaseCredit, workCredit],
     works: [{ recordingMbid: RECORDING, workMbid: WORK, title: "Prelude", order: 1, instrumental: false }],
-  });
+  };
+  await applyRelationshipRefreshAsync(bundle);
+  const changes = () => (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
+  const before = changes();
+  await applyRelationshipRefreshAsync(bundle);
+  assert.equal(changes(), before, "a refresh that brings nothing new writes nothing");
+  await applyRelationshipRefreshAsync({ ...bundle, credits: [recCredit, releaseCredit, { ...workCredit, creditedName: "J.S. Bach" }] });
+  assert.deepEqual(
+    loadCreditSnapshot(db, [RECORDING], [RELEASE])?.credits.map((credit) => credit.creditedName).sort(),
+    ["Bach", "J.S. Bach", "Producer Bach"],
+  );
   await applyRelationshipRefreshAsync(null);
   const kept = loadCreditSnapshot(db, [RECORDING], [RELEASE]);
   assert.equal(kept?.known.has(RECORDING), true);

@@ -15,6 +15,7 @@ export function curateLibrary(db: Database.Database, input: {
   const pass = curation.decideCuration(input);
   if (!pass) throw new Error("No artist to curate in this library");
   curation.applyCuration(pass);
+  for (const planId of curation.unselectedPlanIds(pass)) curation.discardUnselectedPlan(planId);
   const planning = new AcquisitionPlanningService(db);
   for (const editionId of pass.result.selectedEditionIds) {
     planning.compute({

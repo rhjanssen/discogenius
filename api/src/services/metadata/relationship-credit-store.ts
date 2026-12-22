@@ -5,6 +5,7 @@ import type {
   RelationshipBundle,
   RelationshipCredit,
 } from "../catalog/relationship-credit-model.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 
 const BATCH = 100;
@@ -26,7 +27,7 @@ export function loadCreditSnapshot(
   if (!table || !column) return null;
   const recordings = [...new Set(recordingMbids.map((id) => String(id || "").trim()).filter(Boolean))];
   const releases = [...new Set(releaseMbids.map((id) => String(id || "").trim()).filter(Boolean))];
-  if (recordings.length === 0) return { known: new Set(), credits: [], works: [] };
+  if (recordings.length === 0 && releases.length === 0) return { known: new Set(), credits: [], works: [] };
   const knownRows = db.prepare(`
     SELECT mbid FROM Recordings
     WHERE relationship_credits_at IS NOT NULL
@@ -102,7 +103,7 @@ export function loadCreditSnapshot(
   };
 }
 
-function groupCreditsAndWorks(bundle: RelationshipBundle) {
+function groupCreditsAndWorks(bundle: Pick<RelationshipBundle, "credits" | "works">) {
   const recordingCreditsByMbid = new Map<string, RelationshipCredit[]>();
   const workCreditsByMbid = new Map<string, RelationshipCredit[]>();
   const releaseCreditsByMbid = new Map<string, RelationshipCredit[]>();
@@ -164,7 +165,7 @@ function prepareRelationshipStatements(db: Database.Database) {
   );
 
   const writeCredit = (credit: RelationshipCredit, recording: number | null, edition: number | null): void => {
-    if (!credit.artistMbid || !credit.creditedName) return;
+    if (!isStorable(credit)) return;
     insertCredit.run(
       credit.scope,
       recording,
@@ -193,6 +194,63 @@ function prepareRelationshipStatements(db: Database.Database) {
   };
 }
 
+type GroupedCredits = ReturnType<typeof groupCreditsAndWorks>;
+
+const isStorable = (credit: RelationshipCredit) => Boolean(credit.artistMbid && credit.creditedName);
+const isStorableWork = (work: RecordingWorkLink) => Boolean(work.workMbid && work.title);
+
+function creditsKey(credits: RelationshipCredit[] = []): string {
+  return JSON.stringify(credits.filter(isStorable).map((credit) => JSON.stringify([
+    credit.role, credit.attribute || "", credit.artistMbid.trim().toLowerCase(), credit.creditedName,
+    credit.sortName ?? null, credit.order, credit.mediumPosition ?? null,
+  ])).sort());
+}
+
+function worksKey(works: RecordingWorkLink[] = []): string {
+  return JSON.stringify(works.filter(isStorableWork).map((work) => JSON.stringify([
+    work.workMbid.trim().toLowerCase(), work.title, work.order, Boolean(work.instrumental),
+  ])).sort());
+}
+
+/**
+ * Drop what is stored already. A refresh finds nearly all credits unchanged,
+ * and this comparison only reads, so other writers keep running.
+ */
+async function changedEntities(bundle: RelationshipBundle, incoming: GroupedCredits) {
+  const normalized = (mbids: Iterable<string>) => [...new Set([...mbids].map((mbid) => mbid.trim().toLowerCase()).filter(Boolean))];
+  const recordings: string[] = [];
+  const releases: string[] = [];
+  const works = new Set(normalized(bundle.works.map((work) => work.workMbid)));
+  const compare = async (mbids: string[], check: (slice: string[]) => void) => {
+    for (let start = 0; start < mbids.length; start += BATCH) {
+      check(mbids.slice(start, start + BATCH));
+      await yieldToEventLoop();
+    }
+  };
+  await compare(normalized(bundle.queriedRecordingMbids), (slice) => {
+    const snapshot = loadCreditSnapshot(db, slice, []);
+    const stored = snapshot && groupCreditsAndWorks(snapshot);
+    for (const mbid of slice) {
+      if (!stored || !snapshot.known.has(mbid)
+        || creditsKey(stored.recordingCreditsByMbid.get(mbid)) !== creditsKey(incoming.recordingCreditsByMbid.get(mbid))
+        || worksKey(stored.worksByRecordingMbid.get(mbid)) !== worksKey(incoming.worksByRecordingMbid.get(mbid))) recordings.push(mbid);
+      for (const work of stored?.worksByRecordingMbid.get(mbid) ?? []) {
+        if (creditsKey(stored!.workCreditsByMbid.get(work.workMbid)) === creditsKey(incoming.workCreditsByMbid.get(work.workMbid))) {
+          works.delete(work.workMbid);
+        }
+      }
+    }
+  });
+  await compare(normalized(bundle.queriedReleaseMbids), (slice) => {
+    const snapshot = loadCreditSnapshot(db, [], slice);
+    const stored = snapshot && groupCreditsAndWorks(snapshot);
+    for (const mbid of slice) {
+      if (creditsKey(stored?.releaseCreditsByMbid.get(mbid)) !== creditsKey(incoming.releaseCreditsByMbid.get(mbid))) releases.push(mbid);
+    }
+  });
+  return { recordings, releases, works: [...works] };
+}
+
 /**
  * Replace the stored relationship credits with what the provider sent, in
  * short write chunks.
@@ -204,32 +262,31 @@ function prepareRelationshipStatements(db: Database.Database) {
 export async function applyRelationshipRefreshAsync(bundle: RelationshipBundle | null): Promise<void> {
   if (!bundle) return;
   const statements = prepareRelationshipStatements(db);
-  const { recordingCreditsByMbid, workCreditsByMbid, releaseCreditsByMbid, worksByRecordingMbid } =
-    groupCreditsAndWorks(bundle);
-  const present = (mbids: string[], select: Database.Statement) => mbids.flatMap((value) => {
-    const mbid = value.trim().toLowerCase();
+  const incoming = groupCreditsAndWorks(bundle);
+  const { recordingCreditsByMbid, workCreditsByMbid, releaseCreditsByMbid, worksByRecordingMbid } = incoming;
+  const changed = await changedEntities(bundle, incoming);
+  const present = (mbids: string[], select: Database.Statement) => mbids.flatMap((mbid) => {
     const row = select.get(mbid) as { id: number } | undefined;
     return row ? [{ mbid, id: row.id }] : [];
   });
 
-  await runGatedChunkedWrite(present(bundle.queriedRecordingMbids, statements.recordingId), ({ mbid, id }) => {
+  await runGatedChunkedWrite(present(changed.recordings, statements.recordingId), ({ mbid, id }) => {
     statements.deleteRecordingCredits.run(id);
     statements.deleteRecordingWorks.run(id);
     statements.updateRecording.run(id);
     for (const credit of recordingCreditsByMbid.get(mbid) ?? []) statements.writeCredit(credit, id, null);
     for (const work of worksByRecordingMbid.get(mbid) ?? []) {
-      if (!work.workMbid || !work.title) continue;
+      if (!isStorableWork(work)) continue;
       statements.insertWork.run(id, work.workMbid, work.title, work.order, work.instrumental ? 1 : 0);
     }
   }, BATCH, "servarr:relationship-credits");
 
-  const workMbids = [...new Set(bundle.works.map((work) => work.workMbid.trim().toLowerCase()).filter(Boolean))];
-  await runGatedChunkedWrite(workMbids, (workMbid) => {
+  await runGatedChunkedWrite(changed.works, (workMbid) => {
     statements.deleteWorkCredits.run(workMbid);
     for (const credit of workCreditsByMbid.get(workMbid) ?? []) statements.writeCredit(credit, null, null);
   }, BATCH, "servarr:relationship-credits");
 
-  await runGatedChunkedWrite(present(bundle.queriedReleaseMbids, statements.editionId), ({ mbid, id }) => {
+  await runGatedChunkedWrite(present(changed.releases, statements.editionId), ({ mbid, id }) => {
     statements.deleteReleaseCredits.run(id);
     for (const credit of releaseCreditsByMbid.get(mbid) ?? []) statements.writeCredit(credit, null, id);
   }, BATCH, "servarr:relationship-credits");
