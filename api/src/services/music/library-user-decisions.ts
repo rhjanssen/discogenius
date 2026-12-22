@@ -132,6 +132,24 @@ export function syncCurationOutcomes(
   }
 }
 
+/** Artists on this album of whom the library monitors more than chosen albums. */
+export function followersOfAlbum(db: Database.Database, releaseGroupId: number): Array<{
+  library_id: number;
+  artist_mbid: string;
+  artist_name: string;
+}> {
+  return db.prepare(`
+    SELECT followed.library_id, artist.mbid AS artist_mbid, artist.name AS artist_name
+    FROM (
+      SELECT artist_metadata_id AS artist_id FROM Albums WHERE id = @id
+      UNION SELECT artist_id FROM ReleaseGroupArtistCredits WHERE release_group_id = @id
+    ) credited
+    JOIN LibraryArtists followed ON followed.artist_metadata_id = credited.artist_id AND followed.policy <> 'none'
+    JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
+    JOIN ArtistMetadata artist ON artist.id = credited.artist_id
+  `).all({ id: releaseGroupId }) as Array<{ library_id: number; artist_mbid: string; artist_name: string }>;
+}
+
 export interface AlbumDecisionView {
   label: string | null;
   action: "back_to_automatic" | null;
@@ -165,7 +183,7 @@ export function albumDecisionView(
     LIMIT 1
   `).get(album.id);
   if (chosen) {
-    return { label: "Chosen by you", action: "back_to_automatic" };
+    return { label: "Chosen by you", action: followersOfAlbum(db, album.id).length > 0 ? "back_to_automatic" : null };
   }
 
   const curationOn = getConfigSection("filtering").enable_redundancy_filter !== false;

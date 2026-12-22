@@ -18,6 +18,7 @@ const { setArtistLibraryPolicy } = await import("./managed-artists.js");
 const { RefreshArtistService } = await import("./refresh-artist-service.js");
 const { LibraryReleaseSelectionService } = await import("./library-release-selection-service.js");
 const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
+const { albumDecisionView } = await import("./library-user-decisions.js");
 const { catalogProviderRegistry } = await import("../catalog/index.js");
 
 const ARTIST = "0a000000-0000-4000-8000-000000000001";
@@ -168,4 +169,20 @@ test("an album that is not in the catalogue yet is fetched and monitored", async
   }
   assert.deepEqual(monitoredAlbums(), [9]);
   assert.deepEqual(memberships(), ["none"]);
+});
+
+test("back to automatic is decided in the background, and only for a followed artist", async () => {
+  await chooseAlbum("group-1");
+  assert.deepEqual(albumDecisionView(db, "group-1"), { label: "Chosen by you", action: null });
+  await AlbumCommandService.revertAlbumToAutomatic("group-1");
+  assert.deepEqual(albumDecisionView(db, "group-1"), { label: "Chosen by you", action: null }, "nothing else decides on it");
+
+  applyArtistMonitoringState(ARTIST, true);
+  assert.equal(albumDecisionView(db, "group-1").action, "back_to_automatic");
+  db.prepare("DELETE FROM commands").run();
+  assert.equal((await AlbumCommandService.revertAlbumToAutomatic("group-1")).success, true);
+  assert.notEqual(albumDecisionView(db, "group-1").label, "Chosen by you");
+  assert.deepEqual(
+    db.prepare("SELECT name, ref_id FROM commands").all(), [{ name: "CurateArtist", ref_id: ARTIST }],
+  );
 });

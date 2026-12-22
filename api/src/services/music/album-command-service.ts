@@ -12,8 +12,9 @@ import {
     type AlbumLibraryScope,
 } from "./library-album-monitoring.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
-import { clearUserExclusions } from "./library-user-decisions.js";
-import { CurationService } from "./curation-service.js";
+import { clearUserExclusions, followersOfAlbum } from "./library-user-decisions.js";
+import { queueArtistWorkflow } from "./artist-workflow.js";
+import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { queueChosenAlbumIntake } from "./artist-monitoring.js";
 import { isMusicBrainzMbid } from "./refresh-artist-service.js";
 import { MusicBrainzReleaseGroupReadService } from "../metadata/musicbrainz-release-group-read-service.js";
@@ -229,13 +230,16 @@ export class AlbumCommandService {
 
     /**
      * Clear a user decision and let the active monitoring mode choose again.
-     * Exclusions, the album lock, and manual edition choices all go.
+     * Exclusions, the album lock, and manual edition choices all go. A chosen
+     * album of an artist nobody follows stays chosen: nothing else decides on it.
      */
     static async revertAlbumToAutomatic(albumId: string): Promise<{ success: boolean; status?: number; message?: string }> {
         const releaseGroup = this.releaseGroupExists(albumId);
         if (!releaseGroup) return { success: false, status: 404, message: "Release group not found" };
 
         const libraryIds = resolveScopedLibraryIds(db, { kind: "all-audio-libraries" });
+        const followers = followersOfAlbum(db, releaseGroup.id);
+        const followed = new Set(followers.map((follower) => follower.library_id));
         await withSqliteWriteGate(() => db.transaction(() => {
             const clearEdition = db.prepare(`
                 UPDATE LibraryEditions
@@ -259,31 +263,18 @@ export class AlbumCommandService {
             `);
             for (const libraryId of libraryIds) {
                 clearUserExclusions(db, libraryId, releaseGroup.id);
+                if (!followed.has(libraryId)) continue;
                 clearEdition.run(libraryId, releaseGroup.id);
                 clearAlbum.run(libraryId, releaseGroup.id);
             }
+            for (const artist of new Map(followers.map((follower) => [follower.artist_mbid, follower])).values()) {
+                queueArtistWorkflow({
+                    artistId: artist.artist_mbid, artistName: artist.artist_name, workflow: "curation",
+                    priority: CommandPriority.Interactive, trigger: CommandTrigger.Manual,
+                });
+            }
         })(), "album:back-to-automatic");
 
-        const artists = db.prepare(`
-            SELECT DISTINCT library_artist.library_id AS library_id,
-                            library_artist.id AS library_artist_id
-            FROM Albums album
-            JOIN ArtistMetadata artist ON artist.mbid = album.artist_mbid
-            JOIN LibraryArtists library_artist
-              ON library_artist.artist_metadata_id = artist.id
-            JOIN Libraries library
-              ON library.id = library_artist.library_id AND library.enabled = 1
-            WHERE album.id = ?
-        `).all(releaseGroup.id) as Array<{ library_id: number; library_artist_id: number }>;
-        const byLibrary = new Map<number, number[]>();
-        for (const row of artists) {
-            const list = byLibrary.get(row.library_id) || [];
-            list.push(row.library_artist_id);
-            byLibrary.set(row.library_id, list);
-        }
-        for (const [libraryId, libraryArtistIds] of byLibrary) {
-            await CurationService.curateLibraryArtists(libraryId, libraryArtistIds);
-        }
         invalidateReleaseGroupDownloadStatus(albumId);
         emitLibraryUpdated({
             reason: "album-decision-cleared",
