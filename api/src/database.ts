@@ -19,9 +19,8 @@ import {
 } from "./database/schema/files.js";
 import {
   createArtistTopTrackProjectionSchema,
-  createAlbumLibraryProjectionSchema,
+  dropAlbumLibraryProjection,
   createTrackLibraryProjectionSchema,
-  syncAlbumLibraryProjectionInvalidationTriggers,
   syncTrackLibraryProjectionInvalidationTriggers,
 } from "./database/schema/projections.js";
 import {
@@ -561,7 +560,7 @@ export function initDatabase() {
   pruneStaleArtistIdCommandFailures();
   ensureLibraryLookupIndexes();
   ensureEditionBarcodeIndex(db);
-  ensureLibraryProjectionTriggers();
+  ensureLibraryProjections();
   const rebuiltSearchIndexes = ensureSearchIndexes(db);
   if (rebuiltSearchIndexes.length > 0) {
     console.log(`[SQLite] Rebuilt derived search indexes: ${rebuiltSearchIndexes.join(", ")}`);
@@ -702,8 +701,8 @@ export function ensureLibraryFileCounters(schemaDb: Database.Database): void {
 }
 
 
-function ensureLibraryProjectionTriggers(): void {
-  syncAlbumLibraryProjectionInvalidationTriggers(db);
+function ensureLibraryProjections(): void {
+  dropAlbumLibraryProjection(db);
   syncTrackLibraryProjectionInvalidationTriggers(db);
 }
 
@@ -929,7 +928,6 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   `);
 
   createArtistTopTrackProjectionSchema(schemaDb);
-  createAlbumLibraryProjectionSchema(schemaDb);
   createTrackLibraryProjectionSchema(schemaDb);
   createExtraFileSchema(schemaDb);
   createMediaCoverProxyCacheSchema(schemaDb);

@@ -11,7 +11,6 @@ import { CommandModel, type CommandModelOf } from "./command-model.js";
 import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { ArtistTopTrackService } from "../music/artist-top-track-service.js";
-import { AlbumLibraryIndexService } from "../music/album-library-index-service.js";
 import { TrackLibraryIndexService } from "../music/track-library-index-service.js";
 
 export interface SchedulerJobDescriptionUpdate {
@@ -221,24 +220,7 @@ export async function runLowCouplingMaintenanceJob(
             return;
         }
         case CommandNames.UpdateLibraryMetadata: {
-            let indexedAlbums = 0;
             let indexedTracks = 0;
-            if (AlbumLibraryIndexService.needsRebuild()) {
-                context.updateCommandDescription({
-                    progress: 1,
-                    description: 'Building album library index',
-                });
-                indexedAlbums = (await AlbumLibraryIndexService.rebuildGated(
-                    context.yieldToEventLoop,
-                    (done, total) => {
-                        context.updateCommandDescription({
-                            progress: 1,
-                            description: `Building album library index (${done}/${total})`,
-                        });
-                    },
-                )).rows;
-            }
-
             if (TrackLibraryIndexService.needsRebuild()) {
                 context.updateCommandDescription({
                     progress: 2,
@@ -266,8 +248,8 @@ export async function runLowCouplingMaintenanceJob(
             });
             context.updateCommandDescription({
                 progress: 100,
-                description: indexedAlbums > 0 || indexedTracks > 0 || summary.artists > 0
-                    ? `Indexed ${indexedAlbums} album(s), ${indexedTracks} library track(s), and ${summary.rows} top track(s) for ${summary.artists} monitored artist(s)`
+                description: indexedTracks > 0 || summary.artists > 0
+                    ? `Indexed ${indexedTracks} library track(s) and ${summary.rows} top track(s) for ${summary.artists} monitored artist(s)`
                     : 'Library metadata index is current',
             });
             return;

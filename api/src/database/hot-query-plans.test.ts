@@ -51,7 +51,6 @@ const SMALL_TABLES = new Set([
   "quality_profiles",
   "scheduled_tasks",
   "ProviderAuthState",
-  "AlbumLibraryProjectionState",
   "TrackLibraryProjectionState",
   "LibraryFileCounters",
   "sqlite_master",

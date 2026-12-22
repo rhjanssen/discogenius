@@ -866,18 +866,13 @@ function collectStatisticsCheck(): HealthCheckResult {
     // projection rows on every health and status request.
     const row = db.prepare(`
       SELECT
-        EXISTS (SELECT 1 FROM AlbumLibraryProjectionState) AS has_album_state,
         EXISTS (SELECT 1 FROM TrackLibraryProjectionState) AS has_track_state,
         EXISTS (SELECT 1 FROM ArtistStatistics) AS has_artist_statistics
     `).get() as {
-      has_album_state: number;
       has_track_state: number;
       has_artist_statistics: number;
     };
-    const staleProjections = [
-      row.has_album_state ? null : "album-library",
-      row.has_track_state ? null : "track-library",
-    ].filter((value): value is string => value !== null);
+    const staleProjections = row.has_track_state ? [] : ["track-library"];
     const details = {
       staleProjections,
       artistStatisticsPresent: Boolean(row.has_artist_statistics),

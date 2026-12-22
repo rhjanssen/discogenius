@@ -58,7 +58,6 @@ test("fresh database initializes the current development baseline", () => {
     "metadata_identity_status",
     "ArtistStatistics",
     "ArtistTopTracks", "ArtistTopTrackProjectionState",
-    "AlbumLibraryIndex", "AlbumLibraryProjectionState",
     "TrackLibraryIndex", "TrackLibraryProjectionState",
     // FTS5 virtual tables register in sqlite_master with type='table'.
     "TrackSearch", "CatalogSearch",
@@ -77,6 +76,11 @@ test("re-initializing an existing schema-46 database opens it without a wipe", (
   dbModule.db
     .prepare("INSERT INTO config (key, value, description) VALUES (?, ?, ?)")
     .run("baseline.open_only_probe", "kept", "sentinel for the open-only path");
+  // What 2.30 and earlier left behind.
+  dbModule.db.exec(`
+    CREATE TABLE AlbumLibraryIndex (release_group_id INTEGER PRIMARY KEY);
+    CREATE TABLE AlbumLibraryProjectionState (singleton_id INTEGER PRIMARY KEY);
+  `);
 
   assert.doesNotThrow(() => dbModule.initDatabase());
 
@@ -87,6 +91,12 @@ test("re-initializing an existing schema-46 database opens it without a wipe", (
     .prepare("SELECT value FROM config WHERE key = ?")
     .get("baseline.open_only_probe") as { value?: string } | undefined;
   assert.equal(probe?.value, "kept", "Re-init must not wipe existing data");
+
+  assert.deepEqual(
+    dbModule.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'AlbumLibrary%'").all(),
+    [],
+    "The unused album projection is dropped from an existing database",
+  );
 
   for (const tableName of ["TrackSearch", "CatalogSearch", "RecordingRelations", "metadata_identity_status", "AcquisitionPlanTracks"]) {
     const row = dbModule.db

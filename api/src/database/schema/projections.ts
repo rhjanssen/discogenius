@@ -42,16 +42,6 @@ function dropProjectionInvalidationTriggers(
   }
 }
 
-/**
- * Library lists page from LibraryAlbums / LibraryEditions, the way Lidarr pages
- * from Albums / Tracks: SQLite B-tree indexes on those tables update themselves
- * on write. A denormalized copy that we DELETE+rebuild is not required, and
- * wiping AlbumLibraryProjectionState on membership writes is what forced
- * Update Library Metadata to lock the database for minutes.
- *
- * These functions only drop the old invalidate/dirty triggers. Catalog hydrates
- * never needed to touch a projection marker.
- */
 const OBSOLETE_PROJECTION_TRIGGER_TABLES = [
   "Albums",
   "AlbumEditions",
@@ -66,17 +56,15 @@ const OBSOLETE_PROJECTION_TRIGGER_TABLES = [
   "Libraries",
 ] as const;
 
-export function syncAlbumLibraryProjectionInvalidationTriggers(db: Database.Database): void {
-  dropProjectionInvalidationTriggers(
-    db,
-    "trg_album_library_invalidate",
-    OBSOLETE_PROJECTION_TRIGGER_TABLES,
-  );
-  dropProjectionInvalidationTriggers(
-    db,
-    "trg_album_library_dirty",
-    OBSOLETE_PROJECTION_TRIGGER_TABLES,
-  );
+/** Nothing ever read this copy of the album list. Its triggers sit on tables that stay, so they go too. */
+export function dropAlbumLibraryProjection(db: Database.Database): void {
+  for (const prefix of ["trg_album_library_invalidate", "trg_album_library_dirty"]) {
+    dropProjectionInvalidationTriggers(db, prefix, OBSOLETE_PROJECTION_TRIGGER_TABLES);
+  }
+  db.exec(`
+    DROP TABLE IF EXISTS AlbumLibraryIndex;
+    DROP TABLE IF EXISTS AlbumLibraryProjectionState;
+  `);
 }
 
 export function syncTrackLibraryProjectionInvalidationTriggers(db: Database.Database): void {
@@ -106,51 +94,6 @@ export function syncTrackLibraryProjectionInvalidationTriggers(db: Database.Data
       `);
     }
   }
-}
-
-export function createAlbumLibraryProjectionSchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE AlbumLibraryIndex (
-      release_group_id INTEGER PRIMARY KEY,
-      artist_mbid TEXT NOT NULL,
-      title TEXT NOT NULL,
-      popularity REAL NOT NULL DEFAULT 0,
-      first_release_date TEXT,
-      album_updated_at DATETIME,
-      -- Row existence is the library statement. Rebuild only inserts albums
-      -- that currently have a LibraryAlbums row; included stays 1 for those.
-      included BOOLEAN NOT NULL DEFAULT 0,
-      monitored_lock BOOLEAN NOT NULL DEFAULT 0,
-      has_stereo_provider BOOLEAN NOT NULL DEFAULT 0,
-      has_spatial_provider BOOLEAN NOT NULL DEFAULT 0,
-      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY(release_group_id) REFERENCES Albums(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE AlbumLibraryProjectionState (
-      singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-      row_count INTEGER NOT NULL DEFAULT 0,
-      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE INDEX idx_album_library_popularity
-      ON AlbumLibraryIndex(included, popularity DESC, title, release_group_id);
-    CREATE INDEX idx_album_library_release_date
-      ON AlbumLibraryIndex(included, (first_release_date IS NULL), first_release_date DESC, title, release_group_id);
-    CREATE INDEX idx_album_library_title
-      ON AlbumLibraryIndex(included, title, release_group_id);
-    CREATE INDEX idx_album_library_updated
-      ON AlbumLibraryIndex(included, (album_updated_at IS NULL), album_updated_at DESC, title, release_group_id);
-  `);
-
-  syncAlbumLibraryProjectionInvalidationTriggers(db);
-
-  db.exec(`
-    INSERT INTO AlbumLibraryProjectionState (singleton_id, row_count, updated_at)
-    SELECT 1, 0, CURRENT_TIMESTAMP
-    WHERE NOT EXISTS (SELECT 1 FROM Albums)
-      AND NOT EXISTS (SELECT 1 FROM AlbumLibraryProjectionState WHERE singleton_id = 1);
-  `);
 }
 
 export function createTrackLibraryProjectionSchema(db: Database.Database): void {
