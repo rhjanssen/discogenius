@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { after, test } from "node:test";
+import Database from "better-sqlite3";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../test-support/active-schema-fixture.js";
 
 process.env.DISCOGENIUS_WAL_MAINTENANCE_INTERVAL_MS = "1000";
+process.env.DISCOGENIUS_WAL_HIGH_WATER_BYTES = String(24 * 1024 * 1024);
 const { tempDir } = prepareActiveSchemaEnv("writer-hold");
 const { db, dbModule } = await openActiveSchemaDb();
 const { startWalMaintenance, stopWalMaintenance } = await import("../services/database/wal-maintenance.js");
@@ -32,6 +35,31 @@ test("application commits never checkpoint; the maintenance thread copies the WA
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.equal(walState().checkpointed, written.log);
+});
+
+test("a long read keeps the WAL large but never costs writers the mutex; the WAL shrinks once it ends", async () => {
+  const wal = `${process.env.DB_PATH}-wal`;
+  const checkpointGrants = () => sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "wal:checkpoint")?.grants ?? 0;
+  const waitFor = async (condition: () => boolean, timeoutMs: number) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+  };
+  resetSqliteWriteMutexStatsForTests();
+  const reader = new Database(process.env.DB_PATH!);
+  try {
+    reader.exec("BEGIN; SELECT COUNT(*) FROM hold_probe;");
+    const insert = db.prepare("INSERT INTO hold_probe (value) VALUES (?)");
+    for (let index = 0; index < 4_000; index += 1) insert.run("y".repeat(4_000));
+    startWalMaintenance();
+    await waitFor(() => checkpointGrants() > 0, 3_500);
+    assert.equal(checkpointGrants(), 0);
+    assert.ok(fs.statSync(wal).size > 24 * 1024 * 1024);
+    reader.exec("COMMIT");
+    await waitFor(() => fs.statSync(wal).size === 0, 15_000);
+    assert.equal(fs.statSync(wal).size, 0);
+  } finally {
+    reader.close();
+  }
 });
 
 test("a chunked write with slow rows commits before the hold budget and keeps every row in order", async () => {

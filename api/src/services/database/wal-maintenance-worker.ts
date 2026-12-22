@@ -2,8 +2,8 @@
  * The only checkpointer while the app runs: application connections have
  * autocheckpoint off, so page copies and fsyncs never happen inside the writer
  * mutex. PASSIVE runs beside writers. Only a WAL past the high-water mark takes
- * the mutex, for a TRUNCATE that finds its frames already copied; readers may
- * still make it time out. Report the outcome so operators can verify it.
+ * the mutex, for a TRUNCATE that finds its frames already copied. Report the
+ * outcome so operators can verify it.
  */
 import fs from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
@@ -25,11 +25,12 @@ export interface WalMaintenanceAttempt {
   /** Wall time of the checkpoint itself, excluding the gate wait. */
   tookMs: number;
   waitedForGateMs: number;
-  mode: "TRUNCATE" | "PASSIVE";
   error?: string;
 }
 
-export type WalWorkerToMain = { kind: "walAttempt"; attempt: WalMaintenanceAttempt };
+export type WalWorkerToMain =
+  | { kind: "walAttempt"; attempt: WalMaintenanceAttempt }
+  | { kind: "walBlocked"; walBytes: number };
 
 export type MainToWalWorker =
   | { kind: "shutdown" };
@@ -40,7 +41,7 @@ interface WalMaintenanceConfig {
   intervalMs: number;
   /** Force a checkpoint window once the WAL exceeds this many bytes. */
   highWaterBytes: number;
-  /** How long TRUNCATE may block THIS thread hunting for a reader gap. */
+  /** How long TRUNCATE may wait, with the writer mutex held, for running reads. */
   checkpointTimeoutMs: number;
 }
 
@@ -107,34 +108,37 @@ function copyFramesBesideWriters(): void {
   lastPassiveAt = Date.now();
 }
 
-async function tick(): Promise<void> {
-  const before = walBytes();
-  copyFramesBesideWriters();
-  if (before < config!.highWaterBytes) return;
+let blockedByReader = false;
 
-  // Past the mark, force the window the WAL never gets on its own.
+async function tick(): Promise<void> {
+  copyFramesBesideWriters();
+  const before = walBytes();
+  if (before < config!.highWaterBytes) {
+    blockedByReader = false;
+    return;
+  }
+
+  // PASSIVE stops at the oldest open read snapshot. While one is older than
+  // most of the WAL a TRUNCATE cannot succeed either, and it would only keep
+  // every writer waiting. Report it once and look again next tick.
+  if (pendingFrames() >= EAGER_CHECKPOINT_FRAMES) db.pragma("wal_checkpoint(PASSIVE)");
+  if (pendingFrames() >= EAGER_CHECKPOINT_FRAMES) {
+    if (!blockedByReader) port.postMessage({ kind: "walBlocked", walBytes: before } satisfies WalWorkerToMain);
+    blockedByReader = true;
+    return;
+  }
+
   let outcome: WalMaintenanceAttempt;
   try {
     const { value, waitedMs } = await withWriteGate("wal:checkpoint", () => {
       const previousTimeout = db.pragma("busy_timeout", { simple: true });
       const startedAt = Date.now();
       try {
-        // A *finite* wait, not zero: the readers this has to outlast are
-        // individual auto-commit statements, so gaps do occur — they just
-        // never coincide with the instant a zero-timeout attempt fires.
+        // With every frame copied and no writer active, new readers no longer
+        // use the WAL. Only statements that already run have to finish.
         db.pragma(`busy_timeout = ${config!.checkpointTimeoutMs}`);
-        const rows = db.pragma("wal_checkpoint(TRUNCATE)") as Array<{
-          busy?: number;
-          log?: number;
-          checkpointed?: number;
-        }>;
-        const row = rows?.[0] ?? {};
-        return {
-          busy: Number(row.busy ?? 0),
-          log: Number(row.log ?? 0),
-          checkpointed: Number(row.checkpointed ?? 0),
-          tookMs: Date.now() - startedAt,
-        };
+        const [row] = db.pragma("wal_checkpoint(TRUNCATE)") as Array<{ busy: number; log: number; checkpointed: number }>;
+        return { ...row, tookMs: Date.now() - startedAt };
       } finally {
         db.pragma(`busy_timeout = ${previousTimeout}`);
       }
@@ -143,7 +147,6 @@ async function tick(): Promise<void> {
       at: new Date().toISOString(),
       walBytesBefore: before,
       walBytesAfter: walBytes(),
-      mode: "TRUNCATE",
       waitedForGateMs: waitedMs,
       ...value,
     };
@@ -152,7 +155,6 @@ async function tick(): Promise<void> {
       at: new Date().toISOString(),
       walBytesBefore: before,
       walBytesAfter: walBytes(),
-      mode: "TRUNCATE",
       waitedForGateMs: 0,
       busy: 1,
       log: 0,
@@ -161,6 +163,7 @@ async function tick(): Promise<void> {
       error: String(error?.message || error),
     };
   }
+  if (outcome.busy === 0) blockedByReader = false;
 
   port.postMessage({ kind: "walAttempt", attempt: outcome } satisfies WalWorkerToMain);
 }

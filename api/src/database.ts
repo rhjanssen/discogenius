@@ -59,6 +59,7 @@ import path from "node:path";
 import { LibraryCurationRepository } from "./services/music/library-curation-repository.js";
 import { ensureDefaultQualityProfiles } from "./services/music/library-settings-sync.js";
 import { clearConfigCache, getConfigSection } from "./services/config/config.js";
+import { readIntEnv } from "./utils/env.js";
 import {
   isSqliteWriteGateContended,
   isSqliteWriteMutexHeld,
@@ -131,10 +132,7 @@ export const SQLITE_BUSY_TIMEOUT_MS = isMainThread ? 0 : 1000;
 
 // Record the call site of transactions that block other writers for a second.
 // Operators can lower the threshold for profiling or set it to zero to disable.
-const WRITE_PROFILE_MS = (() => {
-  const raw = Number.parseInt(String(process.env.DISCOGENIUS_WRITE_PROFILE_MS ?? "1000"), 10);
-  return Number.isFinite(raw) && raw >= 0 ? raw : 1000;
-})();
+const WRITE_PROFILE_MS = readIntEnv("DISCOGENIUS_WRITE_PROFILE_MS", 1_000, 0);
 
 function profileWrite<T>(op: () => T): T {
   if (!WRITE_PROFILE_MS) return op();
@@ -150,29 +148,20 @@ function profileWrite<T>(op: () => T): T {
   }
 }
 
-// Optional READ profiling, symmetric to the write profiler. The main thread is
-// the event loop and better-sqlite3 reads are synchronous, so a slow read
-// (a scan, a big join) blocks every request/SSE/health probe for its whole
-// duration — the chief cause of the UI bogging down under heavy refresh/import
-// load. Set DISCOGENIUS_READ_PROFILE_MS to log any main-thread read that holds
-// the loop longer than that (ms), so the culprit query is found by data, not
-// guesswork, and can be scoped/indexed (or offloaded) specifically. Off by
-// default: when unset, statements are never wrapped, so there is zero per-read
-// overhead on the hot path.
-const READ_PROFILE_MS = (() => {
-  const raw = Number.parseInt(String(process.env.DISCOGENIUS_READ_PROFILE_MS ?? ""), 10);
-  return Number.isFinite(raw) && raw > 0 ? raw : 0;
-})();
+// Log a slow read with its SQL. On the main thread it blocks every request; on
+// a worker it stops the lease heartbeat and keeps the WAL from being reset.
+// Lower the threshold to profile, or set it to zero to disable.
+const READ_PROFILE_MS = readIntEnv("DISCOGENIUS_READ_PROFILE_MS", 2_000, 0);
 
 function profileRead<T>(source: string, op: () => T): T {
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   try {
     return op();
   } finally {
-    const elapsed = Date.now() - startedAt;
+    const elapsed = performance.now() - startedAt;
     if (elapsed >= READ_PROFILE_MS) {
-      const sql = source.replace(/\s+/g, " ").trim().slice(0, 160);
-      console.warn(`[read-profile] main-thread read held ${elapsed}ms: ${sql}`);
+      const sql = source.replace(/\s+/g, " ").trim().slice(0, 300);
+      console.warn(`[read-profile] ${isMainThread ? "main-thread" : "worker"} read held ${Math.round(elapsed)}ms: ${sql}`);
     }
   }
 }
@@ -256,7 +245,7 @@ export const db = new Proxy({} as any, {
             withSqliteWriteMutexSync(() => originalGet(...args), source)) as typeof stmt.get;
           stmt.all = ((...args: unknown[]) =>
             withSqliteWriteMutexSync(() => originalAll(...args), source)) as typeof stmt.all;
-        } else if (READ_PROFILE_MS && isMainThread) {
+        } else if (READ_PROFILE_MS) {
           stmt.get = ((...args: unknown[]) => profileRead(source, () => originalGet(...args))) as typeof stmt.get;
           stmt.all = ((...args: unknown[]) => profileRead(source, () => originalAll(...args))) as typeof stmt.all;
         }

@@ -40,45 +40,41 @@ after(async () => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("backup routes create, list, download, and delete a database backup", async () => {
+test("backup routes queue, list, download, and delete a database backup", async () => {
   const emptyList = await fetch(`${baseUrl}/system/status/backups`);
   assert.equal(emptyList.status, 200);
   assert.deepEqual(await emptyList.json(), []);
 
   const create = await fetch(`${baseUrl}/system/status/backups`, { method: "POST" });
-  assert.equal(create.status, 200);
-  const created = await create.json() as {
-    success: boolean;
-    fileName: string;
-    backupPath: string;
-    prunedCount: number;
-  };
-  assert.equal(created.success, true);
-  assert.match(created.fileName, /^discogenius_backup_[A-Za-z0-9._-]+\.db$/);
-  assert.equal(path.dirname(created.backupPath), path.join(tempDir, "Backups"));
-  assert.equal(fs.existsSync(created.backupPath), true);
+  assert.equal(create.status, 202);
+  const { commandId } = await create.json() as { commandId: number };
+  const { CommandQueueManager } = await import("../services/commands/command-queue-manager.js");
+  assert.equal(CommandQueueManager.get(commandId)?.name, "BackupDatabase");
+
+  const { backupDatabase } = await import("../services/database/database-backup.js");
+  const fileName = path.basename((await backupDatabase()).backupPath);
 
   const list = await fetch(`${baseUrl}/system/status/backups`);
   assert.equal(list.status, 200);
   const backups = await list.json() as Array<{ name: string; size: number; time: string }>;
   assert.equal(backups.length, 1);
-  assert.equal(backups[0]?.name, created.fileName);
+  assert.equal(backups[0]?.name, fileName);
   assert.ok((backups[0]?.size ?? 0) > 0);
   assert.ok(Number.isFinite(Date.parse(backups[0]?.time ?? "")));
 
   const download = await fetch(
-    `${baseUrl}/system/status/backups/${encodeURIComponent(created.fileName)}/download`,
+    `${baseUrl}/system/status/backups/${encodeURIComponent(fileName)}/download`,
   );
   assert.equal(download.status, 200);
   assert.ok((await download.arrayBuffer()).byteLength > 0);
 
   const remove = await fetch(
-    `${baseUrl}/system/status/backups/${encodeURIComponent(created.fileName)}`,
+    `${baseUrl}/system/status/backups/${encodeURIComponent(fileName)}`,
     { method: "DELETE" },
   );
   assert.equal(remove.status, 200);
   assert.deepEqual(await remove.json(), { success: true });
-  assert.equal(fs.existsSync(created.backupPath), false);
+  assert.equal(fs.existsSync(path.join(tempDir, "Backups", fileName)), false);
 });
 
 test("backup download and delete reject unrelated files", async () => {

@@ -18,13 +18,16 @@ locally available downloader capabilities. Executable discovery is cached for
 one minute. These probes do not run database table scans, integrity PRAGMAs,
 provider requests, MusicBrainz queries, or Servarr requests.
 
-The scheduled `CheckHealth` command runs in the command worker pool. It performs
-`PRAGMA quick_check` and `PRAGMA foreign_key_check` on that worker's SQLite
-connection, then stores a bounded summary in the `runtime_controls` row
-`last_deep_health_result`. Lightweight probes report the last result and warn
-when it is missing or older than `DISCOGENIUS_DEEP_HEALTH_STALE_MS` (24 hours by
-default). A failed deep result makes health unhealthy until a later successful
-deep check replaces it.
+The scheduled `CheckHealth` command collects the same snapshot. The deep check,
+`PRAGMA quick_check` and `PRAGMA foreign_key_check`, belongs to the weekly
+`BackupDatabase` command and reads the backup copy, on a thread of its own. On a
+10 GiB catalogue the check takes long; against the live file it kept a read
+snapshot open all that time, so the WAL could not shrink. A bounded summary goes
+to the `runtime_controls` row `last_deep_health_result`. Lightweight probes
+report the last result and warn when it is missing or older than
+`DISCOGENIUS_DEEP_HEALTH_STALE_MS` (14 days by default). A failed deep result
+makes health unhealthy until a later backup passes, and no older backup is
+removed until then.
 
 Useful thresholds can be changed without a schema migration:
 
