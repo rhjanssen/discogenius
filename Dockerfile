@@ -37,7 +37,7 @@ RUN pip install --no-cache-dir mutagen==1.47.0 \
 # on pip's resolver order.
 RUN python3 -m venv /opt/ytmusic-venv \
     && /opt/ytmusic-venv/bin/pip install --no-cache-dir \
-        ytmusicapi==1.12.1 'yt-dlp[default]>=2026.11.23' \
+        ytmusicapi==1.12.1 'yt-dlp[default]>=2026.11.23' bgutil-ytdlp-pot-provider==2.0.2 \
     && /opt/ytmusic-venv/bin/pip check \
     && rm -rf /opt/ytmusic-venv/lib/python3.13/site-packages/pip* /opt/ytmusic-venv/bin/pip*
 
@@ -85,6 +85,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && unzip -q /tmp/bento4.zip -d /tmp/bento4 \
     && install -m 0755 /tmp/bento4/*/bin/mp4decrypt /usr/local/bin/mp4decrypt \
     && rm -rf /var/lib/apt/lists/* /tmp/bento4.zip
+
+# PO token generator for the bgutil yt-dlp plugin. Plugin and generator must be
+# the same version. yt-dlp starts it with Node when YouTube asks for a token.
+FROM base AS pot_generator_builder
+ARG BGUTIL_VERSION=2.0.2
+ARG BGUTIL_COMMIT=26475e9d3665b972c4aeb83b4dbaafcf64b88438
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && git clone --depth 1 --branch "$BGUTIL_VERSION" \
+        https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /tmp/bgutil \
+    && test "$(git -C /tmp/bgutil rev-parse HEAD)" = "$BGUTIL_COMMIT" \
+    && cd /tmp/bgutil/server \
+    && npm ci --no-audit --no-fund \
+    && npx tsc \
+    && npm prune --omit=dev --no-audit --no-fund \
+    && mkdir -p /opt/bgutil-pot \
+    && cp -r build node_modules package.json /opt/bgutil-pot/
 
 # ==================== Builder Stage ====================
 FROM base AS builder
@@ -155,6 +171,11 @@ RUN chmod +x /usr/local/bin/apple-music-dl \
 COPY --from=gpac_builder /tmp/gpac/bin/gcc/MP4Box /usr/local/bin/MP4Box
 COPY --from=bento4_fetcher /usr/local/bin/mp4decrypt /usr/local/bin/mp4decrypt
 
+COPY --from=pot_generator_builder /opt/bgutil-pot /opt/bgutil-pot
+# canvas is a native module; load it here so a missing library fails the build.
+RUN node -e "require('/opt/bgutil-pot/node_modules/canvas')" \
+    && node /opt/bgutil-pot/build/generate_once.js --version
+
 # Copy only the Python bridges invoked by the compiled server. TypeScript source
 # and tests are not runtime assets.
 COPY --chown=node:node api/src/services/mediafiles/mutagen-cover-bridge.py ./api/src/services/mediafiles/mutagen-cover-bridge.py
@@ -182,6 +203,10 @@ ENV TIDDL_PATH=/config/providers/tidal/.tiddl
 ENV APPLE_MUSIC_DL_BIN=apple-music-dl
 ENV YTMUSICAPI_PYTHON_BIN=/opt/ytmusic-venv/bin/python
 ENV YT_DLP_BIN=/opt/ytmusic-venv/bin/yt-dlp
+ENV YT_DLP_POT_SERVER_HOME=/opt/bgutil-pot
+# The token generator stops when it cannot create its cache folder, and a custom
+# container user has no home directory.
+ENV XDG_CACHE_HOME=/tmp/.cache
 ENV STREAMRIP_BIN=/app/api/src/services/providers/deezer/streamrip-bridge.py
 
 # Declare volumes for persistent data

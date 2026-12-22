@@ -25,7 +25,7 @@ import type {
 import {
   clearYouTubeMusicCredentials,
   getYouTubeMusicCredentialState,
-  rewriteStoredYouTubeMusicCookies,
+  withYouTubeMusicCookiesCopy,
   saveYouTubeMusicCredentials,
   YOUTUBE_MUSIC_COOKIES_FILE,
 } from "./youtube-music-auth.js";
@@ -209,7 +209,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
         secret: true,
         multiline: true,
         required: false,
-        helpText: "Required when the fetch paste has no cookie header (common with credentials: \"include\"). Use \"Get cookies.txt LOCALLY\".",
+        helpText: "Required when the fetch paste has no cookie header (common with credentials: \"include\"). Use \"Get cookies.txt LOCALLY\". Sign in and export from a private window, then close that window at once: YouTube replaces the cookies of an open session, and the export stops working.",
       },
     ],
   },
@@ -373,15 +373,11 @@ export class YouTubeMusicProvider implements StreamingProvider {
     // ~256 kbps. It is probed once per session and published for the variant
     // writers, which hold only a provider id.
     try {
-      rewriteStoredYouTubeMusicCookies();
-      const extraArgs = fs.existsSync(YOUTUBE_MUSIC_COOKIES_FILE)
-        ? ["--cookies", YOUTUBE_MUSIC_COOKIES_FILE]
-        : [];
-      const capabilities = await getYouTubeSessionCapabilities({
+      const capabilities = await withYouTubeMusicCookiesCopy((cookiesPath) => getYouTubeSessionCapabilities({
         authenticated: connected,
         binary: getYtDlpBinary(),
-        extraArgs,
-      });
+        extraArgs: cookiesPath ? ["--cookies", cookiesPath] : [],
+      }));
       premium = youtubePremiumForExpectations(capabilities);
       publishProviderSessionCapabilities(this.id, {
         youtubePremium: premium,

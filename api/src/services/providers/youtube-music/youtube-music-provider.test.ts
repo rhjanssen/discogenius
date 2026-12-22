@@ -20,7 +20,6 @@ const {
   getYouTubeMusicCredentialState,
   loadYouTubeMusicHeaders,
   normalizeYouTubeMusicCookies,
-  rewriteStoredYouTubeMusicCookies,
   saveYouTubeMusicCredentials,
 } = await import("./youtube-music-auth.js");
 const { YouTubeMusicCatalog, mapYouTubeMusicVideo } = await import("./youtube-music-catalog.js");
@@ -478,22 +477,37 @@ test("Netscape cookies keep youtube.com family cookies and drop unrelated hosts"
   clearYouTubeMusicCredentials();
 });
 
-test("stored cookies.txt is rewritten so host-only music.youtube.com cookies reach googlevideo", () => {
-  fs.mkdirSync(path.dirname(YOUTUBE_MUSIC_COOKIES_FILE), { recursive: true });
-  fs.writeFileSync(
-    YOUTUBE_MUSIC_COOKIES_FILE,
-    [
-      "# Netscape HTTP Cookie File",
-      "music.youtube.com\tFALSE\t/\tTRUE\t2147483647\tHOST_ONLY\thost-secret",
-    ].join("\n"),
-    "utf8",
-  );
+test("each yt-dlp download gets its own cookie file and leaves the stored one alone", async () => {
+  const stored = [
+    "# Netscape HTTP Cookie File",
+    "music.youtube.com\tFALSE\t/\tTRUE\t2147483647\tHOST_ONLY\thost-secret",
+  ].join("\n");
+  const storedPath = path.join(testConfigDir, "stored-cookies.txt");
+  fs.writeFileSync(storedPath, stored, "utf8");
+  const used: string[] = [];
+  const backend = new YtDlpBackend({
+    cookiesPath: storedPath,
+    spawnImpl: (_binary, args) => {
+      const child = new FakeYtDlpProcess();
+      const cookiesPath = args[args.indexOf("--cookies") + 1];
+      used.push(cookiesPath);
+      // Host-only music.youtube.com cookies must reach googlevideo too.
+      assert.match(
+        fs.readFileSync(cookiesPath, "utf8"),
+        /^\.youtube\.com\tTRUE\t\/\tTRUE\t2147483647\tHOST_ONLY\thost-secret$/mu,
+      );
+      fs.writeFileSync(cookiesPath, "written back by yt-dlp");
+      setImmediate(() => child.emit("close", 0));
+      return child as unknown as YtDlpProcess;
+    },
+    mediaFileFinder: async () => [path.join(testConfigDir, `${TRACK_ID}.opus`)],
+  });
+  await Promise.all(["cookies-job-1", "cookies-job-2"].map((job) =>
+    backend.download(baseDownloadRequest(path.join(testConfigDir, job)), { onProgress() {} })));
 
-  rewriteStoredYouTubeMusicCookies();
-
-  const stored = fs.readFileSync(YOUTUBE_MUSIC_COOKIES_FILE, "utf8");
-  assert.match(stored, /^\.youtube\.com\tTRUE\t\/\tTRUE\t2147483647\tHOST_ONLY\thost-secret$/mu);
-  fs.rmSync(YOUTUBE_MUSIC_COOKIES_FILE, { force: true });
+  assert.equal(new Set([storedPath, ...used]).size, 3);
+  assert.equal(fs.readFileSync(storedPath, "utf8"), stored);
+  assert.deepEqual(used.filter((cookiesPath) => fs.existsSync(path.dirname(cookiesPath))), []);
 });
 
 test("Netscape cookies reject exports without a youtube.com cookie", () => {
@@ -617,8 +631,7 @@ test("stub User-Agent is upgraded when saving YouTube Music credentials", () => 
 });
 
 test("yt-dlp arguments use provider-ID filenames and select audio/video formats explicitly", () => {
-  const missingCookies = path.join(testConfigDir, "missing-cookies.txt");
-  const backend = new YtDlpBackend({ cookiesPath: missingCookies });
+  const backend = new YtDlpBackend();
   const audioRequest: DownloadRequest = {
     provider: "youtube-music",
     entityType: "track",
@@ -642,7 +655,6 @@ test("yt-dlp arguments use provider-ID filenames and select audio/video formats 
   assert.ok(audioArgs.includes("--no-playlist"));
   assert.equal(audioArgs.at(-1), `https://www.youtube.com/watch?v=${TRACK_ID}`);
   assert.ok(audioArgs.some((arg) => arg.endsWith("%(id)s.%(ext)s")));
-  assert.ok(!audioArgs.includes("--cookies"));
 
   const videoArgs = backend.buildArgs({ ...audioRequest, entityType: "video", providerId: VIDEO_ID });
   const videoFormat = videoArgs[videoArgs.indexOf("--format") + 1];
@@ -668,7 +680,7 @@ test("yt-dlp Low format selector caps bitrate instead of taking Premium bestaudi
 });
 
 test("yt-dlp album acquisition downloads exact selected tracks instead of a redirected album playlist", () => {
-  const backend = new YtDlpBackend({ cookiesPath: path.join(testConfigDir, "missing-cookies.txt") });
+  const backend = new YtDlpBackend();
   const request: DownloadRequest = {
     provider: "youtube-music", entityType: "album", providerId: ALBUM_ID,
     downloadPath: path.join(testConfigDir, "selected-album"),
