@@ -489,6 +489,9 @@ test("prune preview counts what cleanup would delete, by folder, compilations ap
   );
   assert.deepEqual(preview.samples, { compilation: ["C:/lib/Hits"], other: ["C:/lib/Studio"], keptAlbum: [] });
   assert.equal(preview.keptAlbumFolders, 0, "no folder belongs to an album curation still keeps");
+
+  db.prepare("UPDATE TrackFiles SET missing_since = CURRENT_TIMESTAMP WHERE album_edition_id = ?").run(keepEdition.id);
+  assert.equal(LibraryFilesService.previewUnmonitoredFiles().files, 0, "a copy the last scan could not find covers nothing");
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, before);
 });
 

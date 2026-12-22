@@ -1833,3 +1833,59 @@ test("rename waits for another database writer without failing or blocking timer
   assert.equal(path.resolve(stored.file_path), path.resolve(seeded.expectedPath));
   assert.equal(fs.existsSync(stored.file_path), true);
 });
+
+test("an Atmos file moves out of the stereo library only when the edition's track has a stereo file there", async () => {
+  const { db } = dbModule;
+  seedCanonicalGraph();
+  const musicRoot = configModule.Config.getMusicPath();
+  const spatialRoot = configModule.Config.getSpatialPath();
+  const service = renameTrackFileServiceModule.RenameTrackFileService;
+  const atmosPath = path.join(musicRoot, "Artist One", "Imports", "song-atmos.m4a");
+  const stereoPath = path.join(musicRoot, "Artist One", "Imports", "song.flac");
+  fs.mkdirSync(path.dirname(atmosPath), { recursive: true });
+  fs.writeFileSync(atmosPath, "atmos");
+  const atmosId = upsertCanonicalAudioFile({ filePath: atmosPath, libraryRoot: musicRoot, librarySlot: "spatial", quality: "DOLBY_ATMOS" });
+  const expectedRoot = () => {
+    const expected = service.getRenamePreviews({ artistId: "1" }).find((item) => item.file_path === atmosPath)?.expected_path || "";
+    return expected.startsWith(spatialRoot) ? "spatial" : "music";
+  };
+  assert.equal(expectedRoot(), "music");
+
+  fs.writeFileSync(stereoPath, "stereo");
+  upsertCanonicalAudioFile({ filePath: stereoPath, libraryRoot: musicRoot, librarySlot: "stereo" });
+  assert.equal(expectedRoot(), "spatial");
+  fs.rmSync(stereoPath);
+  assert.equal(expectedRoot(), "music", "a stereo row without its file does not count");
+  fs.writeFileSync(stereoPath, "stereo");
+
+  const destination = String(service.getRenamePreviews({ artistId: "1" }).find((item) => item.file_path === atmosPath)?.expected_path);
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, "already here");
+  await service.executeRenameArtist({ artistId: "1" });
+  assert.equal(fs.readFileSync(destination, "utf8"), "already here");
+  assert.equal(fs.readFileSync(atmosPath, "utf8"), "atmos");
+
+  fs.rmSync(destination);
+  await service.executeRenameArtist({ artistId: "1" });
+  assert.equal(fs.readFileSync(destination, "utf8"), "atmos");
+  assert.deepEqual(db.prepare("SELECT file_path, library_id FROM TrackFiles WHERE id = ?").get(atmosId), {
+    file_path: destination,
+    library_id: (db.prepare("SELECT id FROM Libraries WHERE root_path = ?").get(spatialRoot) as { id: number }).id,
+  });
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, 2);
+});
+
+test("a duplicate whose twin is gone from disk is the only copy and is not deleted", async () => {
+  seedCanonicalGraph();
+  const musicRoot = configModule.Config.getMusicPath();
+  const service = renameTrackFileServiceModule.RenameTrackFileService;
+  const only = path.join(musicRoot, "Artist One", "Moved", "song.flac");
+  fs.mkdirSync(path.dirname(only), { recursive: true });
+  fs.writeFileSync(only, "audio");
+  upsertCanonicalAudioFile({ filePath: only, libraryRoot: musicRoot, librarySlot: "stereo", providerId: "1" });
+  const expected = String(service.getRenamePreviews({ artistId: "1" })[0].expected_path);
+  upsertCanonicalAudioFile({ filePath: expected, libraryRoot: musicRoot, librarySlot: "stereo", providerId: "2" });
+
+  await service.executeRenameArtist({ artistId: "1" });
+  assert.equal(fs.readFileSync(only, "utf8"), "audio");
+});

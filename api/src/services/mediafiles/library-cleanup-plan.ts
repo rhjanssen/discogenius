@@ -4,17 +4,17 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { inspectInventorySidecar } from "./inventory-sidecars.js";
+import { linkedLibraryPathExists } from "./linked-library-path.js";
+import { unicodeSpellings } from "./path-utils.js";
 import { cleanupFileIdentity, LibraryCleanupJournal } from "./library-cleanup-journal.js";
 import type { RescanFoldersCommand } from "../commands/command-bodies.js";
 
 type Reason = "unowned" | "unresolved_sidecar" | "review_sidecar";
 export type CleanupCandidate = {file_path:string;root_path:string;source_identity:string;reason:Reason};
 function protectedPath(file:string): boolean {
-    return Boolean(db.prepare(`SELECT 1 FROM TrackFiles WHERE file_path=?
-        UNION ALL SELECT 1 FROM MetadataFiles WHERE file_path=?
-        UNION ALL SELECT 1 FROM LyricFiles WHERE file_path=?
-        UNION ALL SELECT 1 FROM ExtraFiles WHERE file_path=?
-        UNION ALL SELECT 1 FROM UnmappedFiles WHERE file_path=? LIMIT 1`).get(file,file,file,file,file));
+    return linkedLibraryPathExists(file) || Boolean(db.prepare(
+        "SELECT 1 FROM UnmappedFiles WHERE file_path IN (SELECT value FROM json_each(?)) LIMIT 1",
+    ).get(JSON.stringify(unicodeSpellings(file))));
 }
 function classify(file:string,root:string,siblings:string[]): Reason | undefined {
     if (protectedPath(file) || isMediaRewriteTemporaryName(path.basename(file))) return undefined;

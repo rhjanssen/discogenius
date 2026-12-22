@@ -11,6 +11,7 @@ import { UnmappedFilesService } from "../../mediafiles/unmapped-files.js";
 import { ArtistStatisticsService } from "../../music/artist-statistics-service.js";
 import { resolveArtistMetadataId } from "../../music/managed-artists.js";
 import { appEvents, AppEvent } from "../app-events.js";
+import { CommandNames } from "../command-names.js";
 import { CommandTrigger } from "../command-trigger.js";
 import { CommandQueueManager } from "../command-queue-manager.js";
 import type { ScanResult } from "../../mediafiles/library-scan.js";
@@ -63,6 +64,19 @@ async function fillSidecarMetadata(
         return;
     }
     await DiskScanService.fillMissingMetadataFilesForLibrary();
+}
+
+/** With "Remove stray files" on, a full scan is followed by the same cleanup the preview shows. */
+async function queueStrayFileCleanup(inventoryCommandId: number): Promise<void> {
+    if (!getConfigSection("monitoring").remove_stray_files) return;
+    const inventory = CommandQueueManager.get(inventoryCommandId)?.payload.rootInventory;
+    if (!inventory?.complete || inventory.missingRoots.length > 0) return;
+    const hasStrays = db.prepare(`SELECT 1 FROM LibraryCleanupCandidates
+        WHERE inventory_command_id = ? AND reason <> 'review_sidecar' LIMIT 1`).get(inventoryCommandId);
+    if (!hasStrays) return;
+    await withSqliteWriteGate(() => CommandQueueManager.push(CommandNames.CleanupLibrary, {
+        inventoryCommandId, pruneEmptyFolders: true,
+    }), "scan:queue-stray-cleanup");
 }
 
 export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, ctx) => {
@@ -145,6 +159,8 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
         || CommandQueueManager.get(job.id)?.payload.cancelRequested)) {
         return;
     }
+
+    if (!perArtist) await queueStrayFileCleanup(job.id);
 
     for (const artistId of perArtist ? artistIds : []) {
         appEvents.emit(AppEvent.ARTIST_SCANNED, {

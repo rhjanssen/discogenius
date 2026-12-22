@@ -111,6 +111,13 @@ async function sidecarContentsMatch(source: string, destination: string): Promis
 import { pathsDifferOnlyByCase, sameDirectoryEntry, renameToCanonicalCase } from "./path-utils.js";
 export { pathsDifferOnlyByCase, sameDirectoryEntry, renameToCanonicalCase };
 
+/** The one enabled library that owns this root; null keeps the row's library. */
+function libraryIdForRoot(root: string): number | null {
+  const owners = (db.prepare("SELECT id, root_path FROM Libraries WHERE enabled = 1").all() as Array<{ id: number; root_path: string }>)
+    .filter((library) => normalizeResolvedPath(library.root_path) === normalizeResolvedPath(root));
+  return owners.length === 1 ? owners[0].id : null;
+}
+
 function trackedAudioInDirectory(directory: string): number {
   const prefix = `${directory}${directory.endsWith("/") || directory.endsWith("\\") ? "" : path.sep}`;
   const escaped = prefix.replace(/[\\%_]/g, "\\$&");
@@ -1099,13 +1106,14 @@ export class RenameTrackFileService {
                   relative_path = ?,
                   library_root = ?,
                   filename = ?,
+                  library_id = COALESCE(?, library_id),
                   extension = ?,
                   expected_path = ?,
                   needs_rename = 0,
                   modified_at = ?,
                   verified_at = CURRENT_TIMESTAMP
               WHERE id = ?`,
-            args: [expectedPath, relativePath, root, filename, extension, expectedPath, stats.mtime.toISOString(), decoded.id],
+            args: [expectedPath, relativePath, root, filename, libraryIdForRoot(root), extension, expectedPath, stats.mtime.toISOString(), decoded.id],
           });
         } else {
           dbUpdates.push({

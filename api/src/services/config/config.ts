@@ -24,6 +24,7 @@ export interface MonitoringConfig {
   enable_active_monitoring: boolean;   // Enable scheduled monitoring checks
   monitor_new_artists: boolean;        // Auto-monitor artists discovered during root scans
   remove_unmonitored_files: boolean;   // Remove files for items no longer monitored
+  remove_stray_files: boolean;         // Remove files no library item uses after a folder scan
 }
 
 export interface FilteringConfig {
@@ -258,6 +259,7 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     enable_active_monitoring: true,
     monitor_new_artists: false,
     remove_unmonitored_files: false,
+    remove_stray_files: false,
   },
   quality: {
     audio_quality: "max",
@@ -402,6 +404,9 @@ function normalizeMonitoringConfig(raw?: Partial<MonitoringConfig>): MonitoringC
     remove_unmonitored_files: typeof raw?.remove_unmonitored_files === "boolean"
       ? raw.remove_unmonitored_files
       : DEFAULT_CONFIG.monitoring.remove_unmonitored_files,
+    remove_stray_files: typeof raw?.remove_stray_files === "boolean"
+      ? raw.remove_stray_files
+      : DEFAULT_CONFIG.monitoring.remove_stray_files,
   };
 }
 

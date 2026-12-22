@@ -17,6 +17,8 @@ const { DiskScanService } = await import("./library-scan.js");
 const { Config } = await import("../config/config.js");
 const { mediaRewritePath } = await import("./media-file-rewrite.js");
 
+const markedByEarlierScan = () => db.prepare("UPDATE TrackFiles SET missing_since = '2026-01-01 00:00:00'").run();
+
 test("new-file scan awaits a competing writer and excludes abandoned rewrite audio", async () => {
   seedCanonicalArtistGraph();
   const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'").get() as { id: number };
@@ -368,6 +370,7 @@ test("an empty mount point preserves tracked and unmapped ownership", async () =
 test("tracked files reappearing during writer contention retain ownership", async () => {
   seedCanonicalArtistGraph();
   insertMissingTrackFile("track-1", "recording-1", "reappeared.wav", null);
+  markedByEarlierScan();
   const file = path.join(tempDir, "reappeared.wav");
   let release!: () => void;
   let acquired!: () => void;
@@ -565,6 +568,7 @@ test("scan drops an impossible sample rate it cannot re-measure instead of re-re
 test("orphan reconciliation awaits writer admission without blocking its release", async () => {
   seedCanonicalArtistGraph();
   insertMissingTrackFile("track-1", "recording-1", "missing-under-contention.flac", null);
+  markedByEarlierScan();
   let release!: () => void;
   let acquired!: () => void;
   const ready = new Promise<void>(resolve => { acquired = resolve; });
@@ -589,6 +593,7 @@ test("orphan reconciliation awaits writer admission without blocking its release
 test("orphan removal invalidates the cached album download status (provider-linked row)", async () => {
   seedCanonicalArtistGraph();
   insertMissingTrackFile("track-1", "recording-1", "track-one.flac", "provider-track-1");
+  markedByEarlierScan();
 
   // Prime the album-stats cache: one of two tracks present.
   const primed = downloadState.getAlbumDownloadStats("release-group-1");
@@ -613,6 +618,7 @@ test("orphan removal invalidates status for a provider-free canonical-only row",
   seedCanonicalArtistGraph();
   // provider_id null — the case the old NULL-as-album_id code never invalidated.
   insertMissingTrackFile("track-1", "recording-1", "track-one.flac", null);
+  markedByEarlierScan();
 
   const primed = downloadState.getAlbumDownloadStats("release-group-1");
   assert.equal(primed.downloadedTracks, 1);
@@ -642,6 +648,7 @@ test("fresh active-schema full scan uses LibraryArtists paths and reconciles Tra
     LIMIT 1
   `).run(artist.id);
   insertMissingTrackFile("track-1", "recording-1", "full-scan.flac", null);
+  markedByEarlierScan();
 
   const result = await DiskScanService.scan({ filter: "known" });
 
@@ -652,4 +659,29 @@ test("fresh active-schema full scan uses LibraryArtists paths and reconciles Tra
     0,
     "the full scan must not bind the artist MBID to TrackFiles.artist_metadata_id",
   );
+});
+
+test("a scan marks a missing file, keeps it when it returns, and removes it only when a later scan misses it too", async () => {
+  seedCanonicalArtistGraph();
+  insertMissingTrackFile("track-1", "recording-1", "away.wav", null);
+  const file = path.join(tempDir, "away.wav");
+  const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'").get() as { id: number };
+  const scan = () => DiskScanService.scan({ artistIds: [String(artist.id)], trackUnmappedFiles: false });
+  const marked = () => (db.prepare("SELECT missing_since IS NOT NULL AS marked FROM TrackFiles").all() as Array<{ marked: number }>)
+    .map((row) => row.marked);
+
+  assert.equal((await scan()).orphansRemoved, 0);
+  assert.deepEqual(marked(), [1]);
+
+  writePcmWav(file);
+  try {
+    await scan();
+    assert.deepEqual(marked(), [0]);
+  } finally { fs.rmSync(file, { force: true }); }
+
+  assert.equal((await scan()).orphansRemoved, 0);
+  assert.equal((await scan()).orphansRemoved, 0, "a retry right after the first scan keeps the row");
+  markedByEarlierScan();
+  assert.equal((await scan()).orphansRemoved, 1);
+  assert.deepEqual(marked(), []);
 });

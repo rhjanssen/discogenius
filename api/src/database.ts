@@ -46,6 +46,7 @@ import { migrateDropDownconvertSetting } from "./database/schema/drop-downconver
 import { migrateTrackFileSource } from "./database/schema/track-file-source.js";
 import { migrateTrackFileByteFacts } from "./database/schema/track-file-byte-facts.js";
 import { migrateUnmappedFileMtime } from "./database/schema/unmapped-file-mtime.js";
+import { migrateTrackFileMissingMark } from "./database/schema/track-file-missing-mark.js";
 import { createProviderAuthStateSchema, migrateProviderAuthState } from "./database/schema/provider-auth-state.js";
 import { createArtistLocaleAliasesSchema, migrateArtistLocaleAliases } from "./database/schema/artist-locale-aliases.js";
 import { createRuntimeControlSchema } from "./database/schema/control-plane.js";
@@ -540,6 +541,7 @@ export function initDatabase() {
   migrateTrackFileSource(db);
   migrateTrackFileByteFacts(db);
   migrateUnmappedFileMtime(db);
+  migrateTrackFileMissingMark(db);
   // New table + config marker only. user_version stays 46 so a running
   // RetagArtist is not reset.
   migrateProviderAuthState(db);
@@ -605,6 +607,14 @@ function ensureLibraryLookupIndexes(): void {
       ON TrackFiles(REPLACE(file_path, '\\', '/'));
     CREATE INDEX IF NOT EXISTS idx_track_files_normalized_path_folded
       ON TrackFiles(LOWER(REPLACE(file_path, '\\', '/')));
+    CREATE INDEX IF NOT EXISTS idx_track_files_relative_path_folded
+      ON TrackFiles(LOWER(REPLACE(relative_path, '\\', '/')));
+    CREATE INDEX IF NOT EXISTS idx_metadata_files_relative_path_folded
+      ON MetadataFiles(LOWER(REPLACE(relative_path, '\\', '/')));
+    CREATE INDEX IF NOT EXISTS idx_lyric_files_relative_path_folded
+      ON LyricFiles(LOWER(REPLACE(relative_path, '\\', '/')));
+    CREATE INDEX IF NOT EXISTS idx_extra_files_relative_path_folded
+      ON ExtraFiles(LOWER(REPLACE(relative_path, '\\', '/')));
     CREATE INDEX IF NOT EXISTS idx_track_files_provider_item
       ON TrackFiles(provider_item_id);
     CREATE INDEX IF NOT EXISTS idx_library_editions_edition

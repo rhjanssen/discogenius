@@ -146,6 +146,7 @@ const MONITORING_UPDATE_KEYS = [
   "enabled",
   "monitorNewArtists",
   "removeUnmonitoredFiles",
+  "removeStrayFiles",
 ] as const satisfies readonly (keyof MonitoringConfigContract)[];
 
 function hasOwn(record: Record<string, unknown>, key: string): boolean {

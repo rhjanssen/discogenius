@@ -197,6 +197,7 @@ export interface MonitoringConfigContract {
   enabled: boolean;
   monitorNewArtists: boolean;
   removeUnmonitoredFiles: boolean;
+  removeStrayFiles: boolean;
   lastCheckTimestamp?: string;
   checkInProgress?: boolean;
   progressArtistIndex?: number;
@@ -421,6 +422,7 @@ export function parseMonitoringConfigContract(value: unknown): MonitoringConfigC
     enabled: expectBoolean(record.enabled, "monitoring.enabled"),
     monitorNewArtists: expectBoolean(record.monitorNewArtists, "monitoring.monitorNewArtists"),
     removeUnmonitoredFiles: expectBoolean(record.removeUnmonitoredFiles, "monitoring.removeUnmonitoredFiles"),
+    removeStrayFiles: expectBoolean(record.removeStrayFiles, "monitoring.removeStrayFiles"),
     lastCheckTimestamp: expectOptionalString(record.lastCheckTimestamp, "monitoring.lastCheckTimestamp"),
     checkInProgress: expectOptionalBoolean(record.checkInProgress, "monitoring.checkInProgress"),
     progressArtistIndex: expectOptionalNumber(record.progressArtistIndex, "monitoring.progressArtistIndex"),
