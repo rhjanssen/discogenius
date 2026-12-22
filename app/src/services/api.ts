@@ -81,6 +81,7 @@ import type {
   NavBadgesContract,
   SystemStatusContract,
 } from '@contracts/system-status';
+import type { BackupsContract } from '@contracts/backups';
 import {
   parseActivityListResponseContract,
   parseQueueListResponseContract,
@@ -1571,6 +1572,26 @@ class ApiClient {
 
   async getSystemStatus(): Promise<SystemStatusContract> {
     return this.request('/v1/system/status');
+  }
+
+  async getBackups(): Promise<BackupsContract> {
+    return this.request('/v1/system/status/backups');
+  }
+
+  async createBackup(): Promise<void> {
+    await this.request('/v1/system/status/backups', { method: 'POST' });
+  }
+
+  async deleteBackup(name: string): Promise<void> {
+    await this.request(`/v1/system/status/backups/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  }
+
+  async restoreBackup(name: string): Promise<void> {
+    await this.request(`/v1/system/status/backups/${encodeURIComponent(name)}/restore`, { method: 'POST' });
+  }
+
+  async cancelRestore(): Promise<void> {
+    await this.request('/v1/system/status/backups/restore', { method: 'DELETE' });
   }
 
   async getNavBadges(): Promise<NavBadgesContract> {

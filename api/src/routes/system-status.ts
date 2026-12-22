@@ -4,7 +4,12 @@ import path from "node:path";
 import { Router } from "express";
 import { HEALTH_SNAPSHOT_MAX_AGE_MS, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
 import { queueBackupDatabase } from "../services/commands/scheduler.js";
-import { CONFIG_DIR } from "../services/config/config.js";
+import { CommandNames } from "../services/commands/command-names.js";
+import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
+import { BACKUPS_DIR, backupFile, listBackups } from "../services/database/backup-files.js";
+import { RETAINED_BACKUPS } from "../services/database/database-backup.js";
+import { cancelRestore, getRestoreRequest, requestRestore } from "../services/database/database-restore.js";
+import type { BackupsContract } from "../contracts/backups.js";
 import { UnmappedFileRepository } from "../repositories/mediafiles/UnmappedFileRepository.js";
 import type { NavBadgesContract } from "../contracts/system-status.js";
 import { runRead } from "../services/database/read-workers.js";
@@ -85,69 +90,50 @@ router.post("/unmatched-artists/:provider/:providerId/ignore", async (req, res) 
   }
 });
 
-const backupFilePattern = /^discogenius_backup_[A-Za-z0-9._-]+\.db$/;
-
-function resolveBackupFile(fileNameValue: unknown): { fileName: string; filePath: string } | null {
-  const fileName = path.basename(String(fileNameValue));
-  if (!backupFilePattern.test(fileName)) {
-    return null;
-  }
-  return { fileName, filePath: path.join(CONFIG_DIR, "Backups", fileName) };
-}
-
-// Backup endpoints (matching Lidarr's list/create/download/delete workflow).
 router.get("/backups", (_req, res) => {
-  try {
-    const backupsDir = path.join(CONFIG_DIR, "Backups");
-    if (!fs.existsSync(backupsDir)) {
-      return res.json([]);
-    }
-    const files = fs.readdirSync(backupsDir)
-      .filter((fileName) => backupFilePattern.test(fileName))
-      .map((fileName) => {
-        const filePath = path.join(backupsDir, fileName);
-        const stat = fs.statSync(filePath);
-        return {
-          name: fileName,
-          size: stat.size,
-          time: stat.mtime.toISOString(),
-        };
-      })
-      .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-
-    res.json(files);
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
+  const backups: BackupsContract = {
+    backups: listBackups(),
+    folder: BACKUPS_DIR,
+    kept: RETAINED_BACKUPS,
+    running: CommandQueueManager.getByRefId("backup-database", CommandNames.BackupDatabase) != null,
+    restore: getRestoreRequest(),
+  };
+  res.json(backups);
 });
 
 router.post("/backups", (_req, res) => {
   res.status(202).json({ commandId: queueBackupDatabase() });
 });
 
-router.get("/backups/:fileName/download", (req, res) => {
+router.delete("/backups/restore", (_req, res) => {
+  cancelRestore();
+  res.json({ success: true });
+});
+
+router.param("backup", (req, res, next, name) => {
+  const filePath = backupFile(String(name));
+  if (!filePath) return res.status(404).json({ detail: "Backup file not found" });
+  res.locals.backupPath = filePath;
+  next();
+});
+
+router.get("/backups/:backup/download", (_req, res) => {
+  res.download(res.locals.backupPath);
+});
+
+router.post("/backups/:backup/restore", (_req, res) => {
   try {
-    const backupFile = resolveBackupFile(req.params.fileName);
-    if (!backupFile || !fs.existsSync(backupFile.filePath)) {
-      return res.status(404).json({ detail: "Backup file not found" });
-    }
-    res.download(backupFile.filePath, backupFile.fileName);
+    requestRestore(res.locals.backupPath);
+    res.json({ success: true });
   } catch (error: any) {
-    res.status(500).json({ detail: error.message });
+    res.status(409).json({ detail: error.message });
   }
 });
 
-router.delete("/backups/:fileName", (req, res) => {
-  try {
-    const backupFile = resolveBackupFile(req.params.fileName);
-    if (!backupFile || !fs.existsSync(backupFile.filePath)) {
-      return res.status(404).json({ detail: "Backup file not found" });
-    }
-    fs.rmSync(backupFile.filePath, { force: true });
-    res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
+router.delete("/backups/:backup", (_req, res) => {
+  fs.rmSync(res.locals.backupPath, { force: true });
+  if (getRestoreRequest()?.name === path.basename(res.locals.backupPath)) cancelRestore();
+  res.json({ success: true });
 });
 
 export default router;

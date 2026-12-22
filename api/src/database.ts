@@ -4,6 +4,7 @@ import { createArtworkStateSchema } from "./database/schema/artwork-state.js";
 import { BASE_SCHEMA_VERSION } from "./database/schema/version.js";
 import { isMainThread } from "node:worker_threads";
 import { DB_PATH } from "./services/config/bootstrap.js";
+import { restoreRequestedBackup } from "./services/database/database-restore.js";
 import { enterWriteGate } from "./services/commands/disk-admission.js";
 
 import {
@@ -186,6 +187,8 @@ function getDbInstance(): Database.Database {
 
   try {
     console.log(`📁 Database path: ${DB_PATH}`);
+    // Here, because some modules read their settings while they load.
+    if (isMainThread) restoreRequestedBackup();
     _db = new Database(DB_PATH, { timeout: SQLITE_BUSY_TIMEOUT_MS });
   } catch (error: any) {
     if (process.platform === "win32" || error.code === "ERR_DLOPEN_FAILED") {

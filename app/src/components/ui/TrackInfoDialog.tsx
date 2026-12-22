@@ -17,7 +17,7 @@ import {
   Dismiss24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { formatDurationSeconds } from "@/utils/format";
+import { formatDurationSeconds, formatFileSize } from "@/utils/format";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { AudioPlayer } from "@/components/ui/AudioPlayer";
 import { api } from "@/services/api";
@@ -173,14 +173,6 @@ const useStyles = makeStyles({
         marginTop: tokens.spacingVerticalS,
     },
 });
-
-function formatFileSize(bytes?: number): string {
-    if (!bytes) return "—";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
 
 function formatResolution(metadata?: ImageMetadata): string {
     if (!metadata) return "—";

@@ -33,6 +33,8 @@ import {
   Person20Regular,
   Settings20Filled,
   Settings20Regular,
+  Save20Filled,
+  Save20Regular,
   TaskListLtr20Filled,
   TaskListLtr20Regular,
   Video20Filled,
@@ -57,6 +59,7 @@ const CircleHint20 = bundleIcon(CircleHint20Filled, CircleHint20Regular);
 const DocumentSearch20 = bundleIcon(DocumentSearch20Filled, DocumentSearch20Regular);
 const ArrowDownload20 = bundleIcon(ArrowDownload20Filled, ArrowDownload20Regular);
 const History20 = bundleIcon(History20Filled, History20Regular);
+const Save20 = bundleIcon(Save20Filled, Save20Regular);
 const TaskListLtr20 = bundleIcon(TaskListLtr20Filled, TaskListLtr20Regular);
 const HeartPulse20 = bundleIcon(HeartPulse20Filled, HeartPulse20Regular);
 const Settings20 = bundleIcon(Settings20Filled, Settings20Regular);
@@ -71,6 +74,7 @@ const icons: Record<string, ReactElement> = {
   "/activity/queue": <ArrowDownload20 />,
   "/activity/history": <History20 />,
   "/system/tasks": <TaskListLtr20 />,
+  "/system/backups": <Save20 />,
   "/system/status": <HeartPulse20 />,
   "/settings": <Settings20 />,
 };

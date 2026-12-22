@@ -1,0 +1,53 @@
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BackupsContract } from "@contracts/backups";
+import { api } from "@/services/api";
+import BackupsPage from "./BackupsPage";
+
+vi.mock("@/hooks/useDebouncedQueryInvalidation", () => ({ useDebouncedQueryInvalidation: () => undefined }));
+
+describe("BackupsPage", () => {
+  let state: BackupsContract;
+
+  beforeEach(() => {
+    state = {
+      backups: [{ name: "discogenius_backup_a.db", size: 3 * 1024 ** 3, time: "2026-12-20T03:00:00Z" }],
+      folder: "/config/Backups", kept: 7, running: false, restore: null,
+    };
+    vi.spyOn(api, "getBackups").mockImplementation(async () => ({ ...state }));
+    vi.spyOn(api, "createBackup").mockImplementation(async () => { state.running = true; });
+    vi.spyOn(api, "restoreBackup").mockImplementation(async (name) => { state.restore = { name, error: null }; });
+    vi.spyOn(api, "cancelRestore").mockImplementation(async () => { state.restore = null; });
+    vi.spyOn(api, "deleteBackup").mockImplementation(async (name) => {
+      state.backups = state.backups.filter((backup) => backup.name !== name);
+    });
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={new QueryClient()}><BackupsPage /></QueryClientProvider>
+      </FluentProvider>,
+    );
+  });
+
+  const confirm = async (name: string) =>
+    fireEvent.click(within(await screen.findByRole("dialog", { hidden: true })).getByRole("button", { name, hidden: true }));
+
+  it("restores after a restart, and that can be cancelled", async () => {
+    expect(await screen.findByText("3.00 GB")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Restore the backup of/ }));
+    expect(api.restoreBackup).not.toHaveBeenCalled();
+    await confirm("Restore");
+    expect(await screen.findByText(/^Restart Discogenius to restore the backup of/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel restore", hidden: true }));
+    await waitFor(() => expect(screen.queryByText(/^Restart Discogenius/)).toBeNull());
+  });
+
+  it("makes and deletes a backup", async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete the backup of/ }));
+    await confirm("Delete");
+    expect(await screen.findByText("No backups yet")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now", hidden: true }));
+    expect(await screen.findByText("Backing up")).toBeInTheDocument();
+  });
+});
