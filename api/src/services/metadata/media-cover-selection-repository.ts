@@ -119,11 +119,4 @@ export class MediaCoverSelectionRepository {
     if (!selection) throw new Error("Media-cover selection was not persisted");
     return { applied: true, selection };
   }
-
-  clearManual(releaseGroupId: number): boolean {
-    return this.db.prepare(`
-      DELETE FROM MediaCoverSelections
-      WHERE release_group_id = ? AND source_kind = 'manual'
-    `).run(releaseGroupId).changes > 0;
-  }
 }

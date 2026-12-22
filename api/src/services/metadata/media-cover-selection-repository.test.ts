@@ -4,22 +4,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { createCurrentDomainSchema } from "../../database/schema/domain-baseline.js";
+import { createActiveSchema, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 import {
   MediaCoverSelectionRepository,
   mediaCoverSelectionRevision,
 } from "./media-cover-selection-repository.js";
 
-test("media-cover provenance preserves manual authority and rejects supplemental replacement", () => {
+prepareActiveSchemaEnv("cover-selection");
+
+test("media-cover provenance preserves manual authority and rejects supplemental replacement", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-cover-selection-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     db.pragma("foreign_keys = ON");
-    createCurrentDomainSchema(db);
+    await createActiveSchema(db);
     db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-a', 'Artist A')").run();
     db.prepare(`
-      INSERT INTO Albums (id, mbid, artist_metadata_id, title)
-      VALUES (1, 'group-a', 1, 'Group A')
+      INSERT INTO Albums (id, mbid, artist_mbid, artist_metadata_id, title)
+      VALUES (1, 'group-a', 'artist-a', 1, 'Group A')
     `).run();
 
     const repository = new MediaCoverSelectionRepository(db);
@@ -66,10 +68,6 @@ test("media-cover provenance preserves manual authority and rejects supplemental
       { applied: false, reason: "manual-authority" },
     );
     assert.equal(repository.get(1)?.sourceKind, "manual");
-
-    assert.equal(repository.clearManual(1), true);
-    assert.equal(repository.get(1), null);
-    assert.equal(repository.clearManual(1), false);
   } finally {
     db.close();
     rmSync(folder, { recursive: true, force: true });

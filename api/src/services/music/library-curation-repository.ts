@@ -131,36 +131,6 @@ export class LibraryCurationRepository {
     })();
   }
 
-  upsertLibraryArtist(input: {
-    libraryId: number;
-    managedArtistId: number;
-    monitored: boolean;
-    creditedScope: CreditedScope;
-  }): number {
-    // Unmonitor DELETEs the membership row. Policy only exists on a kept row.
-    if (!input.monitored) {
-      this.db.prepare(`
-        DELETE FROM LibraryArtists
-        WHERE library_id = ? AND artist_metadata_id = ?
-      `).run(input.libraryId, input.managedArtistId);
-      return 0;
-    }
-    const row = this.db.prepare(`
-      INSERT INTO LibraryArtists (
-        library_id, artist_metadata_id, policy, credited_scope, updated_at
-      ) VALUES (?, ?, 'all', ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(library_id, artist_metadata_id) DO UPDATE SET
-        credited_scope = excluded.credited_scope,
-        updated_at = CURRENT_TIMESTAMP
-      RETURNING id
-    `).get(
-      input.libraryId,
-      input.managedArtistId,
-      input.creditedScope,
-    ) as { id: number };
-    return row.id;
-  }
-
   /** Drop the claims of this pass's artists that the new decision does not repeat. */
   private releaseClaims(
     rows: ReadonlyArray<{ id: number; edition_id: number }>,
