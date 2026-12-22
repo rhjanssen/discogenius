@@ -269,3 +269,64 @@ test("syncCreditedReleaseGroupsForArtist skips Various Artists compilations and 
   assert.equal(dbModule.db.prepare("SELECT 1 FROM ArtistMetadata WHERE mbid = ?").get(vaMbid), undefined);
 });
 
+test("a second credit sync writes only what changed and leaves an edition's own credits alone", async () => {
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const originalGetActive = catalogProviderRegistry.getActive;
+  const owner = "aaaaaaaa-0000-4000-8000-000000000001";
+  const guest = "aaaaaaaa-0000-4000-8000-000000000002";
+  const album = (id: string, title: string, guestName = "Guest") => ({
+    id, title, primaryType: "Album", secondaryTypes: [],
+    artistCredits: [
+      { artistId: owner, name: "Owner", joinPhrase: " & " },
+      { artistId: guest, name: guestName, joinPhrase: "" },
+    ],
+  });
+  let catalogue = [album("credit-rg-1", "One"), album("credit-rg-2", "Two")];
+  catalogProviderRegistry.getActive = () => ({
+    id: "test-catalog", getCreditedReleaseGroupsForArtist: async () => catalogue,
+  }) as any;
+  const { db } = dbModule;
+  const sync = async () => {
+    const before = (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
+    const result = await creditServiceModule.MusicBrainzArtistCreditService.syncCreditedReleaseGroupsForArtist(guest);
+    return { ...result, writes: (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n - before };
+  };
+  const editionCredits = (mbid: string) => (db.prepare(`
+    SELECT credit.credited_name AS name FROM ReleaseArtistCredits credit
+    JOIN AlbumEditions edition ON edition.id = credit.edition_id
+    WHERE edition.mbid = ? ORDER BY credit.ordinal
+  `).all(mbid) as Array<{ name: string }>).map((row) => row.name);
+
+  try {
+    await sync();
+    const insertEdition = db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title) VALUES (?, 'credit-rg-1', ?, 'One')");
+    insertEdition.run("credit-edition-same", owner);
+    insertEdition.run("credit-edition-own", owner);
+    db.prepare(`
+      INSERT INTO ReleaseArtistCredits (edition_id, artist_id, ordinal, credited_name, join_phrase)
+      SELECT edition.id, artist.id, 0, 'Owner alone', '' FROM AlbumEditions edition, ArtistMetadata artist
+      WHERE edition.mbid = 'credit-edition-own' AND artist.mbid = ?
+    `).run(owner);
+
+    await sync();
+    assert.deepEqual(editionCredits("credit-edition-same"), ["Owner", "Guest"], "a new edition gets the album's credits");
+    assert.deepEqual(editionCredits("credit-edition-own"), ["Owner alone"]);
+
+    const unchanged = await sync();
+    assert.equal(unchanged.writes, 0);
+    assert.equal(unchanged.releaseGroups, 2);
+    assert.deepEqual(new Set(unchanged.artistMbids), new Set([owner, guest]));
+
+    db.prepare("UPDATE ArtistMetadata SET name = ' ' WHERE mbid = ?").run(guest);
+    await sync();
+    assert.equal((db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = ?").get(guest) as { name: string }).name, "Guest", "a blank name is filled in");
+
+    catalogue = [album("credit-rg-1", "One", "The Guest"), album("credit-rg-2", "Two (retitled)")];
+    await sync();
+    assert.equal((db.prepare("SELECT title FROM Albums WHERE mbid = 'credit-rg-2'").get() as { title: string }).title, "Two (retitled)");
+    assert.deepEqual(editionCredits("credit-edition-same"), ["Owner", "The Guest"]);
+    assert.deepEqual(editionCredits("credit-edition-own"), ["Owner alone"]);
+  } finally {
+    catalogProviderRegistry.getActive = originalGetActive;
+  }
+});

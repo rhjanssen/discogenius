@@ -14,7 +14,7 @@ after(() => closeActiveSchemaDb(dbModule, tempDir));
 const { CurationService } = await import("./curation-service.js");
 const { LibraryCurationService } = await import("./library-curation-service.js");
 const { resolveScopedLibraryIds, unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
-const { withSqliteWriteMutexAsync } = await import("../../database/sqlite-write-mutex.js");
+const { isSqliteWriteMutexHeld, withSqliteWriteMutexAsync } = await import("../../database/sqlite-write-mutex.js");
 
 const ARTIST_MBID = "bastille-gate";
 const EDITIONS = [101, 102, 103, 104];
@@ -59,15 +59,25 @@ test("curating again without news keeps every monitored edition and its chosen p
   assert.deepEqual(monitored(), before);
 });
 
-test("an album the user removes while its artist is curated stays removed", async () => {
+test("an album the user removes while its artist is curated stays removed, and deciding again needs no writer", async () => {
   const albumId = monitored()[0].edition_id - 100;
   const userWrite = withSqliteWriteMutexAsync(async () => {
     // Long enough for the decision to be made and wait for the writer.
     await new Promise((resolve) => setTimeout(resolve, 100));
     unmonitorAlbumInLibraries(db, albumId, resolveScopedLibraryIds(db, { kind: "all-audio-libraries" }), { actor: "user" });
   }, "test:user-unmonitor");
+  let userDone = false;
+  void userWrite.then(() => { userDone = true; });
+  const decidedWithWriter: boolean[] = [];
+  const decide = LibraryCurationService.prototype.decideCuration;
+  LibraryCurationService.prototype.decideCuration = function (input) {
+    if (userDone) decidedWithWriter.push(isSqliteWriteMutexHeld());
+    return decide.call(this, input);
+  };
   const curating = CurationService.processAll(ARTIST_MBID);
   await Promise.all([userWrite, curating]);
+  LibraryCurationService.prototype.decideCuration = decide;
+  assert.ok(decidedWithWriter.length > 0 && !decidedWithWriter.includes(true));
 
   assert.ok(monitored().length > 0);
   assert.ok(!monitored().some((row) => row.edition_id === albumId + 100));

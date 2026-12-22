@@ -1,11 +1,11 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
+import { invalidateAllDownloadState } from "../download/download-state.js";
 import { Config, CONFIG_DIR } from "../config/config.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
 import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
-import { invalidateAllDownloadState } from "../download/download-state.js";
 import { releaseUnconfirmedDownloadUnavailability } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { LibraryFilesService, removeEmptyParents } from "../mediafiles/library-files.js";
@@ -20,8 +20,6 @@ export interface RuntimeMaintenanceSummary {
   duplicateLibraryFilesRemoved: number;
   duplicateTrackedAssetsRemoved: number;
   staleTrackedAssetsRemoved: number;
-  albumStatesRefreshed: number;
-  artistStatesRefreshed: number;
   /** Finished commands rows pruned (completed > 1 day) */
   historyJobsPruned: number;
   /** Orphaned /downloads job_* folders removed */
@@ -59,17 +57,6 @@ export interface RuntimeMaintenanceOptions {
   onProgress?: (progress: number, description: string) => void;
   /** Cooperative yield to event loop. Default: setImmediate. */
   yieldToEventLoop?: () => Promise<void>;
-}
-
-function refreshDownloadState(summary: RuntimeMaintenanceSummary) {
-  summary.albumStatesRefreshed = Number(
-    (db.prepare("SELECT COUNT(*) AS count FROM Albums").get() as { count: number } | undefined)?.count || 0,
-  );
-  summary.artistStatesRefreshed = Number(
-    (db.prepare("SELECT COUNT(*) AS count FROM ArtistMetadata").get() as { count: number } | undefined)?.count || 0,
-  );
-
-  invalidateAllDownloadState();
 }
 
 const DEFAULT_ORPHAN_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -273,7 +260,7 @@ export function pruneStaleTempDirectories(maxAgeMs = 6 * 60 * 60 * 1000): number
 }
 
 /** Re-tag on-disk videos whose quality drifted from stored width/height. */
-export function correctVideoQualitiesFromDimensions(): number {
+export async function correctVideoQualitiesFromDimensions(): Promise<number> {
   const rows = db.prepare(`
     SELECT id, quality, width, height
     FROM TrackFiles
@@ -284,17 +271,13 @@ export function correctVideoQualitiesFromDimensions(): number {
       AND height > 0
   `).all() as Array<{ id: number; quality: string | null; width: number; height: number }>;
 
-  const update = db.prepare("UPDATE TrackFiles SET quality = ? WHERE id = ?");
-  let corrected = 0;
-  for (const row of rows) {
+  const update = db.prepare("UPDATE TrackFiles SET quality = @derived WHERE id = @id AND quality IS @quality");
+  const corrections = rows.flatMap((row) => {
     const derived = deriveVideoQuality({ width: row.width, height: row.height });
-    if (!derived) continue;
     const current = String(row.quality || "").trim().toUpperCase();
-    if (current === derived) continue;
-    update.run(derived, row.id);
-    corrected += 1;
-  }
-  return corrected;
+    return derived && derived !== current ? [{ id: row.id, quality: row.quality, derived }] : [];
+  });
+  return runGatedChunkedWrite(corrections, (correction) => { update.run(correction); }, 50, "housekeeping:video-quality");
 }
 
 function resolveContainingRootForRepair(
@@ -341,13 +324,13 @@ function relativePathInsideRoot(filePath: string, rootPath: string): string | nu
  * Repair TrackFiles rows whose library_root stored a root key label
  * ('music', 'spatial', 'videos') instead of the configured filesystem path.
  */
-export function repairTrackFileLibraryRootLabels(): number {
+export async function repairTrackFileLibraryRootLabels(): Promise<number> {
   const rows = db.prepare(`
-    SELECT tf.id, tf.file_path, tf.library_root, l.root_path AS linked_root_path
+    SELECT tf.id, tf.library_id, tf.file_path, tf.library_root, l.root_path AS linked_root_path
     FROM TrackFiles tf
     LEFT JOIN Libraries l ON l.id = tf.library_id
     WHERE tf.library_root IN ('music', 'spatial', 'videos')
-  `).all() as Array<{ id: number; file_path: string; library_root: string; linked_root_path: string | null }>;
+  `).all() as Array<{ id: number; library_id: number | null; file_path: string; library_root: string; linked_root_path: string | null }>;
   if (rows.length === 0) return 0;
 
   const fallbackRoots = Array.from(new Set(
@@ -362,19 +345,15 @@ export function repairTrackFileLibraryRootLabels(): number {
 
   const update = db.prepare(`
     UPDATE TrackFiles
-    SET library_root = ?, relative_path = ?
-    WHERE id = ?
+    SET library_root = @root, relative_path = @relativePath
+    WHERE id = @id AND file_path = @file_path AND library_root = @library_root AND library_id IS @library_id
   `);
-  let repaired = 0;
-  for (const row of rows) {
-    const resolvedRoot = resolveContainingRootForRepair(row, fallbackRoots);
-    if (!resolvedRoot) continue;
-    const relativePath = relativePathInsideRoot(row.file_path, resolvedRoot);
-    if (!relativePath) continue;
-    update.run(resolvedRoot, relativePath, row.id);
-    repaired += 1;
-  }
-  return repaired;
+  const repairs = rows.flatMap((row) => {
+    const root = resolveContainingRootForRepair(row, fallbackRoots);
+    const relativePath = root && relativePathInsideRoot(row.file_path, root);
+    return relativePath ? [{ ...row, root, relativePath }] : [];
+  });
+  return runGatedChunkedWrite(repairs, (repair) => { update.run(repair); }, 50, "housekeeping:library-roots");
 }
 
 export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions): Promise<RuntimeMaintenanceSummary> {
@@ -382,8 +361,6 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
     duplicateLibraryFilesRemoved: 0,
     duplicateTrackedAssetsRemoved: 0,
     staleTrackedAssetsRemoved: 0,
-    albumStatesRefreshed: 0,
-    artistStatesRefreshed: 0,
     historyJobsPruned: 0,
     orphanDownloadFoldersRemoved: 0,
     staleTempDirsRemoved: 0,
@@ -485,8 +462,8 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   checkCancelled();
   await yieldFn();
   reportProgress(55, "Correcting video qualities");
-  summary.videoQualitiesCorrected = await withSqliteWriteGate(correctVideoQualitiesFromDimensions, "housekeeping:video-quality");
-  summary.libraryRootsRepaired = await withSqliteWriteGate(repairTrackFileLibraryRootLabels, "housekeeping:library-roots");
+  summary.videoQualitiesCorrected = await correctVideoQualitiesFromDimensions();
+  summary.libraryRootsRepaired = await repairTrackFileLibraryRootLabels();
 
   // Step 6: Prune unmonitored files
   if (isTimedOut()) { summary.timedOut = true; return summary; }
@@ -519,11 +496,11 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   summary.catalogRecordingsPruned = catalogPruned.recordingsPruned;
   summary.catalogArtistsPruned = catalogPruned.artistsPruned;
 
-  // Step 7: Refresh download state
+  // Step 7: Unconfirmed unavailable offers
   if (isTimedOut()) { summary.timedOut = true; return summary; }
   checkCancelled();
   await yieldFn();
-  reportProgress(75, "Refreshing download state");
+  reportProgress(75, "Clearing unconfirmed unavailable offers");
   const released = await releaseUnconfirmedDownloadUnavailability(db, yieldFn);
   if (released.items || released.streaks) {
     console.warn(
@@ -531,7 +508,8 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
       + `and ${released.streaks} failure streak(s)`,
     );
   }
-  await withSqliteWriteGate(() => refreshDownloadState(summary), "housekeeping:download-state");
+
+  invalidateAllDownloadState();
 
   // Step 8: Refresh artist statistics
   if (isTimedOut()) { summary.timedOut = true; return summary; }
@@ -591,14 +569,10 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
       `pruned catalog (${summary.catalogPlansPruned} plan(s), ${summary.catalogAlbumsPruned} album(s), ` +
       `${summary.catalogEditionsPruned} edition(s), ${summary.catalogRecordingsPruned} recording(s), ` +
       `${summary.catalogArtistsPruned} artist(s)), ` +
-      `corrected ${summary.videoQualitiesCorrected} video quality tag(s), refreshed ${summary.albumStatesRefreshed} albums and ` +
-      `${summary.artistStatesRefreshed} artists.`,
+      `corrected ${summary.videoQualitiesCorrected} video quality tag(s).`,
     );
   } else {
-    console.log(
-      `[Maintenance] Download state refreshed for ${summary.albumStatesRefreshed} albums and ` +
-      `${summary.artistStatesRefreshed} artists.`,
-    );
+    console.log("[Maintenance] Nothing to clean up.");
   }
 
   return summary;

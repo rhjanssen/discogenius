@@ -1,4 +1,5 @@
 import { db, runGatedChunkedWrite } from "../../database.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { getConfigSection } from "../config/config.js";
 import { CanonicalCatalogRepository } from "../catalog/canonical-catalog-repository.js";
 import type { CatalogArtistCreditReleaseGroup } from "../catalog/catalog-provider.js";
@@ -180,17 +181,87 @@ function integerCreditsForReleaseGroup(credits: MusicBrainzArtistCredit[]) {
   });
 }
 
+/** The stored credits of an album or edition, in the shape `creditKey` gives incoming ones. */
+function storedCreditKeySql(table: "ReleaseGroupArtistCredits" | "ReleaseArtistCredits", owner: string): string {
+  return `(
+    SELECT json_group_array(json_array(artist.mbid, credit.credited_name, credit.join_phrase) ORDER BY credit.ordinal)
+    FROM ${table} credit
+    JOIN ArtistMetadata artist ON artist.id = credit.artist_id
+    WHERE credit.${table === "ReleaseArtistCredits" ? "edition_id" : "release_group_id"} = ${owner}
+  )`;
+}
+
+function creditKey(credits: MusicBrainzArtistCredit[]): string {
+  return JSON.stringify(credits.map((credit) => [credit.artistId, credit.name, credit.joinPhrase]));
+}
+
+function albumFacts(releaseGroup: MusicBrainzReleaseGroup, credits: MusicBrainzArtistCredit[]) {
+  return {
+    artist_mbid: credits[0].artistId,
+    title: String(releaseGroup.title || ""),
+    primary_type: releaseGroup["primary-type"] || null,
+    secondary_types: JSON.stringify(releaseGroup["secondary-types"] || []),
+    first_release_date: releaseGroup["first-release-date"] || null,
+    disambiguation: releaseGroup.disambiguation || null,
+  };
+}
+
+/**
+ * True when a refresh would store what is already there. A refresh finds almost
+ * every album unchanged, and rewriting one costs its search index entry, its
+ * credits and the credits of all its editions, with the writer held.
+ */
+function isAlbumCreditStored(
+  releaseGroupMbid: string,
+  facts: ReturnType<typeof albumFacts>,
+  credits: MusicBrainzArtistCredit[],
+  artistMbid: string,
+): boolean {
+  const album = db.prepare(`
+    SELECT id, artist_mbid, title, primary_type, secondary_types, first_release_date, disambiguation,
+      ${storedCreditKeySql("ReleaseGroupArtistCredits", "Albums.id")} AS credits,
+      EXISTS (
+        SELECT 1 FROM AlbumEditions edition
+        WHERE edition.release_group_id = Albums.id
+          AND NOT EXISTS (SELECT 1 FROM ReleaseArtistCredits credit WHERE credit.edition_id = edition.id)
+      ) AS uncredited_edition
+    FROM Albums
+    WHERE mbid = ? AND artist_metadata_id IS NOT NULL
+  `).get(releaseGroupMbid) as (typeof facts & { id: number; credits: string; uncredited_edition: number }) | undefined;
+  if (!album || album.uncredited_edition || album.credits !== creditKey(credits)) return false;
+  if ((Object.keys(facts) as Array<keyof typeof facts>).some((column) => facts[column] !== album[column])) return false;
+
+  const artist = db.prepare(`
+    SELECT 1 FROM ArtistMetadata
+    WHERE mbid = @mbid AND sort_name IS COALESCE(@sortName, sort_name)
+      AND (name = @name OR (@name IS NULL AND TRIM(name) NOT IN ('', mbid)))
+  `);
+  const scope = db.prepare(`
+    SELECT 1 FROM ArtistReleaseGroups
+    WHERE artist_mbid = ? AND release_group_mbid = ? AND relationship = ? AND release_group_id = ?
+  `);
+  return Boolean(scope.get(artistMbid, releaseGroupMbid, "credited", album.id))
+    && credits.every((credit, index) => (
+      artist.get({ mbid: credit.artistId, name: credit.artistName || null, sortName: credit.artistSortName || null })
+      && scope.get(credit.artistId, releaseGroupMbid, index === 0 ? "primary" : "album-credit", album.id)
+    ));
+}
+
 function replaceAlbumArtists(releaseGroupMbid: string, credits: MusicBrainzArtistCredit[]): void {
   const releaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = ?")
     .get(releaseGroupMbid) as { id: number } | undefined;
   const integerCredits = integerCreditsForReleaseGroup(credits);
   if (releaseGroup && integerCredits.length > 0) {
     const catalog = new CanonicalCatalogRepository(db);
-    catalog.replaceReleaseGroupCredits(releaseGroup.id, integerCredits);
+    // An edition can have credits of its own. Only those without any, or with
+    // the album's previous ones, follow the album.
     const editions = db.prepare(`
       SELECT id FROM AlbumEditions
-      WHERE release_group_id = ? OR release_group_mbid = ?
-    `).all(releaseGroup.id, releaseGroupMbid) as Array<{ id: number }>;
+      WHERE (release_group_id = ? OR release_group_mbid = ?)
+        AND ${storedCreditKeySql("ReleaseArtistCredits", "AlbumEditions.id")}
+          IN ('[]', ${storedCreditKeySql("ReleaseGroupArtistCredits", "?")})
+    `).all(releaseGroup.id, releaseGroupMbid, releaseGroup.id) as Array<{ id: number }>;
+    catalog.replaceReleaseGroupCredits(releaseGroup.id, integerCredits);
     for (const edition of editions) {
       catalog.replaceReleaseCredits(edition.id, integerCredits);
     }
@@ -274,7 +345,8 @@ export class MusicBrainzArtistCreditService {
     // never copy Various Artists compilations or release-type-excluded
     // collaborations wholesale unless the release group is already monitored
     // or file-backed in the user's library.
-    const releaseGroups: Array<{ releaseGroup: MusicBrainzReleaseGroup; releaseGroupMbid: string; credits: MusicBrainzArtistCredit[] }> = [];
+    const changed: Array<{ releaseGroupMbid: string; facts: ReturnType<typeof albumFacts>; credits: MusicBrainzArtistCredit[] }> = [];
+    let releaseGroupCount = 0;
     for (const releaseGroup of rawReleaseGroups) {
       const releaseGroupMbid = String(releaseGroup.id || "").trim();
       if (!releaseGroupMbid) continue;
@@ -294,7 +366,11 @@ export class MusicBrainzArtistCreditService {
           if (!decision.include) continue;
         }
       }
-      releaseGroups.push({ releaseGroup, releaseGroupMbid, credits });
+      releaseGroupCount += 1;
+      for (const credit of credits) seenArtists.add(credit.artistId);
+      const facts = albumFacts(releaseGroup, credits);
+      if (!isAlbumCreditStored(releaseGroupMbid, facts, credits, artistMbid)) changed.push({ releaseGroupMbid, facts, credits });
+      if (releaseGroupCount % 50 === 0) await yieldToEventLoop();
     }
 
     // A prolific artist's credited catalogue is hundreds of release groups and
@@ -304,61 +380,37 @@ export class MusicBrainzArtistCreditService {
     // lease heartbeats) *and* get to interleave, rather than waiting out one
     // artist's entire catalogue. Each release group is an idempotent upsert, so
     // committing between chunks is safe.
-    await runGatedChunkedWrite(releaseGroups, ({ releaseGroup, releaseGroupMbid, credits }) => {
-      {
-        for (const credit of credits) {
-          ensureArtist(credit);
-          seenArtists.add(credit.artistId);
-        }
+    await runGatedChunkedWrite(changed, ({ releaseGroupMbid, facts, credits }) => {
+      for (const credit of credits) ensureArtist(credit);
+      db.prepare(`
+        INSERT INTO Albums (
+          mbid, artist_metadata_id, artist_mbid, title, primary_type, secondary_types,
+          first_release_date, disambiguation, updated_at
+        )
+        SELECT @mbid, canonical.id, @artist_mbid, @title, @primary_type, @secondary_types,
+          @first_release_date, @disambiguation, CURRENT_TIMESTAMP
+        FROM ArtistMetadata canonical
+        WHERE canonical.mbid = @artist_mbid
+        ON CONFLICT(mbid) DO UPDATE SET
+          artist_metadata_id = excluded.artist_metadata_id,
+          artist_mbid = excluded.artist_mbid,
+          title = excluded.title,
+          primary_type = excluded.primary_type,
+          secondary_types = excluded.secondary_types,
+          first_release_date = excluded.first_release_date,
+          disambiguation = excluded.disambiguation,
+          updated_at = CURRENT_TIMESTAMP
+      `).run({ mbid: releaseGroupMbid, ...facts });
 
-        const owner = credits[0];
-        db.prepare(`
-          INSERT INTO Albums (
-            mbid, artist_metadata_id, artist_mbid, title, primary_type, secondary_types,
-            first_release_date, disambiguation, updated_at
-          )
-          SELECT
-            ?,
-            canonical.id,
-            ?,
-            ?,
-            ?,
-            ?,
-            ?,
-            ?,
-            CURRENT_TIMESTAMP
-          FROM ArtistMetadata canonical
-          WHERE canonical.mbid = ?
-          ON CONFLICT(mbid) DO UPDATE SET
-            artist_metadata_id = excluded.artist_metadata_id,
-            artist_mbid = excluded.artist_mbid,
-            title = excluded.title,
-            primary_type = excluded.primary_type,
-            secondary_types = excluded.secondary_types,
-            first_release_date = excluded.first_release_date,
-            disambiguation = excluded.disambiguation,
-            updated_at = CURRENT_TIMESTAMP
-        `).run(
-          releaseGroupMbid,
-          owner.artistId,
-          String(releaseGroup.title || ""),
-          releaseGroup["primary-type"] || null,
-          JSON.stringify(releaseGroup["secondary-types"] || []),
-          releaseGroup["first-release-date"] || null,
-          releaseGroup.disambiguation || null,
-          owner.artistId,
-        );
-
-        replaceAlbumArtists(releaseGroupMbid, credits);
-        credits.forEach((credit, index) => {
-          upsertScope(credit.artistId, releaseGroupMbid, index === 0 ? "primary" : "album-credit");
-        });
-        upsertScope(artistMbid, releaseGroupMbid, "credited");
-      }
+      replaceAlbumArtists(releaseGroupMbid, credits);
+      credits.forEach((credit, index) => {
+        upsertScope(credit.artistId, releaseGroupMbid, index === 0 ? "primary" : "album-credit");
+      });
+      upsertScope(artistMbid, releaseGroupMbid, "credited");
     }, 50, "credited-release-groups");
 
     return {
-      releaseGroups: releaseGroups.length,
+      releaseGroups: releaseGroupCount,
       artists: seenArtists.size,
       artistMbids: Array.from(seenArtists),
     };

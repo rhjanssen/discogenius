@@ -274,10 +274,42 @@ test("housekeeping repairs TrackFiles rows whose library_root stored a label key
   assert.equal(repairedDefault.relative_path, path.join("Artist", "Album", "02 - Track.flac"));
 
   // Second run is a no-op once repaired.
-  assert.equal(maintenance.repairTrackFileLibraryRootLabels(), 0);
+  assert.equal(await maintenance.repairTrackFileLibraryRootLabels(), 0);
   } finally {
     if (prevMusicPath === undefined) delete process.env.MUSIC_PATH;
     else process.env.MUSIC_PATH = prevMusicPath;
+  }
+});
+
+test("a library root set while the repair waits for the write lock is kept", async () => {
+  const filePath = path.join(process.env.MUSIC_PATH ?? root, "Race", "01 - Race.flac");
+  const id = Number(database.db.prepare(`
+    INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, file_type, library_slot)
+    VALUES (?, '01 - Race.flac', 'old-rel', 'music', 'flac', 'track', 'stereo')
+  `).run(filePath).lastInsertRowid);
+  const customRoot = path.join(root, "race-root");
+  database.db.prepare(`
+    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
+    SELECT 'Race Lib', ?, (SELECT MIN(id) FROM MetadataProfiles), (SELECT MIN(id) FROM quality_profiles), 1
+  `).run(path.dirname(path.dirname(filePath)));
+  let release!: () => void;
+  const writer = database.withSqliteWriteGateAsyncForTests(async () => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    database.db.prepare("UPDATE TrackFiles SET library_root = ?, relative_path = 'new-rel' WHERE id = ?").run(customRoot, id);
+  });
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  const repair = maintenance.repairTrackFileLibraryRootLabels();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release();
+  await Promise.all([writer, repair]);
+  try {
+    assert.deepEqual(
+      database.db.prepare("SELECT library_root, relative_path FROM TrackFiles WHERE id = ?").get(id),
+      { library_root: customRoot, relative_path: "new-rel" },
+    );
+  } finally {
+    database.db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(id);
+    database.db.prepare("DELETE FROM Libraries WHERE name = 'Race Lib'").run();
   }
 });
 
@@ -329,7 +361,7 @@ test("repairTrackFileLibraryRootLabels never writes escaping relative paths for 
       ) VALUES (?, ?, '03 - Outside.flac', 'keep-me', 'music', 'flac', 'track', 'stereo')
     `).run(staleLibId, fileOutside).lastInsertRowid);
 
-    const repaired = maintenance.repairTrackFileLibraryRootLabels();
+    const repaired = await maintenance.repairTrackFileLibraryRootLabels();
     assert.equal(repaired, 2);
 
     const row1 = database.db.prepare(

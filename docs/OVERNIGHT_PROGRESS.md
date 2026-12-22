@@ -7,7 +7,8 @@ this file.
 |---|---|
 | #299 start: heavy upkeep after the server answers, backfills once | #335 |
 | #299 slow screens: named read workers, index-bound queries, wrong indexes removed | #336 |
-| #299 lookups by key: no casts around ids, fixed planner statistics | this PR |
+| #299 lookups by key: no casts around ids, fixed planner statistics | #337 |
+| #299 write lock: compare first, write only what changed | this PR |
 
 ## Findings
 
@@ -29,7 +30,6 @@ empty. Not proven on the live server.
 
 ## Next steps
 
-1. Write lock: credited albums, relationship credits, curation (branch `claude/write-gate`).
-2. Why an import waits, in health; ListenBrainz answers that are not JSON.
+1. Why an import waits, in health; ListenBrainz answers that are not JSON.
 3. Database size: housekeeping never catches up, duplicate indexes.
 4. "Various Artists" albums, then the rest of `docs/TASKS.md`.

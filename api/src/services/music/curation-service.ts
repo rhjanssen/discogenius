@@ -1,4 +1,4 @@
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import {
   loadArtistMetadataIdentity,
@@ -8,7 +8,7 @@ import {
   AcquisitionPlanningService,
   getAcquisitionProviderPriority,
 } from "./acquisition-planning-service.js";
-import { LibraryCurationService } from "./library-curation-service.js";
+import { LibraryCurationService, type CurationPass } from "./library-curation-service.js";
 import { refreshTrackLibraryPopularity } from "./track-library-index-service.js";
 import { curateArtistVideos } from "./video-curation-service.js";
 
@@ -33,7 +33,7 @@ export class CurationService {
    * Curate these artists in one audio library. The decision only reads, so
    * other writers keep running; the write gate covers no more than checking
    * that the decision still holds and storing the differences. A decision that
-   * no longer holds is made again with the gate held, from pages now in memory.
+   * no longer holds is made again, and only the last attempt keeps the gate.
    */
   static async curateLibraryArtists(libraryId: number, libraryArtistIds: readonly number[]): Promise<void> {
     const providerPriority = getAcquisitionProviderPriority();
@@ -48,14 +48,21 @@ export class CurationService {
     const decide = () => curation.decideCuration({
       libraryId, curationVersion: 1, providerPriority, scope, precomputedPlans,
     });
-    const decided = decide();
-    if (!decided) return;
-    const stored = await withSqliteWriteGate(() => {
-      const pass = curation.isCurrent(decided) ? decided : decide();
-      if (pass) curation.applyCuration(pass);
-      return pass;
-    }, "curation:audio-library");
-    if (!stored) return;
+    let stored: CurationPass | null = null;
+    for (let attempt = 1; !stored; attempt += 1) {
+      const decided = decide();
+      if (!decided) return;
+      stored = await withSqliteWriteGate(() => {
+        const pass = curation.isCurrent(decided) ? decided : attempt < 3 ? null : decide();
+        if (pass) curation.applyCuration(pass);
+        return pass;
+      }, "curation:audio-library");
+      if (!stored && attempt === 3) return;
+    }
+    // Plans stay proportional to the monitored editions.
+    await runGatedChunkedWrite(
+      curation.unselectedPlanIds(stored), (planId) => curation.discardUnselectedPlan(planId), 50, "curation:discard-plans",
+    );
     // Each edition's plan stands alone, so other writers may run in between.
     for (const editionId of stored.result.selectedEditionIds) {
       await withSqliteWriteGate(
