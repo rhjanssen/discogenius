@@ -79,7 +79,10 @@ before(async () => {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         MediaContainer: {
-          Directory: [{ key: "1", title: "Music", type: "artist", Location: [{ path: "/music" }] }],
+          Directory: [
+            { key: "1", title: "Music", type: "artist", Location: [{ path: "/music" }] },
+            { key: "5", title: "Atmos", type: "artist", Location: [{ path: "/atmos" }] },
+          ],
         },
       }));
       return;
@@ -275,16 +278,23 @@ test("folders are named as the server knows them, and the check says when it doe
   const { db } = database;
   const roots = db.prepare("SELECT id, root_path FROM Libraries").all() as Array<{ id: number; root_path: string }>;
   db.prepare("UPDATE Libraries SET root_path = '/library/albums' WHERE enabled = 1").run();
+  db.prepare("UPDATE Libraries SET root_path = '/library/clips' WHERE name = 'Video'").run();
+  configModule.updateConfig("media_servers", { plex_music_section_id: "" });
   try {
     const before = await checkMediaServer("plex");
     assert.equal(before.status, "warning");
-    assert.match(before.message, /does not have \/library\/albums. Its music folders are \/music\./);
-    assert.deepEqual(before.libraries, [{ id: "1", title: "Music", folders: ["/music"] }]);
+    assert.match(before.message, /does not have \/library\/albums. Its music folders are \/music, \/atmos\./);
+    assert.deepEqual(before.libraries.map(({ id, folders }) => [id, folders]), [["1", ["/music"]], ["5", ["/atmos"]]]);
 
     configModule.updateConfig("media_servers", {
       plex_path_from: "/library/", plex_path_to: "/music", jellyfin_path_from: "/library", jellyfin_path_to: "D:\\Media\\",
     });
     assert.equal((await checkMediaServer("plex")).status, "ok");
+    configModule.updateConfig("media_servers", { plex_music_section_id: "5" });
+    assert.match((await checkMediaServer("plex")).message, /does not have \/music\/albums. Its music folders are \/atmos\./);
+    configModule.updateConfig("media_servers", { plex_music_section_id: "9", jellyfin_path_to: "d:\\media" });
+    assert.equal((await checkMediaServer("plex")).message, "Connected, but Plex has no music library 9.");
+    configModule.updateConfig("media_servers", { plex_music_section_id: "1" });
     const jellyfin = await checkMediaServer("jellyfin");
     assert.equal(jellyfin.status, "ok");
     assert.deepEqual(jellyfin.libraries, [{ id: "m", title: "Muziek", folders: ["D:\\Media\\albums"] }]);
@@ -294,7 +304,7 @@ test("folders are named as the server knows them, and the check says when it doe
     await notifier.notifyMediaServersForPaths(["/library/albums/AFROJACK/Album/01.flac", "/library-old/x/01.flac"], "import");
     assert.deepEqual(plexRequests.map((request) => new URL(request.url, plexUrl).searchParams.get("path")),
       ["/music/albums/AFROJACK/Album", "/library-old/x"]);
-    assert.equal(JSON.parse(jellyfinRequests[0].body).Updates[0].Path, "D:/Media/albums/AFROJACK/Album");
+    assert.equal(JSON.parse(jellyfinRequests[0].body).Updates[0].Path, "d:/media/albums/AFROJACK/Album");
 
     configModule.updateConfig("media_servers", { plex_url: "http://127.0.0.1:1" });
     const down = await checkMediaServer("plex");
@@ -304,7 +314,7 @@ test("folders are named as the server knows them, and the check says when it doe
   } finally {
     for (const { id, root_path } of roots) db.prepare("UPDATE Libraries SET root_path = ? WHERE id = ?").run(root_path, id);
     configModule.updateConfig("media_servers", {
-      plex_url: plexUrl, plex_path_from: "", plex_path_to: "", jellyfin_path_from: "", jellyfin_path_to: "",
+      plex_url: plexUrl, plex_music_section_id: "1", plex_path_from: "", plex_path_to: "", jellyfin_path_from: "", jellyfin_path_to: "",
     });
   }
 });

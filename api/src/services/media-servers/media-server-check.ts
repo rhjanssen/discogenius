@@ -1,15 +1,15 @@
 import { db } from "../../database.js";
 import type { MediaServer, MediaServerCheckContract } from "../../contracts/config.js";
-import { Config, getConfigSection } from "../config/config.js";
+import { getConfigSection } from "../config/config.js";
 import { JellyfinClient } from "./jellyfin-client.js";
-import { mediaServerPaths, normalizeFolder } from "./media-server-paths.js";
+import { isInside, mediaServerPaths } from "./media-server-paths.js";
 import { PlexClient } from "./plex-client.js";
 
 const NAMES: Record<MediaServer, string> = { plex: "Plex", jellyfin: "Jellyfin" };
 
 function musicFolders(): string[] {
-  return (db.prepare("SELECT DISTINCT root_path FROM Libraries WHERE enabled = 1 ORDER BY id").pluck().all() as string[])
-    .filter((folder) => folder !== Config.getVideoPath());
+  return db.prepare("SELECT DISTINCT root_path FROM Libraries WHERE enabled = 1 AND name <> 'Video' ORDER BY id")
+    .pluck().all() as string[];
 }
 
 async function loadLibraries(server: MediaServer): Promise<MediaServerCheckContract["libraries"]> {
@@ -30,12 +30,16 @@ export async function checkMediaServer(server: MediaServer): Promise<MediaServer
     const message = error instanceof Error ? error.message : String(error);
     return { status: "error", message: `${name} could not be reached: ${cause ?? message}`, libraries: [] };
   }
-  if (libraries.length === 0) return { status: "warning", message: `Connected, but ${name} has no music library.`, libraries };
+  const chosen = server === "plex" ? getConfigSection("media_servers")!.plex_music_section_id : "";
+  const scanned = libraries.filter((library) => !chosen || library.id === chosen);
+  if (scanned.length === 0) {
+    return { status: "warning", message: `Connected, but ${name} has no music library${chosen && ` ${chosen}`}.`, libraries };
+  }
 
   const { toServer } = mediaServerPaths(server);
-  const known = libraries.flatMap((library) => library.folders).map(normalizeFolder);
+  const known = scanned.flatMap((library) => library.folders);
   const unknown = musicFolders().map(toServer)
-    .filter((folder) => !known.some((root) => `${normalizeFolder(folder)}/`.startsWith(`${root}/`)));
+    .filter((folder) => !known.some((root) => isInside(folder, root)));
   return unknown.length === 0
     ? { status: "ok", message: `Connected. ${name} has your music folders.`, libraries }
     : {

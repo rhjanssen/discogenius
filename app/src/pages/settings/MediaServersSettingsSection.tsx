@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
     Button,
     Field,
@@ -103,9 +103,16 @@ function MediaServerCard({ definition, config, onSave }: {
         enabled: false,
         retry: false,
     });
+    const saving = useRef<Promise<void>>();
     const save = async (updates: MediaServersConfigUpdateContract) => {
-        await onSave(updates);
+        saving.current = onSave(updates);
+        await saving.current;
         if (check.isFetched) void check.refetch();
+    };
+    // Clicking the button also leaves, and so saves, the field someone was typing in.
+    const test = async () => {
+        await saving.current;
+        await check.refetch();
     };
     const libraries = check.data?.libraries ?? [];
     const sectionId = config.plex_music_section_id;
@@ -175,7 +182,7 @@ function MediaServerCard({ definition, config, onSave }: {
                         <Button
                             disabledFocusable={!ready || check.isFetching}
                             icon={check.isFetching ? <Spinner size="tiny" /> : undefined}
-                            onClick={() => void check.refetch()}
+                            onClick={() => void test()}
                         >
                             Test connection
                         </Button>
@@ -196,6 +203,7 @@ export function MediaServersSettingsSection() {
         queryClient.setQueryData<MediaServersConfigContract>(QUERY_KEY, (current) => current && {
             ...current,
             ...Object.fromEntries(Object.entries(updates).filter(([key]) => key in current)),
+            ...Object.fromEntries(SERVERS.filter(({ secret }) => updates[secret]).map((server) => [server.secretConfigured, true])),
         });
         try {
             await api.updateMediaServersConfig(updates);

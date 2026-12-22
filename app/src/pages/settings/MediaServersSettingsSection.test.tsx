@@ -60,6 +60,27 @@ describe("MediaServersSettingsSection", () => {
     await waitFor(() => expect(test).toHaveBeenCalledTimes(2));
   });
 
+  it("tests what is in the field someone was still typing in", async () => {
+    config.jellyfin_url = "http://old:8096";
+    config.jellyfin_api_key_configured = true;
+    let tested: string | undefined;
+    vi.spyOn(api, "testMediaServer").mockImplementation(async () => {
+      tested = config.jellyfin_url;
+      return { status: "ok", message: "Connected.", libraries: [] };
+    });
+    const save = update.getMockImplementation()!;
+    update.mockImplementation(async (updates) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return save(updates);
+    });
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Jellyfin/ }));
+    await waitFor(() => expect(screen.getByLabelText("Address")).toHaveValue("http://old:8096"));
+    type("Address", "http://new:8096");
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("Connected.")).toBeInTheDocument();
+    expect(tested).toBe("http://new:8096");
+  });
+
   it("does not save a field that did not change", async () => {
     config.jellyfin_enabled = true;
     config.jellyfin_url = "http://jellyfin:8096";
