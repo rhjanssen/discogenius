@@ -994,3 +994,24 @@ test("an old lyric that is the new file's lyric under another spelling stays", a
 
   assert.equal(fs.existsSync(lyric), true, "the replacement's own lyrics were deleted");
 });
+
+test("with a recycle bin a deleted album is moved there with its cover", async () => {
+  seedArtist();
+  seedAlbum("rg-bin");
+  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
+  const track = seedTrackFile({ libraryId, relativePath: path.join("Artist", "Album", "01.flac"), releaseGroupMbid: "rg-bin" });
+  const cover = seedExtra({ libraryIds: [libraryId], relativePath: path.join("Artist", "Album", "cover.jpg") });
+  const before = configModule.readConfig();
+  configModule.writeConfig({ ...before, monitoring: { ...before.monitoring, recycle_bin_days: 7 } });
+  try {
+    const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-bin", { allLibraries: true });
+
+    assert.equal(result.deleted, 1);
+    assert.equal(fs.existsSync(track.filePath), false);
+    assert.equal(fs.existsSync(cover.filePath), false);
+    const day = path.join(musicRoot, ".discogenius-recycle", new Date().toISOString().slice(0, 10));
+    assert.deepEqual(fs.readdirSync(path.join(day, "Artist", "Album")).sort(), ["01.flac", "cover.jpg"]);
+  } finally {
+    configModule.writeConfig(before);
+  }
+});

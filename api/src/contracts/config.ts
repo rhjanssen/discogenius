@@ -198,6 +198,8 @@ export interface MonitoringConfigContract {
   enabled: boolean;
   monitorNewArtists: boolean;
   removeUnmonitoredFiles: boolean;
+  /** Days a deleted library file is kept; 0 deletes at once. */
+  recycleBinDays: number;
   removeStrayFiles: boolean;
   lastCheckTimestamp?: string;
   checkInProgress?: boolean;
@@ -233,6 +235,12 @@ function expectResolutionOrOrigin(value: unknown, label: string): "origin" | num
   }
 
   return expectNumber(value, label);
+}
+
+function expectWholeDays(value: unknown, label: string): number {
+  const days = expectNumber(value, label);
+  if (!Number.isInteger(days) || days < 0 || days > 365) throw new Error(`${label} must be a whole number from 0 to 365`);
+  return days;
 }
 
 function expectNumberOrString(value: unknown, label: string): number | string {
@@ -424,6 +432,7 @@ export function parseMonitoringConfigContract(value: unknown): MonitoringConfigC
     enabled: expectBoolean(record.enabled, "monitoring.enabled"),
     monitorNewArtists: expectBoolean(record.monitorNewArtists, "monitoring.monitorNewArtists"),
     removeUnmonitoredFiles: expectBoolean(record.removeUnmonitoredFiles, "monitoring.removeUnmonitoredFiles"),
+    recycleBinDays: expectWholeDays(record.recycleBinDays, "monitoring.recycleBinDays"),
     removeStrayFiles: expectBoolean(record.removeStrayFiles, "monitoring.removeStrayFiles"),
     lastCheckTimestamp: expectOptionalString(record.lastCheckTimestamp, "monitoring.lastCheckTimestamp"),
     checkInProgress: expectOptionalBoolean(record.checkInProgress, "monitoring.checkInProgress"),

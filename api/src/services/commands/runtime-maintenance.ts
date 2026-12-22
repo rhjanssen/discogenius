@@ -4,6 +4,7 @@ import path from "path";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { Config, CONFIG_DIR } from "../config/config.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
+import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
 import { invalidateAllDownloadState } from "../download/download-state.js";
 import { releaseUnconfirmedDownloadUnavailability } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
@@ -477,6 +478,7 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   await yieldFn();
   reportProgress(50, "Pruning stale temp directories");
   summary.staleTempDirsRemoved = pruneStaleTempDirectories();
+  await emptyExpiredRecycleBins();
 
   // Step 5: Correct video qualities
   if (isTimedOut()) { summary.timedOut = true; return summary; }

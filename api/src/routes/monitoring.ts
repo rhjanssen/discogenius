@@ -41,6 +41,7 @@ router.get("/status", (_, res) => {
         enabled: status.config.enable_active_monitoring,
         monitorNewArtists: status.config.monitor_new_artists,
         removeUnmonitoredFiles: status.config.remove_unmonitored_files,
+        recycleBinDays: status.config.recycle_bin_days,
         removeStrayFiles: status.config.remove_stray_files,
         lastCheckTimestamp: status.config.lastCheckTimestamp,
         checkInProgress: status.config.checkInProgress,
@@ -71,6 +72,7 @@ router.post("/config", async (req, res) => {
       enabled: currentStatus.config.enable_active_monitoring,
       monitorNewArtists: currentStatus.config.monitor_new_artists,
       removeUnmonitoredFiles: currentStatus.config.remove_unmonitored_files,
+      recycleBinDays: currentStatus.config.recycle_bin_days,
       removeStrayFiles: currentStatus.config.remove_stray_files,
       lastCheckTimestamp: currentStatus.config.lastCheckTimestamp ?? undefined,
       checkInProgress: currentStatus.config.checkInProgress,
@@ -80,6 +82,7 @@ router.post("/config", async (req, res) => {
     if ("enabled" in validatedUpdates) updates.enable_active_monitoring = validatedUpdates.enabled;
     if ("monitorNewArtists" in validatedUpdates) updates.monitor_new_artists = validatedUpdates.monitorNewArtists;
     if ("removeUnmonitoredFiles" in validatedUpdates) updates.remove_unmonitored_files = validatedUpdates.removeUnmonitoredFiles;
+    if ("recycleBinDays" in validatedUpdates) updates.recycle_bin_days = validatedUpdates.recycleBinDays;
     if ("removeStrayFiles" in validatedUpdates) updates.remove_stray_files = validatedUpdates.removeStrayFiles;
 
     const config = await runMonitoringUserWrite(() => updateMonitoringConfig(updates));
@@ -89,6 +92,7 @@ router.post("/config", async (req, res) => {
       enabled: config.enable_active_monitoring,
       monitorNewArtists: config.monitor_new_artists,
       removeUnmonitoredFiles: config.remove_unmonitored_files,
+      recycleBinDays: config.recycle_bin_days,
       removeStrayFiles: config.remove_stray_files,
       lastCheckTimestamp: config.lastCheckTimestamp,
       checkInProgress: config.checkInProgress,

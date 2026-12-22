@@ -6,6 +6,7 @@ import {
   type DeletionScope,
 } from "../../mediafiles/library-deletion-scope.js";
 import { resolveStoredLibraryPath } from "../../mediafiles/library-paths.js";
+import { removeLibraryFile } from "../../mediafiles/recycle-bin.js";
 import {
   comparablePathColumnSql,
   directorySqlPrefixBounds,
@@ -156,7 +157,7 @@ function releaseExtra(
 
   if (fs.existsSync(resolvedPath)) {
     try {
-      fs.rmSync(resolvedPath, { force: true });
+      removeLibraryFile(resolvedPath);
       result.deleted += 1;
     } catch (error) {
       console.warn(`[LibraryDelete] Failed to delete extra ${resolvedPath}:`, error);

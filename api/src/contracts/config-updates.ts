@@ -147,6 +147,7 @@ const MONITORING_UPDATE_KEYS = [
   "enabled",
   "monitorNewArtists",
   "removeUnmonitoredFiles",
+  "recycleBinDays",
   "removeStrayFiles",
 ] as const satisfies readonly (keyof MonitoringConfigContract)[];
 

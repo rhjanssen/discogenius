@@ -32,6 +32,7 @@ import {
   resolveLibraryRootPath,
   resolveStoredLibraryPath,
 } from "./library-paths.js";
+import { recycleLibraryFile } from "./recycle-bin.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 
 export type DeleteLibraryFilesResult = {
@@ -114,10 +115,10 @@ async function deleteTrackFileRows(
           continue;
         }
         try {
-          await fs.promises.rm(resolvedPath);
+          if (!recycleLibraryFile(resolvedPath)) await fs.promises.rm(resolvedPath);
           removed.push({ row, resolvedPath, existed: true });
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT" && !fs.existsSync(resolvedPath)) {
             removed.push({ row, resolvedPath, existed: false });
             continue;
           }

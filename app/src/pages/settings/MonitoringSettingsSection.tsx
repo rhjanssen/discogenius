@@ -1,6 +1,7 @@
 import {
     Button,
     Link,
+    SpinButton,
     Spinner,
     Switch,
     Text,
@@ -59,6 +60,7 @@ const useStyles = makeStyles({
         minHeight: "32px",
         paddingTop: tokens.spacingVerticalXXS,
     },
+    daysInput: { width: "96px" },
     actionRow: {
         display: "flex",
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
@@ -144,6 +146,29 @@ export const MonitoringSettingsSection = ({
                     checked: monitoringConfig?.removeUnmonitoredFiles || false,
                     onChange: (checked) => void onUpdateMonitoring({ removeUnmonitoredFiles: checked }),
                 })}
+                <div className={styles.row}>
+                    <div className={styles.rowContent}>
+                        <Text weight="semibold">Days to keep deleted files</Text>
+                        <Text size={200} className={styles.mutedText}>
+                            Files you delete, and files replaced by a better version, first go to the
+                            folder .discogenius-recycle in the same library. With 0 they are deleted at once,
+                            and housekeeping empties the folder.
+                        </Text>
+                    </div>
+                    <div className={styles.rowControl}>
+                        <SpinButton
+                            className={styles.daysInput}
+                            aria-label="Days to keep deleted files"
+                            min={0}
+                            max={365}
+                            value={monitoringConfig?.recycleBinDays ?? 0}
+                            onChange={(_, data) => {
+                                const next = data.value ?? Number(data.displayValue?.trim() || NaN);
+                                if (Number.isInteger(next) && next >= 0 && next <= 365) void onUpdateMonitoring({ recycleBinDays: next });
+                            }}
+                        />
+                    </div>
+                </div>
                 {renderToggleRow({
                     title: "Remove stray files after a folder scan",
                     description: (

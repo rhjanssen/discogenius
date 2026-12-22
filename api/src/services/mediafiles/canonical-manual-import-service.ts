@@ -9,6 +9,7 @@ import {
   type RecordingVerificationResult,
   type VerifyAudioFileRecordingParams,
 } from "./acoustid-identification-service.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 
 export interface CanonicalManualImportMapping {
   unmappedFileId: number;
@@ -431,7 +432,7 @@ export class CanonicalManualImportService {
 
     const toUnlink = await withSqliteWriteGate(() => this.finishReplacement(replaced), "manual-import:replace-finish");
     for (const filePath of toUnlink) {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      removeLibraryFile(filePath);
       console.log(`[Manual Import] Replaced ${filePath} (deleted)`);
     }
     return {

@@ -837,4 +837,3 @@ The measured ownership problems and remaining acceptance gates are in
 ## Backlog (added 2026-10-27, not scheduled)
 
 - **UI overhaul: information density and element use.** Learn from Sonarr/Radarr/Lidarr (dense tables, poster/overview/table views, compact status chips, bulk-select editors). Constraint (Robert): the app stays Fluent Design UI; improve within Fluent with as few deviations as possible.
-- **Recycle bin for deleted library files** (Lidarr Settings > Media Management > Recycling Bin). Duplicate resolution currently deletes permanently; ZFS snapshots are the safety net.

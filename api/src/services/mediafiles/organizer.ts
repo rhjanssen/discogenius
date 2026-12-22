@@ -69,6 +69,7 @@ import {
   resolveCanonicalVideoArtistId,
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 
 export {
   loadBundledVideoTrackCandidates,
@@ -1305,7 +1306,7 @@ export class OrganizerService {
             removeEmptyParents(path.dirname(resolvedFilePath), sourceRoot);
           }
         } else {
-          fs.rmSync(resolvedFilePath, { force: true });
+          removeLibraryFile(resolvedFilePath);
 
           const sourceRoot = this.resolveLibraryRoot(resolvedFilePath, sidecar.library_root);
           if (sourceRoot) {
@@ -1644,7 +1645,7 @@ export class OrganizerService {
         const sibling = fs.statSync(siblingPath);
         const target = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
         if (target && sibling.ino === target.ino && sibling.dev === target.dev) continue;
-        fs.rmSync(siblingPath, { force: true });
+        removeLibraryFile(siblingPath);
         removed.push(siblingPath);
         console.log(`[Organizer] Deleted conflicting media variant: ${siblingPath}`);
       } catch (error) {
@@ -1771,6 +1772,11 @@ export class OrganizerService {
       filePath: existing.file_path,
       libraryRoot: existing.library_root,
     });
+    // The video goes last: when a removal fails, its row still has its file.
+    for (const ext of [".jpg", ".png", ".nfo"]) {
+      removeLibraryFile(resolvedExisting.replace(/\.mp4$/i, ext));
+    }
+    removeLibraryFile(resolvedExisting);
     try {
       recordHistoryEvent({
         artistId: existing.artist_id,
@@ -1788,19 +1794,6 @@ export class OrganizerService {
       });
     } catch (historyError) {
       console.warn(`[Organizer] Failed to record replaced video history for ${existing.provider_id}:`, historyError);
-    }
-    try {
-      if (fs.existsSync(resolvedExisting)) {
-        fs.rmSync(resolvedExisting, { force: true });
-      }
-      for (const sidecarExt of [".jpg", ".png", ".nfo"]) {
-        const sidecar = resolvedExisting.replace(/\.mp4$/i, sidecarExt);
-        if (fs.existsSync(sidecar)) {
-          fs.rmSync(sidecar, { force: true });
-        }
-      }
-    } catch (error) {
-      console.warn(`[Organizer] Failed to delete displaced video at ${resolvedExisting}:`, error);
     }
     db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(existing.id);
     const stemPrefix = resolvedExisting.replace(/\.mp4$/i, "");

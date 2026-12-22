@@ -56,6 +56,7 @@ test("config contract parsers normalize expected public settings shapes", () => 
       monitorNewArtists: true,
       removeUnmonitoredFiles: true,
       removeStrayFiles: false,
+      recycleBinDays: 14,
       checkInProgress: false,
       progressArtistIndex: 4,
     },
