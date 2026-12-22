@@ -8,9 +8,7 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowDownload16Regular,
-  Play24Regular,
   ArrowDownload16Filled,
-  Play24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -23,7 +21,6 @@ import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { useWindowListVirtualizer } from "@/hooks/useWindowListVirtualizer";
 
 const ArrowDownload16 = bundleIcon(ArrowDownload16Filled, ArrowDownload16Regular);
-const Play24 = bundleIcon(Play24Filled, Play24Regular);
 
 const useStyles = makeStyles({
   container: {
@@ -58,19 +55,6 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackgroundAlpha,
     color: tokens.colorNeutralForeground2,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-  },
-  placeholder: {
-    width: "100%",
-    height: "100%",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: tokens.colorNeutralBackground4,
-    color: tokens.colorNeutralForeground3,
-  },
-  placeholderIcon: {
-    width: "48px",
-    height: "48px",
   },
   gridSpacer: {
     gridColumn: "1 / -1",
@@ -252,11 +236,6 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
               videoAspect
               onClick={() => handleVideoClick(video)}
               onMonitorToggle={onToggleMonitor ? () => onToggleMonitor(video) : undefined}
-              placeholder={(
-                <div className={styles.placeholder}>
-                  <Play24 className={styles.placeholderIcon} />
-                </div>
-              )}
               statusBadge={video.is_downloaded ? (
                 <DownloadedBadge />
               ) : onDownload && video.provider && video.provider_id ? (

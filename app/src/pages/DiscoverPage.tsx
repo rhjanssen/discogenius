@@ -109,7 +109,6 @@ function AlbumRow({ title, description, albums }: AlbumRowProps) {
             alt={album.title}
             title={album.title}
             subtitle={[album.artistName, album.releaseDate].filter(Boolean).join(" · ")}
-            placeholder={<MusicNote224Regular />}
             monitored={album.monitored}
             onMonitorToggle={album.artistMbid === VARIOUS_ARTISTS && !album.monitored ? undefined : () => monitor.mutate(album)}
           />

@@ -10,6 +10,8 @@ import {
   Circle24Regular,
   Eye16Regular,
   EyeOff16Regular,
+  MusicNote224Regular,
+  Play24Regular,
   Circle24Filled,
   Eye16Filled,
   EyeOff16Filled,
@@ -67,7 +69,7 @@ export interface MediaCardProps {
     onMonitorToggle?: (e: React.MouseEvent) => void;
     /** Use mini variant (less visual weight) */
     mini?: boolean;
-    /** Override placeholder content (default: colored bg) */
+    /** Icon or initial shown without artwork (default: a note, or a play icon for videos) */
     placeholder?: React.ReactNode;
     /** Additional status badge in top-right corner */
     statusBadge?: React.ReactNode;
@@ -229,7 +231,6 @@ export const MediaCard: React.FC<MediaCardProps> = memo(function MediaCard({
         : fallbackUrl && !fallbackFailed
             ? fallbackUrl
             : null;
-    const placeholderContent = placeholder || <div className={styles.placeholderBg} />;
 
     return (
         <Card
@@ -249,7 +250,7 @@ export const MediaCard: React.FC<MediaCardProps> = memo(function MediaCard({
             <div className={previewClass}>
                 {(!activeImageUrl || !imageLoaded) && (
                     <div className={styles.imagePlaceholderLayer}>
-                        {placeholderContent}
+                        {placeholder ?? (videoAspect ? <Play24Regular /> : <MusicNote224Regular />)}
                     </div>
                 )}
 

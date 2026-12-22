@@ -17,7 +17,7 @@ vi.mock("@/hooks/useLibrary", () => ({
 }));
 
 import StatusPage, { CheckList } from "./StatusPage";
-import { backendBadge } from "./backendBadge";
+import { backendBadge } from "./statusBadges";
 
 afterEach(() => {
   cleanup();
@@ -83,7 +83,7 @@ function buildStatusPayload(): SystemStatusContract {
       },
     },
     controls: {
-      downloadQueue: { isPaused: false, persisted: false, updatedAt: null },
+      downloadQueue: { disabled: false, isPaused: false, persisted: false, updatedAt: null },
     },
     subsystems: {
       database: {
@@ -167,6 +167,17 @@ describe("Status page health checks", () => {
     expect(screen.getByText("Provider action required (deezer: ARL expired)")).toBeTruthy();
     expect(screen.getByText("1 file mutation(s) need recovery; library file jobs are blocked")).toBeTruthy();
     expect(screen.getByText(/Longest hold: 4\.2 s \(curation:audio-library\)/)).toBeTruthy();
+  });
+
+  it.each([
+    { disabled: false, isPaused: false, label: "Downloads running" },
+    { disabled: false, isPaused: true, label: "Downloads paused (saved)" },
+    { disabled: true, isPaused: false, label: "Downloads disabled" },
+  ])("shows $label", async ({ disabled, isPaused, label }) => {
+    const payload = buildStatusPayload();
+    payload.controls.downloadQueue = { disabled, isPaused, persisted: true, updatedAt: null };
+    renderStatusPage(payload);
+    expect(await screen.findByText(label)).toBeTruthy();
   });
 
   it.each([
