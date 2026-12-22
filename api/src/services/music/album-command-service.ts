@@ -7,6 +7,7 @@ import {
     monitorAlbumInLibraries,
     resolveScopedLibraryIds,
     removeArtistWithoutChosenAlbum,
+    setAlbumLockInLibraries,
     unmonitorAlbumInLibraries,
     type AlbumLibraryScope,
 } from "./library-album-monitoring.js";
@@ -79,22 +80,7 @@ export class AlbumCommandService {
             return { success: false, status: 404, message: "Release group not found" };
         }
 
-        const libraryIds = resolveScopedLibraryIds(db, scope);
-        let changes = 0;
-        if (libraryIds.length > 0) {
-            const update = db.prepare(`
-                UPDATE LibraryAlbums
-                SET locked = ?, selection_mode = 'manual', reason = 'user',
-                    updated_at = CURRENT_TIMESTAMP
-                WHERE library_id = ? AND release_group_id = ?
-            `);
-            db.transaction(() => {
-                for (const libraryId of libraryIds) {
-                    changes += update.run(Number(locked), libraryId, releaseGroup.id).changes;
-                }
-            })();
-        }
-
+        const changes = setAlbumLockInLibraries(db, resolveScopedLibraryIds(db, scope), releaseGroup.id, locked);
         if (changes === 0) {
             return {
                 success: false,

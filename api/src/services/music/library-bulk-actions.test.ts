@@ -389,7 +389,7 @@ test("artist download queues monitored items when nothing is already queued", as
     assert.deepEqual(JSON.parse(downloadMissingJob.payload).artistIds, ["101"]);
 });
 
-test("an album unlocked in bulk stays unlocked after a restart", async () => {
+test("an unlocked album stays unlocked after a restart", async () => {
     const seeded = seedLibrary();
     const lockedRows = () => dbModule.db.prepare(`
         SELECT locked, decision FROM LibraryAlbums
@@ -400,6 +400,13 @@ test("an album unlocked in bulk stays unlocked after a restart", async () => {
     assert.deepEqual(lockedRows(), [{ locked: 1, decision: "user" }]);
 
     await serviceModule.LibraryBulkActionService.apply("album", "unlock", [seeded.albumId]);
+    dbModule.initDatabase();
+    assert.deepEqual(lockedRows(), [{ locked: 0, decision: "curation" }]);
+
+    const { AlbumCommandService } = await import("./album-command-service.js");
+    AlbumCommandService.updateAlbum(seeded.albumId, undefined, true, { kind: "all-audio-libraries" });
+    assert.deepEqual(lockedRows(), [{ locked: 1, decision: "user" }]);
+    AlbumCommandService.updateAlbum(seeded.albumId, undefined, false, { kind: "all-audio-libraries" });
     dbModule.initDatabase();
     assert.deepEqual(lockedRows(), [{ locked: 0, decision: "curation" }]);
 });
