@@ -9,7 +9,7 @@ const widths = {
   expanded: { width: 1280, height: 900 },
 } as const;
 
-const destinations = ["/", "/albums", "/tracks", "/videos", "/unmapped", "/activity/queue", "/activity/history", "/settings", "/system/tasks", "/system/status"];
+const destinations = ["/", "/albums", "/tracks", "/videos", "/unmapped", "/activity/queue", "/activity/history", "/settings", "/system/tasks", "/system/backups", "/system/status"];
 const routeFallback = /Page not found|Failed to load|Something went wrong/i;
 
 async function stubBadges(page: Page) {

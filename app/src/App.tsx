@@ -26,6 +26,7 @@ const HistoryPage = lazyWithRetry(() => import("@/pages/activity/HistoryPage"));
 const DiscoverPage = lazyWithRetry(() => import("@/pages/DiscoverPage"));
 const MissingPage = lazyWithRetry(() => import("@/pages/MissingPage"));
 const UnmappedFilesPage = lazyWithRetry(() => import("@/pages/activity/UnmappedFilesPage"));
+const BackupsPage = lazyWithRetry(() => import("@/pages/BackupsPage"));
 const TasksPage = lazyWithRetry(() => import("@/pages/TasksPage"));
 const VideoPage = lazyWithRetry(() => import("@/pages/VideoPage"));
 const SettingsPage = lazyWithRetry(() => import("@/pages/SettingsPage"));
@@ -179,6 +180,14 @@ export function AppRoutes() {
             element={
               <SuspendedPage pageName="Tasks">
                 <TasksPage />
+              </SuspendedPage>
+            }
+          />
+          <Route
+            path="/system/backups"
+            element={
+              <SuspendedPage pageName="Backups">
+                <BackupsPage />
               </SuspendedPage>
             }
           />

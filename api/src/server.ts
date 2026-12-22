@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 
 import { closeDatabase, initDatabase, withSqliteWriteGate } from "./database.js";
+import { startedFromBackup } from "./services/database/database-restore.js";
 import { startReadWorkers, stopReadWorkers } from "./services/database/read-workers.js";
 import { startWalMaintenance, stopWalMaintenance } from "./services/database/wal-maintenance.js";
 import { authMiddleware } from "./middleware/auth.js";
@@ -42,7 +43,7 @@ import videosRouter from "./routes/v1/video.js";
 import { closeAppLogging, initAppLogging } from "./services/config/app-logger.js";
 import { getConfigSection, CONFIG_DIR, REPO_ROOT } from "./services/config/config.js";
 import { downloadProcessor } from "./services/download/download-processor.js";
-import { queueUpdateLibraryMetadata, startMonitoring } from "./services/commands/scheduler.js";
+import { queueRescanAllRoots, queueUpdateLibraryMetadata, startMonitoring } from "./services/commands/scheduler.js";
 import {
   startRuntimeDiagnostics,
   trackRuntimeRequest,
@@ -418,6 +419,9 @@ const server = app.listen(port, () => {
       } else {
         try {
           await CommandExecutor.start();
+          if (startedFromBackup()) {
+            await withSqliteWriteGate(() => queueRescanAllRoots({ trigger: CommandTrigger.Scheduled }), "server:startup");
+          }
           if (ArtistTopTrackService.countMissingMonitoredArtists() > 0) {
             await withSqliteWriteGate(() => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled }), "server:startup");
           }

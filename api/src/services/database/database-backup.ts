@@ -4,10 +4,11 @@ import { Worker } from "node:worker_threads";
 
 import { resolveWorkerEntry } from "../../utils/worker-entry.js";
 import { recordDatabaseIntegrity, type DeepDatabaseHealthResult } from "../commands/health.js";
-import { CONFIG_DIR, DB_PATH } from "../config/bootstrap.js";
+import { DB_PATH } from "../config/bootstrap.js";
+import { BACKUPS_DIR, listBackups, newBackupPath } from "./backup-files.js";
 import type { DatabaseIntegrityAudit } from "./database-backup-worker.js";
 
-const RETAINED_BACKUPS = 7;
+export const RETAINED_BACKUPS = 7;
 
 function copyAndCheck(targetPath: string): Promise<DatabaseIntegrityAudit> {
   const { entry, workerData } = resolveWorkerEntry(
@@ -31,15 +32,13 @@ export async function backupDatabase(): Promise<{
   prunedCount: number;
   integrity: DeepDatabaseHealthResult;
 }> {
-  const backupsDir = path.join(CONFIG_DIR, "Backups");
-  fs.mkdirSync(backupsDir, { recursive: true });
-  const listBackups = () => fs.readdirSync(backupsDir).filter((name) => name.startsWith("discogenius_backup_"));
-  for (const name of listBackups()) {
-    if (name.includes(".db.partial")) fs.rmSync(path.join(backupsDir, name), { force: true });
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  for (const name of fs.readdirSync(BACKUPS_DIR)) {
+    if (name.includes(".db.partial")) fs.rmSync(path.join(BACKUPS_DIR, name), { force: true });
   }
 
   const startedAt = performance.now();
-  const backupPath = path.join(backupsDir, `discogenius_backup_${new Date().toISOString().replace(/[:.]/g, "-")}.db`);
+  const backupPath = newBackupPath();
   const partialPath = `${backupPath}.partial`;
   let audit: DatabaseIntegrityAudit;
   try {
@@ -52,11 +51,8 @@ export async function backupDatabase(): Promise<{
   }
   const integrity = recordDatabaseIntegrity(audit, performance.now() - startedAt);
 
-  // The names carry the timestamp, so name order is age order.
-  const expired = integrity.status === "healthy"
-    ? listBackups().filter((name) => name.endsWith(".db")).sort().reverse().slice(RETAINED_BACKUPS)
-    : [];
-  for (const name of expired) fs.rmSync(path.join(backupsDir, name), { force: true });
+  const expired = integrity.status === "healthy" ? listBackups().slice(RETAINED_BACKUPS) : [];
+  for (const { name } of expired) fs.rmSync(path.join(BACKUPS_DIR, name), { force: true });
 
   console.log(`[Backup] Created database backup at ${backupPath} (${integrity.status}, ${expired.length} old backup(s) pruned).`);
   return { backupPath, prunedCount: expired.length, integrity };

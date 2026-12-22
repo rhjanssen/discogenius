@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import express from "express";
+import type { BackupsContract } from "../contracts/backups.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-backup-route-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.backup-route.test.db");
@@ -43,7 +44,9 @@ after(async () => {
 test("backup routes queue, list, download, and delete a database backup", async () => {
   const emptyList = await fetch(`${baseUrl}/system/status/backups`);
   assert.equal(emptyList.status, 200);
-  assert.deepEqual(await emptyList.json(), []);
+  assert.deepEqual(await emptyList.json(), {
+    backups: [], folder: path.join(tempDir, "Backups"), kept: 7, running: false, restore: null,
+  });
 
   const create = await fetch(`${baseUrl}/system/status/backups`, { method: "POST" });
   assert.equal(create.status, 202);
@@ -56,7 +59,8 @@ test("backup routes queue, list, download, and delete a database backup", async 
 
   const list = await fetch(`${baseUrl}/system/status/backups`);
   assert.equal(list.status, 200);
-  const backups = await list.json() as Array<{ name: string; size: number; time: string }>;
+  const { backups, running } = await list.json() as BackupsContract;
+  assert.equal(running, true);
   assert.equal(backups.length, 1);
   assert.equal(backups[0]?.name, fileName);
   assert.ok((backups[0]?.size ?? 0) > 0);
@@ -68,6 +72,14 @@ test("backup routes queue, list, download, and delete a database backup", async 
   assert.equal(download.status, 200);
   assert.ok((await download.arrayBuffer()).byteLength > 0);
 
+  const restoreOf = async () => (await (await fetch(`${baseUrl}/system/status/backups`)).json() as BackupsContract).restore;
+  const ask = () => fetch(`${baseUrl}/system/status/backups/${fileName}/restore`, { method: "POST" });
+  assert.equal((await ask()).status, 200);
+  assert.deepEqual(await restoreOf(), { name: fileName, error: null });
+  await fetch(`${baseUrl}/system/status/backups/restore`, { method: "DELETE" });
+  assert.equal(await restoreOf(), null);
+  await ask();
+
   const remove = await fetch(
     `${baseUrl}/system/status/backups/${encodeURIComponent(fileName)}`,
     { method: "DELETE" },
@@ -75,6 +87,7 @@ test("backup routes queue, list, download, and delete a database backup", async 
   assert.equal(remove.status, 200);
   assert.deepEqual(await remove.json(), { success: true });
   assert.equal(fs.existsSync(path.join(tempDir, "Backups", fileName)), false);
+  assert.equal(await restoreOf(), null, "a deleted backup is not put back");
 });
 
 test("backup download and delete reject unrelated files", async () => {

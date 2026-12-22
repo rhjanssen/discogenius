@@ -41,6 +41,7 @@ export const navSections: readonly NavSection[] = [
     label: "System",
     items: [
       { value: "/system/tasks", label: "Tasks" },
+      { value: "/system/backups", label: "Backups" },
       { value: "/system/status", label: "Status", badge: "health" },
       { value: "/settings", label: "Settings" },
     ],

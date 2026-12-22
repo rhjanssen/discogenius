@@ -62,7 +62,7 @@ describe("AppNavDrawer", () => {
 
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "Artists", "Albums", "Tracks", "Videos", "Discover", "Missing", "Unmapped files", "Queue", "History", "Tasks", "Status", "Settings",
+      "Artists", "Albums", "Tracks", "Videos", "Discover", "Missing", "Unmapped files", "Queue", "History", "Tasks", "Backups", "Status", "Settings",
     ]);
   });
 
@@ -73,6 +73,7 @@ describe("AppNavDrawer", () => {
       ["Unmapped files", "/unmapped"],
       ["Queue", "/activity/queue"],
       ["Tasks", "/system/tasks"],
+      ["Backups", "/system/backups"],
       ["Artists", "/"],
     ]) {
       fireEvent.click(screen.getByRole("link", { name: label }));
@@ -118,7 +119,7 @@ describe("AppNavRail", () => {
     expect(screen.getByRole("link", { name: "Albums" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Queue, 3 in queue" }).getAttribute("aria-current")).toBe("false");
     expect(screen.getByRole("link", { name: "Status, System health: unhealthy" })).toBeTruthy();
-    expect(screen.getAllByRole("link")).toHaveLength(12);
+    expect(screen.getAllByRole("link")).toHaveLength(13);
   });
 
   it("opens the clicked destination", () => {

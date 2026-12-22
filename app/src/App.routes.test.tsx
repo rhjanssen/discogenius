@@ -35,6 +35,7 @@ vi.mock("@/pages/activity/HistoryPage", () => ({ default: () => <div data-testid
 vi.mock("@/pages/DiscoverPage", () => ({ default: () => <div data-testid="page">discover</div> }));
 vi.mock("@/pages/MissingPage", () => ({ default: () => <div data-testid="page">missing</div> }));
 vi.mock("@/pages/activity/UnmappedFilesPage", () => ({ default: () => <div data-testid="page">unmapped</div> }));
+vi.mock("@/pages/BackupsPage", () => ({ default: () => <div data-testid="page">backups</div> }));
 vi.mock("@/pages/TasksPage", () => ({ default: () => <div data-testid="page">tasks</div> }));
 vi.mock("@/pages/StatusPage", () => ({ default: () => <div data-testid="page">status</div> }));
 vi.mock("@/pages/SettingsPage", () => ({ default: () => <div data-testid="page">settings</div> }));
@@ -87,6 +88,7 @@ describe("AppRoutes", () => {
       "/activity/queue": "queue",
       "/activity/history": "history",
       "/system/tasks": "tasks",
+      "/system/backups": "backups",
       "/system/status": "status",
       "/settings": "settings",
     };
