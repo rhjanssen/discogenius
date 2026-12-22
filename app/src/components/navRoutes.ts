@@ -20,6 +20,7 @@ export const navSections: readonly NavSection[] = [
       { value: "/albums", label: "Albums" },
       { value: "/tracks", label: "Tracks" },
       { value: "/videos", label: "Videos" },
+      { value: "/wanted/missing", label: "Missing" },
       { value: "/unmapped", label: "Unmapped files", badge: "unmapped" },
     ],
   },

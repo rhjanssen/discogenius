@@ -62,7 +62,7 @@ describe("AppNavDrawer", () => {
 
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "Artists", "Albums", "Tracks", "Videos", "Unmapped files", "Queue", "History", "Tasks", "Status", "Settings",
+      "Artists", "Albums", "Tracks", "Videos", "Missing", "Unmapped files", "Queue", "History", "Tasks", "Status", "Settings",
     ]);
   });
 
@@ -118,7 +118,7 @@ describe("AppNavRail", () => {
     expect(screen.getByRole("link", { name: "Albums" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Queue, 3 in queue" }).getAttribute("aria-current")).toBe("false");
     expect(screen.getByRole("link", { name: "Status, System health: unhealthy" })).toBeTruthy();
-    expect(screen.getAllByRole("link")).toHaveLength(10);
+    expect(screen.getAllByRole("link")).toHaveLength(11);
   });
 
   it("opens the clicked destination", () => {
