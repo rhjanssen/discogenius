@@ -9,6 +9,7 @@ import { parseMediaFormats } from "./media-formats.js";
 import { editionRendition, planEligibleForEdition } from "./rendition-policy.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { LibraryFilesService } from "../mediafiles/library-files.js";
+import { audioLibraryPredicate } from "./library-album-monitoring.js";
 import { clearUserExclusions, recordAlbumUserExclusion, recordEditionUserExclusion } from "./library-user-decisions.js";
 import {
   planHeadlineQualitySql,
@@ -391,6 +392,7 @@ export class LibraryReleaseSelectionService {
         ON monitored_edition.library_id = library.id
        AND monitored_edition.edition_id = edition.id
       WHERE library.enabled = 1
+        AND ${audioLibraryPredicate("library")}
       ORDER BY library.id, edition.id
     `).all(releaseGroup.id) as Array<{
       library_id: number;
