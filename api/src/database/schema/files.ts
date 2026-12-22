@@ -28,7 +28,7 @@ export function ensureTrackFileForeignKeyTriggers(db: Database.Database): void {
       )
     WHERE id = NEW.id;
   `;
-  db.exec(`
+  db.transaction(() => db.exec(`
     DROP TRIGGER IF EXISTS trg_trackfiles_canonical_fks_ai;
     DROP TRIGGER IF EXISTS trg_trackfiles_canonical_fks_au;
     CREATE TRIGGER trg_trackfiles_canonical_fks_ai
@@ -40,7 +40,7 @@ export function ensureTrackFileForeignKeyTriggers(db: Database.Database): void {
                     provider_id, file_type
     ON TrackFiles
     BEGIN ${body} END;
-  `);
+  `))();
 }
 
 export function createMetadataIdentitySchema(db: Database.Database): void {
