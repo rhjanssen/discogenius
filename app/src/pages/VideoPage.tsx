@@ -11,16 +11,11 @@ import {
     Title1,
     makeStyles,
     tokens,
-    Dialog,
-    DialogSurface,
-    DialogBody,
-    DialogTitle,
-    DialogContent,
-    DialogActions,
     Spinner,
 } from "@fluentui/react-components";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { VideoDetailSkeleton } from "@/components/ui/LoadingSkeletons";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   ArrowDownload24Regular,
   Eye24Regular,
@@ -876,30 +871,17 @@ const VideoPage = () => {
                     ) : null}
                 </div>
             </div>
-            <Dialog
+            <ConfirmDialog
                 open={deleteFilesOpen}
-                onOpenChange={(_, data) => {
-                    if (!data.open && !deleteFilesApplying) setDeleteFilesOpen(false);
-                }}
+                title="Delete video files"
+                confirm={{ children: deleteFilesApplying ? "Deleting…" : "Delete files" }}
+                busy={deleteFilesApplying}
+                onCancel={() => setDeleteFilesOpen(false)}
+                onConfirm={() => void handleDeleteVideoFiles()}
             >
-                <DialogSurface>
-                    <DialogBody>
-                        <DialogTitle>Delete video files</DialogTitle>
-                        <DialogContent>
-                            Delete imported library files for <strong>{video.title}</strong> from disk and remove
-                            them from Discogenius tracking. Catalog metadata is kept.
-                        </DialogContent>
-                        <DialogActions>
-                            <Button appearance="secondary" disabled={deleteFilesApplying} onClick={() => setDeleteFilesOpen(false)}>
-                                Cancel
-                            </Button>
-                            <Button appearance="primary" disabled={deleteFilesApplying} onClick={() => void handleDeleteVideoFiles()}>
-                                {deleteFilesApplying ? "Deleting…" : "Delete files"}
-                            </Button>
-                        </DialogActions>
-                    </DialogBody>
-                </DialogSurface>
-            </Dialog>
+                Delete imported library files for <strong>{video.title}</strong> from disk and remove
+                them from Discogenius tracking. Catalog metadata is kept.
+            </ConfirmDialog>
         </>
     );
 };

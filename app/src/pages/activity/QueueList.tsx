@@ -1,15 +1,10 @@
 import { mergeTrackProgress } from "@contracts/track-progress";
 import { CoverThumb } from "@/components/ui/CoverThumb";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from "react";
 import {
     Badge,
-    Dialog,
-    DialogActions,
-    DialogBody,
-    DialogContent,
-    DialogSurface,
-    DialogTitle,
     MessageBar,
     MessageBarBody,
     Button,
@@ -1629,29 +1624,19 @@ const QueueList = () => {
                 />
             )}
 
-            <Dialog open={pendingRemoval !== null} onOpenChange={(_, data) => { if (!data.open) setPendingRemoval(null); }}>
-                <DialogSurface>
-                    <DialogBody>
-                        <DialogTitle>Stop and remove {pendingRemoval?.title}?</DialogTitle>
-                        <DialogContent>
-                            This download is in progress. Removing it stops the download and discards what has been fetched so far.
-                        </DialogContent>
-                        <DialogActions>
-                            <Button appearance="secondary" onClick={() => setPendingRemoval(null)}>Cancel</Button>
-                            <Button
-                                appearance="primary"
-                                onClick={() => {
-                                    const removal = pendingRemoval;
-                                    setPendingRemoval(null);
-                                    void removal?.remove();
-                                }}
-                            >
-                                Remove
-                            </Button>
-                        </DialogActions>
-                    </DialogBody>
-                </DialogSurface>
-            </Dialog>
+            <ConfirmDialog
+                open={pendingRemoval !== null}
+                title={`Stop and remove ${pendingRemoval?.title}?`}
+                confirm={{ children: "Remove" }}
+                onCancel={() => setPendingRemoval(null)}
+                onConfirm={() => {
+                    const removal = pendingRemoval;
+                    setPendingRemoval(null);
+                    void removal?.remove();
+                }}
+            >
+                This download is in progress. Removing it stops the download and discards what has been fetched so far.
+            </ConfirmDialog>
         </div>
     );
 };

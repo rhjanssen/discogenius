@@ -6,12 +6,6 @@ import {
 import {
     Badge,
   Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   Text,
   makeStyles,
   mergeClasses,
@@ -33,6 +27,7 @@ import {
 } from "@fluentui/react-icons";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DataGrid, type DataGridColumn } from '@/components/DataGrid';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { MediaTypeBadge } from '@/components/ui/MediaTypeBadge';
 import { EmptyState, ErrorState } from '@/components/ui/ContentState';
 import { DataGridSkeleton } from '@/components/ui/LoadingSkeletons';
@@ -1151,29 +1146,17 @@ const UnmappedFiles = () => {
                 allFiles={fileList}
             />
 
-            <Dialog open={pendingDelete !== null} onOpenChange={(_, data) => { if (!data.open) setPendingDelete(null); }}>
-                <DialogSurface>
-                    <DialogBody>
-                        <DialogTitle>Delete {pendingDeleteCount === 1 ? 'file' : `${pendingDeleteCount} files`} from disk?</DialogTitle>
-                        <DialogContent>
-                            This permanently removes the {pendingDeleteCount === 1 ? 'file' : 'files'} from the
-                            library folder. This cannot be undone.
-                        </DialogContent>
-                        <DialogActions>
-                            <Button appearance="secondary" onClick={() => setPendingDelete(null)}>Cancel</Button>
-                            <Button
-                                appearance="primary"
-                                className={styles.destructiveButton}
-                                icon={<Delete24 />}
-                                disabled={mutationPending}
-                                onClick={confirmPendingDelete}
-                            >
-                                Delete
-                            </Button>
-                        </DialogActions>
-                    </DialogBody>
-                </DialogSurface>
-            </Dialog>
+            <ConfirmDialog
+                open={pendingDelete !== null}
+                title={`Delete ${pendingDeleteCount === 1 ? 'file' : `${pendingDeleteCount} files`} from disk?`}
+                confirm={{ children: "Delete", icon: <Delete24 />, className: styles.destructiveButton }}
+                busy={mutationPending}
+                onCancel={() => setPendingDelete(null)}
+                onConfirm={confirmPendingDelete}
+            >
+                This permanently removes the {pendingDeleteCount === 1 ? 'file' : 'files'} from the
+                library folder. This cannot be undone.
+            </ConfirmDialog>
         </div>
     );
 };
