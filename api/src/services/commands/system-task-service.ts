@@ -27,33 +27,32 @@ function normalizeTaskId(value: string): string {
 type RunTimes = Pick<SystemTaskContract,
   "lastQueuedTime" | "lastStartTime" | "lastExecution" | "lastExecutionStatus" | "lastSuccessTime" | "lastFailureTime">;
 
-/** One index lookup per status and time; the history of a busy task is thousands of rows. */
+/** Index lookups per status; the history of a busy task is thousands of rows. */
 function getRunTimes(taskName: string): RunTimes {
-  const latest = (column: string) => `(
-    SELECT MAX(${column}) FROM commands WHERE commands.status = state.status AND commands.name = @taskName
-  )`;
-  const rows = db.prepare(`
-    SELECT state.status, ${latest("created_at")} AS created, ${latest("started_at")} AS started, ${latest("completed_at")} AS completed
-    FROM (
-      SELECT 'queued' AS status UNION ALL SELECT 'started' UNION ALL SELECT 'completed'
-      UNION ALL SELECT 'failed' UNION ALL SELECT 'cancelled'
-    ) state
-  `).all({ taskName }) as Array<{
-    status: string; created: string | null; started: string | null; completed: string | null;
-  }>;
-  const newest = (times: Array<string | null>) => times.reduce((last, time) => (time && (!last || time > last) ? time : last), null);
-  const finished = (status: string) => rows.find((row) => row.status === status)?.completed ?? null;
-  const lastExecution = newest([finished("completed"), finished("failed"), finished("cancelled")]);
+  const latest = (column: "created_at" | "started_at") => (db.prepare(`
+    SELECT MAX(latest) FROM (
+      SELECT (SELECT MAX(${column}) FROM commands WHERE commands.status = state.value AND commands.name = ?) AS latest
+      FROM json_each('["queued", "started", "completed", "failed", "cancelled"]') state
+    )
+  `).pluck().get(taskName) ?? null) as string | null;
+  const lastFinished = db.prepare(`
+    SELECT id, status, completed_at AS time FROM commands
+    WHERE status = ? AND name = ? AND completed_at IS NOT NULL
+    ORDER BY completed_at DESC, id DESC
+    LIMIT 1
+  `);
+  const finished = (["completed", "failed", "cancelled"] as const).map((status) =>
+    lastFinished.get(status, taskName) as { id: number; status: typeof status; time: string } | undefined);
+  const last = finished.reduce((newest, run) =>
+    run && (!newest || run.time > newest.time || (run.time === newest.time && run.id > newest.id)) ? run : newest, undefined);
 
   return {
-    lastQueuedTime: newest(rows.map((row) => row.created)),
-    lastStartTime: newest(rows.map((row) => row.started)),
-    lastExecution,
-    lastExecutionStatus: lastExecution
-      ? (["completed", "failed", "cancelled"] as const).find((status) => finished(status) === lastExecution) ?? null
-      : null,
-    lastSuccessTime: finished("completed"),
-    lastFailureTime: finished("failed"),
+    lastQueuedTime: latest("created_at"),
+    lastStartTime: latest("started_at"),
+    lastExecution: last?.time ?? null,
+    lastExecutionStatus: last?.status ?? null,
+    lastSuccessTime: finished[0]?.time ?? null,
+    lastFailureTime: finished[1]?.time ?? null,
   };
 }
 

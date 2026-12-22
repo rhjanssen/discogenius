@@ -232,6 +232,16 @@ test("task history distinguishes queued, started, terminal, successful, and fail
   assert.equal(task.lastFailureTime, "2026-01-02 10:02:00");
 });
 
+test("of two runs that finish in the same second the later command is the last one", () => {
+  const insert = dbModule.db.prepare(`
+    INSERT INTO commands (name, payload, status, created_at, completed_at)
+    VALUES (?, '{}', ?, '2026-02-01 09:00:00', '2026-02-01 09:00:05')
+  `);
+  insert.run(queueModule.CommandNames.CompactDatabase, "completed");
+  insert.run(queueModule.CommandNames.CompactDatabase, "failed");
+  assert.equal(serviceModule.getSystemTask("compact-database")?.lastExecutionStatus, "failed");
+});
+
 test("a queued task is not reported as started or executed", () => {
   dbModule.db.prepare(`
     INSERT INTO commands (name, ref_id, payload, status, created_at)

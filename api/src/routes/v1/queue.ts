@@ -624,18 +624,31 @@ router.get('/progress-stream', (req: Request, res: Response) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
+  // Events wait for the initial snapshot, which is older and would undo them.
+  let waiting: Array<[string, any]> | null = [];
   const sendEvent = (event: string, data: any) => {
+    if (waiting) {
+      waiting.push([event, data]);
+      return;
+    }
     res.write(`event: ${event}\n`);
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
-  void (async () => {
-    sendEvent('status', await DownloadQueueQueryService.getQueueStatus());
-    const initialProgress = await runRead('activeProgress');
-    if (initialProgress.length > 0) {
-      sendEvent('progress-batch', initialProgress);
-    }
-  })().catch((error) => console.error('[QUEUE-API] Error reading the initial progress:', error));
+  void Promise.all([DownloadQueueQueryService.getQueueStatus(), runRead('activeProgress')])
+    .then(([status, progress]): Array<[string, any]> => [
+      ['status', status],
+      ...(progress.length > 0 ? [['progress-batch', progress] as [string, any]] : []),
+    ])
+    .catch((error): Array<[string, any]> => {
+      console.error('[QUEUE-API] Error reading the initial progress:', error);
+      return [];
+    })
+    .then((snapshot) => {
+      const events = [...snapshot, ...waiting ?? []];
+      waiting = null;
+      for (const [event, data] of events) sendEvent(event, data);
+    });
 
   const onProgressBatch = (data: any) => sendEvent('progress-batch', data);
   const onStarted = (data: any) => sendEvent('started', data);

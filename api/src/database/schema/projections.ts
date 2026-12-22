@@ -147,7 +147,13 @@ export function ensureTrackLibraryProjection(db: Database.Database): void {
   db.transaction(() => {
     dropTriggers(db, "trg_track_library_");
     if (installed) {
-      // 2.32.0 also listed the videos on an album. The artist's next curation removes those rows.
+      // 2.32.0 also listed the videos on an album.
+      db.exec(`
+        DELETE FROM TrackLibraryIndex WHERE track_id IN (
+          SELECT track.id FROM Recordings video CROSS JOIN Tracks track ON track.recording_id = video.id
+          WHERE video.is_video = 1
+        )
+      `);
       createTrackLibraryTriggers(db);
       return;
     }
