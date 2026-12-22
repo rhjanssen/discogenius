@@ -11,7 +11,7 @@ import { CommandModel, type CommandModelOf } from "./command-model.js";
 import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { ArtistTopTrackService } from "../music/artist-top-track-service.js";
-import { TrackLibraryIndexService } from "../music/track-library-index-service.js";
+import { refreshTrackLibraryPopularity } from "../music/track-library-index-service.js";
 
 /** VACUUM rewrites the whole file, so a schedule only pays for it when a quarter of it is free. */
 const COMPACT_FREE_PAGE_RATIO = 0.25;
@@ -225,22 +225,8 @@ export async function runLowCouplingMaintenanceJob(
             return;
         }
         case CommandNames.UpdateLibraryMetadata: {
-            let indexedTracks = 0;
-            if (TrackLibraryIndexService.needsRebuild()) {
-                context.updateCommandDescription({
-                    progress: 2,
-                    description: 'Building track library index',
-                });
-                indexedTracks = (await TrackLibraryIndexService.rebuildGated(
-                    context.yieldToEventLoop,
-                    (done, total) => {
-                        context.updateCommandDescription({
-                            progress: 2,
-                            description: `Building track library index (${done}/${total})`,
-                        });
-                    },
-                )).rows;
-            }
+            context.updateCommandDescription({ progress: 1, description: 'Updating track popularity' });
+            const updatedTracks = await refreshTrackLibraryPopularity(context.yieldToEventLoop);
 
             const summary = await ArtistTopTrackService.rebuildMissingMonitoredArtists((progress) => {
                 const percent = progress.total > 0
@@ -253,8 +239,8 @@ export async function runLowCouplingMaintenanceJob(
             });
             context.updateCommandDescription({
                 progress: 100,
-                description: indexedTracks > 0 || summary.artists > 0
-                    ? `Indexed ${indexedTracks} library track(s) and ${summary.rows} top track(s) for ${summary.artists} monitored artist(s)`
+                description: updatedTracks > 0 || summary.artists > 0
+                    ? `Updated the popularity of ${updatedTracks} track(s) and indexed ${summary.rows} top track(s) for ${summary.artists} monitored artist(s)`
                     : 'Library metadata index is current',
             });
             return;

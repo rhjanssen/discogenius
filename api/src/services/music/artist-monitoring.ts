@@ -1,3 +1,4 @@
+import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import { CommandTrigger } from "../commands/command-trigger.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { db, withSqliteWriteGate } from "../../database.js";
@@ -85,16 +86,8 @@ export function requireArtistName(artistId: string): string {
 }
 
 function refreshArtistProgress(artistMbid: string) {
-    const releaseGroupMbids = db.prepare(`
-        SELECT DISTINCT rg.mbid
-        FROM Albums rg
-        LEFT JOIN ArtistReleaseGroups scope ON scope.release_group_mbid = rg.mbid
-        WHERE rg.artist_mbid = ? OR scope.artist_mbid = ?
-    `).all(artistMbid, artistMbid) as Array<{ mbid: string }>;
-
-    for (const row of releaseGroupMbids) {
-        invalidateReleaseGroupDownloadStatus(String(row.mbid));
-    }
+    const releaseGroupMbids = db.prepare(ARTIST_ALBUM_MBIDS_SQL).pluck().all(artistMbid, 1, artistMbid) as string[];
+    for (const mbid of releaseGroupMbids) invalidateReleaseGroupDownloadStatus(mbid);
 
     updateArtistDownloadStatus(artistMbid);
 }

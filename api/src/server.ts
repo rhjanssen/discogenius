@@ -53,7 +53,6 @@ import { CommandExecutor } from "./services/commands/command-executor.js";
 import { CommandWorkerPool } from "./services/commands/worker/command-worker-pool.js";
 import { readIntEnv } from "./utils/env.js";
 import { ArtistTopTrackService } from "./services/music/artist-top-track-service.js";
-import { TrackLibraryIndexService } from "./services/music/track-library-index-service.js";
 import { CommandTrigger } from "./services/commands/command-trigger.js";
 import { FileMutationJournal } from "./services/mediafiles/file-mutation-journal.js";
 
@@ -426,10 +425,7 @@ const server = app.listen(port, () => {
       } else {
         try {
           await CommandExecutor.start();
-          if (
-            TrackLibraryIndexService.needsRebuild()
-            || ArtistTopTrackService.countMissingMonitoredArtists() > 0
-          ) {
+          if (ArtistTopTrackService.countMissingMonitoredArtists() > 0) {
             await withSqliteWriteGate(() => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled }), "server:startup");
           }
         } catch (error) {

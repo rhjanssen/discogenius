@@ -23,8 +23,7 @@ function fixture(run:()=>void){db.exec('BEGIN IMMEDIATE');try{
         INSERT INTO ProviderItemAudioVariants(id,provider_item_id,variant_key,quality_class) VALUES(1,2,'lossless','lossless');
         INSERT INTO RecordingArtistCredits(recording_id,artist_id,ordinal,credited_name) VALUES(1,1,0,'Artist');
         INSERT INTO RecordingRelations(source_recording_id,target_recording_id,source_foreign_recording_id,target_foreign_recording_id,relation_type) VALUES(1,3,'old','other','version');
-        INSERT INTO ArtistTopTracks(artist_metadata_id,track_id,recording_id,rank) VALUES(1,1,1,1);
-        INSERT INTO TrackLibraryIndex(track_id,album_edition_id,recording_id) VALUES(1,1,1);`);
+        INSERT INTO ArtistTopTracks(artist_metadata_id,track_id,recording_id,rank) VALUES(1,1,1,1);`);
     db.prepare(`INSERT INTO TrackFiles(id,library_id,artist_metadata_id,track_id,recording_id,album_edition_id,canonical_track_mbid,canonical_recording_mbid,file_path,relative_path,filename,extension,library_root,file_type,quality,codec,file_size)
         VALUES(1,?,1,1,1,1,'track','old','/music/audio.flac','audio.flac','audio.flac','flac','music','track','LOSSLESS','flac',123)`).run(library);
     for(const table of ['MetadataFiles','LyricFiles','ExtraFiles']){
@@ -39,7 +38,7 @@ function plan(){const id=Number(db.prepare(`INSERT INTO AcquisitionPlans(library
     db.prepare("INSERT INTO AcquisitionPlanTracks(plan_id,track_id,source_id,provider_track_match_id,provider_audio_variant_id,source_quality_snapshot) VALUES(?,1,?,1,1,'{\"quality\":\"lossless\"}')").run(id,source);
     db.prepare("INSERT INTO LibraryEditions(library_id,edition_id,selection_mode,preferred_plan_key,curation_version) VALUES(?,1,'manual','chosen',1)").run(library);
     return id;}
-function snapshot(){return JSON.stringify(['Recordings','Tracks','TrackFiles','MetadataFiles','LyricFiles','ExtraFiles','ProviderTrackMatches','RecordingArtistCredits','RecordingRelations','ArtistTopTracks','TrackLibraryIndex','AcquisitionPlans','AcquisitionPlanTracks','LibraryEditions','DownloadQueue'].map(t=>db.prepare(`SELECT * FROM ${t}`).all()));}
+function snapshot(){return JSON.stringify(['Recordings','Tracks','TrackFiles','MetadataFiles','LyricFiles','ExtraFiles','ProviderTrackMatches','RecordingArtistCredits','RecordingRelations','ArtistTopTracks','AcquisitionPlans','AcquisitionPlanTracks','LibraryEditions','DownloadQueue'].map(t=>db.prepare(`SELECT * FROM ${t}`).all()));}
 
 test('unique same-edition recording occurrence retains every integer track owner and waiting selection',()=>fixture(()=>{
     const id=plan();db.prepare("INSERT INTO DownloadQueue(ref_key,media_kind,command_name,plan_id,payload,queue_order) VALUES('waiting','album','DownloadAlbum',?,'{}',1)").run(id);

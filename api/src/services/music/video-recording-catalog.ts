@@ -312,7 +312,6 @@ function mergeVideoRecordingRows(keeperId: number, duplicateId: number): number 
     .run(keeper.id, mbid, duplicate.id);
   db.prepare('UPDATE ProviderTrackMatches SET recording_id = ? WHERE recording_id = ?')
     .run(keeper.id, duplicate.id);
-  db.prepare('UPDATE TrackLibraryIndex SET recording_id = ? WHERE recording_id = ?').run(keeper.id, duplicate.id);
   db.prepare('UPDATE ArtistTopTracks SET recording_id = ? WHERE recording_id = ?').run(keeper.id, duplicate.id);
   db.prepare(`INSERT OR IGNORE INTO RecordingArtistCredits
     (recording_id, artist_id, ordinal, credited_name, join_phrase, role)

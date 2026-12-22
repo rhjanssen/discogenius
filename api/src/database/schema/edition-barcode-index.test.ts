@@ -38,7 +38,6 @@ test("provider rematch dependency lookups use indexes on the active schema", () 
     ['AcquisitionPlanSources', 'provider_edition_match_id'],
     ['AcquisitionPlanTracks', 'provider_audio_variant_id'],
     ['TrackFiles', 'source_audio_variant_id'],
-    ['TrackLibraryIndex', 'recording_id'],
   ]) {
     const plan = JSON.stringify(db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM ${table} WHERE ${column} = ?`).all(1));
     assert.match(plan, /SEARCH.*INDEX/, `${table}.${column} must not scan all rows during a rematch`);

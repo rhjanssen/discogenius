@@ -3,9 +3,9 @@ import type { AlbumTrackContract, LibraryFileContract, TrackRemoteOfferContract 
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { getConfigSection } from "../config/config.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
+import { toFtsPrefixQuery } from "../../utils/fts.js";
 import { qualityTierSqlCondition } from "../../utils/quality-tier-sql.js";
 import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
-import { TrackLibraryIndexService } from "./track-library-index-service.js";
 
 const canonicalTrackDownloadedPredicate = `
   EXISTS (
@@ -262,28 +262,28 @@ function normalizeSortField(value: string | undefined): SortableTrackField {
 function getTrackOrderBy(sort: SortableTrackField, dir: "ASC" | "DESC"): string {
   switch (sort) {
     case "name":
-      return ` ORDER BY track.title ${dir}, track.mbid ASC`;
+      return `ORDER BY track.title ${dir}, track.mbid ASC`;
     case "popularity":
-      return ` ORDER BY popularity ${dir}, COALESCE(artist.popularity, 0) ${dir}, track.mbid ASC`;
+      return `ORDER BY COALESCE(library_track.popularity, recording.popularity, 0) ${dir}, COALESCE(artist.popularity, 0) ${dir}, track.mbid ASC`;
     case "scannedAt":
-      return ` ORDER BY (track.updated_at IS NULL) ASC, track.updated_at ${dir}, track.mbid ASC`;
+      return `ORDER BY track.updated_at ${dir}, track.id ${dir}`;
     case "releaseDate":
     default:
-      return ` ORDER BY (release_group.first_release_date IS NULL) ASC, release_group.first_release_date ${dir}, release_group.id ASC, track.mbid ASC`;
+      return `ORDER BY (release_group.first_release_date IS NULL) ASC, release_group.first_release_date ${dir}, release_group.id ASC, track.mbid ASC`;
   }
 }
 
-// Unfiltered monitored pages walk one ordered index and probe the library
-// index per row, so a deep OFFSET skips index entries instead of joined rows.
-// Ties break on the walked key so the index order is the page order.
-function getTrackLibraryIndexCandidateSql(sort: SortableTrackField, dir: "ASC" | "DESC"): string {
+// Unfiltered library pages walk one ordered index and probe the library index
+// per row, so a deep OFFSET skips index entries instead of joined rows. Ties
+// break on the walked key so the index order is the page order.
+function getLibraryPageSql(sort: SortableTrackField, dir: "ASC" | "DESC"): string {
   const reverse = dir === "ASC" ? "DESC" : "ASC";
   switch (sort) {
     case "popularity":
       return `
-        SELECT tli.track_id AS id
-        FROM TrackLibraryIndex tli INDEXED BY idx_track_library_popularity
-        ORDER BY tli.popularity ${dir}, tli.track_id ${reverse}`;
+        SELECT library_track.track_id AS id
+        FROM TrackLibraryIndex library_track INDEXED BY idx_track_library_popularity
+        ORDER BY library_track.popularity ${dir}, library_track.track_id ${reverse}`;
     case "name":
       return `
         SELECT track.id
@@ -299,50 +299,42 @@ function getTrackLibraryIndexCandidateSql(sort: SortableTrackField, dir: "ASC" |
     case "releaseDate":
     default:
       return `
-        SELECT tli.track_id AS id
+        SELECT library_track.track_id AS id
         FROM Albums release_group INDEXED BY idx_albums_release_date
         CROSS JOIN AlbumEditions release ON release.release_group_id = release_group.id
-        CROSS JOIN TrackLibraryIndex tli ON tli.album_edition_id = release.id
-        ORDER BY (release_group.first_release_date IS NULL) ASC, release_group.first_release_date ${dir}, release_group.id ASC, tli.track_id ASC`;
+        CROSS JOIN TrackLibraryIndex library_track ON library_track.album_edition_id = release.id
+        ORDER BY (release_group.first_release_date IS NULL) ASC, release_group.first_release_date ${dir}, release_group.id ASC, library_track.track_id ASC`;
   }
 }
 
-function getTrackFromSql(selectClause: string, whereClause: string, driveFrom: "tracks" | "albums" | "trackLibraryIndex" = "tracks"): string {
-  if (driveFrom === "albums") {
+/**
+ * FROM clause of the track list. A library request only visits library tracks,
+ * and a request beyond the library only the albums its scope can contain. Walking
+ * a whole sort index pays off only when nothing is filtered out along the way.
+ */
+function getTrackFromSql(monitored: boolean | undefined, walk: SortableTrackField | null): string {
+  if (monitored === true) {
     return `
-    SELECT
-      ${selectClause}
-    FROM Albums release_group INDEXED BY idx_albums_release_date
-    JOIN AlbumEditions release ON release.release_group_id = release_group.id
-    JOIN Tracks track ON track.album_edition_id = release.id
-    LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
-    LEFT JOIN Recordings recording ON recording.id = track.recording_id
-    ${whereClause}
-  `;
+      FROM TrackLibraryIndex library_track
+      CROSS JOIN Tracks track ON track.id = library_track.track_id
+      JOIN AlbumEditions release ON release.id = track.album_edition_id
+      JOIN Albums release_group ON release_group.id = release.release_group_id
+      LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
+      LEFT JOIN Recordings recording ON recording.id = track.recording_id`;
   }
-  if (driveFrom === "trackLibraryIndex") {
-    return `
-    SELECT
-      ${selectClause}
-    FROM TrackLibraryIndex tli
-    JOIN Tracks track ON track.id = tli.track_id
-    JOIN AlbumEditions release ON release.id = track.album_edition_id
-    JOIN Albums release_group ON release_group.id = release.release_group_id
-    LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
-    LEFT JOIN Recordings recording ON recording.id = track.recording_id
-    ${whereClause}
-  `;
-  }
-  return `
-    SELECT
-      ${selectClause}
-    FROM Tracks track
-    JOIN AlbumEditions release ON release.id = track.album_edition_id
-    JOIN Albums release_group ON release_group.id = release.release_group_id
-    LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
-    LEFT JOIN Recordings recording ON recording.id = track.recording_id
-    ${whereClause}
-  `;
+  const catalogue = walk === "name" || walk === "scannedAt"
+    ? `
+      FROM Tracks track INDEXED BY ${walk === "name" ? "idx_tracks_title" : "idx_tracks_updated"}
+      CROSS JOIN AlbumEditions release ON release.id = track.album_edition_id
+      CROSS JOIN Albums release_group ON release_group.id = release.release_group_id`
+    : `
+      FROM Albums release_group ${walk === "releaseDate" ? "INDEXED BY idx_albums_release_date" : ""}
+      CROSS JOIN AlbumEditions release ON release.release_group_id = release_group.id
+      CROSS JOIN Tracks track ON track.album_edition_id = release.id`;
+  return `${catalogue}
+      LEFT JOIN TrackLibraryIndex library_track ON library_track.track_id = track.id
+      LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
+      LEFT JOIN Recordings recording ON recording.id = track.recording_id`;
 }
 
 function planTrackQualitySql(
@@ -363,7 +355,8 @@ function planTrackQualitySql(
 
 function getTrackSelectSql(whereClause: string): string {
   const selectedQuality = planTrackQualitySql("selected_plan_track", "selected_variant", "provider_track");
-  return getTrackFromSql(`
+  return `
+    SELECT
       track.id AS track_row_id,
       track.mbid AS id,
       release_group.mbid AS album_id,
@@ -546,7 +539,12 @@ function getTrackSelectSql(whereClause: string): string {
           AND detail_downloaded_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
           AND (detail_downloaded_file.file_class = 'audio' OR detail_downloaded_file.file_type = 'track')
       ) THEN 1 ELSE 0 END AS is_downloaded
-    `, `
+    
+    FROM Tracks track
+    JOIN AlbumEditions release ON release.id = track.album_edition_id
+    JOIN Albums release_group ON release_group.id = release.release_group_id
+    LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
+    LEFT JOIN Recordings recording ON recording.id = track.recording_id
     LEFT JOIN AcquisitionPlanTracks selected_plan_track
       ON selected_plan_track.id = (
         SELECT candidate_plan_track.id
@@ -590,7 +588,7 @@ function getTrackSelectSql(whereClause: string): string {
     LEFT JOIN ProviderItems provider_album
       ON provider_album.id = selected_release_match.provider_edition_item_id
     ${whereClause}
-  `);
+  `;
 }
 
 function sanitizeQualityTag(value: string | null | undefined, includeSpatial: boolean): string {
@@ -858,40 +856,14 @@ export function hydrateTrackRows(tracks: TrackRow[]): AlbumTrackContract[] {
   return hydrated;
 }
 
-const monitoredTrackScopePredicate = `(
-  EXISTS (
-    SELECT 1
-    FROM LibraryEditions library_release
-    JOIN Libraries library
-      ON library.id = library_release.library_id
-     AND library.enabled = 1
-    JOIN LibraryAlbums library_group
-      ON library_group.library_id = library_release.library_id
-     AND library_group.release_group_id = release_group.id
-    WHERE library_release.edition_id = track.album_edition_id
-  )
-  OR EXISTS (
-    SELECT 1
-    FROM TrackFiles available_file
-    JOIN LibraryAlbums library_group
-      ON library_group.library_id = available_file.library_id
-     AND library_group.release_group_id = release_group.id
-    JOIN Libraries library
-      ON library.id = available_file.library_id
-     AND library.enabled = 1
-    WHERE available_file.track_id = track.id
-      AND available_file.album_edition_id = track.album_edition_id
-      AND (available_file.file_class = 'audio' OR available_file.file_type IN ('track', 'lyrics'))
-  )
-)`;
+const monitoredArtistMbidsSql = `
+  SELECT artist.mbid
+  FROM ArtistMetadata artist
+  WHERE artist.mbid IS NOT NULL
+    AND ${buildLibraryArtistMonitoredExistsSql("artist")}`;
 
 const unmonitoredTrackScopePredicate = `(
-  release_group.artist_mbid IN (
-    SELECT artist.mbid
-    FROM ArtistMetadata artist
-    WHERE artist.mbid IS NOT NULL
-      AND ${buildLibraryArtistMonitoredExistsSql("artist")}
-  )
+  release_group.artist_mbid IN (${monitoredArtistMbidsSql})
   AND NOT EXISTS (
     SELECT 1
     FROM LibraryAlbums library_group
@@ -902,65 +874,28 @@ const unmonitoredTrackScopePredicate = `(
   )
 )`;
 
-function countUnfilteredScopeTracks(monitored: boolean | undefined, useTrackLibraryIndex: boolean): number {
-  if (monitored === true && useTrackLibraryIndex) {
-    const state = db.prepare(`
-      SELECT row_count FROM TrackLibraryProjectionState WHERE singleton_id = 1
-    `).get() as { row_count?: number } | undefined;
-    if (state && Number.isFinite(Number(state.row_count))) {
-      return Number(state.row_count);
-    }
-    const row = db.prepare("SELECT COUNT(*) AS total FROM TrackLibraryIndex").get() as { total: number };
-    return Number(row.total || 0);
-  }
+const allTrackScopePredicate = `(
+  release_group.id IN (
+    SELECT id FROM Albums WHERE artist_mbid IN (${monitoredArtistMbidsSql})
+    UNION
+    SELECT release_group_id FROM LibraryAlbums
+  )
+  AND (library_track.track_id IS NOT NULL OR ${unmonitoredTrackScopePredicate})
+)`;
 
-  const countMonitored = (): number => {
-    const editionTracks = Number((db.prepare(`
-      SELECT COUNT(*) AS total
-      FROM (
-        SELECT DISTINCT library_release.edition_id
-        FROM LibraryEditions library_release
-        JOIN Libraries library
-          ON library.id = library_release.library_id
-         AND library.enabled = 1
-        JOIN AlbumEditions release
-          ON release.id = library_release.edition_id
-        JOIN LibraryAlbums library_group
-          ON library_group.library_id = library_release.library_id
-         AND library_group.release_group_id = release.release_group_id
-      ) selected_edition
-      JOIN Tracks track INDEXED BY idx_tracks_edition_recording
-        ON track.album_edition_id = selected_edition.edition_id
-    `).get() as { total: number }).total || 0);
+const albumsMatchingSearchSql = `
+  SELECT rowid / 4 FROM CatalogSubstringSearch
+  WHERE title LIKE ? AND entity_type = 'album'
+  UNION
+  SELECT album.id
+  FROM CatalogSubstringSearch search
+  CROSS JOIN ArtistMetadata artist ON artist.id = search.rowid / 4
+  CROSS JOIN Albums album ON album.artist_mbid = artist.mbid
+  WHERE search.title LIKE ? AND search.entity_type = 'artist'`;
 
-    const extraFileTracks = Number((db.prepare(`
-      SELECT COUNT(DISTINCT available_file.track_id) AS total
-      FROM LibraryAlbums library_group
-      JOIN Libraries library
-        ON library.id = library_group.library_id
-       AND library.enabled = 1
-      JOIN AlbumEditions file_release
-        ON file_release.release_group_id = library_group.release_group_id
-      CROSS JOIN TrackFiles available_file INDEXED BY idx_track_files_library_release
-        ON available_file.library_id = library_group.library_id
-       AND available_file.album_edition_id = file_release.id
-      WHERE available_file.track_id IS NOT NULL
-        AND (available_file.file_class = 'audio' OR available_file.file_type IN ('track', 'lyrics'))
-        AND NOT EXISTS (
-          SELECT 1
-          FROM LibraryEditions library_release
-          JOIN Libraries lib2
-            ON lib2.id = library_release.library_id
-           AND lib2.enabled = 1
-          JOIN LibraryAlbums lg2
-            ON lg2.library_id = library_release.library_id
-           AND lg2.release_group_id = file_release.release_group_id
-          WHERE library_release.edition_id = available_file.album_edition_id
-        )
-    `).get() as { total: number }).total || 0);
-
-    return editionTracks + extraFileTracks;
-  };
+function countUnfilteredScopeTracks(monitored: boolean | undefined): number {
+  const countMonitored = (): number =>
+    Number(db.prepare("SELECT COUNT(*) FROM TrackLibraryIndex").pluck().get());
 
   const countUnmonitored = (): number => Number((db.prepare(`
     SELECT COUNT(*) AS total
@@ -969,12 +904,7 @@ function countUnfilteredScopeTracks(monitored: boolean | undefined, useTrackLibr
       ON catalog_edition.release_group_id = album.id
     JOIN Tracks catalog_track INDEXED BY idx_tracks_edition_recording
       ON catalog_track.album_edition_id = catalog_edition.id
-    WHERE album.artist_mbid IN (
-      SELECT artist.mbid
-      FROM ArtistMetadata artist
-      WHERE artist.mbid IS NOT NULL
-        AND ${buildLibraryArtistMonitoredExistsSql("artist")}
-    )
+    WHERE album.artist_mbid IN (${monitoredArtistMbidsSql})
       AND NOT EXISTS (
         SELECT 1
         FROM LibraryAlbums library_group
@@ -993,12 +923,25 @@ function countUnfilteredScopeTracks(monitored: boolean | undefined, useTrackLibr
 export function listTracks(input: ListTracksQuery): TracksListResponse {
   const where: string[] = [];
   const params: Array<string | number> = [];
-  const useTrackLibraryIndex = input.monitored === true && TrackLibraryIndexService.isReady();
 
   if (input.search) {
     const searchParam = `%${input.search}%`;
-    where.push("(track.title LIKE ? OR artist.name LIKE ? OR release_group.title LIKE ?)");
-    params.push(searchParam, searchParam, searchParam);
+    // TrackSearch holds library tracks only.
+    const titleQuery = input.monitored === true ? toFtsPrefixQuery(input.search) : null;
+    if (titleQuery) {
+      where.push(`track.id IN (
+        SELECT rowid FROM TrackSearch WHERE TrackSearch MATCH ?
+        UNION
+        SELECT album_track.track_id
+        FROM AlbumEditions album_edition
+        CROSS JOIN TrackLibraryIndex album_track ON album_track.album_edition_id = album_edition.id
+        WHERE album_edition.release_group_id IN (${albumsMatchingSearchSql})
+      )`);
+      params.push(titleQuery, searchParam, searchParam);
+    } else {
+      where.push(`(track.title LIKE ? OR release_group.id IN (${albumsMatchingSearchSql}))`);
+      params.push(searchParam, searchParam, searchParam);
+    }
   }
 
   if (input.downloaded !== undefined) {
@@ -1085,64 +1028,18 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
   const hasFilters = where.length > 0;
   const sort = normalizeSortField(input.sort);
   const dir = normalizeSortDirection(input.dir);
-  const orderBy = getTrackOrderBy(sort, dir);
+  const fromSql = getTrackFromSql(input.monitored, hasFilters ? null : sort);
+  const scope = input.monitored === true
+    ? []
+    : [input.monitored === false ? unmonitoredTrackScopePredicate : allTrackScopePredicate];
+  const conditions = [...scope, ...where];
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
-  // Choose the index-driving table to avoid materializing or sorting the whole
-  // catalog before LIMIT applies.
-  const driveFrom: "tracks" | "albums" | "trackLibraryIndex" =
-    sort === "releaseDate"
-      ? "albums"
-      : useTrackLibraryIndex
-        ? "trackLibraryIndex"
-        : "tracks";
-
-  const scopePredicates: string[] = [];
-  if (driveFrom !== "trackLibraryIndex") {
-    if (useTrackLibraryIndex) {
-      scopePredicates.push("EXISTS (SELECT 1 FROM TrackLibraryIndex tli WHERE tli.track_id = track.id)");
-    } else if (input.monitored === true) {
-      scopePredicates.push(monitoredTrackScopePredicate);
-    } else if (input.monitored === false) {
-      scopePredicates.push(unmonitoredTrackScopePredicate);
-    } else {
-      scopePredicates.push(`(${monitoredTrackScopePredicate} OR ${unmonitoredTrackScopePredicate})`);
-    }
-  }
-
-  const allWhere = [...scopePredicates, ...where];
-  const whereClause = allWhere.length > 0 ? `WHERE ${allWhere.join(" AND ")}` : "";
-
-  const candidateOrderBy = sort === "popularity"
-    ? ` ORDER BY MAX(
-          COALESCE(recording.popularity, 0),
-          COALESCE((
-            SELECT MAX(selected_track_item.popularity)
-            FROM AcquisitionPlanTracks popularity_plan_track
-            JOIN SelectedAcquisitionPlans popularity_plan
-              ON popularity_plan.id = popularity_plan_track.plan_id
-             AND popularity_plan.state = 'current'
-            JOIN ProviderTrackMatches popularity_match
-              ON popularity_match.id = popularity_plan_track.provider_track_match_id
-             AND popularity_match.match_state = 'accepted'
-            JOIN ProviderEditionMembers popularity_member
-              ON popularity_member.id = popularity_match.provider_edition_member_id
-            JOIN ProviderItems selected_track_item
-              ON selected_track_item.id = popularity_member.member_item_id
-            WHERE popularity_plan_track.track_id = track.id
-          ), 0)
-        ) ${dir}, COALESCE(artist.popularity, 0) ${dir}, track.mbid ASC`
-    : orderBy;
-
-  const candidateSql = useTrackLibraryIndex && !hasFilters
-    ? `${getTrackLibraryIndexCandidateSql(sort, dir)} LIMIT ? OFFSET ?`
-    : `
-    ${getTrackFromSql("track.id", whereClause, driveFrom)}
-    ${candidateOrderBy}
-    LIMIT ? OFFSET ?
-  `;
-  const candidateParams = [...params, input.limit, input.offset];
-  const candidates = db.prepare(candidateSql)
-    .all(...candidateParams) as Array<{ id: number }>;
+  const pageSql = input.monitored === true && !hasFilters
+    ? getLibraryPageSql(sort, dir)
+    : `SELECT track.id ${fromSql} ${whereClause} ${getTrackOrderBy(sort, dir)}`;
+  const candidates = db.prepare(`${pageSql} LIMIT ? OFFSET ?`)
+    .all(...params, input.limit, input.offset) as Array<{ id: number }>;
   const candidateIds = candidates.map((candidate) => candidate.id);
   const candidateMarks = candidateIds.map(() => "?").join(", ");
   const detailRows = candidateIds.length === 0 ? [] : db.prepare(`
@@ -1153,11 +1050,9 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
     .map((candidate) => detailById.get(candidate.id))
     .filter((row): row is TrackRow => row != null);
 
-  const total = !hasFilters
-    ? countUnfilteredScopeTracks(input.monitored, useTrackLibraryIndex)
-    : Number((db.prepare(`
-        ${getTrackFromSql("COUNT(*) as total", whereClause, useTrackLibraryIndex ? "trackLibraryIndex" : "tracks")}
-      `).get(...params) as { total: number }).total || 0);
+  const total = hasFilters
+    ? Number(db.prepare(`SELECT COUNT(*) ${fromSql} ${whereClause}`).pluck().get(...params))
+    : countUnfilteredScopeTracks(input.monitored);
 
   const items = hydrateTrackRows(rows);
 

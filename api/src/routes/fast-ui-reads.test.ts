@@ -24,7 +24,6 @@ const { ArtistQueryService } = await import("../services/music/artist-query-serv
 const { listTracks } = await import("../services/music/track-query-service.js");
 const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
 const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
-const { TrackLibraryIndexService } = await import("../services/music/track-library-index-service.js");
 
 test("LibraryFileCounters stays exact across TrackFiles insert, file_size update, and delete", () => {
   const before = db.prepare("SELECT file_count, total_size_bytes FROM LibraryFileCounters WHERE singleton_id = 1").get() as {
@@ -196,19 +195,11 @@ test("seeded scale fixture serves all S1 UI read paths accurately and under 300 
   assert.equal(unmatchedTotal, summary.unmatchedProviderArtists);
   assert.equal(unmatchedList.length, 50);
 
-  // 6. /api/v1/track (before and after TrackLibraryIndex)
-  const tTrackNoIdx = performance.now();
-  const tracksNoIdx = listTracks({ limit: 50, offset: 0, monitored: true, sort: "releaseDate", dir: "DESC" });
-  const trackNoIdxMs = performance.now() - tTrackNoIdx;
-  assert.ok(trackNoIdxMs < 300, `track (no idx) took ${trackNoIdxMs.toFixed(1)}ms`);
-  assert.equal(tracksNoIdx.items.length, 50);
-  assert.ok(tracksNoIdx.total > 0);
-
-  TrackLibraryIndexService.rebuild();
-  const tTrackIdx = performance.now();
-  const tracksIdx = listTracks({ limit: 50, offset: 0, monitored: true, sort: "releaseDate", dir: "DESC" });
-  const trackIdxMs = performance.now() - tTrackIdx;
-  assert.ok(trackIdxMs < 300, `track (with idx) took ${trackIdxMs.toFixed(1)}ms`);
-  assert.equal(tracksIdx.items.length, 50);
-  assert.equal(tracksIdx.total, tracksNoIdx.total);
+  // 6. /api/v1/track
+  const tTracks = performance.now();
+  const tracks = listTracks({ limit: 50, offset: 0, monitored: true, sort: "releaseDate", dir: "DESC" });
+  const tracksMs = performance.now() - tTracks;
+  assert.ok(tracksMs < 300, `track list took ${tracksMs.toFixed(1)}ms`);
+  assert.equal(tracks.items.length, 50);
+  assert.ok(tracks.total > 0);
 });

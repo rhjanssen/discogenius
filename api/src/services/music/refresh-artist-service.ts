@@ -1,3 +1,4 @@
+import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import pLimit from "p-limit";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
@@ -350,7 +351,7 @@ export class RefreshArtistService {
         const includeCredited = this.artistAllowsCreditedScope(artistMbid);
         const filtering = getConfigSection("filtering");
         const releaseGroups = db.prepare(`
-            SELECT DISTINCT
+            SELECT
                 rg.mbid,
                 rg.artist_mbid,
                 rg.primary_type,
@@ -361,13 +362,9 @@ export class RefreshArtistService {
                     SELECT 1 FROM TrackFiles tf WHERE tf.release_group_id = rg.id OR tf.canonical_release_group_mbid = rg.mbid
                 ) THEN 1 ELSE 0 END AS preserved
             FROM Albums rg
-            LEFT JOIN ArtistReleaseGroups scope
-              ON scope.release_group_mbid = rg.mbid
-             AND scope.artist_mbid = ?
-            WHERE rg.artist_mbid = ?
-               OR (? = 1 AND scope.artist_mbid = ?)
+            WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
             ORDER BY rg.mbid ASC
-        `).all(artistMbid, artistMbid, includeCredited ? 1 : 0, artistMbid) as Array<{
+        `).all(artistMbid, includeCredited ? 1 : 0, artistMbid) as Array<{
             mbid: string;
             artist_mbid: string;
             primary_type: string | null;
@@ -666,14 +663,9 @@ export class RefreshArtistService {
                       AND provider_item.provider = ?
                 ) AS last_match_attempt_at
             FROM Albums rg
-            LEFT JOIN ArtistReleaseGroups scope
-              ON scope.release_group_mbid = rg.mbid
-             AND scope.artist_mbid = ?
             LEFT JOIN ArtistMetadata owner ON owner.mbid = rg.artist_mbid
-            WHERE (
-                (? = 1 AND (rg.artist_mbid = ? OR (? = 1 AND scope.artist_mbid = ?)))
-                OR (? = 0 AND ? = 1 AND scope.artist_mbid = ? AND rg.artist_mbid != ?)
-              )
+            WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
+              AND (? = 1 OR rg.artist_mbid != ?)
               AND (
                 ? = 1
                 OR NOT EXISTS (
@@ -693,13 +685,9 @@ export class RefreshArtistService {
         `).all(
             provider.id,
             artistMbid,
-            includePrimaryUnmatched ? 1 : 0,
-            artistMbid,
             includeCredited ? 1 : 0,
             artistMbid,
             includePrimaryUnmatched ? 1 : 0,
-            includeCredited ? 1 : 0,
-            artistMbid,
             artistMbid,
             forceUpdate ? 1 : 0,
             provider.id,
@@ -2168,16 +2156,13 @@ export class RefreshArtistService {
                     SELECT 1 FROM LibraryAlbums la WHERE la.release_group_id = rg.id
                 ) THEN 1 ELSE 0 END AS monitored
             FROM Albums rg
-            LEFT JOIN ArtistReleaseGroups scope
-              ON scope.release_group_mbid = rg.mbid
-             AND scope.artist_mbid = ?
-            WHERE (rg.artist_mbid = ? OR (? = 1 AND scope.artist_mbid = ?))
+            WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
               AND (
                 ? = 1
                 OR ((rg.review_text IS NULL OR TRIM(rg.review_text) = '') AND rg.review_last_updated IS NULL)
               )
             ORDER BY rg.mbid
-        `).all(artistMbid, artistMbid, includeCredited ? 1 : 0, artistMbid, force ? 1 : 0) as Array<{
+        `).all(artistMbid, includeCredited ? 1 : 0, artistMbid, force ? 1 : 0) as Array<{
             mbid: string;
             artist_mbid: string;
             primary_type: string | null;

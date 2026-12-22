@@ -861,27 +861,16 @@ function collectImportCheck(): HealthCheckResult {
 
 function collectStatisticsCheck(): HealthCheckResult {
   try {
-    // Existence probes only. COUNT(*) and MAX(updated_at) scanned millions of
-    // projection rows on every health and status request.
-    const row = db.prepare(`
-      SELECT
-        EXISTS (SELECT 1 FROM TrackLibraryProjectionState) AS has_track_state,
-        EXISTS (SELECT 1 FROM ArtistStatistics) AS has_artist_statistics
-    `).get() as {
-      has_track_state: number;
-      has_artist_statistics: number;
-    };
-    const staleProjections = row.has_track_state ? [] : ["track-library"];
+    // An existence probe: COUNT(*) scanned every row on each health request.
     const details = {
-      staleProjections,
-      artistStatisticsPresent: Boolean(row.has_artist_statistics),
+      artistStatisticsPresent: Boolean(db.prepare("SELECT EXISTS (SELECT 1 FROM ArtistStatistics)").pluck().get()),
       dashboardSnapshotCache: "in-memory stale-while-revalidate; age is not persisted",
     };
 
     return {
       scope: "statistics.freshness",
       status: "ok",
-      message: "Library lists read membership tables; projection markers are optional",
+      message: "Library statistics are read from live tables",
       details,
     };
   } catch (error) {

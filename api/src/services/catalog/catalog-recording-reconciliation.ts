@@ -10,7 +10,7 @@ export const RECORDING_OWNERS = [
     ['ProviderTrackMatches','recording_id'], ['ProviderVideoMatches','recording_id'],
     ['RecordingArtistCredits','recording_id'], ['LibraryVideos','video_recording_id'],
     ['RecordingRelations','source_recording_id'], ['RecordingRelations','target_recording_id'],
-    ['ArtistTopTracks','recording_id'], ['TrackLibraryIndex','recording_id'],
+    ['ArtistTopTracks','recording_id'],
     ['CatalogRelationshipCredits','recording_id'], ['RecordingWorks','recording_id'],
 ] as const;
 
