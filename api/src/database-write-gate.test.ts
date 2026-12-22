@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { retrySqliteBusyAsync, retrySqliteBusySync, withSqliteWriteGate, withSqliteWriteGateAsyncForTests } from "./database.js";
+import { retrySqliteBusyAsync, retrySqliteBusySync, withSqliteWriteGateAsyncForTests } from "./database.js";
 
 test("withSqliteWriteGate serializes overlapping async writers", async () => {
   const order: string[] = [];

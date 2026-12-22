@@ -2038,13 +2038,6 @@ function planProviderVideoAudioRelations(
         };
 
         for (const relation of existing) {
-            let relationMethod = "";
-            try {
-                const parsed = JSON.parse(String(relation.relation_data || "{}"));
-                relationMethod = String(parsed?.method || "").trim();
-            } catch {
-                relationMethod = "";
-            }
             // Provider counterpart links are strong evidence, but the detailed
             // video title can arrive after the album row that created the link.
             // Revalidate every inferred relation so a self-OMV later identified
@@ -2265,79 +2258,6 @@ export class RefreshVideoService {
      */
     static linkCatalogVideoAudioRelations(artistMbid: string): Promise<number> {
         return linkUnrelatedCatalogVideosToAudio(artistMbid);
-    }
-
-    /**
-     * Fill missing video duration / release date / quality via the provider's
-     * getVideo hook (YouTube Music uses yt-dlp inside that adapter). Core never
-     * imports yt-dlp directly — unconfigured providers simply skip enrichment.
-     */
-    static async enrichVideoFactsFromProvider<T extends {
-        providerId: string;
-        title?: string;
-        duration?: number | null;
-        releaseDate?: string | null;
-        quality?: string | null;
-        cover?: string | null;
-        url?: string | null;
-    }>(
-        providerId: string,
-        items: T[],
-        options: { limit?: number } = {},
-    ): Promise<T[]> {
-        if (!items.length) return items;
-        const provider = (() => {
-            try {
-                return streamingProviderManager.getStreamingProvider(providerId);
-            } catch {
-                return null;
-            }
-        })();
-        if (!provider?.getVideo) return items;
-
-        const limitCount = Math.max(1, Math.min(options.limit ?? 40, 80));
-        const pLimit = (await import("p-limit")).default;
-        const limit = pLimit(4);
-        const targets = items.slice(0, limitCount);
-
-        await Promise.all(targets.map((item) => limit(async () => {
-            const needsEnrichment = item.duration == null
-                || !String(item.releaseDate || "").trim()
-                || !String(item.quality || "").trim()
-                // YouTube Music often returns bare titles; getVideo may restore
-                // lyric/live cut labels via oEmbed.
-                || parseVideoVariant(item.title) === "video";
-            if (!needsEnrichment) return;
-            try {
-                const detailed: ProviderVideo = await provider.getVideo!(String(item.providerId));
-                if (detailed.duration != null) item.duration = Number(detailed.duration);
-                if (!item.releaseDate && detailed.releaseDate) item.releaseDate = detailed.releaseDate;
-                if (!item.quality && detailed.quality) item.quality = detailed.quality;
-                if (!item.cover && detailed.cover) item.cover = detailed.cover;
-                if (!item.url && detailed.url) item.url = detailed.url;
-                if (detailed.title) {
-                    const currentVariant = parseVideoVariant(item.title);
-                    const detailedVariant = parseVideoVariant(detailed.title);
-                    if (
-                        !item.title
-                        || item.title === "Unknown Video"
-                        || (currentVariant === "video" && detailedVariant !== "video")
-                        || (detailedVariant !== "video"
-                            && preferredVideoVariant(currentVariant, detailedVariant) === detailedVariant
-                            && String(detailed.title).length > String(item.title || "").length)
-                    ) {
-                        item.title = detailed.title;
-                    }
-                }
-            } catch (error) {
-                console.warn(
-                    `[RefreshVideoService] getVideo enrich failed for ${providerId}:${item.providerId}:`,
-                    error,
-                );
-            }
-        })));
-
-        return items;
     }
 
     /**
@@ -2691,24 +2611,6 @@ export class RefreshVideoService {
                 deleteOrphanProviderOnlyVideoRecordings(normalized);
             }
         })();
-    }
-
-    /**
-     * Persist a public-catalog video selected by the sparse-provider resolver,
-     * then fold the provider-only shell into that catalog identity. The caller
-     * has already required a unique title, duration, and date winner.
-     */
-    static upsertVerifiedCatalogVideoTwin(
-        artistId: string,
-        video: any,
-        providerOnlyRecordingId: number,
-    ): number | null {
-        return this.upsertVerifiedCatalogVideoTwins(artistId, [{ video, providerOnlyRecordingId }]) > 0
-            ? getAcceptedProviderVideoRecordingId(
-                String(video.provider || video._provider || "youtube-music"),
-                String(nullableText(video.provider_id) ?? nullableText(video.providerId)),
-            )
-            : null;
     }
 
     /**

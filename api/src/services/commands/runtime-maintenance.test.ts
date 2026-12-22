@@ -120,11 +120,8 @@ test("cancel stops Housekeeping within one batch and marks command cancelled", a
   const id = CommandQueueManager.push(CommandNames.Housekeeping, {});
   const job = CommandQueueManager.claimForExecution(id, "cancel-test-worker", 60_000)!;
 
-  let progressReported = 0;
   const ctx = {
-    updateCommandDescription: (_job: any, options: { progress?: number; description?: string }) => {
-      if (options.progress !== undefined) progressReported = options.progress;
-    },
+    updateCommandDescription: () => {},
     formatArtistPhaseDescription: () => "",
     formatWorkflowCommandLabel: () => "",
     resolveArtistLabel: () => "",

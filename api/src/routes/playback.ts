@@ -23,7 +23,6 @@ import {
 import { materializeSegmentedPlayback, parsePlaybackRange } from "../services/music/segmented-playback-cache.js";
 import { normalizePlaybackQuality } from "../services/music/playback-quality.js";
 import { isKnownProviderVideoOffer, resolvePreferredVideoOffer, resolveVideoOfferForProvider } from "../services/music/video-offer-resolver.js";
-import { db } from "../database.js";
 import { fetchPublicHttpUrl } from "../security/outbound-http.js";
 import {
     getPlaybackSigningSecret,

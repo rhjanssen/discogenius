@@ -707,12 +707,4 @@ export async function pollTidalDeviceLogin(): Promise<{
         user: token.user || null,
     };
 }
-
-export function getTidalAuthStatus() {
-    return {
-        activeDeviceLogin,
-    };
-}
-
-export const TIDAL_TV_CLIENT_ID = getTidalAuthClientConfig().clientId;
 export { TIDAL_AUTH_TOKEN_FILE };

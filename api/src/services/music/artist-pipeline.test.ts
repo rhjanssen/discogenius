@@ -16,13 +16,11 @@ let curationModule: typeof import("./curation-service.js");
 let downloadMissingModule: typeof import("./download-missing-service.js");
 let eventsModule: typeof import("../commands/app-events.js");
 let listenerModule: typeof import("./curation.listener.js");
-let commandNamesModule: typeof import("../commands/command-names.js");
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
   eventsModule = await import("../commands/app-events.js");
-  commandNamesModule = await import("../commands/command-names.js");
   listenerModule = await import("./curation.listener.js");
   listenerModule.initCurationListeners();
 

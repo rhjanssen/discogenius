@@ -47,14 +47,6 @@ export function expectOptionalString(value: unknown, label: string): string | un
   return expectString(value, label);
 }
 
-export function expectOptionalIdentifierString(value: unknown, label: string): string | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  return expectIdentifierString(value, label);
-}
-
 export function expectNullableString(value: unknown, label: string): string | null | undefined {
   if (value === undefined) {
     return undefined;

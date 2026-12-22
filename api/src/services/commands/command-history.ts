@@ -689,25 +689,6 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
     };
 };
 
-const sortJobsByTriggerThenTimeDesc = (jobs: CommandModel[]) => {
-    return jobs.sort((left, right) => {
-        const leftTrigger = left.trigger ?? CommandTrigger.Unspecified;
-        const rightTrigger = right.trigger ?? CommandTrigger.Unspecified;
-        if (leftTrigger !== rightTrigger) return rightTrigger - leftTrigger;
-
-        const leftTime = parseSqliteDate(left.created_at) || 0;
-        const rightTime = parseSqliteDate(right.created_at) || 0;
-        return rightTime - leftTime;
-    });
-};
-
-export function getActiveCommands(limit: number = 100) {
-    const activeJobs = CommandQueueManager.all("%", "started", limit);
-    return sortJobsByTriggerThenTimeDesc(activeJobs)
-        .slice(0, limit)
-        .map((job) => mapJob(job));
-}
-
 export function getCommandHistory(limit: number = 50, offset: number = 0) {
     return CommandQueueManager.getHistory(limit, offset).map((job) => mapJob(job));
 }

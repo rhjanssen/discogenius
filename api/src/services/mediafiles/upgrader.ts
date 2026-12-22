@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { db } from "../../database.js";
 import { Config } from "../config/config.js";
 import {CommandNames} from "../commands/command-names.js";
-import { type DownloadTrackOffer, type DownloadAlbumCommand, type DownloadTrackCommand } from "../commands/command-bodies.js";
+import { type DownloadTrackOffer } from "../commands/command-bodies.js";
 import { updateAlbumDownloadStatus } from "../download/download-state.js";
 import { downloadProcessor } from "../download/download-processor.js";
 import { DownloadWaitQueue, isSpatialQualityOrOffer } from "../download/download-wait-queue.js";

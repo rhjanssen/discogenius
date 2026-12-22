@@ -627,7 +627,6 @@ test("replaying named albums (Herman Brood and Van Dik Hout) with remaining unav
       const trackIdStr = !inLibrary
         ? tc.unavailableTrackIds[i - tc.inLibraryCount - 1]
         : String(1440897000 + i);
-      const isUnavailable = !inLibrary;
       const trackId = tc.commandId * 100 + i;
       const recordingId = tc.commandId * 100 + i;
       const trackMbid = `track-${tc.commandId}-${i}`;

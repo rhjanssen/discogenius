@@ -4,7 +4,7 @@ import * as mm from "music-metadata";
 import { probeMediaDuration } from "./audioUtils.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import type { library_root } from "../config/naming.js";
-import type { AutoImportedGroupSummary, ImportCandidate, LocalFile, LocalGroup } from "./import-types.js";
+import type { LocalFile, LocalGroup } from "./import-types.js";
 
 export const SUPPORTED_IMPORT_EXTENSIONS = new Set([
     ".mp3", ".flac", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".alac", ".aiff",
@@ -223,50 +223,6 @@ function deriveCommonTags(files: LocalFile[], groupPath: string, rootPath: strin
         artist: artistTop,
         album: albumTop,
         year: yearTop,
-    };
-}
-
-export function getTopLevelImportFolder(group: LocalGroup): string {
-    const relativeGroupPath = path.relative(group.rootPath, group.path);
-    const segments = relativeGroupPath.split(path.sep).filter(Boolean);
-    return segments[0] || path.basename(group.path);
-}
-
-export function summarizeAutoImportedCandidate(candidate: ImportCandidate): AutoImportedGroupSummary | null {
-    const match = candidate.matches[0];
-    if (!match) {
-        return null;
-    }
-
-    const artistId =
-        match.item?.artist_id?.toString?.()
-        ?? match.item?.artist?.id?.toString?.()
-        ?? match.item?.artists?.[0]?.id?.toString?.()
-        ?? null;
-    const artistName =
-        match.item?.artist_name
-        ?? match.item?.artist?.name
-        ?? match.item?.artists?.[0]?.name
-        ?? null;
-    const itemId =
-        match.item?.id?.toString?.()
-        ?? match.item?.provider_id?.toString?.()
-        ?? null;
-
-    if (!artistId || !artistName || !itemId) {
-        return null;
-    }
-
-    return {
-        folderName: getTopLevelImportFolder(candidate.group),
-        groupPath: candidate.group.path,
-        artistId,
-        artistName,
-        albumId: match.itemType === "album"
-            ? itemId
-            : (match.item?.album_id?.toString?.() ?? null),
-        albumTitle: match.item?.title ?? "Unknown",
-        itemType: match.itemType,
     };
 }
 

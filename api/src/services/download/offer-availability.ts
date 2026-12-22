@@ -232,8 +232,6 @@ export function recordRepeatedOfferFailure(
   }
 
   const provider = String(input.provider || "").trim().toLowerCase();
-  const entityType = normalizeOfferEntityType(input.entityType);
-  const providerId = String(input.providerId || "").trim();
   const classified = classifyRepeatableOfferFailure(input.error, provider);
   if (!classified) {
     return { count: 0, markedUnavailable: false, signature: null, thresholdReached: false };

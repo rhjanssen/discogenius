@@ -27,7 +27,7 @@ import {
     getCommandDefinition,
     getCommandTypesForQueueCategory,
     type CommandDefinition,
-    type CommandQueueCategory,
+    
 } from './command-registry.js';
 import type { CommandBodyCommon } from './command-bodies.js';
 
@@ -252,66 +252,6 @@ export class CommandManager {
                 ...hydrated,
                 definition: this.getDefinition(jobType),
             }];
-        });
-    }
-
-    /**
-     * Cancel all commands of a specific category
-     */
-    static cancelByCategory(category: CommandQueueCategory): number {
-        const jobTypes = getCommandTypesForQueueCategory(category);
-        if (jobTypes.length === 0) {
-            return 0;
-        }
-
-        const placeholders = jobTypes.map(() => '?').join(', ');
-
-        const result = db.prepare(`
-            UPDATE commands 
-            SET status = 'cancelled', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-            WHERE status = 'queued' AND name IN (${placeholders})
-        `).run(...jobTypes);
-
-        return result.changes;
-    }
-
-    /**
-     * Clean up old completed/cancelled jobs
-     */
-    static cleanupOldJobs(olderThanDays: number = 7): number {
-        const cutoffDate = new Date();
-        cutoffDate.setDate(cutoffDate.getDate() - olderThanDays);
-
-        const result = db.prepare(`
-            DELETE FROM commands 
-            WHERE status IN ('completed', 'cancelled') 
-            AND completed_at < ?
-        `).run(cutoffDate.toISOString());
-
-        return result.changes;
-    }
-
-    /**
-     * Get download history (completed downloads)
-     */
-    static getDownloadHistory(limit: number = 50): CommandModel[] {
-        const jobs = db.prepare(`
-            SELECT * FROM commands 
-            WHERE name LIKE 'Download%' AND status IN ('completed', 'failed')
-            ORDER BY completed_at DESC
-            LIMIT ?
-        `).all(limit) as any[];
-
-        return jobs.flatMap((job) => {
-            if (!isCommandName(job.name)) {
-                return [];
-            }
-
-            return [{
-                ...job,
-                type: job.name,
-                payload: JSON.parse(job.payload || '{}'),
-            } as CommandModel];
         });
     }
 }

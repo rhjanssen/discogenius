@@ -43,16 +43,6 @@ export interface ArtistPipelineResult {
 }
 
 export class ArtistPipelineService {
-    static async executeArtistIntake(
-        artistId: string,
-        options: Partial<ExecuteArtistPipelineOptions> = {},
-    ): Promise<ArtistPipelineResult> {
-        return this.executePipeline({
-            artistId,
-            workflow: "monitoring-intake",
-            ...options,
-        });
-    }
 
     static async executePipeline(options: ExecuteArtistPipelineOptions): Promise<ArtistPipelineResult> {
         const timer = new PhaseTimer();

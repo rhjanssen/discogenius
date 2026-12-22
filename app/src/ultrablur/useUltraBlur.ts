@@ -103,32 +103,3 @@ export function useUltraBlur({ imageUrl }: UseUltraBlurOptions = {}): UseUltraBl
 
   return { colors, isLoading, error };
 }
-
-export function clearUltraBlurCache() {
-  colorCache.clear();
-}
-
-export async function precacheUltraBlurColors(imageUrls: string[]): Promise<void> {
-  await Promise.all(
-    imageUrls
-      .filter((url) => url && !colorCache.has(cacheKey(url)))
-      .map(
-        (url) =>
-          new Promise<void>((resolve) => {
-            const loadUrl = ultrablurSourceUrl(url);
-            const img = new Image();
-            img.crossOrigin = "anonymous";
-            img.onload = () => {
-              const extracted = extractUltraBlurColorsFromImage(img);
-              if (extracted) {
-                colorCache.set(cacheKey(url), extracted);
-                colorCache.set(cacheKey(loadUrl), extracted);
-              }
-              resolve();
-            };
-            img.onerror = () => resolve();
-            img.src = loadUrl;
-          }),
-      ),
-  );
-}

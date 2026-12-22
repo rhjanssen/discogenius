@@ -1312,7 +1312,7 @@ export class DiskScanService {
             await withSqliteWriteGate(() => clearUnmappedFilesForKnownPaths(batch), "scan:clear-unmapped");
         };
 
-        for (const { key, dir, rootPath, allFiles } of scanTargets) {
+        for (const { key, rootPath, allFiles } of scanTargets) {
             if (!rootPath) continue;
 
             const filesByDir = new Map<string, string[]>();

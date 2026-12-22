@@ -192,10 +192,6 @@ export function joinCappedFileName(relativePath: string, extension: string): str
   return path.join(dir, capped);
 }
 
-export function pathComponentByteLength(component: string): number {
-  return utf8ByteLength(component);
-}
-
 export function describeOverlongPathComponents(filePath: string): string[] {
   return filePath
     .split(/[\\/]+/g)
@@ -215,14 +211,6 @@ function displayLocaleArtistTokenName(name: string, mbid?: string | null): strin
     ...getArtistNameTranslationOptions(),
     enabled: true,
   }).name;
-}
-
-function toCleanText(input: string): string {
-  return cleanTitle(input);
-}
-
-function toNameThe(input: string): string {
-  return titleThe(input);
 }
 
 function normalizeTokenName(input: string): string {
@@ -1303,10 +1291,6 @@ export function renderRelativePath(template: string, context: NamingContext): st
 
 export function renderFileStem(template: string, context: NamingContext): string {
   return capPathComponent(cleanPathSegment(cleanupRendered(renderTokens(template, context))));
-}
-
-export function getLibraryRootPath(libraryPath: string, root: library_root): string {
-  return path.join(libraryPath, root);
 }
 
 /**

@@ -2439,7 +2439,7 @@ test("checkUpgrades album upgrade enqueued from new winning plan carries that wi
     quality: "hires-lossless",
     position: 1,
   });
-  const planInfo2 = seedPlanForEdition({
+  seedPlanForEdition({
     provider: "apple-music",
     providerReleaseId: "album-apple-winner-1",
     providerTrackId: "track-apple-winner-2",
@@ -2449,7 +2449,7 @@ test("checkUpgrades album upgrade enqueued from new winning plan carries that wi
     quality: "hires-lossless",
     position: 2,
   });
-  const planInfo3 = seedPlanForEdition({
+  seedPlanForEdition({
     provider: "apple-music",
     providerReleaseId: "album-apple-winner-1",
     providerTrackId: "track-apple-winner-3",

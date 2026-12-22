@@ -88,7 +88,6 @@ test("unmapped AcoustID identification returns every canonical Track occurrence 
   const repository = { findById: (id: number) => id === file.id ? file : undefined };
   const service = new serviceModule.UnmappedFilesService(
     repository as any,
-    {} as any,
     async () => ({
       status: "matched",
       fingerprint: "fingerprint",

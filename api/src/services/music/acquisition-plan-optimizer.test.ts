@@ -301,17 +301,8 @@ test("MAX ranks the standard+deluxe composite above the lossless single source",
   assert.deepEqual(best.sourceIds.slice().sort((a, b) => a - b), [10, 20]);
   assert.equal(best.qualityTier, "hires-lossless");
   assert.ok(
-    plans.every((plan) => plan.sourceIds.every((id) => {
-      const providers = new Set(
-        [10, 20, 30].includes(id)
-          ? [id === 30 ? "apple-music" : "tidal"]
-          : [],
-      );
-      // Every plan is mono-provider: all of its source ids map to one provider.
-      const planProvider = plan.provider;
-      return plan.sourceIds.every((sourceId) =>
-        (sourceId === 30 ? "apple-music" : "tidal") === planProvider);
-    })),
+    plans.every((plan) => plan.sourceIds.every((sourceId) =>
+      (sourceId === 30 ? "apple-music" : "tidal") === plan.provider)),
     "no plan may mix TIDAL and Apple Music sources",
   );
   const multiProvider = plans.filter((plan) => {

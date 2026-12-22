@@ -16,7 +16,6 @@ let materializationModule: typeof import("./media-cover-materialization.js");
 let configModule: typeof import("../config/config.js");
 let audioTagServiceModule: typeof import("../mediafiles/audio-tag-service.js");
 let providerModule: typeof import("../providers/index.js");
-let libraryBackfillModule: typeof import("../mediafiles/library-metadata-backfill.js");
 const originalFetch = globalThis.fetch;
 
 // Helper to create visually different JPEG buffers and calculate sha256
@@ -49,10 +48,8 @@ const MANUAL_ARTWORK_D = createTestJpeg(1200, 1200, 255, 255, 0); // Yellow (Man
 const EDITION_2_ARTWORK_E = createTestJpeg(1200, 1200, 255, 0, 255); // Magenta (Edition 2 Art E)
 
 const HASH_A = sha256(ALBUM_ARTWORK_A);
-const HASH_B = sha256(SINGLE_ARTWORK_B);
 const HASH_C = sha256(PROVIDER_ARTWORK_C);
 const HASH_D = sha256(MANUAL_ARTWORK_D);
-const HASH_E = sha256(EDITION_2_ARTWORK_E);
 const CAA_ARTWORK_F = createTestJpeg(1200, 1200, 0, 255, 255); // Cyan (Cover Art Archive front F)
 const HASH_F = sha256(CAA_ARTWORK_F);
 
@@ -64,7 +61,6 @@ before(async () => {
   materializationModule = await import("./media-cover-materialization.js");
   audioTagServiceModule = await import("../mediafiles/audio-tag-service.js");
   providerModule = await import("../providers/index.js");
-  libraryBackfillModule = await import("../mediafiles/library-metadata-backfill.js");
 
   configModule.updateConfig("metadata", {
     artwork_preference: "provider",
@@ -486,7 +482,6 @@ test("provider-preference-selects-owner-provider-at-refresh", async () => {
 });
 
 test("preference-change-requires-artwork-refresh", async () => {
-  const db = dbModule.db;
   const mbid = "rg-pref-change-offline";
   const cacheFolder = path.join(tempDir, "media-cover", "Albums", mbid);
   fs.mkdirSync(cacheFolder, { recursive: true });

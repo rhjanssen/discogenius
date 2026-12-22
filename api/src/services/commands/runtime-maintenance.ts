@@ -3,7 +3,7 @@ import os from "os";
 import path from "path";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { invalidateAllDownloadState } from "../download/download-state.js";
-import { Config, CONFIG_DIR } from "../config/config.js";
+import { Config } from "../config/config.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
 import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
 import { releaseUnconfirmedDownloadUnavailability } from "../download/offer-availability.js";

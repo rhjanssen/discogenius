@@ -95,17 +95,6 @@ function chunked<T>(items: readonly T[], size: number): T[][] {
   return batches;
 }
 
-function emptyCurationResult(): LibraryCurationResult {
-  return {
-    representativeEditionIdByReleaseGroup: new Map(),
-    supplementalEditionIds: [],
-    selectedEditionIds: [],
-    selectedReleaseGroupIds: [],
-    attainableUnitIds: new Set(),
-    decisions: [],
-  };
-}
-
 function releaseTypeRankFor(primaryType: string | null): number {
   switch (String(primaryType || "").trim().toLowerCase()) {
     case "album":
@@ -1081,14 +1070,4 @@ function replacementTitleFor(
     if (!best || overlap > best.overlap) best = { title, overlap };
   }
   return best?.title ?? null;
-}
-
-function parseStringArray(json: string | null | undefined): string[] {
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
-  } catch {
-    return [];
-  }
 }

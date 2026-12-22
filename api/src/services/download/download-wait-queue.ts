@@ -561,30 +561,6 @@ export class DownloadWaitQueue {
     notifyQueueChanged();
   }
 
-  static enqueueMany(inputs: readonly DownloadWaitEnqueueInput[]): {
-    ids: number[];
-    created: number;
-  } {
-    if (inputs.length === 0) {
-      return { ids: [], created: 0 };
-    }
-
-    const ids: number[] = [];
-    let created = 0;
-    const tx = db.transaction(() => {
-      for (const input of inputs) {
-        const result = this.enqueue(input);
-        ids.push(result.id);
-        if (result.created) created += 1;
-      }
-    });
-    tx();
-    if (created > 0) {
-      notifyQueueChanged();
-    }
-    return { ids, created };
-  }
-
   static remove(id: number): DownloadWaitRow | null {
     const row = this.get(id);
     if (!row) return null;

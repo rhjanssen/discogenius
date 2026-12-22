@@ -6,7 +6,6 @@ import {
     invalidateReleaseGroupDownloadStatus,
     updateArtistDownloadStatus,
 } from "../download/download-state.js";
-import { CurationService } from "./curation-service.js";
 import {CommandNames} from "../commands/command-names.js";
 import {CommandQueueManager} from "../commands/command-queue-manager.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";

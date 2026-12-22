@@ -276,32 +276,3 @@ function waitingCoverage(
   if (!row || row.total === 0) return null;
   return { total: row.total, covered: Number(row.covered || 0) };
 }
-
-export function editionDecisionLabel(
-  db: Database.Database,
-  libraryId: number,
-  releaseGroupId: number,
-  editionId: number,
-  monitored: boolean,
-  selectionMode: "auto" | "manual",
-  albumLocked: boolean,
-): string | null {
-  if (monitored && (selectionMode === "manual" || albumLocked)) return "Chosen by you";
-  const excludedEdition = db.prepare(`
-    SELECT 1 FROM LibraryUserExclusions
-    WHERE library_id = ? AND (edition_id = ? OR (release_group_id = ? AND edition_id IS NULL))
-    LIMIT 1
-  `).get(libraryId, editionId, releaseGroupId);
-  if (!monitored && excludedEdition) return "Unmonitored by you";
-  const curationOn = getConfigSection("filtering").enable_redundancy_filter !== false;
-  if (!monitored && curationOn) {
-    const replaced = db.prepare(`
-      SELECT replacement_title FROM LibraryCurationOutcomes
-      WHERE library_id = ? AND release_group_id = ? AND outcome = 'replaced'
-    `).get(libraryId, releaseGroupId) as { replacement_title: string | null } | undefined;
-    if (replaced?.replacement_title) {
-      return `Unmonitored by curation: replaced by ${replaced.replacement_title}`;
-    }
-  }
-  return null;
-}

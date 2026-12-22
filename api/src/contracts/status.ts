@@ -174,24 +174,6 @@ export interface DownloadProgressContract {
   sizeleft?: number;
 }
 
-export interface DownloadStartedEventContract {
-  jobId: number;
-  providerId: string;
-  type: DownloadContentTypeContract;
-  quality?: string | null;
-  title?: string;
-  artist?: string;
-  cover?: string | null;
-}
-
-export interface DownloadCompletedEventContract extends DownloadStartedEventContract {
-  path?: string;
-}
-
-export interface DownloadFailedEventContract extends DownloadStartedEventContract {
-  error: string;
-}
-
 export interface ActivityJobContract {
   id: number | string;
   type: string;
@@ -521,81 +503,6 @@ export function parseActivityListResponseContract(value: unknown): ActivityListR
     limit: expectNumber(record.limit, "activityList.limit"),
     offset: expectNumber(record.offset, "activityList.offset"),
     hasMore: expectBoolean(record.hasMore, "activityList.hasMore"),
-  };
-}
-
-export function parseDownloadProgressContract(value: unknown): DownloadProgressContract {
-  const record = expectRecord(value, "downloadProgress");
-  const type = expectString(record.type, "downloadProgress.type");
-  const trackStatus = expectOptionalString(record.trackStatus, "downloadProgress.trackStatus");
-  const state = expectOptionalString(record.state, "downloadProgress.state");
-
-  return {
-    jobId: expectNumber(record.jobId, "downloadProgress.jobId"),
-    providerId: expectIdentifierString(record.providerId, "downloadProgress.providerId"),
-    type: type as DownloadContentTypeContract,
-    quality: expectNullableString(record.quality, "downloadProgress.quality"),
-    title: expectOptionalString(record.title, "downloadProgress.title"),
-    artist: expectOptionalString(record.artist, "downloadProgress.artist"),
-    cover: expectNullableString(record.cover, "downloadProgress.cover"),
-    progress: record.progress == null
-      ? null
-      : expectOptionalNumber(record.progress, "downloadProgress.progress") ?? null,
-    speed: expectOptionalString(record.speed, "downloadProgress.speed"),
-    eta: expectOptionalString(record.eta, "downloadProgress.eta"),
-    currentFile: expectOptionalString(record.currentFile, "downloadProgress.currentFile"),
-    totalFiles: expectOptionalNumber(record.totalFiles, "downloadProgress.totalFiles"),
-    currentFileNum: expectOptionalNumber(record.currentFileNum, "downloadProgress.currentFileNum"),
-    currentTrack: expectOptionalString(record.currentTrack, "downloadProgress.currentTrack"),
-    currentProviderTrackId: expectOptionalString(record.currentProviderTrackId, "downloadProgress.currentProviderTrackId"),
-    currentTrackNum: expectOptionalNumber(record.currentTrackNum, "downloadProgress.currentTrackNum"),
-    currentVolumeNum: expectOptionalNumber(record.currentVolumeNum, "downloadProgress.currentVolumeNum"),
-    trackProgress: expectOptionalNumber(record.trackProgress, "downloadProgress.trackProgress"),
-    trackStatus: trackStatus as DownloadTrackStatusContract | undefined,
-    statusMessage: expectOptionalString(record.statusMessage, "downloadProgress.statusMessage"),
-    state: state as DownloadStateContract | undefined,
-    tracks: record.tracks === undefined
-      ? undefined
-      : expectArray(record.tracks, "downloadProgress.tracks", (item, index) =>
-        parseDownloadTrackProgressContract(item, index, "downloadProgress.tracks")),
-    size: expectOptionalNumber(record.size, "downloadProgress.size"),
-    sizeleft: expectOptionalNumber(record.sizeleft, "downloadProgress.sizeleft"),
-  };
-}
-
-function parseDownloadStartedBase(value: unknown, label: string): DownloadStartedEventContract {
-  const record = expectRecord(value, label);
-  const type = expectString(record.type, `${label}.type`);
-  return {
-    jobId: expectNumber(record.jobId, `${label}.jobId`),
-    providerId: expectIdentifierString(record.providerId, `${label}.providerId`),
-    type: type as DownloadContentTypeContract,
-    quality: expectNullableString(record.quality, `${label}.quality`),
-    title: expectOptionalString(record.title, `${label}.title`),
-    artist: expectOptionalString(record.artist, `${label}.artist`),
-    cover: expectNullableString(record.cover, `${label}.cover`),
-  };
-}
-
-export function parseDownloadStartedEventContract(value: unknown): DownloadStartedEventContract {
-  return parseDownloadStartedBase(value, "downloadStarted");
-}
-
-export function parseDownloadCompletedEventContract(value: unknown): DownloadCompletedEventContract {
-  const parsed = parseDownloadStartedBase(value, "downloadCompleted");
-  const record = expectRecord(value, "downloadCompleted");
-  return {
-    ...parsed,
-    path: expectOptionalString(record.path, "downloadCompleted.path"),
-  };
-}
-
-export function parseDownloadFailedEventContract(value: unknown): DownloadFailedEventContract {
-  const parsed = parseDownloadStartedBase(value, "downloadFailed");
-  const record = expectRecord(value, "downloadFailed");
-  return {
-    ...parsed,
-    error: expectString(record.error, "downloadFailed.error"),
   };
 }
 

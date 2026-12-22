@@ -16,7 +16,6 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let artistQueryModule: typeof import("./artist-query-service.js");
-let mediaCoverServiceModule: typeof import("../metadata/media-cover-service.js");
 let servarrMetadataModule: typeof import("../metadata/servarr-metadata.js");
 let artistStatisticsModule: typeof import("./artist-statistics-service.js");
 let artistTopTrackModule: typeof import("./artist-top-track-service.js");
@@ -26,7 +25,6 @@ before(async () => {
   dbModule.initDatabase();
   enableVideoLibraryForTests(dbModule.db);
   artistQueryModule = await import("./artist-query-service.js");
-  mediaCoverServiceModule = await import("../metadata/media-cover-service.js");
   servarrMetadataModule = await import("../metadata/servarr-metadata.js");
   artistStatisticsModule = await import("./artist-statistics-service.js");
   artistTopTrackModule = await import("./artist-top-track-service.js");

@@ -30,7 +30,6 @@ import type { ProviderImportSelection } from "../../services/providers/streaming
 import { servarrMetadata, type LidarrArtist } from "../../services/metadata/servarr-metadata.js";
 import { catalogProviderRegistry } from "../../services/catalog/index.js";
 import { registerMediaCoverProxyUrl, resolveMediaCoverProxyUrl } from "../../services/metadata/media-cover-service.js";
-import { RefreshArtistService } from "../../services/music/refresh-artist-service.js";
 import {
   getObjectBody,
   getOptionalBoolean,

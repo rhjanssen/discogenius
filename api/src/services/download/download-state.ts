@@ -469,16 +469,6 @@ export function countDownloadedTracks(): number {
   return Number(row?.count || 0);
 }
 
-export function countDownloadedVideos(): number {
-  const row = db.prepare(`
-    SELECT COUNT(*) AS count
-    FROM TrackFiles
-    WHERE file_class = 'video'
-  `).get() as { count: number } | undefined;
-
-  return Number(row?.count || 0);
-}
-
 export function countDownloadedManagedArtists(): number {
   const completionPredicate = buildArtistCompletionPredicate("a");
   const rows = db.prepare(`

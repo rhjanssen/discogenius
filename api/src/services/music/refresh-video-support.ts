@@ -505,17 +505,3 @@ export function preferredMergedVideoTitle(titleA: string, titleB: string): strin
     }
     return displayA || displayB || titleA;
 }
-
-export function videoCoreTitle(title: string): string {
-    return videoComparableTitle(String(title || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " "));
-}
-
-export function resolveCompareVariant(
-    title: string,
-    storedVariant?: VideoVariant | string | null,
-): VideoVariant {
-    if (storedVariant != null && String(storedVariant).trim()) {
-        return normalizeVideoVariant(storedVariant);
-    }
-    return videoVariantClass(title);
-}

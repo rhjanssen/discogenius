@@ -6,7 +6,6 @@ import {
 } from "@/pages/album/editionDisplay";
 import type { ProviderQualityOffer } from "@/components/ui/ProviderQualityPill";
 import {
-  acquisitionPlanDisplayQuality,
   formatAcquisitionPlanCoverageSummary,
 } from "@/utils/acquisitionPlanCoverage";
 import type { ReleaseGroupAvailability } from "@/hooks/useAlbumPage";
@@ -175,44 +174,6 @@ export function planSourceOffers(
     const rightPrimary = right.providerEditionMatchId === plan.primaryProviderEditionMatchId ? 0 : 1;
     return leftPrimary - rightPrimary;
   });
-}
-
-export function planToQualityOffer(
-  plan: AvailabilityPlan,
-  release: AvailabilityRelease,
-  library: AvailabilityLibrary,
-): ProviderQualityOffer {
-  const slot = librarySlot(library);
-  const ordered = planSourceOffers(plan, release);
-  const albumIds = ordered
-    .map((offer) => String(offer.providerId || "").trim())
-    .filter(Boolean);
-  const primary = ordered[0];
-  const isComposite = plan.composition === "composite" || albumIds.length > 1;
-  return {
-    slot,
-    planKey: plan.planKey,
-    quality: acquisitionPlanDisplayQuality(plan),
-    provider: plan.provider,
-    matchStatus: "verified",
-    matchKind: isComposite ? "composite" : "direct",
-    coverageSummary: formatAcquisitionPlanCoverageSummary({
-      composition: isComposite ? "composite" : "single_source",
-      relation: primary?.relation ?? null,
-      coverage: plan.coverage,
-      targetTrackCount: plan.targetTrackCount,
-    }),
-    providerAlbumId: albumIds.join(";"),
-    providerAlbumIds: albumIds,
-    providerUrl: primary?.providerUrl ?? null,
-    selectedReleaseMbid: release.mbid,
-    explicit: plan.explicitContent === "explicit"
-      ? true
-      : plan.explicitContent === "clean"
-        ? false
-        : null,
-    available: plan.state !== "unavailable" && plan.state !== "failed",
-  };
 }
 
 export function bestOfferViewsForLibrary(

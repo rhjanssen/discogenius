@@ -1,5 +1,3 @@
-import type { FilteringConfig } from "./config.js";
-import { getMusicBrainzReleaseGroupIncludeDecision } from "../metadata/musicbrainz-release-group-filter.js";
 
 export type MonitoringPassWorkflow = "full-cycle" | "curation-cycle" | "root-scan-cycle";
 
@@ -26,45 +24,6 @@ export function normalizeArtistIds(artistIds?: string[]) {
 
     const normalized = artistIds.map((value) => String(value).trim()).filter(Boolean);
     return normalized.length > 0 ? normalized : [];
-}
-
-/**
- * Get MusicBrainz-style secondary type from module and title.
- */
-export function getMbSecondary(module: string | undefined, title: string = ""): string | null {
-    const mod = (module || "").toUpperCase();
-
-    if (mod.includes("COMPILATION")) return "compilation";
-    if (mod.includes("LIVE")) return "live";
-
-    const lowerTitle = (title || "").toLowerCase();
-
-    if (lowerTitle.includes("soundtrack") || lowerTitle.includes("o.s.t.") || lowerTitle.includes("original score")) return "soundtrack";
-    if (lowerTitle.includes("remix") || lowerTitle.includes("remixed") || lowerTitle.includes("remixes")) return "remix";
-    if (lowerTitle.includes("live at") || lowerTitle.includes("live from") || lowerTitle.includes("in concert") || lowerTitle.includes("(live)")) return "live";
-    if (lowerTitle.includes("greatest hits") || lowerTitle.includes("best of") || lowerTitle.includes("anthology")) return "compilation";
-
-    return null;
-}
-
-/**
- * Determine if an album should be included based on MusicBrainz-style types and filtering config.
- */
-export function getIncludeDecision(
-    albumType: string | null | undefined,
-    filteringConfig: FilteringConfig,
-    module?: string,
-    title?: string,
-): { include: boolean; reason: string | null } {
-    if ((module || "").toUpperCase().includes("APPEARS_ON")) {
-        return { include: false, reason: "provider_appears_on_excluded" };
-    }
-
-    const mbSecondary = getMbSecondary(module, title || "");
-    return getMusicBrainzReleaseGroupIncludeDecision({
-        primary_type: albumType || "album",
-        secondary_types: mbSecondary ? [mbSecondary] : [],
-    }, filteringConfig);
 }
 
 export function parseScheduledTaskTime(raw?: string | null): number | null {

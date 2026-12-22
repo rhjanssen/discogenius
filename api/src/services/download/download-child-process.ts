@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type SpawnOptions, type ChildProcess } from "node:child_process";
+import { spawn, execFileSync, type SpawnOptions } from "node:child_process";
 import { isMainThread, parentPort, workerData, type Worker } from "node:worker_threads";
 
 type ChildMessage = { kind: "downloadChildStarted" | "downloadChildExited"; pid: number };

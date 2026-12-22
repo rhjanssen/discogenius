@@ -25,19 +25,6 @@ export interface MusicBrainzArtistCredit {
     name: string;
 }
 
-export interface MusicBrainzRelease {
-    id: string;
-    title: string;
-    barcode: string | null;
-    date: string | null;
-    country: string | null;
-    status: string | null;
-    releaseGroupId: string | null;
-    releaseGroupPrimaryType: string | null;
-    releaseGroupSecondaryTypes: string[];
-    artistCredits: MusicBrainzArtistCredit[];
-}
-
 export interface AcoustIdLookupResult {
     id: string;
     score: number | null;
@@ -177,23 +164,6 @@ function mapMusicBrainzArtistCredits(rawCredits: unknown): MusicBrainzArtistCred
             return { id, name };
         })
         .filter(Boolean) as MusicBrainzArtistCredit[];
-}
-
-function getReleaseGroupPrimaryType(release: any): string | null {
-    return String(release?.["release-group"]?.["primary-type"] || "")
-        .trim()
-        .toLowerCase() || null;
-}
-
-function getReleaseGroupSecondaryTypes(release: any): string[] {
-    const rawSecondaryTypes = release?.["release-group"]?.["secondary-types"];
-    if (!Array.isArray(rawSecondaryTypes)) {
-        return [];
-    }
-
-    return rawSecondaryTypes
-        .map((type) => String(type || "").trim().toLowerCase())
-        .filter(Boolean);
 }
 
 function findWingetFpcalcPath(): string {
@@ -673,126 +643,5 @@ export async function lookupMusicBrainzRecording(recordingId: string): Promise<M
 
         console.warn(`[Fingerprint] MusicBrainz lookup failed for ${recordingId}:`, error?.message || error);
         return null;
-    }
-}
-
-export async function lookupMusicBrainzRecordingsByIsrc(isrc: string): Promise<MusicBrainzRecording[]> {
-    const normalized = String(isrc || "").trim().toUpperCase();
-    if (!normalized) {
-        return [];
-    }
-
-    const source = await activeCatalogSource();
-    if (typeof source?.lookupByISRC === "function") {
-        try {
-            const local = await source.lookupByISRC(normalized);
-            const recordings = (local.recordings || []).map((recording) => {
-                const credits = recording.artistCredit
-                    ? [{ id: "", name: recording.artistCredit, joinPhrase: "" }]
-                    : [];
-                return {
-                    id: String(recording.mbid || "").trim(),
-                    title: String(recording.title || "").trim(),
-                    artists: credits.map((credit) => credit.name),
-                    artistCredits: credits,
-                    isrcs: [normalized],
-                    releaseTitles: [],
-                    firstReleaseDate: null,
-                    durationSeconds: recording.lengthMs == null ? null : Math.round(recording.lengthMs / 1000),
-                } satisfies MusicBrainzRecording;
-            }).filter((recording) => Boolean(recording.id && recording.title));
-            if (recordings.length > 0) return recordings;
-        } catch (error: any) {
-            console.warn(`[Fingerprint] Catalog ISRC lookup failed for ${normalized}; falling back to public MusicBrainz:`, error?.message || error);
-        }
-    }
-
-    const url = `https://musicbrainz.org/ws/2/recording?fmt=json&limit=10&query=${encodeURIComponent(`isrc:${normalized}`)}`;
-
-    try {
-        const data = await requestMusicBrainzJson<any>(url);
-        const recordings = Array.isArray(data?.recordings) ? data.recordings : [];
-        return recordings.map((recording: any) => {
-            const artistCredits = mapMusicBrainzArtistCredits(recording?.["artist-credit"]);
-            const releaseTitles = Array.isArray(recording?.releases)
-                ? recording.releases.map((release: any) => String(release?.title || "").trim()).filter(Boolean)
-                : [];
-            const durationSeconds = typeof recording?.length === "number" && Number.isFinite(recording.length)
-                ? Math.round(recording.length / 1000)
-                : null;
-
-            return {
-                id: String(recording?.id || "").trim(),
-                title: String(recording?.title || "").trim(),
-                artists: artistCredits.map((credit) => credit.name),
-                artistCredits,
-                isrcs: [normalized],
-                releaseTitles,
-                firstReleaseDate: recording?.["first-release-date"] || null,
-                durationSeconds,
-            } satisfies MusicBrainzRecording;
-        }).filter((recording: MusicBrainzRecording) => Boolean(recording.id && recording.title));
-    } catch (error: any) {
-        console.warn(`[Fingerprint] MusicBrainz ISRC lookup failed for ${normalized}:`, error?.message || error);
-        return [];
-    }
-}
-
-export async function lookupMusicBrainzReleasesByBarcode(barcode: string): Promise<MusicBrainzRelease[]> {
-    const normalized = String(barcode || "").trim().replace(/[^0-9]/g, "");
-    if (!normalized) {
-        return [];
-    }
-
-    const source = await activeCatalogSource();
-    if (typeof source?.lookupByUPC === "function") {
-        try {
-            const local = await source.lookupByUPC(normalized);
-            const hits = local.releases || [];
-            // The barcode index gives identity; the release detail gives the
-            // fields the match scorer weighs (date, country, status).
-            const releases = (await Promise.all(hits.map(async (hit) => {
-                const detail = typeof source.getReleaseWithTracks === "function"
-                    ? await source.getReleaseWithTracks(hit.releaseMbid).catch(() => null)
-                    : null;
-                return {
-                    id: String(hit.releaseMbid || "").trim(),
-                    title: String(detail?.Title || hit.title || "").trim(),
-                    barcode: normalized,
-                    date: String(detail?.ReleaseDate || "").trim() || null,
-                    country: (detail?.Country || []).map((value) => String(value || "").trim()).filter(Boolean)[0] || null,
-                    status: String(detail?.Status || "").trim() || null,
-                    releaseGroupId: String(hit.releaseGroupMbid || "").trim() || null,
-                    releaseGroupPrimaryType: null,
-                    releaseGroupSecondaryTypes: [],
-                    artistCredits: [],
-                } satisfies MusicBrainzRelease;
-            }))).filter((release) => Boolean(release.id && release.title));
-            if (releases.length > 0) return releases;
-        } catch (error: any) {
-            console.warn(`[Fingerprint] Catalog barcode lookup failed for ${normalized}; falling back to public MusicBrainz:`, error?.message || error);
-        }
-    }
-
-    const url = `https://musicbrainz.org/ws/2/release?fmt=json&limit=10&query=${encodeURIComponent(`barcode:${normalized}`)}`;
-
-    try {
-        const data = await requestMusicBrainzJson<any>(url);
-        const releases = Array.isArray(data?.releases) ? data.releases : [];
-        return releases.map((release: any) => ({
-            id: String(release?.id || "").trim(),
-            title: String(release?.title || "").trim(),
-            barcode: String(release?.barcode || "").trim() || null,
-            date: String(release?.date || "").trim() || null,
-            country: String(release?.country || "").trim() || null,
-            status: String(release?.status || "").trim() || null,
-            releaseGroupId: String(release?.["release-group"]?.id || "").trim() || null,
-            releaseGroupPrimaryType: getReleaseGroupPrimaryType(release),
-            releaseGroupSecondaryTypes: getReleaseGroupSecondaryTypes(release),
-            artistCredits: mapMusicBrainzArtistCredits(release?.["artist-credit"]),
-        })).filter((release: MusicBrainzRelease) => Boolean(release.id && release.title));
-    } catch (error: any) {
-        console.warn(`[Fingerprint] MusicBrainz barcode lookup failed for ${normalized}:`, error?.message || error);
-        return [];
     }
 }

@@ -1,9 +1,7 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
-import {ARTIST_WORKFLOW_COMMAND_NAMES, CommandNames} from "../commands/command-names.js";
+import {CommandNames} from "../commands/command-names.js";
 import {CommandQueueManager} from "../commands/command-queue-manager.js";
 import type { RescanFoldersCommand } from "../commands/command-bodies.js";
-import { getConfigSection } from "../config/config.js";
-import { getManagedArtists } from "./managed-artists.js";
 
 export type ArtistWorkflow =
   | "metadata-refresh"
@@ -13,11 +11,6 @@ export type ArtistWorkflow =
   | "monitoring-intake"
   | "full-monitoring";
 
-export type ArtistWorkflowEntryJobType =
-  | typeof CommandNames.RefreshArtist
-  | typeof CommandNames.RescanFolders
-  | typeof CommandNames.CurateArtist;
-
 export const ARTIST_WORKFLOW_PRIORITY = {
   MONITORED_BATCH_BASE: -1,
   CREDITED_CATALOG_BASE: -10,
@@ -26,15 +19,6 @@ export const ARTIST_WORKFLOW_PRIORITY = {
 export function nextArtistWorkflowPriority(priority?: number | null): number {
   const normalized = Number(priority);
   return Number.isFinite(normalized) ? normalized + 1 : 1;
-}
-
-export interface ManagedArtistWorkflowProgress {
-  processed: number;
-  total: number;
-  queued: number;
-  artistId?: string;
-  artistName?: string;
-  queuedJob: boolean;
 }
 
 type WorkflowPhases = {
@@ -146,46 +130,6 @@ export function buildRefreshArtistCommand(params: {
   };
 }
 
-export function buildMatchArtistProvidersCommand(params: {
-  artistId: string;
-  artistName: string;
-  artistMbid: string | null;
-  shouldHydrateCatalog: boolean;
-  metadataChanged: boolean;
-  isNewArtist: boolean;
-  workflow: ArtistWorkflow;
-  forceUpdate?: boolean;
-  monitoringCycle?: RescanFoldersCommand["monitoringCycle"];
-}) {
-  const phases = getArtistWorkflowPhases(params.workflow);
-  return {
-    artistId: params.artistId,
-    artistName: params.artistName,
-    artistMbid: params.artistMbid,
-    shouldHydrateCatalog: params.shouldHydrateCatalog,
-    metadataChanged: params.metadataChanged,
-    isNewArtist: params.isNewArtist,
-    workflow: params.workflow,
-    scanLibrary: phases.scanLibrary,
-    forceUpdate: Boolean(params.forceUpdate),
-    monitoringCycle: params.monitoringCycle,
-  };
-}
-
-export function getArtistWorkflowEntryJobType(workflow: ArtistWorkflow): ArtistWorkflowEntryJobType {
-  switch (workflow) {
-    case "metadata-refresh":
-    case "refresh-scan":
-    case "monitoring-intake":
-    case "full-monitoring":
-      return CommandNames.RefreshArtist;
-    case "library-scan":
-      return CommandNames.RescanFolders;
-    case "curation":
-      return CommandNames.CurateArtist;
-  }
-}
-
 export function buildArtistWorkflowEntryJob(params: {
   artistId: string;
   artistName: string;
@@ -266,93 +210,6 @@ export function queueArtistIntake(params: {
     priority: params.priority,
     trigger: params.trigger,
   });
-}
-
-export function queueLibraryRescan(options: {
-  trigger?: number;
-  priority?: number;
-  monitorArtist?: boolean;
-  fullProcessing?: boolean;
-  artistIds?: string[];
-  addNewArtists?: boolean;
-} = {}) {
-  return CommandQueueManager.push(
-    CommandNames.RescanFolders,
-    {
-      addNewArtists: options.addNewArtists ?? false,
-      artistIds: options.artistIds,
-      monitorArtist: options.monitorArtist ?? getConfigSection("monitoring").monitor_new_artists,
-      fullProcessing: options.fullProcessing ?? false,
-    } satisfies Partial<RescanFoldersCommand>,
-    "rescan-folders",
-    options.priority ?? 0,
-    options.trigger ?? CommandTrigger.Unspecified,
-  );
-}
-
-export function queueManagedArtistsWorkflow(
-  workflow: Extract<ArtistWorkflow, "metadata-refresh" | "curation" | "full-monitoring">,
-  options: {
-    trigger?: number;
-    priority?: number;
-    includeRootScan?: boolean;
-    artistIds?: string[];
-    onProgress?: (event: ManagedArtistWorkflowProgress) => void;
-  } = {},
-): { queued: number; artists: number; libraryRescanQueued: boolean } {
-  const artists = getManagedArtists({ orderByLastScanned: true, artistIds: options.artistIds });
-  const trigger = options.trigger ?? CommandTrigger.Unspecified;
-  const priority = options.priority ?? 0;
-
-  let libraryRescanQueued = false;
-  if (options.includeRootScan) {
-    const libraryRescanJobId = queueLibraryRescan({
-      trigger,
-      priority,
-      monitorArtist: true,
-      fullProcessing: workflow === "full-monitoring",
-      artistIds: options.artistIds,
-    });
-    libraryRescanQueued = libraryRescanJobId !== -1;
-  }
-
-  let queued = 0;
-  options.onProgress?.({
-    processed: 0,
-    total: artists.length,
-    queued,
-    queuedJob: false,
-  });
-
-  for (let index = 0; index < artists.length; index += 1) {
-    const artist = artists[index];
-    const commandId = queueArtistWorkflow({
-      artistId: String(artist.id),
-      artistName: artist.name,
-      workflow,
-      priority,
-      trigger,
-    });
-
-    if (commandId !== -1) {
-      queued += 1;
-    }
-
-    options.onProgress?.({
-      processed: index + 1,
-      total: artists.length,
-      queued,
-      artistId: String(artist.id),
-      artistName: artist.name,
-      queuedJob: commandId !== -1,
-    });
-  }
-
-  return {
-    queued,
-    artists: artists.length,
-    libraryRescanQueued,
-  };
 }
 
 export function buildRescanFoldersCommand(params: {

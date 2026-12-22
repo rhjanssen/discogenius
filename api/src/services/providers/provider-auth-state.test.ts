@@ -188,7 +188,6 @@ test("recordProviderAuthFailure: updates since to now when transitioning from ok
   const row1 = auth.readProviderAuthPublic("test-prov");
   assert.notEqual(row1?.since, oldOkSince, "since must not keep old ok since when transitioning to needs_reauth");
   assert.ok(row1?.since);
-  const failureSince = row1?.since;
 
   // Now test apple-music: ok -> needs_reauth updates since, then stuck message rewrite keeps since
   const oldAppleOkSince = "2026-01-01T00:00:00.000Z";

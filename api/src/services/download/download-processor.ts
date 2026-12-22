@@ -118,11 +118,7 @@ import {
 import {
     ensureMetadataReady as ensureDownloadMetadataReady,
     getCanonicalAlbumDownloadProgress as getCanonicalAlbumDownloadProgressFromMetadata,
-    hasAlbumMetadataReady as hasAlbumMetadataReadyFromModule,
-    hasTrackMetadataReady as hasTrackMetadataReadyFromModule,
-    hasVideoMetadataReady as hasVideoMetadataReadyFromModule,
     isCanonicalProviderItemDownloaded as isCanonicalProviderItemDownloadedFromMetadata,
-    resolveCanonicalProviderOffer as resolveCanonicalProviderOfferFromMetadata,
     resolveDownloadMetadata as resolveDownloadMetadataFromModule,
     resolveDownloadQuality as resolveDownloadQualityFromModule,
     resolvePayloadProvider as resolvePayloadProviderFromMetadata,
@@ -417,13 +413,6 @@ export function listProviderAlbumFallbackTracks(
         input.releaseMbid,
         input.releaseMbid,
     ) as ProviderAlbumFallbackTrackRow[];
-}
-
-export function formatQueueTimestamp(value: unknown): string {
-    if (!value) return "unknown";
-    const date = new Date(String(value));
-    if (Number.isNaN(date.getTime())) return "unknown";
-    return date.toISOString();
 }
 
 type DownloadCommand = DownloadTrackCommand | DownloadVideoCommand | DownloadAlbumCommand;
@@ -784,7 +773,6 @@ const PROGRESS_WRITE_INTERVAL_MS = 1_000;
 
 export class DownloadProcessor {
     private isPaused: boolean = process.env.DISCOGENIUS_START_PAUSED === '1';
-    private pollTimer?: NodeJS.Timeout;
     private stopHeartbeat?: () => Promise<void>;
     private lastBusyLogAt: number = 0;
     private queueEventsSubscribed: boolean = false;
@@ -1276,25 +1264,8 @@ export class DownloadProcessor {
         return resolvePayloadProviderFromMetadata(payload);
     }
 
-    private resolveCanonicalProviderOffer(
-        providerId: string,
-        type: DownloadJobType,
-        payload?: DownloadCommand,
-    ) {
-        return resolveCanonicalProviderOfferFromMetadata(providerId, type, payload);
-    }
 
-    private hasAlbumMetadataReady(albumId: string, payload?: DownloadCommand): boolean {
-        return hasAlbumMetadataReadyFromModule(albumId, payload);
-    }
 
-    private hasTrackMetadataReady(trackId: string, payload?: DownloadCommand): boolean {
-        return hasTrackMetadataReadyFromModule(trackId, payload);
-    }
-
-    private hasVideoMetadataReady(videoId: string, payload?: DownloadCommand): boolean {
-        return hasVideoMetadataReadyFromModule(videoId, payload);
-    }
 
     private async ensureMetadataReady(
         providerId: string,

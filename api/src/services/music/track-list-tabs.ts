@@ -36,14 +36,6 @@ export interface TrackListTab {
   default: boolean;
 }
 
-function nested(left: ReadonlySet<number>, right: ReadonlySet<number>): boolean {
-  const [smaller, larger] = left.size <= right.size ? [left, right] : [right, left];
-  for (const recordingId of smaller) {
-    if (!larger.has(recordingId)) return false;
-  }
-  return true;
-}
-
 function setsEqual(left: ReadonlySet<number>, right: ReadonlySet<number>): boolean {
   if (left.size !== right.size) return false;
   for (const recordingId of left) {

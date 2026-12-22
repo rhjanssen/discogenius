@@ -133,8 +133,6 @@ export interface MetadataConfig {
   enable_fingerprinting: boolean;
   enable_discovery: boolean;           // Popular and new music from ListenBrainz on the Discover page
   write_tidal_url: boolean;
-  mark_explicit: boolean;
-  upc_target: "UPC" | "EAN" | "BARCODE";
   embed_replaygain?: boolean;
   /** tag write policy. */
   write_audio_tags_policy?: WriteAudioTagsPolicy;
@@ -188,7 +186,6 @@ export interface QualityConfig {
   /** Concurrent CPU jobs for library file passes; 0 = automatic. */
   file_pass_workers?: number;
   /** Scratch directory for library file passes; empty = `<config>/tmp/file-passes`. */
-  file_pass_temp_dir?: string;
 }
 
 export interface StreamingConfig {
@@ -282,7 +279,6 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     flac_recompress_min_saving_percent: 0.5,
     flac_recompress_min_saving_kb: 1024,
     file_pass_workers: 0,
-    file_pass_temp_dir: "",
   },
   filtering: {
     enable_redundancy_filter: true,
@@ -367,8 +363,6 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     enable_fingerprinting: true,
     enable_discovery: true,
     write_tidal_url: false,
-    mark_explicit: true,
-    upc_target: "BARCODE",
     embed_replaygain: true,
     write_audio_tags_policy: "new_files",
     scrub_audio_tags: false,
@@ -489,8 +483,6 @@ function normalizeMetadataConfig(raw?: Partial<MetadataConfig>): MetadataConfig 
     enable_fingerprinting: raw?.enable_fingerprinting ?? DEFAULT_CONFIG.metadata.enable_fingerprinting,
     enable_discovery: raw?.enable_discovery ?? DEFAULT_CONFIG.metadata.enable_discovery,
     write_tidal_url: raw?.write_tidal_url ?? DEFAULT_CONFIG.metadata.write_tidal_url,
-    mark_explicit: raw?.mark_explicit ?? DEFAULT_CONFIG.metadata.mark_explicit,
-    upc_target: raw?.upc_target ?? DEFAULT_CONFIG.metadata.upc_target,
     embed_replaygain: raw?.embed_replaygain ?? DEFAULT_CONFIG.metadata.embed_replaygain,
     write_audio_tags_policy: writeAudioTagsPolicy === "no"
       || writeAudioTagsPolicy === "new_files"
@@ -576,7 +568,6 @@ function normalizeQualityConfig(raw?: Partial<QualityConfig>): QualityConfig {
     flac_recompress_min_saving_kb: nonNegative(raw?.flac_recompress_min_saving_kb)
       ?? DEFAULT_CONFIG.quality.flac_recompress_min_saving_kb,
     file_pass_workers: Math.floor(nonNegative(raw?.file_pass_workers) ?? 0),
-    file_pass_temp_dir: typeof raw?.file_pass_temp_dir === "string" ? raw.file_pass_temp_dir.trim() : "",
   };
 }
 
@@ -820,10 +811,6 @@ export class Config {
 
   static getAppConfig(): AppConfig {
     return getConfigSection("app");
-  }
-
-  static getMonitoringConfig(): MonitoringConfig {
-    return getConfigSection("monitoring");
   }
 
   static getFilteringConfig(): FilteringConfig {

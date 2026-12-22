@@ -1,8 +1,6 @@
 import { db } from "../../database.js";
 import type {
-  SystemTaskCategoryContract,
   SystemTaskContract,
-  SystemTaskRiskContract,
 } from "../../contracts/system-task.js";
 import { CommandManager } from "./command.js";
 import {

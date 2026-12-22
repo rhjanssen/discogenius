@@ -13,7 +13,6 @@ import type { AcoustIdIdentificationResult } from "./acoustid-identification-ser
 const { tempDir } = prepareActiveSchemaEnv("unmapped-recheck");
 const { db, dbModule } = await openActiveSchemaDb();
 const { UnmappedFileRepository } = await import("../../repositories/mediafiles/UnmappedFileRepository.js");
-const { ImportService } = await import("./import-service.js");
 const { UnmappedFilesService } = await import("./unmapped-files.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
@@ -28,7 +27,6 @@ const tags = new Map<string, { tags: Record<string, string>; durationSeconds: nu
 function makeService(): InstanceType<typeof UnmappedFilesService> {
   return new UnmappedFilesService(
     new UnmappedFileRepository(db),
-    new ImportService(),
     async () => ({ recordingIds: [] }) as unknown as AcoustIdIdentificationResult,
     async () => null,
     async (filePath) => tags.get(filePath) ?? { tags: {}, durationSeconds: null },
@@ -83,7 +81,6 @@ test("recheckExistingUnmappedFiles skips unchanged unmapped files when artist ca
   let parsedCount = 0;
   const service = new UnmappedFilesService(
     new UnmappedFileRepository(db),
-    new ImportService(),
     async () => ({ recordingIds: [] }) as unknown as AcoustIdIdentificationResult,
     async () => null,
     async () => {

@@ -9,7 +9,7 @@ import { withAlbumFolder, withAlbumFolders, withHddIoPermit, type DiskAdmissionM
 import { Config } from "../config/config.js";
 import { downloadAlbumVideoCover, downloadVideoThumbnail, saveAlbumNfoFile, saveArtistNfoFile, saveVideoNfoFile } from "./metadata-files.js";
 import { streamingProviderManager } from "../providers/index.js";
-import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord } from "../config/naming.js";
+import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath } from "../config/naming.js";
 import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, resolveArtistFolderForPersistence, shouldReapplyArtistPathTemplate } from "../music/artist-paths.js";
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
@@ -63,9 +63,7 @@ import {
   type MatchedAlbumTrackRow,
 } from "./album-organize.js";
 import {
-  loadBundledVideoTrackCandidates,
   lookupCatalogVideoAfterUpsert,
-  normalizeBundledVideoTitle,
   resolveCanonicalVideoArtistId,
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
@@ -158,10 +156,6 @@ export async function resolveAlbumVideoCoverForLibrary(options: {
     );
     return null;
   }
-}
-
-export function sanitizeFilename(name: string): string {
-  return (name || "Unknown").replace(/[<>:"/\\|?*]/g, "").trim();
 }
 
 export function getReleaseYear(releaseDate: string | null | undefined): string | null {
@@ -319,10 +313,6 @@ type CanonicalAlbumImportContext = {
 };
 
 export class OrganizerService {
-  /** Facade over video-organize-helpers (kept for callers/tests that poke the class). */
-  private static resolveCanonicalVideoArtistId(provider: string, providerId: string): string | null {
-    return resolveCanonicalVideoArtistId(provider, providerId);
-  }
 
   private static readonly AUDIO_EXTENSIONS = new Set([
     ".flac",
@@ -1047,23 +1037,6 @@ export class OrganizerService {
     return results;
   }
 
-  private static findDirectoryByName(rootDir: string, dirName: string): string | null {
-    if (!fs.existsSync(rootDir)) return null;
-
-    const stack: string[] = [rootDir];
-    while (stack.length > 0) {
-      const current = stack.pop()!;
-      const entries = fs.readdirSync(current, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const fullPath = path.join(current, entry.name);
-        if (entry.name === dirName) return fullPath;
-        stack.push(fullPath);
-      }
-    }
-
-    return null;
-  }
 
   /**
    * Previous file of this release track only. Stereo and spatial stay
@@ -3804,7 +3777,6 @@ export class OrganizerService {
       // Ensure the video is in the canonical graph: a Recordings(is_video=1) row +
       // a ProviderItems video offer, via RefreshVideoService — no legacy ProviderMedia.
       const videoData = await this.fetchProviderVideo(providerId, streamingProviderId);
-      const fetchedVideoData: any | null = videoData;
       const videoProvider = streamingProviderId;
 
       // Prefer a real provider title over an empty/placeholder payload so

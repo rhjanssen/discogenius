@@ -819,13 +819,6 @@ class ApiClient {
     return this.request(`/v1/artist/${artistId}/page${query}`, requestOptions);
   }
 
-  async addArtist(providerId: string, scope: ArtistLibraryScope, name?: string) {
-    return this.request(`/v1/artist`, {
-      method: 'POST',
-      body: JSON.stringify({ id: providerId, ...(name ? { name } : {}), ...scope }),
-    });
-  }
-
   // Monitor endpoints - for explicit "Monitor" button action
   async monitorArtist(artistId: string, scope: ArtistLibraryScope, name?: string) {
     return this.request(`/v1/artist/${artistId}/monitor`, {
@@ -844,17 +837,6 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ monitored, ...scope }),
     });
-  }
-
-  async getProviderAlbumTracks(providerId: string, albumId: string, releaseMbid?: string) {
-    const query = releaseMbid ? `?releaseMbid=${encodeURIComponent(releaseMbid)}` : '';
-    const tracks = await this.request(`/provider/${providerId}/albums/${albumId}/tracks${query}`) as any[];
-    return Array.isArray(tracks)
-      ? tracks.map((track) => ({
-        ...track,
-        id: String(track.id ?? track.providerId),
-      }))
-      : tracks;
   }
 
 
@@ -1166,25 +1148,6 @@ class ApiClient {
     });
   }
 
-  async getRetagStatus(params?: {
-    artistId?: string;
-    albumId?: string;
-    editionId?: number | string;
-    releaseMbid?: string;
-    sampleLimit?: number;
-    scanLimit?: number;
-  }) {
-    const queryParams = new URLSearchParams();
-    if (params?.artistId) queryParams.set('artistId', params.artistId);
-    if (params?.albumId) queryParams.set('albumId', params.albumId);
-    if (params?.editionId) queryParams.set('editionId', String(params.editionId));
-    if (params?.releaseMbid) queryParams.set('releaseMbid', params.releaseMbid);
-    if (params?.sampleLimit) queryParams.set('sampleLimit', params.sampleLimit.toString());
-    if (params?.scanLimit) queryParams.set('scanLimit', params.scanLimit.toString());
-    const query = queryParams.toString();
-    return this.request(`/retag/status${query ? `?${query}` : ''}`);
-  }
-
   async getRetagPreview(params?: {
     artistId?: string;
     albumId?: string;
@@ -1461,10 +1424,6 @@ class ApiClient {
     return this.request(`/v1/artist/${artistId}/activity`, options);
   }
 
-  async getArtistLibraries(): Promise<ArtistLibraryOption[]> {
-    return this.request('/v1/artist/libraries');
-  }
-
   async updateArtist(
     artistId: string,
     updates: { monitored?: boolean; policy?: ArtistPolicy } & ArtistLibraryScope,
@@ -1479,17 +1438,8 @@ class ApiClient {
     return this.request(`/v1/artist/${artistId}/curate`, { method: 'POST' });
   }
 
-  async toggleArtistMonitored(artistId: string, monitored: boolean, scope: ArtistLibraryScope) {
-    return this.updateArtist(artistId, { monitored, ...scope });
-  }
-
   async setArtistPolicy(artistId: string, policy: ArtistPolicy, scope: ArtistLibraryScope) {
     return this.updateArtist(artistId, { policy, ...scope });
-  }
-
-  async deleteArtist(artistId: string, options?: { deleteFiles?: boolean }) {
-    const query = options?.deleteFiles ? '?deleteFiles=true' : '';
-    return this.request(`/v1/artist/${artistId}${query}`, { method: 'DELETE' });
   }
 
   // Download queue endpoints

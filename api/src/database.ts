@@ -66,7 +66,6 @@ import {
   isSqliteWriteGateContended,
   isSqliteWriteMutexHeld,
   registerSqliteWriteHoldBudget,
-  withSqliteWriteMutexAsync,
   withSqliteWriteMutexSync,
 } from "./database/sqlite-write-mutex.js";
 
@@ -321,23 +320,6 @@ export function closeDatabase() {
 }
 
 /**
- * Run multiple prepared-statement executions inside a single SQLite transaction.
- * One commit instead of N.
- */
-export function batchRun(sql: string, argsList: unknown[][]): number {
-  if (argsList.length === 0) return 0;
-  const stmt = db.prepare(sql);
-  const run = db.transaction(() => {
-    let total = 0;
-    for (const args of argsList) {
-      total += stmt.run(...args).changes;
-    }
-    return total;
-  });
-  return run();
-}
-
-/**
  * How long one chunk may keep adding items before it commits. Well under the
  * writer hold budget, because the item that crosses it still has to finish.
  */
@@ -360,28 +342,6 @@ function writeChunk<T>(
     } while (index < end && performance.now() < deadline);
     return index;
   })() as number;
-}
-
-/**
- * Run `items` through `perItem` inside transactions of at most `chunkSize` items
- * or `CHUNK_TIME_LIMIT_MS`, whichever comes first, committing between chunks.
- * SQLite serialises writers, so one transaction over a large artist's catalog
- * starves every other writer. A row count alone does not bound the hold: the
- * same 50 rows take milliseconds from cache and seconds from a cold disk.
- *
- * Callers must ensure any run of consecutive items is independently consistent.
- * Idempotent upserts (the catalog hydration paths) are; operations with
- * cross-row invariants that must all-or-nothing should keep using a single
- * `db.transaction`.
- */
-export function runChunkedWrite<T>(
-  items: readonly T[],
-  perItem: (item: T, index: number) => void,
-  chunkSize: number = 50,
-): number {
-  const size = Math.max(1, chunkSize);
-  for (let next = 0; next < items.length;) next = writeChunk(items, perItem, next, size);
-  return items.length;
 }
 
 /**

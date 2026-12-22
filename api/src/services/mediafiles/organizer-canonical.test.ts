@@ -316,7 +316,7 @@ test("organizer returns no match when a staged provider id has no offer row", as
   assert.equal(matches.size, 0);
 });
 
-test("video imports prefer the managed MusicBrainz artist over a provider-only artist", () => {
+test("video imports prefer the managed MusicBrainz artist over a provider-only artist", async () => {
   const artist = dbModule.db.prepare(`
     INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)
     RETURNING id
@@ -334,8 +334,8 @@ test("video imports prefer the managed MusicBrainz artist over a provider-only a
     title: "Canonical Video",
   });
 
-  const artistId = (organizerModule.OrganizerService as any)
-    .resolveCanonicalVideoArtistId("tidal", "provider-video-1");
+  const { resolveCanonicalVideoArtistId } = await import("./video-organize.js");
+  const artistId = resolveCanonicalVideoArtistId("tidal", "provider-video-1");
 
   assert.equal(artistId, String(artist.id));
 });

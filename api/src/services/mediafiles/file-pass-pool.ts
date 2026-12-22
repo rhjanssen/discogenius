@@ -1,16 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CONFIG_DIR } from "../config/bootstrap.js";
 import { getConfigSection } from "../config/config.js";
 
 /**
- * Library file passes (ALAC to FLAC, FLAC level-8 recompress, ReplayGain) split
- * disk work from CPU work. A job copies its source into a scratch directory
- * (SSD by default) under the album folder lock and the HDD I/O permit, then
- * encodes or measures there with no lock held, then takes the lock and permit
- * again only to write the result back. N jobs encode at once while the disk
- * sees one sequential read or write at a time.
+ * Library file passes (ALAC to FLAC, FLAC level-8 recompress, ReplayGain) run
+ * several jobs at once, at low CPU and disk priority.
  */
 
 /** A rotational disk serves more than a few interleaved readers badly. */
@@ -52,33 +47,6 @@ export function filePassWorkerCount(libraryRoots: readonly string[]): number {
   return automaticWorkerCount(threads, rotational);
 }
 
-export function filePassScratchRoot(): string {
-  const configured = getConfigSection("quality").file_pass_temp_dir?.trim();
-  return configured ? path.resolve(configured) : path.join(CONFIG_DIR, "tmp", "file-passes");
-}
-
-/**
- * Scratch area for one pass. Only one command of each pass type runs at a
- * time, so whatever is left from a crashed run of the same pass is removed.
- */
-export function preparePassScratch(passName: string): string {
-  const dir = path.join(filePassScratchRoot(), passName);
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
-/** A private directory for one job, removed when the job settles, success or not. */
-export async function withJobScratch<T>(passDir: string, fn: (dir: string) => Promise<T>): Promise<T> {
-  fs.mkdirSync(passDir, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(passDir, "job-"));
-  try {
-    return await fn(dir);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 /**
  * Run a CPU-bound child at low CPU and I/O priority: `nice -n 10` and
  * best-effort class, lowest level. Each job is one single-threaded process.
@@ -95,7 +63,7 @@ export function stampOf(file: string): SourceStamp {
   return { size: stat.size, mtimeMs: stat.mtimeMs };
 }
 
-/** The library file must still be the bytes that were copied to scratch. */
+/** The library file must still be the bytes the job read. */
 export function assertUnchanged(file: string, stamp: SourceStamp): void {
   if (!fs.existsSync(file)) throw new Error(`Library file is missing: ${file}`);
   const now = stampOf(file);

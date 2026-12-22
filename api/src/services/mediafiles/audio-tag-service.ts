@@ -9,7 +9,6 @@ import fs from "fs";
 import { nativeMediaTagKeys, releaseTypeTokens } from "./media-tag-io.js";
 import { withMediaFileLock } from "./media-file-lock.js";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
-import os from "node:os";
 import path from "node:path";
 import * as mm from "music-metadata";
 import pLimit from "p-limit";
@@ -746,8 +745,6 @@ export function dedupeNames(names: string[]): string[] {
 export const MULTI_VALUE_TAG_KEYS = new Set([
   "artists", "album_artists", "album_artist_mbids", "label", "catalog_number",
 ]);
-/** Picard writes these as one field/value per item too; compared order-insensitively. */
-export const MULTI_VALUE_SET_TAG_KEYS = new Set(["genre", "release_type"]);
 export const MULTI_VALUE_SEPARATOR = "; ";
 
 export function splitMultiValue(value: string | null | undefined): string[] {
@@ -4325,11 +4322,6 @@ export class AudioTagService {
     }
 
     return result;
-  }
-
-  static async stripTagsByScope(options: RetagScopeOptions = {}): Promise<RetagApplyResult> {
-    const rows = this.getTrackRows(options, false);
-    return this.stripTags(rows.map((row) => row.id));
   }
 }
 

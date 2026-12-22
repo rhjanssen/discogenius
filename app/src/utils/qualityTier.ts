@@ -91,14 +91,6 @@ export const VIDEO_TIER_NAME: Record<VideoQualityTier, string> = {
   SD: "SD",
 };
 
-/** Expanded video tooltip copy — avoids repeating the short badge (FHD → Full HD · 1080p). */
-export const VIDEO_TIER_DESCRIPTION: Record<VideoQualityTier, string> = {
-  UHD: "Ultra HD · 2160p",
-  FHD: "Full HD · 1080p",
-  HD: "HD · 720p",
-  SD: "SD · 480p",
-};
-
 /** Exact pixel height from a quality tag when present (`MP4_1080P` → `1080p`). */
 export function videoResolutionExactPixels(quality: string | null | undefined): string | null {
   const normalized = normalizeQualityTag(quality);
@@ -178,12 +170,4 @@ export function isVideoResolutionQuality(quality: string | null | undefined): bo
 /** Short badge label for a video quality string: SD / HD / FHD / UHD. */
 export function videoResolutionLabel(quality: string | null | undefined): string {
   return videoQualityTier(quality) || "";
-}
-
-/** Pixel tooltip fragment for a video quality string, e.g. "1080p". */
-export function videoResolutionPixels(quality: string | null | undefined): string | null {
-  const exact = videoResolutionExactPixels(quality);
-  if (exact) return exact;
-  const tier = videoQualityTier(quality);
-  return tier ? VIDEO_TIER_PIXELS[tier] : null;
 }

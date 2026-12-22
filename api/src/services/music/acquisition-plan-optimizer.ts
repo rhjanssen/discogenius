@@ -645,13 +645,6 @@ function planDominates(
   return false;
 }
 
-/** The exact canonical tracks a plan covers, order-independent. */
-export function planTrackSetKey(plan: { tracks: readonly { trackId: number }[] }): string {
-  return [...new Set(plan.tracks.map((track) => track.trackId))]
-    .sort((left, right) => left - right)
-    .join(",");
-}
-
 export type PlanExplicitnessCounts = {
   explicitTrackCount: number;
   cleanTrackCount: number;

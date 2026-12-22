@@ -69,15 +69,6 @@ export function resolveScopedLibraryIds(
   `).all() as Array<{ id: number }>).map((row) => row.id);
 }
 
-/** True when this Library holds canonical video Recordings rather than audio. */
-export function isVideoLibrary(db: Database.Database, libraryId: number): boolean {
-  return !db.prepare(`
-    SELECT 1
-    FROM Libraries library
-    WHERE library.id = ? AND ${audioLibraryPredicate("library")}
-  `).get(libraryId);
-}
-
 export interface AlbumMonitoringOptions {
   reason: string;
   /**

@@ -1,18 +1,15 @@
 import { RefreshArtistService } from "../../music/refresh-artist-service.js";
 import { RefreshAlbumService } from "../../music/refresh-album-service.js";
 import { MediaSeedService } from "../../music/media-seed-service.js";
-import { getManagedArtists, isArtistLibraryMonitored } from "../../music/managed-artists.js";
+import { getManagedArtists } from "../../music/managed-artists.js";
 import { db, withSqliteWriteGate } from "../../../database.js";
 import { ArtistStatisticsService } from "../../music/artist-statistics-service.js";
 import {
     ARTIST_WORKFLOW_PRIORITY,
-    buildMatchArtistProvidersCommand,
-    nextArtistWorkflowPriority,
     queueArtistWorkflow,
 } from "../../music/artist-workflow.js";
 import { appEvents, AppEvent } from "../app-events.js";
 import { CommandTrigger } from "../command-trigger.js";
-import { CommandNames } from "../command-names.js";
 import { CommandQueueManager } from "../command-queue-manager.js";
 import type { CommandHandler } from "./handler-context.js";
 import { ArtistPipelineService } from "../../music/artist-pipeline-service.js";

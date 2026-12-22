@@ -447,11 +447,6 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
   return { provider: id, status: "ok", transitioned, persisted: true };
 }
 
-/** A probe ran but the network failed. Status is left alone. No steady-state write. */
-export function noteProviderAuthProbeSkipped(provider: string): void {
-  void provider;
-}
-
 export function providerAuthLastProbeAt(provider: string): string | null {
   return readRow(provider)?.last_probe_at ?? null;
 }
@@ -494,5 +489,3 @@ export function readProviderAuthPublic(provider: string): ProviderAuthPublic | n
   const row = readRow(provider);
   return row ? toPublicProviderAuth(row) : null;
 }
-
-export const PROVIDER_AUTH_ARL_WARN_AFTER_DAYS = ARL_WARN_AFTER_DAYS;

@@ -803,10 +803,6 @@ export function getVisibleSystemTaskDefinitions(): SystemTaskDefinition[] {
   return SYSTEM_TASK_DEFINITIONS.filter((definition) => definition.visibleInSystemTasks);
 }
 
-export function getScheduledSystemTaskDefinitions(): SystemTaskDefinition[] {
-  return SYSTEM_TASK_DEFINITIONS.filter((definition) => definition.kind === "scheduled");
-}
-
 export function findScheduledSystemTaskDefinitionById(id: string): SystemTaskDefinition | null {
   const normalizedId = String(id || "").trim().toLowerCase();
   return SYSTEM_TASK_DEFINITIONS.find((definition) => definition.kind === "scheduled" && definition.id === normalizedId) ?? null;

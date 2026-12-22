@@ -1,5 +1,4 @@
 import type { CommandHandlerContext } from "../handlers/handler-context.js";
-import type { CommandModelOf } from "../command-model.js";
 import type { IExecuteCommand } from "./i-execute-command.js";
 import { handleRenameArtist } from "../handlers/library-handlers.js";
 

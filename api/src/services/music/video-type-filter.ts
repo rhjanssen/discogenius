@@ -11,7 +11,6 @@
 
 import type { FilteringConfig } from "../config/config.js";
 import {
-  isMainVideoVariant,
   normalizeVideoVariant,
   type VideoVariant,
 } from "./video-variant.js";
@@ -63,11 +62,4 @@ export function isVideoVariantDownloadAllowed(
     return false;
   }
   return filtering.include_video_official !== false;
-}
-
-/** True when the variant is the main OMV / unlabeled music-video class. */
-export function isOfficialMusicVideoVariant(
-  variant: VideoVariant | string | null | undefined,
-): boolean {
-  return isMainVideoVariant(normalizeVideoVariant(variant));
 }

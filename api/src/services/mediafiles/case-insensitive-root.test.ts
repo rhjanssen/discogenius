@@ -18,8 +18,6 @@ const {
   isCaseInsensitivePath,
   setCaseSensitivityOverride,
   clearCaseSensitivityCache,
-  normalizeComparablePath,
-  normalizeResolvedPath,
 } = await import("./path-utils.js");
 const { updateConfig } = await import("../config/config.js");
 const { RenameTrackFileService } = await import("./rename-track-file-service.js");
@@ -395,14 +393,13 @@ test("RenameTrackFileService preview does not skip case-only path rename and rep
 
     writePcmWav(onDiskPath);
 
-    const insert = db.prepare(`
+    db.prepare(`
       INSERT INTO TrackFiles (
         file_path, relative_path, library_root, filename, extension, file_type,
         imported_quality, quality, artist_metadata_id, canonical_track_mbid, canonical_recording_mbid,
         canonical_release_mbid, canonical_release_group_mbid
       ) VALUES (?, '01 - In the City.wav', ?, '01 - In the City.wav', 'wav', 'track', 'LOSSLESS', 'LOSSLESS', ?, 'track-artbat-preview', 'recording-artbat-preview', ?, ?)
     `).run(storedPath, testRoot, artistId, editionMbid, rgMbid);
-    const trackFileId = Number(insert.lastInsertRowid);
 
     const previews = RenameTrackFileService.getRenamePreviews({
       artistId: String(artistId),

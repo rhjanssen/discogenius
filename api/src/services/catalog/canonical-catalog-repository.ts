@@ -234,10 +234,6 @@ export class CanonicalCatalogRepository {
     this.replaceCredits("TrackArtistCredits", "track_id", trackId, credits);
   }
 
-  replaceRecordingCredits(recordingId: number, credits: readonly CanonicalCreditInput[]): void {
-    this.replaceCredits("RecordingArtistCredits", "recording_id", recordingId, credits);
-  }
-
   private replaceCredits(
     table: string,
     ownerColumn: string,

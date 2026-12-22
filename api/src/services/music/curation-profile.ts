@@ -14,10 +14,6 @@ const PROFILE_MS = (() => {
   return Number.isFinite(raw) && raw > 0 ? raw : 0;
 })();
 
-export function curationProfilingEnabled(): boolean {
-  return PROFILE_MS > 0;
-}
-
 export interface CurationPhaseTimer {
   /** Time `phase` and return its value. */
   phase<T>(name: string, work: () => T): T;

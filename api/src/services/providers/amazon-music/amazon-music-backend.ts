@@ -7,7 +7,7 @@ import type { DownloadBackend, DownloadProgress, DownloadRequest } from "../../d
 import { assertPathInsideRoot, assertSafeDownloadResourceId, safeProviderMediaFilename } from "../../download/download-path-safety.js";
 import { configuredAudioQuality } from "../../config/config.js";
 import { amazonMusicApiRequest, unwrapAmazonData } from "./amazon-music-api.js";
-import { getAmazonMusicConfigDir, loadAmazonMusicCredentials } from "./amazon-music-auth.js";
+import { loadAmazonMusicCredentials } from "./amazon-music-auth.js";
 
 const MEDIA_EXTENSIONS = new Set([".flac", ".mp3", ".m4a", ".mp4", ".ogg", ".opus", ".eac3", ".ec3", ".ac4"]);
 

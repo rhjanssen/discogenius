@@ -1,7 +1,6 @@
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "node:crypto";
-import { db } from "../../database.js";
 import { RequestValidationError } from "../../utils/request-validation.js";
 import { artistPathRelation, findArtistPathConflict, normalizeArtistFolderInput, storedArtistFolder } from "../music/artist-paths.js";
 import { ArtistPathBuilder } from "../music/artist-path-builder.js";

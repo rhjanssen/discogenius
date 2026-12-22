@@ -30,17 +30,6 @@ export function startTokenRefreshInterval() {
 }
 
 /**
- * Stop the token refresh interval (used during shutdown)
- */
-export function stopTokenRefreshInterval() {
-    if (tokenRefreshInterval) {
-        clearInterval(tokenRefreshInterval);
-        tokenRefreshInterval = null;
-        console.log('⏹️ [TOKEN] Token refresh interval stopped');
-    }
-}
-
-/**
  * Check if token needs refresh and refresh if needed
  */
 async function checkAndRefreshToken() {

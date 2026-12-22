@@ -321,10 +321,6 @@ function addVideoFile(fixture: Fixture, library: Library): number {
 }
 
 function directTruth(): TruthSnapshot {
-  const scalar = (sql: string, key = "value"): number => {
-    const row = dbModule.db.prepare(sql).get() as Record<string, number | null>;
-    return Number(row[key] || 0);
-  };
 
   const monitoredArtists = dbModule.db.prepare(`
     SELECT DISTINCT

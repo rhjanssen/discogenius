@@ -16,7 +16,6 @@ fs.mkdirSync(musicRoot, { recursive: true });
 const { db, dbModule } = await openActiveSchemaDb();
 const { updateConfig } = await import("../config/config.js");
 updateConfig("path", { music_path: musicRoot });
-const { DiskScanService } = await import("../mediafiles/library-scan.js");
 const { RefreshArtistService } = await import("../music/refresh-artist-service.js");
 const { CurationService } = await import("../music/curation-service.js");
 const { CommandQueueManager } = await import("./command-queue-manager.js");
