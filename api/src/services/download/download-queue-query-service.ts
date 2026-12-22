@@ -857,12 +857,13 @@ function buildLogicalHistoryQuery(
       ...(wantsFailed ? ["failed" as const] : []),
     ];
 
-  // Literals, not parameters: SQLite only uses the partial history index when
-  // it can see that these values fall inside its WHERE clause.
   const literals = (values: readonly string[]) => values.map((value) => `'${value}'`).join(", ");
   const clauses: string[] = [
-    `jq.name IN (${literals(DOWNLOAD_OR_IMPORT_COMMAND_NAMES)})`,
-    `jq.status IN (${literals(statuses)})`,
+    // The WHERE clause of idx_commands_download_history, word for word: SQLite
+    // compares the text and does not see that a reordered list means the same.
+    "jq.name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')",
+    "jq.status IN ('completed', 'failed', 'cancelled')",
+    ...(outcomes.length > 0 ? [`jq.status IN (${literals(statuses)})`] : []),
   ];
   const params: unknown[] = [];
   // The current single-command download→import lifecycle creates no separate
@@ -1098,7 +1099,7 @@ export class DownloadQueueQueryService {
 
     const rows = db.prepare(`
       SELECT jq.id
-      FROM commands jq
+      FROM commands jq INDEXED BY idx_commands_download_history
       WHERE ${logicalHistory.whereSql}
       ORDER BY
         REPLACE(SUBSTR(COALESCE(jq.completed_at, jq.updated_at, jq.started_at, jq.created_at), 1, 19), 'T', ' ') DESC,

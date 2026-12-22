@@ -24,44 +24,36 @@ function normalizeTaskId(value: string): string {
   return String(value || "").trim().toLowerCase();
 }
 
-function getRunTimes(taskName: string) {
-  const row = db.prepare(`
-    SELECT
-      MAX(created_at) AS last_queued_time,
-      MAX(started_at) AS last_start_time,
-      MAX(CASE
-        WHEN status IN ('completed', 'failed', 'cancelled') THEN completed_at
-        ELSE NULL
-      END) AS last_execution,
-      MAX(CASE WHEN status = 'completed' THEN completed_at ELSE NULL END) AS last_success_time,
-      MAX(CASE WHEN status = 'failed' THEN completed_at ELSE NULL END) AS last_failure_time,
-      (
-        SELECT terminal.status
-        FROM commands terminal
-        WHERE terminal.name = ?
-          AND terminal.status IN ('completed', 'failed', 'cancelled')
-          AND terminal.completed_at IS NOT NULL
-        ORDER BY terminal.completed_at DESC, terminal.id DESC
-        LIMIT 1
-      ) AS last_execution_status
-    FROM commands
-    WHERE name = ?
-  `).get(taskName, taskName) as {
-    last_queued_time?: string | null;
-    last_start_time?: string | null;
-    last_execution?: string | null;
-    last_execution_status?: "completed" | "failed" | "cancelled" | null;
-    last_success_time?: string | null;
-    last_failure_time?: string | null;
-  } | undefined;
+type RunTimes = Pick<SystemTaskContract,
+  "lastQueuedTime" | "lastStartTime" | "lastExecution" | "lastExecutionStatus" | "lastSuccessTime" | "lastFailureTime">;
+
+/** One index lookup per status and time; the history of a busy task is thousands of rows. */
+function getRunTimes(taskName: string): RunTimes {
+  const latest = (column: string) => `(
+    SELECT MAX(${column}) FROM commands WHERE commands.status = state.status AND commands.name = @taskName
+  )`;
+  const rows = db.prepare(`
+    SELECT state.status, ${latest("created_at")} AS created, ${latest("started_at")} AS started, ${latest("completed_at")} AS completed
+    FROM (
+      SELECT 'queued' AS status UNION ALL SELECT 'started' UNION ALL SELECT 'completed'
+      UNION ALL SELECT 'failed' UNION ALL SELECT 'cancelled'
+    ) state
+  `).all({ taskName }) as Array<{
+    status: string; created: string | null; started: string | null; completed: string | null;
+  }>;
+  const newest = (times: Array<string | null>) => times.reduce((last, time) => (time && (!last || time > last) ? time : last), null);
+  const finished = (status: string) => rows.find((row) => row.status === status)?.completed ?? null;
+  const lastExecution = newest([finished("completed"), finished("failed"), finished("cancelled")]);
 
   return {
-    lastQueuedTime: row?.last_queued_time ?? null,
-    lastStartTime: row?.last_start_time ?? null,
-    lastExecution: row?.last_execution ?? null,
-    lastExecutionStatus: row?.last_execution_status ?? null,
-    lastSuccessTime: row?.last_success_time ?? null,
-    lastFailureTime: row?.last_failure_time ?? null,
+    lastQueuedTime: newest(rows.map((row) => row.created)),
+    lastStartTime: newest(rows.map((row) => row.started)),
+    lastExecution,
+    lastExecutionStatus: lastExecution
+      ? (["completed", "failed", "cancelled"] as const).find((status) => finished(status) === lastExecution) ?? null
+      : null,
+    lastSuccessTime: finished("completed"),
+    lastFailureTime: finished("failed"),
   };
 }
 
@@ -78,7 +70,6 @@ function isTaskActive(taskName: string) {
 function mapScheduledTask(snapshot: ReturnType<typeof getScheduledTaskSnapshots>[number]): SystemTaskContract {
   const metadata = findScheduledSystemTaskDefinitionById(snapshot.key);
   const definition = CommandManager.getDefinition(snapshot.taskName);
-  const runTimes = getRunTimes(snapshot.taskName);
 
   return {
     id: snapshot.key,
@@ -97,19 +88,13 @@ function mapScheduledTask(snapshot: ReturnType<typeof getScheduledTaskSnapshots>
     intervalMinutes: snapshot.intervalMinutes,
     enabled: snapshot.enabled,
     active: snapshot.active,
-    lastQueuedTime: runTimes.lastQueuedTime,
-    lastExecution: runTimes.lastExecution,
-    lastExecutionStatus: runTimes.lastExecutionStatus,
-    lastSuccessTime: runTimes.lastSuccessTime,
-    lastFailureTime: runTimes.lastFailureTime,
-    lastStartTime: runTimes.lastStartTime,
+    ...getRunTimes(snapshot.taskName),
     nextExecution: snapshot.nextRunAt,
   };
 }
 
 function mapManualTask(definition: SystemTaskDefinition): SystemTaskContract {
   const commandDefinition = CommandManager.getDefinition(definition.taskName);
-  const runTimes = getRunTimes(definition.taskName);
 
   return {
     id: definition.id,
@@ -128,12 +113,7 @@ function mapManualTask(definition: SystemTaskDefinition): SystemTaskContract {
     intervalMinutes: null,
     enabled: null,
     active: isTaskActive(definition.taskName),
-    lastQueuedTime: runTimes.lastQueuedTime,
-    lastExecution: runTimes.lastExecution,
-    lastExecutionStatus: runTimes.lastExecutionStatus,
-    lastSuccessTime: runTimes.lastSuccessTime,
-    lastFailureTime: runTimes.lastFailureTime,
-    lastStartTime: runTimes.lastStartTime,
+    ...getRunTimes(definition.taskName),
     nextExecution: null,
   };
 }
