@@ -181,7 +181,7 @@ test("seeded scale fixture serves all S1 UI read paths accurately and under 300 
   const artistMs = performance.now() - tArtist;
   assert.ok(artistMs < 300, `artist took ${artistMs.toFixed(1)}ms`);
   assert.equal(artists.items.length, 50);
-  assert.equal(artists.total, summary.monitoredArtists);
+  assert.equal(artists.hasMore, true);
 
   // 5. /api/v1/system/status
   const tStatus = performance.now();
@@ -200,5 +200,4 @@ test("seeded scale fixture serves all S1 UI read paths accurately and under 300 
   const tracksMs = performance.now() - tTracks;
   assert.ok(tracksMs < 300, `track list took ${tracksMs.toFixed(1)}ms`);
   assert.equal(tracks.items.length, 50);
-  assert.ok(tracks.total > 0);
 });

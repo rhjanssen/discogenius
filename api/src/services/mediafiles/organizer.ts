@@ -595,11 +595,15 @@ export class OrganizerService {
       LEFT JOIN ArtistMetadata am ON am.mbid = rg.artist_mbid
       LEFT JOIN AcquisitionPlanSources plan_source
         ON plan_source.provider_edition_match_id = release_match.id
-      LEFT JOIN SelectedAcquisitionPlans plan
+      LEFT JOIN AcquisitionPlans plan
         ON plan.id = plan_source.plan_id
        AND plan.state = 'current'
+      LEFT JOIN LibraryEditions planned
+        ON planned.library_id = plan.library_id
+       AND planned.edition_id = plan.edition_id
+       AND planned.preferred_plan_key = plan.plan_key
       LEFT JOIN LibraryEditions library_release
-        ON library_release.id = plan.library_edition_id
+        ON library_release.id = planned.id
        AND library_release.edition_id = selected_release.id
       LEFT JOIN Libraries library
         ON library.id = library_release.library_id
@@ -611,7 +615,7 @@ export class OrganizerService {
         AND (? = '' OR rg.mbid = ?)
         AND (? = '' OR selected_release.mbid = ?)
       ORDER BY
-        CASE WHEN plan.id IS NOT NULL THEN 0 ELSE 1 END,
+        CASE WHEN planned.id IS NOT NULL THEN 0 ELSE 1 END,
         CASE WHEN (
           CASE WHEN EXISTS (
             SELECT 1

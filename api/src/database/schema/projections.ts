@@ -147,7 +147,7 @@ export function ensureTrackLibraryProjection(db: Database.Database): void {
   db.transaction(() => {
     dropTriggers(db, "trg_track_library_");
     if (installed) {
-      // 2.32.0 also listed the videos on an album. The daily popularity pass removes those rows.
+      // 2.32.0 also listed the videos on an album. The artist's next curation removes those rows.
       createTrackLibraryTriggers(db);
       return;
     }

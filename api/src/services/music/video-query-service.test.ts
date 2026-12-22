@@ -196,7 +196,7 @@ test("video list and detail use canonical video recordings with provider offers"
 
   const list = videoQueryModule.listVideos({ limit: 10, offset: 0 });
 
-  assert.equal(list.total, 1);
+  assert.equal(list.items.length, 1);
   assert.equal(list.items[0]?.id, String(recording.id));
   assert.equal(list.items[0]?.title, "Canonical Video");
   assert.equal(list.items[0]?.artist_id, "artist-mbid");
@@ -261,19 +261,19 @@ test("video list and detail use canonical video recordings with provider offers"
   }]);
 
   const youtubeOnly = videoQueryModule.listVideos({ limit: 10, offset: 0, provider: "youtube-music" });
-  assert.equal(youtubeOnly.total, 1);
+  assert.equal(youtubeOnly.items.length, 1);
   assert.equal(youtubeOnly.items[0]?.id, String(recording.id));
   assert.equal(youtubeOnly.items[0]?.provider, "youtube-music");
   assert.equal(youtubeOnly.items[0]?.provider_id, "yt-video-01");
 
   const appleOnly = videoQueryModule.listVideos({ limit: 10, offset: 0, provider: "apple-music" });
-  assert.equal(appleOnly.total, 1);
+  assert.equal(appleOnly.items.length, 1);
   assert.equal(appleOnly.items[0]?.provider, "apple-music");
   assert.equal(appleOnly.items[0]?.provider_id, "apple-video-4k");
   assert.equal(appleOnly.items[0]?.quality, "MP4_2160P");
 
   const unavailableProvider = videoQueryModule.listVideos({ limit: 10, offset: 0, provider: "deezer" });
-  assert.equal(unavailableProvider.total, 0);
+  assert.equal(unavailableProvider.items.length, 0);
   assert.equal(videoQueryModule.getVideoDetail("rejected-video"), null);
   assert.equal(
     videoQueryModule.getVideoDetail("apple-video-4k")?.id,
@@ -360,7 +360,6 @@ test("video list and detail ignore legacy provider-media-only video rows", () =>
     .run("legacy-artist", "Legacy Artist");
   const list = videoQueryModule.listVideos({ limit: 10, offset: 0 });
 
-  assert.equal(list.total, 0);
   assert.equal(list.items.length, 0);
   assert.equal(videoQueryModule.getVideoDetail("legacy-video-1"), null);
 });

@@ -378,7 +378,8 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
     ${baseWhere}
     ${candidateOrderBy}
     LIMIT ? OFFSET ?
-  `).all(...params, input.limit, input.offset) as Array<{ id: number }>;
+  `).all(...params, input.limit + 1, input.offset) as Array<{ id: number }>;
+  const hasMore = candidates.splice(input.limit).length > 0;
   const candidateIds = candidates.map((candidate) => candidate.id);
   const candidateMarks = candidateIds.map(() => "?").join(", ");
   const detailRows = candidateIds.length === 0 ? [] : db.prepare(`
@@ -390,12 +391,6 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
     .map((candidate) => detailById.get(candidate.id))
     .filter((row): row is VideoRow & { downloaded?: number } => row != null);
 
-  const countResult = db.prepare(`
-    SELECT COUNT(*) AS total
-    FROM Recordings recording
-    ${baseWhere}
-  `).get(...params) as { total: number };
-
   const offersByRecording = getGroupedVideoOfferRows(candidateIds.map(String));
   const items = rows.map((video) => mapVideoRow(
     video,
@@ -406,10 +401,9 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
 
   return {
     items,
-    total: countResult.total,
     limit: input.limit,
     offset: input.offset,
-    hasMore: input.offset + items.length < countResult.total,
+    hasMore,
   };
 }
 

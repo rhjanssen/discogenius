@@ -2,6 +2,7 @@ import { listMissingEditions } from "../music/missing-editions-service.js";
 import { readLibraryStats } from "../music/library-stats-reader.js";
 import { AlbumQueryService } from "../music/album-query-service.js";
 import { ArtistQueryService } from "../music/artist-query-service.js";
+import { readStaleReleases } from "../music/matcher-replay-service.js";
 import { listTracks } from "../music/track-query-service.js";
 import { listVideos } from "../music/video-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
@@ -33,6 +34,7 @@ export const READ_QUERIES = {
   activityEvents: getActivityEventsPage,
   fileHistory: listFileHistory,
   health: collectHealthDiagnosticsSnapshot,
+  staleReleases: readStaleReleases,
   unmatchedArtists: () => ({
     unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
     unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),

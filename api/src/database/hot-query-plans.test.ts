@@ -30,6 +30,7 @@ const { ProviderArtistIdentityService } = await import("../services/metadata/pro
 const { replayReleases, staleReleaseIds } = await import("../services/music/matcher-replay-service.js");
 const { readLibraryStats } = await import("../services/music/library-stats-reader.js");
 const { DownloadQueueQueryService } = await import("../services/download/download-queue-query-service.js");
+const { AlbumQueryService } = await import("../services/music/album-query-service.js");
 const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
 const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
 const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
@@ -87,13 +88,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Ordered top-K index walk over idx_albums_release_date stops as soon as LIMIT rows are produced." },
   { path: "track list", table: "LibraryAlbums", sql: /SELECT release_group_id FROM LibraryAlbums/,
     why: "A list beyond the library adds the library's own albums to those of the monitored artists." },
-  { path: "track list", table: "TrackLibraryIndex", sql: /FROM TrackLibraryIndex/,
-    why: "Counting and filtering the library reads one narrow row per library track, never the rest of the catalogue." },
-<<<<<<< HEAD
-=======
-  { path: "library stats", table: "ArtistMetadata", sql: /SELECT COUNT\(\*\) FROM ArtistMetadata/,
-    why: "Global stats total counts via covering index." },
->>>>>>> origin/main
   { path: "library stats", table: "LibraryArtists", sql: /FROM LibraryArtists library_artist/,
     why: "Counts every followed artist, one index row each." },
   { path: "library stats", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_album/,
@@ -102,6 +96,8 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Counts every monitored video." },
   { path: "missing editions", table: "Albums", sql: /FROM Albums album INDEXED BY idx_albums_release_date/,
     why: "Ordered walk over idx_albums_release_date that stops at a full page." },
+  { path: "missing editions", table: "DownloadQueue", sql: /FROM DownloadQueue waiting/, 
+    why: "Fifty rows at most look up whether the edition waits; the queue has no plain index on the edition." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
   { path: "system status", table: "ArtistStatistics", sql: /EXISTS \(SELECT 1 FROM ArtistStatistics\)/,
@@ -188,6 +184,12 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "name", dir: "asc" });
     ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "addedAt", dir: "desc" });
   } },
+  { path: "album list", run: () => {
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true });
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: false });
+  } },
+  { path: "artist page", run: () => ArtistQueryService.getArtistPage("plan-artist") },
+  { path: "album page", run: () => AlbumQueryService.getAlbumPage("plan-rg") },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();
   } },

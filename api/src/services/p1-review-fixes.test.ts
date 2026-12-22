@@ -432,7 +432,7 @@ test("F-40: AcoustID retries error code 14, ignores code 5, and fpcalc tolerates
 
 test("F-45: the monitored track list follows every library change at once", async () => {
   resetActiveSchemaRows(dbModule.db);
-  const monitoredTotal = () => listTracks({ monitored: true, limit: 10, offset: 0 }).total;
+  const monitoredTotal = () => listTracks({ monitored: true, limit: 10, offset: 0 }).items.length;
   const lib = dbModule.db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
   const artist = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('a-45', 'Artist 45') RETURNING id").get() as { id: number };
   dbModule.db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) VALUES (?, ?, 'all')").run(lib.id, artist.id);

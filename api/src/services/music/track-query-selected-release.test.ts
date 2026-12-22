@@ -129,8 +129,7 @@ test("a selected release's canonical tracks are listed before any plan or file e
 
   // total and items must describe the same set: an unacquired canonical track on
   // a selected release stays visible (unavailable), it does not vanish.
-  assert.equal(result.total, trackIds.length);
-  assert.equal(result.items.length, trackIds.length, "listed items must agree with the reported total");
+  assert.equal(result.items.length, trackIds.length);
   assert.deepEqual(
     result.items.map((item: any) => item.title).sort(),
     ["Pompeii", "Things We Lost in the Fire"],
@@ -154,7 +153,6 @@ test("tracks of an unmonitored release group stay out of the monitored listing",
     offset: 0,
   } as any);
 
-  assert.equal(result.total, 0);
   assert.equal(result.items.length, 0);
 });
 
@@ -170,7 +168,7 @@ test("unmonitored catalog tracks of a stored artist are listed when the filter a
     limit: 100,
     offset: 0,
   } as any);
-  assert.equal(hidden.total, 0);
+  assert.equal(hidden.items.length, 0);
 
   const visible = trackQueryModule.listTracks({
     monitored: false,
@@ -178,7 +176,7 @@ test("unmonitored catalog tracks of a stored artist are listed when the filter a
     limit: 100,
     offset: 0,
   } as any);
-  assert.equal(visible.total, 2);
+  assert.equal(visible.items.length, 2);
   assert.deepEqual(
     visible.items.map((item: any) => item.title).sort(),
     ["Pompeii", "Things We Lost in the Fire"],

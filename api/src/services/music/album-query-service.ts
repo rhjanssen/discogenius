@@ -344,7 +344,6 @@ export class AlbumQueryService {
         const sortDir = (input.dir || "desc").toLowerCase() === "asc" ? "ASC" : "DESC";
         const needsLibraryState = albumListNeedsLibraryState(input);
         const params: Array<string | number> = [];
-        const countParams: Array<string | number> = [];
         const where: string[] = [
             "rg.artist_mbid IS NOT NULL",
         ];
@@ -362,7 +361,6 @@ export class AlbumQueryService {
             ))`);
             const searchParam = `%${search}%`;
             params.push(searchParam, searchParam);
-            countParams.push(searchParam, searchParam);
         }
 
         // Overlay only: omit the predicate when the caller wants every stored
@@ -385,7 +383,6 @@ export class AlbumQueryService {
             const condition = downloadedCondition("rg", downloadedFilter, libraryFilter);
             where.push(condition.sql);
             params.push(...condition.params);
-            countParams.push(...condition.params);
         }
 
         if (libraryFilter === "spatial") {
@@ -426,14 +423,12 @@ export class AlbumQueryService {
                 .join(" OR ")})`);
             for (const _ of tierConditions) {
                 params.push(providerFilter);
-                countParams.push(providerFilter);
             }
         } else {
             if (providerFilter) {
                 where.push(`(${slotAliases.map((alias) => `${alias}.selected_provider = ?`).join(" OR ")})`);
                 for (const _ of slotAliases) {
                     params.push(providerFilter);
-                    countParams.push(providerFilter);
                 }
             }
             // A recognised tier with no matching slot expression matches
@@ -474,7 +469,8 @@ export class AlbumQueryService {
           ${getReleaseGroupOrderBy(input.sort, sortDir)}
           LIMIT ? OFFSET ?
         `;
-        const candidates = db.prepare(candidateQuery).all(...params, limit, offset) as Array<{ id: number; mbid: string }>;
+        const candidates = db.prepare(candidateQuery).all(...params, limit + 1, offset) as Array<{ id: number; mbid: string }>;
+        const hasMore = candidates.splice(limit).length > 0;
         const candidateIds = candidates.map((row) => row.id);
         const candidateMbids = candidates.map((row) => String(row.mbid));
         const candidateMarks = candidateIds.map(() => "?").join(", ");
@@ -496,14 +492,6 @@ export class AlbumQueryService {
         const albumArtists = MusicBrainzArtistCreditService.getAlbumArtistsMap(releaseGroupMbids);
         const localQualitiesMap = getAlbumLocalQualitiesMap(releaseGroupMbids);
 
-        const countQuery = `
-          ${libraryStateCte}
-          SELECT COUNT(*) AS count
-          ${candidateFrom}
-          ${whereClause}
-        `;
-        const { count } = db.prepare(countQuery).get(...countParams) as { count: number };
-
         return {
             items: rows.map((row) => {
                 const releaseGroupMbid = row.mbid == null ? null : String(row.mbid);
@@ -520,10 +508,9 @@ export class AlbumQueryService {
                     releaseGroupMbid ? localQualitiesMap.get(releaseGroupMbid) : undefined,
                 );
             }),
-            total: count,
             limit,
             offset,
-            hasMore: offset + rows.length < count,
+            hasMore,
         };
     }
 
@@ -534,7 +521,6 @@ export class AlbumQueryService {
         const selectedProviderAlbumExpression = selectedProviderAlbumExpressionForFilter(libraryFilter);
         const sortDir = (input.dir || "desc").toLowerCase() === "asc" ? "ASC" : "DESC";
         const params: Array<string | number> = [];
-        const countParams: Array<string | number> = [];
         const where = ["1 = 1"];
         const having: string[] = [];
 
@@ -542,14 +528,12 @@ export class AlbumQueryService {
             where.push("(album.title LIKE ? OR artist.name LIKE ?)");
             const searchParam = `%${input.search}%`;
             params.push(searchParam, searchParam);
-            countParams.push(searchParam, searchParam);
         }
 
         if (input.downloaded !== undefined) {
             const condition = downloadedCondition("album", input.downloaded, libraryFilter);
             where.push(condition.sql);
             params.push(...condition.params);
-            countParams.push(...condition.params);
         }
 
         if (input.locked === true) {
@@ -597,7 +581,8 @@ export class AlbumQueryService {
           ${havingClause}
           ${getAlbumMembershipOrderBy(input.sort, sortDir)}
           LIMIT ? OFFSET ?
-        `).all(...params, limit, offset) as Array<{ id: number }>;
+        `).all(...params, limit + 1, offset) as Array<{ id: number }>;
+        const hasMore = candidates.splice(limit).length > 0;
 
         const candidateIds = candidates.map((row) => row.id);
         const candidateMarks = candidateIds.map(() => "?").join(", ");
@@ -618,16 +603,6 @@ export class AlbumQueryService {
 
         const albumArtists = MusicBrainzArtistCreditService.getAlbumArtistsMap(releaseGroupMbids);
         const localQualitiesMap = getAlbumLocalQualitiesMap(releaseGroupMbids);
-        const count = Number((db.prepare(`
-          SELECT COUNT(*) AS count
-          FROM (
-            SELECT album.id
-            ${fromClause}
-            ${whereClause}
-            GROUP BY album.id
-            ${havingClause}
-          )
-        `).get(...countParams) as { count?: number } | undefined)?.count || 0);
 
         return {
             items: rows.map((row) => {
@@ -645,10 +620,9 @@ export class AlbumQueryService {
                     releaseGroupMbid ? localQualitiesMap.get(releaseGroupMbid) : undefined,
                 );
             }),
-            total: count,
             limit,
             offset,
-            hasMore: offset + rows.length < count,
+            hasMore,
         };
     }
 

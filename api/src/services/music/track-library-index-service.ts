@@ -1,15 +1,24 @@
+import { leftJoinSelectedPlanSql } from "./selected-plan-sql.js";
 import { db, withSqliteWriteGate } from "../../database.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 
-const EDITIONS_PER_READ = 200;
+const EDITIONS_PER_READ = 50;
 
 /**
- * Bring the popularity the track list sorts by up to date: the catalogue
- * recording's or, when higher, that of the provider track an enabled library selected. Only rows that
- * changed are written, so writers wait for those and not for the calculation.
- * A track whose recording turned out to be a video leaves the index.
+ * Bring the popularity the track list sorts by up to date for one artist: the
+ * catalogue recording's or, when higher, that of the provider track an enabled
+ * library selected. Only rows that changed are written, so writers wait for
+ * those and not for the calculation. A track whose recording turned out to be a
+ * video leaves the index.
  */
-export async function refreshTrackLibraryPopularity(yieldToEventLoop?: () => Promise<void>): Promise<number> {
-  const editionIds = db.prepare("SELECT DISTINCT album_edition_id FROM TrackLibraryIndex").pluck().all() as number[];
+export async function refreshTrackLibraryPopularity(artistMbid: string): Promise<number> {
+  const editionIds = db.prepare(`
+    SELECT edition.id
+    FROM Albums album
+    JOIN AlbumEditions edition ON edition.release_group_id = album.id
+    WHERE album.artist_mbid = ?
+      AND EXISTS (SELECT 1 FROM LibraryEditions monitored WHERE monitored.edition_id = edition.id)
+  `).pluck().all(artistMbid) as number[];
   const remove = db.prepare("DELETE FROM TrackLibraryIndex WHERE track_id = ?");
   const update = db.prepare("UPDATE TrackLibraryIndex SET popularity = ? WHERE track_id = ?");
   let updated = 0;
@@ -26,8 +35,7 @@ export async function refreshTrackLibraryPopularity(yieldToEventLoop?: () => Pro
       LEFT JOIN Recordings recording ON recording.id = track.recording_id
       LEFT JOIN LibraryEditions library_edition ON library_edition.edition_id = entry.album_edition_id
         AND library_edition.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-      LEFT JOIN SelectedAcquisitionPlans plan
-        ON plan.library_edition_id = library_edition.id AND plan.state = 'current'
+      ${leftJoinSelectedPlanSql("library_edition")}
       LEFT JOIN AcquisitionPlanTracks plan_track
         ON plan_track.plan_id = plan.id AND plan_track.track_id = entry.track_id
       LEFT JOIN ProviderTrackMatches track_match
@@ -47,7 +55,7 @@ export async function refreshTrackLibraryPopularity(yieldToEventLoop?: () => Pro
       })(), "track-library-popularity");
       updated += changed.length;
     }
-    await yieldToEventLoop?.();
+    await yieldToEventLoop();
   }
   return updated;
 }

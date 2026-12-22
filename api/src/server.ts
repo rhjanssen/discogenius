@@ -494,6 +494,11 @@ process.on("unhandledRejection", (reason) => {
   console.error("[FATAL-GUARD] Unhandled promise rejection (continuing):", reason);
 });
 
+server.on("error", (error) => {
+  console.error("[SERVER] Could not listen:", error);
+  process.exit(1);
+});
+
 process.on("uncaughtException", (error) => {
   console.error("[FATAL-GUARD] Uncaught exception (continuing):", error);
 });

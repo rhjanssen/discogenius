@@ -1,3 +1,4 @@
+import { leftJoinSelectedPlanSql } from "./selected-plan-sql.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import type { MissingEditionContract, MissingEditionsResponseContract, MissingReason } from "../../contracts/wanted.js";
 import { CommandNames } from "../commands/command-names.js";
@@ -60,11 +61,7 @@ function loadMissingRows(ids: number[]): MissingRow[] {
     JOIN AlbumEditions edition ON edition.id = monitored.edition_id
     JOIN Albums album ON album.id = edition.release_group_id
     LEFT JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
-    LEFT JOIN AcquisitionPlans plan
-      ON plan.library_id = monitored.library_id
-     AND plan.edition_id = monitored.edition_id
-     AND plan.plan_key = monitored.preferred_plan_key
-     AND plan.state = 'current'
+    ${leftJoinSelectedPlanSql("monitored")}
     LEFT JOIN DownloadQueue queue ON queue.id = (
       SELECT waiting.id FROM DownloadQueue waiting
       WHERE waiting.library_id = monitored.library_id AND waiting.edition_id = monitored.edition_id

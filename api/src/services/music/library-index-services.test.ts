@@ -126,13 +126,13 @@ test("the track library index keeps the higher popularity of the catalogue and t
 
   const popularity = () => db.prepare("SELECT popularity FROM TrackLibraryIndex WHERE track_id = ?").pluck().get(track.id);
   assert.equal(popularity(), 42);
-  assert.equal(await refreshTrackLibraryPopularity(), 0, "nothing changed, nothing written");
+  assert.equal(await refreshTrackLibraryPopularity("artist-1"), 0, "nothing changed, nothing written");
 
   db.prepare("UPDATE ProviderItems SET popularity = 90 WHERE id = ?").run(providerTrack.id);
-  assert.equal(await refreshTrackLibraryPopularity(), 1);
+  assert.equal(await refreshTrackLibraryPopularity("artist-1"), 1);
   assert.equal(popularity(), 90);
 
   db.prepare("UPDATE ProviderTrackMatches SET match_state = 'rejected' WHERE id = ?").run(trackMatch.id);
-  await refreshTrackLibraryPopularity();
+  await refreshTrackLibraryPopularity("artist-1");
   assert.equal(popularity(), 42, "a rejected match does not count");
 });

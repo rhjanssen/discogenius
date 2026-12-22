@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
-import { readIdWindows } from "../../utils/id-windows.js";
+import { runRead } from "../database/read-workers.js";
 import {
   ProviderReleaseIngestionService,
   type StoredReplayPlan,
@@ -20,9 +20,6 @@ import {
 } from "./acquisition-plan-ownership.js";
 
 const COMPLETED_VERSION_KEY = "matcher_replay.completed_version";
-/** Ids per statement. Each one can cost a seek on a hard disk, and this runs on the main thread. */
-const EDITION_WINDOW = 10;
-const MATCH_WINDOW = 1_000;
 const IN_USE_RETRY_MS = 60_000;
 
 let started = false;
@@ -32,43 +29,46 @@ const STALE_MATCH_SQL = `
   AND track_match.matcher_version < ${PROVIDER_TRACK_MATCHER_VERSION}
 `;
 
-/**
- * Provider releases with automatic matches older than the current matcher.
- * Monitored editions come first, so Download Missing converges before the rest
- * of the catalogue.
- */
+const STALE_RELEASES_SQL = {
+  /** Monitored editions come first, so Download Missing converges before the rest of the catalogue. */
+  LibraryEditions: `
+    SELECT edition_match.provider_edition_item_id
+    FROM LibraryEditions monitored
+    JOIN ProviderEditionMatches edition_match
+      ON edition_match.edition_id = monitored.edition_id
+     AND edition_match.match_state = 'accepted'
+    WHERE monitored.id > ? AND monitored.id <= ?
+      AND EXISTS (
+        SELECT 1 FROM ProviderTrackMatches track_match
+        WHERE track_match.provider_edition_match_id = edition_match.id
+          AND ${STALE_MATCH_SQL}
+      )`,
+  ProviderTrackMatches: `
+    SELECT edition_match.provider_edition_item_id
+    FROM ProviderTrackMatches track_match
+    JOIN ProviderEditionMatches edition_match
+      ON edition_match.id = track_match.provider_edition_match_id
+    WHERE track_match.id > ? AND track_match.id <= ?
+      AND ${STALE_MATCH_SQL}`,
+};
+const STALE_RELEASE_WALKS = [["LibraryEditions", 10], ["ProviderTrackMatches", 1_000]] as const;
+
+/** One window of the walk below: short enough to share a read worker with the pages people open. */
+export function readStaleReleases(table: keyof typeof STALE_RELEASES_SQL, after: number, to: number): number[] {
+  return db.prepare(STALE_RELEASES_SQL[table]).pluck().all(after, to) as number[];
+}
+
+/** Provider releases with automatic matches older than the current matcher. */
 export async function* staleReleaseIds(): AsyncGenerator<number> {
   const seen = new Set<number>();
-  for (const walk of [
-    readIdWindows<{ release_item_id: number }>(db, "LibraryEditions", EDITION_WINDOW, `
-      SELECT edition_match.provider_edition_item_id AS release_item_id
-      FROM LibraryEditions monitored
-      JOIN ProviderEditionMatches edition_match
-        ON edition_match.edition_id = monitored.edition_id
-       AND edition_match.match_state = 'accepted'
-      WHERE monitored.id > ? AND monitored.id <= ?
-        AND EXISTS (
-          SELECT 1 FROM ProviderTrackMatches track_match
-          WHERE track_match.provider_edition_match_id = edition_match.id
-            AND ${STALE_MATCH_SQL}
-        )
-    `),
-    readIdWindows<{ release_item_id: number }>(db, "ProviderTrackMatches", MATCH_WINDOW, `
-      SELECT edition_match.provider_edition_item_id AS release_item_id
-      FROM ProviderTrackMatches track_match
-      JOIN ProviderEditionMatches edition_match
-        ON edition_match.id = track_match.provider_edition_match_id
-      WHERE track_match.id > ? AND track_match.id <= ?
-        AND ${STALE_MATCH_SQL}
-    `),
-  ]) {
-    for (const rows of walk) {
-      for (const { release_item_id: id } of rows) {
+  for (const [table, window] of STALE_RELEASE_WALKS) {
+    const last = (db.prepare(`SELECT MAX(id) FROM ${table}`).pluck().get() as number | null) ?? 0;
+    for (let after = 0; after < last; after += window) {
+      for (const id of await runRead("staleReleases", table, after, after + window)) {
         if (seen.has(id)) continue;
         seen.add(id);
         yield id;
       }
-      await yieldToEventLoop();
     }
   }
 }

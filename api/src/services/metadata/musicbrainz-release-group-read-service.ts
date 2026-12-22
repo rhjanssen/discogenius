@@ -1,3 +1,4 @@
+import { leftJoinSelectedPlanSql } from "../music/selected-plan-sql.js";
 import { db } from "../../database.js";
 import { albumDecisionView } from "../music/library-user-decisions.js";
 import type { AlbumContract } from "../../contracts/catalog.js";
@@ -106,9 +107,7 @@ function queryReleaseGroup(releaseGroupMbid: string): any | null {
          AND library.enabled = 1
         JOIN quality_profiles quality_profile
           ON quality_profile.id = library.quality_profile_id
-        LEFT JOIN SelectedAcquisitionPlans plan
-          ON plan.library_edition_id = library_release.id
-         AND plan.state = 'current'
+        ${leftJoinSelectedPlanSql("library_release")}
         LEFT JOIN AcquisitionPlanSources plan_source
           ON plan_source.plan_id = plan.id
          AND plan_source.role = 'primary'

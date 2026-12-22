@@ -3,7 +3,6 @@ import { useInfiniteQuery, type InfiniteData, type QueryKey } from "@tanstack/re
 export type CatalogPage<TItem> = {
   items: TItem[];
   hasMore: boolean;
-  total: number;
   offset: number;
 };
 
@@ -27,7 +26,6 @@ function normalizeCatalogPage<TItem>(response: unknown, offset: number): Catalog
     ? response as {
       items?: unknown;
       hasMore?: unknown;
-      total?: unknown;
     }
     : null;
   const items = Array.isArray(record?.items) ? record.items as TItem[] : [];
@@ -35,7 +33,6 @@ function normalizeCatalogPage<TItem>(response: unknown, offset: number): Catalog
   return {
     items,
     hasMore: record?.hasMore === true,
-    total: typeof record?.total === "number" ? record.total : offset + items.length,
     offset,
   };
 }
@@ -82,13 +79,11 @@ export function useCatalogInfiniteResource<TItem, TResponse = unknown>({
 
   const pages = query.data?.pages ?? [];
   const items = enabled ? pages.flatMap((page) => page.items) : [];
-  const total = enabled ? (pages[pages.length - 1]?.total ?? pages[0]?.total ?? 0) : 0;
   const hasData = pages.length > 0;
 
   return {
     ...query,
     items,
-    total,
     hasMore: enabled ? Boolean(query.hasNextPage) : false,
     loading: enabled ? query.isPending && items.length === 0 : false,
     isPopulated: hasData,

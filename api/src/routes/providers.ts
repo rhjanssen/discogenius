@@ -310,14 +310,14 @@ router.get("/:providerId/albums/:albumId/tracks", async (req, res) => {
           ON release_group.id = release.release_group_id
         LEFT JOIN AcquisitionPlanSources source
           ON source.provider_edition_match_id = release_match.id
-        LEFT JOIN SelectedAcquisitionPlans plan
-          ON plan.id = source.plan_id
-         AND plan.state = 'current'
         WHERE provider_release.provider = ?
           AND provider_release.entity_type = 'release'
           AND (release_group.mbid = ? OR release.mbid = ?)
         ORDER BY
-          CASE WHEN plan.id IS NOT NULL THEN 0 ELSE 1 END,
+          EXISTS (
+            SELECT 1 FROM SelectedAcquisitionPlans plan
+            WHERE plan.id = source.plan_id AND plan.state = 'current'
+          ) DESC,
           CASE WHEN release_match.decision_source = 'manual' THEN 0 ELSE 1 END,
           release_match.confidence DESC,
           release_match.id

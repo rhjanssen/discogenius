@@ -685,9 +685,7 @@ export class ArtistQueryService {
         const includeCounts = input.includeCounts !== false;
 
         const params: Array<string | number> = [];
-        const countParams: Array<string | number> = [];
         let query: string;
-        let countQuery: string;
 
         const orderBy = (() => {
             switch (sortParam) {
@@ -715,7 +713,6 @@ export class ArtistQueryService {
                 where.push("a.name LIKE ?");
                 const searchParam = `%${search}%`;
                 params.push(searchParam);
-                countParams.push(searchParam);
             }
             const whereClause = ` WHERE ${where.join(" AND ")}`;
             query = `
@@ -739,7 +736,6 @@ export class ArtistQueryService {
       ${whereClause}
       ${orderBy} LIMIT ? OFFSET ?
     `;
-            countQuery = `SELECT COUNT(*) as total FROM ArtistMetadata a${whereClause}`;
         } else {
             // Drive library artist queries from LibraryArtists so ArtistMetadata
             // credit rows (tens of thousands) are never scanned.
@@ -748,7 +744,6 @@ export class ArtistQueryService {
                 where.push("a.name LIKE ?");
                 const searchParam = `%${search}%`;
                 params.push(searchParam);
-                countParams.push(searchParam);
             }
             const whereClause = ` WHERE ${where.join(" AND ")}`;
             query = `
@@ -783,27 +778,15 @@ export class ArtistQueryService {
       ${whereClause}
       ${orderBy} LIMIT ? OFFSET ?
     `;
-            countQuery = `
-      WITH managed AS (
-        SELECT DISTINCT membership.artist_metadata_id
-        FROM LibraryArtists membership
-        JOIN Libraries library
-          ON library.id = membership.library_id AND library.enabled = 1
-      )
-      SELECT COUNT(*) as total
-      FROM managed
-      JOIN ArtistMetadata a ON a.id = managed.artist_metadata_id
-      ${whereClause}
-    `;
         }
 
-        params.push(limit, offset);
+        params.push(limit + 1, offset);
 
         const artists = db.prepare(query).all(...params) as any[];
+        const hasMore = artists.splice(limit).length > 0;
         const membershipsByArtistId = loadArtistLibraryMembershipMap(
             artists.map((artist) => Number(artist.artist_metadata_id)),
         );
-        const totalResult = db.prepare(countQuery).get(...countParams) as { total: number };
         const artistIds = artists.map((artist) => String(artist.mbid || artist.id)).filter(Boolean);
         // Read precomputed statistics only — never compute on the request thread.
         // A missing row stays 0 until the owning artist's next worker refresh.
@@ -852,10 +835,9 @@ export class ArtistQueryService {
                         : undefined,
                 };
             }),
-            total: Number(totalResult?.total || 0),
             limit,
             offset,
-            hasMore: offset + artists.length < Number(totalResult?.total || 0),
+            hasMore,
         };
     }
 
@@ -1141,7 +1123,7 @@ export class ArtistQueryService {
              AND file.file_type = 'video'
              AND file.provider = provider_video.provider
              AND file.provider_entity_type = 'video'
-             AND CAST(file.provider_id AS TEXT) = CAST(provider_video.provider_id AS TEXT)
+             AND file.provider_id = provider_video.provider_id
          )
          SELECT
            CAST(recording.id AS TEXT) AS id,

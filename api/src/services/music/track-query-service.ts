@@ -197,7 +197,6 @@ export interface ListTracksQuery {
 
 interface TracksListResponse {
   items: AlbumTrackContract[];
-  total: number;
   limit: number;
   offset: number;
   hasMore: boolean;
@@ -893,33 +892,6 @@ const albumsMatchingSearchSql = `
   CROSS JOIN Albums album ON album.artist_mbid = artist.mbid
   WHERE search.title LIKE ? AND search.entity_type = 'artist'`;
 
-function countUnfilteredScopeTracks(monitored: boolean | undefined): number {
-  const countMonitored = (): number =>
-    Number(db.prepare("SELECT COUNT(*) FROM TrackLibraryIndex").pluck().get());
-
-  const countUnmonitored = (): number => Number((db.prepare(`
-    SELECT COUNT(*) AS total
-    FROM Albums album
-    JOIN AlbumEditions catalog_edition
-      ON catalog_edition.release_group_id = album.id
-    JOIN Tracks catalog_track INDEXED BY idx_tracks_edition_recording
-      ON catalog_track.album_edition_id = catalog_edition.id
-    WHERE album.artist_mbid IN (${monitoredArtistMbidsSql})
-      AND NOT EXISTS (
-        SELECT 1
-        FROM LibraryAlbums library_group
-        JOIN Libraries library
-          ON library.id = library_group.library_id
-         AND library.enabled = 1
-        WHERE library_group.release_group_id = album.id
-      )
-  `).get() as { total: number }).total || 0);
-
-  if (monitored === true) return countMonitored();
-  if (monitored === false) return countUnmonitored();
-  return countMonitored() + countUnmonitored();
-}
-
 export function listTracks(input: ListTracksQuery): TracksListResponse {
   const where: string[] = [];
   const params: Array<string | number> = [];
@@ -1039,7 +1011,8 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
     ? getLibraryPageSql(sort, dir)
     : `SELECT track.id ${fromSql} ${whereClause} ${getTrackOrderBy(sort, dir)}`;
   const candidates = db.prepare(`${pageSql} LIMIT ? OFFSET ?`)
-    .all(...params, input.limit, input.offset) as Array<{ id: number }>;
+    .all(...params, input.limit + 1, input.offset) as Array<{ id: number }>;
+  const hasMore = candidates.splice(input.limit).length > 0;
   const candidateIds = candidates.map((candidate) => candidate.id);
   const candidateMarks = candidateIds.map(() => "?").join(", ");
   const detailRows = candidateIds.length === 0 ? [] : db.prepare(`
@@ -1050,18 +1023,13 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
     .map((candidate) => detailById.get(candidate.id))
     .filter((row): row is TrackRow => row != null);
 
-  const total = hasFilters
-    ? Number(db.prepare(`SELECT COUNT(*) ${fromSql} ${whereClause}`).pluck().get(...params))
-    : countUnfilteredScopeTracks(input.monitored);
-
   const items = hydrateTrackRows(rows);
 
   return {
     items,
-    total,
     limit: input.limit,
     offset: input.offset,
-    hasMore: input.offset + items.length < total,
+    hasMore,
   };
 }
 
