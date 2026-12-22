@@ -223,7 +223,7 @@ function waitingCoverage(
           ON covered_edition.library_id = covered_file.library_id
          AND covered_edition.edition_id = covered_file.album_edition_id
         WHERE covered_file.id != file.id
-          AND covered_file.library_id = file.library_id
+          AND +covered_file.library_id = file.library_id
           AND (
             (file.recording_id IS NOT NULL AND covered_file.recording_id = file.recording_id)
             OR (
@@ -233,8 +233,8 @@ function waitingCoverage(
             )
           )
       ) THEN 1 ELSE 0 END) AS covered
-    FROM TrackFiles file
-    JOIN AlbumEditions edition ON edition.id = file.album_edition_id
+    FROM AlbumEditions edition
+    CROSS JOIN TrackFiles file ON file.album_edition_id = edition.id
     LEFT JOIN LibraryEditions monitored
       ON monitored.library_id = file.library_id
      AND monitored.edition_id = file.album_edition_id

@@ -47,17 +47,10 @@ export interface LibraryFileContract {
   /** Probed video frame height in pixels. */
   height?: number;
   duration?: number;
-  qualityTarget?: string | null;
-  qualityChangeWanted?: boolean;
-  qualityChangeDirection?: string;
-  qualityCutoffNotMet?: boolean;
-  qualityChangeReason?: string | null;
 }
 
 export interface LibraryFilesListResponseContract {
   items: LibraryFileContract[];
-  limit: number;
-  offset: number;
 }
 
 export interface AlbumTrackContract {
@@ -401,11 +394,6 @@ function parseLibraryFileContract(value: unknown, indexLabel: string): LibraryFi
     width: expectOptionalNumber(record.width, `${indexLabel}.width`),
     height: expectOptionalNumber(record.height, `${indexLabel}.height`),
     duration: expectOptionalNumber(record.duration, `${indexLabel}.duration`),
-    qualityTarget: expectNullableString(record.qualityTarget, `${indexLabel}.qualityTarget`),
-    qualityChangeWanted: expectOptionalBoolean(record.qualityChangeWanted, `${indexLabel}.qualityChangeWanted`),
-    qualityChangeDirection: expectOptionalString(record.qualityChangeDirection, `${indexLabel}.qualityChangeDirection`),
-    qualityCutoffNotMet: expectOptionalBoolean(record.qualityCutoffNotMet, `${indexLabel}.qualityCutoffNotMet`),
-    qualityChangeReason: expectNullableString(record.qualityChangeReason, `${indexLabel}.qualityChangeReason`),
   };
 }
 
@@ -414,8 +402,6 @@ export function parseLibraryFilesListResponseContract(value: unknown): LibraryFi
   return {
     items: expectArray(record.items, "libraryFiles.items", (item, index) =>
       parseLibraryFileContract(item, `libraryFiles.items[${index}]`)),
-    limit: expectNumber(record.limit, "libraryFiles.limit"),
-    offset: expectNumber(record.offset, "libraryFiles.offset"),
   };
 }
 

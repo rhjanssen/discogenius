@@ -128,12 +128,11 @@ export function listReleaseGroupAlbumOfferCandidates(
   // a provider edition reaches its album through its accepted typed match.
   const rows = db.prepare(`
     SELECT DISTINCT item.provider, CAST(item.provider_id AS TEXT) AS provider_id
-    FROM ProviderItems item
-    JOIN ProviderEditionMatches edition_match
-      ON edition_match.provider_edition_item_id = item.id
-     AND edition_match.match_state = 'accepted'
-    JOIN AlbumEditions edition ON edition.id = edition_match.edition_id
-    JOIN Albums album ON album.id = edition.release_group_id
+    FROM Albums album
+    CROSS JOIN AlbumEditions edition ON edition.release_group_id = album.id
+    CROSS JOIN ProviderEditionMatches edition_match
+      ON edition_match.edition_id = edition.id AND edition_match.match_state = 'accepted'
+    CROSS JOIN ProviderItems item ON item.id = edition_match.provider_edition_item_id
     WHERE item.entity_type = 'release'
       AND album.mbid = ?
       AND item.provider_id IS NOT NULL

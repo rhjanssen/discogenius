@@ -1059,23 +1059,8 @@ class ApiClient {
   }
 
   // Managed media-file endpoints
-  async getLibraryFiles(params?: {
-    mediaId?: string;
-    albumId?: string;
-    editionId?: number | string;
-    releaseMbid?: string;
-    artistId?: string;
-    fileType?: string;
-  }): Promise<LibraryFilesListResponseContract> {
-    const queryParams = new URLSearchParams();
-    if (params?.mediaId) queryParams.set('mediaId', params.mediaId);
-    if (params?.albumId) queryParams.set('albumId', params.albumId);
-    if (params?.editionId) queryParams.set('editionId', String(params.editionId));
-    if (params?.releaseMbid) queryParams.set('releaseMbid', params.releaseMbid);
-    if (params?.artistId) queryParams.set('artistId', params.artistId);
-    if (params?.fileType) queryParams.set('fileType', params.fileType);
-    const query = queryParams.toString();
-    return this.request(`/mediaFile${query ? `?${query}` : ''}`, {}, parseLibraryFilesListResponseContract);
+  async getVideoFiles(videoId: string): Promise<LibraryFilesListResponseContract> {
+    return this.request(`/v1/video/${videoId}/files`, {}, parseLibraryFilesListResponseContract);
   }
 
   async getLibraryRenameStatus(params?: {

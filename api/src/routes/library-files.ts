@@ -6,7 +6,7 @@ import path from "path";
 import { pipeline } from "stream";
 import { promisify } from "util";
 import { db, withSqliteWriteGate } from "../database.js";
-import { findLibraryFileById, findTextLibraryFileByPath, listLibraryFiles, parseLibraryFilesQueryLimit, parseLibraryFilesQueryOffset } from "../services/mediafiles/library-files-query-service.js";
+import { findLibraryFileById, findTextLibraryFileByPath } from "../services/mediafiles/library-files-query-service.js";
 import { resolveStoredLibraryPath } from "../services/mediafiles/library-paths.js";
 import { queueArtistWorkflow } from "../services/music/artist-workflow.js";
 import {CommandNames} from "../services/commands/command-names.js";
@@ -37,23 +37,6 @@ function parseFileTypes(value: unknown): string[] | undefined {
 
   return undefined;
 }
-
-router.get("/", (req, res) => {
-  try {
-    const response = listLibraryFiles({
-      limit: parseLibraryFilesQueryLimit(req.query.limit),
-      offset: parseLibraryFilesQueryOffset(req.query.offset),
-      artistId: req.query.artistId as string | undefined,
-      albumId: req.query.albumId as string | undefined,
-      mediaId: req.query.mediaId as string | undefined,
-      libraryRoot: req.query.libraryRoot as string | undefined,
-      fileType: req.query.fileType as string | undefined,
-    });
-    res.json(response);
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
-});
 
 router.get("/cleanup/latest", (_req, res) => {
   try {

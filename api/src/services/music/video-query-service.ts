@@ -2,6 +2,7 @@ import { db } from "../../database.js";
 import type { VideoContract, VideosListResponseContract } from "../../contracts/catalog.js";
 import type {
   AlbumAssociatedVideoContract,
+  LibraryFileContract,
   VideoAlbumRefContract,
   VideoDetailContract,
   VideoProviderOfferContract,
@@ -1093,6 +1094,16 @@ function getVideoAlbumRefs(recordingId: string): VideoAlbumRefContract[] {
         : Number(row.media_count),
     };
   });
+}
+
+export function getVideoFiles(videoId: string): LibraryFileContract[] {
+  return db.prepare(`
+    SELECT id, file_type, file_path, relative_path, filename, extension, quality, library_root, file_size,
+      bitrate, sample_rate, bit_depth, channels, codec, video_codec, width, height, duration, source_provider
+    FROM TrackFiles
+    WHERE recording_id = ? AND file_type = 'video'
+    ORDER BY created_at DESC, id DESC
+  `).all(resolveVideoRecordingId(videoId)) as LibraryFileContract[];
 }
 
 function resolveVideoRecordingId(videoId: string): string | null {

@@ -752,13 +752,12 @@ LIMIT ? OFFSET ?
                             : options.orderBy === 'started_first_created_desc'
                                 ? "CASE WHEN status = 'started' THEN 0 ELSE 1 END ASC, created_at DESC, id DESC"
                                 : 'created_at DESC, id DESC';
-        // Sort ids only, then fetch the page. Sorting full rows drags every
-        // multi-KB payload through the sorter, which costs seconds once the
-        // backlog reaches tens of thousands of commands.
+        // Sort ids from the index that holds every sort column, then fetch the
+        // page. Any other index reads each row, multi-KB payload included.
         const jobs = db.prepare(`
             SELECT * FROM commands
             WHERE id IN (
-                SELECT id FROM commands
+                SELECT id FROM commands INDEXED BY idx_commands_queue_view
                 WHERE name IN (${typePlaceholders})
                   AND status IN (${statusPlaceholders})
                 ORDER BY ${orderBy}

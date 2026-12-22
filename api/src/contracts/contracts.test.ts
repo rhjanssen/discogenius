@@ -178,12 +178,8 @@ test("library files response parser keeps list payloads typed", () => {
         media_id: 33,
         file_type: "video",
         file_path: "E:/videos/file.mp4",
-        qualityTarget: "FHD",
-        qualityChangeWanted: false,
       },
     ],
-    limit: 100,
-    offset: 0,
   });
 
   assert.deepEqual(response.items[0], {
@@ -217,11 +213,6 @@ test("library files response parser keeps list payloads typed", () => {
     width: undefined,
     height: undefined,
     duration: undefined,
-    qualityTarget: "FHD",
-    qualityChangeWanted: false,
-    qualityChangeDirection: undefined,
-    qualityCutoffNotMet: undefined,
-    qualityChangeReason: undefined,
   });
 });
 

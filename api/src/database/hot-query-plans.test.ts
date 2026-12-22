@@ -33,8 +33,13 @@ const { DownloadQueueQueryService } = await import("../services/download/downloa
 const { AlbumQueryService } = await import("../services/music/album-query-service.js");
 const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
 const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
+const { listReleaseGroupAlbumOfferCandidates } = await import("../services/providers/provider-editorial-text.js");
 const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
 
+seedCanonicalAlbum(db, {
+  artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg-unmonitored", releaseMbid: "plan-release-unmonitored",
+  tracks: [{ trackMbid: "plan-track-2", recordingMbid: "plan-recording-2", position: 1 }],
+});
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
   tracks: [{ trackMbid: "plan-track", recordingMbid: "plan-recording", position: 1 }],
@@ -197,7 +202,11 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true, libraryFilter: "spatial", locked: false });
     AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: false });
   } },
-  { path: "album page", run: () => AlbumQueryService.getAlbumPage("plan-rg") },
+  { path: "album page", run: async () => {
+    await AlbumQueryService.getAlbumPage("plan-rg");
+    await AlbumQueryService.getAlbumPage("plan-rg-unmonitored");
+    listReleaseGroupAlbumOfferCandidates("plan-rg");
+  } },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();
   } },
@@ -253,11 +262,25 @@ function fullScans(sql: string, plan: string[]): string[] {
   const tables: string[] = [];
   for (const detail of plan) {
     const target = /^SCAN (\w+)/.exec(detail)?.[1];
-    if (!target || /VIRTUAL TABLE/.test(detail) || target === "CONSTANT") continue;
+    if (!target || /VIRTUAL TABLE|CONSTANT ROW/.test(detail)) continue;
     const table = realTable(sql, plan, target);
     if (table && !SMALL_TABLES.has(table)) tables.push(table);
   }
   return tables;
+}
+
+/**
+ * An index search that still reads most of the table: all files of a library,
+ * or all provider items of a type. Provider artists are few and exempt.
+ */
+function wholeTableSearches(sql: string, plan: string[]): string[] {
+  // The foreign-key checks of an insert only run while a violation is open.
+  if (/^\s*INSERT/i.test(sql) || /entity_type = 'artist'/.test(sql)) return [];
+  return plan.filter((detail) => {
+    const [, target, columns] = /^SEARCH (\w+) USING .*\((library_id|entity_type|match_state)=\?\)/.exec(detail) ?? [];
+    return columns && ["TrackFiles", "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches"]
+      .includes(realTable(sql, plan, target) ?? "");
+  });
 }
 
 /** Real tables SQLite indexes on the fly because no stored index fits the join. */
@@ -282,6 +305,7 @@ for (const { path: hotPath, run } of HOT_PATHS) {
       if (/^SELECT 1 FROM \w+ LIMIT 1$/i.test(flat)) continue;
       const plan = explain(sql);
       assert.deepEqual(automaticIndexes(sql, plan), [], `${hotPath}: automatic index\n${plan.join("\n")}\n${flat}`);
+      assert.deepEqual(wholeTableSearches(sql, plan), [], `${hotPath}: index search over most of a table\n${plan.join("\n")}\n${flat}`);
       if (hotPath === "track list" || hotPath === "download queue") {
         assert.ok(
           !plan.some((step) => step.startsWith("MATERIALIZE ")),

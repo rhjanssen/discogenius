@@ -18,7 +18,7 @@ import {
   VideoPlacementError,
 } from "../../services/music/library-video-monitoring.js";
 import { runRead } from "../../services/database/read-workers.js";
-import { getVideoDetail } from "../../services/music/video-query-service.js";
+import { getVideoDetail, getVideoFiles } from "../../services/music/video-query-service.js";
 import {
   getObjectBody,
   getOptionalBoolean,
@@ -135,6 +135,14 @@ router.post("/", async (req, res) => {
   }
 });
 
+
+router.get("/:videoId/files", (req, res) => {
+  try {
+    res.json({ items: getVideoFiles(req.params.videoId) });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
 
 /**
  * Manage → Delete library files for a video (disk + TrackFiles). Keeps catalog Recording.

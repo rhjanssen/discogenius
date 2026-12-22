@@ -343,7 +343,7 @@ const VideoPage = () => {
         refetch: refetchVideoFiles,
     } = useQuery<LibraryFilesListResponseContract>({
         queryKey: ["video-files", videoId],
-        queryFn: () => api.getLibraryFiles({ mediaId: videoId! }),
+        queryFn: () => api.getVideoFiles(videoId!),
         enabled: Boolean(videoId) && isDownloaded,
         refetchOnWindowFocus: false,
     });

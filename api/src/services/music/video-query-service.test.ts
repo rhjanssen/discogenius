@@ -1011,3 +1011,27 @@ test("video detail appends MusicBrainz recording disambiguation", () => {
   const detail = videoQueryModule.getVideoDetail(String(recording.id));
   assert.equal(detail?.title, "Overjoyed (Watch Listen Tell session)");
 });
+
+test("video files are the video itself, found by row id, without its sidecars or another video", () => {
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'bastille', 'Bastille')").run();
+  for (const id of [501, 502]) {
+    dbModule.db.prepare(`
+      INSERT INTO Recordings (id, artist_metadata_id, artist_mbid, title, is_video, metadata_status)
+      VALUES (?, 1, 'bastille', 'Pompeii', 1, 'provider_catalog')
+    `).run(id);
+    for (const type of ["video", "nfo"]) {
+      dbModule.db.prepare(`
+        INSERT INTO TrackFiles (artist_metadata_id, recording_id, library_slot, file_path, relative_path, library_root,
+          filename, extension, file_type, quality, codec, video_codec, width, height)
+        VALUES (1, ?, 'video', ?, ?, '/videos', ?, 'mp4', ?, 'FHD', 'aac', 'h264', 1920, 1080)
+      `).run(id, `/videos/${id}.${type}`, `${id}.${type}`, `${id}.${type}`, type);
+    }
+  }
+
+  const files = videoQueryModule.getVideoFiles("501");
+  assert.deepEqual(files.map((file) => file.file_path), ["/videos/501.video"]);
+  assert.equal(files[0].quality, "FHD");
+  assert.equal(files[0].video_codec, "h264");
+  assert.equal(files[0].height, 1080);
+  assert.deepEqual(videoQueryModule.getVideoFiles("999"), []);
+});
