@@ -7,7 +7,8 @@ import { queueBackupDatabase } from "../services/commands/scheduler.js";
 import { CONFIG_DIR } from "../services/config/config.js";
 import { UnmappedFileRepository } from "../repositories/mediafiles/UnmappedFileRepository.js";
 import type { NavBadgesContract } from "../contracts/system-status.js";
-import { ProviderArtistIdentityService } from "../services/metadata/provider-artist-identity-service.js";
+import { runRead } from "../services/database/read-workers.js";
+import { SharedRead } from "../utils/shared-read.js";
 import {
   applyManualArtistMatch,
   ignoreProviderArtist,
@@ -16,35 +17,16 @@ import {
 
 const router = Router();
 
-type UnmatchedArtistsSummary = {
-  unmatchedArtistTotal: number;
-  unmatchedArtists: ReturnType<typeof ProviderArtistIdentityService.listUnmatched>;
-};
-let recentUnmatched: { collectedAt: number; imports: UnmatchedArtistsSummary } | null = null;
-
 /** The anti-join over every provider artist is too heavy to repeat on each status poll. */
-function unmatchedArtistsSummary(now = Date.now()): UnmatchedArtistsSummary {
-  if (!recentUnmatched || now - recentUnmatched.collectedAt >= HEALTH_SNAPSHOT_MAX_AGE_MS || now < recentUnmatched.collectedAt) {
-    recentUnmatched = {
-      collectedAt: now,
-      imports: {
-        unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
-        unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),
-      },
-    };
-  }
-  return recentUnmatched.imports;
-}
+const unmatchedArtists = new SharedRead(HEALTH_SNAPSHOT_MAX_AGE_MS, () => runRead("unmatchedArtists"));
 
-router.get("/", (_req, res) => {
+router.get("/", async (_req, res) => {
   try {
     // Import counts stay off the diagnostic snapshot. GET /health is liveness
     // (HTTP 200, status "ok") and must not run catalog queries. Provider auth
     // on that snapshot is a warning, never unhealthy.
-    res.json({
-      ...getRecentHealthDiagnosticsSnapshot(),
-      imports: unmatchedArtistsSummary(),
-    });
+    const [health, imports] = await Promise.all([getRecentHealthDiagnosticsSnapshot(), unmatchedArtists.get()]);
+    res.json({ ...health, imports });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -52,10 +34,10 @@ router.get("/", (_req, res) => {
 
 // Nav badge counters. Polled by the shell, so it reuses the cached health
 // snapshot and one COUNT; never the full status overview.
-router.get("/badges", (_req, res) => {
+router.get("/badges", async (_req, res) => {
   try {
     const badges: NavBadgesContract = {
-      health: getRecentHealthDiagnosticsSnapshot().status,
+      health: (await getRecentHealthDiagnosticsSnapshot()).status,
       unmappedFiles: new UnmappedFileRepository(db).count(),
     };
     res.json(badges);
@@ -82,7 +64,7 @@ router.post("/unmatched-artists/:provider/:providerId/match", async (req, res) =
       return res.status(400).json({ detail: "mbid is required" });
     }
     const result = await applyManualArtistMatch(String(req.params.provider), String(req.params.providerId), mbid);
-    recentUnmatched = null;
+    unmatchedArtists.clear();
     res.json(result);
   } catch (error: any) {
     const message = String(error?.message || "Failed to apply match");
@@ -96,7 +78,7 @@ router.post("/unmatched-artists/:provider/:providerId/match", async (req, res) =
 router.post("/unmatched-artists/:provider/:providerId/ignore", async (req, res) => {
   try {
     const result = await withSqliteWriteGate(() => ignoreProviderArtist(String(req.params.provider), String(req.params.providerId)), "route:system-status");
-    recentUnmatched = null;
+    unmatchedArtists.clear();
     res.json(result);
   } catch (error: any) {
     res.status(error?.message?.startsWith("Unknown or already matched") ? 404 : 500).json({ detail: error.message });

@@ -1380,13 +1380,11 @@ test("upsertLibraryFile keeps stereo and spatial track rows separate for the sam
   artistStatisticsModule.ArtistStatisticsService.refresh();
   libraryStatsModule.LibraryStatsQueryService.clearCache();
   const snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.equal(snapshot.albums.total, 1);
   assert.equal(snapshot.albums.monitored, 1);
   assert.equal(snapshot.albums.downloaded, 1);
   // Dashboard statistics count canonical entities once. Stereo and Spatial
   // create two independent completion requirements for this one Track, not two
   // Tracks in the catalogue.
-  assert.equal(snapshot.tracks.total, 1);
   assert.equal(snapshot.tracks.monitored, 1);
   assert.equal(snapshot.tracks.downloaded, 1);
   assert.equal(snapshot.files?.total, 2);

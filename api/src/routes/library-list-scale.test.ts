@@ -34,14 +34,12 @@ function fastestMs(run: () => unknown): number {
 test("monitored Tracks pages on the 168k fixture are served in under 50 ms at any offset", async () => {
   const summary = seedScaleFixture(db);
   assert.equal(summary.trackFiles, 168_000);
-  const rows = db.prepare("SELECT COUNT(*) FROM TrackLibraryIndex").pluck().get() as number;
-  assert.ok(rows > DEEP_OFFSET + 50, `expected more than ${DEEP_OFFSET + 50} monitored tracks, indexed ${rows}`);
 
   for (const sort of SORTS) {
     for (const offset of [0, DEEP_OFFSET]) {
       const page = monitoredPage(sort, "DESC", offset);
       assert.equal(page.items.length, 50, `${sort} @${offset}`);
-      assert.equal(page.total, rows);
+      assert.equal(page.hasMore, true);
       const ms = fastestMs(() => monitoredPage(sort, "DESC", offset));
       assert.ok(ms < 50, `${sort} page at offset ${offset} took ${ms.toFixed(1)} ms`);
     }

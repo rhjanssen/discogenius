@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { runRead } from "../../services/database/read-workers.js";
 import { AlbumQueryService } from "../../services/music/album-query-service.js";
 import { AlbumCommandService } from "../../services/music/album-command-service.js";
 import {
@@ -106,7 +107,7 @@ router.get("/", async (req, res) => {
     const downloadedFilter = parseOptionalQueryBoolean(req.query.downloaded);
     const lockedFilter = parseOptionalQueryBoolean(req.query.locked);
 
-    res.json(AlbumQueryService.listAlbums({
+    res.json(await runRead("albums", {
       limit: parseBoundedQueryInteger(req.query.limit, 50, { min: 1, max: 200 }),
       offset: parseBoundedQueryInteger(req.query.offset, 0),
       search: req.query.search as string | undefined,
@@ -142,7 +143,7 @@ router.get("/:albumId", async (req, res) => {
 router.get("/:albumId/page", async (req, res) => {
   try {
     const albumId = req.params.albumId;
-    const albumPage = await AlbumQueryService.getAlbumPage(albumId);
+    const albumPage = await runRead("albumPage", albumId);
 
     if (!albumPage) {
       return res.status(404).json({ detail: "Album not found" });

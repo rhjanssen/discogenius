@@ -169,7 +169,6 @@ export interface VideoListProviderOfferContract {
 }
 
 export interface LibraryStatsBucketContract {
-  total: number;
   monitored: number;
   downloaded: number;
 }
@@ -189,7 +188,6 @@ export interface LibraryStatsContract {
 
 export interface PaginatedListResponseContract<T> {
   items: T[];
-  total: number;
   limit: number;
   offset: number;
   hasMore: boolean;
@@ -414,7 +412,6 @@ function parsePaginatedListResponseContract<T>(
   const record = expectRecord(value, label);
   return {
     items: expectArray(record.items, `${label}.items`, parseItem),
-    total: expectNumber(record.total, `${label}.total`),
     limit: expectNumber(record.limit, `${label}.limit`),
     offset: expectNumber(record.offset, `${label}.offset`),
     hasMore: expectBoolean(record.hasMore, `${label}.hasMore`),
@@ -424,7 +421,6 @@ function parsePaginatedListResponseContract<T>(
 function parseLibraryStatsBucketContract(value: unknown, label: string): LibraryStatsBucketContract {
   const record = expectRecord(value, label);
   return {
-    total: expectNumber(record.total, `${label}.total`),
     monitored: expectNumber(record.monitored, `${label}.monitored`),
     downloaded: expectNumber(record.downloaded, `${label}.downloaded`),
   };

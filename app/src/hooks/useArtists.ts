@@ -132,7 +132,6 @@ export const useArtists = (options?: UseArtistsOptions) => {
     isPopulated: query.isPopulated,
     hasMore: query.hasMore,
     isFetchingMore: query.isFetchingNextPage,
-    total: query.total,
     loadMore,
     refetch: () => query.refetch(),
     hasRefreshError: query.hasRefreshError,

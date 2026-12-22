@@ -371,7 +371,7 @@ test("album list stays populated when ArtistReleaseGroupCuration is empty", () =
     offset: 0,
   });
 
-  assert.equal(result.total, 1);
+  assert.equal(result.items.length, 1);
   assert.equal(result.items[0]?.id, "no-curation-album");
 });
 
@@ -400,7 +400,7 @@ test("provider and quality filters must be satisfied by the same selected librar
     qualityTier: "MAX",
   });
 
-  assert.equal(result.total, 1);
+  assert.equal(result.items.length, 1);
   assert.deepEqual(result.items.map((album) => album.id), ["same-slot-album"]);
 });
 
@@ -460,16 +460,14 @@ test("album substring search preserves title, artist, punctuation, short terms a
       .all(`%${search}%`, `%${search}%`) as Array<{ mbid: string }>;
     const actual = albumQueryModule.AlbumQueryService.listAlbums({ search, limit: 20, offset: 0 });
     assert.deepEqual(actual.items.map(album => album.id).sort(), expected.map(album => album.mbid), search);
-    assert.equal(actual.total, expected.length, search);
   }
   const page = albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 1, offset: 1 });
   assert.equal(page.items.length, 1);
-  assert.equal(page.total, 2);
   assert.equal(page.hasMore, false);
   db.prepare("UPDATE Albums SET title = 'Changed' WHERE mbid = 'bad-blood'").run();
-  assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).total, 1);
+  assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).items.length, 1);
   db.prepare("DELETE FROM Albums WHERE mbid = 'blood-live'").run();
-  assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).total, 0);
+  assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).items.length, 0);
 });
 
 test("the downloaded filter wants a file for every track in every audio library", () => {

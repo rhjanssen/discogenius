@@ -40,10 +40,10 @@ async function stubArtistPlaybackPage(
 ) {
   await stubShellApis(page, {
     libraryStats: {
-      artists: { total: 1, monitored: 1, downloaded: 1 },
-      albums: { total: 1, monitored: 1, downloaded: 1 },
-      tracks: { total: 1, monitored: 1, downloaded: 1 },
-      videos: { total: 0, monitored: 0, downloaded: 0 },
+      artists: { monitored: 1, downloaded: 1 },
+      albums: { monitored: 1, downloaded: 1 },
+      tracks: { monitored: 1, downloaded: 1 },
+      videos: { monitored: 0, downloaded: 0 },
     },
   });
 

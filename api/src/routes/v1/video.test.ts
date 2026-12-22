@@ -194,7 +194,7 @@ test("video list sorts by provider popularity and maps provider artwork to local
     ('tidal', 'video', 'provider-high', 'High Popularity', 200, 'high-cover-id', 95)
   `).run();
 
-  handler({
+  await handler({
     query: {
       limit: "10",
       offset: "0",

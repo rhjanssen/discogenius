@@ -14,8 +14,7 @@ One container (`docker-compose.yml`: service `discogenius`, plus an optional
 | Main (HTTP + SSE + scheduler + executor loop) | `api/src/server.ts:362` (`app.listen`), boot work at `:365-435` | Express routes, the SSE stream (`api/src/routes/events.ts`), `CommandExecutor.loop()`, the scheduler tick, token refresh, the stored-matcher replay. Must never run a multi-second synchronous query: it also answers `/ping`, which is the Docker healthcheck. |
 | Command worker pool, default 3 threads | `CommandWorkerPool.start()` (`api/src/services/commands/worker/command-worker-pool.ts:171`, `new Worker` at `:297`) | One command handler at a time per thread, each with its own better-sqlite3 connection. Size: `DISCOGENIUS_SCHEDULER_THREAD_LIMIT` (default 3). Imports of finished downloads run here too, so imports and commands compete for the same 3 slots. |
 | Download worker, 1 thread | `downloadProcessor.initialize()`; `ensureWorker()` at `api/src/services/download/download-processor.ts:4008` | Claims download commands, runs provider CLIs as child processes (`tiddl`, Apple downloader, Streamrip, `yt-dlp`, Votify, Amazon bridge), then hands the finished workspace to an import on the command pool. Event-driven, not polled (`processQueue`, `:2006`). |
-| Queue read worker | `api/src/services/download/download-queue-query-service.ts:1149` | Builds the queue page off the main thread. |
-| Library stats worker | `api/src/services/music/library-stats-query-service.ts:48` | Builds library statistics off the main thread. |
+| Read workers | `api/src/services/database/read-workers.ts`, started in `server.ts` | Run the named reads in `read-queries.ts` (statistics, queue and history pages, missing editions, matcher replay scan) on read-only connections, so a slow read never stops `/ping`. |
 | WAL maintenance worker | `api/src/services/database/wal-maintenance.ts:67` | Periodic checkpoints so the WAL does not grow without bound. |
 
 Child processes, not threads, do the CPU-heavy media work: `ffmpeg`/`ffprobe`, `flac`,
@@ -27,9 +26,10 @@ threads, capped at 4 when any library root is (or looks) rotational. Each job co
 scratch dir under the folder lock and HDD permit, encodes with no lock held, and copies back
 under the lock again (header comment of `file-pass-pool.ts`).
 
-The two read workers exist because the underlying queries were slow. They keep `/ping` alive
-but do not make the read cheaper. The product vision (§7.2) proposes fixing the queries and
-then removing these workers.
+A read worker keeps the app answering; it does not make the read cheaper, and a long read holds a
+WAL snapshot that blocks the checkpoint. So the queries themselves stay index-bound
+(`hot-query-plans.test.ts`). Production has no planner statistics: where SQLite would pick an index
+on a column with few values, the query names its index.
 
 ## 2. Command queue
 

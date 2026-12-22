@@ -4,7 +4,6 @@ import { forwardCacheInvalidate } from "../commands/worker/command-worker-protoc
 import { getEnabledDownloadLibrarySlots } from "./download-library-slots.js";
 import { buildTrackFileCompletionExistsPredicate } from "./track-file-completion.js";
 
-export type DownloadableFileType = "track" | "video";
 
 export interface AlbumDownloadStats {
   albumId: string;
@@ -112,52 +111,6 @@ export function invalidateMediaDownloadState(mediaId: string): void {
 
 export function invalidateAllDownloadState(): void {
   forwardCacheInvalidate("all");
-}
-
-export function getMediaDownloadStateMap(
-  mediaIds: Array<string | number>,
-  fileType: DownloadableFileType,
-): Map<string, boolean> {
-  const ids = uniqueIds(mediaIds);
-  const result = new Map<string, boolean>();
-  if (ids.length === 0) return result;
-
-  const values = ids.map(() => "(?)").join(", ");
-  const rows = db.prepare(`
-    WITH target_ids(id) AS (
-      VALUES ${values}
-    )
-    SELECT
-      CAST(target_ids.id AS TEXT) AS id,
-      CASE WHEN EXISTS (
-        SELECT 1
-        FROM TrackFiles lf
-        WHERE lf.file_type = ?
-          AND (
-            CAST(lf.provider_id AS TEXT) = CAST(target_ids.id AS TEXT)
-            OR (? = 'track' AND (lf.track_id = CAST(target_ids.id AS INTEGER) OR lf.canonical_track_mbid = CAST(target_ids.id AS TEXT)))
-            OR (lf.recording_id = CAST(target_ids.id AS INTEGER) OR lf.canonical_recording_mbid = CAST(target_ids.id AS TEXT))
-            OR CAST(lf.canonical_recording_mbid AS TEXT) = (
-              SELECT r.mbid
-              FROM Recordings r
-              WHERE CAST(r.id AS TEXT) = CAST(target_ids.id AS TEXT)
-              LIMIT 1
-            )
-          )
-      ) THEN 1 ELSE 0 END AS downloaded
-    FROM target_ids
-  `).all(...ids, fileType, fileType) as Array<{ id: string; downloaded: number }>;
-
-  const downloadedById = new Map(rows.map((row) => [String(row.id), Boolean(row.downloaded)]));
-  for (const id of ids) {
-    result.set(id, downloadedById.get(id) ?? false);
-  }
-
-  return result;
-}
-
-export function isMediaDownloaded(mediaId: string | number, fileType: DownloadableFileType): boolean {
-  return getMediaDownloadStateMap([mediaId], fileType).get(String(mediaId)) ?? false;
 }
 
 export function getAlbumDownloadStatsMap(albumIds: Array<string | number>): Map<string, AlbumDownloadStats> {

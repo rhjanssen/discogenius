@@ -9,6 +9,7 @@ import { downloadEvents } from '../../services/download/download-events.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { buildStreamingMediaUrl, getDefaultStreamingSource, parseStreamingUrl, type DownloadMediaType } from '../../services/download/download-routing.js';
 import { assertSafeDownloadResourceId } from '../../services/download/download-path-safety.js';
+import { runRead } from "../../services/database/read-workers.js";
 import { DownloadQueueQueryService } from '../../services/download/download-queue-query-service.js';
 import { DownloadWaitQueue } from '../../services/download/download-wait-queue.js';
 import { retryDownloadQueueItem } from '../../services/download/download-queue-retry.js';
@@ -391,9 +392,9 @@ router.post('/:id/retry', async (req: Request, res: Response) => {
  * GET /api/v1/queue/status
  * Get active download queue status (isPaused, processing, currentItem)
  */
-router.get('/status', (_req: Request, res: Response) => {
+router.get('/status', async (_req: Request, res: Response) => {
   try {
-    res.json(DownloadQueueQueryService.getQueueStatus());
+    res.json(await DownloadQueueQueryService.getQueueStatus());
   } catch (error: any) {
     console.error('[QUEUE-API] Error getting status:', error);
     res.status(500).json({ error: 'Failed to get status', message: error.message });
@@ -417,7 +418,7 @@ router.get('/history', async (req: Request, res: Response) => {
       return res.status(400).json(filtersResult.error);
     }
 
-    res.json(DownloadQueueQueryService.getQueueHistory({
+    res.json(await DownloadQueueQueryService.getQueueHistoryAsync({
       limit,
       offset,
       outcomes: filtersResult.value.outcomes,
@@ -623,17 +624,29 @@ router.get('/progress-stream', (req: Request, res: Response) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
+  // Events wait for the initial snapshot, which is older and would undo them.
+  let waiting: Array<[string, any]> | null = [];
   const sendEvent = (event: string, data: any) => {
+    if (waiting) {
+      waiting.push([event, data]);
+      return;
+    }
     res.write(`event: ${event}\n`);
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
-  sendEvent('status', DownloadQueueQueryService.getQueueStatus());
-
-  const initialProgress = DownloadQueueQueryService.getActiveProgressSnapshots();
-  if (initialProgress.length > 0) {
-    sendEvent('progress-batch', initialProgress);
-  }
+  void Promise.allSettled([DownloadQueueQueryService.getQueueStatus(), runRead('activeProgress')])
+    .then(([status, progress]) => {
+      const live = waiting ?? [];
+      waiting = null;
+      if (res.destroyed) return;
+      for (const read of [status, progress]) {
+        if (read.status === 'rejected') console.error('[QUEUE-API] Error reading the initial progress:', read.reason);
+      }
+      if (status.status === 'fulfilled') sendEvent('status', status.value);
+      if (progress.status === 'fulfilled' && progress.value.length > 0) sendEvent('progress-batch', progress.value);
+      for (const [event, data] of live) sendEvent(event, data);
+    });
 
   const onProgressBatch = (data: any) => sendEvent('progress-batch', data);
   const onStarted = (data: any) => sendEvent('started', data);

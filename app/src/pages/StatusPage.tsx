@@ -171,7 +171,7 @@ function LibraryStatCards() {
                     <Caption1 className={styles.mutedText}>{label}</Caption1>
                     <Title3>{formatCompactNumber(data?.[key]?.downloaded)}</Title3>
                     <Caption1 className={styles.mutedText}>
-                        {`${formatCompactNumber(data?.[key]?.monitored)} monitored · ${formatCompactNumber(data?.[key]?.total)} in catalogue`}
+                        {`of ${formatCompactNumber(data?.[key]?.monitored)} monitored`}
                     </Caption1>
                 </div>
             ))}

@@ -67,10 +67,10 @@ export const mockMonitoringStatus = {
 };
 
 export const mockLibraryStats = {
-  artists: { total: 1, monitored: 1, downloaded: 0 },
-  albums: { total: 1, monitored: 0, downloaded: 0 },
-  tracks: { total: 1, monitored: 0, downloaded: 0 },
-  videos: { total: 1, monitored: 0, downloaded: 0 },
+  artists: { monitored: 1, downloaded: 0 },
+  albums: { monitored: 0, downloaded: 0 },
+  tracks: { monitored: 0, downloaded: 0 },
+  videos: { monitored: 0, downloaded: 0 },
 };
 
 export async function stubShellApis(

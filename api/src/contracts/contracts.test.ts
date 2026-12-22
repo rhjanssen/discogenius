@@ -178,12 +178,8 @@ test("library files response parser keeps list payloads typed", () => {
         media_id: 33,
         file_type: "video",
         file_path: "E:/videos/file.mp4",
-        qualityTarget: "FHD",
-        qualityChangeWanted: false,
       },
     ],
-    limit: 100,
-    offset: 0,
   });
 
   assert.deepEqual(response.items[0], {
@@ -217,11 +213,6 @@ test("library files response parser keeps list payloads typed", () => {
     width: undefined,
     height: undefined,
     duration: undefined,
-    qualityTarget: "FHD",
-    qualityChangeWanted: false,
-    qualityChangeDirection: undefined,
-    qualityCutoffNotMet: undefined,
-    qualityChangeReason: undefined,
   });
 });
 
@@ -283,10 +274,10 @@ test("catalog contract parsers validate list, stats, and search payloads", () =>
   assert.equal(albums.items[0].provider_cover_id, "11111111-1111-1111-1111-111111111111");
 
   const stats = parseLibraryStatsContract({
-    artists: { total: 1, monitored: 1, downloaded: 0 },
-    albums: { total: 2, monitored: 2, downloaded: 1 },
-    tracks: { total: 20, monitored: 18, downloaded: 15 },
-    videos: { total: 3, monitored: 2, downloaded: 1 },
+    artists: { monitored: 1, downloaded: 0 },
+    albums: { monitored: 2, downloaded: 1 },
+    tracks: { monitored: 18, downloaded: 15 },
+    videos: { monitored: 2, downloaded: 1 },
     files: { total: 42, totalSizeBytes: 1234 },
   });
   assert.equal(stats.files?.totalSizeBytes, 1234);

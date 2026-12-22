@@ -9,6 +9,7 @@ import {
   getAcquisitionProviderPriority,
 } from "./acquisition-planning-service.js";
 import { LibraryCurationService } from "./library-curation-service.js";
+import { refreshTrackLibraryPopularity } from "./track-library-index-service.js";
 import { curateArtistVideos } from "./video-curation-service.js";
 
 interface ArtistCurationIdentity {
@@ -138,6 +139,7 @@ export class CurationService {
           + `${summary.separated} separated), ${summary.unselected} left unmonitored`,
         );
       }
+      await refreshTrackLibraryPopularity(identityMbid);
     }
 
     const selectedAfter = Number((db.prepare(`

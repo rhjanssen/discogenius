@@ -31,7 +31,7 @@ the event-loop stalls that #234 fixed.
 |---|---|---|---|
 | `GET /api/v1/track?limit=50` | `candidate_track_ids` CTE takes **31 s** | `services/music/track-query-service.ts:852`, `:864` (`AS MATERIALIZED`) | The candidate set is materialized over all tracks before `LIMIT` applies. |
 | ProviderItems without an artist match | **10 s** | `services/metadata/provider-artist-identity-service.ts:834`, `:867`; `provider-artist-manual-match.ts:249` | `NOT EXISTS (… ProviderArtistMatches …)` per `ProviderItems` row. The vision also suggests rewriting `OR EXISTS` as `IN` (AGENTS.md "Performance facts"). |
-| `GET /api/v1/queue/details` | **20 s, 12.7 MB** | `routes/v1/queue.ts:401` → `services/download/download-queue-query-service.ts` (on the queue read worker) | No pagination, and a full DTO per row. The UI needs one page of rows plus counts. |
+| `GET /api/v1/queue/details` | **20 s, 12.7 MB** | `routes/v1/queue.ts:401` → `services/download/download-queue-query-service.ts` (on a read worker) | No pagination, and a full DTO per row. The UI needs one page of rows plus counts. |
 | Failed-command counts | **27–88 s** per `COUNT(*) … WHERE status='failed' AND name IN (…)` | Health path fixed in #234. Remaining callers include `download-queue-reader.ts:257`, `:305` and `download-queue-query-service.ts:838`. | Counts over the whole `commands` table with no fitting index or counter. |
 | Writer mutex waits (`[SQLITE-WRITE]`, 22 h on 2.30.2) | **2,222 waits, median 9.7 s, p95 74 s, max 800 s** | See the next rows. | A few long holders serialize everybody, including the main thread's async writes. |
 | ↳ `download:schedule` / `handoff:download:schedule` | single holds of **98–146 s** | `download-processor.ts:2006` `processQueue` → `scheduleQueueWithWriteLock` (`:2031`) | The whole queue admission runs inside one write gate. `handoff:` means the mutex was reserved for this waiter (`WaitObserver`, `sqlite-write-mutex.ts:407`). |
@@ -129,7 +129,6 @@ roadmap. "Lean first" means try the small change before the rewrite.
      - Paginated, slim DTOs.
      - Counters or indexes for counts.
      - No `MATERIALIZED` candidate sets over whole tables.
-     - Then delete the two read workers.
 3. **Work scales with change, not library size** (S7, S10, S13).
    - Why: statistics run 5 times per refresh, catalogue reconcile takes one grant per
      edition, and a scan opens new files 2–4 times.
@@ -215,11 +214,9 @@ providers to a new language.
    `queueBatchedWrite`, `runGatedChunkedWrite`, `withSqliteWriteMutexSync`,
    `tryShortSqliteWrite` into one `write(label, syncFn)` + `writeChunks(...)`
    with a compile-time synchronous callback and hold budget).
-3. The two read-worker shims once read-model queries stay `< 100 ms` on 168k
-   files.
-4. `api/src/services/commands/executors/*-command.ts` pass-through wrappers
+3. `api/src/services/commands/executors/*-command.ts` pass-through wrappers
    (dispatch straight to handlers, wake on enqueue).
-5. The old 3-stage heuristic inside `library-curation-planner.ts` once the
+4. The old 3-stage heuristic inside `library-curation-planner.ts` once the
    pure cost-based set-cover solver is verified on a production clone.
 
 ---

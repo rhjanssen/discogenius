@@ -288,7 +288,6 @@ export function buildManagedArtistPredicate(alias: string = "metadata", options:
       SELECT lf.artist_metadata_id
       FROM TrackFiles lf
       WHERE lf.artist_metadata_id IS NOT NULL
-        AND lf.file_type IN ('track', 'video')
     )`);
   }
 

@@ -57,7 +57,7 @@ test("cold statistics requests read directly and populate the shared cache", asy
   const first = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
   const second = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
   assert.equal(first, second, "subsequent requests reuse the cached snapshot");
-  assert.equal(first.artists.total, 0);
+  assert.equal(first.artists.monitored, 0);
   assert.deepEqual(first.files, { total: 0, totalSizeBytes: 0 });
 });
 
@@ -321,15 +321,15 @@ test("global stats deduplicate collaborations and require every selected Library
   insertProjection.run(stereo.id, collaborator.metadataId, collaborator.mbid);
 
   let snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.deepEqual(snapshot.artists, { total: 2, monitored: 2, downloaded: 0 });
-  assert.deepEqual(snapshot.albums, { total: 1, monitored: 1, downloaded: 0 });
-  assert.deepEqual(snapshot.tracks, { total: 2, monitored: 2, downloaded: 0 });
+  assert.deepEqual(snapshot.artists, { monitored: 2, downloaded: 0 });
+  assert.deepEqual(snapshot.albums, { monitored: 1, downloaded: 0 });
+  assert.deepEqual(snapshot.tracks, { monitored: 2, downloaded: 0 });
 
   addAudioFile(firstArtist, album, 0, stereo, "first");
   libraryStatsModule.LibraryStatsQueryService.clearCache();
   snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.deepEqual(snapshot.albums, { total: 1, monitored: 1, downloaded: 0 });
-  assert.deepEqual(snapshot.tracks, { total: 2, monitored: 2, downloaded: 1 });
+  assert.deepEqual(snapshot.albums, { monitored: 1, downloaded: 0 });
+  assert.deepEqual(snapshot.tracks, { monitored: 2, downloaded: 1 });
   assert.equal(snapshot.artists.downloaded, 1);
 
   addAudioFile(firstArtist, album, 1, stereo, "second");
@@ -344,8 +344,8 @@ test("global stats deduplicate collaborations and require every selected Library
   monitorAlbum(album, spatial);
   libraryStatsModule.LibraryStatsQueryService.clearCache();
   snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.deepEqual(snapshot.albums, { total: 1, monitored: 1, downloaded: 0 });
-  assert.deepEqual(snapshot.tracks, { total: 2, monitored: 2, downloaded: 0 });
+  assert.deepEqual(snapshot.albums, { monitored: 1, downloaded: 0 });
+  assert.deepEqual(snapshot.tracks, { monitored: 2, downloaded: 0 });
 
   addAudioFile(firstArtist, album, 0, spatial, "first");
   libraryStatsModule.LibraryStatsQueryService.clearCache();
@@ -356,9 +356,9 @@ test("global stats deduplicate collaborations and require every selected Library
   addAudioFile(firstArtist, album, 1, spatial, "second");
   libraryStatsModule.LibraryStatsQueryService.clearCache();
   snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.deepEqual(snapshot.albums, { total: 1, monitored: 1, downloaded: 1 });
-  assert.deepEqual(snapshot.tracks, { total: 2, monitored: 2, downloaded: 2 });
-  assert.deepEqual(snapshot.artists, { total: 2, monitored: 2, downloaded: 1 });
+  assert.deepEqual(snapshot.albums, { monitored: 1, downloaded: 1 });
+  assert.deepEqual(snapshot.tracks, { monitored: 2, downloaded: 2 });
+  assert.deepEqual(snapshot.artists, { monitored: 2, downloaded: 1 });
 });
 
 test("video downloaded stats count selected canonical videos, not physical files", async () => {
@@ -374,15 +374,15 @@ test("video downloaded stats count selected canonical videos, not physical files
   addVideoFile(artist, unselected, videoLibrary, "unselected-file");
 
   let snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.deepEqual(snapshot.videos, { total: 2, monitored: 1, downloaded: 1 });
-  assert.deepEqual(snapshot.artists, { total: 1, monitored: 1, downloaded: 0 });
+  assert.deepEqual(snapshot.videos, { monitored: 1, downloaded: 1 });
+  assert.deepEqual(snapshot.artists, { monitored: 1, downloaded: 0 });
   assert.deepEqual(snapshot.files, { total: 3, totalSizeBytes: 600 });
 
   dbModule.db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(videoLibrary.id);
   libraryStatsModule.LibraryStatsQueryService.clearCache();
   snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.deepEqual(snapshot.videos, { total: 2, monitored: 0, downloaded: 0 });
-  assert.deepEqual(snapshot.artists, { total: 1, monitored: 0, downloaded: 0 });
+  assert.deepEqual(snapshot.videos, { monitored: 0, downloaded: 0 });
+  assert.deepEqual(snapshot.artists, { monitored: 0, downloaded: 0 });
   assert.deepEqual(snapshot.files, { total: 3, totalSizeBytes: 600 });
 });
 
@@ -397,20 +397,20 @@ test("disabled audio Libraries do not contribute monitoring or completion", asyn
   dbModule.db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(stereo.id);
   const snapshot = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
 
-  assert.deepEqual(snapshot.artists, { total: 1, monitored: 0, downloaded: 0 });
-  assert.deepEqual(snapshot.albums, { total: 1, monitored: 0, downloaded: 0 });
-  assert.deepEqual(snapshot.tracks, { total: 1, monitored: 0, downloaded: 0 });
+  assert.deepEqual(snapshot.artists, { monitored: 0, downloaded: 0 });
+  assert.deepEqual(snapshot.albums, { monitored: 0, downloaded: 0 });
+  assert.deepEqual(snapshot.tracks, { monitored: 0, downloaded: 0 });
   assert.deepEqual(snapshot.files, { total: 1, totalSizeBytes: 100 });
 });
 
 test("mutation bursts keep a warm statistics response while one worker refreshes it", async () => {
   const initial = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.equal(initial.artists.total, 0);
+  assert.equal(initial.artists.monitored, 0);
 
-  seedArtist("cached");
+  monitorArtist(seedArtist("cached"), getLibrary("Stereo"));
   const cached = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
   assert.equal(cached, initial);
-  assert.equal(cached.artists.total, 0);
+  assert.equal(cached.artists.monitored, 0);
 
   appEventsModule.appEvents.emit(appEventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
     artistId: "artist-cached",
@@ -421,26 +421,28 @@ test("mutation bursts keep a warm statistics response while one worker refreshes
     trigger: 0,
     priority: 0,
   });
-  const duringRefresh = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-  assert.equal(duringRefresh, initial, "mutations do not block HTTP on a catalogue recount");
-  const service = libraryStatsModule.LibraryStatsQueryService as unknown as {
-    pending: Promise<unknown> | null;
-  };
-  const pending = service.pending;
+  const service = libraryStatsModule.LibraryStatsQueryService;
+  const internals = service as unknown as { pending: Promise<unknown> | null };
+  // No await before the last request: the refresh must still be running.
+  const burst = [service.getSnapshot()];
+  const pending = internals.pending;
   assert.ok(pending, "invalidation starts a background refresh");
   for (let index = 0; index < 100; index++) {
     appEventsModule.appEvents.emit(appEventsModule.AppEvent.FILE_ADDED, {});
-    assert.equal(await libraryStatsModule.LibraryStatsQueryService.getSnapshot(), initial);
-    assert.equal(service.pending, pending, "a file-event burst shares one read worker");
+    burst.push(service.getSnapshot());
+    assert.equal(internals.pending, pending, "a file-event burst shares one read");
+  }
+  for (const snapshot of await Promise.all(burst)) {
+    assert.equal(snapshot, initial, "mutations do not block HTTP on a catalogue recount");
   }
   await pending;
-  const refreshed = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
+  const refreshed = await service.getSnapshot();
   assert.notEqual(refreshed, initial);
-  assert.equal(refreshed.artists.total, 1);
+  assert.equal(refreshed.artists.monitored, 1);
 });
 
 
-test("track totals exclude unresolved and video occurrences while counting each audio edition slot", async () => {
+test("monitored tracks exclude unresolved and video occurrences while counting each audio edition slot", async () => {
   const artist = seedArtist("counts");
   const album = seedAlbum("counts", artist, 4);
   dbModule.db.prepare("UPDATE Recordings SET is_video = 1 WHERE id = ?").run(album.tracks[1].recordingId);
@@ -453,17 +455,18 @@ test("track totals exclude unresolved and video occurrences while counting each 
   const expected = dbModule.db.prepare(`SELECT COUNT(*) AS count FROM Tracks track
     JOIN Recordings recording ON recording.id = track.recording_id AND recording.is_video = 0`).get() as { count: number };
   assert.equal(expected.count, 2);
-  assert.equal((await libraryStatsModule.LibraryStatsQueryService.getSnapshot()).tracks.total, expected.count);
+  monitorAlbum(album, getLibrary("Stereo"));
+  assert.equal((await libraryStatsModule.LibraryStatsQueryService.getSnapshot()).tracks.monitored, expected.count);
 });
 
-test("cold stats snapshot uses readTransaction and does not acquire the SQLite write mutex", async () => {
+test("a cold stats snapshot does not acquire the SQLite write mutex", async () => {
   const { getOrCreateSqliteWriteMutexSab, isSqliteWriteMutexHeld } = await import("../../database/sqlite-write-mutex.js");
   const view = new Int32Array(getOrCreateSqliteWriteMutexSab());
   const prevState = Atomics.exchange(view, 0, 999);
   assert.equal(isSqliteWriteMutexHeld(), true, "simulated worker holds the write mutex");
   try {
     const stats = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
-    assert.equal(stats.artists.total, 0);
+    assert.equal(stats.artists.monitored, 0);
   } finally {
     Atomics.store(view, 0, prevState);
   }

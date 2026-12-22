@@ -20,6 +20,7 @@ import {
 } from "../../services/mediafiles/library-deletion-scope.js";
 import { deleteArtistLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
 import { deleteArtistFromLibrary } from "../../services/music/artist-delete-service.js";
+import { runRead } from "../../services/database/read-workers.js";
 import { ArtistQueryService } from "../../services/music/artist-query-service.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { CommandNames } from "../../services/commands/command-names.js";
@@ -146,7 +147,7 @@ router.get("/", async (req, res) => {
     const includeDownloadStats = parseOptionalQueryBoolean(req.query.includeDownloadStats) ?? true;
     const includeCounts = parseOptionalQueryBoolean(req.query.includeCounts) ?? true;
 
-    res.json(ArtistQueryService.listArtists({
+    res.json(await runRead("artists", {
       limit: parseBoundedQueryInteger(req.query.limit, 50, { min: 1, max: 200 }),
       offset: parseBoundedQueryInteger(req.query.offset, 0),
       search: req.query.search as string | undefined,
@@ -499,7 +500,7 @@ router.get("/:artistId/page", async (req, res) => {
       // same artist-wide scans before returning their bounded content.
       includeStatistics: section === "all" || section === "summary" || section === "albums",
     };
-    const page = await ArtistQueryService.getArtistPage(req.params.artistId, pageOptions);
+    const page = await runRead("artistPage", req.params.artistId, pageOptions);
     if (!page) {
       return res.status(404).json({ detail: "Artist not found" });
     }

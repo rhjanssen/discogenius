@@ -2,6 +2,7 @@ import { db } from "../../database.js";
 import type { VideoContract, VideosListResponseContract } from "../../contracts/catalog.js";
 import type {
   AlbumAssociatedVideoContract,
+  LibraryFileContract,
   VideoAlbumRefContract,
   VideoDetailContract,
   VideoProviderOfferContract,
@@ -378,7 +379,8 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
     ${baseWhere}
     ${candidateOrderBy}
     LIMIT ? OFFSET ?
-  `).all(...params, input.limit, input.offset) as Array<{ id: number }>;
+  `).all(...params, input.limit + 1, input.offset) as Array<{ id: number }>;
+  const hasMore = candidates.splice(input.limit).length > 0;
   const candidateIds = candidates.map((candidate) => candidate.id);
   const candidateMarks = candidateIds.map(() => "?").join(", ");
   const detailRows = candidateIds.length === 0 ? [] : db.prepare(`
@@ -390,12 +392,6 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
     .map((candidate) => detailById.get(candidate.id))
     .filter((row): row is VideoRow & { downloaded?: number } => row != null);
 
-  const countResult = db.prepare(`
-    SELECT COUNT(*) AS total
-    FROM Recordings recording
-    ${baseWhere}
-  `).get(...params) as { total: number };
-
   const offersByRecording = getGroupedVideoOfferRows(candidateIds.map(String));
   const items = rows.map((video) => mapVideoRow(
     video,
@@ -406,10 +402,9 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
 
   return {
     items,
-    total: countResult.total,
     limit: input.limit,
     offset: input.offset,
-    hasMore: input.offset + items.length < countResult.total,
+    hasMore,
   };
 }
 
@@ -1099,6 +1094,28 @@ function getVideoAlbumRefs(recordingId: string): VideoAlbumRefContract[] {
         : Number(row.media_count),
     };
   });
+}
+
+export function getVideoFiles(videoId: string): LibraryFileContract[] {
+  return db.prepare(`
+    SELECT id, file_type, file_path, relative_path, filename, extension, quality, library_root, file_size,
+      bitrate, sample_rate, bit_depth, channels, codec, video_codec, width, height, duration, source_provider
+    FROM TrackFiles
+    WHERE file_type = 'video' AND id IN (
+      SELECT id FROM TrackFiles WHERE recording_id = @recordingId
+      UNION
+      SELECT file.id FROM Recordings recording
+      JOIN TrackFiles file ON file.canonical_recording_mbid = recording.mbid
+      WHERE recording.id = @recordingId
+      UNION
+      SELECT file.id FROM ProviderVideoMatches video_match
+      JOIN ProviderItems item ON item.id = video_match.provider_video_item_id
+      JOIN TrackFiles file ON file.provider = item.provider AND file.provider_entity_type = 'video'
+        AND file.provider_id = item.provider_id
+      WHERE video_match.recording_id = @recordingId AND video_match.match_state = 'accepted'
+    )
+    ORDER BY created_at DESC, id DESC
+  `).all({ recordingId: resolveVideoRecordingId(videoId) }) as LibraryFileContract[];
 }
 
 function resolveVideoRecordingId(videoId: string): string | null {

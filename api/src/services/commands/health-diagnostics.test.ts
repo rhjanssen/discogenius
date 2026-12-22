@@ -512,11 +512,13 @@ test("import health measures import progress rather than download start or pendi
   assert.equal((importCheck.details?.stale as unknown[]).length, 1);
 });
 
-test("polled health reuses one snapshot for ten seconds, then collects a fresh one", () => {
-  const start = Date.now() + 60_000;
-  const first = healthModule.getRecentHealthDiagnosticsSnapshot(start);
-  assert.equal(healthModule.getRecentHealthDiagnosticsSnapshot(start + 9_999), first);
-  const refreshed = healthModule.getRecentHealthDiagnosticsSnapshot(start + 10_000);
+test("polled health reuses one snapshot for ten seconds, then collects a fresh one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const first = await healthModule.getRecentHealthDiagnosticsSnapshot();
+  t.mock.timers.setTime(Date.now() + 9_999);
+  assert.equal(await healthModule.getRecentHealthDiagnosticsSnapshot(), first);
+  t.mock.timers.setTime(Date.now() + 1);
+  const refreshed = await healthModule.getRecentHealthDiagnosticsSnapshot();
   assert.notEqual(refreshed, first);
-  assert.ok(Date.parse(refreshed.checkedAt) >= Date.parse(first.checkedAt));
+  assert.ok(Date.parse(refreshed.checkedAt) > Date.parse(first.checkedAt));
 });

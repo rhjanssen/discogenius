@@ -188,7 +188,6 @@ export const useVideos = (options?: UseVideosOptions) => {
     isPopulated: query.isPopulated,
     hasMore: query.hasMore,
     isFetchingMore: query.isFetchingNextPage,
-    total: query.total,
     loadMore,
     refetch: () => query.refetch(),
     toggleMonitor,

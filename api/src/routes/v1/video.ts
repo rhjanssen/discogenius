@@ -17,7 +17,8 @@ import {
   unselectLibraryVideo,
   VideoPlacementError,
 } from "../../services/music/library-video-monitoring.js";
-import { getVideoDetail, listVideos } from "../../services/music/video-query-service.js";
+import { runRead } from "../../services/database/read-workers.js";
+import { getVideoDetail, getVideoFiles } from "../../services/music/video-query-service.js";
 import {
   getObjectBody,
   getOptionalBoolean,
@@ -53,7 +54,7 @@ function parseOptionalQueryBoolean(value: unknown): boolean | undefined {
   return undefined;
 }
 
-router.get("/", (req, res) => {
+router.get("/", async (req, res) => {
   try {
     const limit = parseBoundedQueryInteger(req.query.limit, 50, { min: 1, max: 200 });
     const offset = parseBoundedQueryInteger(req.query.offset, 0);
@@ -66,7 +67,7 @@ router.get("/", (req, res) => {
     const sortParam = (req.query.sort as string | undefined) || 'releaseDate';
     const dirParam = (req.query.dir as string | undefined) || 'desc';
     const sortDir = dirParam.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
-    res.json(listVideos({
+    res.json(await runRead("videos", {
       limit,
       offset,
       search,
@@ -134,6 +135,14 @@ router.post("/", async (req, res) => {
   }
 });
 
+
+router.get("/:videoId/files", (req, res) => {
+  try {
+    res.json({ items: getVideoFiles(req.params.videoId) });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
 
 /**
  * Manage → Delete library files for a video (disk + TrackFiles). Keeps catalog Recording.

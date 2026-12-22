@@ -7,6 +7,8 @@ import { Config, CONFIG_DIR, getConfigSection } from "../config/config.js";
 import { getCurrentAppReleaseInfo } from "../config/app-release.js";
 import { DB_PATH } from "../config/bootstrap.js";
 import type { DatabaseIntegrityAudit } from "../database/database-backup-worker.js";
+import { runRead } from "../database/read-workers.js";
+import { SharedRead } from "../../utils/shared-read.js";
 import { getRuntimeDiagnosticsSnapshot } from "./runtime-diagnostics.js";
 import {
   checkCommandAvailability,
@@ -518,8 +520,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
       : "";
     const failed = db.prepare(`
       SELECT COUNT(*) AS count
-      FROM commands f INDEXED BY idx_commands_status_name_completed
+      FROM commands f INDEXED BY idx_commands_failed
       WHERE f.status = 'failed'
+        AND json_valid(f.payload)
         AND f.name IN (${commandNames.map(() => "?").join(", ")})
         AND f.completed_at >= datetime('now', '-24 hours')
         AND NOT (
@@ -751,8 +754,9 @@ function collectImportCheck(): HealthCheckResult {
       : "";
     const failed = db.prepare(`
       SELECT COUNT(*) AS count, MAX(f.completed_at) AS latest
-      FROM commands f INDEXED BY idx_commands_status_name_completed
+      FROM commands f INDEXED BY idx_commands_failed
       WHERE f.status = 'failed'
+        AND json_valid(f.payload)
         AND f.name IN (${placeholders})
         AND f.completed_at >= datetime('now', '-7 days')
         AND (
@@ -764,7 +768,7 @@ function collectImportCheck(): HealthCheckResult {
             f.ref_id IS NOT NULL
             AND EXISTS (
               SELECT 1
-              FROM commands s INDEXED BY idx_commands_ref_id
+              FROM commands s INDEXED BY idx_commands_name_status_ref_id
               WHERE s.ref_id = f.ref_id
                 AND s.status = 'completed'
                 AND s.name IN (${placeholders})
@@ -1086,23 +1090,19 @@ function readProviderAuthRows(): ProviderAuthPublic[] {
   }
 }
 
-/**
- * Polled endpoints (/api/health, System status) share one snapshot for this
- * long. Each collection runs its queries on the HTTP thread, and several open
- * tabs plus a container probe used to run them back to back.
- */
+/** Polled endpoints (/api/health, System status, the nav badge) share one snapshot for this long. */
 export const HEALTH_SNAPSHOT_MAX_AGE_MS = 10_000;
-let recentSnapshot: { collectedAt: number; snapshot: HealthDiagnosticsSnapshot } | null = null;
 
-export function getRecentHealthDiagnosticsSnapshot(now: number = Date.now()): HealthDiagnosticsSnapshot {
-  if (!recentSnapshot || now - recentSnapshot.collectedAt >= HEALTH_SNAPSHOT_MAX_AGE_MS || now < recentSnapshot.collectedAt) {
-    recentSnapshot = { collectedAt: now, snapshot: collectHealthDiagnosticsSnapshot() };
-  }
-  return recentSnapshot.snapshot;
+const recentSnapshot = new SharedRead(HEALTH_SNAPSHOT_MAX_AGE_MS, () =>
+  // The event loop and worker pool can only be inspected on this thread.
+  runRead("health", { runtime: getRuntimeDiagnosticsSnapshot() }));
+
+export function getRecentHealthDiagnosticsSnapshot(): Promise<HealthDiagnosticsSnapshot> {
+  return recentSnapshot.get();
 }
 
 export function collectHealthDiagnosticsSnapshot(
-  options: { deepResult?: DeepDatabaseHealthResult } = {},
+  options: { deepResult?: DeepDatabaseHealthResult; runtime?: RuntimeDiagnosticsSnapshot } = {},
 ): HealthDiagnosticsSnapshot {
   const downloadsDisabled = process.env.DISCOGENIUS_DISABLE_DOWNLOADS === "1";
   const pathConfig = getConfigSection("path");
@@ -1110,7 +1110,7 @@ export function collectHealthDiagnosticsSnapshot(
   const musicPath = Config.getMusicPath(pathConfig);
   const spatialPath = Config.getSpatialPath(pathConfig);
   const videoPath = Config.getVideoPath(pathConfig);
-  const runtime = getRuntimeDiagnosticsSnapshot();
+  const runtime = options.runtime ?? getRuntimeDiagnosticsSnapshot();
 
   const configPathCheck = safeCheck(
     "paths.config",

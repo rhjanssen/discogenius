@@ -300,7 +300,7 @@ test("/api/tasks rejects unsupported filters", () => {
     assert.equal(categoryTypeMismatchRes.statusCode, 400);
 });
 
-test("/api/activity defaults to completed+failed+cancelled and supports explicit status override", () => {
+test("/api/activity defaults to completed+failed+cancelled and supports explicit status override", async () => {
     const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.ApplyCuration, { expectedArtists: 1 });
     const completedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
     const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.BulkRefreshArtist, {});
@@ -313,7 +313,7 @@ test("/api/activity defaults to completed+failed+cancelled and supports explicit
     const activityHandler = getGetHandler(activityRouter as any, "/activity");
 
     const defaultRes = createMockResponse();
-    activityHandler({ query: {} }, defaultRes);
+    await activityHandler({ query: {} }, defaultRes);
 
     assert.equal(defaultRes.statusCode, 200);
     const defaultBody = defaultRes.body as { items: Array<{ id: number; status: string }>; total: number };
@@ -328,7 +328,7 @@ test("/api/activity defaults to completed+failed+cancelled and supports explicit
     );
 
     const pendingRes = createMockResponse();
-    activityHandler({ query: { status: "queued" } }, pendingRes);
+    await activityHandler({ query: { status: "queued" } }, pendingRes);
 
     assert.equal(pendingRes.statusCode, 200);
     const pendingBody = pendingRes.body as { items: Array<{ id: number; status: string }>; total: number };
@@ -337,7 +337,7 @@ test("/api/activity defaults to completed+failed+cancelled and supports explicit
     assert.equal(pendingBody.items[0]?.status, "queued");
 
     const runningAliasRes = createMockResponse();
-    activityHandler({ query: { status: "running" } }, runningAliasRes);
+    await activityHandler({ query: { status: "running" } }, runningAliasRes);
     assert.equal(runningAliasRes.statusCode, 200);
 });
 
@@ -347,23 +347,23 @@ test("/api/status no longer exposes deprecated /history route", () => {
 });
 
 
-test("/api/activity rejects unsupported filters", () => {
+test("/api/activity rejects unsupported filters", async () => {
     const activityHandler = getGetHandler(activityRouter as any, "/activity");
 
     const invalidStatusRes = createMockResponse();
-    activityHandler({ query: { status: "not-a-status" } }, invalidStatusRes);
+    await activityHandler({ query: { status: "not-a-status" } }, invalidStatusRes);
     assert.equal(invalidStatusRes.statusCode, 400);
 
     const invalidCategoryRes = createMockResponse();
-    activityHandler({ query: { category: "nope" } }, invalidCategoryRes);
+    await activityHandler({ query: { category: "nope" } }, invalidCategoryRes);
     assert.equal(invalidCategoryRes.statusCode, 400);
 
     const invalidTypeRes = createMockResponse();
-    activityHandler({ query: { category: "scans", type: "DownloadTrack" } }, invalidTypeRes);
+    await activityHandler({ query: { category: "scans", type: "DownloadTrack" } }, invalidTypeRes);
     assert.equal(invalidTypeRes.statusCode, 400);
 });
 
-test("/api/activity/events returns merged event log sorted newest-first with pagination metadata", () => {
+test("/api/activity/events returns merged event log sorted newest-first with pagination metadata", async () => {
     const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "album-events" }, "album-events");
     const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
     queueModule.CommandQueueManager.fail(failedId, "health failed");
@@ -386,7 +386,7 @@ test("/api/activity/events returns merged event log sorted newest-first with pag
     const eventsHandler = getGetHandler(activityRouter as any, "/events");
 
     const pageOneRes = createMockResponse();
-    eventsHandler({ query: { limit: "2", offset: "0" } }, pageOneRes);
+    await eventsHandler({ query: { limit: "2", offset: "0" } }, pageOneRes);
 
     assert.equal(pageOneRes.statusCode, 200);
     const pageOneBody = pageOneRes.body as {
@@ -427,7 +427,7 @@ test("/api/activity/events returns merged event log sorted newest-first with pag
     }
 
     const pageTwoRes = createMockResponse();
-    eventsHandler({ query: { limit: "2", offset: "2" } }, pageTwoRes);
+    await eventsHandler({ query: { limit: "2", offset: "2" } }, pageTwoRes);
     assert.equal(pageTwoRes.statusCode, 200);
 
     const pageTwoBody = pageTwoRes.body as {

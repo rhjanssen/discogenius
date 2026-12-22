@@ -57,7 +57,6 @@ function normalizeTracksPage(response: unknown, offset: number): TracksPage {
     return {
       items: response as Track[],
       hasMore: false,
-      total: offset + response.length,
       offset,
     };
   }
@@ -66,7 +65,6 @@ function normalizeTracksPage(response: unknown, offset: number): TracksPage {
     ? response as {
       items?: unknown;
       hasMore?: unknown;
-      total?: unknown;
     }
     : null;
   const items = Array.isArray(record?.items) ? record.items as Track[] : [];
@@ -74,7 +72,6 @@ function normalizeTracksPage(response: unknown, offset: number): TracksPage {
   return {
     items,
     hasMore: record?.hasMore === true,
-    total: typeof record?.total === "number" ? record.total : offset + items.length,
     offset,
   };
 }
@@ -169,7 +166,6 @@ export const useTracks = (options?: UseTracksOptions) => {
     isPopulated: query.isPopulated,
     hasMore: query.hasMore,
     isFetchingMore: query.isFetchingNextPage,
-    total: query.total,
     loadMore,
     refetch: () => query.refetch(),
     hasRefreshError: query.hasRefreshError,

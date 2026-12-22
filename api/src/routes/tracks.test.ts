@@ -269,7 +269,7 @@ test("GET tracks filters selected offers and keeps remote quality separate from 
   }, selected);
 
   assert.equal(selected.statusCode, 200);
-  assert.equal(selected.body.total, 1);
+  assert.equal(selected.body.items.length, 1);
   assert.deepEqual(selected.body.items[0].qualityTags, ["HIRES_LOSSLESS", "LOSSLESS"]);
   assert.deepEqual(selected.body.items[0].remoteOffers, [{
     slot: "stereo",
@@ -289,7 +289,7 @@ test("GET tracks filters selected offers and keeps remote quality separate from 
   await getRouteHandler("/", "get")({
     query: { provider: "apple-music", limit: "10", offset: "0" },
   }, wrongProvider);
-  assert.equal(wrongProvider.body.total, 0);
+  assert.equal(wrongProvider.body.items.length, 0);
 });
 
 test("GET monitored tracks pages popularity from the library index using the selected offer's popularity", async () => {
@@ -305,7 +305,7 @@ test("GET monitored tracks pages popularity from the library index using the sel
     VALUES ('track-catalog-popular', 'release-mbid', 'recording-catalog-popular', 1, 2, '2', 'Catalog Popular Track', 180000)
   `).run();
   const { refreshTrackLibraryPopularity } = await import("../services/music/track-library-index-service.js");
-  await refreshTrackLibraryPopularity();
+  await refreshTrackLibraryPopularity('artist-mbid');
 
   try {
     const pageIds = async (dir: string, offset: string) => {
@@ -314,7 +314,6 @@ test("GET monitored tracks pages popularity from the library index using the sel
         query: { monitored: "true", sort: "popularity", dir, limit: "1", offset },
       }, res);
       assert.equal(res.statusCode, 200);
-      assert.equal(res.body.total, 2);
       return res.body.items.map((track: { id: string; popularity: number }) => [track.id, track.popularity]);
     };
 

@@ -196,7 +196,7 @@ test("video list and detail use canonical video recordings with provider offers"
 
   const list = videoQueryModule.listVideos({ limit: 10, offset: 0 });
 
-  assert.equal(list.total, 1);
+  assert.equal(list.items.length, 1);
   assert.equal(list.items[0]?.id, String(recording.id));
   assert.equal(list.items[0]?.title, "Canonical Video");
   assert.equal(list.items[0]?.artist_id, "artist-mbid");
@@ -261,19 +261,19 @@ test("video list and detail use canonical video recordings with provider offers"
   }]);
 
   const youtubeOnly = videoQueryModule.listVideos({ limit: 10, offset: 0, provider: "youtube-music" });
-  assert.equal(youtubeOnly.total, 1);
+  assert.equal(youtubeOnly.items.length, 1);
   assert.equal(youtubeOnly.items[0]?.id, String(recording.id));
   assert.equal(youtubeOnly.items[0]?.provider, "youtube-music");
   assert.equal(youtubeOnly.items[0]?.provider_id, "yt-video-01");
 
   const appleOnly = videoQueryModule.listVideos({ limit: 10, offset: 0, provider: "apple-music" });
-  assert.equal(appleOnly.total, 1);
+  assert.equal(appleOnly.items.length, 1);
   assert.equal(appleOnly.items[0]?.provider, "apple-music");
   assert.equal(appleOnly.items[0]?.provider_id, "apple-video-4k");
   assert.equal(appleOnly.items[0]?.quality, "MP4_2160P");
 
   const unavailableProvider = videoQueryModule.listVideos({ limit: 10, offset: 0, provider: "deezer" });
-  assert.equal(unavailableProvider.total, 0);
+  assert.equal(unavailableProvider.items.length, 0);
   assert.equal(videoQueryModule.getVideoDetail("rejected-video"), null);
   assert.equal(
     videoQueryModule.getVideoDetail("apple-video-4k")?.id,
@@ -360,7 +360,6 @@ test("video list and detail ignore legacy provider-media-only video rows", () =>
     .run("legacy-artist", "Legacy Artist");
   const list = videoQueryModule.listVideos({ limit: 10, offset: 0 });
 
-  assert.equal(list.total, 0);
   assert.equal(list.items.length, 0);
   assert.equal(videoQueryModule.getVideoDetail("legacy-video-1"), null);
 });
@@ -1011,4 +1010,33 @@ test("video detail appends MusicBrainz recording disambiguation", () => {
 
   const detail = videoQueryModule.getVideoDetail(String(recording.id));
   assert.equal(detail?.title, "Overjoyed (Watch Listen Tell session)");
+});
+
+test("video files are the video itself, found by row id, without its sidecars or another video", () => {
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'bastille', 'Bastille')").run();
+  for (const id of [501, 502]) {
+    dbModule.db.prepare(`
+      INSERT INTO Recordings (id, artist_metadata_id, artist_mbid, title, is_video, metadata_status)
+      VALUES (?, 1, 'bastille', 'Pompeii', 1, 'provider_catalog')
+    `).run(id);
+    for (const type of ["video", "nfo"]) {
+      dbModule.db.prepare(`
+        INSERT INTO TrackFiles (artist_metadata_id, recording_id, library_slot, file_path, relative_path, library_root,
+          filename, extension, file_type, quality, codec, video_codec, width, height)
+        VALUES (1, ?, 'video', ?, ?, '/videos', ?, 'mp4', ?, 'FHD', 'aac', 'h264', 1920, 1080)
+      `).run(id, `/videos/${id}.${type}`, `${id}.${type}`, `${id}.${type}`, type);
+    }
+  }
+
+  dbModule.db.prepare("INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title) VALUES (7, 'tidal', 'video', '77', 'Pompeii')").run();
+  dbModule.db.prepare("UPDATE TrackFiles SET recording_id = NULL, provider = 'tidal', provider_entity_type = 'video', provider_id = '77' WHERE recording_id = 502").run();
+  dbModule.db.prepare("INSERT INTO ProviderVideoMatches (provider_video_item_id, recording_id, match_state, decision_source, matcher_version, confidence, method) VALUES (7, 502, 'accepted', 'manual', 1, 1, 'manual')").run();
+  assert.deepEqual(videoQueryModule.getVideoFiles("502").map((file) => file.file_path), ["/videos/502.video"]);
+
+  const files = videoQueryModule.getVideoFiles("501");
+  assert.deepEqual(files.map((file) => file.file_path), ["/videos/501.video"]);
+  assert.equal(files[0].quality, "FHD");
+  assert.equal(files[0].video_codec, "h264");
+  assert.equal(files[0].height, 1080);
+  assert.deepEqual(videoQueryModule.getVideoFiles("999"), []);
 });

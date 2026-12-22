@@ -34,7 +34,7 @@ const LIBRARY_STATS_GLOBAL_EVENTS = [
   "file.upgraded",
 ] as const;
 
-/** Monitored, downloaded and catalogue counts per media kind. */
+/** Monitored and downloaded counts per media kind. */
 export function useLibraryStats() {
   useDebouncedQueryInvalidation({
     queryKeys: [LIBRARY_STATS_QUERY_KEY],

@@ -1,4 +1,5 @@
 import { planHeadlineQualitySql } from "../../utils/display-quality-sql.js";
+import { leftJoinSelectedPlanSql } from "./selected-plan-sql.js";
 import { PROVIDER_REPRESENTS_EDITION_SQL } from "./provider-represents-edition.js";
 
 const spatialLibraryClassSql = `CASE WHEN EXISTS (
@@ -21,14 +22,6 @@ export function releaseGroupLibraryStateCte(wantedGroupsSql: string): string {
   return `
   WITH wanted_groups AS MATERIALIZED (
     ${wantedGroupsSql}
-  ),
-  selected_plans AS MATERIALIZED (
-    -- Scope the authoritative view before putting it on the nullable side of
-    -- a join. SQLite otherwise materializes every library's selected plans.
-    SELECT plan.*
-    FROM wanted_groups
-    CROSS JOIN AlbumEditions edition ON edition.release_group_id = wanted_groups.id
-    CROSS JOIN SelectedAcquisitionPlans plan ON plan.edition_id = edition.id AND plan.state = 'current'
   ),
   ranked_library_state AS MATERIALIZED (
     SELECT
@@ -99,9 +92,7 @@ export function releaseGroupLibraryStateCte(wantedGroupsSql: string): string {
      )
     LEFT JOIN AlbumEditions release
       ON release.id = library_release.edition_id
-    LEFT JOIN selected_plans plan
-      ON plan.library_edition_id = library_release.id
-     AND plan.state = 'current'
+    ${leftJoinSelectedPlanSql("library_release")}
     LEFT JOIN AcquisitionPlanSources plan_source
       ON plan_source.plan_id = plan.id
      AND plan_source.id = (

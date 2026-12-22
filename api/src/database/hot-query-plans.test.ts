@@ -30,9 +30,16 @@ const { ProviderArtistIdentityService } = await import("../services/metadata/pro
 const { replayReleases, staleReleaseIds } = await import("../services/music/matcher-replay-service.js");
 const { readLibraryStats } = await import("../services/music/library-stats-reader.js");
 const { DownloadQueueQueryService } = await import("../services/download/download-queue-query-service.js");
+const { AlbumQueryService } = await import("../services/music/album-query-service.js");
 const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
 const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
+const { listReleaseGroupAlbumOfferCandidates } = await import("../services/providers/provider-editorial-text.js");
+const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
 
+seedCanonicalAlbum(db, {
+  artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg-unmonitored", releaseMbid: "plan-release-unmonitored",
+  tracks: [{ trackMbid: "plan-track-2", recordingMbid: "plan-recording-2", position: 1 }],
+});
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
   tracks: [{ trackMbid: "plan-track", recordingMbid: "plan-recording", position: 1 }],
@@ -82,24 +89,28 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "The same optional artist filter, on every current plan." },
   { path: "queue", table: "commands", sql: /GROUP BY name, status/,
     why: "Queue stats count every command row, history included." },
+  { path: "download queue", table: "commands", sql: /FROM commands jq INDEXED BY idx_commands_download_history/,
+    why: "Ordered walk over the finished downloads, newest first, that stops at a full page." },
   { path: "track list", table: "Albums", sql: /FROM Albums release_group INDEXED BY idx_albums_release_date.*LIMIT \? OFFSET \?/,
     why: "Ordered top-K index walk over idx_albums_release_date stops as soon as LIMIT rows are produced." },
   { path: "track list", table: "LibraryAlbums", sql: /SELECT release_group_id FROM LibraryAlbums/,
     why: "A list beyond the library adds the library's own albums to those of the monitored artists." },
-  { path: "track list", table: "TrackLibraryIndex", sql: /FROM TrackLibraryIndex/,
-    why: "Counting and filtering the library reads one narrow row per library track, never the rest of the catalogue." },
-  { path: "library stats", table: "ArtistMetadata", sql: /SELECT COUNT\(\*\) FROM ArtistMetadata/,
-    why: "Global stats total counts via covering index." },
   { path: "library stats", table: "LibraryArtists", sql: /FROM LibraryArtists library_artist/,
-    why: "Global stats monitored/downloaded artists via covering index." },
-  { path: "library stats", table: "Albums", sql: /SELECT COUNT\(\*\) FROM Albums/,
-    why: "Global stats album total via covering index." },
+    why: "Counts every followed artist, one index row each." },
   { path: "library stats", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_album/,
-    why: "Global stats monitored/incomplete albums via covering index." },
-  { path: "library stats", table: "LibraryEditions", sql: /FROM LibraryAlbums library_album.*JOIN LibraryEditions library_edition/,
-    why: "Global stats distinct monitored editions via covering index." },
-  { path: "library stats", table: "Tracks", sql: /SELECT COUNT\(\*\) FROM Tracks/,
-    why: "Global stats track total via covering index." },
+    why: "Counts every monitored album, one index row each." },
+  { path: "library stats", table: "LibraryVideos", sql: /FROM LibraryVideos selected/,
+    why: "Counts every monitored video." },
+  { path: "missing editions", table: "Albums", sql: /FROM Albums album INDEXED BY idx_albums_release_date/,
+    why: "Ordered walk over idx_albums_release_date that stops at a full page." },
+  { path: "missing editions", table: "DownloadQueue", sql: /FROM DownloadQueue waiting/, 
+    why: "Fifty rows at most look up whether the edition waits; the queue has no plain index on the edition." },
+  ...(["idx_albums_popularity", "idx_albums_release_date"] as const).map((index) => ({
+    path: "album list", table: "Albums", sql: new RegExp(`FROM Albums rg INDEXED BY ${index}`),
+    why: `Ordered walk over ${index} that stops at a full page.`,
+  })),
+  { path: "album list", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_group/,
+    why: "The album ids of the library, read once from an index." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
   { path: "system status", table: "ArtistStatistics", sql: /EXISTS \(SELECT 1 FROM ArtistStatistics\)/,
@@ -173,6 +184,9 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   { path: "library stats", run: () => {
     readLibraryStats(db);
   } },
+  { path: "missing editions", run: () => {
+    listMissingEditions({ limit: 50, offset: 0 });
+  } },
   { path: "download queue", run: () => {
     DownloadQueueQueryService.invalidateSnapshots();
     DownloadQueueQueryService.getQueue({ limit: 50, offset: 0 });
@@ -182,6 +196,16 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   { path: "artist list", run: () => {
     ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "name", dir: "asc" });
     ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "addedAt", dir: "desc" });
+  } },
+  { path: "album list", run: () => {
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true, sort: "popularity" });
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true, libraryFilter: "spatial", locked: false });
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: false });
+  } },
+  { path: "album page", run: async () => {
+    await AlbumQueryService.getAlbumPage("plan-rg");
+    await AlbumQueryService.getAlbumPage("plan-rg-unmonitored");
+    listReleaseGroupAlbumOfferCandidates("plan-rg");
   } },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();
@@ -238,11 +262,25 @@ function fullScans(sql: string, plan: string[]): string[] {
   const tables: string[] = [];
   for (const detail of plan) {
     const target = /^SCAN (\w+)/.exec(detail)?.[1];
-    if (!target || /VIRTUAL TABLE/.test(detail) || target === "CONSTANT") continue;
+    if (!target || /VIRTUAL TABLE|CONSTANT ROW/.test(detail)) continue;
     const table = realTable(sql, plan, target);
     if (table && !SMALL_TABLES.has(table)) tables.push(table);
   }
   return tables;
+}
+
+/**
+ * An index search that still reads most of the table: all files of a library,
+ * or all provider items of a type. Provider artists are few and exempt.
+ */
+function wholeTableSearches(sql: string, plan: string[]): string[] {
+  // The foreign-key checks of an insert only run while a violation is open.
+  if (/^\s*INSERT/i.test(sql) || /entity_type = 'artist'/.test(sql)) return [];
+  return plan.filter((detail) => {
+    const [, target, columns] = /^SEARCH (\w+) USING .*\((library_id|entity_type|match_state)=\?\)/.exec(detail) ?? [];
+    return columns && ["TrackFiles", "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches"]
+      .includes(realTable(sql, plan, target) ?? "");
+  });
 }
 
 /** Real tables SQLite indexes on the fly because no stored index fits the join. */
@@ -267,6 +305,7 @@ for (const { path: hotPath, run } of HOT_PATHS) {
       if (/^SELECT 1 FROM \w+ LIMIT 1$/i.test(flat)) continue;
       const plan = explain(sql);
       assert.deepEqual(automaticIndexes(sql, plan), [], `${hotPath}: automatic index\n${plan.join("\n")}\n${flat}`);
+      assert.deepEqual(wholeTableSearches(sql, plan), [], `${hotPath}: index search over most of a table\n${plan.join("\n")}\n${flat}`);
       if (hotPath === "track list" || hotPath === "download queue") {
         assert.ok(
           !plan.some((step) => step.startsWith("MATERIALIZE ")),

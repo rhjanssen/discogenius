@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 
 import { closeDatabase, initDatabase, withSqliteWriteGate } from "./database.js";
+import { startReadWorkers, stopReadWorkers } from "./services/database/read-workers.js";
 import { startWalMaintenance, stopWalMaintenance } from "./services/database/wal-maintenance.js";
 import { authMiddleware } from "./middleware/auth.js";
 import albumsRouter from "./routes/v1/album.js";
@@ -203,6 +204,7 @@ startRuntimeDiagnostics();
 // checkpoint on this event loop still copies frames synchronously; with a
 // large WAL that stalls /ping the same way a blocked writer does.
 startWalMaintenance();
+startReadWorkers();
 
 app.use((req, res, next) => {
   const finishTracking = trackRuntimeRequest(req.method, req.originalUrl || req.path);
@@ -269,21 +271,6 @@ app.get("/api/ping", (_req, res) => {
   res.status(200).type("text/plain").send("pong");
 });
 
-function getHealthSnapshot() {
-  const preflight = getRecentHealthDiagnosticsSnapshot();
-  return {
-    status: preflight.status,
-    runtime: preflight.runtime,
-    preflight,
-  };
-}
-
-function sendHealthSnapshot(res: express.Response) {
-  const snapshot = getHealthSnapshot();
-  res.setHeader("cache-control", "no-store");
-  res.status(snapshot.status === "unhealthy" ? 503 : 200).json(snapshot);
-}
-
 app.get("/health", (_req, res) => {
   // Liveness only. Diagnostic snapshots (queue, WAL, imports) live on
   // /api/health so a stale command or last week's failed import cannot 503
@@ -300,8 +287,15 @@ app.get("/health", (_req, res) => {
   res.status(200).json({ status: "ok", providerAuth });
 });
 
-app.get("/api/health", authMiddleware, (_, res) => {
-  sendHealthSnapshot(res);
+app.get("/api/health", authMiddleware, async (_req, res, next) => {
+  try {
+    const preflight = await getRecentHealthDiagnosticsSnapshot();
+    res.setHeader("cache-control", "no-store");
+    res.status(preflight.status === "unhealthy" ? 503 : 200)
+      .json({ status: preflight.status, runtime: preflight.runtime, preflight });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.use((err: any, _req: any, res: any, _next: any) => {
@@ -401,13 +395,13 @@ const server = app.listen(port, () => {
   }
 
   setTimeout(() => {
-    const health = getRecentHealthDiagnosticsSnapshot();
-    if (health.status !== "healthy") {
+    getRecentHealthDiagnosticsSnapshot().then((health) => {
+      if (health.status === "healthy") return;
       console.warn("[HEALTH] Startup preflight found issues:");
       for (const issue of health.issues) {
         console.warn(`[HEALTH] ${issue.scope}: ${issue.message}`);
       }
-    }
+    }).catch((error) => console.error("[HEALTH] Startup preflight failed:", error));
     void (async () => {
       if (process.env.DISCOGENIUS_DISABLE_MONITORING === "1") {
         console.log("[APP] Monitoring disabled via DISCOGENIUS_DISABLE_MONITORING=1");
@@ -462,6 +456,7 @@ async function shutdown(signal: string) {
 
   // After the writers are gone, so the final checkpoint on close has no one to
   // wait for.
+  stopReadWorkers();
   await stopWalMaintenance();
 
   const forceExitTimer = setTimeout(() => {
@@ -497,6 +492,11 @@ process.on("SIGINT", () => {
 // SQLITE_BUSY into a crash-restart loop that lost hours of queued work.
 process.on("unhandledRejection", (reason) => {
   console.error("[FATAL-GUARD] Unhandled promise rejection (continuing):", reason);
+});
+
+server.on("error", (error) => {
+  console.error("[SERVER] Could not listen:", error);
+  process.exit(1);
 });
 
 process.on("uncaughtException", (error) => {

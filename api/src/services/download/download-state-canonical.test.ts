@@ -261,32 +261,6 @@ function insertVideoFile(videoRecordingMbid: string, providerId: string, filenam
   );
 }
 
-test("downloaded media state resolves canonical and provider identifiers without ProviderMedia rows", () => {
-  const { videoRecordingId } = seedCanonicalArtistGraph();
-  insertTrackFile("track-1", "recording-1", "provider-track-1", "track-one.flac");
-  insertVideoFile("video-recording-1", "provider-video-1", "track-one-video.mp4");
-
-  const trackStates = downloadState.getMediaDownloadStateMap(
-    ["track-1", "recording-1", "provider-track-1", "missing-track"],
-    "track",
-  );
-  assert.equal(trackStates.get("track-1"), true);
-  assert.equal(trackStates.get("recording-1"), true);
-  assert.equal(trackStates.get("provider-track-1"), true);
-  assert.equal(trackStates.get("missing-track"), false);
-
-  const videoStates = downloadState.getMediaDownloadStateMap(
-    ["video-recording-1", videoRecordingId, "provider-video-1", "missing-video"],
-    "video",
-  );
-  assert.equal(videoStates.get("video-recording-1"), true);
-  assert.equal(videoStates.get(videoRecordingId), true);
-  assert.equal(videoStates.get("provider-video-1"), true);
-  assert.equal(videoStates.get("missing-video"), false);
-
-  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderMedia'").get(), undefined);
-  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderAlbums'").get(), undefined);
-});
 test("artist and release-group download stats use canonical slots, recordings, and TrackFiles", () => {
   writeFilteringConfig(false, true);
   seedCanonicalArtistGraph();

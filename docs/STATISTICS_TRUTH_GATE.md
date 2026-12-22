@@ -9,9 +9,9 @@ does not use the aspirational CORE `domain-baseline` fixture.
 
 | Statistic | Authority |
 | --- | --- |
-| Artist/Album/Track/Video totals | canonical `ArtistMetadata`, `Albums`, `Tracks`, and `Recordings` |
 | monitored Artists | `LibraryArtists` row existence in enabled Libraries (pause = `policy = none` still counts) |
 | monitored Albums/Editions | `LibraryAlbums` / `LibraryEditions` row existence in enabled audio Libraries |
+| monitored Tracks | `TrackLibraryIndex` rows of the monitored Editions (audio only) |
 | monitored Videos | `LibraryVideos` row existence in enabled Libraries |
 | audio completion | every exact `(library_id, track_id)` requirement has an audio `TrackFiles` row |
 | video completion | every persisted placement's exact `(library_id, recording_id)` requirement has a video `TrackFiles` row |
@@ -19,7 +19,7 @@ does not use the aspirational CORE `domain-baseline` fixture.
 | Artist table counts | persisted `ArtistStatistics`, refreshed from the same selected-Library requirements |
 
 Provider matches and Acquisition Plans are evidence and execution choices. They
-do not change catalogue totals, monitoring, or completion until curation writes
+do not change monitoring or completion until curation writes
 Library rows or import writes a `TrackFiles` row.
 
 ## Invalidation
