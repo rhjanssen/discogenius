@@ -4,8 +4,8 @@ import { getConfigSection } from "../config/config.js";
 import { CanonicalCatalogRepository } from "../catalog/canonical-catalog-repository.js";
 import type { CatalogArtistCreditReleaseGroup } from "../catalog/catalog-provider.js";
 import { getMusicBrainzReleaseGroupIncludeDecision } from "./musicbrainz-release-group-filter.js";
+import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 
-const VARIOUS_ARTISTS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377";
 
 function isVariousArtistsCredit(credit: { artistId?: string | null; name?: string | null; artistName?: string | null }): boolean {
   const mbid = String(credit.artistId || "").trim().toLowerCase();

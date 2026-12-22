@@ -4,7 +4,7 @@ import { rewriteWithout } from "../../database/rewrite-without.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { getMusicBrainzReleaseGroupIncludeDecision } from "../metadata/musicbrainz-release-group-filter.js";
-import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
+import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 import { withGlobalSqliteWriteLock } from "../commands/worker/sqlite-write-lock.js";
 
 export interface CatalogPruningSummary {
@@ -56,9 +56,9 @@ const USED_EDITIONS = [
 ];
 
 /**
- * Albums of followed artists stay. A collaboration with a followed artist stays
- * while its type is one the filters include; a compilation by Various Artists
- * does not.
+ * Albums of artists in the library stay, except those of Various Artists: of
+ * those only the ones in use. A collaboration with an artist in the library
+ * stays while its type is one the filters include.
  */
 const USED_ALBUMS = [
   "SELECT release_group_id AS id FROM LibraryAlbums",
@@ -68,7 +68,8 @@ const USED_ALBUMS = [
   "SELECT release_group_id AS id FROM TrackFiles WHERE release_group_id IS NOT NULL",
   "SELECT album.id FROM TrackFiles file JOIN Albums album ON album.mbid = file.canonical_release_group_mbid",
   "SELECT id FROM Albums WHERE prune_sidecar_album(mbid)",
-  "SELECT album.id FROM LibraryArtists followed JOIN Albums album ON album.artist_metadata_id = followed.artist_metadata_id",
+  `SELECT album.id FROM LibraryArtists followed JOIN Albums album ON album.artist_metadata_id = followed.artist_metadata_id
+    WHERE album.artist_mbid IS NOT '${VARIOUS_ARTISTS_MBID}'`,
   `SELECT album.id FROM LibraryArtists followed
     JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
     JOIN ReleaseGroupArtistCredits credit ON credit.artist_id = followed.artist_metadata_id

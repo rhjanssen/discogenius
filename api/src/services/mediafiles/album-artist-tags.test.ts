@@ -6,11 +6,11 @@ import {
   dedupeNames,
   isTagValueEqual,
   joinSortCredit,
-  VARIOUS_ARTISTS_MBID,
   parseArtistCreditString,
   planAlbumArtistTags,
   splitMultiValue,
 } from "./audio-tag-service.js";
+import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 
 const AFROJACK = "a3ee920f-4e7f-4993-8aca-4b8538cfaa4a";
 const EVA = "481cbdd9-02ac-46fd-825f-afed658bc505";

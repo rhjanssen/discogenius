@@ -1,5 +1,4 @@
 import type Database from "better-sqlite3";
-import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
 import { clearUserExclusions, recordAlbumUserExclusion } from "./library-user-decisions.js";
 
 /**
@@ -153,8 +152,7 @@ export function monitorAlbumInLibraries(
 
 /**
  * Curation and refresh only see artists in the library, so the artist of a
- * chosen album joins too, without being followed. "Various Artists" is not an
- * artist to refresh.
+ * chosen album joins too, without being followed.
  */
 export function addArtistOfChosenAlbum(db: Database.Database, libraryId: number, releaseGroupId: number): void {
   db.prepare(`
@@ -162,9 +160,9 @@ export function addArtistOfChosenAlbum(db: Database.Database, libraryId: number,
     SELECT ?, artist.id, 'none', 'album', 'verified'
     FROM Albums album
     JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
-    WHERE album.id = ? AND LOWER(artist.mbid) <> ?
+    WHERE album.id = ?
     ON CONFLICT(library_id, artist_metadata_id) DO NOTHING
-  `).run(libraryId, releaseGroupId, VARIOUS_ARTISTS_MBID);
+  `).run(libraryId, releaseGroupId);
 }
 
 /**

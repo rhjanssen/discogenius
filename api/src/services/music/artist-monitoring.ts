@@ -20,7 +20,7 @@ import { RefreshArtistService } from "./refresh-artist-service.js";
 import { queueArtistIntake, queueArtistWorkflow } from "./artist-workflow.js";
 import { isMusicBrainzMbid } from "./refresh-artist-service.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
-import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
+import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 import { getCachedCatalogArtist } from "../catalog/catalog-artist-cache.js";
 
 export type ArtistMonitorRow = Record<string, unknown> & {
@@ -85,6 +85,10 @@ export function requireArtistName(artistId: string): string {
     return artistName;
 }
 
+function isVariousArtists(artistId: string): boolean {
+    return (loadArtistMetadataIdentity(artistId)?.mbid ?? artistId.trim().toLowerCase()) === VARIOUS_ARTISTS_MBID;
+}
+
 function refreshArtistProgress(artistMbid: string) {
     const releaseGroupMbids = db.prepare(ARTIST_ALBUM_MBIDS_SQL).pluck().all(artistMbid, 1, artistMbid) as string[];
     for (const mbid of releaseGroupMbids) invalidateReleaseGroupDownloadStatus(mbid);
@@ -93,6 +97,7 @@ function refreshArtistProgress(artistMbid: string) {
 }
 
 export function applyArtistMonitoringState(artistId: string, monitored: boolean, libraryIds?: number[]) {
+    if (monitored && isVariousArtists(artistId)) return 0;
     const scopedLibraryIds = resolveEnabledArtistLibraryIds(libraryIds);
     if (scopedLibraryIds.length === 0) return 0;
     const libraryPlaceholders = scopedLibraryIds.map(() => "?").join(",");
@@ -262,6 +267,9 @@ export async function updateArtistLibraryState(options: {
     }
 
     if (policy !== undefined) {
+        if (policy !== "none" && isVariousArtists(artistId)) {
+            return { ok: false, status: 400, detail: "Only chosen albums of 'Various Artists' can be monitored" };
+        }
         const identity = loadArtistMetadataIdentity(artistId);
         if (!identity) {
             return { ok: false, status: 404, detail: "Artist not found" };
@@ -346,7 +354,7 @@ export async function monitorArtistAndQueueIntake(options: {
     libraryIds?: number[];
 }) {
     const artistId = options.artistId;
-    if (artistId.trim().toLowerCase() === VARIOUS_ARTISTS_MBID) {
+    if (isVariousArtists(artistId)) {
         throw new Error("Cannot monitor 'Various Artists'. Please monitor specific compilations instead.");
     }
 

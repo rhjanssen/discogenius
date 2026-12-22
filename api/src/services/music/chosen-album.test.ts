@@ -20,6 +20,8 @@ const { LibraryReleaseSelectionService } = await import("./library-release-selec
 const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
 const { albumDecisionView } = await import("./library-user-decisions.js");
 const { catalogProviderRegistry } = await import("../catalog/index.js");
+const { VARIOUS_ARTISTS_MBID } = await import("../metadata/various-artists.js");
+const { streamingProviderManager } = await import("../providers/index.js");
 
 const ARTIST = "0a000000-0000-4000-8000-000000000001";
 const ALL = { kind: "all-audio-libraries" } as const;
@@ -197,4 +199,77 @@ test("back to automatic is decided in the background, and only for a followed ar
   assert.equal(albumDecisionView(db, "group-2").action, null, "the library follows only the guest's own albums");
   db.prepare("UPDATE LibraryArtists SET credited_scope = 'release_and_track_credit' WHERE artist_metadata_id = 60").run();
   assert.equal(albumDecisionView(db, "group-2").action, "back_to_automatic");
+});
+
+test("a chosen compilation by Various Artists is matched by title, without its other albums", async () => {
+  db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (50, ?, 'Various Artists')").run(VARIOUS_ARTISTS_MBID);
+  for (const [id, title] of [[51, "Trainspotting"], [52, "Now 100"]] as const) {
+    db.prepare(`
+      INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title, primary_type, secondary_types, first_release_date)
+      VALUES (?, ?, 50, ?, ?, 'Album', '["Compilation"]', '1996-02-19')
+    `).run(id, `va-${id}`, VARIOUS_ARTISTS_MBID, title);
+    db.prepare(`
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title, status, date, media_count, track_count)
+      VALUES (?, ?, ?, ?, ?, ?, 'Official', '1996-02-19', 1, 2)
+    `).run(id, `va-edition-${id}`, id, `va-${id}`, VARIOUS_ARTISTS_MBID, title);
+    for (const position of [1, 2]) {
+      const key = id * 10 + position;
+      db.prepare("INSERT INTO Recordings (id, mbid, title, length_ms) VALUES (?, ?, ?, 200000)")
+        .run(key, `va-recording-${key}`, `Song ${key}`);
+      db.prepare(`
+        INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, recording_mbid, release_mbid, medium_position, position, title, length_ms)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 200000)
+      `).run(key, `va-track-${key}`, id, key, `va-recording-${key}`, `va-edition-${id}`, position, `Song ${key}`);
+    }
+  }
+  await chooseAlbum("va-51");
+  applyArtistMonitoringState(VARIOUS_ARTISTS_MBID, true);
+  assert.equal((await updateArtistLibraryState({ artistId: VARIOUS_ARTISTS_MBID, policy: "all" })).ok, false);
+  assert.deepEqual(
+    db.prepare("SELECT DISTINCT policy FROM LibraryArtists WHERE artist_metadata_id = 50").pluck().all(), ["none"],
+    "the artist itself cannot be followed",
+  );
+  assert.deepEqual(queuedIntakes(), [{ artistId: VARIOUS_ARTISTS_MBID, workflow: "monitoring-intake" }]);
+
+  const searched: string[] = [];
+  const hydrated: string[][] = [];
+  const album = {
+    providerId: "va-offer", title: "Trainspotting", artist: { providerId: "va", name: "Various Artists" },
+    releaseDate: "1996-02-19", trackCount: 2, volumeCount: 1, type: "COMPILATION", quality: "LOSSLESS",
+  };
+  const fail = (what: string) => async () => { throw new Error(`${what} must not be asked for Various Artists`); };
+  const provider = {
+    id: "tidal", name: "TIDAL", capabilities: { musicVideos: true },
+    getAuthStatus: async () => ({ connected: true, remoteCatalogAvailable: true }),
+    search: fail("an artist search"), getArtist: fail("an artist"), getArtistAlbums: fail("a discography"),
+    getArtistVideos: fail("videos"),
+    searchReleaseGroup: async (query: { releaseGroupTitle: string }) => { searched.push(query.releaseGroupTitle); return [album]; },
+    getAlbum: async () => album,
+    getAlbumTracks: async () => [1, 2].map((position) => ({
+      providerId: `va-offer-${position}`, title: `Song ${510 + position}`, trackNumber: position, volumeNumber: 1,
+      duration: 200, artist: { providerId: `a${position}`, name: `Artist ${position}` }, album, quality: "LOSSLESS",
+    })),
+  };
+  const manager = streamingProviderManager as unknown as Record<string, unknown>;
+  const originals = { all: manager.getAllStreamingProviders, main: manager.getDefaultStreamingProvider };
+  const originalHydrate = servarrMetadata.syncArtistReleaseGroups;
+  manager.getAllStreamingProviders = () => [provider];
+  manager.getDefaultStreamingProvider = () => provider;
+  servarrMetadata.syncArtistReleaseGroups = (async (_artist: string, albums: string[]) => { hydrated.push(albums); }) as never;
+  try {
+    await RefreshArtistService.refreshArtist(VARIOUS_ARTISTS_MBID, { forceUpdate: true });
+    await CurationService.processAll(VARIOUS_ARTISTS_MBID);
+  } finally {
+    manager.getAllStreamingProviders = originals.all;
+    manager.getDefaultStreamingProvider = originals.main;
+    servarrMetadata.syncArtistReleaseGroups = originalHydrate;
+  }
+
+  assert.deepEqual(hydrated, [["va-51"]]);
+  assert.deepEqual([...new Set(searched)], ["Trainspotting"]);
+  assert.deepEqual(monitoredEditions(), [51]);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM SelectedAcquisitionPlans WHERE edition_id = 51").pluck().get(), 1);
+
+  await AlbumCommandService.setAlbumMonitored("va-51", false, ALL);
+  assert.deepEqual(db.prepare("SELECT 1 FROM LibraryArtists WHERE artist_metadata_id = 50").all(), []);
 });

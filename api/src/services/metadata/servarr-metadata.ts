@@ -11,6 +11,7 @@ import { MediaCoverService } from "./media-cover-service.js";
 import { MusicBrainzArtistCreditService } from "./musicbrainz-artist-credit-service.js";
 import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 import pLimit from "p-limit";
+import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 import {isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
 import { collectCatalogRedirects, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
@@ -655,7 +656,7 @@ export class ServarrMetadataService {
     const normalizedMbid = String(mbid || "").trim().toLowerCase();
     // Never mirror MusicBrainz's 280k+ Various Artists compilation catalogue
     // into SQLite; keep only the lightweight ArtistMetadata identity row.
-    if (normalizedMbid === "89ad4ac3-39f7-470e-963a-56509c546377") {
+    if (normalizedMbid === VARIOUS_ARTISTS_MBID) {
       await withSqliteWriteGate(() => {
         db.prepare(`
           INSERT INTO ArtistMetadata (mbid, name, sort_name, type, updated_at)

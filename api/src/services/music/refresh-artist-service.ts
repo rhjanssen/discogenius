@@ -84,7 +84,7 @@ import {
     normalizeMusicBrainzType,
     parseMusicBrainzSecondaryTypes,
 } from "../metadata/musicbrainz-release-group-filter.js";
-import { VARIOUS_ARTISTS_MBID } from "../mediafiles/audio-tag-service.js";
+import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 import {
     PLAYLIST_TRACKLIST_COVERAGE_METHOD,
     playlistCoversCanonicalTracklistDownloadable,
@@ -303,7 +303,7 @@ export class RefreshArtistService {
                 `and ${credited.artists} credited artist(s) for ${artistMbid}`,
             );
         }
-        if (this.isVideoLibraryEnabled()) {
+        if (this.isVideoLibraryEnabled() && artistMbid !== VARIOUS_ARTISTS_MBID) {
             const syncedVideos = await syncMusicBrainzVideosForArtist(artistMbid, { force: true });
             if (syncedVideos > 0) {
                 console.log(`[RefreshArtistService] Synced ${syncedVideos} MusicBrainz video recording(s) for artist ${artistMbid}`);
@@ -412,12 +412,10 @@ export class RefreshArtistService {
         if (!isMusicBrainzMbid(artistMbid)) {
             throw new Error(`Invalid MusicBrainz artist id: ${artistMbid}`);
         }
-        if (artistMbid.trim().toLowerCase() === VARIOUS_ARTISTS_MBID || artistMbid === "0") {
-            console.warn(`[RefreshArtistService] Cannot monitor 'Various Artists' (MBID: ${artistMbid}). Skipping.`);
+        const existingIdentity = loadArtistMetadataIdentity(artistMbid);
+        if (artistMbid === VARIOUS_ARTISTS_MBID && !existingIdentity?.in_library) {
             throw new Error("Cannot monitor 'Various Artists'. Please monitor specific compilations instead.");
         }
-
-        const existingIdentity = loadArtistMetadataIdentity(artistMbid);
         const shouldMonitor = options.monitorArtist === true
             ? true
             : (existingIdentity ? Boolean(existingIdentity.in_library) : false);
@@ -473,11 +471,6 @@ export class RefreshArtistService {
             artistDisambiguation: artistData.disambiguation || null,
             existingPath: existingIdentity?.path ?? null,
         });
-
-        if (artistName === "Various Artists" || artistMbid === "0") {
-            console.warn(`[RefreshArtistService] Cannot monitor 'Various Artists' (MBID: ${artistMbid}). Skipping.`);
-            throw new Error("Cannot monitor 'Various Artists'. Please monitor specific compilations instead.");
-        }
 
         await withSqliteWriteGate(() => db.transaction(() => {
             db.prepare(`
@@ -1407,7 +1400,7 @@ export class RefreshArtistService {
         }
 
         options.progress?.({ kind: "status", message: `refreshing biography for ${artistId}` });
-        await refreshArtistBiography(artistId, options);
+        if (artistMbid !== VARIOUS_ARTISTS_MBID) await refreshArtistBiography(artistId, options);
         await yieldToEventLoop();
 
         // The RefreshArtist command path defers matching to a standalone
@@ -1481,7 +1474,9 @@ export class RefreshArtistService {
             .filter((entry) => entry.status.connected)
             .map((entry) => entry.provider);
 
-        const videoEnabled = this.isVideoLibraryEnabled();
+        // Providers have no artist to list compilations of: each album is searched by title.
+        const isVariousArtists = artistMbid === VARIOUS_ARTISTS_MBID;
+        const videoEnabled = this.isVideoLibraryEnabled() && !isVariousArtists;
         const shouldRefreshArtistVideos =
             videoEnabled && (
                 options.forceUpdate === true ||
@@ -1765,7 +1760,9 @@ export class RefreshArtistService {
             };
 
             reportPhase(`${provider.name}: finding the artist`);
-            const providerArtistIds = await resolveProviderArtistIds(provider, artistId, artistMbid);
+            const providerArtistIds = isVariousArtists
+                ? []
+                : await resolveProviderArtistIds(provider, artistId, artistMbid);
             const shouldFetchOwnCatalog =
                 providerArtistIds.length > 0 && (
                     options.forceUpdate === true ||
@@ -1821,7 +1818,7 @@ export class RefreshArtistService {
                 options.forceUpdate === true,
                 reportPhase,
                 options,
-                providerArtistIds.length > 0 && !shouldFetchOwnCatalog,
+                isVariousArtists || (providerArtistIds.length > 0 && !shouldFetchOwnCatalog),
                 alreadyMatchedRgMbids,
             );
             if (providerArtistIds.length === 0 && collaborationOffers.albums.length === 0) {

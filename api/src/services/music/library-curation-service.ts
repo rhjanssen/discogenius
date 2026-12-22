@@ -206,6 +206,12 @@ export class LibraryCurationService {
       ORDER BY library_artist.id
     `).all(input.libraryId, ...artistFilterParams) as LibraryArtistRow[];
 
+    // Of an artist the user does not follow, only the albums the user chose count.
+    const counts = (releaseGroupId: string) => `(library_artist.policy <> 'none' OR EXISTS (
+      SELECT 1 FROM LibraryAlbums chosen
+      WHERE chosen.library_id = library_artist.library_id AND chosen.release_group_id = ${releaseGroupId}
+        AND chosen.decision = 'user'
+    ))`;
     const candidateScopes = new Map<number, LibraryReleaseScopeInput[]>();
     if (libraryArtists.length > 0) {
       const hasReleaseCreditScope = libraryArtists.some(
@@ -223,7 +229,7 @@ export class LibraryCurationService {
         JOIN ArtistMetadata managed ON managed.id = library_artist.artist_metadata_id
         JOIN Albums release_group ON release_group.artist_metadata_id = managed.id
         JOIN AlbumEditions release ON release.release_group_id = release_group.id
-        WHERE library_artist.library_id = ?${artistFilterSql}`,
+        WHERE library_artist.library_id = ?${artistFilterSql} AND ${counts("release_group.id")}`,
         `SELECT DISTINCT
           release.id,
           library_artist.id,
@@ -233,7 +239,7 @@ export class LibraryCurationService {
         JOIN ReleaseGroupArtistCredits credit
           ON credit.artist_id = managed.id AND credit.ordinal = 0
         JOIN AlbumEditions release ON release.release_group_id = credit.release_group_id
-        WHERE library_artist.library_id = ?${artistFilterSql}`,
+        WHERE library_artist.library_id = ?${artistFilterSql} AND ${counts("credit.release_group_id")}`,
       ];
       const params: unknown[] = [
         input.libraryId, ...artistFilterParams,
@@ -248,7 +254,8 @@ export class LibraryCurationService {
         JOIN ArtistMetadata managed ON managed.id = library_artist.artist_metadata_id
         JOIN ReleaseArtistCredits credit ON credit.artist_id = managed.id
         WHERE library_artist.library_id = ?
-          AND library_artist.credited_scope IN ('release_credit', 'release_and_track_credit')${artistFilterSql}`);
+          AND library_artist.credited_scope IN ('release_credit', 'release_and_track_credit')${artistFilterSql}
+          AND ${counts("(SELECT release_group_id FROM AlbumEditions WHERE id = credit.edition_id)")}`);
         params.push(input.libraryId, ...artistFilterParams);
       }
       if (hasTrackCreditScope) {
@@ -261,7 +268,8 @@ export class LibraryCurationService {
         JOIN TrackArtistCredits credit ON credit.artist_id = managed.id
         JOIN Tracks track ON track.id = credit.track_id
         WHERE library_artist.library_id = ?
-          AND library_artist.credited_scope = 'release_and_track_credit'${artistFilterSql}`);
+          AND library_artist.credited_scope = 'release_and_track_credit'${artistFilterSql}
+          AND ${counts("(SELECT release_group_id FROM AlbumEditions WHERE id = track.album_edition_id)")}`);
         params.push(input.libraryId, ...artistFilterParams);
       }
       const scopeRows = this.db.prepare(branches.join("\nUNION\n")).all(...params) as Array<{
@@ -309,21 +317,17 @@ export class LibraryCurationService {
         .sort((left, right) =>
           left.release_group_id - right.release_group_id || left.edition_id - right.edition_id);
 
-    // Of an artist the user does not follow, only the albums the user chose
-    // count, whatever their release type.
+    // An album the user chose counts whatever its release type.
     const unfollowedIds = new Set(libraryArtists
       .filter((artist) => artist.policy === "none")
       .map((artist) => artist.library_artist_id));
-    const chosenGroupIds = new Set(unfollowedIds.size === 0 ? [] : this.db.prepare(`
-      SELECT release_group_id FROM LibraryAlbums WHERE library_id = ? AND decision = 'user'
-    `).pluck().all(input.libraryId) as number[]);
     const evaluatedEditions = releases.filter((release) => {
       const { include } = getMusicBrainzReleaseGroupIncludeDecision(
         { primary_type: release.primary_type, secondary_types: release.secondary_types },
         filtering,
       );
       const scopes = candidateScopes.get(release.edition_id)!.filter((scope) =>
-        unfollowedIds.has(scope.libraryArtistId) ? chosenGroupIds.has(release.release_group_id) : include);
+        include || unfollowedIds.has(scope.libraryArtistId));
       candidateScopes.set(release.edition_id, scopes);
       return scopes.length > 0;
     });

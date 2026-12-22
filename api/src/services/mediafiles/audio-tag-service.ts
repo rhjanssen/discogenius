@@ -34,6 +34,7 @@ import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from ".
 import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
 import type { RecordingWorkLink, RelationshipCredit } from "../catalog/relationship-credit-model.js";
 import { loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
+import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 
 export type ManagedTag = {
   key: string;
@@ -768,8 +769,6 @@ export type AlbumArtistTagPlan = {
   compilation: boolean;
 };
 
-/** MusicBrainz special-purpose artist "Various Artists". */
-export const VARIOUS_ARTISTS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377";
 
 type AlbumArtistPart = {
   credit: string;
