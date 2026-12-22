@@ -1,4 +1,5 @@
 import {
+  expectArray,
   expectBoolean,
   expectNullableString,
   expectNumber,
@@ -217,16 +218,69 @@ export interface MonitoringConfigUpdateResponseContract {
   config: MonitoringConfigContract;
 }
 
+/** The token and the API key are write-only; reading tells whether one is saved. */
 export interface MediaServersConfigContract {
   plex_enabled: boolean;
   plex_url: string;
-  plex_token: string;
   plex_token_configured: boolean;
   plex_music_section_id: string;
+  plex_path_from: string;
+  plex_path_to: string;
   jellyfin_enabled: boolean;
   jellyfin_url: string;
-  jellyfin_api_key: string;
   jellyfin_api_key_configured: boolean;
+  jellyfin_path_from: string;
+  jellyfin_path_to: string;
+}
+
+export type MediaServersConfigUpdateContract = Partial<
+  Omit<MediaServersConfigContract, "plex_token_configured" | "jellyfin_api_key_configured">
+  & { plex_token: string; jellyfin_api_key: string }
+>;
+
+export const MEDIA_SERVERS = ["plex", "jellyfin"] as const;
+export type MediaServer = typeof MEDIA_SERVERS[number];
+
+export interface MediaServerCheckContract {
+  /** warning: connected, but the server does not have every music folder. */
+  status: "ok" | "warning" | "error";
+  message: string;
+  libraries: Array<{ id: string; title: string; folders: string[] }>;
+}
+
+export function parseMediaServersConfigContract(value: unknown): MediaServersConfigContract {
+  const record = expectRecord(value, "Media servers");
+  const text = (key: string) => expectString(record[key], `media_servers.${key}`);
+  const flag = (key: string) => expectBoolean(record[key], `media_servers.${key}`);
+  return {
+    plex_enabled: flag("plex_enabled"),
+    plex_url: text("plex_url"),
+    plex_token_configured: flag("plex_token_configured"),
+    plex_music_section_id: text("plex_music_section_id"),
+    plex_path_from: text("plex_path_from"),
+    plex_path_to: text("plex_path_to"),
+    jellyfin_enabled: flag("jellyfin_enabled"),
+    jellyfin_url: text("jellyfin_url"),
+    jellyfin_api_key_configured: flag("jellyfin_api_key_configured"),
+    jellyfin_path_from: text("jellyfin_path_from"),
+    jellyfin_path_to: text("jellyfin_path_to"),
+  };
+}
+
+export function parseMediaServerCheckContract(value: unknown): MediaServerCheckContract {
+  const record = expectRecord(value, "Media server check");
+  return {
+    status: expectOneOf(record.status, ["ok", "warning", "error"], "check.status"),
+    message: expectString(record.message, "check.message"),
+    libraries: expectArray(record.libraries, "check.libraries", (item, index) => {
+      const library = expectRecord(item, `check.libraries[${index}]`);
+      return {
+        id: expectString(library.id, `check.libraries[${index}].id`),
+        title: expectString(library.title, `check.libraries[${index}].title`),
+        folders: expectArray(library.folders, `check.libraries[${index}].folders`, (folder) => expectString(folder, `check.libraries[${index}].folders`)),
+      };
+    }),
+  };
 }
 
 function expectResolutionOrOrigin(value: unknown, label: string): "origin" | number {

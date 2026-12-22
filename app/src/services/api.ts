@@ -14,6 +14,10 @@ import { parseAppReleaseInfoContract } from '@contracts/release';
 import type {
   CatalogConfigContract,
   FilteringConfigContract,
+  MediaServer,
+  MediaServerCheckContract,
+  MediaServersConfigContract,
+  MediaServersConfigUpdateContract,
   MetadataConfigContract,
   MonitoringConfigContract,
   MonitoringConfigUpdateResponseContract,
@@ -26,6 +30,8 @@ import type {
 import {
   parseCatalogConfigContract,
   parseFilteringConfigContract,
+  parseMediaServerCheckContract,
+  parseMediaServersConfigContract,
   parseMetadataConfigContract,
   parseMonitoringConfigUpdateResponseContract,
   parseMonitoringStatusResponseContract,
@@ -641,6 +647,19 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(musicbrainzHost ? { musicbrainz_host: musicbrainzHost } : {}),
     });
+  }
+
+  getMediaServersConfig(): Promise<MediaServersConfigContract> {
+    return this.request('/v1/config/media-servers', {}, parseMediaServersConfigContract);
+  }
+
+  updateMediaServersConfig(updates: MediaServersConfigUpdateContract): Promise<unknown> {
+    return this.request('/v1/config/media-servers', { method: 'POST', body: JSON.stringify(updates) });
+  }
+
+  /** Checks the saved settings. */
+  testMediaServer(server: MediaServer): Promise<MediaServerCheckContract> {
+    return this.request(`/v1/config/media-servers/${server}/test`, { method: 'POST' }, parseMediaServerCheckContract);
   }
 
   async getAppReleaseInfo(): Promise<AppReleaseInfoContract> {

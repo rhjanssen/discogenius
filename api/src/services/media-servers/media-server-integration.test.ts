@@ -182,6 +182,14 @@ before(async () => {
       return;
     }
 
+    if (req.url === "/Library/VirtualFolders") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify([
+        { ItemId: "f", Name: "Films", CollectionType: "movies", Locations: ["D:\\Films"] },
+        { ItemId: "m", Name: "Muziek", CollectionType: "music", Locations: ["D:\\Media\\albums"] },
+      ]));
+      return;
+    }
     res.writeHead(204);
     res.end();
   });
@@ -260,6 +268,71 @@ test("notifyMediaServersForPaths issues targeted folder scans instead of full li
   assert.deepEqual(JSON.parse(jellyfinRequests[0].body), {
     Updates: [{ Path: "/music/AFROJACK/Album", UpdateType: "Modified" }],
   });
+});
+
+test("folders are named as the server knows them, and the check says when it does not know them", async () => {
+  const { checkMediaServer } = await import("./media-server-check.js");
+  const { db } = database;
+  const roots = db.prepare("SELECT id, root_path FROM Libraries").all() as Array<{ id: number; root_path: string }>;
+  db.prepare("UPDATE Libraries SET root_path = '/library/albums' WHERE enabled = 1").run();
+  try {
+    const before = await checkMediaServer("plex");
+    assert.equal(before.status, "warning");
+    assert.match(before.message, /does not have \/library\/albums. Its music folders are \/music\./);
+    assert.deepEqual(before.libraries, [{ id: "1", title: "Music", folders: ["/music"] }]);
+
+    configModule.updateConfig("media_servers", {
+      plex_path_from: "/library/", plex_path_to: "/music", jellyfin_path_from: "/library", jellyfin_path_to: "D:\\Media\\",
+    });
+    assert.equal((await checkMediaServer("plex")).status, "ok");
+    const jellyfin = await checkMediaServer("jellyfin");
+    assert.equal(jellyfin.status, "ok");
+    assert.deepEqual(jellyfin.libraries, [{ id: "m", title: "Muziek", folders: ["D:\\Media\\albums"] }]);
+
+    plexRequests = [];
+    jellyfinRequests = [];
+    await notifier.notifyMediaServersForPaths(["/library/albums/AFROJACK/Album/01.flac", "/library-old/x/01.flac"], "import");
+    assert.deepEqual(plexRequests.map((request) => new URL(request.url, plexUrl).searchParams.get("path")),
+      ["/music/albums/AFROJACK/Album", "/library-old/x"]);
+    assert.equal(JSON.parse(jellyfinRequests[0].body).Updates[0].Path, "D:/Media/albums/AFROJACK/Album");
+
+    configModule.updateConfig("media_servers", { plex_url: "http://127.0.0.1:1" });
+    const down = await checkMediaServer("plex");
+    assert.equal(down.status, "error");
+    assert.match(down.message, /^Plex could not be reached: /);
+    assert.equal(down.message.includes(PLEX_TOKEN), false);
+  } finally {
+    for (const { id, root_path } of roots) db.prepare("UPDATE Libraries SET root_path = ? WHERE id = ?").run(root_path, id);
+    configModule.updateConfig("media_servers", {
+      plex_url: plexUrl, plex_path_from: "", plex_path_to: "", jellyfin_path_from: "", jellyfin_path_to: "",
+    });
+  }
+});
+
+test("the settings never return the secrets, and saving another field keeps them", async () => {
+  const express = (await import("express")).default;
+  const app = express().use(express.json()).use("/config", (await import("../../routes/v1/config.js")).default);
+  const server = await new Promise<http.Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/config/media-servers`;
+  try {
+    const saved = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plex_path_from: " /a ", plex_enabled: "yes", unknown: "x" }),
+    });
+    assert.equal(saved.status, 200);
+    const text = await (await fetch(url)).text();
+    assert.equal(text.includes(PLEX_TOKEN) || text.includes(JELLYFIN_KEY), false);
+    const config = JSON.parse(text);
+    assert.equal(config.plex_token_configured, true);
+    assert.equal(config.plex_path_from, "/a");
+    assert.equal(config.plex_enabled, true);
+    assert.equal(configModule.getConfigSection("media_servers")!.plex_token, PLEX_TOKEN);
+    assert.equal((await fetch(`${url}/kodi/test`, { method: "POST" })).status, 404);
+  } finally {
+    configModule.updateConfig("media_servers", { plex_path_from: "" });
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test("reconcileMediaServers dry-run reports Plex duplicates and local:// mismatches without mutating servers", async () => {
