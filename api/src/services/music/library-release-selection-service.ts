@@ -9,6 +9,7 @@ import { parseMediaFormats } from "./media-formats.js";
 import { editionRendition, planEligibleForEdition } from "./rendition-policy.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { LibraryFilesService } from "../mediafiles/library-files.js";
+import { queueChosenAlbumIntake } from "./artist-monitoring.js";
 import { addArtistOfChosenAlbum, audioLibraryPredicate, removeArtistWithoutChosenAlbum } from "./library-album-monitoring.js";
 import { clearUserExclusions, recordAlbumUserExclusion, recordEditionUserExclusion } from "./library-user-decisions.js";
 import {
@@ -731,6 +732,7 @@ export class LibraryReleaseSelectionService {
       libraryId: input.libraryId,
       reason: "acquisition-plan-selected",
     });
+    queueChosenAlbumIntake(input.releaseGroupMbid);
     return this.getAvailability(input.releaseGroupMbid);
   }
 
@@ -1057,6 +1059,7 @@ export class LibraryReleaseSelectionService {
       libraryId: input.libraryId,
       reason: "edition-monitored",
     });
+    queueChosenAlbumIntake(input.releaseGroupMbid);
     return this.getAvailability(input.releaseGroupMbid);
   }
 }

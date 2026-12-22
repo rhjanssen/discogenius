@@ -78,6 +78,7 @@ test("choosing an edition of an unfollowed artist adds the artist without follow
     releaseGroupMbid: "group-2", libraryId, editionId: 102,
   });
   assert.deepEqual(memberships(), ["none"]);
+  assert.deepEqual(queuedIntakes(), [{ artistId: ARTIST, workflow: "monitoring-intake" }]);
 });
 
 test("refreshing the artist of a chosen album does not start following them", async () => {
@@ -105,6 +106,14 @@ test("switching the artist to all releases fetches them without waiting for the 
   db.prepare("DELETE FROM commands").run();
   await updateArtistLibraryState({ artistId: ARTIST, policy: "all" });
   assert.deepEqual(memberships(), ["all"]);
+  assert.deepEqual(queuedIntakes(), [{ artistId: ARTIST, workflow: "monitoring-intake" }]);
+});
+
+test("following an artist who is only paused in one library fetches the rest at once", async () => {
+  applyArtistMonitoringState(ARTIST, true);
+  db.prepare("UPDATE LibraryArtists SET policy = 'none' WHERE library_id = (SELECT MIN(library_id) FROM LibraryArtists)").run();
+  assert.deepEqual(memberships().sort(), ["all", "none"]);
+  await updateArtistLibraryState({ artistId: ARTIST, policy: "all" });
   assert.deepEqual(queuedIntakes(), [{ artistId: ARTIST, workflow: "monitoring-intake" }]);
 });
 

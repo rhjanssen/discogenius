@@ -262,7 +262,7 @@ export async function updateArtistLibraryState(options: {
     }
 
     if (policy !== undefined) {
-        const identity = loadArtistWithEffectiveMonitor(artistId);
+        const identity = loadArtistMetadataIdentity(artistId);
         if (!identity) {
             return { ok: false, status: 404, detail: "Artist not found" };
         }
@@ -274,7 +274,7 @@ export async function updateArtistLibraryState(options: {
             };
         }
         await withSqliteWriteGate(() => applyArtistPolicyState(artistId, policy, options.libraryIds), "artist:monitoring");
-        if (monitored === undefined && identity.policy === "none" && policy !== "none") {
+        if (monitored === undefined && policy !== "none" && identity.memberships.some((membership) => membership.policy === "none")) {
             commandId = queueArtistMonitoringIntake({ artistId, priority: options.priority, trigger: options.trigger });
         }
     }
