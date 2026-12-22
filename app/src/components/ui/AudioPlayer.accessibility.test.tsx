@@ -47,6 +47,45 @@ describe("AudioPlayer seek control accessibility", () => {
         expect(audio!.currentTime).toBe(0);
     });
 
+    it("seeks in a converted stream by starting it at that time", () => {
+        vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+        vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+        render(<AudioPlayer src="/mediaFile/stream/1?compatible=1" knownDuration={120} autoPlay={false} />);
+
+        const audio = document.querySelector("audio")!;
+        const slider = screen.getByRole("slider", { name: "Seek audio" });
+        vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 200 } as DOMRect);
+        fireEvent(slider, new MouseEvent("pointerdown", { clientX: 20, button: 0, bubbles: true }));
+        expect(slider).toHaveAttribute("aria-valuenow", "12");
+        expect(audio.getAttribute("src")).toBe("/mediaFile/stream/1?compatible=1");
+        fireEvent(window, new MouseEvent("pointerup", { clientX: 100 }));
+        expect(audio.getAttribute("src")).toBe("/mediaFile/stream/1?compatible=1&start=60.00");
+
+        fireEvent.timeUpdate(audio, { target: { currentTime: 5 } });
+        expect(slider).toHaveAttribute("aria-valuenow", "65");
+    });
+
+    it("drops a drag that is cancelled or outlives its track", () => {
+        vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+        vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+        const { rerender } = render(<AudioPlayer src="/first" knownDuration={120} autoPlay={false} />);
+        const audio = document.querySelector("audio")!;
+        const slider = screen.getByRole("slider", { name: "Seek audio" });
+        vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 200 } as DOMRect);
+        const drag = () => fireEvent(slider, new MouseEvent("pointerdown", { clientX: 100, button: 0, bubbles: true }));
+
+        drag();
+        expect(slider).toHaveAttribute("aria-valuenow", "60");
+        fireEvent(window, new MouseEvent("pointercancel"));
+        expect(slider).toHaveAttribute("aria-valuenow", "0");
+
+        drag();
+        rerender(<AudioPlayer src="/second" knownDuration={120} autoPlay={false} />);
+        fireEvent(window, new MouseEvent("pointerup", { clientX: 100 }));
+        expect(audio.currentTime).toBe(0);
+        expect(slider).toHaveAttribute("aria-valuenow", "0");
+    });
+
     it("keeps an unavailable-duration seek control out of the tab order", () => {
         vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
         vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);

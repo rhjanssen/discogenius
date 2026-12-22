@@ -1183,16 +1183,17 @@ export async function convertToMp4(inputPath: string, outputPath: string, timeou
 
 export function spawnBrowserCompatibleAudioTranscode(
     inputPath: string,
-    options: { bitrate?: string } = {},
+    options: { startSeconds?: number } = {},
 ): ChildProcessByStdio<null, Readable, Readable> {
     const ffmpegBin = resolveFfmpegBinary();
     const args = [
         '-v', 'error',
+        '-ss', String(options.startSeconds ?? 0),
         '-i', inputPath,
         '-map_metadata', '0',
         '-vn',
         '-c:a', 'aac',
-        '-b:a', options.bitrate || '256k',
+        '-b:a', '256k',
         '-ac', '2',
         '-movflags', 'frag_keyframe+empty_moov',
         '-f', 'mp4',

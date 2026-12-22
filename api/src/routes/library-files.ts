@@ -393,7 +393,9 @@ router.get("/stream/:id", async (req, res) => {
     const stat = fs.statSync(filePath);
     const fileSize = stat.size;
     const ext = path.extname(filePath).toLowerCase();
-    const useBrowserCompatibleAudioStream = requiresBrowserCompatibleAudioStream({
+    // `compatible=1`: this browser cannot decode the file as it is, such as ALAC in Chrome.
+    const compatibleRequested = req.query.compatible === "1" && String(file.file_type || "track") === "track";
+    const useBrowserCompatibleAudioStream = compatibleRequested || requiresBrowserCompatibleAudioStream({
       fileType: file.file_type,
       quality: file.quality,
       codec: file.codec,
@@ -422,7 +424,9 @@ router.get("/stream/:id", async (req, res) => {
     const contentType = mimeTypes[ext] || "application/octet-stream";
 
     if (useBrowserCompatibleAudioStream) {
-      const child = spawnBrowserCompatibleAudioTranscode(filePath);
+      // A live conversion has no byte ranges, so the player seeks by asking for a new start.
+      const startSeconds = Math.min(Math.max(Number(req.query.start) || 0, 0), 86_400);
+      const child = spawnBrowserCompatibleAudioTranscode(filePath, { startSeconds });
       let stderr = "";
       child.stderr.on("data", (chunk) => {
         stderr = (stderr + chunk.toString()).slice(-8192);

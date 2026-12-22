@@ -7,6 +7,7 @@ import { FluentThemeProvider } from "@/providers/FluentThemeProvider";
 import { AppAuthProvider } from "@/providers/AppAuthProvider";
 import { UltraBlurProvider } from "@/providers/UltraBlurProvider";
 import { QueueStatusProvider } from "@/providers/QueueStatusProvider";
+import { PlayerProvider } from "@/providers/PlayerProvider";
 import { LIBRARY_TABS } from "@/pages/library/libraryTabs";
 import AppBootstrapGate from "@/components/AppBootstrapGate";
 import Layout from "@/components/Layout";
@@ -205,7 +206,9 @@ const App = () => {
               <QueueStatusProvider>
                 <Toaster />
                 <BrowserRouter future={{ v7_relativeSplatPath: true }}>
-                  <AppRoutes />
+                  <PlayerProvider>
+                    <AppRoutes />
+                  </PlayerProvider>
                 </BrowserRouter>
               </QueueStatusProvider>
             </UltraBlurProvider>

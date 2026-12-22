@@ -17,6 +17,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PlayerProvider } from "@/providers/PlayerProvider";
 import {
   QueueStatusContext,
   type QueueStatusContextType,
@@ -232,9 +233,11 @@ function renderAlbumPage(): { root: Root; container: HTMLDivElement } {
           <UltraBlurContext.Provider value={INERT_ULTRA_BLUR}>
             <QueueStatusContext.Provider value={INERT_QUEUE_STATUS}>
               <MemoryRouter initialEntries={[`/album/${ALBUM_MBID}`]}>
-                <Routes>
-                  <Route path="/album/:albumId" element={<AlbumPage />} />
-                </Routes>
+                <PlayerProvider>
+                  <Routes>
+                    <Route path="/album/:albumId" element={<AlbumPage />} />
+                  </Routes>
+                </PlayerProvider>
               </MemoryRouter>
             </QueueStatusContext.Provider>
           </UltraBlurContext.Provider>

@@ -9,6 +9,10 @@ import {
   Pause24Filled,
   Play24Regular,
   Play24Filled,
+  Next24Filled,
+  Next24Regular,
+  Previous24Filled,
+  Previous24Regular,
   bundleIcon
 } from "@fluentui/react-icons";
 // Audio playback only needs the standard HLS pipeline. The full hls.js build
@@ -19,6 +23,8 @@ import Hls from "hls.js/dist/hls.light.mjs";
 import { formatDurationSeconds } from "@/utils/format";
 
 const Play24 = bundleIcon(Play24Filled, Play24Regular);
+const Next24 = bundleIcon(Next24Filled, Next24Regular);
+const Previous24 = bundleIcon(Previous24Filled, Previous24Regular);
 
 interface AudioPlayerProps {
     src: string;
@@ -33,6 +39,8 @@ interface AudioPlayerProps {
     onEnded?: () => void;
     onPlaybackError?: () => void;
     autoPlay?: boolean;
+    /** Shows previous and next; a missing handler disables its button. */
+    skip?: { onPrevious?: () => void; onNext?: () => void };
 }
 
 const useStyles = makeStyles({
@@ -40,16 +48,8 @@ const useStyles = makeStyles({
         display: "flex",
         alignItems: "center",
         gap: tokens.spacingHorizontalS,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-        backgroundColor: tokens.colorNeutralBackground1,
-        borderRadius: tokens.borderRadiusMedium,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-        boxShadow: tokens.shadow4,
         width: "100%",
-        boxSizing: "border-box",
-        "@media (min-width: 640px)": {
-            padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-        },
+        minWidth: 0,
     },
     playButton: {
         flexShrink: 0,
@@ -126,17 +126,20 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     onEnded,
     onPlaybackError,
     autoPlay = true,
+    skip,
 }) => {
     const styles = useStyles();
     const audioRef = useRef<HTMLAudioElement | null>(null);
-    const scrubberRef = useRef<HTMLDivElement>(null);
     const [currentTime, setCurrentTime] = useState(0);
     const [audioDuration, setAudioDuration] = useState(0);
     const [isDragging, setIsDragging] = useState(false);
     const [isPlaying, setIsPlaying] = useState(false);
     const [hlsFailed, setHlsFailed] = useState(false);
+    // Where a converted stream was started, because its own clock begins at zero.
+    const streamStartRef = useRef(0);
     const playbackErrorHandledRef = useRef(false);
     const isDraggingRef = useRef(false);
+    const dragRef = useRef<AbortController | null>(null);
     const onEndedRef = useRef(onEnded);
     const onPlaybackErrorRef = useRef(onPlaybackError);
 
@@ -179,6 +182,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         : 0;
 
     const isLocalLibraryStream = /\/mediaFile\/stream\//i.test(src);
+    const isConvertedStream = /[?&]compatible=1/.test(src);
     const useHlsSource = Boolean(hlsSrc) && !hlsFailed && Hls.isSupported() && !isLocalLibraryStream;
 
     useEffect(() => {
@@ -188,16 +192,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         }
 
         playbackErrorHandledRef.current = false;
+        streamStartRef.current = 0;
         setCurrentTime(0);
         setAudioDuration(0);
         setIsPlaying(false);
         let isFallingBackFromHls = false;
 
         const onTimeUpdate = () => {
-            if (!isDraggingRef.current) setCurrentTime(audio.currentTime);
+            if (!isDraggingRef.current) setCurrentTime(streamStartRef.current + audio.currentTime);
         };
-        const onLoadedMetadata = () => setAudioDuration(audio.duration);
-        const onDurationChange = () => setAudioDuration(audio.duration);
+        const onDurationChange = () => setAudioDuration(streamStartRef.current + audio.duration);
         const onPlay = () => setIsPlaying(true);
         const onPause = () => setIsPlaying(false);
         const onError = () => {
@@ -223,7 +227,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         };
 
         audio.addEventListener("timeupdate", onTimeUpdate);
-        audio.addEventListener("loadedmetadata", onLoadedMetadata);
+        audio.addEventListener("loadedmetadata", onDurationChange);
         audio.addEventListener("ended", onEndedHandler);
         audio.addEventListener("durationchange", onDurationChange);
         audio.addEventListener("play", onPlay);
@@ -270,11 +274,14 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         }
 
         return () => {
+            // A drag belongs to the track it began on.
+            dragRef.current?.abort();
+            setIsDragging(false);
             audio.pause();
             hls?.destroy();
             audio.removeAttribute("src");
             audio.removeEventListener("timeupdate", onTimeUpdate);
-            audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+            audio.removeEventListener("loadedmetadata", onDurationChange);
             audio.removeEventListener("ended", onEndedHandler);
             audio.removeEventListener("durationchange", onDurationChange);
             audio.removeEventListener("play", onPlay);
@@ -300,27 +307,25 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         audio.pause();
     }, []);
 
-    const seekToPosition = useCallback(
-        (clientX: number) => {
-            if (!scrubberRef.current || !audioRef.current || duration === 0) return;
-            const rect = scrubberRef.current.getBoundingClientRect();
-            const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-            const newTime = fraction * duration;
-            audioRef.current.currentTime = newTime;
-            setCurrentTime(newTime);
-        },
-        [duration]
-    );
-
     const seekToTime = useCallback((requestedTime: number) => {
-        if (!audioRef.current || duration <= 0) {
+        const audio = audioRef.current;
+        if (!audio || duration <= 0) {
             return;
         }
 
-        const nextTime = Math.max(0, Math.min(duration, requestedTime));
-        audioRef.current.currentTime = nextTime;
+        // A conversion started at the very end has nothing to send, which the browser reports as an error.
+        const latest = isConvertedStream ? duration - 1 : duration;
+        const nextTime = Math.max(0, Math.min(latest, requestedTime));
+        if (isConvertedStream) {
+            const wasPlaying = !audio.paused;
+            streamStartRef.current = nextTime;
+            audio.src = `${src}&start=${nextTime.toFixed(2)}`;
+            if (wasPlaying) void audio.play().catch(() => setIsPlaying(false));
+        } else {
+            audio.currentTime = nextTime;
+        }
         setCurrentTime(nextTime);
-    }, [duration]);
+    }, [duration, isConvertedStream, src]);
 
     const handleSeekKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
         const seekStepSeconds = Math.min(5, Math.max(1, Math.round(duration / 100)));
@@ -349,41 +354,26 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         seekToTime(nextTime);
     }, [currentTime, duration, seekToTime]);
 
-    const handleMouseDown = (e: React.MouseEvent) => {
+    const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+        if (event.button !== 0 || duration <= 0) return;
+        const { left, width } = event.currentTarget.getBoundingClientRect();
+        const timeAt = (clientX: number) => Math.max(0, Math.min(1, (clientX - left) / width)) * duration;
+        const drag = new AbortController();
+        dragRef.current = drag;
+        const finish = () => {
+            drag.abort();
+            setIsDragging(false);
+        };
+
         isDraggingRef.current = true;
         setIsDragging(true);
-        seekToPosition(e.clientX);
-
-        const handleMouseMove = (ev: MouseEvent) => seekToPosition(ev.clientX);
-        const handleMouseUp = () => {
-            isDraggingRef.current = false;
-            setIsDragging(false);
-            window.removeEventListener("mousemove", handleMouseMove);
-            window.removeEventListener("mouseup", handleMouseUp);
-        };
-
-        window.addEventListener("mousemove", handleMouseMove);
-        window.addEventListener("mouseup", handleMouseUp);
-    };
-
-    const handleTouchStart = (e: React.TouchEvent) => {
-        isDraggingRef.current = true;
-        setIsDragging(true);
-        seekToPosition(e.touches[0].clientX);
-
-        const handleTouchMove = (ev: TouchEvent) => {
-            ev.preventDefault();
-            seekToPosition(ev.touches[0].clientX);
-        };
-        const handleTouchEnd = () => {
-            isDraggingRef.current = false;
-            setIsDragging(false);
-            window.removeEventListener("touchmove", handleTouchMove);
-            window.removeEventListener("touchend", handleTouchEnd);
-        };
-
-        window.addEventListener("touchmove", handleTouchMove, { passive: false });
-        window.addEventListener("touchend", handleTouchEnd);
+        setCurrentTime(timeAt(event.clientX));
+        window.addEventListener("pointermove", (move) => setCurrentTime(timeAt(move.clientX)), { signal: drag.signal });
+        window.addEventListener("pointerup", (up) => { finish(); seekToTime(timeAt(up.clientX)); }, { signal: drag.signal });
+        window.addEventListener("pointercancel", () => {
+            finish();
+            setCurrentTime(streamStartRef.current + (audioRef.current?.currentTime ?? 0));
+        }, { signal: drag.signal });
     };
 
     return (
@@ -397,6 +387,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 aria-hidden="true"
                 tabIndex={-1}
             />
+            {skip ? (
+                <Button
+                    appearance="subtle"
+                    aria-label="Previous track"
+                    icon={<Previous24 />}
+                    disabled={!skip.onPrevious}
+                    onClick={skip.onPrevious}
+                />
+            ) : null}
             <Button
                 appearance="subtle"
                 aria-label={isPlaying ? "Pause playback" : "Resume playback"}
@@ -405,9 +404,17 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 icon={isPlaying ? <Pause24Filled /> : <Play24 />}
                 onClick={handleTogglePlayback}
             />
+            {skip ? (
+                <Button
+                    appearance="subtle"
+                    aria-label="Next track"
+                    icon={<Next24 />}
+                    disabled={!skip.onNext}
+                    onClick={skip.onNext}
+                />
+            ) : null}
             <Text className={styles.timeText}>{formatDurationSeconds(currentTime)}</Text>
             <div
-                ref={scrubberRef}
                 className={styles.scrubberContainer}
                 data-testid="audio-player-scrubber"
                 role="slider"
@@ -419,8 +426,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 aria-valuemax={duration}
                 aria-valuenow={Math.max(0, Math.min(duration, currentTime))}
                 aria-valuetext={`${formatDurationSeconds(currentTime)} of ${formatDurationSeconds(duration)}`}
-                onMouseDown={handleMouseDown}
-                onTouchStart={handleTouchStart}
+                onPointerDown={handlePointerDown}
                 onKeyDown={handleSeekKeyDown}
             >
                 <div className={styles.scrubberTrack}>

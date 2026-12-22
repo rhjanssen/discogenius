@@ -1226,13 +1226,14 @@ class ApiClient {
     });
   }
 
-  getStreamUrl(fileId: number): string {
-    const base = `${this.baseUrl}${API_V1_PREFIX}/mediaFile/stream/${fileId}`;
+  /** `compatible` asks for a transcoded stream every browser can play. */
+  getStreamUrl(fileId: number, { compatible = false } = {}): string {
+    const query = new URLSearchParams();
+    if (compatible) query.set("compatible", "1");
     // Append auth token as query param since <audio>/<video> elements can't send headers
-    if (this.authToken) {
-      return `${base}?token=${encodeURIComponent(this.authToken)}`;
-    }
-    return base;
+    if (this.authToken) query.set("token", this.authToken);
+    const suffix = query.size > 0 ? `?${query}` : "";
+    return `${this.baseUrl}${API_V1_PREFIX}/mediaFile/stream/${fileId}${suffix}`;
   }
 
   /**

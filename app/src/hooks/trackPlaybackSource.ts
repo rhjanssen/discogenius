@@ -1,3 +1,5 @@
+import { isSpatialAudioQuality } from "@/utils/spatialAudio";
+
 export type TrackPlaybackSource = "local" | "provider";
 
 export function isLocalAudioLibraryFile(file: {
@@ -19,22 +21,36 @@ export function selectTrackPlaybackSource(options: {
   return options.hasLocalAudioFile ? "local" : "provider";
 }
 
-const ALAC_MIME_TYPE = 'audio/mp4; codecs="alac"';
+type AudioFileFormat = { codec?: string | null; quality?: string | null; extension?: string | null };
+
+const needsAlacTranscode = (file: AudioFileFormat, canPlayType: (mimeType: string) => string) =>
+  normalizeCodec(file.codec) === "alac" && !canPlayType('audio/mp4; codecs="alac"');
+
+const isSpatialFile = (file: AudioFileFormat) =>
+  /^(?:e?ac[34]|ec3)/u.test(normalizeCodec(file.codec))
+  || /^\.?(?:ec3|ac4)$/iu.test(file.extension ?? "")
+  || isSpatialAudioQuality(file.quality);
+
+/** The server converts spatial files for every browser, and ALAC for browsers that cannot decode it. */
+export function needsTranscode(file: AudioFileFormat, canPlayType: (mimeType: string) => string): boolean {
+  return isSpatialFile(file) || needsAlacTranscode(file, canPlayType);
+}
+
+const normalizeCodec = (codec: string | null | undefined) => String(codec || "").toLowerCase().replace(/[^a-z0-9]/gu, "");
 
 /**
  * Local audio files in the order to try them. Spatial files come after stereo
  * ones because the server has to transcode them; ALAC comes last in browsers
  * that cannot decode it. Files that already failed are tried last.
  */
-export function rankLocalAudioFiles<T extends { id: number; file_type?: string | null; codec?: string | null }>(
+export function rankLocalAudioFiles<T extends AudioFileFormat & { id: number; file_type?: string | null }>(
   files: readonly T[],
   options: { canPlayType: (mimeType: string) => string; failedFileIds: ReadonlySet<number> },
 ): T[] {
   const score = (file: T): number => {
     if (options.failedFileIds.has(file.id)) return 0;
-    const codec = String(file.codec || "").toLowerCase().replace(/[^a-z0-9]/gu, "");
-    if (codec === "alac") return options.canPlayType(ALAC_MIME_TYPE) ? 3 : 1;
-    return /^(?:e?ac[34]|ec3)/u.test(codec) ? 2 : 3;
+    if (needsAlacTranscode(file, options.canPlayType)) return 1;
+    return isSpatialFile(file) ? 2 : 3;
   };
   return files.filter(isLocalAudioLibraryFile).sort((left, right) => score(right) - score(left));
 }

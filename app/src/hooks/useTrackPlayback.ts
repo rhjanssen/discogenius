@@ -1,8 +1,8 @@
-import { useCallback, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api } from "@/services/api";
 import { useToast } from "@/hooks/useToast";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
-import { isLocalAudioLibraryFile, rankLocalAudioFiles, selectTrackPlaybackSource } from "./trackPlaybackSource";
+import { isLocalAudioLibraryFile, needsTranscode, rankLocalAudioFiles, selectTrackPlaybackSource } from "./trackPlaybackSource";
 
 interface PlayableTrackFile {
   id: number;
@@ -39,9 +39,9 @@ function canPlayType(mimeType: string): string {
   return document.createElement("audio").canPlayType(mimeType);
 }
 
-export function useTrackPlayback() {
+export function useTrackPlayback<T extends PlayableTrack>() {
   const { toast } = useToast();
-  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const [playingTrack, setPlayingTrack] = useState<T | null>(null);
   const [signedStreamUrls, setSignedStreamUrls] = useState<Map<string, { url: string; hlsUrl?: string }>>(new Map());
   const [trackFilesById, setTrackFilesById] = useState<Record<string, PlayableTrackFile[]>>({});
   const [failedFileIds, setFailedFileIds] = useState<ReadonlySet<number>>(new Set());
@@ -52,6 +52,7 @@ export function useTrackPlayback() {
   const preferSignedStreamTrackIdsRef = useRef<Set<string>>(new Set());
   // Counts starts and stops, so work still waiting for an older one can tell it is stale.
   const sessionRef = useRef(0);
+  const startingSessionRef = useRef<number | null>(null);
   const recoveringSessionRef = useRef<number | null>(null);
 
   const isDownloadedTrack = useCallback((track: PlayableTrack) => {
@@ -146,7 +147,7 @@ export function useTrackPlayback() {
   const getPlaybackSrc = useCallback((track: PlayableTrack) => {
     const audioFile = getTrackAudioFile(track);
     if (audioFile && !shouldUseSignedPreview(track)) {
-      return api.getStreamUrl(audioFile.id);
+      return api.getStreamUrl(audioFile.id, { compatible: needsTranscode(audioFile, canPlayType) });
     }
 
     return signedStreamUrls.get(track.id)?.url || "";
@@ -196,14 +197,13 @@ export function useTrackPlayback() {
 
   const stopPlayback = useCallback(() => {
     sessionRef.current += 1;
-    setPlayingTrackId(null);
+    setPlayingTrack(null);
   }, []);
 
-  const toggleTrackPlayback = useCallback(async (track: PlayableTrack, event?: MouseEvent) => {
-    event?.stopPropagation();
+  const toggleTrackPlayback = useCallback(async (track: T) => {
     fallbackRetryTrackIdsRef.current.delete(track.id);
 
-    if (playingTrackId === track.id) {
+    if (playingTrack?.id === track.id) {
       stopPlayback();
       return;
     }
@@ -211,43 +211,56 @@ export function useTrackPlayback() {
     setFailedFileIds(new Set());
     preferSignedStreamTrackIdsRef.current.delete(track.id);
 
-    let audioFile = getTrackAudioFile(track);
-    if (!audioFile && isDownloadedTrack(track)) {
-      const loadedFiles = await loadTrackFilesIfNeeded(track);
-      audioFile = rankAudioFiles(loadedFiles)[0] ?? null;
-      if (session !== sessionRef.current) return;
-    }
-
-    const needsSignedPreview = shouldUseSignedPreview(track, audioFile);
-    const hasSignedUrl = signedStreamUrls.has(track.id);
-
-    if (needsSignedPreview && !hasSignedUrl) {
-      try {
-        await ensureSignedStreamUrl(track, getPreviewPreferredQuality(track));
-      } catch (error) {
+    startingSessionRef.current = session;
+    try {
+      let audioFile = getTrackAudioFile(track);
+      if (!audioFile && isDownloadedTrack(track)) {
+        const loadedFiles = await loadTrackFilesIfNeeded(track);
+        audioFile = rankAudioFiles(loadedFiles)[0] ?? null;
         if (session !== sessionRef.current) return;
-        console.error("Failed to get provider stream URL:", error);
-        if (audioFile) {
-          preferSignedStreamTrackIdsRef.current.delete(track.id);
-          setPlayingTrackId(track.id);
+      }
+
+      const needsSignedPreview = shouldUseSignedPreview(track, audioFile);
+      const hasSignedUrl = signedStreamUrls.has(track.id);
+
+      if (needsSignedPreview && !hasSignedUrl) {
+        try {
+          await ensureSignedStreamUrl(track, getPreviewPreferredQuality(track));
+        } catch (error) {
+          if (session !== sessionRef.current) return;
+          console.error("Failed to get provider stream URL:", error);
+          if (audioFile) {
+            preferSignedStreamTrackIdsRef.current.delete(track.id);
+            setPlayingTrack(track);
+            toast({
+              title: "Playback compatibility fallback",
+              description: "Switched to the local library stream",
+            });
+            return;
+          }
+
           toast({
-            title: "Playback compatibility fallback",
-            description: "Switched to the local library stream",
+            title: "Playback failed",
+            description: "Could not get a preview stream from the provider",
+            variant: "destructive",
           });
           return;
         }
-
-        toast({
-          title: "Playback failed",
-          description: "Could not get a preview stream from the provider",
-          variant: "destructive",
-        });
-        return;
+        if (session !== sessionRef.current) return;
       }
-      if (session !== sessionRef.current) return;
-    }
 
-    setPlayingTrackId(track.id);
+      setPlayingTrack(track);
+    } catch (error) {
+      if (session !== sessionRef.current) return;
+      console.error("Failed to load the files of a track:", error);
+      toast({
+        title: "Playback failed",
+        description: "The files of this track could not be loaded",
+        variant: "destructive",
+      });
+    } finally {
+      if (startingSessionRef.current === session) startingSessionRef.current = null;
+    }
   }, [
     ensureSignedStreamUrl,
     getPreviewPreferredQuality,
@@ -255,20 +268,27 @@ export function useTrackPlayback() {
     isDownloadedTrack,
     loadTrackFilesIfNeeded,
     rankAudioFiles,
-    playingTrackId,
+    playingTrack,
     shouldUseSignedPreview,
     signedStreamUrls,
     stopPlayback,
     toast,
   ]);
 
-  const handleTrackPlaybackError = useCallback(async (track: PlayableTrack) => {
+  /** What to do when the playing track ends: a track that is still being started goes first. */
+  const continuePlayback = useCallback((next: T | undefined) => {
+    if (startingSessionRef.current !== null) setPlayingTrack(null);
+    else if (next) void toggleTrackPlayback(next);
+    else stopPlayback();
+  }, [stopPlayback, toggleTrackPlayback]);
+
+  const handleTrackPlaybackError = useCallback(async (track: T) => {
     const session = sessionRef.current;
     // Resume on the failed file while its preview is being prepared.
     if (recoveringSessionRef.current === session) return;
     if (fallbackRetryTrackIdsRef.current.has(track.id)) {
       fallbackRetryTrackIdsRef.current.delete(track.id);
-      setPlayingTrackId(null);
+      setPlayingTrack(null);
       toast({
         title: "Playback failed",
         description: "This track could not be played in the browser",
@@ -298,7 +318,7 @@ export function useTrackPlayback() {
     const canFallbackToLocalFile = usingSignedPreview && Boolean(audioFile);
 
     if (!canFallbackToSignedPreview && !canFallbackToLocalFile) {
-      setPlayingTrackId(null);
+      setPlayingTrack(null);
       toast({
         title: "Playback failed",
         description: "This track could not be played in the browser",
@@ -322,7 +342,7 @@ export function useTrackPlayback() {
         setFailedFileIds(failed);
       }
 
-      setPlayingTrackId(track.id);
+      setPlayingTrack(track);
       toast({
         title: "Playback compatibility fallback",
         description: canFallbackToLocalFile
@@ -333,7 +353,7 @@ export function useTrackPlayback() {
       if (session !== sessionRef.current) return;
       console.error("Failed to recover playback after playback error:", error);
       fallbackRetryTrackIdsRef.current.delete(track.id);
-      setPlayingTrackId(null);
+      setPlayingTrack(null);
       toast({
         title: "Playback failed",
         description: "Could not switch to a compatible stream",
@@ -355,11 +375,11 @@ export function useTrackPlayback() {
   ]);
 
   return {
+    continuePlayback,
     getPlaybackSrc,
     getPlaybackHlsSrc,
-    getTrackAudioFile,
     handleTrackPlaybackError,
-    playingTrackId,
+    playingTrack,
     stopPlayback,
     toggleTrackPlayback,
   };
