@@ -5,7 +5,7 @@ import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from 
 
 const { tempDir } = prepareActiveSchemaEnv("missing-editions");
 const { db, dbModule } = await openActiveSchemaDb();
-const { listMissingEditions } = await import("./missing-editions-service.js");
+const { downloadMissingEdition, listMissingEditions } = await import("./missing-editions-service.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const insertId = (sql: string, ...values: unknown[]) => Number(db.prepare(sql).run(...values).lastInsertRowid);
@@ -20,6 +20,9 @@ function seedEdition(name: string, date: string | null, state: { files?: number;
   db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, album);
   const monitored = insertId("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)", libraryId, edition);
   const plan = state.planned ? seedSelectedAcquisitionPlan(db, { libraryEditionId: monitored, provider: "tidal", coverage: state.planned, targetTrackCount: 3 }).id : null;
+  const release = insertId("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('tidal', 'release', ?, ?)", `${name}-release`, name);
+  const releaseMatch = insertId("INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version) VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', 1)", release, edition);
+  const source = plan && insertId("INSERT INTO AcquisitionPlanSources (plan_id, provider_edition_match_id, role, sort_order) VALUES (?, ?, 'primary', 0)", plan, releaseMatch);
   for (let position = 1; position <= 3; position += 1) {
     const recording = insertId("INSERT INTO Recordings (mbid, artist_mbid, title, is_video, metadata_status) VALUES (?, 'artist', ?, 0, 'musicbrainz')", `${name}-r${position}`, `${name} ${position}`);
     const track = insertId("INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position) VALUES (?, ?, ?, ?, ?, ?, 1, ?)", `${name}-t${position}`, edition, `${name}-edition`, recording, `${name}-r${position}`, `${name} ${position}`, position);
@@ -29,15 +32,17 @@ function seedEdition(name: string, date: string | null, state: { files?: number;
     }
     // The last tracks are the ones the provider has.
     if (plan && position > 3 - state.planned!) {
-      db.prepare("INSERT INTO AcquisitionPlanTracks (plan_id, track_id, source_id, provider_track_match_id, provider_audio_variant_id) VALUES (?, ?, 1, ?, 1)").run(plan, track, position);
+      const item = insertId("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('tidal', 'track', ?, ?)", `${name}-t${position}`, name);
+      const member = insertId("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (?, ?, 1, ?)", release, item, position);
+      const match = insertId("INSERT INTO ProviderTrackMatches (provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version) VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', 1)", item, member, releaseMatch, track, recording);
+      const variant = insertId("INSERT INTO ProviderItemAudioVariants (provider_item_id, variant_key, quality_class) VALUES (?, 'lossless', 'lossless')", item);
+      db.prepare("INSERT INTO AcquisitionPlanTracks (plan_id, track_id, source_id, provider_track_match_id, provider_audio_variant_id) VALUES (?, ?, ?, ?, ?)").run(plan, track, source, match, variant);
     }
   }
   return { edition, plan, libraryId };
 }
 
 before(() => {
-  // The provider match behind a planned track plays no part here.
-  db.pragma("foreign_keys = OFF");
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist', 'Bastille')").run();
   db.prepare("UPDATE Libraries SET enabled = 0 WHERE name = 'Spatial'").run();
 
@@ -57,6 +62,11 @@ before(() => {
   wait(downloading, 7);
   db.prepare("INSERT INTO commands (name, ref_id, payload, status, error) VALUES ('DownloadAlbum', ?, '{}', 'failed', 'Rate limited')")
     .run(`acquisition-plan:${failed.plan}`);
+  const retried = seedEdition("retried-in-part", "2019-01-01", { files: 1, planned: 2 });
+  for (const status of ["failed", "completed"]) {
+    db.prepare("INSERT INTO commands (name, ref_id, payload, status, error) VALUES ('DownloadAlbum', ?, '{}', ?, 'Old error')")
+      .run(`acquisition-plan:${retried.plan}`, status);
+  }
 });
 
 test("lists every incomplete monitored edition, newest first, with the reason it is missing", async () => {
@@ -68,6 +78,7 @@ test("lists every incomplete monitored edition, newest first, with the reason it
       { albumId: "queued", missingTracks: 3, availableTracks: 3, reason: "queued", error: null },
       { albumId: "downloading", missingTracks: 3, availableTracks: 3, reason: "downloading", error: null },
       { albumId: "failed", missingTracks: 3, availableTracks: 3, reason: "failed", error: "Rate limited" },
+      { albumId: "retried-in-part", missingTracks: 2, availableTracks: 2, reason: "available", error: null },
       { albumId: "nowhere", missingTracks: 3, availableTracks: 0, reason: "unavailable", error: null },
     ],
   );
@@ -85,5 +96,19 @@ test("pages through the list without skipping or repeating an edition", async ()
     offset = page.nextOffset;
     more = page.hasMore;
   }
-  assert.deepEqual(seen, ["part-elsewhere", "queued", "downloading", "failed", "nowhere"]);
+  assert.deepEqual(seen, ["part-elsewhere", "queued", "downloading", "failed", "retried-in-part", "nowhere"]);
+});
+
+test("downloads one edition in its own library and leaves what is monitored alone", async () => {
+  const monitoring = () => ["LibraryAlbums", "LibraryEditions"].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+  const before = monitoring();
+  const { items } = await listMissingEditions({ limit: 50, offset: 0 });
+  const idOf = (albumId: string) => items.find((item) => item.albumId === albumId)!.id;
+
+  assert.equal(await downloadMissingEdition(idOf("failed")), true);
+  assert.equal(await downloadMissingEdition(idOf("nowhere")), false);
+
+  const after = await listMissingEditions({ limit: 50, offset: 0 });
+  assert.equal(after.items.find((item) => item.albumId === "failed")?.reason, "queued");
+  assert.deepEqual(monitoring(), before);
 });

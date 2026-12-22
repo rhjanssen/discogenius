@@ -64,9 +64,9 @@ it("says why each album is missing and offers a download only where that helps",
     expect(within(await row(title)).queryByRole("button")).toBeNull();
   }
 
-  const addAlbum = vi.spyOn(api, "addAlbum").mockResolvedValue(undefined);
+  const download = vi.spyOn(api, "downloadMissingEdition").mockResolvedValue(undefined);
   fireEvent.click(within(await row("Album 3")).getByRole("button", { name: "Try again: Album 3" }));
-  await waitFor(() => expect(addAlbum).toHaveBeenCalledWith("album-3", { slot: "stereo" }));
+  await waitFor(() => expect(download).toHaveBeenCalledWith(3));
 });
 
 it("tells you when the library is complete", async () => {

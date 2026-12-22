@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { listMissingEditions } from "../../services/music/missing-editions-service.js";
+import { downloadMissingEdition, listMissingEditions } from "../../services/music/missing-editions-service.js";
 import { parseListPagination } from "../../utils/activity-query.js";
 
 const router = Router();
@@ -11,6 +11,16 @@ router.get("/missing", async (req, res) => {
   } catch (error) {
     console.error("[Wanted] Could not list missing editions:", error);
     res.status(500).json({ detail: "The missing albums could not be loaded." });
+  }
+});
+
+router.post("/missing/:id/download", async (req, res) => {
+  try {
+    if (await downloadMissingEdition(Number(req.params.id))) return res.json({ success: true });
+    res.status(409).json({ detail: "This album is no longer available from a connected provider." });
+  } catch (error) {
+    console.error("[Wanted] Could not queue a missing edition:", error);
+    res.status(500).json({ detail: "The download could not be queued." });
   }
 });
 

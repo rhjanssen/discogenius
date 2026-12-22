@@ -1,10 +1,11 @@
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import type { MissingEditionContract, MissingEditionsResponseContract, MissingReason } from "../../contracts/wanted.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { CommandNames } from "../commands/command-names.js";
 import { buildTrackFileCompletionExistsPredicate } from "../download/track-file-completion.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
 import { acquisitionProfileSlot } from "./acquisition-download-command.js";
+import { queueAcquisitionPlan } from "./acquisition-plan-executor.js";
 
 const SCAN_CHUNK = 500;
 
@@ -91,11 +92,11 @@ function loadMissingRows(ids: number[]): MissingRow[] {
 
 function lastDownloadError(planId: number): string | null {
   const row = db.prepare(`
-    SELECT error FROM commands
-    WHERE name = ? AND status = 'failed' AND ref_id = ?
+    SELECT status, error FROM commands
+    WHERE name = ? AND status IN ('failed', 'completed', 'cancelled') AND ref_id = ?
     ORDER BY id DESC LIMIT 1
-  `).get(CommandNames.DownloadAlbum, `acquisition-plan:${planId}`) as { error: string | null } | undefined;
-  return row ? row.error || "The download failed" : null;
+  `).get(CommandNames.DownloadAlbum, `acquisition-plan:${planId}`) as { status: string; error: string | null } | undefined;
+  return row?.status === "failed" ? row.error || "The download failed" : null;
 }
 
 function toContract(row: MissingRow): MissingEditionContract {
@@ -149,4 +150,14 @@ export async function listMissingEditions(options: { limit: number; offset: numb
     hasMore: position < ids.length,
     nextOffset: position,
   };
+}
+
+/** Queues the download of one monitored edition in its own library. What is monitored stays as it is. */
+export function downloadMissingEdition(libraryEditionId: number): Promise<boolean> {
+  return withSqliteWriteGate(() => {
+    const planId = db.prepare(`
+      SELECT id FROM SelectedAcquisitionPlans WHERE library_edition_id = ? AND state = 'current'
+    `).pluck().get(libraryEditionId) as number | undefined;
+    return planId !== undefined && queueAcquisitionPlan(db, planId).queued;
+  }, "wanted:download");
 }

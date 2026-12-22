@@ -900,6 +900,10 @@ class ApiClient {
     });
   }
 
+  async downloadMissingEdition(id: number) {
+    return this.request(`/v1/wanted/missing/${id}/download`, { method: 'POST' });
+  }
+
   /** Clear a user decision and let the active monitoring mode choose again. */
   async revertAlbumToAutomatic(albumId: string) {
     return this.request(`/v1/album/${albumId}/decision/automatic`, { method: 'POST' });

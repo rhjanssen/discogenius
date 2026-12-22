@@ -165,7 +165,7 @@ export default function MissingPage() {
             icon={<ArrowDownload24 />}
             aria-label={`${item.reason === "failed" ? "Try again" : "Download"}: ${item.title}`}
             disabledFocusable={busy.has(item.id)}
-            onClick={() => void start(item.id, `${item.title} added to the queue`, () => api.addAlbum(item.albumId, { slot: item.slot }))}
+            onClick={() => void start(item.id, `${item.title} added to the queue`, () => api.downloadMissingEdition(item.id))}
           />
         </AppTooltip>
       ) : null,
