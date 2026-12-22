@@ -9,6 +9,10 @@ import {
   Pause24Filled,
   Play24Regular,
   Play24Filled,
+  Next24Filled,
+  Next24Regular,
+  Previous24Filled,
+  Previous24Regular,
   bundleIcon
 } from "@fluentui/react-icons";
 // Audio playback only needs the standard HLS pipeline. The full hls.js build
@@ -19,6 +23,8 @@ import Hls from "hls.js/dist/hls.light.mjs";
 import { formatDurationSeconds } from "@/utils/format";
 
 const Play24 = bundleIcon(Play24Filled, Play24Regular);
+const Next24 = bundleIcon(Next24Filled, Next24Regular);
+const Previous24 = bundleIcon(Previous24Filled, Previous24Regular);
 
 interface AudioPlayerProps {
     src: string;
@@ -33,6 +39,8 @@ interface AudioPlayerProps {
     onEnded?: () => void;
     onPlaybackError?: () => void;
     autoPlay?: boolean;
+    /** Shows previous and next; a missing handler disables its button. */
+    skip?: { onPrevious?: () => void; onNext?: () => void };
 }
 
 const useStyles = makeStyles({
@@ -40,16 +48,8 @@ const useStyles = makeStyles({
         display: "flex",
         alignItems: "center",
         gap: tokens.spacingHorizontalS,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-        backgroundColor: tokens.colorNeutralBackground1,
-        borderRadius: tokens.borderRadiusMedium,
-        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-        boxShadow: tokens.shadow4,
         width: "100%",
-        boxSizing: "border-box",
-        "@media (min-width: 640px)": {
-            padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-        },
+        minWidth: 0,
     },
     playButton: {
         flexShrink: 0,
@@ -126,6 +126,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     onEnded,
     onPlaybackError,
     autoPlay = true,
+    skip,
 }) => {
     const styles = useStyles();
     const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -397,6 +398,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 aria-hidden="true"
                 tabIndex={-1}
             />
+            {skip ? (
+                <Button
+                    appearance="subtle"
+                    aria-label="Previous track"
+                    icon={<Previous24 />}
+                    disabled={!skip.onPrevious}
+                    onClick={skip.onPrevious}
+                />
+            ) : null}
             <Button
                 appearance="subtle"
                 aria-label={isPlaying ? "Pause playback" : "Resume playback"}
@@ -405,6 +415,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 icon={isPlaying ? <Pause24Filled /> : <Play24 />}
                 onClick={handleTogglePlayback}
             />
+            {skip ? (
+                <Button
+                    appearance="subtle"
+                    aria-label="Next track"
+                    icon={<Next24 />}
+                    disabled={!skip.onNext}
+                    onClick={skip.onNext}
+                />
+            ) : null}
             <Text className={styles.timeText}>{formatDurationSeconds(currentTime)}</Text>
             <div
                 ref={scrubberRef}

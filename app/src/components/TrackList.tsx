@@ -20,14 +20,14 @@ import {
 } from "@fluentui/react-icons";
 import { api } from "@/services/api";
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
-import { AudioPlayer } from "@/components/ui/AudioPlayer";
 import { ExplicitBadge } from "@/components/ui/ExplicitBadge";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow, type ProviderQualityOffer } from "@/components/ui/ProviderQualityPill";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import { TrackRowActions } from "@/components/tracks/TrackRowActions";
 import { AppTooltip } from "@/components/ui/AppTooltip";
-import { useTrackPlayback } from "@/hooks/useTrackPlayback";
+import { usePlayer } from "@/providers/PlayerContext";
+import { buildPlayQueue, isInLibrary } from "@/utils/playQueue";
 import { navigateToAlbum } from "@/utils/albumNavigation";
 import { formatDurationSeconds } from "@/utils/format";
 import { orderedQualityTags } from "@/utils/qualityTags";
@@ -69,6 +69,8 @@ interface TrackListProps<T extends TrackListItem = TrackListItem> {
   virtualized?: boolean;
   contextArtistName?: string | null;
   contextAlbumTitle?: string | null;
+  /** Artwork for tracks that carry none, such as on an album page. */
+  contextCover?: string | null;
   onTrackClick?: (track: T) => void;
   onDownloadTrack?: (track: T, event?: MouseEvent<HTMLButtonElement>) => void;
   onToggleMonitor?: (track: T, event?: MouseEvent<HTMLButtonElement>) => void;
@@ -312,12 +314,6 @@ const useStyles = makeStyles({
     width: "100%",
     justifyContent: "flex-end",
   },
-  player: {
-    width: "100%",
-  },
-  rowPlaying: {
-    borderBottomColor: "transparent",
-  },
   artistContainer: {
     display: "inline-flex",
     alignItems: "center",
@@ -478,14 +474,8 @@ const canResolveProviderTrack = (track: TrackListItem) => {
     && (looksLikeMusicBrainzMbid(canonicalTrackMbid) || looksLikeMusicBrainzMbid(track.musicbrainz_recording_id)),
   );
 };
-const hasPlayableTrackSource = (track: TrackListItem, audioFile: unknown) => Boolean(
-  isDownloadedTrack(track)
-  || audioFile
-  || String(track.preview_provider_track_id || "").trim()
-  // Album pages always attach a provider track id; top tracks sometimes only
-  // carry canonical MBIDs. Playback can still resolve via release-group match.
-  || canResolveProviderTrack(track),
-);
+/** Album pages attach a provider track id; other lists may carry only canonical ids, which also resolve. */
+const isPlayableTrack = (track: TrackListItem) => isInLibrary(track) || canResolveProviderTrack(track);
 
 const shouldShowAlbum = (
   track: TrackListItem,
@@ -514,6 +504,7 @@ const TrackList = <T extends TrackListItem>({
   virtualized = false,
   contextArtistName,
   contextAlbumTitle,
+  contextCover,
   onTrackClick,
   onDownloadTrack,
   onToggleMonitor,
@@ -526,15 +517,7 @@ const TrackList = <T extends TrackListItem>({
   const dgCell = useDataGridCellStyles();
   const shouldShowLocalQuality = showLocalQuality;
   const navigate = useNavigate();
-  const {
-    getPlaybackSrc,
-    getPlaybackHlsSrc,
-    getTrackAudioFile,
-    handleTrackPlaybackError,
-    playingTrackId,
-    stopPlayback,
-    toggleTrackPlayback,
-  } = useTrackPlayback();
+  const { playingTrackId, toggle: togglePlayback } = usePlayer();
   const [infoTrack, setInfoTrack] = useState<T | null>(null);
   const [failedCoverUrls, setFailedCoverUrls] = useState<Set<string>>(new Set());
   const [trackFilesById, setTrackFilesById] = useState<Record<string, TrackFiles>>({});
@@ -755,10 +738,17 @@ const TrackList = <T extends TrackListItem>({
     styles.videoGlyphIcon,
   ]);
 
+  const playFrom = useCallback((track: T) => {
+    togglePlayback(track.id, buildPlayQueue(tracks, track.id, {
+      artistName: contextArtistName,
+      albumTitle: contextAlbumTitle,
+      coverUrl: contextCover,
+    }));
+  }, [contextAlbumTitle, contextArtistName, contextCover, togglePlayback, tracks]);
+
   const renderCover = useCallback((track: T) => {
     const isPlaying = playingTrackId === track.id;
-    const audioFile = getTrackAudioFile(track);
-    const canPlay = hasPlayableTrackSource(track, audioFile);
+    const canPlay = isPlayableTrack(track);
     const coverUrl = getAlbumArtworkUrl(track);
     const renderableCoverUrl = coverUrl && !failedCoverUrls.has(coverUrl)
       ? mediaCoverSrc({ cover: coverUrl })
@@ -773,7 +763,7 @@ const TrackList = <T extends TrackListItem>({
         onClick={canPlay
           ? (event) => {
             event.stopPropagation();
-            toggleTrackPlayback({ ...track, files: getTrackFiles(track) }, event);
+            playFrom(track);
           }
           : undefined}
       >
@@ -805,8 +795,6 @@ const TrackList = <T extends TrackListItem>({
   }, [
     dgCell.thumbnailSquare,
     failedCoverUrls,
-    getTrackAudioFile,
-    getTrackFiles,
     markCoverFailed,
     playingTrackId,
     styles.coverButton,
@@ -814,7 +802,7 @@ const TrackList = <T extends TrackListItem>({
     styles.coverPlayOverlay,
     styles.coverPlayOverlayActive,
     styles.playIcon,
-    toggleTrackPlayback,
+    playFrom,
   ]);
 
   const columns = useMemo<DataGridColumn<T>[]>(() => {
@@ -836,8 +824,7 @@ const TrackList = <T extends TrackListItem>({
           align: "center",
           render: (track, index) => {
             const isPlaying = playingTrackId === track.id;
-            const audioFile = getTrackAudioFile(track);
-            const canPlay = hasPlayableTrackSource(track, audioFile);
+                    const canPlay = isPlayableTrack(track);
 
             return (
               <button
@@ -848,7 +835,7 @@ const TrackList = <T extends TrackListItem>({
                 onClick={canPlay
                   ? (event) => {
                     event.stopPropagation();
-                    toggleTrackPlayback({ ...track, files: getTrackFiles(track) }, event);
+                    playFrom(track);
                   }
                   : undefined}
               >
@@ -1075,7 +1062,6 @@ const TrackList = <T extends TrackListItem>({
   }, [
     contextAlbumTitle,
     dgCell.subtitleText,
-    getTrackAudioFile,
     getTrackFiles,
     handleAlbumClick,
     hasMultipleVolumes,
@@ -1109,7 +1095,7 @@ const TrackList = <T extends TrackListItem>({
     styles.playOverlay,
     styles.playOverlayActive,
     styles.qualityContent,
-    toggleTrackPlayback,
+    playFrom,
   ]);
 
   const renderBeforeRow = useCallback((track: T, index: number, previousTrack?: T) => {
@@ -1126,33 +1112,6 @@ const TrackList = <T extends TrackListItem>({
     return <span>Volume {currentVolume}</span>;
   }, [hasMultipleVolumes, showVolumeHeaders]);
 
-  const renderRowDetail = useCallback((track: T) => {
-    if (playingTrackId !== track.id) {
-      return null;
-    }
-
-    return (
-      <div className={styles.player}>
-        <AudioPlayer
-          src={getPlaybackSrc(track)}
-          hlsSrc={getPlaybackHlsSrc(track)}
-          knownDuration={track.duration}
-          onEnded={stopPlayback}
-          onPlaybackError={() => {
-            void handleTrackPlaybackError(track);
-          }}
-        />
-      </div>
-    );
-  }, [
-    getPlaybackHlsSrc,
-    getPlaybackSrc,
-    handleTrackPlaybackError,
-    playingTrackId,
-    stopPlayback,
-    styles.player,
-  ]);
-
   if (!tracks || tracks.length === 0) {
     return null;
   }
@@ -1168,8 +1127,6 @@ const TrackList = <T extends TrackListItem>({
         onRowClick={onTrackClick}
         selection={selection}
         renderBeforeRow={renderBeforeRow}
-        renderRowDetail={renderRowDetail}
-        getRowClassName={(track) => playingTrackId === track.id ? styles.rowPlaying : undefined}
         disableStickyHeader={disableStickyHeader}
         virtualized={virtualized}
         // One grid owns every column track, so the header and every loaded row

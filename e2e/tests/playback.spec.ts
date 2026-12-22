@@ -6,7 +6,7 @@ const artistId = 'playback-artist-1';
 const artistName = 'Playback Artist';
 const trackId = 'playback-track-1';
 
-function createSilentWavBuffer(durationMs = 250): Buffer {
+function createSilentWavBuffer(durationMs = 30_000): Buffer {
   const sampleRate = 8_000;
   const numChannels = 1;
   const bitsPerSample = 8;
@@ -237,5 +237,38 @@ test.describe('Playback', () => {
     await expect(audio).toBeAttached();
     await expect.poll(() => signRequests).toBe(1);
     await expect.poll(async () => audio.evaluate((element) => (element as HTMLAudioElement).src)).toContain(`/api/playback/stream/play/${trackId}?exp=123&sig=fallback`);
+  });
+
+  test('music plays on while pages change, and stops from the player', async ({ page }) => {
+    await stubArtistPlaybackPage(page, {
+      id: trackId,
+      title: 'Local Track',
+      duration: 30,
+      artist_name: artistName,
+      is_downloaded: true,
+      files: [{ id: 987, file_type: 'track', extension: 'wav' }],
+    });
+    await page.route('**/api/v1/mediaFile/stream/987**', (route) => route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes' },
+      body: createSilentWavBuffer(),
+    }));
+
+    await page.goto(`${baseURL}/artist/${artistId}`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: /play track/i }).click();
+    const player = page.getByRole('region', { name: 'Player' });
+    await expect(player.getByText('Local Track')).toBeVisible();
+    const position = () => page.locator('audio').evaluate((element) => (element as HTMLAudioElement).currentTime);
+    await expect.poll(position).toBeGreaterThan(0);
+
+    await page.getByRole('link', { name: 'History' }).first().click();
+    await expect(page).toHaveURL(/\/activity\/history$/);
+    const afterNavigation = await position();
+    expect(afterNavigation).toBeGreaterThan(0);
+    await expect.poll(position).toBeGreaterThan(afterNavigation);
+
+    await player.getByRole('button', { name: 'Close player' }).click();
+    await expect(player).toBeHidden();
+    await expect(page.locator('audio')).toHaveCount(0);
   });
 });

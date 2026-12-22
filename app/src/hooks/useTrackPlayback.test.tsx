@@ -68,13 +68,13 @@ describe("useTrackPlayback fallback error handling", () => {
       await hookApi.handleTrackPlaybackError(track);
     });
     expect(signSpy).toHaveBeenCalledTimes(1);
-    expect(hookApi.playingTrackId).toBe("trk-1");
+    expect(hookApi.playingTrack?.id ?? null).toBe("trk-1");
 
     // Second playback error (fallback stream also fails) must STOP instead of ping-ponging back to local.
     await act(async () => {
       await hookApi.handleTrackPlaybackError(track);
     });
-    expect(hookApi.playingTrackId).toBeNull();
+    expect(hookApi.playingTrack?.id ?? null).toBeNull();
     expect(toastMock).toHaveBeenLastCalledWith(expect.objectContaining({
       title: "Playback failed",
       variant: "destructive",
@@ -113,6 +113,15 @@ describe("useTrackPlayback fallback error handling", () => {
     expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(21));
   });
 
+  it("asks for a transcoded stream when ALAC is the only copy and the browser cannot decode it", () => {
+    const alacOnly: PlayableTrack = { ...alacAndFlac, files: [alacAndFlac.files![0]] };
+    const canPlayType = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("");
+    const hook = renderHookApi();
+    expect(new URL(hook.api.getPlaybackSrc(alacOnly)).searchParams.get("compatible")).toBe("1");
+    canPlayType.mockReturnValue("probably");
+    expect(hook.api.getPlaybackSrc(alacOnly)).toBe(api.getStreamUrl(20));
+  });
+
   it("tries the other local copy before a provider preview", async () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
     const signSpy = vi.spyOn(api, "signTrackPreviewStream").mockResolvedValue({ url: "https://preview.example/a.mp3" } as never);
@@ -122,7 +131,7 @@ describe("useTrackPlayback fallback error handling", () => {
 
     await act(() => hook.api.handleTrackPlaybackError(alacAndFlac));
     expect(hook.api.getPlaybackSrc(alacAndFlac)).toBe(api.getStreamUrl(21));
-    expect(hook.api.playingTrackId).toBe("trk-2");
+    expect(hook.api.playingTrack?.id ?? null).toBe("trk-2");
     expect(signSpy).not.toHaveBeenCalled();
 
     await act(() => hook.api.toggleTrackPlayback(alacAndFlac));
@@ -164,9 +173,9 @@ describe("useTrackPlayback fallback error handling", () => {
     const hook = renderHookApi();
     const finishSigning = await failWhileSigning(hook);
     await act(() => hook.api.handleTrackPlaybackError(flacOnly));
-    expect(hook.api.playingTrackId).toBe(flacOnly.id);
+    expect(hook.api.playingTrack?.id ?? null).toBe(flacOnly.id);
     await finishSigning();
-    expect(hook.api.playingTrackId).toBe(flacOnly.id);
+    expect(hook.api.playingTrack?.id ?? null).toBe(flacOnly.id);
     expect(hook.api.getPlaybackSrc(flacOnly)).toBe("https://preview.example/a.mp3");
   });
 
@@ -175,7 +184,7 @@ describe("useTrackPlayback fallback error handling", () => {
     const finishSigning = await failWhileSigning(hook);
     await act(() => hook.api.toggleTrackPlayback(flacOnly));
     await finishSigning();
-    expect(hook.api.playingTrackId).toBeNull();
+    expect(hook.api.playingTrack?.id ?? null).toBeNull();
   });
 
   it("does not take playback back from a track started while the preview was being signed", async () => {
@@ -184,7 +193,7 @@ describe("useTrackPlayback fallback error handling", () => {
     const other: PlayableTrack = { ...flacOnly, id: "trk-3", files: [{ ...flacOnly.files![0], id: 30 }] };
     await act(() => hook.api.toggleTrackPlayback(other));
     await finishSigning();
-    expect(hook.api.playingTrackId).toBe("trk-3");
+    expect(hook.api.playingTrack?.id ?? null).toBe("trk-3");
   });
 
   it("signs the compatible preview itself instead of waiting for an earlier request in another quality", async () => {

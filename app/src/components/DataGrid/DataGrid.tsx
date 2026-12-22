@@ -82,12 +82,6 @@ export interface DataGridProps<T = any> {
     /** Stable row metadata used by deep links, tests, and other consumers. */
     getRowProps?: (item: T, index: number) => DataGridRowProps;
     /**
-     * Optional full-width content rendered directly under a row (spanning all
-     * columns). Return null for rows with no detail. Used e.g. for the inline
-     * track audio player so tracks can live in this shared grid.
-     */
-    renderRowDetail?: (item: T, index: number) => React.ReactNode | null;
-    /**
      * Optional full-width content rendered directly before a row. This keeps
      * section dividers such as album volume headers in the shared grid path.
      */
@@ -261,11 +255,6 @@ const useStyles = makeStyles({
         alignItems: "center",
         minWidth: 0,
     },
-    rowDetail: {
-        padding: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalS}`,
-        borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        backgroundColor: tokens.colorSubtleBackground,
-    },
     rowBefore: {
         padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalXXS}`,
         color: tokens.colorNeutralForeground2,
@@ -326,7 +315,6 @@ function DataGridInner<T>(
         selection,
         getRowClassName,
         getRowProps,
-        renderRowDetail,
         renderBeforeRow,
     }: DataGridProps<T>,
     ref: React.Ref<HTMLDivElement>
@@ -535,12 +523,11 @@ function DataGridInner<T>(
         window.addEventListener("pointercancel", handleUp);
     }, [isMobile, resizableColumns]);
 
-    // A windowed item is wrapped so its before-row, row and detail are measured as one.
+    // A windowed item is wrapped so its before-row and row are measured as one.
     const renderItem = (item: T, index: number, measured: boolean) => {
         const rowId = keyFn(item);
         const rowSelected = selectedRowIdSet.has(rowId);
         const beforeRow = renderBeforeRow?.(item, index, index > 0 ? items[index - 1] : undefined) ?? null;
-        const rowDetail = renderRowDetail?.(item, index) ?? null;
         const rowProps = getRowProps?.(item, index);
 
         const content = (
@@ -610,14 +597,6 @@ function DataGridInner<T>(
                         </div>
                     ))}
                 </div>
-                {rowDetail ? (
-                    <div
-                        className={mergeClasses(styles.rowDetail, sharedColumns ? styles.sharedFullWidthRow : undefined)}
-                        role="row"
-                    >
-                        <div role="gridcell">{rowDetail}</div>
-                    </div>
-                ) : null}
             </>
         );
 

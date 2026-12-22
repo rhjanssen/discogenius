@@ -393,7 +393,9 @@ router.get("/stream/:id", async (req, res) => {
     const stat = fs.statSync(filePath);
     const fileSize = stat.size;
     const ext = path.extname(filePath).toLowerCase();
-    const useBrowserCompatibleAudioStream = requiresBrowserCompatibleAudioStream({
+    // `compatible=1`: this browser cannot decode the file as it is, such as ALAC in Chrome.
+    const compatibleRequested = req.query.compatible === "1" && String(file.file_type || "track") === "track";
+    const useBrowserCompatibleAudioStream = compatibleRequested || requiresBrowserCompatibleAudioStream({
       fileType: file.file_type,
       quality: file.quality,
       codec: file.codec,

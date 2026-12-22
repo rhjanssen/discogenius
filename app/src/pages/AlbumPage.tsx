@@ -32,6 +32,8 @@ import {
   FolderSync24Regular,
   Play24Regular,
   Play24Filled,
+  Stop24Regular,
+  Stop24Filled,
   ArrowDownload24Filled,
   Eye24Filled,
   Tag24Filled,
@@ -85,6 +87,8 @@ import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { formatDescriptiveTrackPosition } from "@/utils/trackPosition";
 import { readArtistViewMode, type ArtistViewMode } from "@/utils/artistViewMode";
 import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
+import { usePlayer } from "@/providers/PlayerContext";
+import { buildPlayQueue, isInLibrary } from "@/utils/playQueue";
 import { DetailActions, type DetailAction } from "@/components/media/DetailActions";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { getAlbumMonitorActionPresentation } from "@/pages/album/albumMonitorAction";
@@ -113,6 +117,7 @@ const FolderSync24 = bundleIcon(FolderSync24Filled, FolderSync24Regular);
 const TagDismiss24 = bundleIcon(TagDismiss24Filled, TagDismiss24Regular);
 const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const Play24 = bundleIcon(Play24Filled, Play24Regular);
+const Stop24 = bundleIcon(Stop24Filled, Stop24Regular);
 
 function albumAssociatedVideoElementId(videoId: string): string {
   return `album-associated-video-${videoId}`;
@@ -392,6 +397,7 @@ const AlbumPage = () => {
   const { toast } = useToast();
   const { toggleMonitor, isTogglingMonitor } = useMonitoring();
   const { downloadingTracks, handleDownloadTrack } = useTrackQueueActions();
+  const { playingTrackId, toggle: togglePlayback } = usePlayer();
 
   const [downloadingAlbum, setDownloadingAlbum] = useState(false);
   const [reviewExpanded, setReviewExpanded] = useState(false);
@@ -1285,12 +1291,25 @@ const AlbumPage = () => {
     }
   };
 
+  const firstLibraryTrack = visibleTracks.find(isInLibrary);
+  const isPlaying = visibleTracks.some((track) => track.id === playingTrackId);
+  const playContext = { artistName: album?.artist_name, albumTitle: album?.title, coverUrl: albumArtworkUrl };
   const actions: DetailAction[] = [
+    ...(firstLibraryTrack ? [{
+      key: "play",
+      label: isPlaying ? "Stop" : "Play",
+      icon: isPlaying ? <Stop24 /> : <Play24 />,
+      primary: !isPlaying,
+      onClick: () => {
+        const startId = isPlaying && playingTrackId ? playingTrackId : firstLibraryTrack.id;
+        togglePlayback(startId, buildPlayQueue(visibleTracks, startId, playContext));
+      },
+    }] : []),
     {
       key: "monitor",
       label: monitorAction.label,
       icon: <Eye24 />,
-      primary: !isMonitored,
+      primary: !isMonitored && !firstLibraryTrack,
       tooltip: monitorAction.tooltip,
       disabled: monitorAction.disabled,
       onClick: handleToggleMonitor,
@@ -1607,6 +1626,7 @@ const AlbumPage = () => {
             showVolumeHeaders
             contextArtistName={album.artist_name}
             contextAlbumTitle={album.title}
+            contextCover={albumArtworkUrl}
             onDownloadTrack={handleDownloadTrack}
             onAssociatedVideoClick={(_track, videoId) => scrollToAssociatedVideo(videoId)}
             isTrackDownloading={(track) => downloadingTracks.has(track.id)}

@@ -25,6 +25,7 @@ import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
 import { OfflineNotice } from "@/components/OfflineNotice";
+import { PlayerBarContext } from "@/providers/PlayerContext";
 import { useTheme } from "@/providers/themeContext";
 import { getMaterialPalette, materialTokens } from "@/theme/theme";
 import { acrylicChromeAttribute, acrylicFillStyles, acrylicSurfaceStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
@@ -211,6 +212,7 @@ const useStyles = makeStyles({
     flex: "1 1 auto",
     minWidth: 0,
     display: "flex",
+    flexDirection: "column",
   },
   // WinUI NavigationView content: CardStroke on the edges that meet the
   // chrome and an 8 px top-left corner. The corner's cut-out shows the base,
@@ -529,6 +531,7 @@ const Layout = () => {
                 <ProviderAuthNotice />
                 <Outlet />
               </main>
+              <PlayerBarContext.Consumer>{(playerBar) => playerBar}</PlayerBarContext.Consumer>
             </div>
           </div>
         )}
