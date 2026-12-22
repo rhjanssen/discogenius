@@ -89,6 +89,11 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "A list beyond the library adds the library's own albums to those of the monitored artists." },
   { path: "track list", table: "TrackLibraryIndex", sql: /FROM TrackLibraryIndex/,
     why: "Counting and filtering the library reads one narrow row per library track, never the rest of the catalogue." },
+<<<<<<< HEAD
+=======
+  { path: "library stats", table: "ArtistMetadata", sql: /SELECT COUNT\(\*\) FROM ArtistMetadata/,
+    why: "Global stats total counts via covering index." },
+>>>>>>> origin/main
   { path: "library stats", table: "LibraryArtists", sql: /FROM LibraryArtists library_artist/,
     why: "Counts every followed artist, one index row each." },
   { path: "library stats", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_album/,
