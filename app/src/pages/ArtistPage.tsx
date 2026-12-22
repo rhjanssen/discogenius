@@ -69,7 +69,8 @@ import TrackList from "@/components/TrackList";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { useCardStyles } from "@/components/cards/cardStyles";
 import FilterMenu from "@/components/FilterMenu";
-import { StatusFilters, defaultStatusFilters } from "@/utils/statusFilters";
+import { libraryTypeFilterGroup, statusFilterGroups } from "@/components/library/libraryFilterGroups";
+import { StatusFilters, defaultStatusFilters, matchesStatusFilters } from "@/utils/statusFilters";
 import { parseWimpLinks } from "@/utils/wimpLinks";
 import { formatMetadataAttribution } from "@/utils/date";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
@@ -757,67 +758,31 @@ const ArtistPage = () => {
     renderActions: renderAlbumRowActions,
   });
 
+  const isAlbumShown = (item: any): boolean => {
+    if (libraryFilter === "video") return false;
+    const quality = libraryFilter === "spatial"
+      ? (item.spatial_quality || item.quality || item.derived_quality)
+      : (item.stereo_quality || item.quality || item.derived_quality);
+    const isSpatial = isSpatialAudioQuality(quality);
+    if (libraryFilter === "stereo" && !item.stereo_provider_id && isSpatial) return false;
+    if (libraryFilter === "spatial" && !item.spatial_provider_id && !isSpatial) return false;
+    return matchesStatusFilters(statusFilters, {
+      monitored: Boolean(item.is_monitored),
+      locked: Boolean(item.monitored_lock),
+      downloaded: Boolean(item.is_downloaded ?? (Number(item.downloaded) >= 100)),
+    });
+  };
+
   // Rendering Helpers
   const renderAlbumCard = (item: any) => {
+    if (!isAlbumShown(item)) return null;
     const providerId = item.id?.toString?.() ?? String(item.id);
     const albumTitle = item.title || "Unknown Album";
 
     const isAlbumMonitored = Boolean(item.is_monitored);
     const isLocked = Boolean(item.monitored_lock);
-    const isDownloaded = Boolean(item.is_downloaded ?? (Number(item.downloaded) >= 100));
     const redundantOf = item.redundant_of ?? item.redundant;
     const isRedundant = Boolean(redundantOf);
-    const isPrimary = !isRedundant;
-
-    // Status Filter Logic - each category is independent
-    // Within each category: if no filter active = show all, if filter active = must match
-
-    // Monitoring filter
-    const hasMonitoringFilter = statusFilters.onlyMonitored || statusFilters.onlyUnmonitored;
-    if (hasMonitoringFilter) {
-      const matchesMonitored = statusFilters.onlyMonitored && isAlbumMonitored;
-      const matchesUnmonitored = statusFilters.onlyUnmonitored && !isAlbumMonitored;
-      if (!matchesMonitored && !matchesUnmonitored) return null;
-    }
-
-    // Lock filter
-    const hasLockFilter = statusFilters.onlyLocked || statusFilters.onlyUnlocked;
-    if (hasLockFilter) {
-      const matchesLocked = statusFilters.onlyLocked && isLocked;
-      const matchesUnlocked = statusFilters.onlyUnlocked && !isLocked;
-      if (!matchesLocked && !matchesUnlocked) return null;
-    }
-
-    // Download filter
-    const hasDownloadFilter = statusFilters.onlyDownloaded || statusFilters.onlyNotDownloaded;
-    if (hasDownloadFilter) {
-      const matchesDownloaded = statusFilters.onlyDownloaded && isDownloaded;
-      const matchesNotDownloaded = statusFilters.onlyNotDownloaded && !isDownloaded;
-      if (!matchesDownloaded && !matchesNotDownloaded) return null;
-    }
-
-    // Redundancy filter
-    const hasRedundancyFilter = statusFilters.onlyPrimary || statusFilters.onlyRedundant;
-    if (hasRedundancyFilter) {
-      const matchesPrimary = statusFilters.onlyPrimary && isPrimary;
-      const matchesRedundant = statusFilters.onlyRedundant && isRedundant;
-      if (!matchesPrimary && !matchesRedundant) return null;
-    }
-
-    // Library Type Filter
-    if (libraryFilter === 'video') return null;
-
-    const hasStereoOffer = Boolean(item.stereo_provider_id);
-    const hasSpatialOffer = Boolean(item.spatial_provider_id);
-    const quality = libraryFilter === "spatial"
-      ? (item.spatial_quality || item.quality || item.derived_quality)
-      : libraryFilter === "stereo"
-        ? (item.stereo_quality || item.quality || item.derived_quality)
-        : (item.quality || item.stereo_quality || item.spatial_quality || item.derived_quality);
-    const isSpatial = isSpatialAudioQuality(quality);
-
-    if (libraryFilter === 'stereo' && !hasStereoOffer && isSpatial) return null;
-    if (libraryFilter === 'spatial' && !hasSpatialOffer && !isSpatial) return null;
 
     const imageUrl = mediaCoverSrc(item);
     const year = item.release_date ? new Date(item.release_date).getFullYear() : '';
@@ -915,29 +880,7 @@ const ArtistPage = () => {
     // Library filter
     if (libraryFilter === 'stereo' || libraryFilter === 'spatial') return null;
 
-    // Status filter - monitoring
-    const hasMonitoringFilter = statusFilters.onlyMonitored || statusFilters.onlyUnmonitored;
-    if (hasMonitoringFilter) {
-      const matchesMonitored = statusFilters.onlyMonitored && isVideoMonitored;
-      const matchesUnmonitored = statusFilters.onlyUnmonitored && !isVideoMonitored;
-      if (!matchesMonitored && !matchesUnmonitored) return null;
-    }
-
-    // Lock filter
-    const hasLockFilter = statusFilters.onlyLocked || statusFilters.onlyUnlocked;
-    if (hasLockFilter) {
-      const matchesLocked = statusFilters.onlyLocked && isLocked;
-      const matchesUnlocked = statusFilters.onlyUnlocked && !isLocked;
-      if (!matchesLocked && !matchesUnlocked) return null;
-    }
-
-    // Download filter
-    const hasDownloadFilter = statusFilters.onlyDownloaded || statusFilters.onlyNotDownloaded;
-    if (hasDownloadFilter) {
-      const matchesDownloaded = statusFilters.onlyDownloaded && isDownloaded;
-      const matchesNotDownloaded = statusFilters.onlyNotDownloaded && !isDownloaded;
-      if (!matchesDownloaded && !matchesNotDownloaded) return null;
-    }
+    if (!matchesStatusFilters(statusFilters, { monitored: isVideoMonitored, locked: isLocked, downloaded: isDownloaded })) return null;
 
     if (libraryFilter === 'video' || libraryFilter === 'all') {
       return (
@@ -989,31 +932,11 @@ const ArtistPage = () => {
       if (libraryFilter === 'spatial' && !hasSpatialQuality) return false;
       if (libraryFilter === 'stereo' && !hasStereoQuality) return false;
 
-      const isTrackMonitored = Boolean(track.is_monitored);
-      const hasMonitoringFilter = statusFilters.onlyMonitored || statusFilters.onlyUnmonitored;
-      if (hasMonitoringFilter) {
-        const matchesMonitored = statusFilters.onlyMonitored && isTrackMonitored;
-        const matchesUnmonitored = statusFilters.onlyUnmonitored && !isTrackMonitored;
-        if (!matchesMonitored && !matchesUnmonitored) return false;
-      }
-
-      const isDownloaded = Boolean(track.is_downloaded ?? track.downloaded);
-      const hasDownloadFilter = statusFilters.onlyDownloaded || statusFilters.onlyNotDownloaded;
-      if (hasDownloadFilter) {
-        const matchesDownloaded = statusFilters.onlyDownloaded && isDownloaded;
-        const matchesNotDownloaded = statusFilters.onlyNotDownloaded && !isDownloaded;
-        if (!matchesDownloaded && !matchesNotDownloaded) return false;
-      }
-
-      const isLocked = Boolean(track.monitored_lock);
-      const hasLockFilter = statusFilters.onlyLocked || statusFilters.onlyUnlocked;
-      if (hasLockFilter) {
-        const matchesLocked = statusFilters.onlyLocked && isLocked;
-        const matchesUnlocked = statusFilters.onlyUnlocked && !isLocked;
-        if (!matchesLocked && !matchesUnlocked) return false;
-      }
-
-      return true;
+      return matchesStatusFilters(statusFilters, {
+        monitored: Boolean(track.is_monitored),
+        locked: Boolean(track.monitored_lock),
+        downloaded: Boolean(track.is_downloaded ?? track.downloaded),
+      });
     });
   }, [libraryFilter, statusFilters]);
 
@@ -1023,12 +946,10 @@ const ArtistPage = () => {
   const renderSectionControls = () => (
     <div className={styles.sectionControls}>
       <FilterMenu
-        libraryFilter={libraryFilter}
-        onLibraryFilterChange={setLibraryFilter}
-        statusFilters={statusFilters}
-        onStatusFiltersChange={setStatusFilters}
-        showDownloadFilter={true}
-        showLockFilter={true}
+        groups={[
+          libraryTypeFilterGroup(libraryFilter, setLibraryFilter),
+          ...statusFilterGroups(statusFilters, setStatusFilters),
+        ]}
       />
       {renderViewModeMenu()}
     </div>
@@ -1138,40 +1059,7 @@ const ArtistPage = () => {
 
     const renderListView = () => (
       <DataGrid
-        items={items.filter((item: any) => {
-           // Same filter logic as renderAlbumCard
-           const isAlbumMonitored = Boolean(item.is_monitored);
-           const isLocked = Boolean(item.monitored_lock);
-           const isDownloaded = Boolean(item.is_downloaded ?? (Number(item.downloaded) >= 100));
-           const hasMonitoringFilter = statusFilters.onlyMonitored || statusFilters.onlyUnmonitored;
-           if (hasMonitoringFilter) {
-             const matchesMonitored = statusFilters.onlyMonitored && isAlbumMonitored;
-             const matchesUnmonitored = statusFilters.onlyUnmonitored && !isAlbumMonitored;
-             if (!matchesMonitored && !matchesUnmonitored) return false;
-           }
-           const hasLockFilter = statusFilters.onlyLocked || statusFilters.onlyUnlocked;
-           if (hasLockFilter) {
-             const matchesLocked = statusFilters.onlyLocked && isLocked;
-             const matchesUnlocked = statusFilters.onlyUnlocked && !isLocked;
-             if (!matchesLocked && !matchesUnlocked) return false;
-           }
-           const hasDownloadFilter = statusFilters.onlyDownloaded || statusFilters.onlyNotDownloaded;
-           if (hasDownloadFilter) {
-             const matchesDownloaded = statusFilters.onlyDownloaded && isDownloaded;
-             const matchesNotDownloaded = statusFilters.onlyNotDownloaded && !isDownloaded;
-             if (!matchesDownloaded && !matchesNotDownloaded) return false;
-           }
-           const redundantOf = item.redundant_of ?? item.redundant;
-           const isRedundant = Boolean(redundantOf);
-           const isPrimary = !isRedundant;
-           const hasRedundancyFilter = statusFilters.onlyPrimary || statusFilters.onlyRedundant;
-           if (hasRedundancyFilter) {
-             const matchesPrimary = statusFilters.onlyPrimary && isPrimary;
-             const matchesRedundant = statusFilters.onlyRedundant && isRedundant;
-             if (!matchesPrimary && !matchesRedundant) return false;
-           }
-           return true;
-        })}
+        items={items.filter(isAlbumShown)}
         columns={albumColumns}
         onRowClick={(album) => navigate(`/album/${album.id}`)}
       />

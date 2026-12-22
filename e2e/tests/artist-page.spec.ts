@@ -105,7 +105,7 @@ test.describe('Artist page', () => {
     await expect(page.getByText('Nothing matches these filters')).toBeVisible();
 
     await page.getByRole('button', { name: /filter/i }).click();
-    await page.getByRole('menuitem', { name: 'All Types' }).click();
+    await page.getByRole('menuitemradio', { name: 'All types' }).click();
     await expect(page.getByText('Only Track')).toBeVisible();
   });
 

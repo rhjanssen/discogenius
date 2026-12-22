@@ -120,7 +120,7 @@ describe("HistoryPage", () => {
     expect(screen.getAllByText("Replaced").length).toBeGreaterThan(0);
     expect(screen.getAllByText("No longer on disk").length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Filter history" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Renamed" }));
     await vi.waitFor(() => expect(files.getFileHistory).toHaveBeenLastCalledWith(expect.objectContaining({ events: ["renamed"] })));
   });
