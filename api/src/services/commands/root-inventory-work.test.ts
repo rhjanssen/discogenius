@@ -85,6 +85,19 @@ test("root inventory discovers loose media and unknown artist folders while pres
     assert.equal(second.reviewFiles, 0, "repeat inventory must not reset or re-probe existing review files");
 });
 
+test("a download in progress is neither reviewed nor offered for cleanup", async () => {
+    const staging = path.join(root, ".discogenius-staging", "tidal", "job_7");
+    wav(path.join(staging, "01 Track.wav"));
+    fs.writeFileSync(path.join(staging, "cover.jpg"), "jpeg");
+    wav(path.join(root, "Loose.wav"));
+
+    const result = await finish();
+
+    assert.equal(result.files, 1);
+    assert.deepEqual(database.db.prepare("SELECT filename FROM UnmappedFiles").pluck().all(), ["Loose.wav"]);
+    assert.equal(database.db.prepare("SELECT COUNT(*) FROM LibraryCleanupCandidates WHERE file_path LIKE '%staging%'").pluck().get(), 0);
+});
+
 test("inventory checkpoints large directories and resumes after database reopen", async () => {
     for (let n = 0; n < 210; n++) fs.writeFileSync(path.join(root, `${n}.txt`), "preserved");
     const job = claim();

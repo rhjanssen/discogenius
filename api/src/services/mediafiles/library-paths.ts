@@ -74,6 +74,14 @@ function normalizeRelativePath(relativePath: string | null | undefined): string 
   return segments.length > 0 ? path.join(...segments) : "";
 }
 
+const RESERVED_DIRECTORIES = new Set([".zfs", ".git", ".vs", ".appledouble", "$recycle.bin", "system volume information", "@eadir"]);
+
+/** Folders inside a library root that hold no library files, such as downloads in progress (`.discogenius-staging`). */
+export function isReservedLibraryDirectory(name: string): boolean {
+  const lower = name.toLowerCase();
+  return RESERVED_DIRECTORIES.has(lower) || lower.startsWith(".discogenius-");
+}
+
 export function getCurrentLibraryRootPath(libraryRoot: library_root): string {
   if (libraryRoot === "music") return Config.getMusicPath();
   if (libraryRoot === "spatial") return Config.getSpatialPath();
