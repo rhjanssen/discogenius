@@ -732,7 +732,8 @@ export class RefreshArtistService {
             }
             return true;
         });
-        const targets = forceUpdate
+        // The albums of Various Artists here are the ones the user chose, so none is left for a later refresh.
+        const targets = forceUpdate || artistMbid === VARIOUS_ARTISTS_MBID
             ? filteredTargets
             : filteredTargets.slice(0, MAX_COLLABORATION_SEARCHES_PER_REFRESH);
         if (targets.length === 0) {

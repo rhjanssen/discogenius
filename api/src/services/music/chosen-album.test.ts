@@ -225,6 +225,7 @@ test("a chosen compilation by Various Artists is matched by title, without its o
   await chooseAlbum("va-51");
   applyArtistMonitoringState(VARIOUS_ARTISTS_MBID, true);
   assert.equal((await updateArtistLibraryState({ artistId: VARIOUS_ARTISTS_MBID, policy: "all" })).ok, false);
+  assert.equal((await updateArtistLibraryState({ artistId: VARIOUS_ARTISTS_MBID, policy: "none" })).ok, true);
   assert.deepEqual(
     db.prepare("SELECT DISTINCT policy FROM LibraryArtists WHERE artist_metadata_id = 50").pluck().all(), ["none"],
     "the artist itself cannot be followed",

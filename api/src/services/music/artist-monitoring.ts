@@ -267,7 +267,8 @@ export async function updateArtistLibraryState(options: {
     }
 
     if (policy !== undefined) {
-        if (policy !== "none" && isVariousArtists(artistId)) {
+        const chosenAlbumsOnly = isVariousArtists(artistId);
+        if (policy !== "none" && chosenAlbumsOnly) {
             return { ok: false, status: 400, detail: "Only chosen albums of 'Various Artists' can be monitored" };
         }
         const identity = loadArtistMetadataIdentity(artistId);
@@ -281,7 +282,9 @@ export async function updateArtistLibraryState(options: {
                 detail: "Artist is not in the library; monitor before setting policy",
             };
         }
-        await withSqliteWriteGate(() => applyArtistPolicyState(artistId, policy, options.libraryIds), "artist:monitoring");
+        if (!chosenAlbumsOnly) {
+            await withSqliteWriteGate(() => applyArtistPolicyState(artistId, policy, options.libraryIds), "artist:monitoring");
+        }
         if (monitored === undefined && policy !== "none" && identity.memberships.some((membership) => membership.policy === "none")) {
             commandId = queueArtistMonitoringIntake({ artistId, priority: options.priority, trigger: options.trigger });
         }
