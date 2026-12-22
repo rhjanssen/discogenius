@@ -9,14 +9,16 @@ Started 2026-12-21 22:08 UTC. Updated after each finished unit; the newest state
 | #299 write stalls | #300 | merged |
 | #299 playback, yt-dlp, Deezer, fallback wording | #301 | merged |
 | Download pipeline: provider slots, import buffer, TIDAL preflight | #303 | merged |
-| #294 downloads and transcoding | #304 | open |
+| #294 downloads and transcoding | #304 | open, waiting for CI |
 | #294 tags, NFO and paths | #305 | merged |
 | #294 artwork proxy and database | #306 | merged |
-| #294 matching | #307 | open |
+| #294 matching | #307 | merged |
 | #302 same recording, other master | #308 | merged |
-| #140 stray files and Atmos placement | #309 | open |
-| Navigation and page structure | `claude/ux-navigation` | this PR |
-| One header for artist, album and video | `claude/ux-detail-header` | in progress |
+| #140 stray files and Atmos placement | #309 | merged |
+| Navigation and page structure | #310 | merged |
+| One header for artist, album and video | `claude/ux-detail-header` | this PR |
+| Player bar with a queue | `claude/ux-player` | built on the PR above |
+| Missing page | `claude/ux-wanted` | built on the player PR |
 
 ## Findings
 
@@ -31,7 +33,11 @@ Started 2026-12-21 22:08 UTC. Updated after each finished unit; the newest state
 - On a wide screen the artist and album pages never showed "More", so "Strip tags" and "Delete
   files" could not be reached there.
 
+- The artwork background stayed away when the cover loaded during the 450 ms fade to neutral: the
+  cleanup of the fade also removed the new layer. Fixed with the header PR.
+- The CI machine had no `flac`, so every FLAC encoder test was skipped there. #304 installs it.
+
 ## Next steps
 
-1. The shared detail header, then a player bar with a queue, then a Wanted page.
+1. Merge the header, player and Missing PRs in that order.
 2. The 2.31.0 release.
