@@ -15,10 +15,12 @@ import { getBrandTokensFromPalette } from "@/theme/fluentThemeDesigner";
  */
 const BITMAP_W = 480;
 const BITMAP_H = 270;
-const BAKE_BLUR_PX = 42;
-const FALLOFF = 2.05;
+/** How fast a glow gives way to its neighbours; higher keeps the four colours apart. */
+const FALLOFF = 5;
+/** Centre of each glow, as a share of the width and height. Inset, so the colour peaks inside the frame. */
+const GLOWS = { tl: [0.18, 0.2], tr: [0.88, 0.12], bl: [0.12, 0.88], br: [0.78, 0.86] } as const;
 /** Field vs paper/void. Light stays mostly white with a soft pastel tint. */
-const DARK_MIX = 0.78;
+const DARK_MIX = 0.95;
 const LIGHT_MIX = 0.24;
 /** Fluent BrandVariants steps — same L for every corner within a theme. */
 const DARK_BRAND_STEP = 40 as const;
@@ -26,7 +28,8 @@ const LIGHT_BRAND_STEP = 120 as const;
 /** Pure-ish white paper so light mode reads as white + colour, not grey wash. */
 const LIGHT_PAPER = { r: 255, g: 255, b: 255 };
 const DARK_VOID = { r: 6, g: 8, b: 12 };
-const NOISE_AMP = 0.012;
+/** Share of the light a dark wash loses in its outermost corners, as in Plexamp. The edges between them keep it. */
+const DARK_CORNER_FALLOFF = 0.7;
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
@@ -49,10 +52,10 @@ function srgbToLinear(u: number): number {
   return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
 }
 
-function linear01ToSrgb8(lin: number): number {
+function linear01ToSrgb8(lin: number, dither = 0.5): number {
   const l = clamp01(lin);
   const c = l <= 0.0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
-  return Math.round(clamp01(c) * 255);
+  return Math.min(255, Math.floor(clamp01(c) * 255 + dither));
 }
 
 function fnv1a32(input: string): number {
@@ -108,33 +111,28 @@ function washInputs(colors: UltraBlurColors, isDarkMode: boolean) {
     br: themeToneCorner(colors.bottomRight, isDarkMode),
     paper: toLinear(isDarkMode ? DARK_VOID : LIGHT_PAPER),
     mix: isDarkMode ? DARK_MIX : LIGHT_MIX,
+    cornerFalloff: isDarkMode ? DARK_CORNER_FALLOFF : 0,
   };
 }
 
 /**
  * The extreme pixels of a bake, as 8-bit sRGB. Every pixel is a weighted mean
- * of the four corner washes (the blur only averages further), plus at most
- * NOISE_AMP / 2 of linear noise, so these bound the colours text can land on.
+ * of the four washes, dimmed by at most the corner falloff, so these bound the
+ * colours text can land on.
  */
 export function ultraBlurWashExtremes(
   colors: UltraBlurColors,
   isDarkMode: boolean,
 ): Array<{ r: number; g: number; b: number }> {
-  const { tl, tr, bl, br, paper, mix } = washInputs(colors, isDarkMode);
-  const extremes: Array<{ r: number; g: number; b: number }> = [];
-  for (const corner of [tl, tr, bl, br]) {
-    for (const noise of [-NOISE_AMP / 2, NOISE_AMP / 2]) {
-      extremes.push({
-        r: linear01ToSrgb8(corner.r * mix + paper.r * (1 - mix) + noise),
-        g: linear01ToSrgb8(corner.g * mix + paper.g * (1 - mix) + noise),
-        b: linear01ToSrgb8(corner.b * mix + paper.b * (1 - mix) + noise),
-      });
-    }
-  }
-  return extremes;
+  const { tl, tr, bl, br, paper, mix, cornerFalloff } = washInputs(colors, isDarkMode);
+  return [tl, tr, bl, br].flatMap((wash) => [1 - cornerFalloff, 1].map((light) => ({
+    r: linear01ToSrgb8((wash.r * mix + paper.r * (1 - mix)) * light, light === 1 ? 1 : 0),
+    g: linear01ToSrgb8((wash.g * mix + paper.g * (1 - mix)) * light, light === 1 ? 1 : 0),
+    b: linear01ToSrgb8((wash.b * mix + paper.b * (1 - mix)) * light, light === 1 ? 1 : 0),
+  })));
 }
 
-const BAKE_CACHE_VERSION = "ub10";
+const BAKE_CACHE_VERSION = "ub11";
 const bakeCache = new Map<string, string>();
 
 /**
@@ -149,72 +147,53 @@ export function renderUltraBlurDataUrl(colors: UltraBlurColors, isDarkMode: bool
   const cached = bakeCache.get(cacheKey);
   if (cached) return cached;
 
-  const { tl, tr, bl, br, paper, mix } = washInputs(colors, isDarkMode);
+  const { tl, tr, bl, br, paper, mix, cornerFalloff } = washInputs(colors, isDarkMode);
   const rand = mulberry32(fnv1a32(cacheKey));
-  const invW = BITMAP_W > 1 ? 1 / (BITMAP_W - 1) : 0;
-  const invH = BITMAP_H > 1 ? 1 / (BITMAP_H - 1) : 0;
 
   const src = document.createElement("canvas");
   src.width = BITMAP_W;
   src.height = BITMAP_H;
-  const sctx = src.getContext("2d", { willReadFrequently: true });
+  const sctx = src.getContext("2d");
   if (!sctx) return null;
 
   const image = sctx.createImageData(BITMAP_W, BITMAP_H);
+  const falloff = (size: number, centre: number) =>
+    Float64Array.from({ length: size }, (_, i) => Math.exp(-FALLOFF * (i / (size - 1) - centre) ** 2));
+  const glows = [
+    { wash: tl, centre: GLOWS.tl },
+    { wash: tr, centre: GLOWS.tr },
+    { wash: bl, centre: GLOWS.bl },
+    { wash: br, centre: GLOWS.br },
+  ].map(({ wash, centre: [x, y] }) => ({ wash, columns: falloff(BITMAP_W, x), rows: falloff(BITMAP_H, y) }));
+
   for (let y = 0; y < BITMAP_H; y += 1) {
-    const ny = y * invH;
-    const dy0 = ny * ny;
-    const dy1 = (1 - ny) * (1 - ny);
+    const ny = y / (BITMAP_H - 1);
     for (let x = 0; x < BITMAP_W; x += 1) {
-      const nx = x * invW;
-      const dx0 = nx * nx;
-      const dx1 = (1 - nx) * (1 - nx);
-      const wTL = Math.exp(-FALLOFF * (dx0 + dy0));
-      const wTR = Math.exp(-FALLOFF * (dx1 + dy0));
-      const wBL = Math.exp(-FALLOFF * (dx0 + dy1));
-      const wBR = Math.exp(-FALLOFF * (dx1 + dy1));
-      const sum = wTL + wTR + wBL + wBR || 1;
-      const noise = (rand() - 0.5) * NOISE_AMP;
-
-      const fieldR = (tl.r * wTL + tr.r * wTR + bl.r * wBL + br.r * wBR) / sum;
-      const fieldG = (tl.g * wTL + tr.g * wTR + bl.g * wBL + br.g * wBR) / sum;
-      const fieldB = (tl.b * wTL + tr.b * wTR + bl.b * wBL + br.b * wBR) / sum;
-
-      const rLin = clamp01(fieldR * mix + paper.r * (1 - mix) + noise);
-      const gLin = clamp01(fieldG * mix + paper.g * (1 - mix) + noise);
-      const bLin = clamp01(fieldB * mix + paper.b * (1 - mix) + noise);
-
+      const nx = x / (BITMAP_W - 1);
+      let sum = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const { wash, columns, rows } of glows) {
+        const weight = columns[x] * rows[y];
+        sum += weight;
+        r += wash.r * weight;
+        g += wash.g * weight;
+        b += wash.b * weight;
+      }
+      const light = 1 - cornerFalloff * Math.abs((2 * nx - 1) * (2 * ny - 1)) ** 1.5;
       const i = (y * BITMAP_W + x) * 4;
-      image.data[i] = linear01ToSrgb8(rLin);
-      image.data[i + 1] = linear01ToSrgb8(gLin);
-      image.data[i + 2] = linear01ToSrgb8(bLin);
+      // The random rounding hides the steps between two 8-bit values.
+      image.data[i] = linear01ToSrgb8(((r / sum) * mix + paper.r * (1 - mix)) * light, rand());
+      image.data[i + 1] = linear01ToSrgb8(((g / sum) * mix + paper.g * (1 - mix)) * light, rand());
+      image.data[i + 2] = linear01ToSrgb8(((b / sum) * mix + paper.b * (1 - mix)) * light, rand());
       image.data[i + 3] = 255;
     }
   }
   sctx.putImageData(image, 0, 0);
 
-  const pad = BAKE_BLUR_PX * 2;
-  const dest = document.createElement("canvas");
-  dest.width = BITMAP_W + pad * 2;
-  dest.height = BITMAP_H + pad * 2;
-  const dctx = dest.getContext("2d");
-  if (!dctx) return null;
-
-  dctx.imageSmoothingEnabled = true;
-  dctx.drawImage(src, 0, 0, dest.width, dest.height);
-  dctx.filter = `blur(${BAKE_BLUR_PX}px)`;
-  dctx.drawImage(src, pad, pad);
-  dctx.filter = "none";
-
-  const cropped = document.createElement("canvas");
-  cropped.width = BITMAP_W;
-  cropped.height = BITMAP_H;
-  const cctx = cropped.getContext("2d");
-  if (!cctx) return null;
-  cctx.drawImage(dest, pad, pad, BITMAP_W, BITMAP_H, 0, 0, BITMAP_W, BITMAP_H);
-
   try {
-    const dataUrl = cropped.toDataURL("image/png");
+    const dataUrl = src.toDataURL("image/png");
     if (bakeCache.size > 48) {
       const oldest = bakeCache.keys().next().value;
       if (oldest) bakeCache.delete(oldest);
