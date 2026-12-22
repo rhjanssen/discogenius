@@ -564,6 +564,8 @@ const SettingsPage = () => {
                         onUpdateCatalog={updateCatalog}
                         onHostChange={(host) => setCatalogConfig((current) => (current ? { ...current, musicbrainz_host: host } : current))}
                         onTestConnection={testCatalogConnection}
+                        discoveryEnabled={metadataSettings?.enable_discovery !== false}
+                        onDiscoveryChange={(enabled) => void updateMetadataSettings({ enable_discovery: enabled })}
                     />
                     <AudioQualitySettingsSection
                         audioQuality={qualitySettings?.audio_quality || "max"}

@@ -48,7 +48,7 @@ import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
 import { TrackInfoDialog, type TrackFileInfo } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
-import { useCardStyles } from "@/components/cards/cardStyles";
+import { useCardStyles, useGridStyles } from "@/components/cards/cardStyles";
 import {
   albumPageQueryKey,
   albumReleaseAvailabilityQueryKey,
@@ -265,49 +265,6 @@ const useStyles = makeStyles({
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
     margin: `-${tokens.spacingVerticalXS} -${tokens.spacingHorizontalXS}`,
   },
-  /** Horizontal scroll for associated videos (matches artist page carousel). */
-  videoCarousel: {
-    display: "flex",
-    gap: tokens.spacingHorizontalS,
-    overflowX: "auto",
-    scrollBehavior: "smooth",
-    paddingBottom: tokens.spacingVerticalS,
-    scrollSnapType: "x mandatory",
-    "& > *": {
-      scrollSnapAlign: "start",
-      width: `calc((100% - 2 * ${tokens.spacingHorizontalS}) / 3)`,
-      flexShrink: 0,
-    },
-    "@media (min-width: 640px)": {
-      gap: tokens.spacingHorizontalM,
-      "& > *": {
-        width: `calc((100% - 3 * ${tokens.spacingHorizontalM}) / 4)`,
-      },
-    },
-    "@media (min-width: 900px)": {
-      "& > *": {
-        width: `calc((100% - 5 * ${tokens.spacingHorizontalM}) / 6)`,
-      },
-    },
-    scrollbarWidth: "none",
-    "&::-webkit-scrollbar": {
-      display: "none",
-    },
-  },
-  /** Grid when artist view preference is "grid". */
-  videoGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-    gap: tokens.spacingHorizontalS,
-    width: "100%",
-    "@media (min-width: 640px)": {
-      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-      gap: tokens.spacingHorizontalM,
-    },
-    "@media (min-width: 900px)": {
-      gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-    },
-  },
   videoCardAnchor: {
     minWidth: 0,
     scrollMarginTop: "96px",
@@ -365,6 +322,7 @@ const EMPTY_ASSOCIATED_VIDEOS: AlbumAssociatedVideo[] = [];
 
 const AlbumPage = () => {
   const styles = useStyles();
+  const gridStyles = useGridStyles();
   const cardStyles = useCardStyles();
   const { albumId } = useParams<{ albumId: string }>();
   const navigate = useNavigate();
@@ -1393,7 +1351,7 @@ const AlbumPage = () => {
             </div>
             <div
               ref={videoViewMode === "carousel" ? associatedVideoCarouselRef : undefined}
-              className={videoViewMode === "grid" ? styles.videoGrid : styles.videoCarousel}
+              className={videoViewMode === "grid" ? gridStyles.grid : gridStyles.carousel}
             >
               {associatedVideos.map((video) => {
                 const videoId = String(video.id);

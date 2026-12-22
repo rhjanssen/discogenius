@@ -341,43 +341,43 @@ export const useCardStyles = makeStyles({
 export const useGridStyles = makeStyles({
     grid: {
         display: "grid",
-        gap: tokens.spacingHorizontalM,
-        // Mobile: 3 columns
-        gridTemplateColumns: "repeat(3, 1fr)",
-        // Tablet: 4 columns
+        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+        gap: tokens.spacingHorizontalS,
+        width: "100%",
         "@media (min-width: 640px)": {
-            gridTemplateColumns: "repeat(4, 1fr)",
+            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+            gap: tokens.spacingHorizontalM,
         },
-        // Desktop: 6 columns
         "@media (min-width: 900px)": {
-            gridTemplateColumns: "repeat(6, 1fr)",
+            gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
         },
     },
-    // Horizontal carousel for related content sections
     carousel: {
         display: "flex",
-        gap: tokens.spacingHorizontalM,
+        gap: tokens.spacingHorizontalS,
         overflowX: "auto",
         scrollBehavior: "smooth",
-        "@media (prefers-reduced-motion: reduce)": {
-            scrollBehavior: "auto",
-        },
+        "@media (prefers-reduced-motion: reduce)": { scrollBehavior: "auto" },
         paddingBottom: tokens.spacingVerticalS,
         // Scroll snap
         scrollSnapType: "x mandatory",
+        // Mirror the grid's column sizing so a card is the exact same width in both
+        // views — 3-up on mobile, 4-up ≥640px, 6-up ≥900px — with matching gaps.
+        // Cards beyond the visible count overflow into the horizontal scroll.
         "& > *": {
             scrollSnapAlign: "start",
-            width: "calc((100vw - 56px) / 3)",
+            width: `calc((100% - 2 * ${tokens.spacingHorizontalS}) / 3)`,
             flexShrink: 0,
         },
-        "@media (min-width: 480px)": {
+        "@media (min-width: 640px)": {
+            gap: tokens.spacingHorizontalM,
             "& > *": {
-                width: "148px",
+                width: `calc((100% - 3 * ${tokens.spacingHorizontalM}) / 4)`,
             },
         },
-        "@media (min-width: 768px)": {
+        "@media (min-width: 900px)": {
             "& > *": {
-                width: "calc((100% - (5 * 12px)) / 6)",
+                width: `calc((100% - 5 * ${tokens.spacingHorizontalM}) / 6)`,
             },
         },
         // Hide scrollbar

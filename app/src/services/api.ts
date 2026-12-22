@@ -1,5 +1,11 @@
 import { getApiBaseUrl } from '@/utils/apiBaseUrl';
 import type { AuthStatusContract } from '@contracts/auth';
+import {
+  parseFollowedReleasesContract,
+  parsePopularMusicContract,
+  type FollowedReleasesContract,
+  type PopularMusicContract,
+} from '@contracts/discover';
 import { parseMissingEditionsResponseContract, type MissingEditionsResponseContract } from '@contracts/wanted';
 import { parseAuthStatusContract } from '@contracts/auth';
 import type { AppReleaseInfoContract } from '@contracts/release';
@@ -1515,6 +1521,14 @@ class ApiClient {
 
   async getStatusOverview(options: RequestControlOptions = {}): Promise<StatusOverviewContract> {
     return this.request('/status', { timeoutMs: options.timeoutMs ?? null }, parseStatusOverviewContract);
+  }
+
+  async getFollowedReleases(): Promise<FollowedReleasesContract> {
+    return parseFollowedReleasesContract(await this.request('/v1/discover/followed'));
+  }
+
+  async getPopularMusic(): Promise<PopularMusicContract> {
+    return parsePopularMusicContract(await this.request('/v1/discover/popular'));
   }
 
   async getMissingEditions(params: { limit: number; offset: number; timeoutMs?: number }): Promise<MissingEditionsResponseContract> {

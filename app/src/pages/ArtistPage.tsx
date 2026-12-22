@@ -15,7 +15,6 @@ import {
   MenuItemRadio,
   makeStyles,
   tokens,
-  mergeClasses,
 } from "@fluentui/react-components";
 import {
   ArrowSync24Regular,
@@ -67,7 +66,7 @@ import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
 import { MediaCard } from "@/components/cards/MediaCard";
-import { useCardStyles } from "@/components/cards/cardStyles";
+import { useCardStyles, useGridStyles } from "@/components/cards/cardStyles";
 import FilterMenu from "@/components/FilterMenu";
 import { libraryTypeFilterGroup, statusFilterGroups } from "@/components/library/libraryFilterGroups";
 import { StatusFilters, defaultStatusFilters, matchesStatusFilters } from "@/utils/statusFilters";
@@ -179,57 +178,6 @@ const useStyles = makeStyles({
     display: "flex",
     alignItems: "center",
   },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-    gap: tokens.spacingHorizontalS,
-    width: "100%",
-    "@media (min-width: 640px)": {
-      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-      gap: tokens.spacingHorizontalM,
-    },
-    "@media (min-width: 900px)": {
-      gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-    },
-  },
-  carousel: {
-    display: "flex",
-    gap: tokens.spacingHorizontalS,
-    overflowX: "auto",
-    scrollBehavior: "smooth",
-    paddingBottom: tokens.spacingVerticalS,
-    // Scroll snap
-    scrollSnapType: "x mandatory",
-    // Mirror the grid's column sizing so a card is the exact same width in both
-    // views — 3-up on mobile, 4-up ≥640px, 6-up ≥900px — with matching gaps.
-    // Cards beyond the visible count overflow into the horizontal scroll.
-    "& > *": {
-      scrollSnapAlign: "start",
-      width: `calc((100% - 2 * ${tokens.spacingHorizontalS}) / 3)`,
-      flexShrink: 0,
-    },
-    "@media (min-width: 640px)": {
-      gap: tokens.spacingHorizontalM,
-      "& > *": {
-        width: `calc((100% - 3 * ${tokens.spacingHorizontalM}) / 4)`,
-      },
-    },
-    "@media (min-width: 900px)": {
-      "& > *": {
-        width: `calc((100% - 5 * ${tokens.spacingHorizontalM}) / 6)`,
-      },
-    },
-    // Hide scrollbar
-    scrollbarWidth: "none",
-    "&::-webkit-scrollbar": {
-      display: "none",
-    },
-  },
-  videoGrid: {
-    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-    "@media (min-width: 640px)": { gridTemplateColumns: "repeat(4, minmax(0, 1fr))" },
-    "@media (min-width: 900px)": { gridTemplateColumns: "repeat(6, minmax(0, 1fr))" },
-  },
   sectionAction: {
     flexShrink: 0,
   },
@@ -311,6 +259,7 @@ function readArtistFilterPrefs(artistId: string | undefined): ArtistPageFilterPr
 
 const ArtistPage = () => {
   const styles = useStyles();
+  const gridStyles = useGridStyles();
   const detailActionButtonClass = useDetailActionButtonClass();
   const cardStyles = useCardStyles();
   const { artistId } = useParams<{ artistId: string }>();
@@ -1028,7 +977,7 @@ const ArtistPage = () => {
           </div>
           <div
             ref={viewMode === "carousel" ? videoCarouselRef : undefined}
-            className={mergeClasses(viewMode === 'grid' ? styles.grid : styles.carousel, styles.videoGrid)}
+            className={viewMode === 'grid' ? gridStyles.grid : gridStyles.carousel}
           >
             {rendered}
           </div>
@@ -1051,7 +1000,7 @@ const ArtistPage = () => {
     const renderGridOrCarousel = () => (
       <div
         ref={viewMode === "carousel" ? albumCarouselRefFor(albumSectionKey) : undefined}
-        className={viewMode === 'grid' ? styles.grid : styles.carousel}
+        className={viewMode === 'grid' ? gridStyles.grid : gridStyles.carousel}
       >
         {rendered}
       </div>
@@ -1166,7 +1115,7 @@ const ArtistPage = () => {
         info="bio"
         cards={6}
         className={styles.container}
-        cardsClassName={styles.grid}
+        cardsClassName={gridStyles.grid}
         actionWidths={["112px", "142px", "92px", "154px", "88px", "72px"]}
         label={showIngestSkeleton ? "Syncing artist details from MusicBrainz..." : "Loading artist details..."}
       />

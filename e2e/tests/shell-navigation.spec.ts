@@ -34,7 +34,7 @@ test.describe("Adaptive shell navigation", () => {
     await expect(nav).toBeVisible();
     await expect(nav.getByRole("link", { name: /Unmapped files/ })).toContainText("7");
     await expect(nav.getByRole("img", { name: "System health: needs attention" })).toBeVisible();
-    for (const label of ["Wanted", "Discover", "Playlists"]) {
+    for (const label of ["Wanted", "Playlists"]) {
       await expect(nav.getByText(label, { exact: true })).toHaveCount(0);
     }
     await expect(page.getByRole("combobox", { name: /search/i })).toBeVisible();

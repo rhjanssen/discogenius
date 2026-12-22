@@ -97,6 +97,7 @@ export interface MetadataConfigContract {
   save_nfo: boolean;
   embed_album_review?: boolean;
   enable_fingerprinting: boolean;
+  enable_discovery: boolean;
   write_tidal_url: boolean;
   mark_explicit: boolean;
   upc_target: UpcTargetValue;
@@ -310,6 +311,7 @@ export function parseMetadataConfigContract(value: unknown): MetadataConfigContr
     save_nfo: expectBoolean(record.save_nfo, "metadata.save_nfo"),
     embed_album_review: expectOptionalBoolean(record.embed_album_review, "metadata.embed_album_review"),
     enable_fingerprinting: expectBoolean(record.enable_fingerprinting, "metadata.enable_fingerprinting"),
+    enable_discovery: expectBoolean(record.enable_discovery, "metadata.enable_discovery"),
     write_tidal_url: expectBoolean(record.write_tidal_url, "metadata.write_tidal_url"),
     mark_explicit: expectBoolean(record.mark_explicit, "metadata.mark_explicit"),
     upc_target: expectOneOf(record.upc_target, UPC_TARGET_VALUES, "metadata.upc_target"),

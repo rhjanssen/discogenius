@@ -38,6 +38,8 @@ describe("Settings control labels", () => {
           onUpdateCatalog={vi.fn()}
           onHostChange={vi.fn()}
           onTestConnection={vi.fn()}
+          discoveryEnabled
+          onDiscoveryChange={vi.fn()}
         />
         <MusicVideosSettingsSection
           curationConfig={null}

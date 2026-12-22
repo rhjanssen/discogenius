@@ -47,11 +47,11 @@ test.describe('App shell & navigation', () => {
     const settingsBtn = page.getByRole('link', { name: /settings/i }).first();
     await expect(settingsBtn).toBeVisible();
 
-    // Only sections whose page exists: no Dashboard, Wanted, Discover or Playlists placeholders.
-    for (const name of ['Artists', 'Albums', 'Tracks', 'Videos', 'Unmapped files', 'Queue', 'History', 'Tasks']) {
+    // Only sections whose page exists: no Dashboard, Wanted or Playlists placeholders.
+    for (const name of ['Artists', 'Albums', 'Tracks', 'Videos', 'Discover', 'Missing', 'Unmapped files', 'Queue', 'History', 'Tasks']) {
       await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
     }
-    for (const name of [/dashboard/i, /^wanted$/i, /^discover$/i, /^playlists$/i]) {
+    for (const name of [/dashboard/i, /^wanted$/i, /^playlists$/i]) {
       await expect(page.getByRole('link', { name })).toHaveCount(0);
     }
   });
