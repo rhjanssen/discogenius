@@ -32,6 +32,7 @@ const { readLibraryStats } = await import("../services/music/library-stats-reade
 const { DownloadQueueQueryService } = await import("../services/download/download-queue-query-service.js");
 const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
 const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
+const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
 
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
@@ -88,18 +89,14 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "A list beyond the library adds the library's own albums to those of the monitored artists." },
   { path: "track list", table: "TrackLibraryIndex", sql: /FROM TrackLibraryIndex/,
     why: "Counting and filtering the library reads one narrow row per library track, never the rest of the catalogue." },
-  { path: "library stats", table: "ArtistMetadata", sql: /SELECT COUNT\(\*\) FROM ArtistMetadata/,
-    why: "Global stats total counts via covering index." },
   { path: "library stats", table: "LibraryArtists", sql: /FROM LibraryArtists library_artist/,
-    why: "Global stats monitored/downloaded artists via covering index." },
-  { path: "library stats", table: "Albums", sql: /SELECT COUNT\(\*\) FROM Albums/,
-    why: "Global stats album total via covering index." },
+    why: "Counts every followed artist, one index row each." },
   { path: "library stats", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_album/,
-    why: "Global stats monitored/incomplete albums via covering index." },
-  { path: "library stats", table: "LibraryEditions", sql: /FROM LibraryAlbums library_album.*JOIN LibraryEditions library_edition/,
-    why: "Global stats distinct monitored editions via covering index." },
-  { path: "library stats", table: "Tracks", sql: /SELECT COUNT\(\*\) FROM Tracks/,
-    why: "Global stats track total via covering index." },
+    why: "Counts every monitored album, one index row each." },
+  { path: "library stats", table: "LibraryVideos", sql: /FROM LibraryVideos selected/,
+    why: "Counts every monitored video." },
+  { path: "missing editions", table: "Albums", sql: /FROM Albums album INDEXED BY idx_albums_release_date/,
+    why: "Ordered walk over idx_albums_release_date that stops at a full page." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
   { path: "system status", table: "ArtistStatistics", sql: /EXISTS \(SELECT 1 FROM ArtistStatistics\)/,
@@ -172,6 +169,9 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   { path: "matcher replay", run: () => replayReleases(staleReleaseIds()) },
   { path: "library stats", run: () => {
     readLibraryStats(db);
+  } },
+  { path: "missing editions", run: () => {
+    listMissingEditions({ limit: 50, offset: 0 });
   } },
   { path: "download queue", run: () => {
     DownloadQueueQueryService.invalidateSnapshots();

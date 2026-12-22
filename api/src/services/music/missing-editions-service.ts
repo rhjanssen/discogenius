@@ -1,16 +1,17 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import type { MissingEditionContract, MissingEditionsResponseContract, MissingReason } from "../../contracts/wanted.js";
 import { CommandNames } from "../commands/command-names.js";
-import { buildTrackFileCompletionExistsPredicate } from "../download/track-file-completion.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
 import { acquisitionProfileSlot } from "./acquisition-download-command.js";
 import { queueAcquisitionPlan } from "./acquisition-plan-executor.js";
 
-const hasFile = buildTrackFileCompletionExistsPredicate("track", "monitored.library_id");
-const EDITION_TRACKS = `
-  FROM Tracks track
-  JOIN Recordings recording ON recording.id = track.recording_id
-  WHERE track.album_edition_id = monitored.edition_id AND recording.is_video = 0`;
+const EDITION_TRACKS = "FROM TrackLibraryIndex track WHERE track.album_edition_id = monitored.edition_id";
+const HAS_NO_FILE = `NOT EXISTS (
+  SELECT 1 FROM TrackFiles track_file INDEXED BY idx_track_files_audio_completion
+  WHERE track_file.library_id = monitored.library_id
+    AND track_file.track_id = track.track_id
+    AND track_file.file_class = 'audio'
+)`;
 
 type MissingRow = {
   id: number;
@@ -46,9 +47,9 @@ function loadMissingRows(ids: number[]): MissingRow[] {
       library.name AS library_name,
       profile.allowed_source_formats,
       (SELECT COUNT(*) ${EDITION_TRACKS}) AS total_tracks,
-      (SELECT COUNT(*) ${EDITION_TRACKS} AND NOT ${hasFile}) AS missing_tracks,
-      (SELECT COUNT(*) ${EDITION_TRACKS} AND NOT ${hasFile} AND EXISTS (
-        SELECT 1 FROM AcquisitionPlanTracks planned WHERE planned.plan_id = plan.id AND planned.track_id = track.id
+      (SELECT COUNT(*) ${EDITION_TRACKS} AND ${HAS_NO_FILE}) AS missing_tracks,
+      (SELECT COUNT(*) ${EDITION_TRACKS} AND ${HAS_NO_FILE} AND EXISTS (
+        SELECT 1 FROM AcquisitionPlanTracks planned WHERE planned.plan_id = plan.id AND planned.track_id = track.track_id
       )) AS available_tracks,
       queue.id AS queue_id,
       queue.command_id IS NOT NULL AS queue_started
@@ -119,16 +120,7 @@ function toContract(row: MissingRow): MissingEditionContract {
  */
 export function listMissingEditions(options: { limit: number; offset: number }): MissingEditionsResponseContract {
   const editions = db.prepare(`
-    SELECT monitored.id, EXISTS (
-      SELECT 1 FROM TrackLibraryIndex entry
-      WHERE entry.album_edition_id = monitored.edition_id
-        AND NOT EXISTS (
-          SELECT 1 FROM TrackFiles track_file INDEXED BY idx_track_files_audio_completion
-          WHERE track_file.library_id = monitored.library_id
-            AND track_file.track_id = entry.track_id
-            AND track_file.file_class = 'audio'
-        )
-    ) AS missing
+    SELECT monitored.id, EXISTS (SELECT 1 ${EDITION_TRACKS} AND ${HAS_NO_FILE}) AS missing
     FROM Albums album INDEXED BY idx_albums_release_date
     CROSS JOIN AlbumEditions edition ON edition.release_group_id = album.id
     CROSS JOIN LibraryEditions monitored ON monitored.edition_id = edition.id

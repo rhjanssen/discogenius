@@ -44,7 +44,6 @@ function spawnReadWorker(): void {
     workers.splice(workers.indexOf(worker), 1);
     for (const pending of worker.pending.values()) pending.reject(new Error("The read worker stopped"));
   });
-  worker.thread.unref();
   workers.push(worker);
 }
 
@@ -53,8 +52,8 @@ function dispatch(name: ReadName, args: unknown[]): Promise<unknown> {
   const worker = workers.reduce((least, candidate) => candidate.pending.size < least.pending.size ? candidate : least);
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    worker.pending.set(id, { resolve, reject });
     worker.thread.postMessage({ id, name, args } satisfies ReadRequest);
+    worker.pending.set(id, { resolve, reject });
   });
 }
 

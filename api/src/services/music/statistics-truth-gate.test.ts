@@ -599,7 +599,7 @@ test("release statistics stay equal across service, API, cache, projection, and 
   await assertAllTruth("complete stereo import", fixture);
 
   // The same canonical Edition in Spatial creates another exact (Library,
-  // Track) requirement without inflating canonical total/monitored entities.
+  // Track) requirement without inflating monitored entities.
   new selectionModule.LibraryReleaseSelectionService(dbModule.db).selectRelease({
     releaseGroupMbid: fixture.releaseGroupMbid,
     libraryId: library.spatial.id,
@@ -634,7 +634,7 @@ test("release statistics stay equal across service, API, cache, projection, and 
 
   // Unmonitoring one Library preserves Spatial's authoritative order/state and
   // its completion. Unmonitor the remaining Album and Video explicitly, then
-  // unmonitor the Artist; canonical totals and physical file inventory survive.
+  // unmonitor the Artist; the physical file inventory survives.
   const stereoUnmonitor = await albumCommandsModule.AlbumCommandService.setAlbumMonitored(
     fixture.releaseGroupMbid,
     false,

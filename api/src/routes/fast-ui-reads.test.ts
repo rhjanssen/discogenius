@@ -145,7 +145,6 @@ test("seeded scale fixture serves all S1 UI read paths accurately and under 300 
   const stats = await LibraryStatsQueryService.getSnapshot();
   const statsMs = performance.now() - tStats;
   assert.ok(statsMs < 300, `stats took ${statsMs.toFixed(1)}ms`);
-  assert.equal(stats.artists.total, summary.artists);
   assert.equal(stats.artists.monitored, summary.monitoredArtists);
   assert.equal(stats.files?.total, summary.trackFiles);
   assert.deepEqual(readLibraryStats(db), stats);

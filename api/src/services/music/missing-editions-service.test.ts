@@ -70,7 +70,7 @@ before(() => {
 });
 
 test("lists every incomplete monitored edition, newest first, with the reason it is missing", async () => {
-  const { items, hasMore } = await listMissingEditions({ limit: 50, offset: 0 });
+  const { items, hasMore } = listMissingEditions({ limit: 50, offset: 0 });
   assert.deepEqual(
     items.map(({ albumId, missingTracks, availableTracks, reason, error }) => ({ albumId, missingTracks, availableTracks, reason, error })),
     [
@@ -91,7 +91,7 @@ test("pages through the list without skipping or repeating an edition", async ()
   const seen: string[] = [];
   let offset = 0;
   for (let more = true; more;) {
-    const page = await listMissingEditions({ limit: 2, offset });
+    const page = listMissingEditions({ limit: 2, offset });
     seen.push(...page.items.map((item) => item.albumId));
     offset = page.nextOffset;
     more = page.hasMore;
@@ -102,13 +102,13 @@ test("pages through the list without skipping or repeating an edition", async ()
 test("downloads one edition in its own library and leaves what is monitored alone", async () => {
   const monitoring = () => ["LibraryAlbums", "LibraryEditions"].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
   const before = monitoring();
-  const { items } = await listMissingEditions({ limit: 50, offset: 0 });
+  const { items } = listMissingEditions({ limit: 50, offset: 0 });
   const idOf = (albumId: string) => items.find((item) => item.albumId === albumId)!.id;
 
   assert.equal(await downloadMissingEdition(idOf("failed")), true);
   assert.equal(await downloadMissingEdition(idOf("nowhere")), false);
 
-  const after = await listMissingEditions({ limit: 50, offset: 0 });
+  const after = listMissingEditions({ limit: 50, offset: 0 });
   assert.equal(after.items.find((item) => item.albumId === "failed")?.reason, "queued");
   assert.deepEqual(monitoring(), before);
 });
