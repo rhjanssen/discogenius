@@ -2,12 +2,6 @@ import {
     Badge,
     Button,
     Caption1,
-    Dialog,
-    DialogActions,
-    DialogBody,
-    DialogContent,
-    DialogSurface,
-    DialogTitle,
     Spinner,
     Text,
     makeStyles,
@@ -32,6 +26,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { ErrorState } from "@/components/ui/ContentState";
 import { ImportArtistsModal } from "@/components/ui/ImportArtistsModal";
@@ -496,45 +491,22 @@ export const ProvidersSettingsSection = ({
                 </SettingsCard>
             </SettingsSection>
 
-            <Dialog
+            <ConfirmDialog
                 open={disconnectTarget !== null}
-                onOpenChange={(_, data) => {
-                    if (!data.open && !disconnectingProviderId) setDisconnectTarget(null);
+                title={`Disconnect ${disconnectTarget?.name || "provider"}?`}
+                confirm={{ children: disconnectingProviderId ? "Disconnecting…" : "Disconnect" }}
+                busy={disconnectingProviderId !== null}
+                onCancel={() => setDisconnectTarget(null)}
+                onConfirm={() => {
+                    if (disconnectTarget) {
+                        void handleDisconnectProvider(disconnectTarget.id, disconnectTarget.name);
+                    }
                 }}
             >
-                <DialogSurface>
-                    <DialogBody>
-                        <DialogTitle>
-                            Disconnect {disconnectTarget?.name || "provider"}?
-                        </DialogTitle>
-                        <DialogContent>
-                            This removes its saved credentials and disables its availability checks,
-                            previews, imports, and downloads. Existing library files and catalog matches
-                            are kept.
-                        </DialogContent>
-                        <DialogActions>
-                            <Button
-                                appearance="secondary"
-                                disabled={disconnectingProviderId !== null}
-                                onClick={() => setDisconnectTarget(null)}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                appearance="primary"
-                                disabled={!disconnectTarget || disconnectingProviderId !== null}
-                                onClick={() => {
-                                    if (disconnectTarget) {
-                                        void handleDisconnectProvider(disconnectTarget.id, disconnectTarget.name);
-                                    }
-                                }}
-                            >
-                                {disconnectingProviderId ? "Disconnecting…" : "Disconnect"}
-                            </Button>
-                        </DialogActions>
-                    </DialogBody>
-                </DialogSurface>
-            </Dialog>
+                This removes its saved credentials and disables its availability checks,
+                previews, imports, and downloads. Existing library files and catalog matches
+                are kept.
+            </ConfirmDialog>
 
             <ImportArtistsModal
                 open={Boolean(importProviderId)}

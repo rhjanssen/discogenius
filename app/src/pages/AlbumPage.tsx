@@ -10,13 +10,6 @@ import {
   Title1,
   Title2,
   Spinner,
-  Dialog,
-  DialogSurface,
-  DialogBody,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Checkbox,
   makeStyles,
   tokens,
   Tab,
@@ -27,20 +20,12 @@ import { MediaCard } from "@/components/cards/MediaCard";
 import {
   ArrowDownload24Regular,
   Eye24Regular,
-  Tag24Regular,
   MusicNote224Regular,
-  FolderSync24Regular,
   Play24Regular,
   Play24Filled,
   ArrowDownload24Filled,
   Eye24Filled,
-  Tag24Filled,
   MusicNote224Filled,
-  FolderSync24Filled,
-  TagDismiss24Filled,
-  TagDismiss24Regular,
-  Delete24Filled,
-  Delete24Regular,
   bundleIcon
 } from "@fluentui/react-icons";
 import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
@@ -88,12 +73,7 @@ import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import { DetailActions, type DetailAction } from "@/components/media/DetailActions";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { getAlbumMonitorActionPresentation } from "@/pages/album/albumMonitorAction";
-import {
-  RenamePreviewDialog,
-  RetagPreviewDialog,
-  type RenamePreviewItem,
-  type RetagPreviewItem,
-} from "@/components/mediafiles/FileMaintenanceDialogs";
+import { useFileActions } from "@/components/mediafiles/useFileActions";
 import {
   EditionsSummaryBar,
 } from "@/pages/album/EditionsSummaryBar";
@@ -107,11 +87,7 @@ import {
 
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
-const Tag24 = bundleIcon(Tag24Filled, Tag24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
-const FolderSync24 = bundleIcon(FolderSync24Filled, FolderSync24Regular);
-const TagDismiss24 = bundleIcon(TagDismiss24Filled, TagDismiss24Regular);
-const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const Play24 = bundleIcon(Play24Filled, Play24Regular);
 
 function albumAssociatedVideoElementId(videoId: string): string {
@@ -399,17 +375,6 @@ const AlbumPage = () => {
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   // Same carousel/grid preference as the artist page video list.
   const [videoViewMode] = useState<ArtistViewMode>(() => readArtistViewMode());
-  const [renamePreviewOpen, setRenamePreviewOpen] = useState(false);
-  const [renamePreviewItems, setRenamePreviewItems] = useState<RenamePreviewItem[]>([]);
-  const [renameApplying, setRenameApplying] = useState(false);
-  const [retagPreviewOpen, setRetagPreviewOpen] = useState(false);
-  const [retagPreviewItems, setRetagPreviewItems] = useState<RetagPreviewItem[]>([]);
-  const [retagApplying, setRetagApplying] = useState(false);
-  const [deleteFilesOpen, setDeleteFilesOpen] = useState(false);
-  const [deleteFilesUnmonitor, setDeleteFilesUnmonitor] = useState(false);
-  const [deleteFilesApplying, setDeleteFilesApplying] = useState(false);
-  const [stripTagsOpen, setStripTagsOpen] = useState(false);
-  const [stripTagsApplying, setStripTagsApplying] = useState(false);
   const [pendingSelectionKey, setPendingSelectionKey] = useState<string | null>(null);
   const [editionsDialogOpen, setEditionsDialogOpen] = useState(false);
   const handledTrackScrollKeyRef = useRef<string | null>(null);
@@ -1152,138 +1117,10 @@ const AlbumPage = () => {
     void handleDownloadAlbum('stereo');
   };
 
-  const openRenamePreview = async () => {
-    if (!albumId) return;
-    setRenameApplying(true);
-    try {
-      const response = await api.getLibraryRenamePreview({ albumId, editionId: activeTabEditionId ?? undefined, limit: 1000 }) as { items: RenamePreviewItem[] };
-      const items = response.items.filter((item) => item.missing || item.conflict || item.needs_rename || item.drop_duplicate);
-      setRenamePreviewItems(items);
-      setRenamePreviewOpen(true);
-    } catch (error) {
-      toast({
-        title: "Rename preview failed",
-        description: error instanceof Error ? error.message : "Could not load the album rename preview.",
-        variant: "destructive",
-      });
-    } finally {
-      setRenameApplying(false);
-    }
-  };
-
-  const handleApplyRenames = async (ids: number[]) => {
-    if (!albumId) return;
-    setRenameApplying(true);
-    try {
-      const result: any = await api.applyLibraryRenames(ids.length > 0 ? { ids } : { applyAll: true, albumId, editionId: activeTabEditionId ?? undefined });
-      toast({
-        title: "Rename queued",
-        description: result?.message || "Queued album file renaming.",
-      });
-      setRenamePreviewOpen(false);
-      dispatchActivityRefresh();
-      dispatchLibraryUpdated();
-    } catch (error) {
-      toast({
-        title: "Failed to queue rename",
-        description: error instanceof Error ? error.message : "Could not queue album file renaming.",
-        variant: "destructive",
-      });
-    } finally {
-      setRenameApplying(false);
-    }
-  };
-
-  const openRetagPreview = async () => {
-    if (!albumId) return;
-    setRetagApplying(true);
-    try {
-      const response = await api.getRetagPreview({ albumId, editionId: activeTabEditionId ?? undefined, limit: 1000 }) as { items: RetagPreviewItem[] };
-      setRetagPreviewItems(response.items);
-      setRetagPreviewOpen(true);
-    } catch (error) {
-      toast({
-        title: "Retag preview failed",
-        description: error instanceof Error ? error.message : "Could not load the album retag preview.",
-        variant: "destructive",
-      });
-    } finally {
-      setRetagApplying(false);
-    }
-  };
-
-  const handleApplyRetags = async (ids: number[]) => {
-    if (!albumId) return;
-    setRetagApplying(true);
-    try {
-      const result: any = await api.applyRetags(ids.length > 0 ? { ids } : { applyAll: true, albumId, editionId: activeTabEditionId ?? undefined });
-      toast({
-        title: "Retag queued",
-        description: result?.message || "Queued album metadata tag writing.",
-      });
-      setRetagPreviewOpen(false);
-      dispatchActivityRefresh();
-      dispatchLibraryUpdated();
-    } catch (error) {
-      toast({
-        title: "Failed to queue retag",
-        description: error instanceof Error ? error.message : "Could not queue album metadata tag writing.",
-        variant: "destructive",
-      });
-    } finally {
-      setRetagApplying(false);
-    }
-  };
-
-  const handleDeleteAlbumFiles = async () => {
-    if (!albumId) return;
-    setDeleteFilesApplying(true);
-    try {
-      const result: any = await api.deleteAlbumFiles(albumId, {
-        unmonitor: deleteFilesUnmonitor,
-        allLibraries: true,
-      });
-      toast({
-        title: "Album files deleted",
-        description: `Removed ${result?.deleted ?? 0} file(s)${result?.unmonitored ? " and unmonitored the album" : ""}.`,
-      });
-      setDeleteFilesOpen(false);
-      setDeleteFilesUnmonitor(false);
-      await refetch();
-      dispatchLibraryUpdated();
-      dispatchActivityRefresh();
-    } catch (error) {
-      toast({
-        title: "Failed to delete album files",
-        description: error instanceof Error ? error.message : "Could not delete album files.",
-        variant: "destructive",
-      });
-    } finally {
-      setDeleteFilesApplying(false);
-    }
-  };
-
-  const handleStripAlbumTags = async () => {
-    if (!albumId) return;
-    setStripTagsApplying(true);
-    try {
-      const result: any = await api.stripTags({ applyAll: true, albumId });
-      toast({
-        title: "Strip tags queued",
-        description: result?.message || "Queued removing embedded tags from album files.",
-      });
-      setStripTagsOpen(false);
-      dispatchActivityRefresh();
-    } catch (error) {
-      toast({
-        title: "Failed to queue strip tags",
-        description: error instanceof Error ? error.message : "Could not queue strip tags.",
-        variant: "destructive",
-      });
-    } finally {
-      setStripTagsApplying(false);
-    }
-  };
+  const fileActions = useFileActions(
+    { kind: "album", id: albumId, name: album?.title, editionId: activeTabEditionId ?? undefined },
+    refetch,
+  );
 
   const actions: DetailAction[] = [
     {
@@ -1310,10 +1147,7 @@ const AlbumPage = () => {
       { key: "download-stereo", label: "Download stereo only", icon: <ArrowDownload24 />, disabled: downloadingAlbum, onClick: () => handleDownloadAlbum("stereo") },
       { key: "download-spatial", label: "Download spatial only", icon: <ArrowDownload24 />, disabled: downloadingAlbum, onClick: () => handleDownloadAlbum("spatial") },
     ] : []),
-    { key: "rename-files", label: renameApplying ? "Loading rename..." : "Rename files...", icon: <FolderSync24 />, disabled: renameApplying, onClick: openRenamePreview },
-    { key: "retag-files", label: retagApplying ? "Loading tags..." : "Write tags...", icon: <Tag24 />, disabled: retagApplying, onClick: openRetagPreview },
-    { key: "strip-tags", label: "Strip tags...", icon: <TagDismiss24 />, disabled: stripTagsApplying, onClick: () => setStripTagsOpen(true) },
-    { key: "delete-files", label: "Delete files...", icon: <Delete24 />, disabled: deleteFilesApplying, onClick: () => setDeleteFilesOpen(true) },
+    ...fileActions.actions,
   ];
 
   const hasCoverFile = (album?.files || []).some(
@@ -1372,88 +1206,7 @@ const AlbumPage = () => {
 
   return (
     <div className={styles.container}>
-        <RenamePreviewDialog
-          open={renamePreviewOpen}
-          items={renamePreviewItems}
-          applying={renameApplying}
-          title="Preview Album Rename"
-          onOpenChange={setRenamePreviewOpen}
-          onApply={handleApplyRenames}
-        />
-        <RetagPreviewDialog
-          open={retagPreviewOpen}
-          items={retagPreviewItems}
-          applying={retagApplying}
-          title="Write Album Tags"
-          onOpenChange={setRetagPreviewOpen}
-          onApply={handleApplyRetags}
-        />
-        <Dialog
-          open={deleteFilesOpen}
-          onOpenChange={(_, data) => {
-            if (!data.open && !deleteFilesApplying) {
-              setDeleteFilesOpen(false);
-              setDeleteFilesUnmonitor(false);
-            }
-          }}
-        >
-          <DialogSurface>
-            <DialogBody>
-              <DialogTitle>Delete album files</DialogTitle>
-              <DialogContent>
-                Delete imported library files for <strong>{album?.title || "this album"}</strong> from disk
-                and remove them from Discogenius tracking. Catalog metadata is kept.
-                <div style={{ marginTop: 12 }}>
-                  <Checkbox
-                    checked={deleteFilesUnmonitor}
-                    onChange={(_, data) => setDeleteFilesUnmonitor(Boolean(data.checked))}
-                    label="Also unmonitor this album"
-                  />
-                </div>
-              </DialogContent>
-              <DialogActions>
-                <Button
-                  appearance="secondary"
-                  disabled={deleteFilesApplying}
-                  onClick={() => {
-                    setDeleteFilesOpen(false);
-                    setDeleteFilesUnmonitor(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button appearance="primary" disabled={deleteFilesApplying} onClick={() => void handleDeleteAlbumFiles()}>
-                  {deleteFilesApplying ? "Deleting…" : "Delete files"}
-                </Button>
-              </DialogActions>
-            </DialogBody>
-          </DialogSurface>
-        </Dialog>
-        <Dialog
-          open={stripTagsOpen}
-          onOpenChange={(_, data) => {
-            if (!data.open && !stripTagsApplying) setStripTagsOpen(false);
-          }}
-        >
-          <DialogSurface>
-            <DialogBody>
-              <DialogTitle>Strip tags</DialogTitle>
-              <DialogContent>
-                Remove embedded metadata tags from imported audio files for{" "}
-                <strong>{album?.title || "this album"}</strong>. Files stay on disk; catalog data is unchanged.
-                Use Write Tags afterward if you want Discogenius metadata rewritten.
-              </DialogContent>
-              <DialogActions>
-                <Button appearance="secondary" disabled={stripTagsApplying} onClick={() => setStripTagsOpen(false)}>
-                  Cancel
-                </Button>
-                <Button appearance="primary" disabled={stripTagsApplying} onClick={() => void handleStripAlbumTags()}>
-                  {stripTagsApplying ? "Queueing…" : "Strip tags"}
-                </Button>
-              </DialogActions>
-            </DialogBody>
-          </DialogSurface>
-        </Dialog>
+        {fileActions.dialogs}
         <DetailHeader
           artwork={
             <DetailArtwork
