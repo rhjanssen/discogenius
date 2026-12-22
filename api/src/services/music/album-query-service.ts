@@ -1,5 +1,5 @@
 import { db } from "../../database.js";
-import { getReleaseGroupDownloadStatsMap, getAlbumLocalQualitiesMap } from "../download/download-state.js";
+import { downloadedAlbumIdsQuery, getReleaseGroupDownloadStatsMap, getAlbumLocalQualitiesMap } from "../download/download-state.js";
 import {
     MusicBrainzReleaseGroupReadService,
     normalizeMusicBrainzReleaseGroupAlbum,
@@ -33,52 +33,10 @@ function selectedProviderAlbumExpressionForFilter(libraryFilter: string): string
     return "COALESCE(stereo.selected_provider_id, spatial.selected_provider_id)";
 }
 
-function getFullyDownloadedReleaseGroupMbids(libraryFilter: string): string[] {
-    // Start from existing files, not from every missing track in the catalog.
-    // The former stays proportional to the user's library; the old nested
-    // NOT-EXISTS predicate walked millions of Tracks once per candidate album
-    // and could wedge the API for minutes when filtering for Not Downloaded.
-    const libraryClassPredicate = libraryFilter === "spatial"
-        ? `AND EXISTS (
-            SELECT 1
-            FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-            WHERE allowed.value = 'spatial'
-          )`
-        : libraryFilter === "stereo"
-            ? `AND NOT EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              )`
-            : "";
-    const candidates = db.prepare(`
-      SELECT DISTINCT release_group.mbid AS release_group_mbid
-      FROM TrackFiles library_file
-      JOIN Libraries library
-        ON library.id = library_file.library_id
-       AND library.enabled = 1
-      JOIN quality_profiles quality_profile
-        ON quality_profile.id = library.quality_profile_id
-      JOIN LibraryEditions library_release
-        ON library_release.library_id = library_file.library_id
-       AND library_release.edition_id = library_file.album_edition_id
-      JOIN AlbumEditions release
-        ON release.id = library_release.edition_id
-      JOIN Albums release_group
-        ON release_group.id = release.release_group_id
-      WHERE library_file.file_type = 'track'
-        ${libraryClassPredicate}
-    `).all() as Array<{ release_group_mbid: string }>;
-    if (candidates.length === 0) return [];
-
-    const slot = libraryFilter === "spatial" ? "spatial" : libraryFilter === "stereo" ? "stereo" : null;
-    const stats = getReleaseGroupDownloadStatsMap(
-        candidates.map((row) => row.release_group_mbid),
-        slot,
-    );
-    return candidates
-        .map((row) => String(row.release_group_mbid))
-        .filter((mbid) => stats.get(mbid)?.isDownloaded === true);
+/** Keeps only the downloaded albums, or only the others. */
+function downloadedCondition(albumAlias: string, downloaded: boolean, libraryFilter: string): { sql: string; params: number[] } {
+    const albums = downloadedAlbumIdsQuery(libraryFilter === "spatial" || libraryFilter === "stereo" ? libraryFilter : null);
+    return { sql: `${albumAlias}.id ${downloaded ? "IN" : "NOT IN"} (${albums.sql})`, params: albums.params };
 }
 
 function sanitizeQualityTag(value: string | null | undefined, includeSpatial: boolean): string {
@@ -424,15 +382,10 @@ export class AlbumQueryService {
         }
 
         if (downloadedFilter !== undefined) {
-            const downloadedReleaseGroupMbids = getFullyDownloadedReleaseGroupMbids(libraryFilter);
-            if (downloadedReleaseGroupMbids.length === 0) {
-                if (downloadedFilter) where.push("0 = 1");
-            } else {
-                const marks = downloadedReleaseGroupMbids.map(() => "?").join(", ");
-                where.push(`rg.mbid ${downloadedFilter ? "IN" : "NOT IN"} (${marks})`);
-                params.push(...downloadedReleaseGroupMbids);
-                countParams.push(...downloadedReleaseGroupMbids);
-            }
+            const condition = downloadedCondition("rg", downloadedFilter, libraryFilter);
+            where.push(condition.sql);
+            params.push(...condition.params);
+            countParams.push(...condition.params);
         }
 
         if (libraryFilter === "spatial") {
@@ -593,15 +546,10 @@ export class AlbumQueryService {
         }
 
         if (input.downloaded !== undefined) {
-            const downloadedReleaseGroupMbids = getFullyDownloadedReleaseGroupMbids(libraryFilter);
-            if (downloadedReleaseGroupMbids.length === 0) {
-                if (input.downloaded) where.push("0 = 1");
-            } else {
-                const marks = downloadedReleaseGroupMbids.map(() => "?").join(", ");
-                where.push(`album.mbid ${input.downloaded ? "IN" : "NOT IN"} (${marks})`);
-                params.push(...downloadedReleaseGroupMbids);
-                countParams.push(...downloadedReleaseGroupMbids);
-            }
+            const condition = downloadedCondition("album", input.downloaded, libraryFilter);
+            where.push(condition.sql);
+            params.push(...condition.params);
+            countParams.push(...condition.params);
         }
 
         if (input.locked === true) {

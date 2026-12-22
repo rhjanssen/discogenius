@@ -20,6 +20,7 @@ before(async () => {
 
 beforeEach(() => {
   const { db } = dbModule;
+  db.prepare("DELETE FROM TrackFiles").run();
   db.prepare("DELETE FROM AcquisitionPlanTracks").run();
   db.prepare("DELETE FROM AcquisitionPlanSources").run();
   // Release the deferred plan reference before its rows go.
@@ -469,4 +470,33 @@ test("album substring search preserves title, artist, punctuation, short terms a
   assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).total, 1);
   db.prepare("DELETE FROM Albums WHERE mbid = 'blood-live'").run();
   assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).total, 0);
+});
+
+test("the downloaded filter wants a file for every track in every audio library", () => {
+  const { db } = dbModule;
+  const seed = (mbid: string) => seedAlbum({
+    mbid, title: mbid, stereoProvider: "tidal", stereoQuality: "LOSSLESS", spatialProvider: "tidal", spatialQuality: "DOLBY_ATMOS",
+  });
+  seed("complete");
+  seed("one-library");
+  seed("no-files");
+  const addFiles = db.prepare(`
+    INSERT INTO TrackFiles (file_path, relative_path, library_root, filename, extension, file_type, file_class, library_id, album_edition_id, track_id)
+    SELECT library.name || '/' || edition.release_group_mbid, 'x', 'music', 'x.flac', 'flac', 'track', 'audio', library.id, edition.id, track.id
+    FROM LibraryEditions monitored
+    JOIN Libraries library ON library.id = monitored.library_id
+    JOIN AlbumEditions edition ON edition.id = monitored.edition_id
+    JOIN Tracks track ON track.album_edition_id = edition.id
+    WHERE edition.release_group_mbid = ? AND library.name LIKE ?
+  `);
+  assert.equal(addFiles.run("complete", "%").changes, 2);
+  assert.equal(addFiles.run("one-library", "%Nonspatial").changes, 1);
+
+  const list = (input: { downloaded: boolean; monitored?: boolean; libraryFilter?: "stereo" | "spatial" }) =>
+    albumQueryModule.AlbumQueryService.listAlbums({ limit: 10, offset: 0, ...input }).items.map((album) => album.id).sort();
+  for (const monitored of [true, undefined]) {
+    assert.deepEqual(list({ monitored, downloaded: true }), ["complete"]);
+    assert.deepEqual(list({ monitored, downloaded: false }), ["no-files", "one-library"]);
+    assert.deepEqual(list({ monitored, downloaded: true, libraryFilter: "stereo" }), ["complete", "one-library"]);
+  }
 });
