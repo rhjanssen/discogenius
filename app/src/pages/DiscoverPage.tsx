@@ -53,19 +53,19 @@ const useStyles = makeStyles({
   },
 });
 
-/** Refreshes the page's own marks and the rest of the app after an add. */
-function useAdd<Item extends { mbid: string }>(add: (item: Item) => Promise<unknown>, title: (item: Item) => string) {
+/** Refreshes the page's own marks and the rest of the app after a change. */
+function useLibraryChange<Item extends { mbid: string }>(change: (item: Item) => Promise<unknown>, title: (item: Item) => string) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: add,
+    mutationFn: change,
     onSuccess: (_, item) => {
       toast({ title: title(item) });
       dispatchLibraryUpdated();
       dispatchActivityRefresh();
       return queryClient.invalidateQueries({ queryKey: [DISCOVER_KEY] });
     },
-    onError: (error) => toast({ title: "Could not add this", description: error.message, variant: "destructive" }),
+    onError: (error) => toast({ title: "Could not change this", description: error.message, variant: "destructive" }),
   });
 }
 
@@ -93,9 +93,9 @@ type AlbumRowProps = {
 function AlbumRow({ title, description, albums, canMonitor = false }: AlbumRowProps) {
   const gridStyles = useGridStyles();
   const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
-  const monitor = useAdd<DiscoverAlbumContract>(
-    (album) => api.monitorAlbum(album.mbid, { allLibraries: true }),
-    (album) => `${album.title} is now monitored`,
+  const monitor = useLibraryChange<DiscoverAlbumContract>(
+    (album) => api.monitorAlbum(album.mbid, { allLibraries: true }, !album.monitored),
+    (album) => `${album.title} is ${album.monitored ? "no longer" : "now"} monitored`,
   );
   if (!albums?.length) return null;
   return (
@@ -111,8 +111,7 @@ function AlbumRow({ title, description, albums, canMonitor = false }: AlbumRowPr
             subtitle={[album.artistName, album.releaseDate].filter(Boolean).join(" · ")}
             placeholder={<MusicNote224Regular />}
             monitored={album.monitored}
-            monitoringLocked={album.monitored || (monitor.isPending && monitor.variables.mbid === album.mbid)}
-            onMonitorToggle={canMonitor ? () => monitor.mutate(album) : undefined}
+            onMonitorToggle={canMonitor || album.monitored ? () => monitor.mutate(album) : undefined}
           />
         ))}
       </div>
@@ -122,7 +121,7 @@ function AlbumRow({ title, description, albums, canMonitor = false }: AlbumRowPr
 
 function PopularArtists({ artists }: { artists: DiscoverArtistContract[] | null }) {
   const styles = useStyles();
-  const follow = useAdd<DiscoverArtistContract>(
+  const follow = useLibraryChange<DiscoverArtistContract>(
     (artist) => api.monitorArtist(artist.mbid, AUTOMATIC_ARTIST_LIBRARY_SCOPE, artist.name),
     (artist) => `${artist.name} is now monitored`,
   );
