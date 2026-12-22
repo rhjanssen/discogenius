@@ -5,6 +5,7 @@ import * as mm from "music-metadata";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { Config } from "../config/config.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "../mediafiles/import-discovery.js";
+import { isReservedLibraryDirectory } from "../mediafiles/library-paths.js";
 import { isMediaRewriteTemporaryName } from "../mediafiles/media-file-rewrite.js";
 import { persistRootReviewCandidates } from "../mediafiles/library-scan-root-review.js";
 import { reconcileInventorySidecar } from "../mediafiles/inventory-sidecars.js";
@@ -14,8 +15,6 @@ import { CommandContinuation } from "./command-continuation.js";
 import type { RootInventoryCheckpoint } from "./command-bodies.js";
 import type { CommandModelOf } from "./command-model.js";
 import type { CommandHandlerContext } from "./handlers/handler-context.js";
-
-const excludedDirectories = new Set([".zfs", ".git", ".vs", ".appledouble", "$recycle.bin", "system volume information", "@eadir"]);
 
 function within(directory: string, root: string): boolean {
     const relative = path.relative(root, directory);
@@ -147,7 +146,7 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
             assertDirectory(next.directory, root.path, identity, state.rootIdentities?.[next.root]);
             const files: string[] = [];
             for (const entry of entries) {
-                if (entry.isDirectory() && !excludedDirectories.has(entry.name.toLowerCase())) {
+                if (entry.isDirectory() && !isReservedLibraryDirectory(entry.name)) {
                     const directory = path.join(next.directory, entry.name);
                     if (!roots.some(other => other.path === directory)) state.pending.push({ root: next.root, directory });
                 } else if (entry.isFile()) files.push(entry.name);

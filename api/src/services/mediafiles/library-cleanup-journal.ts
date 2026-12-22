@@ -6,6 +6,7 @@ import { Config } from "../config/config.js";
 import { scanConfigRevision } from "../commands/scan-config-revision.js";
 import type { RescanFoldersCommand, RootInventoryCheckpoint, ScanWorkCheckpoint } from "../commands/command-bodies.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
+import { isReservedLibraryDirectory } from "./library-paths.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { moveFileNoOverwrite } from "./path-utils.js";
 import { inspectInventorySidecar } from "./inventory-sidecars.js";
@@ -93,9 +94,8 @@ export class LibraryCleanupJournal {
     static async prepare(options: { inventoryCommandId: number; filePath: string; rootPath: string; discardReviewId?: number;
         expectedSourceIdentity?:string;assertOwner?:()=>void }): Promise<string> {
         const source = path.resolve(options.filePath), root = path.resolve(options.rootPath);
-        const reserved = new Set([".zfs",".git",".vs",".appledouble","$recycle.bin","system volume information","@eadir"]);
         if (isMediaRewriteTemporaryName(path.basename(source)) || path.relative(root,source).split(path.sep)
-            .slice(0,-1).some(part=>reserved.has(part.toLowerCase()))) throw new Error("Cleanup cannot remove reserved or active rewrite paths");
+            .slice(0,-1).some(isReservedLibraryDirectory)) throw new Error("Cleanup cannot remove reserved or active rewrite paths");
         const rootWitness = this.inventoryWitness(options.inventoryCommandId,root);
         const reviewed = review(source);
         if (options.discardReviewId !== undefined && (!Number.isSafeInteger(options.discardReviewId) || options.discardReviewId < 1
