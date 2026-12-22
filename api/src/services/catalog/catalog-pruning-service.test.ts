@@ -11,7 +11,7 @@ import {
 const { tempDir } = prepareActiveSchemaEnv("catalog-pruning");
 const { db, dbModule } = await openActiveSchemaDb();
 const { VARIOUS_ARTISTS_MBID } = await import("../mediafiles/audio-tag-service.js");
-const { pruneUnreferencedCatalog } = await import("./catalog-pruning-service.js");
+const { pruneUnreferencedCatalog, compactWithoutUnusedCatalog } = await import("./catalog-pruning-service.js");
 const { updateConfig } = await import("../config/config.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
@@ -77,7 +77,7 @@ function seedAlbumWithTrack(input: {
   return { artistId: artist.id, albumId: album.id, editionId: edition.id, recordingId: recording.id, trackId: track.id };
 }
 
-test("pruneUnreferencedCatalog removes unselected plans, VA & unmonitored catalogs, excluded editions, orphan recordings & artists while keeping library & file-backed rows", async () => {
+function seedCatalogue() {
   const libId = stereoLibraryId();
 
   // 1. Monitored artist + monitored album (MUST BE KEPT)
@@ -204,6 +204,11 @@ test("pruneUnreferencedCatalog removes unselected plans, VA & unmonitored catalo
     INSERT INTO Recordings (mbid, title, is_video) VALUES ('rec-video-keep', 'Official Video', 1)
   `).run();
 
+  return { keptPlan, monitored, excludedOwned, vaComp, unmonitored, fileBacked, activeCollab, userExcluded };
+}
+
+test("pruneUnreferencedCatalog removes unselected plans, VA & unmonitored catalogs, excluded editions, orphan recordings & artists while keeping library & file-backed rows", async () => {
+  const { keptPlan, monitored, excludedOwned, vaComp, unmonitored, fileBacked, activeCollab, userExcluded } = seedCatalogue();
   const summary = await pruneUnreferencedCatalog();
   assert.equal(summary.timedOut, false);
   assert.equal(summary.acquisitionPlansPruned, 1, "unselected VA plan pruned");
@@ -257,24 +262,60 @@ test("pruneUnreferencedCatalog preserves unselected plans referenced by Download
   assert.ok(db.prepare("SELECT 1 FROM AcquisitionPlans WHERE id = ?").get(plan.id));
 });
 
-test("pruneUnreferencedCatalog respects per-pass bounds and timeout", async () => {
-  for (let i = 0; i < 4; i += 1) {
-    seedAlbumWithTrack({
-      artistMbid: `7777777${i}-7777-4777-8777-777777777777`,
-      artistName: `Orphan Artist ${i}`,
-      albumMbid: `rg-orphan-${i}`,
-      albumTitle: `Orphan Album ${i}`,
-      editionMbid: `ed-orphan-${i}`,
-      recordingMbid: `rec-orphan-${i}`,
-      trackMbid: `trk-orphan-${i}`,
-    });
+/** Every row and every definition, apart from times and the shadow tables of the search indexes. */
+function snapshot() {
+  const schema = db.prepare("SELECT name, type, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
+    .all() as Array<{ name: string; type: string; sql: string | null }>;
+  const tables = schema.filter((row) => row.type === "table" && !/Search(_|$)|^commands$|^config$/.test(row.name));
+  return {
+    schema: schema.filter((row) => !/Search/i.test(row.name)).map((row) => row.sql?.replace(/^CREATE TABLE "(\w+)"/, "CREATE TABLE $1")),
+    rows: tables.map(({ name }) => [name, (db.prepare(`SELECT * FROM "${name}" ORDER BY 1, 2`).all() as Array<Record<string, unknown>>)
+      .map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !/_at$/.test(column))))]),
+    search: db.prepare("SELECT rowid, entity_type, title FROM CatalogSearch ORDER BY rowid").all(),
+  };
+}
+
+test("removing a backlog at once leaves the same database as removing row by row", async () => {
+  const start = () => {
+    resetActiveSchemaRows(db);
+    db.prepare("DELETE FROM sqlite_sequence").run();
+    seedCatalogue();
+  };
+  start();
+  await pruneUnreferencedCatalog();
+  const expected = snapshot();
+
+  start();
+  const highestTrack = db.prepare("SELECT MAX(id) FROM Tracks").pluck().get() as number;
+  const bounded = await pruneUnreferencedCatalog({ maxRowsPerStage: 1 });
+  assert.equal(bounded.backlog, true);
+  assert.equal(bounded.albumsPruned, 0, "a backlog is not started row by row");
+  assert.equal(await compactWithoutUnusedCatalog(), null, "a small number is left to housekeeping");
+
+  start();
+  assert.equal(await compactWithoutUnusedCatalog(1), 2);
+  assert.deepEqual(snapshot(), expected);
+  assert.deepEqual(db.pragma("foreign_key_check"), []);
+  assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+
+  const next = seedAlbumWithTrack({
+    artistMbid: "later", artistName: "Later", albumMbid: "later", albumTitle: "Later",
+    editionMbid: "later", recordingMbid: "later", trackMbid: "later",
+  });
+  assert.ok(next.trackId > highestTrack, "the id of a deleted track is not used again");
+  assert.ok(db.prepare("SELECT 1 FROM CatalogSearch WHERE entity_type = 'album' AND title = 'Later'").get(), "the copied tables keep their triggers");
+});
+
+test("many unused artists alone are a reason to compact", async () => {
+  for (const name of ["One", "Two", "Three"]) {
+    db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(`alone-${name}`, name);
   }
+  assert.equal(await compactWithoutUnusedCatalog(2), 0);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM ArtistMetadata WHERE mbid LIKE 'alone-%'").pluck().get(), 0);
+});
 
-  const bounded = await pruneUnreferencedCatalog({ maxAlbumsPerPass: 2, maxRecordingsPerPass: 1, maxArtistsPerPass: 1 });
-  assert.equal(bounded.albumsPruned, 2);
-  assert.equal(bounded.recordingsPruned, 1);
-  assert.equal(bounded.artistsPruned, 1);
-
+test("a pass that is out of time deletes nothing", async () => {
+  seedCatalogue();
   const timedOut = await pruneUnreferencedCatalog({ isTimedOut: () => true });
   assert.equal(timedOut.timedOut, true);
   assert.equal(timedOut.albumsPruned, 0);

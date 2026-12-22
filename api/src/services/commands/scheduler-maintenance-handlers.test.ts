@@ -107,3 +107,35 @@ test("scoped artwork reapply reconciles only the named artists", async () => {
   assert.deepEqual(events,["artist-b","artist-a"],"no library-wide pass and each artist once");
   assert.match(String(progress.at(-1)?.description),/reconciled 2 library metadata file\(s\), 0 failed/);
 });
+
+test("CompactDatabase removes a large catalog nobody follows, and says so", async () => {
+  dbModule.initDatabase();
+  const { db } = dbModule;
+  const { CommandNames, CommandQueueManager } = await import("./command-queue-manager.js");
+  const { CommandTrigger } = await import("./command-trigger.js");
+  db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'followed', 'Bastille'), (2, 'other', 'Someone else')").run();
+  const libraryId = db.prepare("SELECT MIN(id) FROM Libraries").pluck().get();
+  db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) VALUES (?, 1, 'all')").run(libraryId);
+  const addAlbum = db.prepare("INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type) VALUES (?, ?, ?, 'Album', 'Album')");
+  addAlbum.run("kept", 1, "followed");
+  for (let start = 0; start < 5_100; start += 300) {
+    db.transaction(() => { for (let index = start; index < start + 300; index++) addAlbum.run(`unused-${index}`, 2, "other"); })();
+  }
+
+  const compact = async (trigger: number) => {
+    const id = CommandQueueManager.push(CommandNames.CompactDatabase, {}, undefined, 0, trigger);
+    const job = CommandQueueManager.claimForExecution(id, "compact-owner", 60_000)!;
+    let description = "";
+    await maintenanceModule.runLowCouplingMaintenanceJob(job, {
+      updateCommandDescription: (update: { description?: string }) => { description = String(update.description ?? description); },
+    } as never);
+    assert.equal(CommandQueueManager.complete(id, "compact-owner"), true, "the claim survives the rewrite");
+    return description;
+  };
+
+  assert.match(await compact(CommandTrigger.Scheduled), /Removed 5100 albums of artists you do not follow/);
+  assert.deepEqual(db.prepare("SELECT mbid FROM Albums").pluck().all(), ["kept"]);
+  assert.deepEqual(db.prepare("SELECT name FROM ArtistMetadata").pluck().all(), ["Bastille"]);
+  assert.equal(await compact(CommandTrigger.Scheduled), "Too little free space to compact");
+  assert.match(await compact(CommandTrigger.Manual), /^Database compacted from [\d.]+ GB to [\d.]+ GB$/);
+});
