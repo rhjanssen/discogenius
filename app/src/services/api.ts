@@ -9,6 +9,7 @@ import {
 import { parseMissingEditionsResponseContract, type MissingEditionsResponseContract } from '@contracts/wanted';
 import { parseAuthStatusContract } from '@contracts/auth';
 import type { AppReleaseInfoContract } from '@contracts/release';
+import { parseTrackFileLyricsContract, type TrackFileLyricsContract } from '@contracts/lyrics';
 import { parseFileHistoryResponseContract, type FileHistoryResponseContract } from '@contracts/history';
 import { parseAppReleaseInfoContract } from '@contracts/release';
 import type {
@@ -1267,6 +1268,10 @@ class ApiClient {
       throw new Error("The provider returned an empty video preview URL.");
     }
     return url.startsWith("http") ? url : `${this.baseUrl}${url}`;
+  }
+
+  getFileLyrics(fileId: number): Promise<TrackFileLyricsContract> {
+    return this.request(`/v1/mediaFile/${fileId}/lyrics`, {}, parseTrackFileLyricsContract);
   }
 
   async getFileContent(filePath: string): Promise<string> {

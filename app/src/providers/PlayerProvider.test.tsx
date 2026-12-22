@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrackListItem } from "@/types/track-list";
@@ -60,6 +61,41 @@ describe("PlayerProvider", () => {
     fireEvent.ended(container.querySelector("audio")!);
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("nothing"));
     expect(screen.queryByRole("region", { name: "Player" })).not.toBeInTheDocument();
+  });
+
+  it("shows the lyrics at the position of the song, moves to a line and plays on from the list", async () => {
+    vi.spyOn(api, "getFileLyrics").mockImplementation(async (fileId) => (fileId === 2
+      ? { synchronized: true, lines: [{ time: 10, text: "Verse" }, { time: 30, text: "Chorus" }] }
+      : { synchronized: false, lines: [] }));
+    const { container } = render(
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
+      </FluentProvider>,
+    );
+    fireEvent.click(screen.getByText("Play the second song"));
+    const player = await screen.findByRole("region", { name: "Player" });
+    const audio = container.querySelector("audio")!;
+    fireEvent.click(within(player).getByRole("button", { name: "Lyrics" }));
+    const verse = await within(player).findByRole("button", { name: "Verse" });
+    const chorus = within(player).getByRole("button", { name: "Chorus" });
+    expect(verse).not.toHaveAttribute("aria-current");
+
+    audio.currentTime = 12;
+    fireEvent.timeUpdate(audio);
+    expect(verse).toHaveAttribute("aria-current", "true");
+    fireEvent.click(chorus);
+    expect(audio.currentTime).toBe(30);
+    expect(chorus).toHaveAttribute("aria-current", "true");
+
+    fireEvent.click(within(player).getByRole("button", { name: "Up next" }));
+    expect(chorus).not.toBeInTheDocument();
+    fireEvent.click(within(player).getByRole("button", { name: /Song 3/ }));
+    await waitFor(() => expect(audioSource(container)).toContain("/mediaFile/stream/3"));
+    expect(within(player).getByText("This is the last song of the list.")).toBeInTheDocument();
+    fireEvent.click(within(player).getByRole("button", { name: "Lyrics" }));
+    expect(await within(player).findByText("This song has no lyrics.")).toBeInTheDocument();
   });
 
   it("keeps the old list until the new song plays, and does not drop that song when the old one ends", async () => {

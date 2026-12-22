@@ -76,6 +76,25 @@ export function classifyLyricsForSidecar(lyrics: {
   };
 }
 
+const LRC_TIMES = /^\s*((?:\[\d{1,3}:[0-5]\d(?:[.:]\d{1,3})?\])+)(.*)$/u;
+const LRC_TIME = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/gu;
+const LRC_WORD_TIME = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/gu;
+
+/** The lines to show, in playing order. A line with several times is repeated; LRC metadata tags are left out. */
+export function lyricLines(lyrics: ClassifiedLyrics): Array<{ time: number | null; text: string }> {
+  const rows = lyrics.content.split(/\r?\n/u);
+  if (!lyrics.synchronized) return rows.map((text) => ({ time: null, text: text.trim() }));
+  return rows.flatMap((row) => {
+    const match = LRC_TIMES.exec(row);
+    if (!match) return [];
+    const text = match[2].replace(LRC_WORD_TIME, "").trim();
+    return [...match[1].matchAll(LRC_TIME)].map(([, minutes, seconds, fraction]) => ({
+      time: Number(minutes) * 60 + Number(`${seconds}.${fraction ?? 0}`),
+      text,
+    }));
+  }).sort((left, right) => left.time - right.time);
+}
+
 export function isLyricSidecarExtension(extension: string): boolean {
   return LYRIC_SIDECAR_EXTENSIONS.includes(extension.toLowerCase() as LyricSidecarExtension);
 }

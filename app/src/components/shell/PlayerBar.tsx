@@ -1,15 +1,19 @@
-import { useEffect } from "react";
-import { Button, Link, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { Dismiss20Regular, MusicNote224Regular } from "@fluentui/react-icons";
+import { useEffect, useRef, useState } from "react";
+import { Button, Link, Text, ToggleButton, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { Dismiss20Regular, MusicNote224Regular, NavigationPlay20Filled, NavigationPlay20Regular, TextQuote20Filled, TextQuote20Regular, bundleIcon } from "@fluentui/react-icons";
 import { useNavigate } from "react-router-dom";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { AudioPlayer } from "@/components/ui/AudioPlayer";
+import { LyricsPanel, UpNextPanel } from "./PlayerPanels";
 import { breakpointMedia } from "@/hooks/useBreakpoint";
 import { acrylicChromeAttribute, acrylicSurfaceStyles, forcedColorsMedia } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 import type { TrackListItem } from "@/types/track-list";
 import { navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { mediaCoverSrc } from "@/utils/artwork";
+
+const Lyrics = bundleIcon(TextQuote20Filled, TextQuote20Regular);
+const UpNext = bundleIcon(NavigationPlay20Filled, NavigationPlay20Regular);
 
 const useStyles = makeStyles({
   root: {
@@ -18,7 +22,7 @@ const useStyles = makeStyles({
     zIndex: 40,
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) auto",
-    gridTemplateAreas: '"track close" "controls controls"',
+    gridTemplateAreas: '"panel panel" "track actions" "controls controls"',
     alignItems: "center",
     columnGap: tokens.spacingHorizontalM,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
@@ -28,7 +32,7 @@ const useStyles = makeStyles({
     [forcedColorsMedia]: { backgroundColor: "Canvas", borderTop: "1px solid CanvasText" },
     [breakpointMedia.medium]: {
       gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr) auto",
-      gridTemplateAreas: '"track controls close"',
+      gridTemplateAreas: '"panel panel panel" "track controls actions"',
       paddingLeft: tokens.spacingHorizontalXXL,
       paddingRight: tokens.spacingHorizontalXXL,
     },
@@ -64,13 +68,25 @@ const useStyles = makeStyles({
   },
   artist: { color: tokens.colorNeutralForeground2, maxWidth: "100%" },
   controls: { gridArea: "controls", minWidth: 0 },
-  close: { gridArea: "close" },
+  actions: { gridArea: "actions", display: "flex", alignItems: "center", gap: tokens.spacingHorizontalXS },
+  panel: {
+    gridArea: "panel",
+    maxHeight: "min(50vh, 420px)",
+    overflowY: "auto",
+    marginBottom: tokens.spacingVerticalS,
+    // Lyric positions are measured from here.
+    position: "relative",
+  },
 });
 
 export interface PlayerBarProps {
   track: TrackListItem;
   src: string;
   hlsSrc?: string;
+  /** The library file that plays; absent for a provider preview. */
+  fileId?: number;
+  upNext: readonly TrackListItem[];
+  onPlay: (track: TrackListItem) => void;
   onPrevious?: () => void;
   onNext?: () => void;
   onEnded: () => void;
@@ -78,9 +94,13 @@ export interface PlayerBarProps {
   onClose: () => void;
 }
 
-export function PlayerBar({ track, src, hlsSrc, onPrevious, onNext, onEnded, onPlaybackError, onClose }: PlayerBarProps) {
+export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevious, onNext, onEnded, onPlaybackError, onClose }: PlayerBarProps) {
   const styles = useStyles();
   const navigate = useNavigate();
+  const [panel, setPanel] = useState<"lyrics" | "next" | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const seekRef = useRef<((seconds: number) => void) | null>(null);
+  const togglePanel = (name: "lyrics" | "next") => setPanel((open) => (open === name ? null : name));
   const albumId = track.album_id ?? track.album?.id ?? null;
   const albumTitle = track.album?.title ?? track.album_title ?? "";
   const coverUrl = mediaCoverSrc({ cover: track.cover_url ?? track.album_cover ?? track.album?.cover_id });
@@ -109,6 +129,13 @@ export function PlayerBar({ track, src, hlsSrc, onPrevious, onNext, onEnded, onP
 
   return (
     <section className={styles.root} aria-label="Player" {...acrylicChromeAttribute}>
+      {panel ? (
+        <div className={styles.panel}>
+          {panel === "lyrics"
+            ? <LyricsPanel fileId={fileId} currentTime={currentTime} onSeek={(seconds) => seekRef.current?.(seconds)} />
+            : <UpNextPanel tracks={upNext} onPlay={onPlay} />}
+        </div>
+      ) : null}
       <div className={styles.track}>
         {coverUrl
           ? <img src={coverUrl} alt="" className={styles.cover} />
@@ -130,11 +157,21 @@ export function PlayerBar({ track, src, hlsSrc, onPrevious, onNext, onEnded, onP
           skip={{ onPrevious, onNext }}
           onEnded={onEnded}
           onPlaybackError={onPlaybackError}
+          onTimeChange={setCurrentTime}
+          seekRef={seekRef}
         />
       </div>
-      <AppTooltip content="Stop" relationship="label">
-        <Button className={styles.close} appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label="Close player" />
-      </AppTooltip>
+      <div className={styles.actions}>
+        <AppTooltip content="Lyrics" relationship="label">
+          <ToggleButton appearance="subtle" icon={<Lyrics />} checked={panel === "lyrics"} onClick={() => togglePanel("lyrics")} aria-label="Lyrics" />
+        </AppTooltip>
+        <AppTooltip content="Up next" relationship="label">
+          <ToggleButton appearance="subtle" icon={<UpNext />} checked={panel === "next"} onClick={() => togglePanel("next")} aria-label="Up next" />
+        </AppTooltip>
+        <AppTooltip content="Stop" relationship="label">
+          <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label="Close player" />
+        </AppTooltip>
+      </div>
     </section>
   );
 }

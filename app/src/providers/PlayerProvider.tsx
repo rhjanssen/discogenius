@@ -11,6 +11,7 @@ type QueuedTrack = TrackListItem & { queue: readonly TrackListItem[] };
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const {
     continuePlayback,
+    getPlaybackFile,
     getPlaybackHlsSrc,
     getPlaybackSrc,
     handleTrackPlaybackError,
@@ -37,6 +38,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       track={playingTrack}
       src={getPlaybackSrc(playingTrack)}
       hlsSrc={getPlaybackHlsSrc(playingTrack)}
+      fileId={getPlaybackFile(playingTrack)?.id}
+      upNext={queue.slice(index + 1)}
+      onPlay={(track) => void toggleTrackPlayback({ ...track, queue })}
       onPrevious={previous && (() => void toggleTrackPlayback(previous))}
       onNext={next && (() => void toggleTrackPlayback(next))}
       onEnded={() => continuePlayback(next)}

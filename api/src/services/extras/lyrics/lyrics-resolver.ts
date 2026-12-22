@@ -28,6 +28,14 @@ export async function readEmbeddedLyrics(mediaPath: string): Promise<ClassifiedL
   return candidates.find((entry) => entry.synchronized) ?? candidates[0] ?? null;
 }
 
+/** The lyrics on disk for a file, to show them: synchronized ones first, then the sidecar. */
+export async function readFileLyrics(mediaPath: string): Promise<ClassifiedLyrics | null> {
+  const sidecar = findAdjacentLyricSidecar(mediaPath);
+  if (sidecar?.synchronized) return sidecar;
+  const embedded = await readEmbeddedLyrics(mediaPath);
+  return embedded?.synchronized ? embedded : sidecar ?? embedded;
+}
+
 export type FileLyrics = {
   /** The lyrics this file should carry, or null when no source has any. */
   lyrics: ClassifiedLyrics | null;

@@ -144,24 +144,22 @@ export function useTrackPlayback<T extends PlayableTrack>() {
     return track.preview_provider || undefined;
   }, []);
 
-  const getPlaybackSrc = useCallback((track: PlayableTrack) => {
-    const audioFile = getTrackAudioFile(track);
-    if (audioFile && !shouldUseSignedPreview(track)) {
-      return api.getStreamUrl(audioFile.id, { compatible: needsTranscode(audioFile, canPlayType) });
-    }
+  /** The library file that plays, or null for a provider preview. */
+  const getPlaybackFile = useCallback((track: PlayableTrack) => (
+    shouldUseSignedPreview(track) ? null : getTrackAudioFile(track)
+  ), [getTrackAudioFile, shouldUseSignedPreview]);
 
-    return signedStreamUrls.get(track.id)?.url || "";
-  }, [getTrackAudioFile, shouldUseSignedPreview, signedStreamUrls]);
+  const getPlaybackSrc = useCallback((track: PlayableTrack) => {
+    const audioFile = getPlaybackFile(track);
+    return audioFile
+      ? api.getStreamUrl(audioFile.id, { compatible: needsTranscode(audioFile, canPlayType) })
+      : signedStreamUrls.get(track.id)?.url || "";
+  }, [getPlaybackFile, signedStreamUrls]);
 
   /** HLS playlist URL for provider previews (undefined for local file playback). */
-  const getPlaybackHlsSrc = useCallback((track: PlayableTrack) => {
-    const audioFile = getTrackAudioFile(track);
-    if (audioFile && !shouldUseSignedPreview(track)) {
-      return undefined;
-    }
-
-    return signedStreamUrls.get(track.id)?.hlsUrl;
-  }, [getTrackAudioFile, shouldUseSignedPreview, signedStreamUrls]);
+  const getPlaybackHlsSrc = useCallback((track: PlayableTrack) => (
+    getPlaybackFile(track) ? undefined : signedStreamUrls.get(track.id)?.hlsUrl
+  ), [getPlaybackFile, signedStreamUrls]);
 
   const ensureSignedStreamUrl = useCallback((track: PlayableTrack, quality: string | null) => {
     const pending = signingRef.current.get(track.id);
@@ -376,6 +374,7 @@ export function useTrackPlayback<T extends PlayableTrack>() {
 
   return {
     continuePlayback,
+    getPlaybackFile,
     getPlaybackSrc,
     getPlaybackHlsSrc,
     handleTrackPlaybackError,
