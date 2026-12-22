@@ -1772,10 +1772,11 @@ export class OrganizerService {
       filePath: existing.file_path,
       libraryRoot: existing.library_root,
     });
-    removeLibraryFile(resolvedExisting);
-    for (const sidecarExt of [".jpg", ".png", ".nfo"]) {
-      removeLibraryFile(resolvedExisting.replace(/\.mp4$/i, sidecarExt));
+    // The video goes last: when a removal fails, its row still has its file.
+    for (const ext of [".jpg", ".png", ".nfo"]) {
+      removeLibraryFile(resolvedExisting.replace(/\.mp4$/i, ext));
     }
+    removeLibraryFile(resolvedExisting);
     try {
       recordHistoryEvent({
         artistId: existing.artist_id,

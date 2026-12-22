@@ -71,6 +71,14 @@ test("a file that cannot be moved to the bin stays where it is", () => {
   assert.equal(fs.existsSync(file), true);
 });
 
+test("a path that cannot be read is an error, not a file that is already gone", () => {
+  keepFor(0);
+  const loop = path.join(tempDir, "loop");
+  fs.symlinkSync(loop, loop);
+
+  assert.throws(() => bin.removeLibraryFile(path.join(loop, "01.flac")));
+});
+
 test("a file reached through a link to the library goes to the bin too", () => {
   keepFor(7);
   write("Artist", "Album", "01.flac");

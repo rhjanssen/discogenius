@@ -47,7 +47,7 @@ export function recycleLibraryFile(filePath: string): boolean {
 }
 
 export function removeLibraryFile(filePath: string): void {
-  if (!fs.existsSync(filePath)) return;
+  if (!fs.lstatSync(filePath, { throwIfNoEntry: false })) return;
   if (!recycleLibraryFile(filePath)) fs.rmSync(filePath, { force: true });
 }
 

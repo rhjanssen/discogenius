@@ -118,7 +118,7 @@ async function deleteTrackFileRows(
           if (!recycleLibraryFile(resolvedPath)) await fs.promises.rm(resolvedPath);
           removed.push({ row, resolvedPath, existed: true });
         } catch (error) {
-          if (!fs.existsSync(resolvedPath)) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT" && !fs.existsSync(resolvedPath)) {
             removed.push({ row, resolvedPath, existed: false });
             continue;
           }

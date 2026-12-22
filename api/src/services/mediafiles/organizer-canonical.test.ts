@@ -340,6 +340,28 @@ test("video imports prefer the managed MusicBrainz artist over a provider-only a
   assert.equal(artistId, String(artist.id));
 });
 
+test("a displaced video keeps its file and row when one of its sidecars cannot be removed", () => {
+  const video = path.join(tempDir, "displaced", "Video.mp4");
+  fs.mkdirSync(path.join(tempDir, "displaced", "Video.nfo", "not-a-file"), { recursive: true });
+  fs.writeFileSync(video, "video");
+  const artistId = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-mbid', 'Artist')")
+    .run().lastInsertRowid;
+  dbModule.db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, provider, provider_id, file_path, relative_path, library_root, filename, extension, file_type, quality)
+    VALUES (?, 'tidal', 'old', ?, 'displaced/Video.mp4', 'video', 'Video.mp4', 'mp4', 'video', 'MP4_480P')
+  `).run(artistId, video);
+
+  assert.throws(() => (organizerModule.OrganizerService as unknown as {
+    resolvePrimaryVideoDestinationConflict(params: object): string;
+  }).resolvePrimaryVideoDestinationConflict({
+    destPath: video, incomingProvider: "tidal", incomingProviderId: "new", incomingQuality: "MP4_1080P",
+  }));
+
+  assert.equal(fs.existsSync(video), true);
+  assert.equal(dbModule.db.prepare("SELECT COUNT(*) FROM TrackFiles WHERE file_path = ?").pluck().get(video), 1);
+  dbModule.db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(video);
+});
+
 test("video file identity inherits canonical recording and artist from the recording FK", () => {
   dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
     .run("artist-mbid", "Canonical Artist");
