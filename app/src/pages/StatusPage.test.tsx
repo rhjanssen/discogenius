@@ -8,10 +8,10 @@ import { api } from "@/services/api";
 vi.mock("@/hooks/useLibrary", () => ({
   useLibraryStats: () => ({
     data: {
-      artists: { total: 12, monitored: 9, downloaded: 9 },
-      albums: { total: 33, monitored: 26, downloaded: 22 },
-      tracks: { total: 373_000, monitored: 170, downloaded: 143 },
-      videos: { total: 12, monitored: 0, downloaded: 0 },
+      artists: { monitored: 9, downloaded: 9 },
+      albums: { monitored: 26, downloaded: 22 },
+      tracks: { monitored: 170, downloaded: 143 },
+      videos: { monitored: 0, downloaded: 0 },
     },
   }),
 }));
@@ -114,7 +114,7 @@ function renderStatusPage(payload: SystemStatusContract) {
     providerPriority: [],
   });
   vi.spyOn(api, "getStatusOverview").mockResolvedValue({
-    stats: { artists: { total: 0, monitored: 0 }, albums: { total: 0, monitored: 0 }, tracks: { total: 0, downloaded: 0 } },
+    stats: { artists: { monitored: 0, downloaded: 0 }, albums: { monitored: 0, downloaded: 0 }, tracks: { monitored: 0, downloaded: 0 } },
     queue: { isPaused: false, processing: false, activeCount: 0, pendingCount: 0 },
     rateLimitMetrics: null,
   } as never);
@@ -161,7 +161,7 @@ describe("Status page health checks", () => {
 
     await waitFor(() => {
       expect(screen.getByText("v2.27.0")).toBeTruthy();
-      expect(screen.getByText("26 monitored · 33 in catalogue")).toBeTruthy();
+      expect(screen.getByText("of 26 monitored")).toBeTruthy();
     });
     expect(screen.getByText("Problems found")).toBeTruthy();
     expect(screen.getByText("Provider action required (deezer: ARL expired)")).toBeTruthy();

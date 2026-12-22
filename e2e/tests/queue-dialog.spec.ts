@@ -14,10 +14,10 @@ type DashboardStubOptions = {
 };
 
 const EMPTY_STATS = {
-  artists: { total: 0, monitored: 0, downloaded: 0 },
-  albums: { total: 0, monitored: 0, downloaded: 0 },
-  tracks: { total: 0, monitored: 0, downloaded: 0 },
-  videos: { total: 0, monitored: 0, downloaded: 0 },
+  artists: { monitored: 0, downloaded: 0 },
+  albums: { monitored: 0, downloaded: 0 },
+  tracks: { monitored: 0, downloaded: 0 },
+  videos: { monitored: 0, downloaded: 0 },
 };
 
 async function stubDashboardApis(page: Page, options?: DashboardStubOptions) {
@@ -85,10 +85,10 @@ function createActivityFixture() {
   const now = Date.now();
   return {
     stats: {
-      artists: { total: 1, monitored: 1, downloaded: 0 },
-      albums: { total: 1, monitored: 1, downloaded: 0 },
-      tracks: { total: 2, monitored: 2, downloaded: 0 },
-      videos: { total: 0, monitored: 0, downloaded: 0 },
+      artists: { monitored: 1, downloaded: 0 },
+      albums: { monitored: 1, downloaded: 0 },
+      tracks: { monitored: 2, downloaded: 0 },
+      videos: { monitored: 0, downloaded: 0 },
     },
     status: {
       activity: {
@@ -203,10 +203,10 @@ function createFailedImportFixture() {
   const now = Date.now();
   return {
     stats: {
-      artists: { total: 1, monitored: 1, downloaded: 0 },
-      albums: { total: 1, monitored: 1, downloaded: 0 },
-      tracks: { total: 10, monitored: 10, downloaded: 0 },
-      videos: { total: 0, monitored: 0, downloaded: 0 },
+      artists: { monitored: 1, downloaded: 0 },
+      albums: { monitored: 1, downloaded: 0 },
+      tracks: { monitored: 10, downloaded: 0 },
+      videos: { monitored: 0, downloaded: 0 },
     },
     status: {
       activity: {
@@ -241,10 +241,10 @@ function createFailedImportSuppressedFixture() {
   const now = Date.now();
   return {
     stats: {
-      artists: { total: 1, monitored: 1, downloaded: 0 },
-      albums: { total: 1, monitored: 1, downloaded: 0 },
-      tracks: { total: 10, monitored: 10, downloaded: 0 },
-      videos: { total: 0, monitored: 0, downloaded: 0 },
+      artists: { monitored: 1, downloaded: 0 },
+      albums: { monitored: 1, downloaded: 0 },
+      tracks: { monitored: 10, downloaded: 0 },
+      videos: { monitored: 0, downloaded: 0 },
     },
     status: {
       activity: {
@@ -294,10 +294,10 @@ function createFailedAlbumQueueFixture() {
   const nowIso = new Date().toISOString();
   return {
     stats: {
-      artists: { total: 1, monitored: 1, downloaded: 0 },
-      albums: { total: 1, monitored: 1, downloaded: 0 },
-      tracks: { total: 10, monitored: 10, downloaded: 0 },
-      videos: { total: 0, monitored: 0, downloaded: 0 },
+      artists: { monitored: 1, downloaded: 0 },
+      albums: { monitored: 1, downloaded: 0 },
+      tracks: { monitored: 10, downloaded: 0 },
+      videos: { monitored: 0, downloaded: 0 },
     },
     status: {
       activity: {
@@ -766,10 +766,10 @@ function createQueueHistoryNavigationFixture() {
 
   return {
     stats: {
-      artists: { total: 1, monitored: 1, downloaded: 0 },
-      albums: { total: 1, monitored: 1, downloaded: 0 },
-      tracks: { total: 1, monitored: 1, downloaded: 0 },
-      videos: { total: 0, monitored: 0, downloaded: 0 },
+      artists: { monitored: 1, downloaded: 0 },
+      albums: { monitored: 1, downloaded: 0 },
+      tracks: { monitored: 1, downloaded: 0 },
+      videos: { monitored: 0, downloaded: 0 },
     },
     status: {
       activity: {

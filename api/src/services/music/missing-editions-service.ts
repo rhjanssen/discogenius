@@ -1,13 +1,10 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import type { MissingEditionContract, MissingEditionsResponseContract, MissingReason } from "../../contracts/wanted.js";
-import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { CommandNames } from "../commands/command-names.js";
 import { buildTrackFileCompletionExistsPredicate } from "../download/track-file-completion.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
 import { acquisitionProfileSlot } from "./acquisition-download-command.js";
 import { queueAcquisitionPlan } from "./acquisition-plan-executor.js";
-
-const SCAN_CHUNK = 500;
 
 const hasFile = buildTrackFileCompletionExistsPredicate("track", "monitored.library_id");
 const EDITION_TRACKS = `
@@ -33,18 +30,6 @@ type MissingRow = {
   queue_id: number | null;
   queue_started: number | null;
 };
-
-/** Every monitored edition in an enabled library, newest album first. */
-function listMonitoredEditionIds(): number[] {
-  return db.prepare(`
-    SELECT monitored.id
-    FROM LibraryEditions monitored
-    JOIN Libraries library ON library.id = monitored.library_id AND library.enabled = 1
-    JOIN AlbumEditions edition ON edition.id = monitored.edition_id
-    JOIN Albums album ON album.id = edition.release_group_id
-    ORDER BY album.first_release_date IS NULL, album.first_release_date DESC, album.title, monitored.id
-  `).pluck().all() as number[];
-}
 
 function loadMissingRows(ids: number[]): MissingRow[] {
   const rows = db.prepare(`
@@ -125,31 +110,46 @@ function toContract(row: MissingRow): MissingEditionContract {
 }
 
 /**
- * Monitored editions with tracks that have no file yet, and why.
+ * Monitored editions with tracks that have no file yet, and why, newest album
+ * first.
  *
- * Whether an edition is complete is asked per edition, and only until the page
- * is full, in chunks that leave the event loop free: a mostly complete library
- * has to look at thousands of editions to find the few that are not.
+ * Walks the release-date index and only looks up albums the library monitors.
+ * An edition is checked when the walk reaches it and the walk stops at a full
+ * page, so the first page does not depend on the size of the library.
  */
-export async function listMissingEditions(options: { limit: number; offset: number }): Promise<MissingEditionsResponseContract> {
-  const ids = listMonitoredEditionIds();
-  const isMissing = db.prepare(`
-    SELECT EXISTS (SELECT 1 ${EDITION_TRACKS} AND NOT ${hasFile})
-    FROM LibraryEditions monitored WHERE monitored.id = ?
-  `).pluck();
+export function listMissingEditions(options: { limit: number; offset: number }): MissingEditionsResponseContract {
+  const editions = db.prepare(`
+    SELECT monitored.id, EXISTS (
+      SELECT 1 FROM TrackLibraryIndex entry
+      WHERE entry.album_edition_id = monitored.edition_id
+        AND NOT EXISTS (
+          SELECT 1 FROM TrackFiles track_file INDEXED BY idx_track_files_audio_completion
+          WHERE track_file.library_id = monitored.library_id
+            AND track_file.track_id = entry.track_id
+            AND track_file.file_class = 'audio'
+        )
+    ) AS missing
+    FROM Albums album INDEXED BY idx_albums_release_date
+    CROSS JOIN AlbumEditions edition ON edition.release_group_id = album.id
+    CROSS JOIN LibraryEditions monitored ON monitored.edition_id = edition.id
+    CROSS JOIN Libraries library ON library.id = monitored.library_id AND library.enabled = 1
+    WHERE album.id IN (SELECT release_group_id FROM LibraryAlbums)
+    ORDER BY album.first_release_date IS NULL, album.first_release_date DESC, album.id
+    LIMIT -1 OFFSET ?
+  `);
 
   const found: number[] = [];
   let position = options.offset;
-  while (position < ids.length && found.length < options.limit) {
-    if (isMissing.get(ids[position]) === 1) found.push(ids[position]);
+  let hasMore = false;
+  for (const { id, missing } of editions.iterate(options.offset) as Iterable<{ id: number; missing: number }>) {
+    if (found.length === options.limit) {
+      hasMore = true;
+      break;
+    }
     position += 1;
-    if ((position - options.offset) % SCAN_CHUNK === 0) await yieldToEventLoop();
+    if (missing) found.push(id);
   }
-  return {
-    items: loadMissingRows(found).map(toContract),
-    hasMore: position < ids.length,
-    nextOffset: position,
-  };
+  return { items: loadMissingRows(found).map(toContract), hasMore, nextOffset: position };
 }
 
 /** Queues the download of one monitored edition in its own library. What is monitored stays as it is. */

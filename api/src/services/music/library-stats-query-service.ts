@@ -1,7 +1,6 @@
-import { db } from "../../database.js";
 import type { LibraryStatsContract } from "../../contracts/catalog.js";
 import { appEvents, AppEvent, type CommandEventPayload } from "../commands/app-events.js";
-import { readLibraryStats } from "./library-stats-reader.js";
+import { runRead } from "../database/read-workers.js";
 
 export class LibraryStatsQueryService {
   private static readonly SNAPSHOT_TTL_MS = 10_000;
@@ -34,13 +33,18 @@ export class LibraryStatsQueryService {
       }
       return cached.value;
     }
-    return this.computeSnapshotSync();
+    return this.scheduleRefresh();
   }
 
-  private static computeSnapshotSync(): LibraryStatsContract {
+  private static scheduleRefresh(): Promise<LibraryStatsContract> {
+    this.pending ??= this.refresh().finally(() => { this.pending = null; });
+    return this.pending;
+  }
+
+  private static async refresh(): Promise<LibraryStatsContract> {
     const generation = this.generation;
     const resetGeneration = this.resetGeneration;
-    const value = db.readTransaction(() => readLibraryStats(db));
+    const value = await runRead("libraryStats");
     if (resetGeneration === this.resetGeneration) {
       this.cachedSnapshot = {
         value,
@@ -48,22 +52,6 @@ export class LibraryStatsQueryService {
       };
     }
     return value;
-  }
-
-  private static scheduleRefresh(): Promise<LibraryStatsContract> {
-    if (this.pending) return this.pending;
-    this.pending = new Promise<LibraryStatsContract>((resolve, reject) => {
-      setImmediate(() => {
-        try {
-          resolve(this.computeSnapshotSync());
-        } catch (error) {
-          reject(error);
-        }
-      });
-    }).finally(() => {
-      this.pending = null;
-    });
-    return this.pending;
   }
 }
 

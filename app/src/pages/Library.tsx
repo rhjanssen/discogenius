@@ -1192,14 +1192,14 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       : selectedTab === "videos"
         ? videosIsPopulated
         : artistsIsPopulated;
-  // Stats are served stale-while-revalidate, so zero totals alone can predate
+  // Stats are served stale-while-revalidate, so zero counts alone can predate
   // the library. The active tab's own first page must also have come back empty.
   const isLibraryEmpty = Boolean(
     stats
-    && stats.artists.total === 0
-    && stats.albums.total === 0
-    && stats.tracks.total === 0
-    && stats.videos.total === 0
+    && stats.artists.monitored === 0
+    && stats.albums.monitored === 0
+    && stats.tracks.monitored === 0
+    && stats.videos.monitored === 0
     && activeFirstPageLoaded
     && activeInfiniteScroll.itemCount === 0,
   );

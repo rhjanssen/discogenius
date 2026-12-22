@@ -4,11 +4,11 @@ import {
   deletionScopeFromRequest,
   scopeToOptions,
 } from "../../services/mediafiles/library-deletion-scope.js";
+import { runRead } from "../../services/database/read-workers.js";
 import { deleteTrackLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
 import {
   getTrackDetail,
   getTrackFiles,
-  listTracks,
 } from "../../services/music/track-query-service.js";
 import {
   parseBoundedQueryInteger,
@@ -55,7 +55,7 @@ router.get("/", async (req, res) => {
     const dirParam = (req.query.dir as string | undefined) || 'desc';
     const sortDir = dirParam.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
-    res.json(listTracks({
+    res.json(await runRead("tracks", {
       limit,
       offset,
       search,

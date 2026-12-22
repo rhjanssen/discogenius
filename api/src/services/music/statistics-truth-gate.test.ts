@@ -46,7 +46,7 @@ type Fixture = {
   videoMbid: string;
 };
 
-type StatsBucket = { total: number; monitored: number; downloaded: number };
+type StatsBucket = { monitored: number; downloaded: number };
 type TruthSnapshot = {
   artists: StatsBucket;
   albums: StatsBucket;
@@ -431,27 +431,18 @@ function directTruth(): TruthSnapshot {
 
   return {
     artists: {
-      total: scalar("SELECT COUNT(*) AS value FROM ArtistMetadata"),
       monitored: monitoredArtists.length,
       downloaded: completedArtists,
     },
     albums: {
-      total: scalar("SELECT COUNT(*) AS value FROM Albums"),
       monitored: new Set(audioRequirements.map((row) => row.release_group_id)).size,
       downloaded: completeAlbumIds.size,
     },
     tracks: {
-      total: scalar(`
-        SELECT COUNT(*) AS value
-        FROM Tracks track
-        JOIN Recordings recording ON recording.id = track.recording_id
-        WHERE recording.is_video = 0
-      `),
       monitored: new Set(audioRequirements.map((row) => row.track_id)).size,
       downloaded: completeTrackIds.size,
     },
     videos: {
-      total: scalar("SELECT COUNT(*) AS value FROM Recordings WHERE is_video = 1"),
       monitored: new Set(videoRequirements.map((row) => row.recording_id)).size,
       downloaded: completeVideoIds.size,
     },
@@ -563,7 +554,7 @@ test("release statistics stay equal across service, API, cache, projection, and 
 
   // Prime a cold zero snapshot. Metadata completion triggers background refresh.
   const zero = await statsModule.LibraryStatsQueryService.getSnapshot();
-  assert.equal(zero.artists.total, 0);
+  assert.equal(zero.artists.monitored, 0);
   const fixture = seedCanonicalFixture();
   eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
     artistId: fixture.artistId,

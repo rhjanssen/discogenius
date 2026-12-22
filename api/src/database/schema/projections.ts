@@ -58,7 +58,7 @@ const addTracksSql = (editionsSql: string) => `
   INSERT OR IGNORE INTO TrackLibraryIndex (track_id, album_edition_id, popularity)
   SELECT track.id, track.album_edition_id, COALESCE(recording.popularity, 0)
   FROM Tracks track
-  LEFT JOIN Recordings recording ON recording.id = track.recording_id
+  JOIN Recordings recording ON recording.id = track.recording_id AND recording.is_video = 0
   WHERE track.album_edition_id IN (${editionsSql});`;
 
 const removeTracksSql = (editionsSql: string) => `
@@ -66,7 +66,7 @@ const removeTracksSql = (editionsSql: string) => `
   WHERE album_edition_id IN (${editionsSql} EXCEPT ${MEMBER_EDITIONS_SQL} WHERE library_edition.edition_id IN (${editionsSql}));`;
 
 /**
- * The tracks of every monitored edition, with the popularity the list sorts by.
+ * The audio tracks of every monitored edition, with the popularity the list sorts by.
  * Triggers keep it equal to the library, so a page of the track list never has
  * to look at the rest of the catalogue.
  */
@@ -112,8 +112,8 @@ function createTrackLibraryTriggers(db: Database.Database): void {
     WHEN EXISTS (SELECT 1 FROM LibraryEditions WHERE edition_id = NEW.album_edition_id)
     BEGIN ${addTracksSql(members("library_edition.edition_id = NEW.album_edition_id"))} END;
 
-    CREATE TRIGGER trg_track_library_track_update AFTER UPDATE OF album_edition_id ON Tracks
-    WHEN OLD.album_edition_id IS NOT NEW.album_edition_id
+    CREATE TRIGGER trg_track_library_track_update AFTER UPDATE OF album_edition_id, recording_id ON Tracks
+    WHEN OLD.album_edition_id IS NOT NEW.album_edition_id OR OLD.recording_id IS NOT NEW.recording_id
     BEGIN
       DELETE FROM TrackLibraryIndex WHERE track_id = NEW.id;
       ${addTracksSql(members("library_edition.edition_id = NEW.album_edition_id"))}
@@ -141,9 +141,16 @@ export function createTrackLibraryProjectionSchema(db: Database.Database): void 
  * background rebuild, and the list then read the whole catalogue instead.
  */
 export function ensureTrackLibraryProjection(db: Database.Database): void {
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'trg_track_library_edition_insert'").get()) return;
+  const installed = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'trg_track_library_edition_insert'")
+    .pluck().get() as string | undefined;
+  if (installed?.includes("is_video")) return;
   db.transaction(() => {
     dropTriggers(db, "trg_track_library_");
+    if (installed) {
+      // 2.32.0 also listed the videos on an album. The daily popularity pass removes those rows.
+      createTrackLibraryTriggers(db);
+      return;
+    }
     db.exec(`
       CREATE TEMP TABLE kept_track_popularity AS SELECT track_id AS id, popularity FROM TrackLibraryIndex WHERE popularity > 0;
       DROP TABLE TrackLibraryIndex;

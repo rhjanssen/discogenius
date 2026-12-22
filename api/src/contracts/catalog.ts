@@ -169,7 +169,6 @@ export interface VideoListProviderOfferContract {
 }
 
 export interface LibraryStatsBucketContract {
-  total: number;
   monitored: number;
   downloaded: number;
 }
@@ -424,7 +423,6 @@ function parsePaginatedListResponseContract<T>(
 function parseLibraryStatsBucketContract(value: unknown, label: string): LibraryStatsBucketContract {
   const record = expectRecord(value, label);
   return {
-    total: expectNumber(record.total, `${label}.total`),
     monitored: expectNumber(record.monitored, `${label}.monitored`),
     downloaded: expectNumber(record.downloaded, `${label}.downloaded`),
   };

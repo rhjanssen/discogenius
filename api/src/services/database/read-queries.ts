@@ -1,0 +1,43 @@
+import { listMissingEditions } from "../music/missing-editions-service.js";
+import { readLibraryStats } from "../music/library-stats-reader.js";
+import { AlbumQueryService } from "../music/album-query-service.js";
+import { ArtistQueryService } from "../music/artist-query-service.js";
+import { listTracks } from "../music/track-query-service.js";
+import { listVideos } from "../music/video-query-service.js";
+import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
+import { getActivityEventsPage, getActivityPage } from "../commands/command-history.js";
+import { listFileHistory } from "../commands/history-events.js";
+import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
+import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
+import { db } from "../../database.js";
+
+/**
+ * The reads behind lists, pages and status. On a cold hard disk one of these
+ * can take seconds, so `runRead` answers them on a read worker. They must not
+ * write, and arguments and results have to survive a structured clone.
+ */
+export const READ_QUERIES = {
+  libraryStats: () => readLibraryStats(db),
+  missingEditions: listMissingEditions,
+  artists: ArtistQueryService.listArtists.bind(ArtistQueryService),
+  artistPage: ArtistQueryService.getArtistPage.bind(ArtistQueryService),
+  albums: AlbumQueryService.listAlbums.bind(AlbumQueryService),
+  albumPage: AlbumQueryService.getAlbumPage.bind(AlbumQueryService),
+  tracks: listTracks,
+  videos: listVideos,
+  queuePage: DownloadQueueQueryService.getQueue.bind(DownloadQueueQueryService),
+  queueHistory: DownloadQueueQueryService.getQueueHistory.bind(DownloadQueueQueryService),
+  queueCounts: DownloadQueueQueryService.getQueueCounts.bind(DownloadQueueQueryService),
+  activeProgress: DownloadQueueQueryService.getActiveProgress.bind(DownloadQueueQueryService),
+  activity: getActivityPage,
+  activityEvents: getActivityEventsPage,
+  fileHistory: listFileHistory,
+  health: collectHealthDiagnosticsSnapshot,
+  unmatchedArtists: () => ({
+    unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
+    unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),
+  }),
+};
+
+export type ReadQueries = typeof READ_QUERIES;
+export type ReadName = keyof ReadQueries;

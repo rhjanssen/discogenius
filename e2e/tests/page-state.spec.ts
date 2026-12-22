@@ -348,10 +348,10 @@ test.describe('Content state surfaces', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          artists: { total: 0, monitored: 0, downloaded: 0 },
-          albums: { total: 0, monitored: 0, downloaded: 0 },
-          tracks: { total: 0, monitored: 0, downloaded: 0 },
-          videos: { total: 0, monitored: 0, downloaded: 0 },
+          artists: { monitored: 0, downloaded: 0 },
+          albums: { monitored: 0, downloaded: 0 },
+          tracks: { monitored: 0, downloaded: 0 },
+          videos: { monitored: 0, downloaded: 0 },
         }),
       });
     });
@@ -404,10 +404,10 @@ test.describe('Content state surfaces', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          artists: { total: 0, monitored: 0, downloaded: 0 },
-          albums: { total: 0, monitored: 0, downloaded: 0 },
-          tracks: { total: 0, monitored: 0, downloaded: 0 },
-          videos: { total: 0, monitored: 0, downloaded: 0 },
+          artists: { monitored: 0, downloaded: 0 },
+          albums: { monitored: 0, downloaded: 0 },
+          tracks: { monitored: 0, downloaded: 0 },
+          videos: { monitored: 0, downloaded: 0 },
         }),
       });
     });

@@ -41,10 +41,10 @@ test.describe('Manual import flow', () => {
     await page.route('**/api/v1/stats', async (route) => {
       await route.fulfill({
         json: {
-          artists: { total: 1, monitored: 1, downloaded: 0 },
-          albums: { total: 1, monitored: 1, downloaded: 0 },
-          tracks: { total: 2, monitored: 2, downloaded: 0 },
-          videos: { total: 0, monitored: 0, downloaded: 0 },
+          artists: { monitored: 1, downloaded: 0 },
+          albums: { monitored: 1, downloaded: 0 },
+          tracks: { monitored: 2, downloaded: 0 },
+          videos: { monitored: 0, downloaded: 0 },
         },
       });
     });

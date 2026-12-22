@@ -12,6 +12,7 @@ import type {
   QueueListResponseContract,
   QueueStatusContract,
 } from "../../contracts/status.js";
+import { runRead } from "../database/read-workers.js";
 import { downloadProcessor } from "./download-processor.js";
 import { downloadEvents } from "./download-events.js";
 import { DownloadWaitQueue } from "./download-wait-queue.js";
@@ -29,6 +30,7 @@ import type {
   QueueHistoryOutcomeFilter,
 } from "../../utils/queue-history-query.js";
 import { resolveRequestedVideoOffer } from "../music/video-offer-resolver.js";
+import { SharedRead } from "../../utils/shared-read.js";
 import { formatDisambiguatedTitle } from "../../utils/display-title.js";
 import { acquisitionWaitMessage } from "../music/acquisition-download-command.js";
 import { authHoldMessageFromPayload } from "../providers/provider-auth-state.js";
@@ -799,6 +801,8 @@ type QueueHistoryQueryFilters = {
   mediaKinds?: readonly QueueHistoryMediaKindFilter[];
 };
 
+type QueueHistoryPageQuery = QueueHistoryQueryFilters & { limit: number; offset: number };
+
 /** Outcome bucket used by history filters (matches app queueHistoryFilters). */
 function queueHistoryOutcomeBucketSql(): string {
   return `
@@ -853,16 +857,14 @@ function buildLogicalHistoryQuery(
       ...(wantsFailed ? ["failed" as const] : []),
     ];
 
-  const typeSql = placeholders(DOWNLOAD_OR_IMPORT_COMMAND_NAMES);
-  const statusSql = placeholders(statuses);
+  // Literals, not parameters: SQLite only uses the partial history index when
+  // it can see that these values fall inside its WHERE clause.
+  const literals = (values: readonly string[]) => values.map((value) => `'${value}'`).join(", ");
   const clauses: string[] = [
-    `jq.name IN (${typeSql})`,
-    `jq.status IN (${statusSql})`,
+    `jq.name IN (${literals(DOWNLOAD_OR_IMPORT_COMMAND_NAMES)})`,
+    `jq.status IN (${literals(statuses)})`,
   ];
-  const params: unknown[] = [
-    ...DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
-    ...statuses,
-  ];
+  const params: unknown[] = [];
   // The current single-command download→import lifecycle creates no separate
   // ImportDownload rows. Avoid 100k redundant anti-join probes in that common
   // case; when legacy/test rows do exist, the generated original_job_id index
@@ -975,30 +977,25 @@ export class DownloadQueueQueryService {
   // the cache; per-second progress ticks intentionally ride the TTL because
   // the SSE progress stream already delivers those live.
   private static readonly SNAPSHOT_TTL_MS = 1_500;
-  private static snapshotCache = new Map<string, { value: unknown; at: number }>();
+  private static snapshotCache = new Map<string, SharedRead<any>>();
   private static snapshotEventsSubscribed = false;
 
   static invalidateSnapshots(): void {
     this.snapshotCache.clear();
   }
 
-  private static getSnapshot<T>(key: string, build: () => T): T {
+  private static getSnapshot<T>(key: string, build: () => Promise<T>): Promise<T> {
     this.ensureSnapshotInvalidation();
 
-    const now = Date.now();
-    const hit = this.snapshotCache.get(key);
-    if (hit && now - hit.at < this.SNAPSHOT_TTL_MS) {
-      return hit.value as T;
-    }
-
-    const value = build();
-    if (this.snapshotCache.size > 32) {
+    let snapshot = this.snapshotCache.get(key);
+    if (!snapshot) {
       // Pages are keyed by limit/offset; anything beyond a handful of keys is
       // a scripted client. Reset rather than grow unbounded.
-      this.snapshotCache.clear();
+      if (this.snapshotCache.size > 32) this.snapshotCache.clear();
+      snapshot = new SharedRead(this.SNAPSHOT_TTL_MS, build);
+      this.snapshotCache.set(key, snapshot);
     }
-    this.snapshotCache.set(key, { value, at: now });
-    return value;
+    return snapshot.get();
   }
 
   private static ensureSnapshotInvalidation(): void {
@@ -1023,37 +1020,35 @@ export class DownloadQueueQueryService {
     downloadEvents.on('started', invalidate);
   }
 
-  static getQueueStatus(): QueueStatusContract {
-    const status = downloadProcessor.getStatus();
-    const stats = this.getSnapshot('status-stats', () => {
-      const commandStats = ((CommandQueueManager.getStats() as Array<{
-        name?: string;
-        type?: string;
-        status: string;
-        count: number;
-      }>) ?? []).map((row) => ({
-        type: row.type ?? row.name ?? "",
-        status: row.status,
-        count: row.count,
-      }));
-      const waiting = DownloadWaitQueue.countUnclaimedByCommandName();
-      const merged = commandStats.map((row) => ({ ...row }));
-      for (const [name, count] of waiting) {
-        const existing = merged.find((row) => row.type === name && row.status === "queued");
-        if (existing) {
-          existing.count = count;
-        } else {
-          merged.push({ type: name, status: "queued", count });
-        }
-      }
-      return merged;
-    });
-
+  static async getQueueStatus(): Promise<QueueStatusContract> {
+    const stats = await this.getSnapshot("status-stats", () => runRead("queueCounts"));
     return {
-      ...status,
+      ...downloadProcessor.getStatus(),
       downloadsDisabled: process.env.DISCOGENIUS_DISABLE_DOWNLOADS === "1",
       stats,
     };
+  }
+
+  static getQueueCounts(): QueueStatusContract["stats"] {
+    const counts = ((CommandQueueManager.getStats() as Array<{
+      name?: string;
+      type?: string;
+      status: string;
+      count: number;
+    }>) ?? []).map((row) => ({
+      type: row.type ?? row.name ?? "",
+      status: row.status,
+      count: row.count,
+    }));
+    for (const [name, count] of DownloadWaitQueue.countUnclaimedByCommandName()) {
+      const existing = counts.find((row) => row.type === name && row.status === "queued");
+      if (existing) {
+        existing.count = count;
+      } else {
+        counts.push({ type: name, status: "queued", count });
+      }
+    }
+    return counts;
   }
 
   private static mapRawQueuePage(raw: QueuePageRawResult): QueueListResponseContract {
@@ -1072,34 +1067,24 @@ export class DownloadQueueQueryService {
   }
 
   static getQueue(params: QueuePageQuery): QueueListResponseContract {
+    return this.mapRawQueuePage(readQueuePage(db, params));
+  }
+
+  static getQueueAsync(params: QueuePageQuery): Promise<QueueListResponseContract> {
     const key = `queue:${params.limit}:${params.offset ?? 0}:${params.cursor ?? ""}:${params.status ?? ""}:${params.provider ?? ""}:${params.album ?? ""}`;
-    return this.getSnapshot(key, () => this.mapRawQueuePage(readQueuePage(db, params)));
+    return this.getSnapshot(key, () => runRead("queuePage", params));
   }
 
-  static async getQueueAsync(params: QueuePageQuery): Promise<QueueListResponseContract> {
-    return this.getQueue(params);
-  }
-
-  static getQueueHistory(params: {
-    limit: number;
-    offset: number;
-    outcomes?: readonly QueueHistoryOutcomeFilter[];
-    mediaKinds?: readonly QueueHistoryMediaKindFilter[];
-  }): QueueListResponseContract {
+  static getQueueHistoryAsync(params: QueueHistoryPageQuery): Promise<QueueListResponseContract> {
     const outcomesKey = (params.outcomes ?? []).slice().sort().join(",");
     const mediaKindsKey = (params.mediaKinds ?? []).slice().sort().join(",");
     return this.getSnapshot(
       `history:${params.limit}:${params.offset}:${outcomesKey}:${mediaKindsKey}`,
-      () => this.buildQueueHistory(params),
+      () => runRead("queueHistory", params),
     );
   }
 
-  private static buildQueueHistory(params: {
-    limit: number;
-    offset: number;
-    outcomes?: readonly QueueHistoryOutcomeFilter[];
-    mediaKinds?: readonly QueueHistoryMediaKindFilter[];
-  }): QueueListResponseContract {
+  static getQueueHistory(params: QueueHistoryPageQuery): QueueListResponseContract {
     const logicalHistory = buildLogicalHistoryQuery({
       outcomes: params.outcomes,
       mediaKinds: params.mediaKinds,
@@ -1151,27 +1136,22 @@ export class DownloadQueueQueryService {
     };
   }
 
-  static getActiveProgressSnapshots(): DownloadProgressContract[] {
-    // Initial payload for the SSE progress stream. Only jobs that are actually
-    // running belong here — the queue/history endpoints carry everything else.
-    // Mapping the whole backlog (mapDownloadQueueJob does per-row lookups) took
-    // ~30s of synchronous main-thread work per connection with a few thousand
-    // queued albums, which is what made the app unreachable under load.
-    return this.getSnapshot('active-progress', () => {
-      const rows = db.prepare(`
-        ${WAIT_QUEUE_LIST_SQL}
-        WHERE c.status = 'started'
-        ${WAIT_QUEUE_ORDER_SQL}
-        LIMIT 50
-      `).all() as WaitQueueJoinedRow[];
-      attachStartedCommandPayloads(rows);
+  /**
+   * Initial payload for the SSE progress stream. Only running jobs belong here;
+   * the queue and history endpoints carry everything else.
+   */
+  static getActiveProgress(): DownloadProgressContract[] {
+    const rows = db.prepare(`
+      ${WAIT_QUEUE_LIST_SQL}
+      WHERE c.status = 'started'
+      ${WAIT_QUEUE_ORDER_SQL}
+      LIMIT 50
+    `).all() as WaitQueueJoinedRow[];
+    attachStartedCommandPayloads(rows);
 
-      return rows
-        .map((row) => waitRowToQueueJob(row))
-        .map((job) => this.mapDownloadQueueJob(job))
-        .map((item) => buildProgressFromQueueItem(item))
-        .filter((item): item is DownloadProgressContract => item !== null);
-    });
+    return rows
+      .map((row) => buildProgressFromQueueItem(this.mapDownloadQueueJob(waitRowToQueueJob(row))))
+      .filter((item): item is DownloadProgressContract => item !== null);
   }
 
   static mapDownloadQueueJob(job: QueueJobRow, queuePosition?: number): QueueItemContract {
