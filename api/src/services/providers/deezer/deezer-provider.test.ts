@@ -495,6 +495,66 @@ test("Streamrip runner retains an unterminated output tail on exit zero", async 
   assert.equal(result.classifiedErrors[0]?.kind, "authentication");
 });
 
+test("Streamrip runner stops a child only after it goes quiet", async () => {
+  const cwd = path.join(tempDir, "inactivity");
+  fs.mkdirSync(cwd, { recursive: true });
+  const counts: number[] = [];
+  const result = await runStreamripCommand(
+    process.execPath,
+    ["-e", `let n = 0; const t = setInterval(() => {
+      if (n === 8) { clearInterval(t); return; }
+      require("fs").writeFileSync(String(n++) + ".flac", "audio");
+    }, 100)`],
+    { cwd, inactivityMs: 600, onLine: () => undefined, onFiles: (count) => counts.push(count) },
+  );
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.producedFiles.length, 8);
+  assert.ok(counts.length > 0);
+  await assert.rejects(runStreamripCommand(
+    process.execPath,
+    ["-e", "setInterval(() => undefined, 1000)"],
+    { cwd, inactivityMs: 100, onLine: () => undefined },
+  ), /no progress/u);
+});
+
+test("a Deezer album whose downloader crashed halfway is not a finished download", async () => {
+  saveDeezerCredentials({ arl: "f".repeat(192) });
+  const downloadPath = path.join(tempDir, "crashed-album");
+  const backend = new StreamripDeezerBackend(async () => ({
+    exitCode: 1,
+    outputTail: "OSError: [Errno 104] Connection reset by peer",
+    classifiedErrors: [],
+    producedFiles: [path.join(downloadPath, "01.flac")],
+  }));
+  await assert.rejects(
+    backend.download({ provider: "deezer", entityType: "album", providerId: "9", downloadPath }, { onProgress: () => undefined }),
+    /Connection reset by peer/u,
+  );
+});
+
+test("cancelling during the pause before a Deezer download starts nothing", async () => {
+  saveDeezerCredentials({ arl: "f".repeat(192) });
+  const jitter = process.env.DISCOGENIUS_DEEZER_JITTER_MAX_MS;
+  process.env.DISCOGENIUS_DEEZER_JITTER_MAX_MS = "2000";
+  let started = false;
+  const backend = new StreamripDeezerBackend(async () => {
+    started = true;
+    return { exitCode: 0, outputTail: "", classifiedErrors: [], producedFiles: ["x.flac"] };
+  });
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 20);
+  try {
+    await assert.rejects(backend.download(
+      { provider: "deezer", entityType: "track", providerId: "9", downloadPath: path.join(tempDir, "cancelled") },
+      { signal: controller.signal, onProgress: () => undefined },
+    ), { name: "AbortError" });
+    assert.equal(started, false);
+  } finally {
+    if (jitter === undefined) delete process.env.DISCOGENIUS_DEEZER_JITTER_MAX_MS;
+    else process.env.DISCOGENIUS_DEEZER_JITTER_MAX_MS = jitter;
+  }
+});
+
 test("Streamrip runner terminates a cancelled child", async () => {
   const controller = new AbortController();
   const pending = runStreamripCommand(

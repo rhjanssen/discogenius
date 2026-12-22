@@ -1,5 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -382,3 +383,29 @@ test("buildImportTrackResults reports imported, missing, and failed tracks with 
   ]);
 });
 
+
+test("an import cancelled while a file is converted to FLAC is cancelled, not failed", async () => {
+  const providerId = "cancel-during-encode";
+  const downloadPath = routingModule.getDownloadWorkspacePath("track", providerId, "tidal");
+  fs.mkdirSync(downloadPath, { recursive: true });
+  execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=2:sample_rate=44100", "-c:a", "alac", path.join(downloadPath, `${providerId}.m4a`)]);
+  let cancelled = false;
+  const { id: libraryId } = db.prepare("SELECT id FROM Libraries ORDER BY id LIMIT 1").get() as { id: number };
+
+  await assert.rejects(
+    importModule.DownloadedTracksImportService.process({
+      id: 93,
+      name: queueModule.CommandNames.ImportDownload,
+      payload: { type: "track", providerId, provider: "tidal", path: downloadPath, libraryId },
+      status: "started",
+      progress: 0,
+      priority: 0,
+      attempts: 0,
+      created_at: new Date().toISOString(),
+    } as any, {
+      updateState: () => {},
+      isCancelled: () => (cancelled ||= fs.existsSync(downloadPath) && fs.readdirSync(downloadPath).some((name) => name.endsWith(".flac"))),
+    }),
+    (error) => importModule.isImportDownloadCancelledError(error),
+  );
+});

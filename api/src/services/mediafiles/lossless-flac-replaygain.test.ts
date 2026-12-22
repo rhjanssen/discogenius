@@ -336,6 +336,33 @@ test("an earlier FLAC with the same audio is adopted; a different one is never o
   assert.equal(fs.readdirSync(path.dirname(target)).filter((name) => name.startsWith(".discogenius-")).length, 0);
 });
 
+test("a failed FLAC encoder does not leave the decoder running", {
+  skip: process.platform === "win32" ? "shell scripts" : false,
+}, async () => {
+  const folder = path.join(process.env.MUSIC_PATH!, "Stuck");
+  fs.mkdirSync(folder, { recursive: true });
+  const source = path.join(folder, "01.m4a");
+  fs.writeFileSync(source, "audio");
+  const pidFile = path.join(folder, "decoder.pid");
+  const decoder = path.join(folder, "ffmpeg");
+  fs.writeFileSync(decoder, `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 60\n`, { mode: 0o755 });
+  const encoderBinary = path.join(folder, "flac");
+  fs.writeFileSync(encoderBinary, `#!/bin/sh\nwhile [ ! -s "${pidFile}" ]; do sleep 0.05; done\nexit 3\n`, { mode: 0o755 });
+  const previous = { ffmpeg: process.env.FFMPEG_PATH, flac: process.env.FLAC_PATH };
+  process.env.FFMPEG_PATH = decoder;
+  process.env.FLAC_PATH = encoderBinary;
+  try {
+    await assert.rejects(encoder.encodeLosslessAsFlac(source, {
+      codec: "alac", channels: 2, bitsPerSample: 16, sampleRate: 44_100,
+    }), /flac encode failed/);
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  } finally {
+    if (previous.ffmpeg === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previous.ffmpeg;
+    if (previous.flac === undefined) delete process.env.FLAC_PATH; else process.env.FLAC_PATH = previous.flac;
+  }
+});
+
 test("ReplayGain backfill measures the whole album and writes only the ReplayGain tags", needsRsgain, async () => {
   const { editionId } = seedCanonicalAlbum(db, {
     artistMbid: "artist-rg", artistName: "Gain Artist", releaseGroupMbid: "rg-rg", releaseMbid: "rel-rg", title: "Gain Album",

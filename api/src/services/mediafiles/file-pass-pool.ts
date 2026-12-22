@@ -88,28 +88,6 @@ export function backgroundCommand(binary: string, args: string[]): [string, stri
   return ["ionice", ["-c", "2", "-n", "7", "nice", "-n", "10", binary, ...args]];
 }
 
-/** Copy a scratch result over `target`: hidden temp file beside it, fsync, rename. */
-export function copyIntoPlace(scratchFile: string, target: string): void {
-  const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const temporary = path.join(path.dirname(target), `.discogenius-transcode-${nonce}${path.extname(target)}`);
-  try {
-    fs.copyFileSync(scratchFile, temporary);
-    const fd = fs.openSync(temporary, "r+");
-    try {
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (fs.statSync(temporary).size !== fs.statSync(scratchFile).size) {
-      throw new Error(`Copy of ${path.basename(target)} is incomplete`);
-    }
-    fs.renameSync(temporary, target);
-  } catch (error) {
-    fs.rmSync(temporary, { force: true });
-    throw error;
-  }
-}
-
 export type SourceStamp = { size: number; mtimeMs: number };
 
 export function stampOf(file: string): SourceStamp {

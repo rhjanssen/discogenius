@@ -883,7 +883,7 @@ test("dispatchDownloadPhase completes with warning when download workspace produ
   }
 });
 
-test("a fallback that also fails records which provider the error came from", async () => {
+test("a fallback that also fails names its provider and leaves no partial files of the first one", async () => {
   registerProvider("label-p");
   registerProvider("label-q");
   db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (9, 'artist-fp', 'Bakermat')").run();
@@ -905,11 +905,15 @@ test("a fallback that also fails records which provider the error came from", as
     recordingId: 90, recordingMbid: "rec-fp", trackId: 90, trackMbid: "track-fp",
     itemId: 902, provider: "label-q", providerTrackId: "track-q", qualityClass: "lossless",
   });
+  let failedProviderPath = "";
   downloadBackendRegistry.register({
     id: "label-p-fallback-label-test",
     supportedProviders: ["label-p"],
     capabilities: ["stereo"],
     async download(request) {
+      failedProviderPath = request.downloadPath;
+      fs.mkdirSync(request.downloadPath, { recursive: true });
+      fs.writeFileSync(path.join(request.downloadPath, "partial.flac"), "partial");
       throw new ProviderUnavailableError("label-p", "track", request.providerId, "gone");
     },
   });
@@ -948,6 +952,8 @@ test("a fallback that also fails records which provider the error came from", as
     assert.equal(stored.provider, "label-p", "a retry still starts from the planned provider");
     assert.equal(stored.downloadState?.primaryProvider, "label-p");
     assert.equal(stored.downloadState?.fallbackProvider, "label-q");
+    assert.notEqual(failedProviderPath, "");
+    assert.equal(fs.existsSync(failedProviderPath), false);
   } finally {
     clearInterval(processor.progressFlushTimer);
     processor.progressBuffer?.clear();

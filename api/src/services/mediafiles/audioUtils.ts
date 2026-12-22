@@ -1053,27 +1053,8 @@ export async function embedVideoThumbnail(videoPath: string, thumbnailPath: stri
         return true;
     }
 
-    const tempPath = mediaRewritePath(videoPath);
-    const args = [
-        '-y',
-        '-i', videoPath,
-        '-i', thumbnailPath,
-        '-map', '0',
-        '-map', '1:v:0',
-        '-map_metadata', '0',
-        '-c', 'copy',
-        '-c:v:1', 'mjpeg',
-        '-disposition:v:1', 'attached_pic',
-        tempPath,
-    ];
-
-    try {
-        await runMediaRewrite({ originalPath: videoPath, temporaryPath: tempPath, command: resolveFfmpegBinary(), args });
-        return true;
-    } catch (error) {
-        console.error(`Media rewrite failed for ${videoPath}:`, error);
-        return false;
-    }
+    // An ffmpeg remux would drop the MP4's freeform tags.
+    return (await runMutagenBridge(['cover', videoPath, thumbnailPath], videoPath)).ok;
 }
 
 export interface VideoTagSet {

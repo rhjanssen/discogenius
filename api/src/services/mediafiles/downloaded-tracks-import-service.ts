@@ -767,8 +767,13 @@ async function prepareWorkspaceForLibraryProfile(
             );
             continue;
         }
-        const result = await transcodeForQualityProfile(filePath, decision, { isCancelled });
-        const repacked = convertLossless ? await repackStagedLosslessAsFlac(result.outputPath, { isCancelled }) : null;
+        const { result, repacked } = await (async () => {
+            const result = await transcodeForQualityProfile(filePath, decision, { isCancelled });
+            return { result, repacked: convertLossless ? await repackStagedLosslessAsFlac(result.outputPath, { isCancelled }) : null };
+        })().catch((error) => {
+            // A stopped encoder reports its own error; the import was cancelled, not failed.
+            throw isCancelled?.() ? new ImportDownloadCancelledError("quality-profile conversion") : error;
+        });
         const outputPath = repacked?.outputPath ?? result.outputPath;
         const providerKey = path.basename(outputPath, path.extname(outputPath));
         outcomes.set(providerKey, {
