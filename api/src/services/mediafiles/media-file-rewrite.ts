@@ -17,6 +17,18 @@ export function isMediaRewriteTemporaryName(name: string): boolean {
     || /^\.discogenius-tag-undo-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:bin|json)$/i.test(name);
 }
 
+/**
+ * Delete tag and rewrite copies that a killed process left behind. Only for a
+ * folder that a single job owns, where no other rewrite can be running.
+ */
+export function removeInterruptedRewrites(directory: string): number {
+  const leftovers = fs.readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^\.discogenius-(?:tags|rewrite)-/.test(entry.name)
+      && isMediaRewriteTemporaryName(entry.name));
+  for (const entry of leftovers) fs.rmSync(path.join(entry.parentPath, entry.name), { force: true });
+  return leftovers.length;
+}
+
 /** Make a directory entry durable. Some platforms reject directory fsync. */
 export function fsyncDirectory(dir: string): void {
   let fd: number | null = null;
