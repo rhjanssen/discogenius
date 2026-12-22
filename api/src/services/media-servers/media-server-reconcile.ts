@@ -8,6 +8,7 @@ import {
   type PlexLibraryItem,
 } from "./plex-client.js";
 import { JellyfinClient } from "./jellyfin-client.js";
+import { mediaServerPaths } from "./media-server-paths.js";
 
 export interface PlexMergeCandidate {
   sectionId: string;
@@ -222,10 +223,11 @@ export async function reconcileMediaServers(options: { dryRun?: boolean } = {}):
         : (await plex.getMusicSections()).map((s) => s.key);
 
       for (const sectionId of sectionIds) {
-        const [artists, albums] = await Promise.all([
+        const { toLocal } = mediaServerPaths("plex");
+        const [artists, albums] = (await Promise.all([
           plex.listArtists(sectionId),
           plex.listAlbums(sectionId),
-        ]);
+        ])).map((items) => items.map((item) => ({ ...item, locations: item.locations.map(toLocal) })));
 
         const artistPlan = planPlexGroupReconciliation(sectionId, artists, artistDirToInfo, "artist");
         const albumPlan = planPlexGroupReconciliation(sectionId, albums, albumDirToInfo, "album");
@@ -270,9 +272,10 @@ export async function reconcileMediaServers(options: { dryRun?: boolean } = {}):
         jellyfin.listMusicItems("MusicAlbum"),
       ]);
 
+      const { toLocal } = mediaServerPaths("jellyfin");
       const affectedIds: string[] = [];
       for (const item of [...artists, ...albums]) {
-        const normPath = item.path ? normalizePathForMatch(item.path) : null;
+        const normPath = item.path ? normalizePathForMatch(toLocal(item.path)) : null;
         const matchedByMbid = Boolean(item.musicBrainzId && knownMbids.has(item.musicBrainzId));
         const matchedByPath = Boolean(normPath && (albumDirToInfo.has(normPath) || artistDirToInfo.has(normPath)));
         if (matchedByMbid || matchedByPath) {

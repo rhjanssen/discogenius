@@ -30,6 +30,8 @@ import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "
 import { applyLibrarySettingsFromConfig } from "../../services/music/library-settings-sync.js";
 
 const { Client: PgClient } = pg;
+import { checkMediaServer } from "../../services/media-servers/media-server-check.js";
+import { MEDIA_SERVERS } from "../../contracts/config.js";
 import type { LibraryPathKey, MediaServersConfigContract, PathSettingsContract, PublicAppConfigContract } from "../../contracts/config.js";
 import { previewNamingConfig, validateNamingConfig } from "../../services/config/naming.js";
 
@@ -453,21 +455,13 @@ router.post("/path", async (req, res) => {
   }
 });
 
-const SECRET_MASK = "••••••••";
-
 router.get("/media-servers", (_, res) => {
   try {
-    const config = getConfigSection("media_servers");
+    const { plex_token, jellyfin_api_key, ...config } = getConfigSection("media_servers")!;
     const response: MediaServersConfigContract = {
-      plex_enabled: config?.plex_enabled === true,
-      plex_url: config?.plex_url ?? "",
-      plex_token: config?.plex_token ? SECRET_MASK : "",
-      plex_token_configured: Boolean(config?.plex_token),
-      plex_music_section_id: config?.plex_music_section_id ?? "",
-      jellyfin_enabled: config?.jellyfin_enabled === true,
-      jellyfin_url: config?.jellyfin_url ?? "",
-      jellyfin_api_key: config?.jellyfin_api_key ? SECRET_MASK : "",
-      jellyfin_api_key_configured: Boolean(config?.jellyfin_api_key),
+      ...config,
+      plex_token_configured: Boolean(plex_token),
+      jellyfin_api_key_configured: Boolean(jellyfin_api_key),
     };
     res.json(response);
   } catch (error: any) {
@@ -478,29 +472,20 @@ router.get("/media-servers", (_, res) => {
 router.post("/media-servers", async (req, res) => {
   try {
     const body = getObjectBody(req.body);
-    const current = getConfigSection("media_servers");
-    const plexToken = typeof body.plex_token === "string"
-      ? (body.plex_token === SECRET_MASK ? (current?.plex_token ?? "") : body.plex_token.trim())
-      : (current?.plex_token ?? "");
-    const jellyfinApiKey = typeof body.jellyfin_api_key === "string"
-      ? (body.jellyfin_api_key === SECRET_MASK ? (current?.jellyfin_api_key ?? "") : body.jellyfin_api_key.trim())
-      : (current?.jellyfin_api_key ?? "");
-
-    await runConfigUserWrite(() => updateConfig("media_servers", {
-      plex_enabled: typeof body.plex_enabled === "boolean" ? body.plex_enabled : (current?.plex_enabled ?? false),
-      plex_url: typeof body.plex_url === "string" ? body.plex_url.trim() : (current?.plex_url ?? ""),
-      plex_token: plexToken,
-      plex_music_section_id: typeof body.plex_music_section_id === "string"
-        ? body.plex_music_section_id.trim()
-        : (current?.plex_music_section_id ?? ""),
-      jellyfin_enabled: typeof body.jellyfin_enabled === "boolean" ? body.jellyfin_enabled : (current?.jellyfin_enabled ?? false),
-      jellyfin_url: typeof body.jellyfin_url === "string" ? body.jellyfin_url.trim() : (current?.jellyfin_url ?? ""),
-      jellyfin_api_key: jellyfinApiKey,
-    }));
+    const updates = Object.fromEntries(Object.entries(getConfigSection("media_servers")!)
+      .filter(([key, current]) => typeof body[key] === typeof current)
+      .map(([key]) => [key, body[key]]));
+    await runConfigUserWrite(() => updateConfig("media_servers", updates));
     res.json({ success: true });
   } catch (error: any) {
     res.status(configMutationHttpStatus(error)).json({ detail: error.message });
   }
+});
+
+router.post("/media-servers/:server/test", async (req, res) => {
+  const server = MEDIA_SERVERS.find((name) => name === req.params.server);
+  if (!server) return res.status(404).json({ detail: "Unknown media server" });
+  res.json(await checkMediaServer(server));
 });
 
 export default router;

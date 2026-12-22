@@ -48,6 +48,15 @@ export class JellyfinClient {
     }
   }
 
+  async getMusicLibraries(): Promise<Array<{ id: string; title: string; folders: string[] }>> {
+    const libraries = await this.request<Array<{
+      ItemId?: string; Name?: string; CollectionType?: string | null; Locations?: string[];
+    }>>("GET", "/Library/VirtualFolders") ?? [];
+    return libraries
+      .filter((library) => library.CollectionType === "music" || library.CollectionType == null || library.CollectionType === "mixed")
+      .map((library) => ({ id: String(library.ItemId ?? library.Name), title: String(library.Name), folders: library.Locations ?? [] }));
+  }
+
   /** Targeted path update notification (avoids full library scan). */
   async notifyPathUpdated(
     folderPath: string,

@@ -227,9 +227,14 @@ export interface MediaServersConfig {
   plex_url: string;
   plex_token: string;
   plex_music_section_id: string;
+  /** A folder as Discogenius names it, and the same folder as Plex names it. */
+  plex_path_from: string;
+  plex_path_to: string;
   jellyfin_enabled: boolean;
   jellyfin_url: string;
   jellyfin_api_key: string;
+  jellyfin_path_from: string;
+  jellyfin_path_to: string;
 }
 
 export interface DiscoGeniusConfig {
@@ -384,9 +389,13 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     plex_url: "",
     plex_token: "",
     plex_music_section_id: "",
+    plex_path_from: "",
+    plex_path_to: "",
     jellyfin_enabled: false,
     jellyfin_url: "",
     jellyfin_api_key: "",
+    jellyfin_path_from: "",
+    jellyfin_path_to: "",
   },
   account: {}
 };
@@ -577,14 +586,19 @@ function normalizeNamingConfig(raw?: Partial<NamingConfig> | null): NamingConfig
 
 function normalizeMediaServersConfig(raw?: Partial<MediaServersConfig> | null): MediaServersConfig {
   const defaults = DEFAULT_CONFIG.media_servers!;
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   return {
     plex_enabled: typeof raw?.plex_enabled === "boolean" ? raw.plex_enabled : defaults.plex_enabled,
-    plex_url: typeof raw?.plex_url === "string" ? raw.plex_url.trim().replace(/\/+$/, "") : defaults.plex_url,
-    plex_token: typeof raw?.plex_token === "string" ? raw.plex_token.trim() : defaults.plex_token,
-    plex_music_section_id: typeof raw?.plex_music_section_id === "string" ? raw.plex_music_section_id.trim() : defaults.plex_music_section_id,
+    plex_url: text(raw?.plex_url).replace(/\/+$/, ""),
+    plex_token: text(raw?.plex_token),
+    plex_music_section_id: text(raw?.plex_music_section_id),
+    plex_path_from: text(raw?.plex_path_from),
+    plex_path_to: text(raw?.plex_path_to),
     jellyfin_enabled: typeof raw?.jellyfin_enabled === "boolean" ? raw.jellyfin_enabled : defaults.jellyfin_enabled,
-    jellyfin_url: typeof raw?.jellyfin_url === "string" ? raw.jellyfin_url.trim().replace(/\/+$/, "") : defaults.jellyfin_url,
-    jellyfin_api_key: typeof raw?.jellyfin_api_key === "string" ? raw.jellyfin_api_key.trim() : defaults.jellyfin_api_key,
+    jellyfin_url: text(raw?.jellyfin_url).replace(/\/+$/, ""),
+    jellyfin_api_key: text(raw?.jellyfin_api_key),
+    jellyfin_path_from: text(raw?.jellyfin_path_from),
+    jellyfin_path_to: text(raw?.jellyfin_path_to),
   };
 }
 
