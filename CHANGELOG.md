@@ -2,6 +2,44 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.31.0] - 2026-12-22
+
+The database of 2.30.x opens as it is. Make a backup first, as with every update.
+
+### Added
+
+- **Player bar.** Music plays on when you go to another page, with the album as its queue, previous and next, and media keys. Seeking now also works in Atmos files, and ALAC plays in browsers that cannot decode it.
+- **Missing.** Every monitored album that is not complete, with the reason: downloading, in the queue, failed, available or not available. Download one, or all of them.
+- **Discover.** New and coming albums of the artists you follow, and what is popular on ListenBrainz. Nothing is added unless you choose it. An album from ListenBrainz opens its page; follow the artist to have it downloaded. Switch the ListenBrainz part off under Settings > Metadata Source.
+- **History > Files.** What happened to the files in your library: added, renamed, replaced or deleted.
+- **Stray files** (#140). Settings > Monitoring can find leftover files that belong to nothing, show them first and remove them. Music and video files are never removed this way. Automatic cleanup after a full scan is off by default.
+- Atmos files found in the stereo library move to the spatial library when their stereo version is there too.
+
+### Changed
+
+- **Navigation.** The Dashboard and its tabs are gone. Artists, Albums, Tracks, Videos, Queue, History, Tasks and Status each have their own page and address. `/dashboard` goes to the queue.
+- Artist, album and video pages share one header and one row of actions. "Strip tags" and "Delete files" can be reached on a wide screen again.
+- **Downloads.** TIDAL runs two downloads at once, so a box set no longer blocks the rest. Twelve finished downloads may wait for import instead of four, and an import goes before background retags. The TIDAL check before a large album reads its track list at once.
+- One filter menu for the library, artist pages and History. Screen readers now hear which filter is chosen, and the album list on an artist page also follows the library type filter.
+- "Download missing" moved from the library menus to the Missing page.
+
+### Fixed
+
+- **Long database locks** (#299). SQLite checkpoints ran inside ordinary writes, and several tasks held the write lock while they were reading. Deleting an artist or album no longer holds it while files are removed.
+- **Deezer.** Albums were stopped five minutes after they started, also while they were downloading. Replacement tracks named by Deezer are downloaded, and refusals are explained.
+- **YouTube.** A request to confirm that you are not a bot pauses YouTube downloads until you sign in again, instead of failing one after another.
+- Two editions that download the same track are no longer both monitored (#302).
+- Unknown files: `1-01 - Song` is read as disc 1 track 1, every edition of an album is compared, and compilations are recognised better (#294).
+- Tags and NFO files: Kodi reads `artist.nfo`, M4A files are no longer marked clean without evidence, and lossless conversion keeps the credits (#294).
+- Artwork: a cover that stalls, is empty or is an error page is refused instead of stored (#294).
+- A transcode that hangs is stopped, and a crashed Deezer download no longer counts as finished (#294).
+- With several local copies of a track, the player takes one your browser can play.
+
+### Removed
+
+- The album list copy in the database (`AlbumLibraryIndex`), which nothing read.
+- `GET /api/v1/history`, replaced by `/api/v1/history/files`.
+
 ## [2.30.8] - 2026-12-21
 
 ### Changed

@@ -1,9 +1,15 @@
 # Handoff
 
-- **Branch**: `claude/ux-player`; the other open branches are listed in `docs/OVERNIGHT_PROGRESS.md`.
-- **Done**: #299, #302, #294, #140, the download pipeline, the navigation and the page header are merged.
-- **Half-done**: interface work, see the progress log.
-- **Live-verified**: nothing; cloud session without LAN access. After deploying, check the writer
-  hold warnings on the NAS for `scheduler:tick`, `credited-release-groups` and `import:media-commit`,
-  the time between two download batches, and one Deezer album with an unavailable track.
-- **Open questions for the PO**: none.
+- **Branch**: `main` holds everything for 2.31.0; version and changelog are set, the tag is not.
+- **Done**: #299, #302, #294, #140, the download pipeline and the interface work. List of PRs and
+  findings: `docs/OVERNIGHT_PROGRESS.md`.
+- **Half-done**: nothing.
+- **Live-verified**: nothing; cloud session without LAN access and without provider calls. After
+  deploying, check:
+  - the writer hold warnings on the NAS for `scheduler:tick`, `credited-release-groups` and
+    `import:media-commit`;
+  - the time between two download batches;
+  - one Deezer album with an unavailable track;
+  - Discover, with the lists of ListenBrainz.
+- **Open question for the PO**: publish 2.31.0? `git tag v2.31.0 origin/main && git push origin v2.31.0`
+  builds and publishes the Docker image.

@@ -1,28 +1,27 @@
 # Overnight progress (toward 2.31.0)
 
-Started 2026-12-21 22:08 UTC. Updated after each finished unit; the newest state wins.
+Started 2026-12-21 22:08 UTC. Everything below is merged to `main`.
 
-## Pull requests
-
-| Unit | PR | State |
-|---|---|---|
-| #299 write stalls | #300 | merged |
-| #299 playback, yt-dlp, Deezer, fallback wording | #301 | merged |
-| Download pipeline: provider slots, import buffer, TIDAL preflight | #303 | merged |
-| #294 downloads and transcoding | #304 | merged |
-| #294 tags, NFO and paths | #305 | merged |
-| #294 artwork proxy and database | #306 | merged |
-| #294 matching | #307 | merged |
-| #302 same recording, other master | #308 | merged |
-| #140 stray files and Atmos placement | #309 | merged |
-| Navigation and page structure | #310 | merged |
-| One header for artist, album and video | #311 | merged |
-| Unused album list copy removed | #312 | open |
-| Player bar with a queue | `claude/ux-player` | this PR |
-| Missing page | `claude/ux-wanted` | ready, stands on `main` |
-| One hook for file actions, one confirm dialog | `claude/ux-file-actions` | ready, stands on `main` |
-| Discover page | `claude/ux-discover` | built on the Missing page |
-| Files tab on History | `claude/ux-file-history` | built on Discover |
+| Unit | PR |
+|---|---|
+| #299 write stalls | #300 |
+| #299 playback, yt-dlp, Deezer, fallback wording | #301 |
+| Download pipeline: provider slots, import buffer, TIDAL preflight | #303 |
+| #294 downloads and transcoding | #304 |
+| #294 tags, NFO and paths | #305 |
+| #294 artwork proxy and database | #306 |
+| #294 matching | #307 |
+| #302 same recording, other master | #308 |
+| #140 stray files and Atmos placement | #309 |
+| Navigation and page structure | #310 |
+| One header for artist, album and video | #311 |
+| Unused album list copy removed | #312 |
+| Player bar with a queue | #313 |
+| Missing page | #314 |
+| One hook for file actions, one confirm dialog | #315 |
+| Discover page | #316 |
+| Files tab on History | #317 |
+| One filter menu | #318 |
 
 ## Findings
 
@@ -32,17 +31,13 @@ Started 2026-12-21 22:08 UTC. Updated after each finished unit; the newest state
 - API tests that do not set `DB_PATH` share the default config database. Run in parallel they can
   report "database is locked"; rerun such a file alone before treating it as a regression.
 - Deezer albums were killed 300 seconds after they started, also while they were downloading.
-- CI runs only two Playwright specs. Seven others failed on `main` against old text or routes; they
-  are repaired with the navigation PR. Run the whole suite before a release.
-- On a wide screen the artist and album pages never showed "More", so "Strip tags" and "Delete
-  files" could not be reached there.
-
-- The artwork background stayed away when the cover loaded during the 450 ms fade to neutral: the
-  cleanup of the fade also removed the new layer. Fixed in #311.
-- The CI machine had no `flac`, so every FLAC encoder test was skipped there. #304 installs it.
+- CI runs only two Playwright specs. Run the whole suite before a release.
+- A database of 2.30.8 opens in this version without migration, with the same row count in every
+  library table. Going back works too; 2.30.8 then gives one warning about statistics.
 
 ## Next steps
 
-1. Merge the open PRs in the order of the table.
-2. Full Playwright run on `main`, then the 2.31.0 release.
+1. Tag `v2.31.0` on `main`. That publishes the Docker image.
+2. After deploying: the checks in `HANDOFF.md`, then close #299 and #294.
 3. Check Discover against the real ListenBrainz: the cloud environment cannot reach it.
+4. Monitoring one album of an artist you do not follow, see the first item of `docs/TASKS.md`.

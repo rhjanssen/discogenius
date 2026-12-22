@@ -86,7 +86,7 @@ test.describe('Shell loading states', () => {
     await page.goto(`${baseURL}/auth`, { waitUntil: 'domcontentloaded' });
 
     await expect(page.getByRole('status', { name: /loading discogenius/i })).toBeVisible();
-    await expect(page.getByText('Discogenius')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Discogenius' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toHaveCount(0);
     await expect(page.locator('main')).toHaveCount(0);
 
