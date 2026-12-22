@@ -33,9 +33,11 @@ it("adds an album or an artist only when you ask for it", async () => {
 
   const popular = await screen.findByRole("region", { name: "Popular albums" });
   expect(within(popular).getByRole("link", { name: /Album 2/ })).toHaveAttribute("href", "/album/2");
+  expect(within(popular).queryByRole("button", { name: /monitor/i })).toBeNull();
   expect(monitorAlbum).not.toHaveBeenCalled();
-  fireEvent.click(within(popular).getByRole("button", { name: /monitor/i }));
-  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("2", { allLibraries: true }));
+  const recent = screen.getByRole("region", { name: "New from your artists" });
+  fireEvent.click(within(recent).getByRole("button", { name: /monitor/i }));
+  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("1", { allLibraries: true }));
 
   expect(screen.queryByRole("button", { name: "Monitor Bastille" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Monitor Bakermat" }));

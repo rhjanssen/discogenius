@@ -82,7 +82,15 @@ function Section({ title, description, children }: { title: string; description?
   );
 }
 
-function AlbumRow({ title, description, albums }: { title: string; description?: string; albums: DiscoverAlbumContract[] | null | undefined }) {
+type AlbumRowProps = {
+  title: string;
+  description?: string;
+  albums: DiscoverAlbumContract[] | null | undefined;
+  /** Only albums of artists you follow are searched for, so only those get the button. */
+  canMonitor?: boolean;
+};
+
+function AlbumRow({ title, description, albums, canMonitor = false }: AlbumRowProps) {
   const gridStyles = useGridStyles();
   const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
   const monitor = useAdd<DiscoverAlbumContract>(
@@ -104,7 +112,7 @@ function AlbumRow({ title, description, albums }: { title: string; description?:
             placeholder={<MusicNote224Regular />}
             monitored={album.monitored}
             monitoringLocked={album.monitored || (monitor.isPending && monitor.variables.mbid === album.mbid)}
-            onMonitorToggle={() => monitor.mutate(album)}
+            onMonitorToggle={canMonitor ? () => monitor.mutate(album) : undefined}
           />
         ))}
       </div>
@@ -146,7 +154,8 @@ function PopularArtists({ artists }: { artists: DiscoverArtistContract[] | null 
 export default function DiscoverPage() {
   const styles = useStyles();
   const followed = useQuery({ queryKey: [DISCOVER_KEY, "followed"], queryFn: () => api.getFollowedReleases() });
-  const popular = useQuery({ queryKey: [DISCOVER_KEY, "popular"], queryFn: () => api.getPopularMusic() });
+  // The server keeps these lists; asking again picks up the switch in Settings at once.
+  const popular = useQuery({ queryKey: [DISCOVER_KEY, "popular"], queryFn: () => api.getPopularMusic(), staleTime: 0 });
   const showSkeleton = useDelayedVisible(followed.isLoading || popular.isLoading);
 
   const lists = popular.data;
@@ -162,8 +171,8 @@ export default function DiscoverPage() {
       {followed.isError ? (
         <ErrorState title="New releases unavailable" error={followed.error} actions={<Button onClick={() => void followed.refetch()}>Retry</Button>} />
       ) : null}
-      <AlbumRow title="New from your artists" albums={followed.data?.recent} />
-      <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} />
+      <AlbumRow title="New from your artists" albums={followed.data?.recent} canMonitor />
+      <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} canMonitor />
       <AlbumRow title="Fresh releases" description="Released in the last two weeks, most played first." albums={lists?.freshReleases} />
       <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
       {lists ? <PopularArtists artists={lists.artists} /> : null}

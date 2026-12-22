@@ -49,12 +49,13 @@ function followedReleases(range: { from: string; before: string; newestFirst: bo
     JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
     WHERE (album.first_release_date IS NULL) = 0
       AND album.first_release_date >= ? AND album.first_release_date < ?
+      AND (length(album.first_release_date) = 10 OR instr(?, album.first_release_date) = 0)
       AND album.artist_metadata_id IN (
         SELECT artist_metadata_id FROM LibraryArtists WHERE policy IN ('all', 'new')
       )
     ORDER BY album.first_release_date ${range.newestFirst ? "DESC" : "ASC"}, album.title
     LIMIT ?
-  `).all(range.from, range.before, SECTION_SIZE) as FollowedRow[];
+  `).all(range.from, range.before, day(0), SECTION_SIZE) as FollowedRow[];
   return rows.map((row) => ({
     mbid: row.mbid,
     title: row.title,
@@ -67,6 +68,10 @@ function followedReleases(range: { from: string; before: string; newestFirst: bo
   }));
 }
 
+/**
+ * MusicBrainz may know only the year or the month. An album in the current year
+ * or month is then on neither list: nobody can tell whether it is out yet.
+ */
 export function getFollowedReleases(): FollowedReleasesContract {
   const tomorrow = day(1);
   return {

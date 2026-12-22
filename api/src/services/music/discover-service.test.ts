@@ -29,6 +29,9 @@ before(() => {
   followed("next-week", day(7));
   followed("long-ago", day(-400));
   followed("undated", null);
+  followed("some-day-this-month", day(0).slice(0, 7));
+  followed("some-day-this-year", day(0).slice(0, 4));
+  followed("some-day-in-a-later-month", day(65).slice(0, 7));
   seedArtist("paused", "none")("paused-album", day(-1));
   seedArtist("credited-only", null)("credited-album", day(-1));
 });
@@ -36,7 +39,7 @@ before(() => {
 test("lists what followed artists released lately, newest first, and what is coming, soonest first", () => {
   const { recent, upcoming } = getFollowedReleases();
   assert.deepEqual(recent.map(({ mbid, monitored }) => [mbid, monitored]), [["today", false], ["last-month", true]]);
-  assert.deepEqual(upcoming.map(({ mbid }) => mbid), ["next-week", "next-year"]);
+  assert.deepEqual(upcoming.map(({ mbid }) => mbid), ["next-week", "some-day-in-a-later-month", "next-year"]);
 });
 
 test("popular music marks what you have, survives a failing list and adds nothing to the library", async () => {
