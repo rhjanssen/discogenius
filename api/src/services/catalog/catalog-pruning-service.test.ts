@@ -10,7 +10,7 @@ import {
 
 const { tempDir } = prepareActiveSchemaEnv("catalog-pruning");
 const { db, dbModule } = await openActiveSchemaDb();
-const { VARIOUS_ARTISTS_MBID } = await import("../mediafiles/audio-tag-service.js");
+const { VARIOUS_ARTISTS_MBID } = await import("../metadata/various-artists.js");
 const { pruneUnreferencedCatalog, compactWithoutUnusedCatalog } = await import("./catalog-pruning-service.js");
 const { updateConfig } = await import("../config/config.js");
 

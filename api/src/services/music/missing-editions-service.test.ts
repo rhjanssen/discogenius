@@ -48,6 +48,7 @@ before(() => {
 
   seedEdition("complete", "2024-01-01", { files: 3, planned: 3 });
   seedEdition("nowhere", null);
+  seedEdition("not-out-yet", new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10));
   seedEdition("part-elsewhere", "2023-01-01", { files: 1, planned: 1 });
   const queued = seedEdition("queued", "2022-01-01", { planned: 3 });
   const downloading = seedEdition("downloading", "2021-01-01", { planned: 3 });

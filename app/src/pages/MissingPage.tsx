@@ -176,7 +176,7 @@ export default function MissingPage() {
     <div className={styles.page}>
       <PageHeader
         title="Missing"
-        description="Monitored albums that are not complete, and why."
+        description="Monitored albums that are out but not complete, and why."
         actions={(
           <Button
             appearance="primary"
@@ -207,7 +207,7 @@ export default function MissingPage() {
           emptyContent={(
             <EmptyState
               title="Nothing is missing"
-              description="Every monitored album is complete."
+              description="Every monitored album that is out is complete."
               icon={<CheckmarkCircle24Regular />}
             />
           )}

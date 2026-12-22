@@ -13,7 +13,13 @@ this file.
 | Tests no longer write to the checkout's own database | #340 |
 | "Back to automatic" decided in a worker; keeps the choice when nobody follows the artist | #341 |
 | Artist page mounts only the cards in view (1.6 s freeze to 0.14 s at 3,000 albums) | #342 |
-| Database size: housekeeping keeps up, Compact database removes the unused catalog | this PR |
+| Database size: housekeeping keeps up, Compact database removes the unused catalog | #346 |
+| Tasks say why they wait and how far they are | #343 |
+| Player: lyrics and what plays next | #344 |
+| Settings for Plex and Jellyfin, with a check of the folders | #345 |
+| Missing leaves out albums that are not out yet | #347 |
+| Backups page, and restoring a backup | #348 |
+| Chosen albums by "Various Artists" are fetched | #349 |
 
 ## Findings
 
@@ -47,4 +53,6 @@ empty. Not proven on the live server.
 
 ## Next steps
 
-1. "Various Artists" albums (branch `claude/various-artists`), then the rest of `docs/TASKS.md`.
+1. Release PR for 2.33.0.
+2. After it is live: run Compact Database once at a quiet moment, then check the timings of #299.
+3. The rest of `docs/TASKS.md`; from `docs/PRODUCT_VISION.md` V3, V4, V8, V12 and V13 are open.

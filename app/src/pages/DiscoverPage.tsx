@@ -19,8 +19,6 @@ import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 
 const PersonAdd24 = bundleIcon(PersonAdd24Filled, PersonAdd24Regular);
 const DISCOVER_KEY = "discover";
-/** Downloads are found through an artist, and this is not one. */
-const VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377";
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalXXL, minWidth: 0 },
@@ -110,7 +108,7 @@ function AlbumRow({ title, description, albums }: AlbumRowProps) {
             title={album.title}
             subtitle={[album.artistName, album.releaseDate].filter(Boolean).join(" · ")}
             monitored={album.monitored}
-            onMonitorToggle={album.artistMbid === VARIOUS_ARTISTS && !album.monitored ? undefined : () => monitor.mutate(album)}
+            onMonitorToggle={() => monitor.mutate(album)}
           />
         ))}
       </div>

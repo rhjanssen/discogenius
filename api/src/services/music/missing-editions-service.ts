@@ -109,7 +109,7 @@ function toContract(row: MissingRow): MissingEditionContract {
 
 /**
  * Monitored editions with tracks that have no file yet, and why, newest album
- * first.
+ * first. An album that is not out yet is not missing; Discover lists those.
  *
  * Walks the release-date index and only looks up albums the library monitors.
  * An edition is checked when the walk reaches it and the walk stops at a full
@@ -123,6 +123,7 @@ export function listMissingEditions(options: { limit: number; offset: number }):
     CROSS JOIN LibraryEditions monitored ON monitored.edition_id = edition.id
     CROSS JOIN Libraries library ON library.id = monitored.library_id AND library.enabled = 1
     WHERE album.id IN (SELECT release_group_id FROM LibraryAlbums)
+      AND (album.first_release_date IS NULL OR album.first_release_date <= DATE('now'))
     ORDER BY album.first_release_date IS NULL, album.first_release_date DESC, album.id
     LIMIT -1 OFFSET ?
   `);
