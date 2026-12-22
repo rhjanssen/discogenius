@@ -134,6 +134,7 @@ const useStyles = makeStyles({
         minWidth: 0,
         paddingTop: tokens.spacingVerticalXXS,
     },
+    workersInput: { width: "96px" },
     rowControl: {
         display: "flex",
         alignItems: "center",
@@ -257,6 +258,7 @@ export const AudioQualitySettingsSection = ({
                                 </div>
                                 <div className={styles.rowControl}>
                                     <SpinButton
+                                        className={styles.workersInput}
                                         aria-label="File pass workers"
                                         min={0}
                                         max={64}

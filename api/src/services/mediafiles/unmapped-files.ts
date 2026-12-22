@@ -69,6 +69,7 @@ import {
     type AcoustIdIdentificationResult,
 } from "./acoustid-identification-service.js";
 import { isAcoustIdConfigured } from "./fingerprint.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 
 import { albumCoverLocalUrl, videoCoverLocalUrl } from "../metadata/media-cover-service.js";
 
@@ -385,7 +386,7 @@ export class UnmappedFilesService {
         this.assertDeletableUnmappedFile(file.file_path);
 
         if (fs.existsSync(file.file_path)) {
-            fs.unlinkSync(file.file_path);
+            removeLibraryFile(file.file_path);
         }
         this.repository.delete(id);
     }
@@ -398,7 +399,7 @@ export class UnmappedFilesService {
 
         for (const file of files) {
             if (fs.existsSync(file.file_path)) {
-                fs.unlinkSync(file.file_path);
+                removeLibraryFile(file.file_path);
             }
         }
         this.repository.deleteByIds(files.map((file) => file.id));

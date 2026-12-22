@@ -5,6 +5,7 @@ import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { normalizeResolvedPath, resolvedPathIsInsideRoot } from "./path-utils.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 
 /**
  * The only audio file an import may retire.
@@ -221,7 +222,7 @@ export function unlinkRetiredLibraryFiles(
         continue;
       }
       if (fs.existsSync(row.resolvedPath)) {
-        fs.rmSync(row.resolvedPath, { force: true });
+        removeLibraryFile(row.resolvedPath);
         console.log(`[Organizer] Deleted old ${fileType} file (replaced by upgrade): ${row.resolvedPath}`);
         const libraryRoot = resolveLibraryRootPath(row.libraryRoot, row.resolvedPath);
         if (libraryRoot) {

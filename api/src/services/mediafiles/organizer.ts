@@ -69,6 +69,7 @@ import {
   resolveCanonicalVideoArtistId,
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 
 export {
   loadBundledVideoTrackCandidates,
@@ -1644,7 +1645,7 @@ export class OrganizerService {
         const sibling = fs.statSync(siblingPath);
         const target = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
         if (target && sibling.ino === target.ino && sibling.dev === target.dev) continue;
-        fs.rmSync(siblingPath, { force: true });
+        removeLibraryFile(siblingPath);
         removed.push(siblingPath);
         console.log(`[Organizer] Deleted conflicting media variant: ${siblingPath}`);
       } catch (error) {
@@ -1791,12 +1792,12 @@ export class OrganizerService {
     }
     try {
       if (fs.existsSync(resolvedExisting)) {
-        fs.rmSync(resolvedExisting, { force: true });
+        removeLibraryFile(resolvedExisting);
       }
       for (const sidecarExt of [".jpg", ".png", ".nfo"]) {
         const sidecar = resolvedExisting.replace(/\.mp4$/i, sidecarExt);
         if (fs.existsSync(sidecar)) {
-          fs.rmSync(sidecar, { force: true });
+          removeLibraryFile(sidecar);
         }
       }
     } catch (error) {

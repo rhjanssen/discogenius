@@ -35,6 +35,7 @@ test("config update parsers return only validated partial updates", () => {
     enabled: true,
     monitorNewArtists: true,
     removeUnmonitoredFiles: true,
+    recycleBinDays: 0,
     removeStrayFiles: false,
   });
   assert.deepEqual(monitoringUpdate, {
@@ -170,9 +171,20 @@ test("config update parsers reject unsupported keys and invalid values", () => {
       enabled: true,
       monitorNewArtists: true,
       removeUnmonitoredFiles: true,
+      recycleBinDays: 0,
       removeStrayFiles: false,
     });
   }, RequestValidationError);
+
+  for (const recycleBinDays of [-1, 1.5, 366, "7"]) {
+    assert.throws(() => parseMonitoringConfigUpdate({ recycleBinDays }, {
+      enabled: true,
+      monitorNewArtists: true,
+      removeUnmonitoredFiles: true,
+      recycleBinDays: 0,
+      removeStrayFiles: false,
+    }), RequestValidationError);
+  }
 
   const synced = parseMetadataConfigUpdate({
     write_audio_tags_policy: "sync",

@@ -52,6 +52,7 @@ import { captureLinkedExtras, releaseExtrasForDeletedTrackFiles } from "../extra
 import { LyricFileService } from "../extras/lyrics/lyric-file-service.js";
 import { MetadataFileService, getMetadataType } from "../extras/metadata/files/metadata-file-service.js";
 import { resolveVideoTypeSuffix } from "./video-naming.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 import { isNonProviderSource, normalizeSourceProvider } from "../../utils/source-provider.js";
 import { resolvePersistedVideoPlacement } from "../music/video-placement-resolver.js";
 import {
@@ -3495,7 +3496,7 @@ export class LibraryFilesService {
       const exists = fs.existsSync(resolvedFilePath);
       if (exists) {
         try {
-          fs.rmSync(resolvedFilePath, { force: true });
+          removeLibraryFile(resolvedFilePath);
         } catch (error) {
           console.warn(`[TrackFiles] Failed to delete ${resolvedFilePath}:`, error);
           canRemove = false;
@@ -3649,7 +3650,7 @@ export class LibraryFilesService {
     const resolved = resolveStoredLibraryPath({ filePath, libraryRoot });
     let deletedPhysical = false;
     if (fs.existsSync(resolved)) {
-      fs.rmSync(resolved, { force: true });
+      removeLibraryFile(resolved);
       deletedPhysical = true;
     }
     db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(resolved);
