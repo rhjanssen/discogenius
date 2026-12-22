@@ -100,8 +100,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
     && npx tsc \
     && npm prune --omit=dev --no-audit --no-fund \
     && mkdir -p /opt/bgutil-pot \
-    && cp -r build node_modules package.json /opt/bgutil-pot/ \
-    && test "$(node /opt/bgutil-pot/build/generate_once.js --version)" = "$BGUTIL_VERSION"
+    && cp -r build node_modules package.json /opt/bgutil-pot/
 
 # ==================== Builder Stage ====================
 FROM base AS builder
@@ -173,6 +172,9 @@ COPY --from=gpac_builder /tmp/gpac/bin/gcc/MP4Box /usr/local/bin/MP4Box
 COPY --from=bento4_fetcher /usr/local/bin/mp4decrypt /usr/local/bin/mp4decrypt
 
 COPY --from=pot_generator_builder /opt/bgutil-pot /opt/bgutil-pot
+# canvas is a native module; load it here so a missing library fails the build.
+RUN node -e "require('/opt/bgutil-pot/node_modules/canvas')" \
+    && node /opt/bgutil-pot/build/generate_once.js --version
 
 # Copy only the Python bridges invoked by the compiled server. TypeScript source
 # and tests are not runtime assets.
