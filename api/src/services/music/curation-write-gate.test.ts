@@ -12,6 +12,7 @@ const { tempDir } = prepareActiveSchemaEnv("curation-write-gate");
 const { db, dbModule } = await openActiveSchemaDb();
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 const { CurationService } = await import("./curation-service.js");
+const { LibraryCurationService } = await import("./library-curation-service.js");
 const { resolveScopedLibraryIds, unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
 const { withSqliteWriteMutexAsync } = await import("../../database/sqlite-write-mutex.js");
 
@@ -76,24 +77,25 @@ function monitoredEditionCount(): number {
   `).get() as { count: number }).count;
 }
 
-test("curating an artist lets other writers in before its decision lands", async () => {
+test("an artist is curated without the writer until there is something to store", async () => {
   seedArtistWithTidalEditions();
-  // The first use of the gate loads it, and would let whoever asks later go first.
-  await dbModule.withSqliteWriteGate(() => undefined, "test:load");
-
+  const decide = LibraryCurationService.prototype.decideCuration;
+  const decided = new Promise<void>((resolve) => {
+    LibraryCurationService.prototype.decideCuration = function (input) {
+      const pass = decide.call(this, input);
+      resolve();
+      return pass;
+    };
+  });
+  // Lets go only once the decision is made, which must not need the writer.
+  const otherWriter = withSqliteWriteMutexAsync(async () => {
+    await decided;
+    assert.equal(monitoredEditionCount(), 0);
+  }, "test:other-writer");
   const curating = CurationService.processAll(ARTIST_MBID);
-  // A user action or a worker write arriving while a large catalogue curates.
-  const monitoredWhenOtherWriterRan = dbModule.withSqliteWriteGate(
-    () => monitoredEditionCount(),
-    "test:other-writer",
-  );
-
+  await otherWriter;
+  LibraryCurationService.prototype.decideCuration = decide;
   await curating;
-  assert.equal(
-    await monitoredWhenOtherWriterRan,
-    0,
-    "the other writer waited for the whole curation instead of the next edition's plan",
-  );
   assert.ok(monitoredEditionCount() > 0, "curation still selected the artist's editions");
 });
 
