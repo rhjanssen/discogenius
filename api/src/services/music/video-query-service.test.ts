@@ -1030,7 +1030,7 @@ test("video files are the video itself, found by row id, without its sidecars or
 
   dbModule.db.prepare("INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title) VALUES (7, 'tidal', 'video', '77', 'Pompeii')").run();
   dbModule.db.prepare("UPDATE TrackFiles SET recording_id = NULL, provider = 'tidal', provider_entity_type = 'video', provider_id = '77' WHERE recording_id = 502").run();
-  dbModule.db.prepare("INSERT INTO ProviderVideoMatches (provider_video_item_id, recording_id, match_state, decision_source, matcher_version) VALUES (7, 502, 'accepted', 'manual', 1)").run();
+  dbModule.db.prepare("INSERT INTO ProviderVideoMatches (provider_video_item_id, recording_id, match_state, decision_source, matcher_version, confidence, method) VALUES (7, 502, 'accepted', 'manual', 1, 1, 'manual')").run();
   assert.deepEqual(videoQueryModule.getVideoFiles("502").map((file) => file.file_path), ["/videos/502.video"]);
 
   const files = videoQueryModule.getVideoFiles("501");
