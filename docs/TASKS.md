@@ -837,4 +837,3 @@ The measured ownership problems and remaining acceptance gates are in
 ## Backlog (added 2026-10-27, not scheduled)
 
 - **UI overhaul: information density and element use.** Learn from Sonarr/Radarr/Lidarr (dense tables, poster/overview/table views, compact status chips, bulk-select editors). Constraint (Robert): the app stays Fluent Design UI; improve within Fluent with as few deviations as possible.
-- **UltraBlur backgrounds.** Ours look duller/matte in dark mode and read as four coloured corners blending. Research how Plexamp and the main Plex app generate theirs (they differ) and match more closely. UltraBlur is an accepted, deliberate deviation from standard Fluent because it resembles Fluent's Acrylic/Mica materials; keep that Acrylic/Mica feel, otherwise stay inside Fluent Design.

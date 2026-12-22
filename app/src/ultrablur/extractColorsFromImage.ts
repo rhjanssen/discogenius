@@ -68,6 +68,11 @@ function labDist2(a: Lab, b: Lab): number {
   return dL * dL + da * da + db * db;
 }
 
+/** Distance without lightness: the bake gives all four colours the same lightness, so a dark red and a red become one. */
+function tintDist2(a: Lab, b: Lab): number {
+  return (a.a - b.a) ** 2 + (a.b - b.b) ** 2;
+}
+
 function chromaSatLuma(rgb: RGB01): { chroma: number; sat: number; luma: number } {
   const max = Math.max(rgb.r, rgb.g, rgb.b);
   const min = Math.min(rgb.r, rgb.g, rgb.b);
@@ -239,7 +244,7 @@ function pickFour(clusters: Cluster[]): RGB01[] {
       if (chosen.includes(cand)) continue;
       let minD = Infinity;
       for (const ch of chosen) {
-        minD = Math.min(minD, labDist2(cand.center, ch.center));
+        minD = Math.min(minD, tintDist2(cand.center, ch.center));
       }
       if (minD > bestMinD) {
         bestMinD = minD;
@@ -266,7 +271,7 @@ function arrangeToCorners(colors: RGB01[]): UltraBlurColors {
 
   for (let i = 0; i < labs.length; i += 1) {
     for (let j = i + 1; j < labs.length; j += 1) {
-      const d = labDist2(labs[i], labs[j]);
+      const d = tintDist2(labs[i], labs[j]);
       if (d > bestD) {
         bestD = d;
         bestI = i;
@@ -288,8 +293,8 @@ function arrangeToCorners(colors: RGB01[]): UltraBlurColors {
   } else {
     const a = rest[0];
     const b = rest[1];
-    const sum1 = labDist2(rgbToLab(a), rgbToLab(topLeft)) + labDist2(rgbToLab(b), rgbToLab(bottomRight));
-    const sum2 = labDist2(rgbToLab(b), rgbToLab(topLeft)) + labDist2(rgbToLab(a), rgbToLab(bottomRight));
+    const sum1 = tintDist2(rgbToLab(a), rgbToLab(topLeft)) + tintDist2(rgbToLab(b), rgbToLab(bottomRight));
+    const sum2 = tintDist2(rgbToLab(b), rgbToLab(topLeft)) + tintDist2(rgbToLab(a), rgbToLab(bottomRight));
     topRight = sum1 <= sum2 ? a : b;
     bottomLeft = sum1 <= sum2 ? b : a;
   }
