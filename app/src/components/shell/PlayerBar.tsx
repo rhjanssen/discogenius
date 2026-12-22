@@ -29,7 +29,8 @@ const useStyles = makeStyles({
     [breakpointMedia.medium]: {
       gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr) auto",
       gridTemplateAreas: '"track controls close"',
-      padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalXXL}`,
+      paddingLeft: tokens.spacingHorizontalXXL,
+      paddingRight: tokens.spacingHorizontalXXL,
     },
   },
   track: {

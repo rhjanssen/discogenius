@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrackListItem } from "@/types/track-list";
+import { api } from "@/services/api";
 import { PlayerBarContext, usePlayer } from "./PlayerContext";
 import { PlayerProvider } from "./PlayerProvider";
 
@@ -22,6 +23,7 @@ function Page() {
   return (
     <>
       <button onClick={() => toggle("track-2", album)}>Play the second song</button>
+      <button onClick={() => toggle("slow", [{ ...track(9), id: "slow", files: [] }])}>Play a song that has to load</button>
       <output>{playingTrackId ?? "nothing"}</output>
       {useContext(PlayerBarContext)}
     </>
@@ -58,6 +60,25 @@ describe("PlayerProvider", () => {
     fireEvent.ended(container.querySelector("audio")!);
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("nothing"));
     expect(screen.queryByRole("region", { name: "Player" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the old list until the new song plays, and does not drop that song when the old one ends", async () => {
+    let load = (_files: unknown) => {};
+    vi.spyOn(api, "getTrackFiles").mockReturnValue(new Promise((resolve) => { load = resolve; }) as never);
+    const { container } = render(
+      <FluentProvider theme={webLightTheme}>
+        <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+      </FluentProvider>,
+    );
+    fireEvent.click(screen.getByText("Play the second song"));
+    const player = await screen.findByRole("region", { name: "Player" });
+    fireEvent.click(screen.getByText("Play a song that has to load"));
+    expect(within(player).getByRole("button", { name: "Next track" })).toBeEnabled();
+
+    fireEvent.ended(container.querySelector("audio")!);
+    load({ items: [{ id: 9, file_type: "track" }] });
+    await waitFor(() => expect(within(player).getByText("Song 9")).toBeInTheDocument());
+    expect(within(player).getByRole("button", { name: "Next track" })).toBeDisabled();
   });
 
   it("goes back to the previous song", async () => {

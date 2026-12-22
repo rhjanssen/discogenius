@@ -19,12 +19,14 @@ export function selectTrackPlaybackSource(options: {
   return options.hasLocalAudioFile ? "local" : "provider";
 }
 
-/** ALAC only plays as it is in browsers that can decode it. */
-export function needsAlacTranscode(
-  file: { codec?: string | null },
-  canPlayType: (mimeType: string) => string,
-): boolean {
-  return normalizeCodec(file.codec) === "alac" && !canPlayType('audio/mp4; codecs="alac"');
+const needsAlacTranscode = (file: { codec?: string | null }, canPlayType: (mimeType: string) => string) =>
+  normalizeCodec(file.codec) === "alac" && !canPlayType('audio/mp4; codecs="alac"');
+
+const isSpatialCodec = (file: { codec?: string | null }) => /^(?:e?ac[34]|ec3)/u.test(normalizeCodec(file.codec));
+
+/** The server converts spatial files for every browser, and ALAC for browsers that cannot decode it. */
+export function needsTranscode(file: { codec?: string | null }, canPlayType: (mimeType: string) => string): boolean {
+  return isSpatialCodec(file) || needsAlacTranscode(file, canPlayType);
 }
 
 const normalizeCodec = (codec: string | null | undefined) => String(codec || "").toLowerCase().replace(/[^a-z0-9]/gu, "");
@@ -41,7 +43,7 @@ export function rankLocalAudioFiles<T extends { id: number; file_type?: string |
   const score = (file: T): number => {
     if (options.failedFileIds.has(file.id)) return 0;
     if (needsAlacTranscode(file, options.canPlayType)) return 1;
-    return /^(?:e?ac[34]|ec3)/u.test(normalizeCodec(file.codec)) ? 2 : 3;
+    return isSpatialCodec(file) ? 2 : 3;
   };
   return files.filter(isLocalAudioLibraryFile).sort((left, right) => score(right) - score(left));
 }

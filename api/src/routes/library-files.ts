@@ -424,7 +424,9 @@ router.get("/stream/:id", async (req, res) => {
     const contentType = mimeTypes[ext] || "application/octet-stream";
 
     if (useBrowserCompatibleAudioStream) {
-      const child = spawnBrowserCompatibleAudioTranscode(filePath);
+      // A live conversion has no byte ranges, so the player seeks by asking for a new start.
+      const startSeconds = Math.min(Math.max(Number(req.query.start) || 0, 0), 86_400);
+      const child = spawnBrowserCompatibleAudioTranscode(filePath, { startSeconds });
       let stderr = "";
       child.stderr.on("data", (chunk) => {
         stderr = (stderr + chunk.toString()).slice(-8192);

@@ -22,7 +22,7 @@ before(async () => {
   dbModule = await import("../database.js");
   dbModule.initDatabase();
   if (hasFfmpeg) {
-    spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "alac", alacPath]);
+    spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=duration=4", "-c:a", "alac", alacPath]);
   }
   const { db } = dbModule;
   const artistId = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-1', 'Bastille')").run().lastInsertRowid;
@@ -47,10 +47,15 @@ test("an ALAC file streams as it is, or as AAC for a browser that cannot decode 
   const original = Buffer.from(await (await fetch(url)).arrayBuffer());
   assert.deepEqual(original, fs.readFileSync(alacPath));
 
-  const response = await fetch(`${url}?compatible=1`);
-  assert.equal(response.status, 200);
-  const converted = path.join(tempDir, "converted.mp4");
-  fs.writeFileSync(converted, Buffer.from(await response.arrayBuffer()));
-  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", converted], { encoding: "utf8" });
-  assert.equal(probe.stdout.trim(), "aac");
+  const convert = async (query: string) => {
+    const response = await fetch(`${url}?${query}`);
+    assert.equal(response.status, 200);
+    const converted = path.join(tempDir, "converted.mp4");
+    fs.writeFileSync(converted, Buffer.from(await response.arrayBuffer()));
+    const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name:format=duration", "-of", "json", converted], { encoding: "utf8" });
+    const { streams, format } = JSON.parse(probe.stdout);
+    return { codec: streams[0].codec_name, seconds: Math.round(Number(format.duration)) };
+  };
+  assert.deepEqual(await convert("compatible=1"), { codec: "aac", seconds: 4 });
+  assert.deepEqual(await convert("compatible=1&start=3"), { codec: "aac", seconds: 1 });
 });
