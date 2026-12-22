@@ -62,6 +62,7 @@ import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
+import { CardCarousel, CardGrid } from "@/components/cards/CardCollection";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { useGridStyles } from "@/components/cards/cardStyles";
 import FilterMenu from "@/components/FilterMenu";
@@ -701,7 +702,6 @@ const ArtistPage = () => {
 
   // Rendering Helpers
   const renderAlbumCard = (item: any) => {
-    if (!isAlbumShown(item)) return null;
     const providerId = item.id?.toString?.() ?? String(item.id);
     const albumTitle = item.title || "Unknown Album";
 
@@ -757,32 +757,12 @@ const ArtistPage = () => {
     );
   };
 
-  // Render an artist card (ARTIST_LIST modules)
-  const renderArtistCard = (item: any) => {
-    const providerId = item.id?.toString?.() ?? String(item.id);
-    const name = item.name || "Unknown Artist";
-    const imageUrl = item.picture || item.cover_image_url || null;
-
-    return (
-      <MediaCard
-        key={providerId}
-        to={`/artist/${providerId}`}
-        imageUrl={imageUrl}
-        alt=""
-        title={name}
-        mini
-        placeholder={name?.charAt(0)?.toUpperCase() || '?'}
-      />
-    );
-  };
-
   // Render a video card
   const renderVideoCard = (item: any) => {
     const providerId = item.id?.toString?.() ?? String(item.id);
     const title = item.title || "Unknown Video";
     const isVideoMonitored = Boolean(item.is_monitored);
     const isLocked = Boolean(item.monitored_lock);
-    const isDownloaded = Boolean(item.is_downloaded ?? item.downloaded);
     const imageUrl = mediaCoverProxySrc(item);
     const year = item.release_date ? new Date(item.release_date).getFullYear() : '';
     const subtitle = year ? String(year) : '';
@@ -799,43 +779,35 @@ const ArtistPage = () => {
         }]
       : [];
 
-    // Library filter
-    if (libraryFilter === 'stereo' || libraryFilter === 'spatial') return null;
-
-    if (!matchesStatusFilters(statusFilters, { monitored: isVideoMonitored, locked: isLocked, downloaded: isDownloaded })) return null;
-
-    if (libraryFilter === 'video' || libraryFilter === 'all') {
-      return (
-        <MediaCard
-          key={`${artistId}-${providerId}`}
-          imageUrl={imageUrl}
-          alt={title}
-          title={title}
-          subtitle={subtitle}
-          explicit={item.explicit}
-          qualityBadges={videoOffers.length > 0 ? (
-            <ProviderQualityRow size="small" offers={videoOffers} />
-          ) : undefined}
-          monitored={isVideoMonitored}
-          monitoringLocked={isLocked}
-          videoAspect
-          onClick={() => navigateToVideo(navigate, item.id)}
-          onMonitorToggle={isLocked ? undefined : (e) => toggleVideoMonitored(e, providerId, !isVideoMonitored)}
-          statusBadge={isLocked ? (
-            <Badge appearance="filled" color="informative" icon={<LockClosed24 />}>
-              Locked
-            </Badge>
-          ) : undefined}
-          downloadStatus={(() => {
-            const progress = getProgressByProviderId(String(providerId));
-            return progress && progress.state !== "completed" ? progress.state : undefined;
-          })()}
-          downloadProgress={getProgressByProviderId(String(providerId))?.progress}
-          downloadError={getProgressByProviderId(String(providerId))?.statusMessage}
-        />
-      );
-    }
-    return null;
+    return (
+      <MediaCard
+        key={`${artistId}-${providerId}`}
+        imageUrl={imageUrl}
+        alt={title}
+        title={title}
+        subtitle={subtitle}
+        explicit={item.explicit}
+        qualityBadges={videoOffers.length > 0 ? (
+          <ProviderQualityRow size="small" offers={videoOffers} />
+        ) : undefined}
+        monitored={isVideoMonitored}
+        monitoringLocked={isLocked}
+        videoAspect
+        onClick={() => navigateToVideo(navigate, item.id)}
+        onMonitorToggle={isLocked ? undefined : (e) => toggleVideoMonitored(e, providerId, !isVideoMonitored)}
+        statusBadge={isLocked ? (
+          <Badge appearance="filled" color="informative" icon={<LockClosed24 />}>
+            Locked
+          </Badge>
+        ) : undefined}
+        downloadStatus={(() => {
+          const progress = getProgressByProviderId(String(providerId));
+          return progress && progress.state !== "completed" ? progress.state : undefined;
+        })()}
+        downloadProgress={getProgressByProviderId(String(providerId))?.progress}
+        downloadError={getProgressByProviderId(String(providerId))?.statusMessage}
+      />
+    );
   };
 
   const filterTopTracks = useCallback((tracks: TrackListItem[]) => {
@@ -933,8 +905,12 @@ const ArtistPage = () => {
     // Handle VIDEO_LIST
     if (module.type === 'VIDEO_LIST') {
       if (libraryFilter !== 'all' && libraryFilter !== 'video') return null;
-      const rendered = items.map(renderVideoCard).filter(Boolean);
-      if (rendered.length === 0) return null;
+      const shown = items.filter((item: any) => matchesStatusFilters(statusFilters, {
+        monitored: Boolean(item.is_monitored),
+        locked: Boolean(item.monitored_lock),
+        downloaded: Boolean(item.is_downloaded ?? item.downloaded),
+      }));
+      if (shown.length === 0) return null;
       const isFirst = claimFirstVisible();
 
       return (
@@ -943,44 +919,19 @@ const ArtistPage = () => {
             <Title2 as="h2">{module.title}</Title2>
             {isFirst && renderSectionControls()}
           </div>
-          <div
-            ref={viewMode === "carousel" ? videoCarouselRef : undefined}
-            className={viewMode === 'grid' ? gridStyles.grid : gridStyles.carousel}
-          >
-            {rendered}
-          </div>
+          {viewMode === "grid"
+            ? <CardGrid items={shown} renderCard={renderVideoCard} />
+            : <CardCarousel items={shown} renderCard={renderVideoCard} carouselRef={videoCarouselRef} />}
         </div>
       );
     }
 
-    // Determine the appropriate renderer based on module type
-    const isArtistModule = module.type === 'ARTIST_LIST';
-    const isVideoModule = module.type === 'VIDEO_LIST';
-    const renderer = isArtistModule ? renderArtistCard : renderAlbumCard;
-    if (libraryFilter === 'video') return null;
-
-    const rendered = items.map(renderer).filter(Boolean);
-    if (rendered.length === 0) return null;
+    const shown = items.filter(isAlbumShown);
+    if (shown.length === 0) return null;
 
     const isFirst = claimFirstVisible();
 
     const albumSectionKey = String(module.title || module.type || "albums");
-    const renderGridOrCarousel = () => (
-      <div
-        ref={viewMode === "carousel" ? albumCarouselRefFor(albumSectionKey) : undefined}
-        className={viewMode === 'grid' ? gridStyles.grid : gridStyles.carousel}
-      >
-        {rendered}
-      </div>
-    );
-
-    const renderListView = () => (
-      <DataGrid
-        items={items.filter(isAlbumShown)}
-        columns={albumColumns}
-        onRowClick={(album) => navigate(`/album/${album.id}`)}
-      />
-    );
 
     return (
       <div key={`${module.type}-${module.title}`} className={styles.section}>
@@ -988,7 +939,18 @@ const ArtistPage = () => {
           <Title2 as="h2">{module.title}</Title2>
           {isFirst && renderSectionControls()}
         </div>
-        {viewMode === 'list' && !isArtistModule && !isVideoModule ? renderListView() : renderGridOrCarousel()}
+        {viewMode === "list" ? (
+          <DataGrid
+            items={shown}
+            columns={albumColumns}
+            onRowClick={(album) => navigate(`/album/${album.id}`)}
+            virtualized
+          />
+        ) : viewMode === "grid" ? (
+          <CardGrid items={shown} renderCard={renderAlbumCard} />
+        ) : (
+          <CardCarousel items={shown} renderCard={renderAlbumCard} carouselRef={albumCarouselRefFor(albumSectionKey)} />
+        )}
       </div>
     );
   };
@@ -1001,24 +963,10 @@ const ArtistPage = () => {
       (row.modules ?? []).forEach((mod: any) => {
         const items = mod.pagedList?.items || mod.items || [];
         if (items.length > 0) {
-          const sortedItems = mod.type === 'ARTIST_LIST'
-            ? items
-              .map((item: any, itemIndex: number) => ({ item, itemIndex }))
-              .sort((left: any, right: any) => {
-                const popularityDiff = Number(right.item?.popularity || 0) - Number(left.item?.popularity || 0);
-                if (popularityDiff !== 0) {
-                  return popularityDiff;
-                }
-
-                return left.itemIndex - right.itemIndex;
-              })
-              .map(({ item }: any) => item)
-            : items;
-
           mods.push({
             title: mod.title,
             type: mod.type,
-            items: sortedItems,
+            items,
           });
         }
       });
