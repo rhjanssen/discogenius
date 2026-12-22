@@ -168,6 +168,35 @@ export function getAlbumDownloadStats(albumId: string | number): AlbumDownloadSt
   return getAlbumDownloadStatsMap([albumId]).get(String(albumId)) ?? toAlbumStats(String(albumId), 0, 0);
 }
 
+/**
+ * Album ids whose monitored editions have a file for every track. Asks per
+ * edition whether anything is missing, which stops at the first missing track.
+ */
+export function downloadedAlbumIdsQuery(slot?: "stereo" | "spatial" | null): { sql: string; params: number[] } {
+  const libraryClasses = getAudioLibraryClassFlags(slot);
+  const audioTracks = `
+    SELECT 1 FROM Tracks track
+    JOIN Recordings recording ON recording.id = track.recording_id
+    WHERE track.album_edition_id = monitored.edition_id AND recording.is_video = 0`;
+  return {
+    sql: `
+      SELECT edition.release_group_id
+      FROM LibraryEditions monitored
+      JOIN Libraries library ON library.id = monitored.library_id
+      JOIN quality_profiles quality_profile ON quality_profile.id = library.quality_profile_id
+      JOIN AlbumEditions edition ON edition.id = monitored.edition_id
+      JOIN LibraryAlbums library_album
+        ON library_album.library_id = monitored.library_id
+       AND library_album.release_group_id = edition.release_group_id
+      WHERE ${audioLibraryClassPredicate("library", "quality_profile")}
+        AND EXISTS (${audioTracks})
+      GROUP BY edition.release_group_id
+      HAVING MAX(EXISTS (${audioTracks}
+        AND NOT ${buildTrackFileCompletionExistsPredicate("track", "monitored.library_id")})) = 0`,
+    params: [libraryClasses.includeStereo, libraryClasses.includeSpatial],
+  };
+}
+
 export function getReleaseGroupDownloadStatsMap(
   releaseGroupMbids: Array<string | number>,
   slot?: "stereo" | "spatial" | null,
