@@ -80,16 +80,20 @@ const LRC_TIMES = /^\s*((?:\[\d{1,3}:[0-5]\d(?:[.:]\d{1,3})?\])+)(.*)$/u;
 const LRC_TIME = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/gu;
 const LRC_WORD_TIME = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/gu;
 
+const LRC_OFFSET = /^\s*\[offset:\s*([+-]?\d+)\s*\]/imu;
+
 /** The lines to show, in playing order. A line with several times is repeated; LRC metadata tags are left out. */
 export function lyricLines(lyrics: ClassifiedLyrics): Array<{ time: number | null; text: string }> {
   const rows = lyrics.content.split(/\r?\n/u);
   if (!lyrics.synchronized) return rows.map((text) => ({ time: null, text: text.trim() }));
+  // Milliseconds; a positive offset shows the lines sooner.
+  const offset = Number(LRC_OFFSET.exec(lyrics.content)?.[1] ?? 0) / 1000;
   return rows.flatMap((row) => {
     const match = LRC_TIMES.exec(row);
     if (!match) return [];
     const text = match[2].replace(LRC_WORD_TIME, "").trim();
     return [...match[1].matchAll(LRC_TIME)].map(([, minutes, seconds, fraction]) => ({
-      time: Number(minutes) * 60 + Number(`${seconds}.${fraction ?? 0}`),
+      time: Math.max(0, Number(minutes) * 60 + Number(`${seconds}.${fraction ?? 0}`) - offset),
       text,
     }));
   }).sort((left, right) => left.time - right.time);

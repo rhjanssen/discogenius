@@ -27,7 +27,7 @@ export function LyricsPanel({ fileId, currentTime, onSeek }: {
   onSeek: (seconds: number) => void;
 }) {
   const styles = useStyles();
-  const activeRef = useRef<HTMLButtonElement | null>(null);
+  const linesRef = useRef<HTMLDivElement | null>(null);
   const { data, isLoading, isError } = useQuery({
     queryKey: ["trackFileLyrics", fileId],
     queryFn: () => api.getFileLyrics(fileId!),
@@ -37,11 +37,13 @@ export function LyricsPanel({ fileId, currentTime, onSeek }: {
   const active = lines.filter((line) => line.time !== null && line.time <= currentTime).length - 1;
 
   useEffect(() => {
-    const line = activeRef.current;
-    const panel = line?.offsetParent;
-    if (!line || !panel) return;
-    panel.scrollTo?.({ top: line.offsetTop - (panel.clientHeight - line.offsetHeight) / 2, behavior: "smooth" });
-  }, [active]);
+    const panel = linesRef.current?.offsetParent;
+    if (!panel) return;
+    const line = linesRef.current?.querySelector<HTMLElement>("[aria-current]");
+    // Before the first line, a new song starts at the top.
+    const top = line ? line.offsetTop - (panel.clientHeight - line.offsetHeight) / 2 : 0;
+    panel.scrollTo?.({ top, behavior: "smooth" });
+  }, [active, data]);
 
   if (isLoading) return <div className={styles.message}><Spinner size="small" label="Loading lyrics" /></div>;
   if (lines.length === 0) {
@@ -55,13 +57,12 @@ export function LyricsPanel({ fileId, currentTime, onSeek }: {
     );
   }
   return (
-    <div className={mergeClasses(styles.lyrics, data?.synchronized && styles.timed)}>
+    <div ref={linesRef} className={mergeClasses(styles.lyrics, data?.synchronized && styles.timed)}>
       {lines.map(({ time, text }, index) => time === null
         ? <Text key={index} size={400}>{text || "\u00a0"}</Text>
         : (
           <Button
             key={index}
-            ref={index === active ? activeRef : undefined}
             appearance="transparent"
             className={mergeClasses(styles.line, index !== active && styles.waiting)}
             aria-current={index === active || undefined}

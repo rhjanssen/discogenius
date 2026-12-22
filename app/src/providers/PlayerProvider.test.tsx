@@ -98,6 +98,41 @@ describe("PlayerProvider", () => {
     expect(await within(player).findByText("This song has no lyrics.")).toBeInTheDocument();
   });
 
+  it("starts the lyrics of the next song at the top", async () => {
+    const scrolled: Array<number | undefined> = [];
+    Element.prototype.scrollTo = function (options?: ScrollToOptions | number) { scrolled.push((options as ScrollToOptions).top); };
+    // jsdom does no layout and has no offsetParent.
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, value: document.body });
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(400);
+    vi.spyOn(api, "getFileLyrics").mockImplementation(async (fileId) => ({
+      synchronized: true, lines: [{ time: 10, text: `Verse ${fileId}` }],
+    }));
+    const { container } = render(
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
+      </FluentProvider>,
+    );
+    try {
+      fireEvent.click(screen.getByText("Play the second song"));
+      const player = await screen.findByRole("region", { name: "Player" });
+      fireEvent.click(within(player).getByRole("button", { name: "Lyrics" }));
+      await within(player).findByRole("button", { name: "Verse 2" });
+      const audio = container.querySelector("audio")!;
+      audio.currentTime = 12;
+      fireEvent.timeUpdate(audio);
+      expect(scrolled.at(-1)).toBe(400);
+      fireEvent.click(within(player).getByRole("button", { name: "Next track" }));
+      await within(player).findByRole("button", { name: "Verse 3" });
+      expect(scrolled.at(-1)).toBe(0);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollTo;
+      Reflect.deleteProperty(HTMLElement.prototype, "offsetParent");
+      vi.restoreAllMocks();
+    }
+  });
+
   it("keeps the old list until the new song plays, and does not drop that song when the old one ends", async () => {
     let load = (_files: unknown) => {};
     vi.spyOn(api, "getTrackFiles").mockReturnValue(new Promise((resolve) => { load = resolve; }) as never);

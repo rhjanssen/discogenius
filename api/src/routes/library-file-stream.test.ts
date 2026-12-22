@@ -80,6 +80,9 @@ test("the lyrics of a file come from its sidecar, in playing order and without L
     lines: [{ time: 12.5, text: "Verse" }, { time: 20, text: "Chorus twice" }, { time: 65.25, text: "Chorus twice" }],
   });
 
+  fs.writeFileSync(lrc, "[offset:+1500]\n[00:01.00]Verse\n[00:20.00]Chorus\n");
+  assert.deepEqual((await lyrics()).lines.map((line) => line.time), [0, 18.5]);
+
   fs.renameSync(lrc, plain);
   assert.equal((await lyrics()).synchronized, true);
   assert.ok(fs.existsSync(plain) && !fs.existsSync(lrc), "reading leaves the files as they are");
