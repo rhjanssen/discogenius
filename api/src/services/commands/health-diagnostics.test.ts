@@ -206,6 +206,25 @@ test("damaged FTS blobs found in the backup are rebuilt from canonical data", as
   assert.equal((dbModule.db.prepare("SELECT COUNT(*) AS n FROM ArtistMetadata WHERE mbid = 'fts-repair-test'").get() as { n: number }).n, 1);
 });
 
+test("damage that stops the check itself is recorded as unhealthy", async () => {
+  dbModule.db.exec("CREATE TABLE damaged_probe (id INTEGER PRIMARY KEY, value TEXT)");
+  dbModule.db.unsafeMode(true);
+  try {
+    dbModule.db.pragma("writable_schema = ON");
+    dbModule.db.exec("UPDATE sqlite_master SET sql = 'CREATE TABLE damaged_probe (' WHERE name = 'damaged_probe'");
+    const { integrity } = await runBackup();
+    assert.equal(integrity.status, "unhealthy");
+    assert.equal(integrity.quickCheck.status, "error");
+    assert.match(integrity.quickCheck.results.join(" "), /malformed/);
+    assert.equal(healthModule.collectHealthDiagnosticsSnapshot().subsystems.database.deep.status, "error");
+  } finally {
+    dbModule.db.exec("UPDATE sqlite_master SET sql = 'CREATE TABLE damaged_probe (id INTEGER PRIMARY KEY, value TEXT)' WHERE name = 'damaged_probe'");
+    dbModule.db.pragma("writable_schema = OFF");
+    dbModule.db.unsafeMode(false);
+    dbModule.db.exec("DROP TABLE damaged_probe");
+  }
+});
+
 test("a backup finishes while other connections keep writing", async () => {
   dbModule.db.exec("CREATE TABLE backup_probe (id INTEGER PRIMARY KEY, value BLOB)");
   dbModule.db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8000) INSERT INTO backup_probe SELECT i, randomblob(4000) FROM n");

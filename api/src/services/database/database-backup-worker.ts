@@ -15,6 +15,24 @@ export interface DatabaseIntegrityAudit {
   foreignKeySample: Array<Record<string, unknown>>;
 }
 
+function auditCopy(copy: Database.Database): DatabaseIntegrityAudit {
+  const audit: DatabaseIntegrityAudit = { quickCheck: [], foreignKeyViolationCount: 0, foreignKeySample: [] };
+  try {
+    // A backup must be one file: without this, opening it creates -wal and -shm.
+    copy.pragma("journal_mode = DELETE");
+    audit.quickCheck = (copy.pragma("quick_check") as Array<Record<string, unknown>>)
+      .flatMap((row) => Object.values(row).map(String));
+    for (const row of copy.prepare("SELECT * FROM pragma_foreign_key_check").iterate() as Iterable<Record<string, unknown>>) {
+      audit.foreignKeyViolationCount += 1;
+      if (audit.foreignKeySample.length < 20) audit.foreignKeySample.push(row);
+    }
+  } catch (error) {
+    // SQLite throws instead of reporting when the damage stops the check itself.
+    audit.quickCheck.push(`check stopped: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return audit;
+}
+
 const { sourcePath, targetPath } = workerData as { sourcePath: string; targetPath: string };
 
 const source = new Database(sourcePath, { fileMustExist: true });
@@ -28,16 +46,7 @@ try {
 
 const copy = new Database(targetPath, { fileMustExist: true });
 try {
-  // A backup must be one file: without this, opening it creates -wal and -shm.
-  copy.pragma("journal_mode = DELETE");
-  const quickCheck = (copy.pragma("quick_check") as Array<Record<string, unknown>>)
-    .flatMap((row) => Object.values(row).map(String));
-  const audit: DatabaseIntegrityAudit = { quickCheck, foreignKeyViolationCount: 0, foreignKeySample: [] };
-  for (const row of copy.prepare("SELECT * FROM pragma_foreign_key_check").iterate() as Iterable<Record<string, unknown>>) {
-    audit.foreignKeyViolationCount += 1;
-    if (audit.foreignKeySample.length < 20) audit.foreignKeySample.push(row);
-  }
-  parentPort!.postMessage(audit);
+  parentPort!.postMessage(auditCopy(copy));
 } finally {
   copy.close();
 }
