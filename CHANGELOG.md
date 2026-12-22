@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.32.0] - 2026-12-22
+
+A database of 2.30.x or 2.31.0 opens as it is; the first start rebuilds the track index once and takes longer. Make a backup first, as with every update.
+
+### Added
+
+- **One album without following the artist.** Monitor an album of an artist you do not follow, on the album page, in search or on Discover, and only that album is downloaded. The artist menu now has three choices: all eligible releases, only new releases, only albums I choose.
+- **Recycle bin.** Settings > Monitoring > Days to keep deleted files. Deleted and replaced files then stay in a hidden folder in the same library for that many days. The default is 0: delete at once, as before.
+- **YouTube PO tokens** (#321). The image contains the yt-dlp plugin that makes them, to get fewer bot checks and refusals. Every yt-dlp run uses its own copy of the cookies.
+
+### Changed
+
+- "Pause" for an artist is now called "Only albums I choose". It does what it says: nothing else of the artist is added, unmonitored or deleted.
+- Unmonitoring several albums at once now also deletes their files when "Remove unmonitored files" is on. The button on the album itself already did.
+- The artwork background has more depth in dark mode and keeps the colours of the cover apart.
+- An album or video without artwork shows the same icon on every page.
+- The full database check runs on the weekly backup instead of the live database.
+
+### Fixed
+
+- **Long database locks and a frozen interface** (#299). Track, album and queue lists no longer read the whole catalogue, curation works out its choices before it takes the write lock, and the database check no longer keeps the write-ahead log from being emptied.
+- A download that was interrupted while tags were written is imported after a restart (#299).
+- The album page shows its editions again when the video library is on.
+- A library scan leaves downloads in progress alone. Before, it could list them as unmapped files or fail.
+- Status no longer says that downloads are running when they are switched off with `DISCOGENIUS_DISABLE_DOWNLOADS`.
+
 ## [2.31.0] - 2026-12-22
 
 The database of 2.30.x opens as it is. Make a backup first, as with every update.
