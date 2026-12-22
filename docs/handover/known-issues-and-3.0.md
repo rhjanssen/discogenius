@@ -214,9 +214,9 @@ providers to a new language.
    `queueBatchedWrite`, `runGatedChunkedWrite`, `withSqliteWriteMutexSync`,
    `tryShortSqliteWrite` into one `write(label, syncFn)` + `writeChunks(...)`
    with a compile-time synchronous callback and hold budget).
-4. `api/src/services/commands/executors/*-command.ts` pass-through wrappers
+3. `api/src/services/commands/executors/*-command.ts` pass-through wrappers
    (dispatch straight to handlers, wake on enqueue).
-5. The old 3-stage heuristic inside `library-curation-planner.ts` once the
+4. The old 3-stage heuristic inside `library-curation-planner.ts` once the
    pure cost-based set-cover solver is verified on a production clone.
 
 ---
