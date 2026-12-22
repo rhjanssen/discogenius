@@ -104,7 +104,7 @@ async function main() {
   }
   const concurrencyFlag = args.find((arg) => arg.startsWith("--test-concurrency="));
   const passed = await runTests(root, files, args.filter((arg) => !isTestFile(arg) && arg !== concurrencyFlag), {
-    concurrency: concurrencyFlag ? Number(concurrencyFlag.split("=")[1]) : 1,
+    concurrency: Math.max(1, Math.floor(Number(concurrencyFlag?.split("=")[1])) || 1),
   });
   if (!passed) process.exitCode = 1;
 }
