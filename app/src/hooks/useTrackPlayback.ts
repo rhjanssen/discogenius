@@ -250,6 +250,14 @@ export function useTrackPlayback<T extends PlayableTrack>() {
       }
 
       setPlayingTrack(track);
+    } catch (error) {
+      if (session !== sessionRef.current) return;
+      console.error("Failed to load the files of a track:", error);
+      toast({
+        title: "Playback failed",
+        description: "The files of this track could not be loaded",
+        variant: "destructive",
+      });
     } finally {
       if (startingSessionRef.current === session) startingSessionRef.current = null;
     }
@@ -269,8 +277,8 @@ export function useTrackPlayback<T extends PlayableTrack>() {
 
   /** What to do when the playing track ends: a track that is still being started goes first. */
   const continuePlayback = useCallback((next: T | undefined) => {
-    if (startingSessionRef.current !== null) return;
-    if (next) void toggleTrackPlayback(next);
+    if (startingSessionRef.current !== null) setPlayingTrack(null);
+    else if (next) void toggleTrackPlayback(next);
     else stopPlayback();
   }, [stopPlayback, toggleTrackPlayback]);
 

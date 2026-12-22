@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLocalAudioLibraryFile, rankLocalAudioFiles, selectTrackPlaybackSource } from "./trackPlaybackSource";
+import { isLocalAudioLibraryFile, needsTranscode, rankLocalAudioFiles, selectTrackPlaybackSource } from "./trackPlaybackSource";
 
 describe("isLocalAudioLibraryFile", () => {
   it("treats a missing file_type as an audio track", () => {
@@ -57,5 +57,19 @@ describe("rankLocalAudioFiles", () => {
 
   it("tries a failed file last", () => {
     expect(order("", [4])).toEqual([2, 1, 4]);
+  });
+});
+
+describe("needsTranscode", () => {
+  const chrome = () => "";
+  const safari = () => "probably";
+
+  it("follows the server: spatial files always, ALAC only where the browser cannot decode it", () => {
+    expect(needsTranscode({ codec: "EAC3" }, safari)).toBe(true);
+    expect(needsTranscode({ quality: "DOLBY_ATMOS", extension: "m4a" }, safari)).toBe(true);
+    expect(needsTranscode({ extension: ".ac4" }, safari)).toBe(true);
+    expect(needsTranscode({ codec: "ALAC", extension: "m4a" }, chrome)).toBe(true);
+    expect(needsTranscode({ codec: "ALAC", extension: "m4a" }, safari)).toBe(false);
+    expect(needsTranscode({ codec: "FLAC", quality: "HIRES_LOSSLESS" }, chrome)).toBe(false);
   });
 });

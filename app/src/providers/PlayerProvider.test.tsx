@@ -77,8 +77,25 @@ describe("PlayerProvider", () => {
 
     fireEvent.ended(container.querySelector("audio")!);
     load({ items: [{ id: 9, file_type: "track" }] });
-    await waitFor(() => expect(within(player).getByText("Song 9")).toBeInTheDocument());
-    expect(within(player).getByRole("button", { name: "Next track" })).toBeDisabled();
+    expect(await screen.findByText("Song 9")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next track" })).toBeDisabled();
+  });
+
+  it("closes when the old song has ended and the new one cannot be loaded", async () => {
+    let fail = (_error: Error) => {};
+    vi.spyOn(console, "error").mockReturnValue();
+    vi.spyOn(api, "getTrackFiles").mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }) as never);
+    const { container } = render(
+      <FluentProvider theme={webLightTheme}>
+        <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+      </FluentProvider>,
+    );
+    fireEvent.click(screen.getByText("Play the second song"));
+    await screen.findByRole("region", { name: "Player" });
+    fireEvent.click(screen.getByText("Play a song that has to load"));
+    fireEvent.ended(container.querySelector("audio")!);
+    fail(new Error("offline"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Player" })).not.toBeInTheDocument());
   });
 
   it("goes back to the previous song", async () => {

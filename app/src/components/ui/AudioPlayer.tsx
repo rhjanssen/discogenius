@@ -139,6 +139,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     const streamStartRef = useRef(0);
     const playbackErrorHandledRef = useRef(false);
     const isDraggingRef = useRef(false);
+    const dragRef = useRef<AbortController | null>(null);
     const onEndedRef = useRef(onEnded);
     const onPlaybackErrorRef = useRef(onPlaybackError);
 
@@ -273,6 +274,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         }
 
         return () => {
+            // A drag belongs to the track it began on.
+            dragRef.current?.abort();
+            setIsDragging(false);
             audio.pause();
             hls?.destroy();
             audio.removeAttribute("src");
@@ -355,6 +359,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         const { left, width } = event.currentTarget.getBoundingClientRect();
         const timeAt = (clientX: number) => Math.max(0, Math.min(1, (clientX - left) / width)) * duration;
         const drag = new AbortController();
+        dragRef.current = drag;
         const finish = () => {
             drag.abort();
             setIsDragging(false);
@@ -365,7 +370,10 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         setCurrentTime(timeAt(event.clientX));
         window.addEventListener("pointermove", (move) => setCurrentTime(timeAt(move.clientX)), { signal: drag.signal });
         window.addEventListener("pointerup", (up) => { finish(); seekToTime(timeAt(up.clientX)); }, { signal: drag.signal });
-        window.addEventListener("pointercancel", finish, { signal: drag.signal });
+        window.addEventListener("pointercancel", () => {
+            finish();
+            setCurrentTime(streamStartRef.current + (audioRef.current?.currentTime ?? 0));
+        }, { signal: drag.signal });
     };
 
     return (
