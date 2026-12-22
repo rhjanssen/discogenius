@@ -238,9 +238,9 @@ export class AlbumCommandService {
         if (!releaseGroup) return { success: false, status: 404, message: "Release group not found" };
 
         const libraryIds = resolveScopedLibraryIds(db, { kind: "all-audio-libraries" });
-        const followers = followersOfAlbum(db, releaseGroup.id);
-        const followed = new Set(followers.map((follower) => follower.library_id));
         await withSqliteWriteGate(() => db.transaction(() => {
+            const followers = followersOfAlbum(db, releaseGroup.id);
+            const followed = new Set(followers.map((follower) => follower.library_id));
             const clearEdition = db.prepare(`
                 UPDATE LibraryEditions
                 SET selection_mode = 'auto',

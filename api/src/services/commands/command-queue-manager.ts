@@ -544,9 +544,10 @@ export class CommandQueueManager {
                     }
                 }
             } else {
+                // A started curation may have read the facts this one is asked for.
                 const existing = db.prepare(`
                     SELECT id FROM commands
-                    WHERE name = ? AND ref_id = ? AND status IN('queued', 'started')
+                    WHERE name = ? AND ref_id = ? AND status IN('queued'${type === CommandNames.CurateArtist ? "" : ", 'started'"})
                 `).get(type, refId) as { id: number } | undefined;
 
                 if (existing) {

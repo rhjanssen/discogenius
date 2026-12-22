@@ -185,4 +185,16 @@ test("back to automatic is decided in the background, and only for a followed ar
   assert.deepEqual(
     db.prepare("SELECT name, ref_id FROM commands").all(), [{ name: "CurateArtist", ref_id: ARTIST }],
   );
+  db.prepare("UPDATE commands SET status = 'started'").run();
+  await AlbumCommandService.revertAlbumToAutomatic("group-1");
+  assert.equal(db.prepare("SELECT COUNT(*) FROM commands").pluck().get(), 2, "a curation that already started may have missed this");
+
+  await chooseAlbum("group-2");
+  db.prepare("UPDATE LibraryArtists SET policy = 'none'").run();
+  db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (60, 'guest', 'Guest')").run();
+  db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) SELECT id, 60, 'all' FROM Libraries").run();
+  db.prepare("INSERT INTO TrackArtistCredits (track_id, ordinal, artist_id, credited_name, join_phrase) VALUES (102, 1, 60, 'Guest', '')").run();
+  assert.equal(albumDecisionView(db, "group-2").action, null, "the library follows only the guest's own albums");
+  db.prepare("UPDATE LibraryArtists SET credited_scope = 'release_and_track_credit' WHERE artist_metadata_id = 60").run();
+  assert.equal(albumDecisionView(db, "group-2").action, "back_to_automatic");
 });

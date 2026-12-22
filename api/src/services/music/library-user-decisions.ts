@@ -132,7 +132,7 @@ export function syncCurationOutcomes(
   }
 }
 
-/** Artists on this album of whom the library monitors more than chosen albums. */
+/** Artists whose curation decides on this album: followed, and credited within the scope the library follows. */
 export function followersOfAlbum(db: Database.Database, releaseGroupId: number): Array<{
   library_id: number;
   artist_mbid: string;
@@ -141,10 +141,19 @@ export function followersOfAlbum(db: Database.Database, releaseGroupId: number):
   return db.prepare(`
     SELECT followed.library_id, artist.mbid AS artist_mbid, artist.name AS artist_name
     FROM (
-      SELECT artist_metadata_id AS artist_id FROM Albums WHERE id = @id
-      UNION SELECT artist_id FROM ReleaseGroupArtistCredits WHERE release_group_id = @id
+      SELECT artist_metadata_id AS artist_id, 'primary' AS credit FROM Albums WHERE id = @id
+      UNION SELECT artist_id, 'primary' FROM ReleaseGroupArtistCredits WHERE release_group_id = @id AND ordinal = 0
+      UNION SELECT release_credit.artist_id, 'release' FROM AlbumEditions edition
+        JOIN ReleaseArtistCredits release_credit ON release_credit.edition_id = edition.id
+        WHERE edition.release_group_id = @id
+      UNION SELECT track_credit.artist_id, 'track' FROM AlbumEditions edition
+        JOIN Tracks track ON track.album_edition_id = edition.id
+        JOIN TrackArtistCredits track_credit ON track_credit.track_id = track.id
+        WHERE edition.release_group_id = @id
     ) credited
     JOIN LibraryArtists followed ON followed.artist_metadata_id = credited.artist_id AND followed.policy <> 'none'
+      AND (credited.credit = 'primary' OR followed.credited_scope = 'release_and_track_credit'
+        OR (credited.credit = 'release' AND followed.credited_scope = 'release_credit'))
     JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
     JOIN ArtistMetadata artist ON artist.id = credited.artist_id
   `).all({ id: releaseGroupId }) as Array<{ library_id: number; artist_mbid: string; artist_name: string }>;
