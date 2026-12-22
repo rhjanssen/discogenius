@@ -234,11 +234,8 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   with a fully green suite.
 - **Judge a change by failing test NAMES, not counts.** Capture the TAP output
   before and after and `comm` the sorted `not ok` lines; zero newly-failing is
-  the gate. `api/scripts/run-tests.mjs` retries clone-flake files in isolation
-  and APPENDS that output, so cut at the first `1..N` line before comparing or
-  you will read the retry summary as the main one.
-- Flake: a whole file failing with "Unable to deserialize cloned data" — rerun
-  it in isolation before calling it a regression.
+  the gate. `api/scripts/run-tests.mjs` runs each file in its own process and
+  ends with the totals and the failed files.
 - Renames are done one table family per commit, gated by `tsc` plus the
   failure-name comparison. A value used as a string literal (e.g. an
   `entity_type` CHECK) must land together with its fixture sweep — `tsc` cannot

@@ -52,7 +52,7 @@ One shared matcher scores edition-candidate tracks. Watch camelCase vs snake_cas
 
 - `yarn --cwd api build` after backend changes (this is `tsc`).
 - `yarn ci` before a release. Vite `app build` tolerates type errors.
-- Focused tests: `node api/scripts/run-tests.mjs <file>`. "Unable to deserialize cloned data" is a known flake; rerun in isolation.
+- Focused tests: `cd api && node scripts/run-tests.mjs <file>`.
 - Production-service tests boot `active-schema-fixture.ts`, not `domain-baseline.ts`.
 - Live checks use Bastille and Bakermat, preferably in the container.
 

@@ -44,9 +44,6 @@ deleting tests simply to reduce the headline count.
 - There are no duplicate literal test names.
 - There are no exact duplicate test bodies after parsing TypeScript and
   normalizing whitespace.
-- The clone-flake retry in `api/scripts/run-tests.mjs` does not normally inflate
-  the count. It only appends an isolated retry after Node reports
-  `Unable to deserialize cloned data`.
 
 The safe conclusion is that the count is mostly real coverage, not the same
 suite accidentally running several times.
