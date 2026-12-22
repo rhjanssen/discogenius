@@ -292,6 +292,7 @@ test("removing a backlog at once leaves the same database as removing row by row
   assert.equal(bounded.albumsPruned, 0, "a backlog is not started row by row");
   assert.equal(await compactWithoutUnusedCatalog(), null, "a small number is left to housekeeping");
 
+  start();
   assert.equal(await compactWithoutUnusedCatalog(1), 2);
   assert.deepEqual(snapshot(), expected);
   assert.deepEqual(db.pragma("foreign_key_check"), []);
@@ -303,6 +304,14 @@ test("removing a backlog at once leaves the same database as removing row by row
   });
   assert.ok(next.trackId > highestTrack, "the id of a deleted track is not used again");
   assert.ok(db.prepare("SELECT 1 FROM CatalogSearch WHERE entity_type = 'album' AND title = 'Later'").get(), "the copied tables keep their triggers");
+});
+
+test("many unused artists alone are a reason to compact", async () => {
+  for (const name of ["One", "Two", "Three"]) {
+    db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(`alone-${name}`, name);
+  }
+  assert.equal(await compactWithoutUnusedCatalog(2), 0);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM ArtistMetadata WHERE mbid LIKE 'alone-%'").pluck().get(), 0);
 });
 
 test("a pass that is out of time deletes nothing", async () => {

@@ -225,6 +225,36 @@ async function findUnused(rows: UnusedRows, limit: number, beforeRead: () => Pro
 }
 
 /**
+ * Deletes plans of editions no library monitors. Must run first: a plan keeps
+ * its edition, and `AcquisitionPlanTracks` holds on to the tracks.
+ */
+async function pruneUnselectedPlans(max: number, beforeRead: () => Promise<boolean>): Promise<number> {
+  const unselected = `
+    NOT EXISTS (
+      SELECT 1 FROM LibraryEditions le
+      WHERE le.library_id = AcquisitionPlans.library_id AND le.edition_id = AcquisitionPlans.edition_id
+    )
+    AND NOT EXISTS (SELECT 1 FROM DownloadQueue dq WHERE dq.plan_id = AcquisitionPlans.id)
+    AND NOT EXISTS (
+      SELECT 1 FROM commands cmd
+      WHERE cmd.status IN ('queued', 'started')
+        AND CAST(json_extract(cmd.payload, '$.acquisitionPlanId') AS INTEGER) = AcquisitionPlans.id
+    )
+  `;
+  const next = db.prepare(`SELECT id FROM AcquisitionPlans WHERE id > ? AND ${unselected} ORDER BY id LIMIT ?`).pluck();
+  const remove = db.prepare(`DELETE FROM AcquisitionPlans WHERE id IN (SELECT value FROM json_each(?)) AND ${unselected}`);
+  let removed = 0;
+  let cursor = 0;
+  while (removed < max && await beforeRead()) {
+    const ids = next.all(cursor, Math.min(PLAN_BATCH_SIZE, max - removed)) as number[];
+    if (ids.length === 0) break;
+    cursor = ids[ids.length - 1];
+    removed += await withSqliteWriteGate(() => remove.run(JSON.stringify(ids)).changes, "housekeeping:prune-plans");
+  }
+  return removed;
+}
+
+/**
  * Deletes catalog rows nothing in the library needs, a few at a time. A large
  * backlog is left alone: row by row it would keep a hard disk busy for days.
  */
@@ -253,54 +283,14 @@ export async function pruneUnreferencedCatalog(
     }
     return false;
   };
+  const beforeRead = async () => {
+    checkCancelled();
+    await yieldFn();
+    return !checkTimedOut();
+  };
 
-  // Stage 1: Prune persisted AcquisitionPlans for unselected editions.
-  // Must run first because AcquisitionPlanTracks references Tracks without ON DELETE CASCADE.
-  {
-    let cursor = 0;
-    while (summary.acquisitionPlansPruned < MAX_PLANS_PER_PASS) {
-      checkCancelled();
-      if (checkTimedOut()) return summary;
-      const limit = Math.min(PLAN_BATCH_SIZE, MAX_PLANS_PER_PASS - summary.acquisitionPlansPruned);
-      const candidates = db.prepare(`
-        SELECT p.id
-        FROM AcquisitionPlans p
-        WHERE p.id > ?
-          AND NOT EXISTS (
-            SELECT 1 FROM LibraryEditions le
-            WHERE le.library_id = p.library_id AND le.edition_id = p.edition_id
-          )
-          AND NOT EXISTS (SELECT 1 FROM DownloadQueue dq WHERE dq.plan_id = p.id)
-          AND NOT EXISTS (
-            SELECT 1 FROM commands cmd
-            WHERE cmd.status IN ('queued', 'started')
-              AND CAST(json_extract(cmd.payload, '$.acquisitionPlanId') AS INTEGER) = p.id
-          )
-        ORDER BY p.id ASC
-        LIMIT ?
-      `).all(cursor, limit) as Array<{ id: number }>;
-      if (candidates.length === 0) break;
-      cursor = candidates[candidates.length - 1].id;
-      const ids = candidates.map((c) => c.id);
-      const removed = await withSqliteWriteGate(() => db.prepare(`
-        DELETE FROM AcquisitionPlans
-        WHERE id IN (${ids.map(() => "?").join(",")})
-          AND NOT EXISTS (
-            SELECT 1 FROM LibraryEditions le
-            WHERE le.library_id = AcquisitionPlans.library_id
-              AND le.edition_id = AcquisitionPlans.edition_id
-          )
-          AND NOT EXISTS (SELECT 1 FROM DownloadQueue dq WHERE dq.plan_id = AcquisitionPlans.id)
-          AND NOT EXISTS (
-            SELECT 1 FROM commands cmd
-            WHERE cmd.status IN ('queued', 'started')
-              AND CAST(json_extract(cmd.payload, '$.acquisitionPlanId') AS INTEGER) = AcquisitionPlans.id
-          )
-      `).run(...ids).changes, "housekeeping:prune-plans");
-      summary.acquisitionPlansPruned += Number(removed || 0);
-      await yieldFn();
-    }
-  }
+  summary.acquisitionPlansPruned = await pruneUnselectedPlans(MAX_PLANS_PER_PASS, beforeRead);
+  if (summary.timedOut) return summary;
 
   registerPruningFunctions();
 
@@ -316,11 +306,7 @@ export async function pruneUnreferencedCatalog(
     [UNUSED_RECORDINGS, "recordingsPruned"],
     [UNUSED_ARTISTS, "artistsPruned"],
   ] as const) {
-    const ids = await findUnused(rows, maxRows, async () => {
-      checkCancelled();
-      await yieldFn();
-      return !checkTimedOut();
-    });
+    const ids = await findUnused(rows, maxRows, beforeRead);
     if (summary.timedOut) return summary;
     if (ids.length > maxRows) {
       summary.backlog = true;
@@ -350,13 +336,14 @@ export async function pruneUnreferencedCatalog(
  * when nothing was done.
  */
 export async function compactWithoutUnusedCatalog(threshold = MAX_ROWS_PER_STAGE): Promise<number | null> {
-  registerPruningFunctions();
   const pause = async () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     return true;
   };
+  await pruneUnselectedPlans(Infinity, pause);
+  registerPruningFunctions();
   let backlog = false;
-  for (const rows of [UNUSED_ALBUMS, UNUSED_EDITIONS, UNUSED_RECORDINGS]) {
+  for (const rows of [UNUSED_ALBUMS, UNUSED_EDITIONS, UNUSED_RECORDINGS, UNUSED_ARTISTS]) {
     backlog ||= (await findUnused(rows, threshold, pause)).length > threshold;
   }
   if (!backlog) return null;
