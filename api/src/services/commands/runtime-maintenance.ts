@@ -326,11 +326,11 @@ function relativePathInsideRoot(filePath: string, rootPath: string): string | nu
  */
 export async function repairTrackFileLibraryRootLabels(): Promise<number> {
   const rows = db.prepare(`
-    SELECT tf.id, tf.file_path, tf.library_root, l.root_path AS linked_root_path
+    SELECT tf.id, tf.library_id, tf.file_path, tf.library_root, l.root_path AS linked_root_path
     FROM TrackFiles tf
     LEFT JOIN Libraries l ON l.id = tf.library_id
     WHERE tf.library_root IN ('music', 'spatial', 'videos')
-  `).all() as Array<{ id: number; file_path: string; library_root: string; linked_root_path: string | null }>;
+  `).all() as Array<{ id: number; library_id: number | null; file_path: string; library_root: string; linked_root_path: string | null }>;
   if (rows.length === 0) return 0;
 
   const fallbackRoots = Array.from(new Set(
@@ -346,12 +346,12 @@ export async function repairTrackFileLibraryRootLabels(): Promise<number> {
   const update = db.prepare(`
     UPDATE TrackFiles
     SET library_root = @root, relative_path = @relativePath
-    WHERE id = @id AND file_path = @filePath
+    WHERE id = @id AND file_path = @file_path AND library_root = @library_root AND library_id IS @library_id
   `);
   const repairs = rows.flatMap((row) => {
     const root = resolveContainingRootForRepair(row, fallbackRoots);
     const relativePath = root && relativePathInsideRoot(row.file_path, root);
-    return relativePath ? [{ id: row.id, filePath: row.file_path, root, relativePath }] : [];
+    return relativePath ? [{ ...row, root, relativePath }] : [];
   });
   return runGatedChunkedWrite(repairs, (repair) => { update.run(repair); }, 50, "housekeeping:library-roots");
 }

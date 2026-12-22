@@ -233,7 +233,8 @@ function isAlbumCreditStored(
 
   const artist = db.prepare(`
     SELECT 1 FROM ArtistMetadata
-    WHERE mbid = @mbid AND name = COALESCE(@name, NULLIF(name, mbid)) AND sort_name IS COALESCE(@sortName, sort_name)
+    WHERE mbid = @mbid AND sort_name IS COALESCE(@sortName, sort_name)
+      AND (name = @name OR (@name IS NULL AND TRIM(name) NOT IN ('', mbid)))
   `);
   const scope = db.prepare(`
     SELECT 1 FROM ArtistReleaseGroups

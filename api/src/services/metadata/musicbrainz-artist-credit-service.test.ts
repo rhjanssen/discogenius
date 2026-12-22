@@ -317,6 +317,10 @@ test("a second credit sync writes only what changed and leaves an edition's own 
     assert.equal(unchanged.releaseGroups, 2);
     assert.deepEqual(new Set(unchanged.artistMbids), new Set([owner, guest]));
 
+    db.prepare("UPDATE ArtistMetadata SET name = ' ' WHERE mbid = ?").run(guest);
+    await sync();
+    assert.equal((db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = ?").get(guest) as { name: string }).name, "Guest", "a blank name is filled in");
+
     catalogue = [album("credit-rg-1", "One", "The Guest"), album("credit-rg-2", "Two (retitled)")];
     await sync();
     assert.equal((db.prepare("SELECT title FROM Albums WHERE mbid = 'credit-rg-2'").get() as { title: string }).title, "Two (retitled)");
