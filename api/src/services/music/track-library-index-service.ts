@@ -4,7 +4,7 @@ const EDITIONS_PER_READ = 200;
 
 /**
  * Bring the popularity the track list sorts by up to date: the catalogue
- * recording's or, when higher, the selected provider track's. Only rows that
+ * recording's or, when higher, that of the provider track an enabled library selected. Only rows that
  * changed are written, so writers wait for those and not for the calculation.
  */
 export async function refreshTrackLibraryPopularity(yieldToEventLoop?: () => Promise<void>): Promise<number> {
@@ -22,6 +22,7 @@ export async function refreshTrackLibraryPopularity(yieldToEventLoop?: () => Pro
       JOIN Tracks track ON track.id = entry.track_id
       LEFT JOIN Recordings recording ON recording.id = track.recording_id
       LEFT JOIN LibraryEditions library_edition ON library_edition.edition_id = entry.album_edition_id
+        AND library_edition.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
       LEFT JOIN SelectedAcquisitionPlans plan
         ON plan.library_edition_id = library_edition.id AND plan.state = 'current'
       LEFT JOIN AcquisitionPlanTracks plan_track

@@ -445,7 +445,6 @@ test("F-45: the monitored track list follows every library change at once", asyn
   dbModule.db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, decision, curation_version) VALUES (?, ?, 'auto', 'curation', 1)").run(lib.id, edition.id);
   assert.equal(monitoredTotal(), 1);
 
-
   dbModule.db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(lib.id);
   assert.equal(monitoredTotal(), 0, "a disabled library has no tracks");
   dbModule.db.prepare("UPDATE Libraries SET enabled = 1 WHERE id = ?").run(lib.id);
@@ -454,6 +453,17 @@ test("F-45: the monitored track list follows every library change at once", asyn
   dbModule.db.prepare("INSERT INTO Tracks (album_edition_id, mbid, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, 'trk-45b', 'ed-45', ?, 'rec-45', 1, 2, 'Song 45 again')").run(edition.id, rec.id);
   assert.equal(monitoredTotal(), 2, "a catalogue refresh adds its new track");
   dbModule.db.prepare("DELETE FROM Tracks WHERE mbid = 'trk-45b'").run();
+  assert.equal(monitoredTotal(), 1);
+
+  dbModule.db.prepare("INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, title) VALUES ('trk-45c', 'ed-45', 'rec-45', 1, 3, 'Song 45 by mbid')").run();
+  assert.equal(monitoredTotal(), 2, "a track that names its edition by MBID counts too");
+  dbModule.db.prepare("DELETE FROM Tracks WHERE mbid = 'trk-45c'").run();
+
+  dbModule.db.prepare("INSERT INTO Albums (foreign_album_id, mbid, artist_metadata_id, artist_mbid, title) VALUES ('rg-45-other', 'rg-45-other', ?, 'a-45', 'Other 45')").run(artist.id);
+  const moveEdition = dbModule.db.prepare("UPDATE AlbumEditions SET release_group_mbid = ? WHERE id = ?");
+  moveEdition.run("rg-45-other", edition.id);
+  assert.equal(monitoredTotal(), 0, "an edition moved to an album outside the library leaves");
+  moveEdition.run("rg-45", edition.id);
   assert.equal(monitoredTotal(), 1);
 
   dbModule.db.prepare("DELETE FROM LibraryEditions WHERE edition_id = ?").run(edition.id);

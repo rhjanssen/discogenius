@@ -94,6 +94,13 @@ function createTrackLibraryTriggers(db: Database.Database): void {
     CREATE TRIGGER trg_track_library_album_delete AFTER DELETE ON LibraryAlbums
     BEGIN ${removeTracksSql(groupEditions("OLD"))} END;
 
+    CREATE TRIGGER trg_track_library_edition_moved AFTER UPDATE OF release_group_id ON AlbumEditions
+    WHEN OLD.release_group_id IS NOT NEW.release_group_id
+    BEGIN
+      ${removeTracksSql("SELECT NEW.id")}
+      ${addTracksSql(members("library_edition.edition_id = NEW.id"))}
+    END;
+
     CREATE TRIGGER trg_track_library_enabled AFTER UPDATE OF enabled ON Libraries
     WHEN OLD.enabled IS NOT NEW.enabled
     BEGIN
