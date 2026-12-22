@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import test from "node:test";
+import test, { after } from "node:test";
 import {
   ByteVector,
   File as TagLibFile,
@@ -17,19 +17,25 @@ import {
   TagTypes,
   XiphComment,
 } from "node-taglib-sharp";
-import {
+
+// The pending tag writes live in the config folder, so sharing it with other
+// test files makes theirs look like ours.
+const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-media-tag-io-"));
+process.env.DISCOGENIUS_CONFIG_DIR = configDir;
+after(() => fs.rmSync(configDir, { recursive: true, force: true }));
+const {
   MULTI_VALUE_TAG_KEYS,
   clearMediaTagsWithTagLib,
   splitReleaseTypeValues,
   writeMediaTagsWithTagLib,
-} from "./media-tag-io.js";
-import {
+} = await import("./media-tag-io.js");
+const {
   clearInPlaceTagCrashHooks,
   crashNextInPlaceTagWrite,
   hasPendingInPlaceTagUndo,
   isInPlaceTagCrash,
   recoverInPlaceTagUndos,
-} from "./in-place-tag-undo.js";
+} = await import("./in-place-tag-undo.js");
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status === 0;
 
