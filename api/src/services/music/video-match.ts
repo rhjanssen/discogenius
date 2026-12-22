@@ -243,22 +243,20 @@ function canMergeBareLiveMainTwin(input: VideoIdentitySignals): boolean {
 export function isExactVideoTwin(input: VideoIdentitySignals): boolean {
   const match = scoreVideoIdentityMatch(input);
   if (!match.matched) return false;
-  const leftIsrcs = parseIsrcValues(input.isrcsA);
-  const rightIsrcs = parseIsrcValues(input.isrcsB);
-  if (
-    leftIsrcs.length > 0
-    && rightIsrcs.length > 0
-    && !leftIsrcs.some((isrc) => rightIsrcs.includes(isrc))
-  ) return false;
+  if (conflictingIsrc(input.isrcsA, input.isrcsB)) return false;
   // Distinct ids from one provider need stronger evidence than a fuzzy merge.
   // When both provider dates are known, a different date is evidence for an
   // alternate cut or reissue and must not be hidden as a second offer.
   if (!releaseDatesCompatibleWhenKnown(input.releaseDateA, input.releaseDateB)) return false;
-  const lengthMsA = input.lengthMsA == null ? null : Number(input.lengthMsA);
-  const lengthMsB = input.lengthMsB == null ? null : Number(input.lengthMsB);
+  const lengthMsA = Number(input.lengthMsA) || null;
+  const lengthMsB = Number(input.lengthMsB) || null;
   if (lengthMsA == null || lengthMsB == null) return false;
   if (Math.abs(lengthMsA - lengthMsB) > VIDEO_DURATION_MATCH_MS) return false;
   return match.titleScore >= 0.95;
+}
+
+function conflictingIsrc(isrcsA?: string | string[] | null, isrcsB?: string | string[] | null): boolean {
+  return parseIsrcValues(isrcsA).length > 0 && parseIsrcValues(isrcsB).length > 0 && !sharedIsrc(isrcsA, isrcsB);
 }
 
 function sharedIsrc(
@@ -387,8 +385,9 @@ export function scoreVideoIdentityMatch(input: VideoIdentitySignals): VideoIdent
     };
   }
 
-  const lengthMsA = input.lengthMsA == null ? null : Number(input.lengthMsA);
-  const lengthMsB = input.lengthMsB == null ? null : Number(input.lengthMsB);
+  // Providers and MusicBrainz both write 0 for a length they don't know.
+  const lengthMsA = Number(input.lengthMsA) || null;
+  const lengthMsB = Number(input.lengthMsB) || null;
   if (
     lengthMsA != null
     && lengthMsB != null
@@ -432,6 +431,7 @@ export function scoreVideoIdentityMatch(input: VideoIdentitySignals): VideoIdent
     // unmatched against provider offers, so Download stayed disabled.
     durationMissing
     && titleScore >= 0.9
+    && !conflictingIsrc(input.isrcsA, input.isrcsB)
   );
 
   return {

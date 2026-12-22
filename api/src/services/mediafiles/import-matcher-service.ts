@@ -56,6 +56,9 @@ function identifiableFiles(group: LocalGroup): {
             detected_artist: file.metadata?.common?.artist || group.commonTags.artist || null,
             detected_album: file.metadata?.common?.album || group.commonTags.album || null,
             detected_track: file.metadata?.common?.title || null,
+            album_artist: file.metadata?.common?.albumartist || null,
+            track_number: file.metadata?.common?.track?.no ?? null,
+            disc_number: file.metadata?.common?.disk?.no ?? null,
             file_path: file.path,
             relative_path: path.relative(group.rootPath, file.path),
         };

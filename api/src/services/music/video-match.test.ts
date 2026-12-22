@@ -303,3 +303,9 @@ test("audio-cut provider titles stay split from a duration-less catalog video", 
   assert.equal(match.matched, false);
   assert.equal(match.reason, "variant-incompatible");
 });
+
+test("a length of zero is an unknown length, and different ISRCs then keep two videos apart", () => {
+  const signals = { titleA: "Pompeii", titleB: "Pompeii", lengthMsA: 0, lengthMsB: 214_000 };
+  assert.equal(scoreVideoIdentityMatch(signals).matched, true);
+  assert.equal(scoreVideoIdentityMatch({ ...signals, isrcsA: "GBAAA1300001", isrcsB: "GBAAA1300099" }).matched, false);
+});

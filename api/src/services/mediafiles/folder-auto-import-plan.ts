@@ -108,9 +108,9 @@ function normalizeKey(key: string): string {
 }
 
 export function readTag(tags: Record<string, string>, ...names: string[]): string | null {
-    const wanted = new Set(names.map(normalizeKey));
-    for (const [key, value] of Object.entries(tags)) {
-        if (wanted.has(normalizeKey(key))) {
+    for (const name of names) {
+        for (const [key, value] of Object.entries(tags)) {
+            if (normalizeKey(key) !== normalizeKey(name)) continue;
             const trimmed = String(value).split(/[;\0]/)[0]?.trim();
             if (trimmed) return trimmed;
         }
