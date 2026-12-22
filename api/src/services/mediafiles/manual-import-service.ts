@@ -80,7 +80,6 @@ export class ManualImportService {
         const { RefreshAlbumService } = await import("../music/refresh-album-service.js");
         const { Config } = await import("../config/config.js");
         const { getNamingConfig, joinCappedFileName, renderRelativePath, resolveArtistFolderFromRecord } = await import("../config/naming.js");
-        const { resolveArtistFolderForPersistence } = await import("../music/artist-paths.js");
         const { calculateFingerprint, parseAudioFile, deriveQuality, deriveVideoQuality } = await import("./audioUtils.js");
         const { isSpatialAudioQuality } = await import("../../utils/spatial-audio.js");
         const { resolveLibraryFileIdentity } = await import("./library-file-identity.js");
@@ -1064,5 +1063,3 @@ export class ManualImportService {
         };
     }
 }
-
-export const manualImportService = new ManualImportService();

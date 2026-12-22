@@ -34,21 +34,3 @@ export const NotScannedBadge: React.FC<{ className?: string }> = ({ className })
         Not Scanned
     </Badge>
 );
-
-/**
- * Failed badge - indicates a download or operation failed
- */
-export const FailedBadge: React.FC<{ label?: string; className?: string }> = ({ label = "Failed", className }) => (
-    <Badge appearance="filled" color="danger" size="small" className={className}>
-        {label}
-    </Badge>
-);
-
-/**
- * Processing badge - indicates an operation is in progress
- */
-export const ProcessingBadge: React.FC<{ label?: string; className?: string }> = ({ label = "Processing", className }) => (
-    <Badge appearance="tint" color="informative" size="small" className={className}>
-        {label}
-    </Badge>
-);

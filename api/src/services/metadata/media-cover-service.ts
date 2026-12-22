@@ -1,12 +1,11 @@
 import { ARTIST_ALBUM_MBIDS_SQL } from "../music/artist-album-scope-sql.js";
-import { CONTENT_TYPES_BY_EXTENSION, decodeImage, decodeArtworkImage, extensionForImageUrl, fetchArtworkWithFallbacks } from "./media-cover-image.js";
+import { decodeImage, decodeArtworkImage, extensionForImageUrl, fetchArtworkWithFallbacks } from "./media-cover-image.js";
 import { commitArtworkProxies, hasCurrentArtworkProxies } from "./media-cover-proxy-storage.js";
 import { artworkFileIdentity, artworkStatMatchesIdentity } from "./artwork-mutation-journal.js";
 import { commitArtworkSidecar } from "./artwork-sidecar-commit.js";
-import { findLibraryCoverMaster, rememberLibraryCoverSidecar, linkLibraryCoverSidecar } from "./media-cover-library-storage.js";
-import { readArtworkSource, storeArtworkSource, type ArtworkSource } from "./media-cover-state.js";
+import { findLibraryCoverMaster, linkLibraryCoverSidecar } from "./media-cover-library-storage.js";
+import { readArtworkSource, type ArtworkSource } from "./media-cover-state.js";
 import { CONFIG_DIR, getConfigSection } from "../config/config.js";
-import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 import { db, SQLITE_BUSY_TIMEOUT_MS } from "../../database.js";
 import { queueBatchedWrite } from "../../database/write-batcher.js";
 import crypto from "crypto";
@@ -62,8 +61,6 @@ const MEDIA_COVER_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 /** Album/artist UI cache: both sizes. Videos only need a small card proxy + full origin. */
 const MEDIA_COVER_DEFAULT_HEIGHTS = [500, 250] as const;
 const MEDIA_COVER_VIDEO_HEIGHTS = [250] as const;
-/** Heights written as UI proxies. Embed never stores a 1200px file. */
-const MEDIA_COVER_ALL_HEIGHTS = [500, 250] as const;
 const mediaCoverProxyMemoryCache = new Map<string, MediaCoverProxyEntry>();
 let lastMediaCoverCleanupAt = 0;
 
@@ -78,7 +75,6 @@ function mediaCoverRoot(): string {
 }
 
 type MediaCoverEntity = "Artist" | "Album" | "Edition" | "Video";
-export type MediaCoverEntityKind = MediaCoverEntity;
 
 export function normalizeMediaCoverEntityId(entityId: string | number | null | undefined): string | null {
   const raw = String(entityId ?? "").trim();
@@ -356,26 +352,6 @@ export function getMediaCoverUrl(entityId: string | number, coverEntity: MediaCo
   return `${mediaCoverUrlFolder(entityId, coverEntity)}/${filenameForCover(coverType, extension, height)}`;
 }
 
-/** True when config/media-cover already has bytes for this entity/type. */
-export function hasCachedMediaCover(
-  entityId: string | number | null | undefined,
-  coverEntity: MediaCoverEntity,
-  coverType: string,
-): boolean {
-  return existingMediaCover(entityId, coverEntity, coverType) != null;
-}
-
-/**
- * Return the absolute filesystem path to the cached original/derivative cover file in media-cover/ if it exists.
- */
-export function getCachedMediaCoverFilePath(
-  entityId: string | number | null | undefined,
-  coverEntity: MediaCoverEntity,
-  coverType: string = "cover",
-): string | null {
-  return existingMediaCover(entityId, coverEntity, coverType)?.path ?? null;
-}
-
 /**
  * True when local bytes exist and their source marker matches the source that
  * the catalog/provider currently advertises. This is intended for refresh
@@ -593,10 +569,6 @@ function appendMediaCoverQuery(url: string, key: string, value: string): string 
   return `${url}${url.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(value)}`;
 }
 
-function contentTypeForExtension(extension: string): string {
-  return CONTENT_TYPES_BY_EXTENSION[extension.toLowerCase()] ?? "image/jpeg";
-}
-
 function resizeRgbaNearest(
   source: { width: number; height: number; data: Uint8Array },
   targetHeight: number,
@@ -729,7 +701,6 @@ async function cacheMediaCover(options: CachedMediaCoverOptions): Promise<string
   const folder = getMediaCoverFolder(entityId, options.coverEntity);
   const expectedSource = getSelectedArtworkSource(entityId, options.coverEntity, options.coverType);
   const heights = options.coverEntity === "Video" ? MEDIA_COVER_VIDEO_HEIGHTS : MEDIA_COVER_DEFAULT_HEIGHTS;
-  const existing = existingMediaCover(entityId, options.coverEntity, options.coverType);
   const matches = expectedSource?.url === sourceUrl && expectedSource.preference === preference;
   if (matches && hasCurrentArtworkProxies(identity, folder, expectedSource, heights)) {
     return getMediaCoverUrl(entityId, options.coverEntity, options.coverType, ".jpg");
@@ -906,10 +877,6 @@ export function resolveMediaCoverFilePath(folder: string, filename: string): str
   }
 
   return null;
-}
-
-export function getMediaCoverContentType(filePath: string): string {
-  return contentTypeForExtension(path.extname(filePath));
 }
 
 function runBestEffortMediaCoverWrite(action: () => void): void {
@@ -1409,23 +1376,6 @@ function normalizeTidalVideoArtworkUrl(url: string): string {
   );
 }
 
-/** True when `url` is a known upgrade over cropped provider thumbs (triggers cache refresh). */
-function isUpgradedProviderThumbnailUrl(url: string): boolean {
-  if (/^https?:\/\/i\.ytimg\.com\/vi\/[^/?#]+\/(hq720|maxresdefault)\.jpg$/i.test(url)) {
-    return true;
-  }
-  const apple = url.match(/\/(\d+)x(\d+)mv\.(?:jpg|jpeg|png|webp)$/i);
-  if (apple) {
-    const w = Number(apple[1]);
-    const h = Number(apple[2]);
-    return Number.isFinite(w) && Number.isFinite(h) && w > h;
-  }
-  if (/^https?:\/\/resources\.tidal\.com\/images\/.+\/origin\.(?:jpe?g|png|webp)$/i.test(url)) {
-    return true;
-  }
-  return false;
-}
-
 export function normalizeArtworkUrl(value: unknown): string | null {
   const url = textOrNull(value);
   if (!url) {
@@ -1606,10 +1556,6 @@ export function getServarrMetadataAlbumImageUrl(
   preferredCoverTypes: string | string[] = ["Cover", "Poster"],
 ): string | null {
   return getServarrMetadataImageUrl(album, preferredCoverTypes);
-}
-
-function nestedRecord(value: unknown): Record<string, any> {
-  return value && typeof value === "object" ? value as Record<string, any> : {};
 }
 
 export function albumProviderArtworkCandidatesFromRow(row: Record<string, any>): ProviderArtworkCandidate[] {
@@ -2775,23 +2721,6 @@ export class MediaCoverService {
     return getServarrMetadataAlbumImageUrl(album, preferredCoverType);
   }
 
-  static getCoverPath(entityId: number, coverEntity: MediaCoverEntity, coverType: string, extension: string): string {
-    return getMediaCoverPath(entityId, coverEntity, coverType, extension);
-  }
-
-  static convertToLocalUrls(entityId: number, coverEntity: MediaCoverEntity, covers: ServarrMetadataImage[]): void {
-    for (const cover of covers) {
-      const url = imageUrl(cover);
-      const coverType = cover.CoverType || cover.coverType || (coverEntity === "Album" ? "Cover" : "Poster");
-      if (!url || !coverType) continue;
-      const extension = cover.Extension || cover.extension || extensionForImageUrl(url);
-      cover.RemoteUrl = url;
-      cover.remoteUrl = url;
-      cover.Url = getMediaCoverUrl(entityId, coverEntity, coverType, extension);
-      cover.url = cover.Url;
-    }
-  }
-
   static albumCoverLocalUrl = albumCoverLocalUrl;
   static editionCoverLocalUrl = editionCoverLocalUrl;
   static listArtistCoverPrecacheTargets = listArtistCoverPrecacheTargets;
@@ -2815,22 +2744,3 @@ export class MediaCoverService {
   static getCoverArtArchiveReleaseGroupUrl = getCoverArtArchiveReleaseGroupUrl;
   static getCoverArtArchiveReleaseUrl = getCoverArtArchiveReleaseUrl;
 }
-
-/**
- * Single public door for media-cover reads/resolves. Prefer this over importing
- * individual helpers in new call sites — implementation stays on the named exports.
- */
-export const mediaCover = {
-  url: {
-    album: albumCoverLocalUrl,
-    edition: editionCoverLocalUrl,
-    artist: mapArtistArtworkToLocalUrl,
-    video: videoCoverLocalUrl,
-  },
-  resolve: {
-    album: resolveAlbumArtwork,
-    edition: resolveEditionArtwork,
-    artist: resolveArtistArtwork,
-    video: resolveVideoArtwork,
-  },
-};

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { performance } from "node:perf_hooks";
 import { prepareActiveSchemaEnv, openActiveSchemaDb, closeActiveSchemaDb } from "../../test-support/active-schema-fixture.js";
-import type { CatalogProvider, CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
+import type { CatalogProvider } from "../catalog/catalog-provider.js";
 import type { RelationshipBundle } from "../catalog/relationship-credit-model.js";
 
 const { tempDir } = prepareActiveSchemaEnv("credits-contention");

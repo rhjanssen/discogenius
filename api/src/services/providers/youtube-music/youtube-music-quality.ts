@@ -2,7 +2,6 @@ import type { NeutralAudioQuality, NeutralVideoQuality, ProviderQualityMapping }
 import {
   classifyNeutralVideo,
   formatNeutralVideoTag,
-  neutralVideoFromHeight,
   neutralVideoTagFromHeight,
 } from "../provider-quality.js";
 
@@ -44,8 +43,4 @@ export const youtubeMusicQualityMapping: ProviderQualityMapping = {
 /** Map Innertube streamingData max height into the persisted neutral video tag. */
 export function youtubeVideoQualityTagFromHeight(height: number | null | undefined): string | null {
   return neutralVideoTagFromHeight(height);
-}
-
-export function youtubeVideoQualityFromHeight(height: number | null | undefined): NeutralVideoQuality | null {
-  return neutralVideoFromHeight(height);
 }

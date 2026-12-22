@@ -53,7 +53,6 @@ const QUALITY_UPDATE_KEYS = [
   "flac_recompress_min_saving_percent",
   "flac_recompress_min_saving_kb",
   "file_pass_workers",
-  "file_pass_temp_dir",
 ] as const satisfies readonly (keyof QualityConfigContract)[];
 
 const CATALOG_UPDATE_KEYS = [
@@ -78,8 +77,6 @@ const METADATA_UPDATE_KEYS = [
   "enable_fingerprinting",
   "enable_discovery",
   "write_tidal_url",
-  "mark_explicit",
-  "upc_target",
   "write_audio_tags_policy",
   "embed_replaygain",
   "scrub_audio_tags",

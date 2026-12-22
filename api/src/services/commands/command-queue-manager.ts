@@ -793,16 +793,6 @@ LIMIT ? OFFSET ?
         return Number(row?.count || 0);
     }
 
-    static countJobs(typePattern: string = '%', statusPattern: string = '%'): number {
-        const result = db.prepare(`
-            SELECT COUNT(*) as count
-            FROM commands
-            WHERE name LIKE ? AND status LIKE ?
-        `).get(typePattern, statusPattern) as { count?: number } | undefined;
-
-        return Number(result?.count || 0);
-    }
-
     /**
      * Get paginated job history
      */
@@ -817,25 +807,6 @@ LIMIT ? OFFSET ?
         return jobs
             .map((job) => hydrateJobRow(job as { name: string; payload: unknown; id: number } & Record<string, unknown>))
             .filter((job): job is CommandModel => job !== null);
-    }
-
-    /**
-     * Get next pending job matching a flexible type pattern.
-     * e.g. 'DOWNLOAD_%' or 'SCAN_%' or exact 'RefreshArtist'
-     */
-    static getNextJob(typePattern: string = '%'): CommandModel | null {
-        // Find highest priority, oldest pending job matching type
-        const job = db.prepare(`
-            SELECT * FROM commands 
-            WHERE status = 'queued' AND name LIKE ?
-            ORDER BY 
-${buildExecutionOrderClause()}
-            LIMIT 1
-        `).get(typePattern) as any;
-
-        if (!job) return null;
-
-        return hydrateJobRow(job as { name: string; payload: unknown; id: number } & Record<string, unknown>);
     }
 
     static getNextJobByTypes(types: readonly CommandName[]): CommandModel | null {
@@ -1401,26 +1372,6 @@ ${orderBy}
         const job = this.get(id);
         if (job) appEvents.emit(AppEvent.COMMAND_UPDATED, { id, type: job.name, status: 'cancelled', progress: job.progress } as CommandEventPayload);
         return true;
-    }
-
-    /**
-     * Cancel all pending (non-processing) jobs of given types for a specific artist.
-     * Used to prevent stale queued jobs from conflicting with an inline manual scan.
-     * Returns the number of jobs cancelled.
-     */
-    static cancelPendingForArtist(artistId: string, types: CommandName[]): number {
-        if (types.length === 0) return 0;
-        const placeholders = types.map(() => '?').join(',');
-        const result = db.prepare(`
-            UPDATE commands
-            SET status = 'cancelled', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-            WHERE ref_id = ? AND name IN (${placeholders}) AND status = 'queued'
-    `).run(artistId, ...types);
-        const cancelled = (result as any).changes || 0;
-        if (cancelled > 0) {
-            console.log(`[TaskQueue] Cancelled ${cancelled} pending job(s) for artist ${artistId}(types: ${types.join(', ')})`);
-        }
-        return cancelled;
     }
 
     static retry(id: number) {
@@ -2038,37 +1989,6 @@ ${orderBy}
     }
 
     /**
-     * Recover interrupted jobs from previous process crash/restart.
-     * Moves processing jobs back to pending so workers can pick them up again.
-     */
-    static resetProcessingJobs(typePattern: string = '%'): number {
-        const result = db.prepare(`
-            UPDATE commands
-            SET status = 'queued', started_at = NULL, progress = 0, updated_at = CURRENT_TIMESTAMP,
-                payload = json_remove(COALESCE(payload, '{}'), '$.downloadState')
-            WHERE status = 'started' AND name LIKE ?
-    `).run(typePattern);
-
-        return result.changes;
-    }
-
-    static resetProcessingJobsByTypes(types: readonly CommandName[]): number {
-        if (types.length === 0) {
-            return 0;
-        }
-
-        const placeholders = buildTypeInClause(types);
-        const result = db.prepare(`
-            UPDATE commands
-            SET status = 'queued', started_at = NULL, progress = 0, updated_at = CURRENT_TIMESTAMP,
-                payload = json_remove(COALESCE(payload, '{}'), '$.downloadState')
-            WHERE status = 'started' AND name IN (${placeholders})
-        `).run(...types);
-
-        return result.changes;
-    }
-
-    /**
      * Re-queue stale processing jobs that have not advanced for a configured duration.
      *
      * Disabled when olderThanMs <= 0.
@@ -2111,50 +2031,6 @@ ${orderBy}
                 updated_at = CURRENT_TIMESTAMP
             WHERE status = 'started'
               AND name LIKE ?
-              AND COALESCE(started_at, updated_at, created_at) <= datetime('now', ?)
-              ${excludeClause}
-        `).run(...params);
-
-        return result.changes;
-    }
-
-    static requeueStaleProcessingJobsByTypes(options: {
-        types: readonly CommandName[];
-        olderThanMs: number;
-        note?: string;
-        excludeIds?: number[];
-    }): number {
-        const {
-            types,
-            olderThanMs,
-            note = 'Stale processing job re-queued',
-            excludeIds = [],
-        } = options;
-
-        if (types.length === 0 || !Number.isFinite(olderThanMs) || olderThanMs <= 0) {
-            return 0;
-        }
-
-        const staleSeconds = Math.max(1, Math.floor(olderThanMs / 1000));
-        const ageModifier = `-${staleSeconds} seconds`;
-        const typeClause = buildTypeInClause(types);
-        const excludeClause = excludeIds.length > 0
-            ? ` AND id NOT IN(${excludeIds.map(() => '?').join(',')})`
-            : '';
-        const params: Array<string | number> = [note, ...types, ageModifier, ...excludeIds];
-
-        const result = db.prepare(`
-            UPDATE commands
-            SET
-                status = 'queued',
-                started_at = NULL,
-                completed_at = NULL,
-                progress = 0,
-                error = CASE WHEN error IS NULL OR error = '' THEN ? ELSE error END,
-                payload = json_remove(COALESCE(payload, '{}'), '$.downloadState'),
-                updated_at = CURRENT_TIMESTAMP
-            WHERE status = 'started'
-              AND name IN (${typeClause})
               AND COALESCE(started_at, updated_at, created_at) <= datetime('now', ?)
               ${excludeClause}
         `).run(...params);
@@ -2443,22 +2319,6 @@ ${orderBy}
     }
 
     /**
-     * Get job by ref_id (e.g., Tidal ID)
-     */
-    static getByRefId(refId: string, typePattern: string = '%'): CommandModel | null {
-        const job = db.prepare(`
-            SELECT * FROM commands 
-            WHERE ref_id = ? AND name LIKE ? AND status IN('queued', 'started')
-            ORDER BY created_at DESC
-            LIMIT 1
-        `).get(refId, typePattern) as any;
-
-        if (!job) return null;
-
-        return hydrateJobRow(job as { name: string; payload: unknown; id: number } & Record<string, unknown>);
-    }
-
-    /**
      * Get job by ID
      */
     static get(id: number): CommandModel | null {
@@ -2467,13 +2327,6 @@ ${orderBy}
         if (!job) return null;
 
         return applyOverlay(hydrateJobRow(job as { name: string; payload: unknown; id: number } & Record<string, unknown>));
-    }
-
-    /**
-     * Clear all jobs of a specific type pattern
-     */
-    static clearByType(typePattern: string) {
-        db.prepare("DELETE FROM commands WHERE name LIKE ? AND status IN ('queued', 'failed', 'completed', 'cancelled')").run(typePattern);
     }
 
     /**

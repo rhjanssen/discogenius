@@ -60,8 +60,6 @@ export interface ArtistMetadataIdentity {
   memberships: ArtistLibraryMembership[];
 }
 
-const POLICY_RANK: Record<ArtistPolicy, number> = { all: 0, new: 1, none: 2 };
-
 function asPolicy(value: unknown): ArtistPolicy {
   return value === "new" || value === "none" ? value : "all";
 }
@@ -228,11 +226,6 @@ export function loadArtistLibraryMembershipMap(artistMetadataIds: number[]): Map
   return result;
 }
 
-export function loadArtistLibraryMemberships(artistKey: string): ArtistLibraryMembership[] {
-  const artistMetadataId = resolveArtistMetadataId(artistKey);
-  return artistMetadataId == null ? [] : loadArtistLibraryMembershipsByMetadataId(artistMetadataId);
-}
-
 export function resolveEnabledArtistLibraryIds(requestedLibraryIds?: number[]): number[] {
   if (requestedLibraryIds === undefined) {
     return listEnabledArtistLibraries().map((library) => library.id);
@@ -335,12 +328,6 @@ export function isArtistLibraryMonitored(artistId: string, libraryIds?: number[]
     LIMIT 1
   `).get(metadataId, ...scopedLibraryIds);
   return Boolean(row);
-}
-
-export function getArtistLibraryPolicy(artistId: string): ArtistPolicy | null {
-  const identity = loadArtistMetadataIdentity(artistId);
-  if (!identity?.in_library) return null;
-  return asPolicy(identity.policy);
 }
 
 /**
@@ -464,23 +451,6 @@ export function syncLibraryArtistMonitoring(artistId: string, monitored: boolean
   removeArtistFromLibraries(identity.id);
 }
 
-export function countManagedArtists(options: ManagedArtistOptions = {}): number {
-  const predicate = buildManagedArtistPredicate("metadata", options);
-  const artistIds = options.artistIds?.map((value) => String(value)).filter(Boolean) ?? [];
-  if (options.artistIds && artistIds.length === 0) return 0;
-
-  const idClause = artistIds.length > 0
-    ? ` AND metadata.mbid IN (${artistIds.map(() => "?").join(",")})`
-    : "";
-  const row = db.prepare(`
-    SELECT COUNT(*) AS count
-    FROM ArtistMetadata metadata
-    WHERE ${predicate}${idClause}
-  `).get(...artistIds) as { count: number } | undefined;
-
-  return Number(row?.count || 0);
-}
-
 export function getManagedArtists(options: {
   includeLibraryFiles?: boolean;
   orderByLastScanned?: boolean;
@@ -539,9 +509,4 @@ export function getManagedArtistsDueForRefresh(options: {
     artistId: artist.id,
     lastScanned: artist.last_scanned,
   }));
-}
-
-export function pickMostActivePolicy(policies: ArtistPolicy[]): ArtistPolicy {
-  if (policies.length === 0) return "all";
-  return [...policies].sort((left, right) => POLICY_RANK[left] - POLICY_RANK[right])[0];
 }

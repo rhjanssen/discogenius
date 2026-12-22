@@ -62,19 +62,6 @@ export class CommandFileWorkRepository {
         return Boolean(db.prepare("SELECT 1 FROM commands WHERE id = ? AND status = 'started' AND worker_id = ?").get(commandId, workerId));
     }
 
-    /** Read-only. The common retag file has not moved, so this must not take the write gate. */
-    static identityDrifted(commandId: number): boolean {
-        const plan = this.get(commandId);
-        if (!plan) return false;
-        const file = db.prepare(`SELECT track_file_id, identity_snapshot FROM CommandFileWork
-            WHERE command_id = ? AND generation = ? AND ordinal = ? AND status IN ('pending', 'started')`)
-            .get(commandId, plan.generation, plan.cursor) as { track_file_id: number; identity_snapshot: string } | undefined;
-        if (!file) return false;
-        const current = db.prepare(`SELECT ${fileColumns} FROM TrackFiles WHERE id = ?`).get(file.track_file_id) as FileRow | undefined;
-        if (!current) return false;
-        return snapshot(current) !== file.identity_snapshot;
-    }
-
     static get(commandId: number): FileWorkPlan | undefined {
         return db.prepare("SELECT * FROM CommandFileWorkPlans WHERE command_id = ?").get(commandId) as FileWorkPlan | undefined;
     }
@@ -152,19 +139,6 @@ export class CommandFileWorkRepository {
         })();
     }
 
-    static peek(commandId: number, workerId: string): { id: number; fileType: string | null } {
-        this.assertOwner(commandId, workerId);
-        const plan = this.get(commandId)!;
-        const file = db.prepare(`SELECT track_file_id FROM CommandFileWork
-            WHERE command_id = ? AND generation = ? AND ordinal = ? AND status IN ('pending', 'started')`)
-            .get(commandId, plan.generation, plan.cursor) as { track_file_id: number } | undefined;
-        if (!file) throw new Error("Retag work cursor does not identify a pending file");
-        const current = db.prepare("SELECT file_type FROM TrackFiles WHERE id = ?").get(file.track_file_id) as {
-            file_type: string | null;
-        } | undefined;
-        return { id: file.track_file_id, fileType: current?.file_type == null ? null : String(current.file_type) };
-    }
-
     /** Record a skip or a missing file without a separate intent transaction. */
     static settleDirect(commandId: number, workerId: string, fileId: number, result: RetagApplyResult): FileWorkPlan {
         const counts = [result.retagged, result.skipped, result.missing];
@@ -197,27 +171,6 @@ export class CommandFileWorkRepository {
                 missing = missing + ?, updated_at = CURRENT_TIMESTAMP WHERE command_id = ?`)
                 .run(result.skipped, result.missing, commandId);
             return this.get(commandId)!;
-        })();
-    }
-
-    /** Per-file isolation: a concurrent import or redownload may re-identify one
-     * planned file. Re-plan only that work item against its current catalogue
-     * identity instead of failing the library-wide command. Returns the file id
-     * when its snapshot was replaced, null when it was unchanged or is missing. */
-    static replanChangedIdentity(commandId: number, workerId: string): number | null {
-        return db.transaction(() => {
-            this.assertOwner(commandId, workerId);
-            const plan = this.get(commandId)!;
-            const file = db.prepare(`SELECT track_file_id, identity_snapshot FROM CommandFileWork
-                WHERE command_id = ? AND generation = ? AND ordinal = ? AND status IN ('pending', 'started')`)
-                .get(commandId, plan.generation, plan.cursor) as { track_file_id: number; identity_snapshot: string } | undefined;
-            if (!file) return null;
-            const current = db.prepare(`SELECT ${fileColumns} FROM TrackFiles WHERE id = ?`).get(file.track_file_id) as FileRow | undefined;
-            if (!current || snapshot(current) === file.identity_snapshot) return null;
-            db.prepare(`UPDATE CommandFileWork SET identity_snapshot = ?, status = 'pending'
-                WHERE command_id = ? AND generation = ? AND ordinal = ?`)
-                .run(snapshot(current), commandId, plan.generation, plan.cursor);
-            return file.track_file_id;
         })();
     }
 

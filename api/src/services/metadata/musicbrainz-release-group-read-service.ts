@@ -1265,9 +1265,6 @@ async function buildReleaseGroupTrackContracts(
 }
 
 export class MusicBrainzReleaseGroupReadService {
-    static hasReleaseGroup(releaseGroupMbid: string): boolean {
-        return Boolean(queryReleaseGroup(releaseGroupMbid));
-    }
 
     /** The album from the catalogue, fetched first when it is not there yet. */
     static async loadReleaseGroup(releaseGroupMbid: string): Promise<any | null> {

@@ -23,7 +23,6 @@ import type {
   LidarrArtist,
   LidarrReleaseGroupDetail,
   LidarrRelease,
-  LidarrTrack,
 } from "../metadata/servarr-metadata.js";
 import type { MusicBrainzReleaseGroupForMatching } from "../metadata/provider-release-group-matcher.js";
 
@@ -288,13 +287,4 @@ export function releaseGroupsFromArtist(artist: LidarrArtist): MusicBrainzReleas
       disambiguation: album.Disambiguation ?? null,
       releases: [],
     }));
-}
-
-/** Helper: shape a `LidarrRecording`-less track into a `CatalogRecording`. */
-export function recordingFromLidarrTrack(track: LidarrTrack): CatalogRecording {
-  return {
-    mbid: track.RecordingId,
-    title: track.TrackName,
-    lengthMs: typeof track.DurationMs === "number" ? track.DurationMs : null,
-  };
 }

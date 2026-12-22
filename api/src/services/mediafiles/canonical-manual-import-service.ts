@@ -1,7 +1,6 @@
 import { withSqliteWriteGate } from "../../database.js";
 import type Database from "better-sqlite3";
 import type { ManualImportSummary } from "./manual-import-service.js";
-import fs from "fs";
 import { moveTrackFileToUnmapped } from "./track-file-unmap.js";
 import { normalizeResolvedPath, sameDirectoryEntry } from "./path-utils.js";
 import {

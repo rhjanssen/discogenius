@@ -3,7 +3,7 @@
  * No DB access, provider I/O, or service class state.
  */
 
-import type { ProviderAlbum, ProviderArtist, ProviderTrack, ProviderVideo } from "../providers/streaming-provider.js";
+import type { ProviderAlbum, ProviderTrack, ProviderVideo } from "../providers/streaming-provider.js";
 import { normalizeIsrc } from "../mediafiles/import-matching-utils.js";
 export { normalizeIsrc };
 
@@ -101,14 +101,6 @@ export function parseJsonObject(value: unknown): Record<string, any> {
     } catch {
         return {};
     }
-}
-
-export function providerArtistArtworkSnapshot(artist: ProviderArtist): string {
-    return JSON.stringify({
-        picture: artist.picture || null,
-        popularity: artist.popularity ?? null,
-        url: artist.url || null,
-    });
 }
 
 export function completeBulkTrackList<T>(expectedTrackCount: unknown, tracks: T[] | undefined): T[] | null {

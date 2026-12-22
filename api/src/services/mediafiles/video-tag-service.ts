@@ -184,18 +184,6 @@ export class VideoTagService {
     return this.applyRows(this.getRows(`file.id IN ${SQL_JSON_LIST}`, [jsonList(uniqueIds)]), options);
   }
 
-  static async applyForArtists(artistIds: string[]): Promise<RetagApplyResult> {
-    const result: RetagApplyResult = { retagged: 0, skipped: 0, missing: 0, errors: [] };
-    for (const artistId of [...new Set(artistIds)]) {
-      const items = await this.applyRows(this.getRows("artist.mbid = ?", [artistId]));
-      result.retagged += items.retagged;
-      result.skipped += items.skipped;
-      result.missing += items.missing;
-      result.errors.push(...items.errors);
-    }
-    return result;
-  }
-
   static getFileIdsForArtists(artistIds: string[]): number[] {
     if (artistIds.length === 0) return [];
     return (db.prepare(`SELECT file.id FROM TrackFiles file

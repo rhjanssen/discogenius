@@ -56,17 +56,5 @@ export function migrateTrackFileByteFacts(db: Database.Database): void {
   `);
 }
 
-/**
- * SQL that clears the measured columns when an upsert/update replaces the
- * file's bytes: a different size, or the same path with a new mtime. Same rule
- * as the managed-tag fingerprint reset.
- */
-export function byteFactInvalidationSql(current: string, next: { size: string; modifiedAt: string }): string {
-  const changed = `(${current}.file_size IS NOT ${next.size} OR ${current}.modified_at IS NOT ${next.modifiedAt})`;
-  return BYTE_FACT_COLUMNS
-    .map((column) => `${column} = CASE WHEN ${changed} THEN NULL ELSE ${current}.${column} END`)
-    .join(",\n        ");
-}
-
 /** SET fragment for a writer that already knows the file's bytes changed. */
 export const CLEAR_BYTE_FACTS_SQL = BYTE_FACT_COLUMNS.map((column) => `${column} = NULL`).join(", ");

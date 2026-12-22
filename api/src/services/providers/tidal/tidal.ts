@@ -1,9 +1,5 @@
-import fs from "fs";
-import path from "path";
-import { updateConfig, Config } from "../../config/config.js";
 import {
   loadStoredTidalToken,
-  saveStoredTidalToken,
   clearStoredTidalToken,
   refreshStoredTidalToken,
   isTidalRefreshPaused,
@@ -23,8 +19,6 @@ const TIDAL_API_BASE_V2 = "https://api.tidal.com/v2";
 // album+track fetches (filter[id], include=items) that collapse the per-album
 // track N+1 during matching.
 const TIDAL_OPENAPI_BASE = "https://openapi.tidal.com/v2";
-const TIDAL_HIFI_BASE = "https://api.tidalhifi.com/v1";
-const TIDAL_AUTH_BASE = "https://auth.tidal.com/v1/oauth2";
 const TIDAL_CLIENT_TOKEN = "wdgaB1CilGA-S_sj"; // Public client token used by TIDAL web clients
 
 export interface TidalToken {
@@ -96,12 +90,6 @@ export function loadToken(): TidalToken | null {
   };
 }
 
-export async function saveToken(token: TidalToken) {
-  await saveStoredTidalToken(token);
-}
-
-let lastRefreshAttempt = 0;
-const REFRESH_COOLDOWN_MS = 60_000;
 // The access token TIDAL rejected while no replacement could be obtained
 // (refresh paused or failed). Requests carrying it are answered locally until
 // the stored token changes, instead of sending TIDAL a stream of doomed
@@ -114,7 +102,6 @@ export { TidalSessionUnavailableError, TIDAL_SESSION_WAIT_MESSAGE };
 
 export function resetTidalSessionStateForTests(): void {
   unrefreshableRejectedAccessToken = null;
-  lastRefreshAttempt = 0;
 }
 
 function accessTokenExpired(token: TidalToken, nowMs = Date.now()): boolean {
@@ -129,10 +116,6 @@ async function readUnauthorizedBody(response: Response): Promise<unknown> {
     return null;
   }
 }
-
-let lastUserInfoCache: any = null;
-let lastUserInfoFetchedAt = 0;
-const USERINFO_CACHE_MS = 5 * 60_000;
 
 function normalizeTidalDate(value: unknown): string | number | null {
   if (value === null || value === undefined) return null;
@@ -504,185 +487,6 @@ export function deriveQuality(item: any): string {
 
   // Fallback if no tags (shouldn't happen with valid Tidal data)
   return 'LOSSLESS';
-}
-
-export async function getUserInfo(options?: { refreshOn401?: boolean }) {
-  const refreshOn401 = options?.refreshOn401 !== false;
-  const token = loadToken();
-  if (!token) {
-    return null;
-  }
-
-  // Return cached user info if recent
-  if (lastUserInfoCache && Date.now() - lastUserInfoFetchedAt < USERINFO_CACHE_MS) {
-    return lastUserInfoCache;
-  }
-
-  try {
-    // First get session info for userId and countryCode
-    let sessionResponse = await tidalFetchWithRetry(`${TIDAL_API_BASE}/sessions`, {
-      headers: {
-        Authorization: `Bearer ${token.access_token}`,
-        "Content-Type": "application/json",
-      },
-    }, "sessions");
-
-    // If token expired, refresh it through the provider-owned TIDAL auth flow.
-    if (
-      sessionResponse.status === 401
-      && refreshOn401
-      && tidalUnauthorizedRejectsToken(await readUnauthorizedBody(sessionResponse))
-    ) {
-      // Avoid spamming refresh if we just tried
-      if (Date.now() - lastRefreshAttempt < REFRESH_COOLDOWN_MS) {
-        return token.user
-          ? {
-            userId: token.user.userId,
-            username: token.user.username || "user",
-            email: token.user.email,
-            firstName: token.user.firstName,
-            lastName: token.user.lastName,
-            fullName: token.user.fullName,
-            countryCode: token.user.countryCode,
-            picture: null,
-          }
-          : null;
-      }
-
-      lastRefreshAttempt = Date.now();
-      await refreshTidalToken({ rejectedAccessToken: token.access_token });
-
-      // Retry with new token
-      const newToken = loadToken();
-      if (newToken) {
-        sessionResponse = await tidalFetchWithRetry(`${TIDAL_API_BASE}/sessions`, {
-          headers: {
-            Authorization: `Bearer ${newToken.access_token}`,
-            "Content-Type": "application/json",
-          },
-        }, "sessions");
-      } else {
-        console.error('[getUserInfo] No token after refresh attempt');
-        return null;
-      }
-    }
-
-    if (!sessionResponse.ok) {
-      // Network or other error: fall back to token data if available
-      if (token.user) {
-        const fallback = {
-          userId: token.user.userId,
-          username: token.user.username || "user",
-          email: token.user.email,
-          firstName: token.user.firstName,
-          lastName: token.user.lastName,
-          fullName: token.user.fullName,
-          countryCode: token.user.countryCode,
-          picture: token.user.picture || null,
-          nickname: null
-        };
-        lastUserInfoCache = fallback;
-        lastUserInfoFetchedAt = Date.now();
-        return fallback;
-      }
-      return null;
-    }
-
-    const sessionData = await sessionResponse.json() as any;
-    const userId = sessionData.userId;
-    // Then fetch full user profile including picture
-    const userResponse = await tidalFetchWithRetry(`${TIDAL_API_BASE}/users/${userId}`, {
-      headers: {
-        Authorization: `Bearer ${token.access_token}`,
-        "Content-Type": "application/json",
-      },
-    }, `users/${userId}`);
-
-    if (userResponse.ok) {
-      const userData = await userResponse.json() as any;
-      console.log('[getUserInfo] Raw userData:', JSON.stringify(userData, null, 2));
-
-      // Get profile picture
-      let pictureUrl = null;
-
-      // 1. Check direct picture on user object (regular users)
-      if (userData.picture) {
-        const pictureId = userData.picture.replace(/-/g, "/");
-        pictureUrl = `https://resources.tidal.com/images/${pictureId}/1280x1280.jpg`;
-      }
-      // 2. Fallback to artist profile if they have one
-      else if (userData.artistId) {
-        try {
-          const artistData = await tidalApiRequest(`/artists/${userData.artistId}?countryCode=${sessionData.countryCode || 'US'}`) as any;
-          if (artistData.picture) {
-            const pictureId = artistData.picture.replace(/-/g, "/");
-            pictureUrl = `https://resources.tidal.com/images/${pictureId}/1280x1280.jpg`;
-          }
-        } catch (error) {
-          console.error('Error fetching artist profile picture:', error);
-        }
-      }
-
-      const userInfo = {
-        userId: userId,
-        username: userData.username || token.user?.username || "user",
-        email: userData.email || token.user?.email,
-        firstName: userData.firstName || token.user?.firstName,
-        lastName: userData.lastName || token.user?.lastName,
-        fullName: userData.firstName && userData.lastName
-          ? `${userData.firstName} ${userData.lastName}`
-          : (token.user?.fullName || null),
-        countryCode: sessionData.countryCode || token.user?.countryCode,
-        picture: pictureUrl,
-        nickname: null
-      };
-      console.log('[getUserInfo] Returning user info:', userInfo);
-
-      // Update token file with fresh user info to persist it (only if changed)
-      try {
-        const hasChanged = JSON.stringify(token.user) !== JSON.stringify(userInfo);
-
-        if (hasChanged) {
-          const updatedToken = {
-            ...token,
-            user: userInfo
-          };
-          await saveToken(updatedToken);
-        } else {
-          // console.log('[getUserInfo] User info unchanged, skipping save');
-        }
-      } catch (err) {
-        console.error('[getUserInfo] Failed to save updated user info to token file:', err);
-      }
-
-      lastUserInfoCache = userInfo;
-      lastUserInfoFetchedAt = Date.now();
-      return userInfo;
-    }
-
-    // Fallback to session + token data if user endpoint fails
-    console.log('[getUserInfo] User endpoint failed, using fallback data');
-    const fallbackInfo = {
-      userId: userId,
-      username: sessionData.user?.username || token.user?.username || "user",
-      email: token.user?.email,
-      firstName: token.user?.firstName,
-      lastName: token.user?.lastName,
-      fullName: token.user?.fullName,
-      countryCode: sessionData.countryCode || token.user?.countryCode,
-      picture: token.user?.picture || null,
-      nickname: null
-    };
-    console.log('[getUserInfo] Returning fallback info:', fallbackInfo);
-    lastUserInfoCache = fallbackInfo;
-    lastUserInfoFetchedAt = Date.now();
-    return fallbackInfo;
-  } catch (error) {
-    console.error('[getUserInfo] Error occurred:', error);
-    // Not logged in
-  }
-
-  return null;
 }
 
 export function logout() {
@@ -1201,7 +1005,6 @@ export async function getArtistAlbums(artistId: string) {
   allItems.filter((item: any) => item && item.id).forEach((item: any) => {
     const albumId = item.id.toString();
     const coverId = item.cover || item.image || item.imageId || item.squareImage || null;
-    const coverUrl = coverId ? `https://resources.tidal.com/images/${coverId.replace(/-/g, "/")}/1280x1280.jpg` : null;
 
     const quality = deriveQuality(item);
 
@@ -1762,72 +1565,6 @@ export async function getAlbumTracksBulk(albumIds: string[]): Promise<Map<string
   return result;
 }
 
-// Get album items (tracks + videos) - use this for video albums
-export async function getAlbumItems(albumId: string) {
-  const cc = getCountryCode();
-  const data = await tidalApiRequestPaginated(`/albums/${albumId}/items?countryCode=${cc}`);
-
-  return (data.items || []).filter((wrapper: any) => wrapper?.item?.id).map((wrapper: any) => {
-    const item = wrapper.item;
-    const itemType = wrapper.type; // 'track' or 'video'
-
-    if (itemType === 'video') {
-      return {
-        provider_id: item.id.toString(),
-        title: item.title || 'Unknown Video',
-        duration: item.duration || 0,
-        track_number: item.trackNumber || 0,
-        volume_number: item.volumeNumber || 1,
-        version: item.version || null,
-        explicit: nullableExplicit(item.explicit),
-        quality: tidalVideoQualityTag(item.quality),
-        image_id: item.imageId || item.image || null,
-        artist_id: item.artist?.id?.toString() || null,
-        artist_name: item.artist?.name || 'Unknown Artist',
-        artists: item.artists || [],
-        url: item.url || `https://listen.tidal.com/video/${item.id}`,
-        popularity: item.popularity || 0,
-        release_date: item.releaseDate || item.streamStartDate || null,
-        type: 'Music Video',
-        item_type: 'video',
-      };
-    }
-
-    // Track
-    return {
-      provider_id: item.id.toString(),
-      title: item.title || 'Unknown Track',
-    streamReady: item.streamReady,
-    allowStreaming: item.allowStreaming,
-      duration: item.duration || 0,
-      track_number: item.trackNumber || 0,
-      volume_number: item.volumeNumber || 1,
-      version: item.version || null,
-      isrc: item.isrc || null,
-      explicit: nullableExplicit(item.explicit),
-      quality: deriveQuality(item) || 'LOSSLESS',
-      copyright: item.copyright || null,
-      artist_id: item.artist?.id?.toString() || null,
-      artist_name: item.artist?.name || 'Unknown Artist',
-      artists: item.artists
-        ? item.artists
-          .filter((a: any) => a && a.id)
-          .map((a: any) => ({ id: a.id, name: a.name || 'Unknown', type: a.type || null }))
-        : [],
-      url: item.url || `https://listen.tidal.com/track/${item.id}`,
-      bpm: item.bpm || null,
-      key: item.key || null,
-      key_scale: item.keyScale || null,
-      peak: item.peak ?? null,
-      replay_gain: item.replayGain ?? null,
-      popularity: item.popularity || 0,
-      release_date: item.streamStartDate || null,
-      type: 'Track',
-      item_type: 'track',
-    };
-  });
-}
-
 // Get artist videos
 export async function getArtistVideos(artistId: string) {
   const cc = getCountryCode();
@@ -1938,74 +1675,11 @@ export async function getAlbumItemsCredits(albumId: string): Promise<Map<string,
   return result;
 }
 
-export async function getTrackCredits(trackId: string) {
-  const cc = getCountryCode();
-  try {
-    const data = await tidalApiRequest(`/tracks/${trackId}/credits?countryCode=${cc}`) as any;
-    return data.credits || [];
-  } catch (e) {
-    return [];
-  }
-}
-
 // Get artist page layout (as seen on Tidal website)
 export async function getArtistPage(artistId: string) {
   const cc = getCountryCode();
   const data = await tidalApiRequest(`/pages/artist?artistId=${artistId}&countryCode=${cc}&deviceType=BROWSER`) as any;
   return data;
-}
-
-// Extract album ID → module mapping from page data
-// The page API returns: { rows: [{ modules: [{ title, type, pagedList: { items } }] }] }
-// Titles we care about: "Albums", "EP & Singles", "Compilations", "Live albums", "Appears On"
-export function getPageModuleMap(pageData: any): Map<string, string> {
-  const moduleMap = new Map<string, string>();
-
-  // Map page section titles to module DB values
-  const titleToModule: Record<string, string> = {
-    'Albums': 'ALBUMS',
-    'EP & Singles': 'EPSANDSINGLES',
-    'Compilations': 'COMPILATIONS',      // Compilation-type albums
-    'Live albums': 'LIVE',               // Live albums
-    'Appears On': 'APPEARS_ON',          // Featured on other artists' releases
-  };
-
-  // Parse rows structure
-  const rows = pageData?.rows;
-  if (!Array.isArray(rows)) return moduleMap;
-
-  for (const row of rows) {
-    const modules = row?.modules;
-    if (!Array.isArray(modules)) continue;
-
-    for (const mod of modules) {
-      const title = mod?.title;
-      const moduleName = titleToModule[title];
-      if (!moduleName) continue;
-
-      // Extract album IDs from pagedList.items
-      const items = mod?.pagedList?.items || mod?.items || [];
-      for (const item of items) {
-        const albumId = item?.id?.toString();
-        if (albumId) {
-          moduleMap.set(albumId, moduleName);
-        }
-      }
-    }
-  }
-
-  return moduleMap;
-}
-
-// Async version that fetches page data and returns module map
-export async function getArtistPageModuleMap(artistId: string): Promise<Map<string, string>> {
-  try {
-    const pageData = await getArtistPage(artistId);
-    return getPageModuleMap(pageData);
-  } catch (err) {
-    console.warn(`[tidal] Failed to get page module map for artist ${artistId}:`, err);
-    return new Map();
-  }
 }
 
 // Get album page layout (as seen on Tidal website)
@@ -2014,26 +1688,4 @@ export async function getAlbumPage(albumId: string) {
   const cc = getCountryCode();
   const data = await tidalApiRequest(`/pages/album?albumId=${albumId}&countryCode=${cc}&deviceType=BROWSER`) as any;
   return data;
-}
-
-// Get album page "Other versions" - returns array of album IDs
-export async function getAlbumOtherVersions(albumId: string): Promise<string[]> {
-  try {
-    const pageData = await getAlbumPage(albumId);
-    if (!pageData?.rows) return [];
-
-    for (const row of pageData.rows) {
-      if (!Array.isArray(row.modules)) continue;
-      for (const mod of row.modules) {
-        if (mod.title === 'Other versions') {
-          const items = mod.pagedList?.items || mod.items || [];
-          return items.map((item: any) => item.id?.toString()).filter(Boolean);
-        }
-      }
-    }
-    return [];
-  } catch (e) {
-    console.warn(`[TIDAL] Failed to get other versions for album ${albumId}:`, e);
-    return [];
-  }
 }

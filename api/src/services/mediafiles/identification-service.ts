@@ -16,11 +16,6 @@ export interface IdentifiableFile {
     disc_number?: number | null;
 }
 
-export interface IdentificationResult {
-    fileId: number;
-    providerId: string;
-}
-
 export interface AlbumIdentificationResult {
     mappedTracks: Record<number, string>;
     matchedCount: number;
@@ -381,13 +376,5 @@ export class IdentificationService {
 
         if (bestMatch.coverage < 0.5 || bestMatch.combinedScore < 0.52) return null;
         return bestMatch;
-    }
-
-    public static async identifyAndMapFiles(
-        files: any[],
-        tidalAlbumId: string
-    ): Promise<Record<number, string>> {
-        const result = await this.identifyUnmappedFiles(files, tidalAlbumId);
-        return result.mappedTracks;
     }
 }

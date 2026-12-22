@@ -124,12 +124,6 @@ export class ImportService {
         return [];
     }
 
-    async mapGroup(_groupId: string, _providerId: string): Promise<boolean> {
-        throw new Error(
-            "Provider-keyed group mapping was removed; use canonical Library + Edition/Recording import",
-        );
-    }
-
     async bulkImportUnmapped(_items: Array<{ id: number; providerId: string }>): Promise<never> {
         throw new Error(
             "Provider-keyed manual import was removed; use canonical MusicBrainz import",
@@ -170,5 +164,3 @@ export class ImportService {
         return null;
     }
 }
-
-export const importService = new ImportService();

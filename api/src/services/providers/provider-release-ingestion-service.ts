@@ -179,10 +179,6 @@ function normalizeIsrcs(value: string | null): Set<string> {
   }
 }
 
-function normalizeProviderIsrc(value: string | null | undefined): string {
-  return String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-}
-
 /**
  * Adapt a provider edition member into the shared matcher's shape.
  *
@@ -493,13 +489,6 @@ export class ProviderReleaseIngestionService {
     return (this.db.prepare(`
       SELECT edition_id AS id FROM EditionBarcodeIndex WHERE barcode = ?
     `).all(normalizedUpc) as Array<{ id: number }>).map(row => row.id);
-  }
-
-  private releaseGroupIdOf(editionId: number): number | null {
-    const row = this.db.prepare(`
-      SELECT release_group_id FROM AlbumEditions WHERE id = ?
-    `).get(editionId) as { release_group_id: number } | undefined;
-    return row?.release_group_id ?? null;
   }
 
   private loadCanonicalTracks(editionId: number): CanonicalTrack[] {

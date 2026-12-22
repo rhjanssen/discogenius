@@ -15,7 +15,6 @@ const { DownloadWaitQueue } = await import('../download/download-wait-queue.js')
 const { acquireMediaFileLocks } = await import('../mediafiles/media-file-lock.js');
 const { DownloadProcessor } = await import('../download/download-processor.js');
 const {persistDownloadedProviderProvenance} = await import('../mediafiles/downloaded-tracks-import-service.js');
-const {Config} = await import('../config/config.js');
 const root = path.join(tempDir, 'music');
 await fs.mkdir(root);
 const filePath = path.join(root, 'Pompeii.wav');

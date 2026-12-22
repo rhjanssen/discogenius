@@ -1,4 +1,3 @@
-import fs from "fs";
 import path from "path";
 import { db } from "../../../database.js";
 
@@ -441,27 +440,5 @@ export class ExtraFileService {
   static findIdByPath(tableName: ExtraFileTableName, filePath: string): number | null {
     const row = db.prepare(`SELECT id FROM ${tableName} WHERE file_path = ? LIMIT 1`).get(filePath) as { id?: number } | undefined;
     return row?.id ?? null;
-  }
-
-  static deleteMissingRows(tableName: ExtraFileTableName, artistId?: string): number {
-    const rows = db.prepare(`
-      SELECT id, file_path
-      FROM ${tableName}
-      ${artistId ? "WHERE artist_id = ?" : ""}
-    `).all(...(artistId ? [artistId] : [])) as Array<{ id: number; file_path: string }>;
-
-    const missingIds = rows.filter((row) => !fs.existsSync(row.file_path)).map((row) => row.id);
-    if (missingIds.length === 0) {
-      return 0;
-    }
-
-    const deleteStmt = db.prepare(`DELETE FROM ${tableName} WHERE id = ?`);
-    db.transaction(() => {
-      for (const id of missingIds) {
-        deleteStmt.run(id);
-      }
-    })();
-
-    return missingIds.length;
   }
 }

@@ -575,10 +575,6 @@ function offersByTitleInAlbums(
 const artistTrackOffersCache = new Map<string, { timestamp: number; rows: ProviderOfferRow[] }>();
 const ARTIST_TRACK_OFFERS_CACHE_TTL_MS = 60_000;
 
-export function clearArtistTrackOffersCache(): void {
-    artistTrackOffersCache.clear();
-}
-
 function offersByTitleForArtist(
     artistId: string,
     title: string,

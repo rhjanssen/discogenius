@@ -60,7 +60,6 @@ import { IdentificationService, type AlbumCandidateMatch } from "./identificatio
 import { ImportDecisionEngine } from "../import-decision/engine.js";
 import type { ImportDecisionMode } from "../import-decision/types.js";
 import type { LocalFile, LocalGroup, ProviderMatch } from "./import-types.js";
-import { ImportService } from "./import-service.js";
 import { CatalogCandidateService } from "./candidate-service.js";
 import { normalizeComparableText, stringSimilarity } from "./import-matching-utils.js";
 import {
@@ -71,15 +70,9 @@ import {
 import { isAcoustIdConfigured } from "./fingerprint.js";
 import { removeLibraryFile } from "./recycle-bin.js";
 
-import { albumCoverLocalUrl, videoCoverLocalUrl } from "../metadata/media-cover-service.js";
+import { albumCoverLocalUrl } from "../metadata/media-cover-service.js";
 
 const unmappedFileRepository = new UnmappedFileRepository(db);
-
-function getRelativeDirectory(file: Pick<UnmappedFile, "relative_path">): string {
-    const normalized = file.relative_path.replace(/\\/g, "/");
-    const lastSlash = normalized.lastIndexOf("/");
-    return lastSlash >= 0 ? normalized.slice(0, lastSlash) : "";
-}
 
 function mostCommonNonEmpty(values: Array<string | null | undefined>): string | null {
     const counts = new Map<string, number>();
@@ -163,7 +156,6 @@ export type PlanningIdentity = {
 export class UnmappedFilesService {
     constructor(
         private readonly repository: UnmappedFileRepository = unmappedFileRepository,
-        private readonly importService: ImportService = new ImportService(),
         private readonly identifyByAcoustId = identifyAudioFileByAcoustId,
         private readonly readEmbeddedRecordingMbid = readEmbeddedMusicBrainzRecordingMbid,
         private readonly readTags: (filePath: string) => Promise<PlanningIdentity> = readIdentityTags,
@@ -174,62 +166,6 @@ export class UnmappedFilesService {
             items: this.repository.findAll(limit, offset),
             total: this.repository.count(),
         };
-    }
-
-    async getCandidateGuesses(files: UnmappedFile[]): Promise<Record<number, {
-        title: string;
-        artistName: string;
-        cover: string | null;
-        score?: number;
-    }>> {
-        const groups = new Map<string, UnmappedFile[]>();
-        for (const file of files) {
-            const dir = getRelativeDirectory(file);
-            const key = `${file.library_root}:${dir}`;
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key)!.push(file);
-        }
-
-        const result: Record<number, { title: string; artistName: string; cover: string | null; score?: number }> = {};
-
-        for (const [, groupFiles] of groups) {
-            try {
-                const topMatch = await this.findBestAlbumCandidate(groupFiles);
-                const albumOrRecording = (topMatch?.item || (topMatch as any)?.album || (topMatch as any)?.recording) as any;
-                if (albumOrRecording) {
-                    const mbid = albumOrRecording.mbid || albumOrRecording.id || albumOrRecording.providerId;
-                    const isVideo = topMatch?.itemType === "video" || groupFiles[0]?.library_root === "videos";
-                    const coverUrl = isVideo
-                        ? (mbid ? videoCoverLocalUrl(String(mbid)) : null)
-                        : (mbid ? albumCoverLocalUrl({ albumMbid: String(mbid) }) : null);
-
-                    const candidateInfo = {
-                        id: String(mbid || ''),
-                        title: String(albumOrRecording.title || albumOrRecording.name || groupFiles[0].detected_album || groupFiles[0].filename),
-                        artistName: String(albumOrRecording.artistName || albumOrRecording.artist_name || albumOrRecording.artist?.name || albumOrRecording.artists?.[0]?.name || groupFiles[0].detected_artist || 'Unknown Artist'),
-                        cover: coverUrl || albumOrRecording.cover || albumOrRecording.imageId || albumOrRecording.picture || null,
-                        score: topMatch?.score,
-                    };
-                    for (const f of groupFiles) {
-                        result[f.id] = candidateInfo;
-                    }
-                } else if (groupFiles[0].detected_artist || groupFiles[0].detected_album) {
-                    const fallbackInfo = {
-                        id: '',
-                        title: String(groupFiles[0].detected_album || groupFiles[0].detected_track || groupFiles[0].filename),
-                        artistName: String(groupFiles[0].detected_artist || 'Unknown Artist'),
-                        cover: null,
-                    };
-                    for (const f of groupFiles) {
-                        result[f.id] = fallbackInfo;
-                    }
-                }
-            } catch (err) {
-                console.warn("[UnmappedFiles] Candidate guess failed:", err);
-            }
-        }
-
-        return result;
     }
 
     getFile(id: number): UnmappedFile | undefined {
@@ -1002,21 +938,6 @@ export class UnmappedFilesService {
             console.warn("[AutoImport] Online MusicBrainz lookup failed:", error);
             return 0;
         }
-    }
-
-    /** ADR-13 step 3: AcoustID recording MBIDs per file (fingerprint.ts via the identification service). */
-    async fingerprintFiles(files: UnmappedFile[]): Promise<FingerprintEvidence> {
-        const evidence: FingerprintEvidence = new Map();
-        for (const file of files) {
-            if (file.library_root === "videos" || !fs.existsSync(file.file_path)) continue;
-            try {
-                const result = await this.identifyByAcoustId(file.file_path, {});
-                if (result.recordingIds.length > 0) evidence.set(file.id, result.recordingIds);
-            } catch (error) {
-                console.warn(`[AutoImport] Fingerprint failed for ${file.file_path}:`, error);
-            }
-        }
-        return evidence;
     }
 
     /**

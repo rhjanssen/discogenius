@@ -10,7 +10,6 @@ import { resolveFfmpegBinary } from "./audioUtils.js";
 import { mediaRewritePath } from "./media-file-rewrite.js";
 import {
     mediaCoverIdentityFromLocalUrl,
-    normalizeArtworkUrl,
     parseJsonObject,
     resolveMediaCoverProxyUrl,
     type MediaCoverSidecarSyncResult,

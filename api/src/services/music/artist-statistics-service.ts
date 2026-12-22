@@ -17,11 +17,6 @@ export interface ArtistStatisticsRow {
   updated_at: string | null;
 }
 
-const STATISTICS_COLUMNS = `stats.library_id, stats.artist_metadata_id, metadata.mbid AS artist_mbid,
-             stats.album_count, stats.monitored_album_count, stats.downloaded_album_count,
-             stats.track_count, stats.monitored_track_count, stats.track_file_count, stats.video_count,
-             stats.size_on_disk, stats.updated_at`;
-
 function normalizeArtistIds(artistIds?: Array<string | number | null | undefined>): string[] {
   return Array.from(new Set((artistIds ?? [])
     .map((artistId) => String(artistId ?? "").trim())

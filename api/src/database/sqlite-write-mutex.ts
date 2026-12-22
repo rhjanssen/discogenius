@@ -343,13 +343,6 @@ export function resetSqliteWriteMutexStatsForTests(): void {
   }
 }
 
-export function recordSqliteWriteGateHoldForTests(releasedAt: number, holdDurationMs: number): void {
-  const view = mutexView();
-  Atomics.store(view, LAST_RELEASED_AT_SECONDS_INDEX, Math.floor(releasedAt / 1000));
-  Atomics.store(view, LAST_RELEASED_AT_MILLISECOND_INDEX, releasedAt % 1000);
-  Atomics.store(view, LAST_HOLD_MS_INDEX, Math.min(holdDurationMs, 0x7fffffff));
-}
-
 function atomicMax(view: Int32Array, index: number, value: number): void {
   let current = Atomics.load(view, index);
   while (value > current) {

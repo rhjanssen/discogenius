@@ -25,8 +25,6 @@ export type CatalogSourceValue = (typeof CATALOG_SOURCE_VALUES)[number];
 export const VIDEO_QUALITY_VALUES = ["sd", "hd", "fhd", "uhd"] as const;
 export type VideoQualityValue = (typeof VIDEO_QUALITY_VALUES)[number];
 
-export const UPC_TARGET_VALUES = ["UPC", "EAN", "BARCODE"] as const;
-export type UpcTargetValue = (typeof UPC_TARGET_VALUES)[number];
 
 export const VIDEO_FOLDER_LAYOUT_VALUES = ["separated", "inline", "inline_only"] as const;
 export type VideoFolderLayoutValue = (typeof VIDEO_FOLDER_LAYOUT_VALUES)[number];
@@ -79,7 +77,6 @@ export interface QualityConfigContract {
   flac_recompress_min_saving_percent?: number;
   flac_recompress_min_saving_kb?: number;
   file_pass_workers?: number;
-  file_pass_temp_dir?: string;
 }
 
 export interface MetadataConfigContract {
@@ -100,8 +97,6 @@ export interface MetadataConfigContract {
   enable_fingerprinting: boolean;
   enable_discovery: boolean;
   write_tidal_url: boolean;
-  mark_explicit: boolean;
-  upc_target: UpcTargetValue;
   write_audio_tags_policy?: WriteAudioTagsPolicyValue;
   embed_replaygain?: boolean;
   scrub_audio_tags?: boolean;
@@ -344,7 +339,6 @@ export function parseQualityConfigContract(value: unknown): QualityConfigContrac
     ),
     flac_recompress_min_saving_kb: expectOptionalNumber(record.flac_recompress_min_saving_kb, "quality.flac_recompress_min_saving_kb"),
     file_pass_workers: expectOptionalNumber(record.file_pass_workers, "quality.file_pass_workers"),
-    file_pass_temp_dir: expectOptionalString(record.file_pass_temp_dir, "quality.file_pass_temp_dir"),
   };
 }
 
@@ -375,8 +369,6 @@ export function parseMetadataConfigContract(value: unknown): MetadataConfigContr
     enable_fingerprinting: expectBoolean(record.enable_fingerprinting, "metadata.enable_fingerprinting"),
     enable_discovery: expectBoolean(record.enable_discovery, "metadata.enable_discovery"),
     write_tidal_url: expectBoolean(record.write_tidal_url, "metadata.write_tidal_url"),
-    mark_explicit: expectBoolean(record.mark_explicit, "metadata.mark_explicit"),
-    upc_target: expectOneOf(record.upc_target, UPC_TARGET_VALUES, "metadata.upc_target"),
     write_audio_tags_policy: expectOptionalOneOf(record.write_audio_tags_policy, WRITE_AUDIO_TAGS_POLICY_VALUES, "metadata.write_audio_tags_policy"),
     embed_replaygain: expectOptionalBoolean(record.embed_replaygain, "metadata.embed_replaygain"),
     scrub_audio_tags: expectOptionalBoolean(record.scrub_audio_tags, "metadata.scrub_audio_tags"),

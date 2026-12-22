@@ -238,11 +238,9 @@ than `flac_recompress_min_saving_percent` (0.5) or `flac_recompress_min_saving_k
 
 The library passes (lossless storage, recompress, ReplayGain, compression
 report) run up to `quality.file_pass_workers` jobs at once (0 = half the CPU
-threads, at most 4 when a library root is rotational). A job copies its source
-into `quality.file_pass_temp_dir` (default `<config>/tmp/file-passes`, on the
-SSD) under the album folder lock and the HDD permit, encodes or measures there
-at `nice -n 10` / `ionice -c2 -n7` with no lock held, and takes the lock and
-permit again only to copy the result back atomically.
+threads, at most 4 when a library root is rotational). A job
+encodes at `nice -n 10` / `ionice -c2 -n7` with no lock held, and replaces the
+library file only when that is still the file it read.
 
 A read-back that does not match the requested text is a warning, not a file
 error. The original file is kept: in-place undo restores it, and a copy that

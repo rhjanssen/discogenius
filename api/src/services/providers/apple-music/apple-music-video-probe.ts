@@ -6,8 +6,6 @@
  * RESOLUTION ladders (including trick-play) that track the source max height.
  */
 import {
-  appleMusicApiRequest,
-  storefrontFor,
   type AppleMusicApiOptions,
   type FetchLike,
 } from "./apple-music-api.js";
@@ -18,11 +16,6 @@ type ApplePreview = { url?: string; hlsUrl?: string };
 type AppleVideoAttrs = {
   has4K?: boolean;
   previews?: ApplePreview[];
-};
-
-export type AppleVideoQualityProbe = {
-  height: number | null;
-  qualityTag: string | null;
 };
 
 function resolveFetch(fetchImpl?: FetchLike): FetchLike {
@@ -42,42 +35,6 @@ function previewHlsUrl(attrs: AppleVideoAttrs | null | undefined): string | null
     if (url.includes(".m3u8")) return url;
   }
   return null;
-}
-
-/** Fetch an Apple music-video resource and resolve a neutral quality tag. */
-export async function resolveAppleVideoQualityTag(
-  videoId: string,
-  options: AppleMusicApiOptions = {},
-  catalogHas4K?: boolean | null,
-): Promise<string | null> {
-  const probed = await probeAppleVideoQuality(videoId, options);
-  if (probed?.qualityTag) return probed.qualityTag;
-  return appleVideoQualityTag(catalogHas4K);
-}
-
-/** Probe max height / quality for an Apple music-video id via preview HLS. */
-export async function probeAppleVideoQuality(
-  videoId: string,
-  options: AppleMusicApiOptions = {},
-): Promise<AppleVideoQualityProbe | null> {
-  const id = String(videoId || "").trim();
-  if (!id) return null;
-
-  try {
-    const sf = storefrontFor(options.token);
-    const res = await appleMusicApiRequest<{ data?: Array<{ attributes?: AppleVideoAttrs }> }>(
-      `/v1/catalog/${sf}/music-videos/${encodeURIComponent(id)}`,
-      options,
-    );
-    const attrs = res.data?.[0]?.attributes;
-    return {
-      height: attrs?.has4K ? 2160 : null,
-      qualityTag: await appleVideoQualityFromAttributes(attrs, options),
-    };
-  } catch (error) {
-    console.warn(`[Apple Music] Video quality probe failed for ${id}:`, error);
-    return null;
-  }
 }
 
 /** Resolve quality from already-fetched catalog attributes (avoids a second GET). */

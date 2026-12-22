@@ -11,7 +11,6 @@ import { downloadProcessor } from "./download-processor.js";
 import { DownloadWaitQueue, type DownloadWaitMediaKind } from "./download-wait-queue.js";
 import { shouldQueueRedownloadForFailedImport } from "./download-recovery.js";
 import { buildStreamingMediaUrl } from "./download-routing.js";
-import type { ImportDownloadCommand } from "../commands/command-bodies.js";
 
 export type DownloadRetryResult = {
   status: 200 | 404 | 409 | 422;

@@ -1,31 +1,3 @@
-/**
- * Shared vocabulary for coverage decisions: title/ISRC normalisation and
- * rewriting recording ids through a resolved unit map.
- *
- * Clean/explicit labelling is a rendition question, not a coverage one — it
- * lives in `rendition-policy.ts`.
- *
- * Deciding *which* recordings share a coverage unit lives in
- * `coverage-identity.ts`; the union-find that used to live here merged whole
- * equivalence classes across unrelated songs on one ambiguous provider match.
- */
-
-export type TrackRecordingEvidence = {
-  recordingId: number;
-  title: string;
-  lengthMs: number | null;
-  /** Normalized ISRC codes (optional). */
-  isrcs?: readonly string[];
-};
-
-/**
- * Recordings that accepted-match the same provider track item.
- * Callers group by (provider, provider_track_item_id).
- */
-export type SharedProviderTrackLink = {
-  recordingIds: readonly number[];
-};
-
 export function normalizeCoverageTitle(title: string): string {
   return String(title || "")
     .normalize("NFKD")
@@ -36,22 +8,6 @@ export function normalizeCoverageTitle(title: string): string {
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .replace(/\s+/g, " ");
-}
-
-/** True when two durations are close enough to treat as the same performance. */
-export function coverageLengthsMatch(
-  leftMs: number | null | undefined,
-  rightMs: number | null | undefined,
-): boolean {
-  if (leftMs == null || rightMs == null) return false;
-  const left = Math.round(Number(leftMs));
-  const right = Math.round(Number(rightMs));
-  if (!Number.isFinite(left) || !Number.isFinite(right) || left <= 0 || right <= 0) {
-    return false;
-  }
-  const diff = Math.abs(left - right);
-  if (diff <= 2000) return true;
-  return diff / Math.max(left, right) <= 0.02;
 }
 
 export function normalizeIsrcCode(value: string | null | undefined): string {

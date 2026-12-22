@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { db } from "../../database.js";
 import { type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { runPool } from "./file-pass-pool.js";

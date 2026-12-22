@@ -6,7 +6,6 @@ import {
   classifyNeutralQuality,
   classifyNeutralVideo,
   formatNeutralVideoTag,
-  neutralVideoFromHeight,
   neutralVideoTagFromHeight,
   parseM3u8MaxHeight,
 } from "../provider-quality.js";
@@ -157,8 +156,4 @@ export function tidalVideoQualityTagFromProbe(params: {
   }
   const fromStream = tidalStreamVideoQualityTier(params.streamQuality);
   return fromStream ? formatNeutralVideoTag(fromStream) : null;
-}
-
-export function tidalVideoTierFromHeight(height: number | null | undefined): NeutralVideoQuality | null {
-  return neutralVideoFromHeight(height);
 }

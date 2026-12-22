@@ -27,7 +27,6 @@ for (const directory of [
 let dbModule: typeof import("../../database.js");
 let healthModule: typeof import("./health.js");
 let runtimeDiagnosticsModule: typeof import("./runtime-diagnostics.js");
-let queueModule: typeof import("./command-queue-manager.js");
 let workerPoolModule: typeof import("./worker/command-worker-pool.js");
 let bootstrapSnapshot: ReturnType<typeof import("./health.js").collectHealthDiagnosticsSnapshot>;
 
@@ -35,7 +34,6 @@ before(async () => {
   dbModule = await import("../../database.js");
   healthModule = await import("./health.js");
   runtimeDiagnosticsModule = await import("./runtime-diagnostics.js");
-  queueModule = await import("./command-queue-manager.js");
   workerPoolModule = await import("./worker/command-worker-pool.js");
 
   bootstrapSnapshot = healthModule.collectHealthDiagnosticsSnapshot();

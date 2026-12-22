@@ -1,25 +1,5 @@
 import type Database from "better-sqlite3";
 
-/**
- * Delivered quality per provider audio variant.
- *
- * Name: delivered-quality
- *
- * Providers advertise a tier per track (TIDAL `HIRES_LOSSLESS` from
- * mediaMetadata.tags) that the stream does not always deliver: tiddl asked for
- * max and received 16-bit/44.1 kHz FLAC. After import we know what the stream
- * really is.
- *
- * `quality_class` / `provider_quality_label` stay exactly what the provider
- * offers (SOURCE CAPABILITY). The measurement lives only in
- * `delivered_quality_class`; planning and the upgrade check read
- * COALESCE(delivered_quality_class, quality_class) at query time.
- *
- * Additive column, no user_version bump. The backfill reads every library file,
- * so it runs only when the column is new.
- */
-export const DELIVERED_QUALITY_MIGRATION = "delivered-quality";
-
 export function migrateDeliveredQuality(db: Database.Database): void {
   const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ProviderItemAudioVariants'").get();
   if (!table) return;

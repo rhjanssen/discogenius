@@ -1232,12 +1232,6 @@ export function startAppleWrapperHoldProbeLoop(): void {
   appleHoldProbeLoop.unref?.();
 }
 
-export function stopAppleWrapperHoldProbeLoop(): void {
-  if (!appleHoldProbeLoop) return;
-  clearInterval(appleHoldProbeLoop);
-  appleHoldProbeLoop = null;
-}
-
 /**
  * Ask the wrapper supervisor to kill and relaunch its decryption server.
  * Used right before an Apple download when ports 10020/20020 do not answer:

@@ -1,4 +1,3 @@
-import path from "node:path";
 import { db } from "../../database.js";
 import type { CommandModel } from "./command-model.js";
 import { CommandQueueManager } from "./command-queue-manager.js";

@@ -14,6 +14,7 @@ const dbModule = await import("../../database.js");
 dbModule.initDatabase();
 const { db } = dbModule;
 const { DownloadProcessor } = await import("./download-processor.js");
+const downloadMetadata = await import("./download-metadata.js");
 const queueModule = await import("../commands/command-queue-manager.js");
 const importServiceModule = await import("../mediafiles/downloaded-tracks-import-service.js");
 const downloadRoutingModule = await import("./download-routing.js");
@@ -412,7 +413,7 @@ test("download processor resolves canonical album provider offers without legacy
   });
 
   const payload = {
-    type: "album",
+    type: "album" as const,
     provider: "tidal",
     providerId: "tidal-gmtf-expanded",
     releaseGroupMbid: graph.releaseGroupMbid,
@@ -422,7 +423,7 @@ test("download processor resolves canonical album provider offers without legacy
     slot: "stereo",
   };
 
-  assert.equal(processor.hasAlbumMetadataReady("tidal-gmtf-expanded", payload), true);
+  assert.equal(downloadMetadata.hasAlbumMetadataReady("tidal-gmtf-expanded", payload), true);
   const albumMeta = processor.resolveDownloadMetadata("tidal-gmtf-expanded", "album", payload);
   assert.equal(albumMeta.title, "Give Me the Future");
   assert.equal(albumMeta.artist, "Bastille");
@@ -487,13 +488,13 @@ test("download processor detects canonical track and video files without Provide
   );
 
   const trackPayload = {
-    type: "track",
+    type: "track" as const,
     provider: "tidal",
     providerId: "tidal-track",
     acquisitionPlanId: graph.planId,
     libraryId: graph.libraryId,
   };
-  assert.equal(processor.hasTrackMetadataReady("tidal-track", trackPayload), true);
+  assert.equal(downloadMetadata.hasTrackMetadataReady("tidal-track", trackPayload), true);
   const trackMeta = processor.resolveDownloadMetadata("tidal-track", "track", trackPayload);
   assert.equal(trackMeta.title, "Canonical Track");
   assert.equal(trackMeta.artist, "Media Artist");
@@ -507,8 +508,8 @@ test("download processor detects canonical track and video files without Provide
     true,
   );
 
-  const videoPayload = { type: "video", provider: "tidal", providerId: "tidal-video" };
-  assert.equal(processor.hasVideoMetadataReady("tidal-video", videoPayload), true);
+  const videoPayload = { type: "video" as const, provider: "tidal", providerId: "tidal-video" };
+  assert.equal(downloadMetadata.hasVideoMetadataReady("tidal-video", videoPayload), true);
   assert.deepEqual(processor.resolveDownloadMetadata("tidal-video", "video", videoPayload), {
     title: "Canonical Video",
     artist: "Media Artist",
@@ -560,29 +561,29 @@ test("download processor scopes provider offers when services reuse the same res
   );
 
   const appleAlbumPayload = {
-    type: "album",
+    type: "album" as const,
     provider: "apple-music",
     providerId: "42",
     acquisitionPlanId: apple.planId,
     libraryId: apple.libraryId,
   };
   const appleTrackPayload = {
-    type: "track",
+    type: "track" as const,
     provider: "apple-music",
     providerId: "7",
     acquisitionPlanId: apple.planId,
     libraryId: apple.libraryId,
   };
   const tidalTrackPayload = {
-    type: "track",
+    type: "track" as const,
     provider: "tidal",
     providerId: "7",
     acquisitionPlanId: tidal.planId,
     libraryId: tidal.libraryId,
   };
 
-  assert.equal(processor.resolveCanonicalProviderOffer("42", "album", appleAlbumPayload)?.provider, "apple-music");
-  assert.equal(processor.resolveCanonicalProviderOffer("7", "track", appleTrackPayload)?.provider, "apple-music");
+  assert.equal(downloadMetadata.resolveCanonicalProviderOffer("42", "album", appleAlbumPayload)?.provider, "apple-music");
+  assert.equal(downloadMetadata.resolveCanonicalProviderOffer("7", "track", appleTrackPayload)?.provider, "apple-music");
   const appleTrackMeta = processor.resolveDownloadMetadata("7", "track", appleTrackPayload);
   assert.equal(appleTrackMeta.title, "Apple Track");
   assert.equal(appleTrackMeta.artist, "Apple Artist");
@@ -597,7 +598,6 @@ test("download processor scopes provider offers when services reuse the same res
 });
 
 test("download metadata resolves a standalone Provider Track through its direct accepted match", () => {
-  const processor = new DownloadProcessor() as any;
   const artist = db.prepare(`
     INSERT INTO ArtistMetadata (mbid, name) VALUES ('standalone-artist', 'Bakermat')
     RETURNING id
@@ -621,7 +621,7 @@ test("download metadata resolves a standalone Provider Track through its direct 
     ) VALUES (?, NULL, NULL, NULL, ?, 'accepted', 'automatic', 1, 'test', 1)
   `).run(providerTrack.id, recording.id);
 
-  const offer = processor.resolveCanonicalProviderOffer(
+  const offer = downloadMetadata.resolveCanonicalProviderOffer(
     "standalone-track",
     "track",
     { type: "track", provider: "tidal", providerId: "standalone-track" },
@@ -633,7 +633,6 @@ test("download metadata resolves a standalone Provider Track through its direct 
 });
 
 test("download metadata fails closed when accepted Provider Track targets disagree without plan context", () => {
-  const processor = new DownloadProcessor() as any;
   const graph = seedTypedRelease({
     suffix: "ambiguous-track",
     provider: "tidal",
@@ -660,7 +659,7 @@ test("download metadata fails closed when accepted Provider Track targets disagr
   `).run(providerTrack.id, secondRecording.id);
 
   assert.equal(
-    processor.resolveCanonicalProviderOffer(
+    downloadMetadata.resolveCanonicalProviderOffer(
       "ambiguous-track",
       "track",
       { type: "track", provider: "tidal", providerId: "ambiguous-track" },
@@ -668,7 +667,7 @@ test("download metadata fails closed when accepted Provider Track targets disagr
     null,
   );
   assert.equal(
-    processor.resolveCanonicalProviderOffer(
+    downloadMetadata.resolveCanonicalProviderOffer(
       "ambiguous-track",
       "track",
       {
@@ -684,7 +683,6 @@ test("download metadata fails closed when accepted Provider Track targets disagr
 });
 
 test("download metadata fails closed when accepted Provider Video targets disagree", () => {
-  const processor = new DownloadProcessor() as any;
   const first = seedTypedVideo({
     suffix: "ambiguous-video",
     provider: "tidal",
@@ -709,7 +707,7 @@ test("download metadata fails closed when accepted Provider Video targets disagr
   `).run(providerVideo.id, second.id);
 
   assert.equal(
-    processor.resolveCanonicalProviderOffer(
+    downloadMetadata.resolveCanonicalProviderOffer(
       "ambiguous-video",
       "video",
       { type: "video", provider: "tidal", providerId: "ambiguous-video" },

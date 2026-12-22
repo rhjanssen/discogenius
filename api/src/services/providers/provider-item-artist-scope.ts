@@ -134,8 +134,6 @@ export function providerUnambiguousAlbumIdSql(itemAlias: string): string {
   `;
 }
 
-export const PROVIDER_MEMBER_ALBUM_ID_SQL = providerUnambiguousAlbumIdSql("pi");
-
 /**
  * Which acquisition context a caller can prove. One provider track can be
  * planned in SEVERAL libraries at once, each selecting a different provider

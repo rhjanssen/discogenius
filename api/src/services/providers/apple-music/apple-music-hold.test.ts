@@ -16,7 +16,6 @@ const auth = await import("../provider-auth-state.js");
 const healthModule = await import("../../commands/health.js");
 const {
   probeAppleWrapperHealth,
-  runAppleWrapperHoldProbe,
   handleAppleDecryptFailure,
   handleAppleDecryptSuccess,
   resetAppleDecryptFailuresForTests,
@@ -87,7 +86,7 @@ test("wrapper unreachable sets Apple to non-ok, holds jobs, and reports in /api/
   assert.equal(auth.providerNeedsReauth("apple-music"), false);
 
   const albumWaitId = enqueueAppleJob("1440904699", "Blondie Greatest Hits");
-  const trackWaitId = enqueueAppleJob("1440904918", "One Way Or Another", "track");
+  enqueueAppleJob("1440904918", "One Way Or Another", "track");
 
   // Probe wrapper with simulated unreachable ports
   const probe = await probeAppleWrapperHealth({

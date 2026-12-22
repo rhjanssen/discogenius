@@ -1237,19 +1237,6 @@ export class RefreshArtistService {
         stampArtistLibraryPath(identity.id, nextPath, true);
     }
 
-    /**
-     * Whether an artist has never been refreshed (`last_info_sync` empty).
-     * An artist is either refreshed or not — this replaces the old scan-level
-     * state machine. The UI uses it only to auto-trigger an initial refresh;
-     * ongoing staleness is decided by shouldRefreshArtist. The RefreshArtist
-     * queue is per-ref exclusive, so a repeated trigger for a still-empty
-     * artist can't pile up.
-     */
-    static needsInitialRefresh(artistId: string): boolean {
-        const identity = loadArtistMetadataIdentity(artistId);
-        return !identity || identity.last_scanned == null;
-    }
-
     static async refreshArtistMetadata(artistId: string, options: RefreshOptions = {}): Promise<void> {
         console.log(`[RefreshArtistService] refreshArtistMetadata for ${artistId}`);
 

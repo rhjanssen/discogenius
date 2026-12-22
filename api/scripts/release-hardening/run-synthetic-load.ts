@@ -1041,7 +1041,6 @@ async function run(): Promise<void> {
       if (admittedCredits > 0) rows = getCommandRows(db, manifest.runId);
       promoteCreditedFairness(rows, terminalCurrent.size);
 
-      const active = rows.filter((row) => row.status === "queued" || row.status === "started");
       const eligibleQueued = rows.filter((row) => (
         row.status === "queued"
         && (!row.retry_after || Date.parse(row.retry_after) <= Date.now())

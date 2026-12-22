@@ -121,8 +121,6 @@ test("config update parsers return only validated partial updates", () => {
     enable_fingerprinting: true,
     enable_discovery: true,
     write_tidal_url: false,
-    mark_explicit: true,
-    upc_target: "BARCODE",
     write_audio_tags_policy: "all_files",
     embed_replaygain: true,
   });
@@ -205,8 +203,6 @@ test("config update parsers reject unsupported keys and invalid values", () => {
     enable_fingerprinting: false,
     enable_discovery: true,
     write_tidal_url: false,
-    mark_explicit: true,
-    upc_target: "BARCODE",
     write_audio_tags_policy: "new_files",
     embed_replaygain: true,
   });

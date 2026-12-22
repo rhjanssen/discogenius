@@ -31,8 +31,6 @@ export type { MonitoringPassWorkflow } from "../config/schedule-policy.js";
 
 let schedulerInterval: NodeJS.Timeout | null = null;
 let isMonitoring = false;
-
-let scheduledTaskUpsertStmt: any | null = null;
 let scheduledTaskGetStmt: any | null = null;
 let scheduledTaskQueueStampStmt: any | null = null;
 let activeMonitoringDownloadPassStmt: any | null = null;
@@ -97,21 +95,6 @@ export interface ScheduledTaskSnapshot {
     lastQueuedAt: string | null;
     nextRunAt: string | null;
     active: boolean;
-}
-
-function getScheduledTaskUpsertStmt() {
-    if (!scheduledTaskUpsertStmt) {
-        scheduledTaskUpsertStmt = db.prepare(`
-      INSERT INTO scheduled_tasks (task_key, name, interval_minutes, enabled, updated_at)
-      VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(task_key) DO UPDATE SET
-        name = excluded.name,
-        interval_minutes = excluded.interval_minutes,
-        enabled = excluded.enabled,
-        updated_at = CURRENT_TIMESTAMP
-    `);
-    }
-    return scheduledTaskUpsertStmt;
 }
 
 function getScheduledTaskGetStmt() {
@@ -794,7 +777,6 @@ export function getScheduledTaskSnapshots(): ScheduledTaskSnapshot[] {
 
     return getScheduledTaskDefinitions().map((definition) => {
         const effective = getEffectiveScheduledTaskDefinition(definition);
-        const task = getScheduledTask(definition.key);
         const lastQueuedAt = effective.lastQueuedAt;
         const parsedLastQueued = parseScheduledTaskTime(effective.scheduleAnchor);
         const nextDueAt = parsedLastQueued !== null
@@ -906,7 +888,6 @@ export function startMonitoring() {
 
     trySyncScheduledTasks();
 
-    const { config } = getMonitoringStatus();
     console.log(`🔍 Starting scheduled task runner (artist refresh and root scan every ${MONITORING_DUE_CHECK_INTERVAL_MINUTES}m, housekeeping every ${Math.round(HOUSEKEEPING_INTERVAL_MS / 3_600_000)}h)`);
     isMonitoring = true;
 

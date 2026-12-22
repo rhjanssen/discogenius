@@ -16,7 +16,7 @@ import { runRead } from "../database/read-workers.js";
 import { downloadProcessor } from "./download-processor.js";
 import { downloadEvents } from "./download-events.js";
 import { DownloadWaitQueue } from "./download-wait-queue.js";
-import {DOWNLOAD_COMMAND_NAMES, DOWNLOAD_OR_IMPORT_COMMAND_NAMES, CommandNames} from "../commands/command-names.js";
+import {DOWNLOAD_COMMAND_NAMES, CommandNames} from "../commands/command-names.js";
 import {CommandQueueManager} from "../commands/command-queue-manager.js";
 import { appEvents, AppEvent } from "../commands/app-events.js";
 import {
@@ -132,10 +132,6 @@ function parseProviderData(value: unknown): Record<string, unknown> {
   } catch {
     return {};
   }
-}
-
-function pickNestedString(record: Record<string, unknown>, key: string): string | null {
-  return getOptionalString(record[key]);
 }
 
 function getOptionalNumber(value: unknown): number | null {
@@ -601,36 +597,6 @@ function resolveQueueItemTracks(
   return undefined;
 }
 
-function getPendingDownloadQueuePositionsForWaitIds(waitIds: readonly number[]): Map<number, number> {
-  const queuePositionById = new Map<number, number>();
-  if (waitIds.length === 0) {
-    return queuePositionById;
-  }
-
-  const idPlaceholders = waitIds.map(() => "?").join(",");
-  const rows = db.prepare(`
-    SELECT
-      page.id,
-      (
-        SELECT COUNT(*)
-        FROM DownloadQueue ahead
-        WHERE ahead.command_id IS NULL
-          AND (
-            ahead.queue_order < page.queue_order
-            OR (ahead.queue_order = page.queue_order AND ahead.id <= page.id)
-          )
-      ) AS queuePosition
-    FROM DownloadQueue page
-    WHERE page.id IN (${idPlaceholders})
-  `).all(...waitIds) as Array<{ id: number; queuePosition: number }>;
-
-  for (const row of rows) {
-    queuePositionById.set(Number(row.id), Number(row.queuePosition));
-  }
-
-  return queuePositionById;
-}
-
 type WaitQueueJoinedRow = {
   id: number;
   ref_key: string;
@@ -732,8 +698,6 @@ function waitRowToQueueJob(row: WaitQueueJoinedRow): QueueJobRow {
     completed_at: row.completed_at,
   };
 }
-
-const WAIT_QUEUE_ACTIVE_PREDICATE = `(dq.command_id IS NULL OR c.status IN ('queued', 'started'))`;
 
 const WAIT_QUEUE_LIST_SQL = `
   SELECT

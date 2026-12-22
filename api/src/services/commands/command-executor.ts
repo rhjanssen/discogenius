@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import {CommandModel} from "./command-model.js";
 import {
     NON_DOWNLOAD_COMMAND_NAMES,
-    DOWNLOAD_COMMAND_NAMES,
     DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
     isCatalogHydrationCommand,
 } from "./command-names.js";
@@ -13,7 +12,7 @@ import {
     resolveInfrastructureMaxAttempts,
 } from "./command-liveness-policy.js";
 import {CommandQueueManager} from "./command-queue-manager.js";
-import { db, isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
+import { isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
 import { CommandManager } from "./command.js";
 import { readIntEnv } from "../../utils/env.js";
 import { executeCommand } from "./command-context.js";

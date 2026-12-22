@@ -2,9 +2,8 @@ import { CommandTrigger } from "../../services/commands/command-trigger.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { CommandNames } from "../../services/commands/command-names.js";
 import { Router } from "express";
-import { clearConfigCache, getConfigSection, updateConfig, Config } from "../../services/config/config.js";
+import { getConfigSection, updateConfig, Config } from "../../services/config/config.js";
 import { streamingProviderManager } from "../../services/providers/index.js";
-import { UpgraderService } from "../../services/mediafiles/upgrader.js";
 import { getAppReleaseInfo } from "../../services/config/app-release.js";
 import {
   parseAccountConfigUpdate,
@@ -20,12 +19,9 @@ import { catalogProviderRegistry } from "../../services/catalog/index.js";
 import { buildMbPostgresDsn, buildMbSearchWebUrl, normalizeMbHost } from "../../services/catalog/mb-connection.js";
 import {
   getObjectBody,
-  getRequiredString,
   isRequestValidationError,
 } from "../../utils/request-validation.js";
-import * as TOML from "@iarna/toml";
 import pg from "pg";
-import fs from "fs";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import { applyLibrarySettingsFromConfig } from "../../services/music/library-settings-sync.js";
 

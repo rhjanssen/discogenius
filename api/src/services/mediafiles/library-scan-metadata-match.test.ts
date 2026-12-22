@@ -35,7 +35,8 @@ beforeEach(() => {
   db.prepare("DELETE FROM AlbumEditions").run();
   db.prepare("DELETE FROM Albums").run();
   db.prepare("DELETE FROM LibraryArtists").run();
-  db.prepare("DELETE FROM Recordings").run();  db.prepare("DELETE FROM ArtistMetadata").run();
+  db.prepare("DELETE FROM Recordings").run();
+  db.prepare("DELETE FROM ArtistMetadata").run();
 });
 
 after(() => {
@@ -271,7 +272,7 @@ function seedCatalogTrack(params: {
 }
 
 test("catalog-direct link resolves from embedded release-track MBID with no provider offer", () => {
-  const artistMetaId = seedArtist();
+  seedArtist();
   seedCatalogTrack({
     releaseGroupMbid: "rg-itunes",
     releaseMbid: "rel-itunes",
@@ -456,7 +457,7 @@ test("metadata rematch does not equate studio tracks with remix variants", () =>
 
 test("a provider track on several releases yields no invented album context", () => {
   const { db } = dbModule;
-  const artistMetaId = seedArtist();
+  seedArtist();
   seedOffer({ providerId: "4001", title: "Pompeii", albumId: "album-standard", duration: 214 });
   // The SAME provider track also appears on a deluxe edition (Apple/TIDAL model).
   const trackItem = db.prepare(`
@@ -486,7 +487,7 @@ test("a provider track on several releases yields no invented album context", ()
 });
 
 test("embedded release identity survives when it is itself selected in the library", () => {
-  const artistMetaId = seedArtist();
+  seedArtist();
   seedCatalogTrack({
     releaseGroupMbid: "rg-multi",
     releaseMbid: "rel-standard",

@@ -13,14 +13,6 @@ export const compactPageTopOffset = {
     marginTop: tokens.spacingVerticalNone,
 } as const;
 
-/** Shared collection spacing so tables, selection bars, cards, and queue rows align. */
-export const collectionContentInset = {
-    padding: tokens.spacingHorizontalS,
-    "@media (min-width: 768px)": {
-        padding: tokens.spacingHorizontalM,
-    },
-} as const;
-
 export const collectionActionSurfacePadding = `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`;
 export const collectionRowPadding = tokens.spacingHorizontalM;
 

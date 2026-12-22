@@ -28,8 +28,6 @@ export interface SpotifyAuthStore {
 }
 
 export const SPOTIFY_PROVIDER_DIR = path.join(CONFIG_DIR, "providers", "spotify");
-export const SPOTIFY_CREDENTIALS_FILE = path.join(SPOTIFY_PROVIDER_DIR, "credentials.json");
-export const SPOTIFY_COOKIES_FILE = path.join(SPOTIFY_PROVIDER_DIR, "cookies.txt");
 
 function nonEmptyString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -122,16 +120,4 @@ export class FileSpotifyAuthStore implements SpotifyAuthStore {
 }
 
 export const spotifyAuthStore = new FileSpotifyAuthStore();
-
-export function loadStoredSpotifyCredentials(): SpotifyCredentials | null {
-  return spotifyAuthStore.load();
-}
-
-export function saveStoredSpotifyCredentials(input: SpotifyCredentialInput): SpotifyCredentials {
-  return spotifyAuthStore.save(input);
-}
-
-export function clearStoredSpotifyCredentials(): void {
-  spotifyAuthStore.clear();
-}
 

@@ -24,28 +24,6 @@ export function resolveImportedLibraryFileId(filePath: string): number | null {
     return row?.id ?? null;
 }
 
-export function collectSiblingSidecarTargets(
-    sourceFilePath: string,
-    expectedPath: string,
-    sidecarExtensions: string[],
-    targets: Map<string, string>
-): void {
-    const sourceDir = path.dirname(sourceFilePath);
-    const sourceStem = path.parse(sourceFilePath).name;
-    const expectedDir = path.dirname(expectedPath);
-    const expectedStem = path.parse(expectedPath).name;
-
-    for (const extension of sidecarExtensions) {
-        const sourceSidecar = path.join(sourceDir, `${sourceStem}${extension}`);
-        if (!fs.existsSync(sourceSidecar)) {
-            continue;
-        }
-
-        const targetSidecar = path.join(expectedDir, `${expectedStem}${extension}`);
-        targets.set(sourceSidecar, targetSidecar);
-    }
-}
-
 export async function finalizeImportedDirectories(params: {
     importedFileIds: number[];
     dirMappings: Map<string, ImportedDirectoryMapping>;
@@ -142,7 +120,6 @@ export async function finalizeImportedDirectories(params: {
                 }
 
                 const stats = fs.statSync(targetPath);
-                const relativePath = path.relative(mapping.libraryRootPath, targetPath);
                 const stem = path.parse(targetPath).name;
 
                 const siblingMediaFiles = db.prepare(`

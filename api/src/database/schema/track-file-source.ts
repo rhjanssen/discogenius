@@ -1,15 +1,5 @@
 import type Database from "better-sqlite3";
 
-/**
- * Migration: track-file-source
- *
- * Adds `source_provider` to `TrackFiles` and backfills existing files from
- * provider facts, provider matches, acquisition plans, or sets 'unknown'.
- * Additive column, no user_version bump. The backfill reads every library file,
- * so it runs only when the column is new.
- */
-export const TRACK_FILE_SOURCE_MIGRATION = "track-file-source";
-
 export function migrateTrackFileSource(db: Database.Database): void {
   const hasTrackFiles = Boolean(
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'TrackFiles'").get(),

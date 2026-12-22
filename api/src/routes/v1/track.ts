@@ -1,5 +1,4 @@
 import { Router } from "express";
-import { withSqliteWriteGate } from "../../database.js";
 import {
   deletionScopeFromRequest,
   scopeToOptions,

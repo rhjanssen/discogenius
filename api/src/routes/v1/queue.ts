@@ -16,7 +16,6 @@ import { retryDownloadQueueItem } from '../../services/download/download-queue-r
 import { retryAuthFailedAlbums } from '../../services/download/download-auth-retry.js';
 import { looksLikeMusicBrainzMbid, resolveProviderTrackForCanonicalTrack } from '../../services/metadata/provider-track-resolver.js';
 import { resolvePreferredVideoOffer, resolveRequestedVideoOffer } from '../../services/music/video-offer-resolver.js';
-import { CurationService } from '../../services/music/curation-service.js';
 import { queueDownloadMissingPass } from '../../services/commands/scheduler.js';
 import { ACTIVITY_FILTERS, getActivityPage } from '../../services/commands/command-history.js';
 import { getCommandTypesForQueueCategory, type CommandQueueCategory } from '../../services/commands/command-registry.js';

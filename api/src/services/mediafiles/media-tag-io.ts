@@ -716,17 +716,6 @@ function readTagLibValueFromFile(file: TagLibFile, extension: string, rawKey: st
   }
 }
 
-function verifyTagLibValues(
-  filePath: string,
-  tags: Record<string, string>,
-  removeKeys: string[],
-): void {
-  // Parse the file once for every key: opening it per key re-read the whole
-  // metadata block (including embedded art) 30-40 times per retagged track.
-  const extension = extensionOf(filePath);
-  withTagLibFile(filePath, (file) => verifyTagLibValuesInFile(file, extension, tags, removeKeys));
-}
-
 function verifyTagLibValuesInFile(
   file: TagLibFile,
   extension: string,

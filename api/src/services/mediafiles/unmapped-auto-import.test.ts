@@ -14,7 +14,6 @@ import type { AcoustIdIdentificationResult } from "./acoustid-identification-ser
 const { tempDir } = prepareActiveSchemaEnv("unmapped-auto-import");
 const { db, dbModule } = await openActiveSchemaDb();
 const { UnmappedFileRepository } = await import("../../repositories/mediafiles/UnmappedFileRepository.js");
-const { ImportService } = await import("./import-service.js");
 const { UnmappedFilesService } = await import("./unmapped-files.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
@@ -96,7 +95,6 @@ function service(): InstanceType<typeof UnmappedFilesService> {
     ]);
     return new UnmappedFilesService(
         new UnmappedFileRepository(db),
-        new ImportService(),
         async () => ({ recordingIds: [] }) as unknown as AcoustIdIdentificationResult,
         async () => null,
         async (filePath) => ({ tags: tags.get(filePath) ?? {}, durationSeconds: null }),
@@ -198,7 +196,6 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
     const makeService = (identify: (p: string, o?: any) => Promise<AcoustIdIdentificationResult>) =>
         new UnmappedFilesService(
             new UnmappedFileRepository(db),
-            new ImportService(),
             identify,
             async () => null,
             async () => ({

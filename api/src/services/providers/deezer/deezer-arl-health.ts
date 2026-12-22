@@ -136,9 +136,3 @@ export function startDeezerAuthProbeLoop(fetchImpl?: DeezerGwFetchLike): void {
   }, DEEZER_AUTH_PROBE_INTERVAL_MS);
   probeLoop.unref?.();
 }
-
-export function stopDeezerAuthProbeLoop(): void {
-  if (!probeLoop) return;
-  clearInterval(probeLoop);
-  probeLoop = null;
-}

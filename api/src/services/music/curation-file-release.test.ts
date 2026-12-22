@@ -16,7 +16,6 @@ const { tempDir: activeTempDir } = prepareActiveSchemaEnv("curation-files-active
 const activeDbModule = await import("../../database.js");
 const { createBaselineSchemaV41 } = activeDbModule;
 after(() => closeActiveSchemaDb(activeDbModule, activeTempDir));
-import { releaseStatusPreferenceRank } from "../metadata/musicbrainz-release-group-filter.js";
 const { curateLibrary } = await import("../../test-support/curate-library.js");
 
 /**

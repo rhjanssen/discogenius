@@ -4,7 +4,7 @@ import { classifyUnmonitoredFileDeletes } from "./unmonitored-file-policy.js";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { db, batchDelete, batchRun, withSqliteWriteGate } from "../../database.js";
+import { db, batchDelete, withSqliteWriteGate } from "../../database.js";
 import {
   Config,
   getConfigSection,
@@ -14,8 +14,6 @@ import {
 import {
   allowsInlineVideoPlacement,
 } from "./video-folder-layout.js";
-import { mainVideoMayFollowAudioRelationSql } from "../music/live-performance-markers.js";
-import { VIDEO_ALBUM_ASSOCIATION_KIND_SQL } from "../music/video-album-association.js";
 import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord, type NamingContext, type library_root } from "../config/naming.js";
 import { resolveArtistFolderForExpectedPath } from "../music/artist-paths.js";
 import {
@@ -192,15 +190,6 @@ export function removeEmptyParents(startDir: string, stopDir: string): number {
     current = path.dirname(current);
   }
   return removed;
-}
-
-export function normalizeInlineVideoTitle(value: string | null | undefined): string {
-  return String(value || "")
-    .toLowerCase()
-    .replace(/\b(?:official|music|lyric|lyrics|visualizer|visualiser|video|hd|4k)\b/g, " ")
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 type LibraryFileRow = {

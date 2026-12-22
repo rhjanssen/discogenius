@@ -90,43 +90,6 @@ export function getMetadataRewriteContainerArgs(filePath: string): string[] {
     return ['-movflags', 'use_metadata_tags', '-f', 'mp4'];
 }
 
-export async function readFormatTags(filePath: string): Promise<Record<string, string>> {
-    const ffprobeBin = resolveFfprobeBinary();
-
-    return new Promise((resolve) => {
-        execFile(
-            ffprobeBin,
-            ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', filePath],
-            { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 15_000 },
-            (error, stdout) => {
-                if (error || !stdout) {
-                    resolve({});
-                    return;
-                }
-
-                try {
-                    const parsed = JSON.parse(stdout);
-                    const rawTags = parsed?.format?.tags;
-                    if (!rawTags || typeof rawTags !== 'object') {
-                        resolve({});
-                        return;
-                    }
-
-                    const tags: Record<string, string> = {};
-                    for (const [key, value] of Object.entries(rawTags)) {
-                        if (typeof value === 'string' && value.length > 0) {
-                            tags[key] = value;
-                        }
-                    }
-                    resolve(tags);
-                } catch {
-                    resolve({});
-                }
-            },
-        );
-    });
-}
-
 /**
  * Read a media file's duration (seconds) with ffprobe. Used as a fallback when
  * music-metadata can't parse the container/codec — notably TIDAL Dolby Atmos

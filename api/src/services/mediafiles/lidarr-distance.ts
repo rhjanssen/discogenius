@@ -17,7 +17,6 @@ export const WEIGHTS: Record<string, number> = {
 /** DistanceCalculator.PreferredCountries as MusicBrainz ISO codes: United States, United Kingdom, Europe, [Worldwide]. */
 export const PREFERRED_COUNTRIES = ["US", "GB", "XE", "XW"];
 const VARIOUS_ARTIST_IDS = ["89ad4ac3-39f7-470e-963a-56509c546377"];
-const VARIOUS_ARTIST_NAMES = ["various artists", "various", "va", "unknown"];
 
 export class Distance {
     readonly penalties = new Map<string, number[]>();
