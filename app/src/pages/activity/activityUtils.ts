@@ -47,7 +47,7 @@ function normalizeDescription(description: string): string {
     return description
         .replace(/^Download(Album|Track|Video):\s*/i, "")
         .replace(/^ImportDownload:\s*/i, "")
-        .replace(/^(Downloading|Upgrading|Importing|Processing|Refreshing|Scanning|Curating|Cleaning Up)\s+/i, "")
+        .replace(/^(Downloading|Upgrading|Importing|Processing|Refreshing|Scanning|Curating|Cleaning Up)\s+(?!the\b|library\b)/i, "")
         .replace(/^(Monitoring|Library refresh|Library scan|Metadata refresh|Curation):\s*/i, "")
         .replace(/^album:\s*/i, "Album: ")
         .replace(/^track:\s*/i, "Track: ")

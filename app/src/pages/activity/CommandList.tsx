@@ -122,7 +122,7 @@ function formatActivityDescription(job: ActivityJob, source: ActivitySource): st
     const parts: string[] = [];
 
     const description = formatJobDescription(job);
-    if (description) {
+    if (description && description.toLowerCase() !== formatJobType(job).toLowerCase()) {
         parts.push(description);
     }
 

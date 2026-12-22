@@ -262,13 +262,13 @@ const useStyles = makeStyles({
   },
   authMain: {
     maxWidth: "none",
-    minHeight: "100dvh",
+    height: "100dvh",
     paddingTop: "env(safe-area-inset-top)",
     paddingRight: "env(safe-area-inset-right)",
     paddingBottom: "env(safe-area-inset-bottom)",
     paddingLeft: "env(safe-area-inset-left)",
     display: "flex",
-    alignItems: "stretch",
+    flexDirection: "column",
     [breakpointMedia.medium]: {
       paddingTop: "env(safe-area-inset-top)",
       paddingRight: "env(safe-area-inset-right)",
@@ -514,7 +514,6 @@ const Layout = () => {
             className={mergeClasses(styles.main, styles.authMain)}
           >
             <OfflineNotice />
-            <ProviderAuthNotice />
             <Outlet />
           </main>
         ) : (
