@@ -44,14 +44,20 @@ function followedReleases(range: { from: string; before: string; newestFirst: bo
       album.first_release_date AS release_date,
       album.primary_type AS type,
       album.images,
-      EXISTS (SELECT 1 FROM LibraryAlbums monitored WHERE monitored.release_group_id = album.id) AS monitored
+      EXISTS (
+        SELECT 1 FROM LibraryAlbums monitored
+        JOIN Libraries library ON library.id = monitored.library_id AND library.enabled = 1
+        WHERE monitored.release_group_id = album.id
+      ) AS monitored
     FROM Albums album
     JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
     WHERE (album.first_release_date IS NULL) = 0
       AND album.first_release_date >= ? AND album.first_release_date < ?
       AND (length(album.first_release_date) = 10 OR instr(?, album.first_release_date) = 0)
       AND album.artist_metadata_id IN (
-        SELECT artist_metadata_id FROM LibraryArtists WHERE policy IN ('all', 'new')
+        SELECT followed.artist_metadata_id FROM LibraryArtists followed
+        JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
+        WHERE followed.policy IN ('all', 'new')
       )
     ORDER BY album.first_release_date ${range.newestFirst ? "DESC" : "ASC"}, album.title
     LIMIT ?
@@ -199,6 +205,7 @@ function withMonitored(albums: CatalogAlbum[] | null): DiscoverAlbumContract[] |
     SELECT album.mbid FROM json_each(?) wanted
     JOIN Albums album ON album.mbid = wanted.value
     JOIN LibraryAlbums library_album ON library_album.release_group_id = album.id
+    JOIN Libraries library ON library.id = library_album.library_id AND library.enabled = 1
   `, albums);
   return albums.map((album) => ({ ...album, monitored: monitored.has(album.mbid) }));
 }
@@ -209,6 +216,7 @@ function withFollowed(artists: CatalogArtist[] | null): DiscoverArtistContract[]
     SELECT artist.mbid FROM json_each(?) wanted
     JOIN ArtistMetadata artist ON artist.mbid = wanted.value
     JOIN LibraryArtists library_artist ON library_artist.artist_metadata_id = artist.id
+    JOIN Libraries library ON library.id = library_artist.library_id AND library.enabled = 1
     WHERE library_artist.policy IN ('all', 'new')
   `, artists);
   return artists.map((artist) => ({ ...artist, followed: followed.has(artist.mbid) }));

@@ -42,6 +42,23 @@ test("lists what followed artists released lately, newest first, and what is com
   assert.deepEqual(upcoming.map(({ mbid }) => mbid), ["next-week", "some-day-in-a-later-month", "next-year"]);
 });
 
+test("a library that is switched off does not make an album monitored or an artist followed", () => {
+  db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(stereo);
+  const spatial = (db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number }).id;
+  db.prepare("UPDATE Libraries SET enabled = 1 WHERE id = ?").run(spatial);
+  try {
+    assert.deepEqual(getFollowedReleases(), { recent: [], upcoming: [] });
+    db.prepare(`
+      INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, path)
+      SELECT ?, id, 'all', 'followed' FROM ArtistMetadata WHERE mbid = 'followed'
+    `).run(spatial);
+    assert.deepEqual(getFollowedReleases().recent.map(({ mbid, monitored }) => [mbid, monitored]), [["today", false], ["last-month", false]]);
+  } finally {
+    db.prepare("DELETE FROM LibraryArtists WHERE library_id = ?").run(spatial);
+    db.prepare("UPDATE Libraries SET enabled = (id = ?)").run(stereo);
+  }
+});
+
 test("popular music marks what you have, survives a failing list and adds nothing to the library", async () => {
   const requested: string[] = [];
   const answers: Record<string, unknown> = {
