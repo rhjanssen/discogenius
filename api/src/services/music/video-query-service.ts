@@ -1101,9 +1101,21 @@ export function getVideoFiles(videoId: string): LibraryFileContract[] {
     SELECT id, file_type, file_path, relative_path, filename, extension, quality, library_root, file_size,
       bitrate, sample_rate, bit_depth, channels, codec, video_codec, width, height, duration, source_provider
     FROM TrackFiles
-    WHERE recording_id = ? AND file_type = 'video'
+    WHERE file_type = 'video' AND id IN (
+      SELECT id FROM TrackFiles WHERE recording_id = @recordingId
+      UNION
+      SELECT file.id FROM Recordings recording
+      JOIN TrackFiles file ON file.canonical_recording_mbid = recording.mbid
+      WHERE recording.id = @recordingId
+      UNION
+      SELECT file.id FROM ProviderVideoMatches video_match
+      JOIN ProviderItems item ON item.id = video_match.provider_video_item_id
+      JOIN TrackFiles file ON file.provider = item.provider AND file.provider_entity_type = 'video'
+        AND file.provider_id = item.provider_id
+      WHERE video_match.recording_id = @recordingId AND video_match.match_state = 'accepted'
+    )
     ORDER BY created_at DESC, id DESC
-  `).all(resolveVideoRecordingId(videoId)) as LibraryFileContract[];
+  `).all({ recordingId: resolveVideoRecordingId(videoId) }) as LibraryFileContract[];
 }
 
 function resolveVideoRecordingId(videoId: string): string | null {

@@ -635,19 +635,17 @@ router.get('/progress-stream', (req: Request, res: Response) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
-  void Promise.all([DownloadQueueQueryService.getQueueStatus(), runRead('activeProgress')])
-    .then(([status, progress]): Array<[string, any]> => [
-      ['status', status],
-      ...(progress.length > 0 ? [['progress-batch', progress] as [string, any]] : []),
-    ])
-    .catch((error): Array<[string, any]> => {
-      console.error('[QUEUE-API] Error reading the initial progress:', error);
-      return [];
-    })
-    .then((snapshot) => {
-      const events = [...snapshot, ...waiting ?? []];
+  void Promise.allSettled([DownloadQueueQueryService.getQueueStatus(), runRead('activeProgress')])
+    .then(([status, progress]) => {
+      const live = waiting ?? [];
       waiting = null;
-      for (const [event, data] of events) sendEvent(event, data);
+      if (res.destroyed) return;
+      for (const read of [status, progress]) {
+        if (read.status === 'rejected') console.error('[QUEUE-API] Error reading the initial progress:', read.reason);
+      }
+      if (status.status === 'fulfilled') sendEvent('status', status.value);
+      if (progress.status === 'fulfilled' && progress.value.length > 0) sendEvent('progress-batch', progress.value);
+      for (const [event, data] of live) sendEvent(event, data);
     });
 
   const onProgressBatch = (data: any) => sendEvent('progress-batch', data);
