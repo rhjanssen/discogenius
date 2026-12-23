@@ -413,7 +413,7 @@ const VideoPage = () => {
         },
     });
 
-    // Provider offers for this canonical video, preference-ordered by the
+    // On the services for this canonical video, preference-ordered by the
     // server. The user can switch which provider serves preview + download.
     const offers = video?.offers ?? [];
     const selectedOffer = selectVideoOffer(offers, selectedOfferKey);
@@ -435,7 +435,7 @@ const VideoPage = () => {
         if (!downloadOffer) {
             toast({
                 title: "Download unavailable",
-                description: "No available provider offer supports video downloads.",
+                description: "No connected service can download this video.",
                 variant: "destructive",
             });
             return;
@@ -520,7 +520,7 @@ const VideoPage = () => {
                 }
             } else {
                 if (!previewOffer) {
-                    throw new Error("No available provider offer supports remote video previews.");
+                    throw new Error("No connected service can preview this video.");
                 }
                 const signedUrl = await api.signVideoPreviewStream(
                     previewOffer.provider_id ?? videoId!,
@@ -528,7 +528,7 @@ const VideoPage = () => {
                 );
                 const normalizedUrl = signedUrl.trim();
                 if (!normalizedUrl) {
-                    throw new Error("The provider returned an empty preview stream URL.");
+                    throw new Error("The service returned no address for the preview.");
                 }
                 setRemoteStreamUrl(normalizedUrl);
             }
@@ -829,7 +829,7 @@ const VideoPage = () => {
                                 key: "download",
                                 label: "Download",
                                 icon: <ArrowDownload24 />,
-                                tooltip: downloadOffer ? "Download from the selected provider" : "No provider offer supports video downloads",
+                                tooltip: downloadOffer ? "Download from the chosen service" : "No connected service can download this video",
                                 disabled: !downloadOffer,
                                 onClick: () => void handleDownload(),
                             }]),

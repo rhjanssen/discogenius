@@ -482,7 +482,7 @@ const Auth = () => {
       setStreamingProviders(registry.providers);
     } catch (error: any) {
       if (!isMountedRef.current) return;
-      setProvidersError(error?.message || "Could not load the registered streaming providers.");
+      setProvidersError(error?.message || "Could not load the streaming services.");
     } finally {
       if (isMountedRef.current) setProvidersLoading(false);
     }
@@ -679,11 +679,11 @@ const Auth = () => {
       setAuthNotice({
         tone: "info",
         title: "Live login disabled",
-        description: authStatus.message || "Provider auth bypass mode is active.",
+        description: authStatus.message || "Signing in to services is switched off.",
       });
       toast({
         title: "Live login disabled",
-        description: authStatus.message || "Provider auth bypass mode is active.",
+        description: authStatus.message || "Signing in to services is switched off.",
         variant: "destructive",
       });
       if (authStatus.canAccessShell && !isAddingProvider) {
@@ -1016,12 +1016,12 @@ const Auth = () => {
         ? {
             tone: "success",
             title: `${selectedProvider.name} connected`,
-            description: result.status?.message || "Credentials were saved and this provider is ready to use.",
+            description: result.status?.message || "Credentials were saved and this service is ready to use.",
           }
         : {
             tone: "error",
             title: `${selectedProvider.name} credentials were not accepted`,
-            description: result.status?.message || "Credentials were saved, but the provider is still not connected. Check the values and try again.",
+            description: result.status?.message || "Credentials were saved, but the service is still not connected. Check the values and try again.",
           };
 
       setAuthNotice(notice);
@@ -1145,7 +1145,7 @@ const Auth = () => {
     setAuthNotice({
       tone: "error",
       title: `${provider.name} cannot be connected here`,
-      description: "This provider does not expose an app-managed connection method.",
+      description: "This service cannot be connected from here.",
     });
   };
 
@@ -1227,7 +1227,7 @@ const Auth = () => {
                   <div className={styles.stateHeader}>
                     <Title3 as="h1">Refreshing TIDAL session</Title3>
                     <Body1 className={styles.stateBody}>
-                      Restoring your provider session before continuing.
+                      Restoring your session before continuing.
                     </Body1>
                   </div>
                   <div className={styles.waitingText}>
@@ -1290,7 +1290,7 @@ const Auth = () => {
                         <Body1 className={styles.stateBody}>
                           {selectedProvider?.authenticated
                             ? "A media-user-token is already stored. Leave the token field blank to keep it, or paste a replacement. Apple ID and password can be used on their own to re-authenticate the decryption wrapper."
-                            : "Paste the media-user-token from music.apple.com. Discogenius stores it under the Apple Music provider config and syncs it into the downloader config."}
+                            : "Paste the media-user-token from music.apple.com. Discogenius keeps it with the Apple Music settings and passes it to the downloader."}
                         </Body1>
                       </div>
                       <div className={styles.manualTokenInstructions}>
@@ -1385,8 +1385,8 @@ const Auth = () => {
                         <Body1 className={styles.stateBody}>
                           {selectedSetupIntro
                             ?? (selectedSetupInstructions.length > 0
-                              ? "Follow the steps below, then fill in the credential fields. Secret values stay masked and are stored only in this provider's config directory."
-                              : "Enter the provider credentials below. Secret values stay masked and are stored in the provider's own configuration directory.")}
+                              ? "Follow the steps below, then fill in the credential fields. Secret values stay masked and are stored only in this service's config folder."
+                              : "Enter the credentials of the service below. Secret values stay masked and are stored in its own config folder.")}
                         </Body1>
                       </div>
 
@@ -1412,7 +1412,7 @@ const Auth = () => {
 
                       {selectedCredentialFields.length === 0 ? (
                         <Text size={200} className={styles.stateBody}>
-                          This provider does not require credentials for public catalog access.
+                          This service needs no credentials to look things up.
                         </Text>
                       ) : selectedCredentialFields.map((field) => (
                         <Field
@@ -1479,7 +1479,7 @@ const Auth = () => {
                       <div className={styles.providerHeader}>
                         <Text weight="semibold" className={styles.providerBadge}>Streaming service</Text>
                         <Body1 className={styles.stateBody}>
-                          Choose one of the providers registered by Discogenius.
+                          Choose the service you want to use.
                         </Body1>
                       </div>
 
@@ -1489,7 +1489,7 @@ const Auth = () => {
                         {providersLoading ? (
                           <div className={styles.waitingText}>
                             <Spinner size="tiny" />
-                            <Text size={200}>Loading providers...</Text>
+                            <Text size={200}>Loading services…</Text>
                           </div>
                         ) : providersError ? (
                           <div className={styles.credentialForm}>
@@ -1499,7 +1499,7 @@ const Auth = () => {
                             </Button>
                           </div>
                         ) : streamingProviders.length === 0 ? (
-                          <Text size={200} className={styles.stateBody}>No streaming providers are registered.</Text>
+                          <Text size={200} className={styles.stateBody}>No streaming services are available.</Text>
                         ) : streamingProviders.map((provider) => (
                           <Button
                             key={provider.id}

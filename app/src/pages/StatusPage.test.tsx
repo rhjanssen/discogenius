@@ -143,7 +143,7 @@ describe("Status page", () => {
     expect(screen.getByText("Discogenius 2.27.0")).toBeTruthy();
     expect(screen.queryByText("Everything works")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open providers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open services" }));
     expect(await screen.findByText("at /settings/streaming-providers")).toBeTruthy();
   });
 

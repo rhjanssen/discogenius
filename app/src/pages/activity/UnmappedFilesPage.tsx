@@ -421,7 +421,7 @@ function formatRejectionReason(reason: string) {
     const normalized = reason.trim().replace(/\s+/g, ' ');
     const lower = normalized.toLowerCase();
 
-    if (lower === 'no matching tidal track found' || lower === 'no matching provider item found') return 'No matching provider item';
+    if (lower === 'no matching tidal track found' || lower === 'no matching provider item found') return 'No matching item on a service';
     if (lower === 'duplicate of an existing imported library file') return 'Already imported in library';
     if (lower === 'locked file, try again later') return 'File is locked';
     if (lower === 'unable to process file') return 'Unable to process file';

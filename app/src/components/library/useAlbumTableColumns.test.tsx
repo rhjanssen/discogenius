@@ -31,7 +31,7 @@ describe("useAlbumTableColumns", () => {
       "localQuality",
       "actions",
     ]);
-    expect(artist.result.current.map((column) => column.header)).toContain("Provider");
+    expect(artist.result.current.map((column) => column.header)).toContain("Service");
     expect(artist.result.current.map((column) => column.header)).toContain("Local Files");
   });
 });

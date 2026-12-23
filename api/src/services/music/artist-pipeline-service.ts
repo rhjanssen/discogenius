@@ -114,7 +114,7 @@ export class ArtistPipelineService {
         // ---------------------------------------------------------------------
         // Phase 2: Provider Matching
         // ---------------------------------------------------------------------
-        options.onProgress?.(25, "matching provider availability");
+        options.onProgress?.(25, "looking up what the services have");
 
         await timer.time("providerMatchingMs", () => RefreshArtistService.matchArtistProviders(
             artistId,
@@ -126,8 +126,8 @@ export class ArtistPipelineService {
                         options.onProgress?.(
                             event.total > 0 ? 30 : 45,
                             event.total > 0
-                                ? `found ${event.total} provider releases`
-                                : "no provider releases found",
+                                ? `found ${event.total} releases on the services`
+                                : "nothing found on the services",
                         );
                         return;
                     }

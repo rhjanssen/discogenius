@@ -68,7 +68,7 @@ export function resolveActiveNav(pathname: string): string {
 
 export function routeLabel(pathname: string): string {
   if (pathname === "/system/status") return "System status";
-  if (pathname === "/auth") return "Provider authorization";
+  if (pathname === "/auth") return "Connect a service";
   if (pathname === "/login") return "Sign in";
   return navLeaves.find((leaf) => leaf.value === pathname)?.label
     ?? detailPages.find((page) => pathname.startsWith(page.prefix))?.label

@@ -70,7 +70,6 @@ import {
 import { formatDurationSeconds } from "@/utils/format";
 import { CardGridSkeleton, DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import {
-  LibraryArtistsNoResults,
   LibraryArtistsSelectionBar,
   useLibraryArtistColumns,
 } from "@/pages/library/LibraryArtistsTab";
@@ -622,7 +621,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     if (queueableTracks.length === 0) {
       toast({
         title: "No downloadable tracks selected",
-        description: "Selected tracks are already downloaded or are not matched to a provider track yet.",
+        description: "Selected tracks are already downloaded or not found on a connected service yet.",
       });
       trackSelection.clearSelection();
       return;
@@ -662,7 +661,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     if (queueableVideos.length === 0) {
       toast({
         title: "No downloadable videos selected",
-        description: "Selected videos are already downloaded or have no downloadable provider offer.",
+        description: "Selected videos are already downloaded or not available from a connected service.",
       });
       videoSelection.clearSelection();
       return;
@@ -670,7 +669,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
 
     const { succeeded, failed } = await runSelectionActionWithConcurrency(queueableVideos, async (video: any) => {
       const offer = downloadableVideoOffer(video);
-      if (!offer) throw new Error("No downloadable provider offer");
+      if (!offer) throw new Error("Not available from a connected service");
       await addToQueue(null, "video", offer.providerId, {
         payload: videoDownloadQueuePayload(video, offer),
       });
@@ -822,9 +821,9 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         appearance="secondary"
         icon={importProvider ? <ArrowImport24 /> : undefined}
         onClick={() => (importProvider ? setImportModalOpen(true) : navigate("/settings/streaming-providers"))}
-        title={importProvider ? "Import artists from a connected service" : "Connect a provider to import artists"}
+        title={importProvider ? "Import artists from a connected service" : "Connect a service to import artists"}
       >
-        {importProvider ? "Import artists" : "Connect a provider"}
+        {importProvider ? "Import artists" : "Connect a service"}
       </Button>
     </>
   );
@@ -1071,7 +1070,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
               </div>
             ) : null}
             {quality ? (
-              <div className={dgCell.mobileQuality} aria-label="Available provider quality">
+              <div className={dgCell.mobileQuality} aria-label="Quality on the service">
                 {quality}
               </div>
             ) : null}
@@ -1092,7 +1091,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     },
     {
       key: "quality",
-      header: "Provider",
+      header: "Service",
       width: "max-content",
       minWidth: 768,
       className: dgCell.hideOnMobile,
@@ -1206,7 +1205,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         <h1 className="visually-hidden">Library</h1>
         <EmptyState
           title="Your library is empty"
-          description="Search MusicBrainz for an artist to add, or import the artists you follow on a connected provider."
+          description="Search MusicBrainz for an artist to add, or import the artists you follow on a connected service."
           icon={<MusicNote224 />}
           minHeight="320px"
           actions={renderEmptyLibraryAction()}
@@ -1284,10 +1283,14 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     }
   };
 
+  const isFiltered = libraryFilter !== "all" || Boolean(albumProviderFilter) || Boolean(albumQualityTierFilter)
+    || Object.values(effectiveStatusFilters).some(Boolean);
   const renderNoResultsContent = (mediaLabel: "artists" | "albums" | "tracks" | "videos") => (
     <EmptyState
-      title={`No ${mediaLabel} found`}
-      description={`No ${mediaLabel} match your current filters.`}
+      title={isFiltered ? `No ${mediaLabel} found` : `No ${mediaLabel} yet`}
+      description={isFiltered
+        ? `No ${mediaLabel} match your current filters.`
+        : `The artists you follow have no known ${mediaLabel}.`}
       icon={<Search24 />}
       minHeight="220px"
     />
@@ -1616,7 +1619,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
                 () => { void refetchArtists(); },
               )
             ) : artists.length === 0 ? (
-              <LibraryArtistsNoResults />
+              renderNoResultsContent("artists")
             ) : (
               renderPane({
                 sentinelRef: activeSentinelRef,

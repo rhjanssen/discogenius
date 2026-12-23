@@ -23,6 +23,8 @@ import {
 } from "@fluentui/react-components";
 import {
   Add24Regular,
+  MusicNote220Regular,
+  Video20Regular,
   EyeOff24Regular,
   ArrowDownload24Regular,
   Add24Filled,
@@ -776,10 +778,12 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                     onClick={() => handleItemClick(item)}
                     aria-label={`Select ${item.type} ${item.name}`}
                 >
-                    {/* Avatar falls back to initials when the artwork is missing or fails to load. */}
+                    {/* Without artwork: initials for a person, a note for music. */}
                     <Avatar
                         image={imageUrl ? { src: imageUrl } : undefined}
-                        name={item.name}
+                        name={item.type === "artist" ? item.name : undefined}
+                        icon={isVideo ? <Video20Regular /> : <MusicNote220Regular />}
+                        aria-hidden="true"
                         shape="square"
                         size={isVideo ? 48 : 40}
                         className={isVideo ? styles.rowImageVideo : styles.rowImageSquare}

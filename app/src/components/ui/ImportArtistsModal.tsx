@@ -27,6 +27,7 @@ import {
   Clock24Regular,
   Heart24Filled,
   Heart24Regular,
+  MusicNote220Regular,
   MusicNote224Filled,
   MusicNote224Regular,
   PeopleTeam24Filled,
@@ -264,7 +265,7 @@ export const ImportArtistsModal: React.FC<ImportArtistsModalProps> = ({ open, on
                     if (cancelled) return;
                     setProviders((response.providers || []).filter((provider) => provider.authenticated && provider.management?.canImportArtists));
                 })
-                .catch((error: any) => { if (!cancelled) setLoadError(error?.message || "Failed to load connected providers"); })
+                .catch((error: any) => { if (!cancelled) setLoadError(error?.message || "Failed to load the connected services"); })
                 .finally(() => { if (!cancelled) setLoading(false); });
         }
         return () => { cancelled = true; };
@@ -404,8 +405,8 @@ export const ImportArtistsModal: React.FC<ImportArtistsModalProps> = ({ open, on
     };
 
     const renderProviderPicker = () => {
-        if (loading) return <div className={styles.empty}><Spinner label="Loading connected providers…" /></div>;
-        if (providers.length === 0) return <Text className={styles.empty}>No connected provider supports artist import.</Text>;
+        if (loading) return <div className={styles.empty}><Spinner label="Loading connected services…" /></div>;
+        if (providers.length === 0) return <Text className={styles.empty}>No connected service supports artist import.</Text>;
         return providers.map((provider) => (
             <button key={provider.id} className={styles.sourceRow} onClick={() => void loadSources(provider.id)}>
                 <ProviderMark provider={provider.id} size={28} />
@@ -420,7 +421,7 @@ export const ImportArtistsModal: React.FC<ImportArtistsModalProps> = ({ open, on
 
     const renderSourceList = () => {
         if (loading) return <div className={styles.empty}><Spinner label="Loading import sources…" /></div>;
-        if (sources.length === 0) return <Text className={styles.empty}>No import sources are available for this provider.</Text>;
+        if (sources.length === 0) return <Text className={styles.empty}>This service has nothing to import from.</Text>;
         return sources.map((source) => (
             <button key={source.category} className={styles.sourceRow} onClick={() => handleSourceClick(source)}>
                 <span className={styles.icon}>{CATEGORY_ICONS[source.category] ?? <AppsListIcon />}</span>
@@ -448,7 +449,7 @@ export const ImportArtistsModal: React.FC<ImportArtistsModalProps> = ({ open, on
                         loading="lazy"
                         decoding="async"
                     />
-                ) : <Avatar name={list.title} shape="square" size={40} />}
+                ) : <Avatar icon={<MusicNote220Regular />} shape="square" size={40} />}
                 <span className={styles.rowText}>
                     <Text className={styles.rowTitle}>{list.title}</Text>
                     {list.subtitle ? <Text className={styles.rowSubtitle}>{list.subtitle}</Text> : null}

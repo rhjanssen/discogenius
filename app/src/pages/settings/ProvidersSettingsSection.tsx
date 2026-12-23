@@ -272,7 +272,7 @@ export const ProvidersSettingsSection = () => {
             await providersQuery.refetch();
         } catch (error: any) {
             toast({
-                title: "Failed to reorder providers",
+                title: "Failed to reorder the services",
                 description: error?.message || "Please try again",
                 variant: "destructive",
             });
@@ -421,8 +421,8 @@ export const ProvidersSettingsSection = () => {
         <>
             <SettingsSection
                 id="streaming-providers"
-                title="Providers"
-                description="Drag or use the arrows to order equal-quality matches and fallbacks. Discogenius chooses complete, higher-quality audio and higher-resolution video first; the top provider is also the default for provider metadata and manual lookups."
+                title="Streaming services"
+                description="Drag or use the arrows to order equal-quality matches and fallbacks. Discogenius chooses complete, higher-quality audio and higher-resolution video first; the top service is also the default for extra metadata and manual lookups."
             >
                 <SettingsLoaded queries={[providersQuery]}>
                     {() => (
@@ -431,14 +431,14 @@ export const ProvidersSettingsSection = () => {
                                 <div className={styles.emptyState}>
                                     <div>
                                         <Text weight="semibold" size={400} block style={{ marginBottom: "4px" }}>
-                                            No provider connected
+                                            No service connected
                                         </Text>
                                         <Caption1 className={styles.mutedTextBlock}>
                                             Connect a streaming service to enable downloads and metadata features.
                                         </Caption1>
                                     </div>
                                     <Button appearance="primary" onClick={openProviderAuth} size="large" icon={<Open24 />}>
-                                        Add provider
+                                        Add service
                                     </Button>
                                 </div>
                             ) : (
@@ -446,7 +446,7 @@ export const ProvidersSettingsSection = () => {
                                     {activeProviders.map(renderProviderRow)}
                                     <div className={styles.addRow}>
                                         <Button appearance="outline" icon={<Open24 />} onClick={openProviderAuth}>
-                                            Add provider
+                                            Add service
                                         </Button>
                                     </div>
                                 </>

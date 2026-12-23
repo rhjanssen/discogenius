@@ -54,8 +54,8 @@ export function useTrackQueueActions() {
       const canonicalRecordingMbid = track.musicbrainz_recording_id ?? null;
       if (!providerTrackId && !releaseGroupMbid && !canonicalTrackMbid && !canonicalRecordingMbid) {
         toast({
-          title: "No provider track",
-          description: "This MusicBrainz track is not matched to a provider track yet.",
+          title: "Not available",
+          description: "This track was not found on a connected service yet.",
           variant: "destructive",
         });
         return;

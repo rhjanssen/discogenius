@@ -1925,7 +1925,7 @@ export class RefreshArtistService {
             kind: "status",
             message: totalAlbumsCount > 0
                 ? `matching ${totalAlbumsCount} releases to your library`
-                : "no provider releases found",
+                : "nothing found on the services",
         });
 
         await this.replayStaleTrackMatches(artistMbid);

@@ -10,7 +10,7 @@ const SETTINGS_SECTIONS = [
   ['music-videos', 'Music Videos'],
   ['curation', 'Filters'],
   ['monitoring', 'Monitoring'],
-  ['streaming-providers', 'Providers'],
+  ['streaming-providers', 'Streaming services'],
   ['media-servers', 'Media Servers'],
   ['notifications', 'Notifications'],
   ['appearance', 'Appearance'],

@@ -48,7 +48,7 @@ export const handleRefreshArtist: CommandHandler<"RefreshArtist"> = async (job, 
 export const handleMatchArtistProviders: CommandHandler<"MatchArtistProviders"> = async (job, ctx) => {
     ctx.updateCommandDescription(job, {
         progress: 5,
-        description: ctx.formatArtistPhaseDescription(job, "matching provider availability"),
+        description: ctx.formatArtistPhaseDescription(job, "looking up what the services have"),
     });
 
     await RefreshArtistService.matchArtistProviders(
@@ -61,8 +61,8 @@ export const handleMatchArtistProviders: CommandHandler<"MatchArtistProviders"> 
                     ctx.updateCommandDescription(job, {
                         progress: event.total > 0 ? 15 : 85,
                         description: event.total > 0
-                            ? ctx.formatArtistPhaseDescription(job, `found ${event.total} provider releases`)
-                            : ctx.formatArtistPhaseDescription(job, "no provider releases found"),
+                            ? ctx.formatArtistPhaseDescription(job, `found ${event.total} releases on the services`)
+                            : ctx.formatArtistPhaseDescription(job, "nothing found on the services"),
                     });
                     return;
                 }
@@ -128,7 +128,7 @@ export const handleMatchArtistProviders: CommandHandler<"MatchArtistProviders"> 
     await ArtistStatisticsService.refreshAsync([job.payload.artistId]);
     ctx.updateCommandDescription(job, {
         progress: 95,
-        description: ctx.formatArtistPhaseDescription(job, "provider matching complete"),
+        description: ctx.formatArtistPhaseDescription(job, "services looked up"),
     });
 
     // A watchdog may have reclaimed this attempt while the handler was

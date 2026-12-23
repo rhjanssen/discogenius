@@ -419,7 +419,7 @@ export function ManageEditionsDialog({
                   value={searchQuery}
                   onChange={(_, data) => setSearchQuery(data.value)}
                   contentBefore={<Search20Regular />}
-                  placeholder="Filter editions by title, region, MBID, or provider…"
+                  placeholder="Filter editions by title, region, MBID, or service…"
                   aria-label="Filter editions"
                 />
                 {hasMatchedOrMonitored ? (
@@ -526,7 +526,7 @@ export function ManageEditionsDialog({
                               ? `Stop monitoring ${release.title} in ${activeSlotLabel}`
                               : canMonitor
                                 ? `Monitor ${release.title} in ${activeSlotLabel}`
-                                : "No provider offers available for this edition"}
+                                : "Not available from a connected service"}
                             relationship="label"
                           >
                             <Switch
@@ -620,7 +620,7 @@ export function ManageEditionsDialog({
                       ) : sourceEditionId === release.id && fallbackOffers.length > 0 ? (
                         <div className={styles.plansSection}>
                           <Text size={200} className={styles.plansHeader}>
-                            Provider offers
+                            Services
                           </Text>
                           <ProviderQualityRow
                             size="medium"

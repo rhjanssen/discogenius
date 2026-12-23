@@ -46,7 +46,7 @@ const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
     {
         label: "Connections",
         categories: [
-            { id: "streaming-providers", label: "Providers", Panel: ProvidersSettingsSection },
+            { id: "streaming-providers", label: "Streaming services", Panel: ProvidersSettingsSection },
             { id: "media-servers", label: "Media Servers", Panel: MediaServersSettingsSection },
             { id: "notifications", label: "Notifications", Panel: NotificationsSettingsSection },
         ],

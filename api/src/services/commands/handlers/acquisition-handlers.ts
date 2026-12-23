@@ -6,6 +6,6 @@ export const handleReplanAcquisition: CommandHandler<"ReplanAcquisition"> = asyn
   markAcquisitionPlanningStale();
   ctx.updateCommandDescription(job, {
     progress: 100,
-    description: "Provider order will apply during the next curation pass",
+    description: "The new order of services applies during the next curation",
   });
 };

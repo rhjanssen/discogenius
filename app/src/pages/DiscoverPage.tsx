@@ -106,7 +106,7 @@ function AlbumRow({ title, description, albums }: AlbumRowProps) {
             imageUrl={album.cover}
             alt={album.title}
             title={album.title}
-            subtitle={[album.artistName, album.releaseDate].filter(Boolean).join(" · ")}
+            subtitle={[album.releaseDate, album.artistName].filter(Boolean).join(" · ")}
             monitored={album.monitored}
             onMonitorToggle={() => monitor.mutate(album)}
           />

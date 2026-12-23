@@ -276,7 +276,7 @@ const useStyles = makeStyles({
 
 function providerDisplayName(provider?: string | null): string {
     const normalized = providerKey(provider);
-    if (!normalized) return "Provider";
+    if (!normalized) return "Service";
     if (normalized === "tidal") return "TIDAL";
     if (normalized.startsWith("apple")) return "Apple Music";
     if (normalized === "amazon" || normalized === "amazon_music" || normalized === "amazon-music") return "Amazon Music";
@@ -430,10 +430,10 @@ function buildQualityOfferTooltip(
             ? "Same release fills both libraries (no separate stereo release available)"
             : null,
         isVideo && offer.canPreview === false && offer.canDownload !== false
-            ? "Download available; remote preview is not supported by this provider."
+            ? "Download available; this service has no preview."
             : null,
         isVideo && offer.canDownload === false
-            ? "Video download is not supported by this provider."
+            ? "This service cannot download videos."
             : null,
         options.interactive
             ? (options.isSelectedOffer
@@ -484,10 +484,10 @@ function buildQualityOfferTooltip(
                 <span>Same release fills both libraries (no separate stereo release available)</span>
             ) : null}
             {isVideo && offer.canPreview === false && offer.canDownload !== false ? (
-                <span>Download available; remote preview is not supported by this provider.</span>
+                <span>Download available; this service has no preview.</span>
             ) : null}
             {isVideo && offer.canDownload === false ? (
-                <span>Video download is not supported by this provider.</span>
+                <span>This service cannot download videos.</span>
             ) : null}
             {options.interactive ? (
                 <span>

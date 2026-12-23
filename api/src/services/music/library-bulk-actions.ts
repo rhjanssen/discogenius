@@ -594,7 +594,7 @@ export class LibraryBulkActionService {
                 result.items.push({
                     id,
                     status: commandIds.length > 0 ? "queued" : "noop",
-                    message: commandIds.length > 0 ? "Track download queued" : "No provider offer available for track",
+                    message: commandIds.length > 0 ? "Track download queued" : "Not available from a connected service",
                 });
             }
             result.updated += foundIds.length;
@@ -655,7 +655,7 @@ export class LibraryBulkActionService {
                 result.items.push({
                     id,
                     status: commandIds.length > 0 ? "queued" : "noop",
-                    message: commandIds.length > 0 ? "Video download queued" : "No provider offer available for video",
+                    message: commandIds.length > 0 ? "Video download queued" : "Not available from a connected service",
                 });
             }
             result.updated += foundIds.length;

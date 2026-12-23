@@ -533,7 +533,7 @@ const ArtistPage = () => {
       dispatchActivityRefresh();
       toast({
         title: "Refresh & scan queued",
-        description: result?.message || "Refreshing MusicBrainz metadata, provider availability, and local files.",
+        description: result?.message || "Refreshing MusicBrainz metadata, what the services have, and local files.",
       });
       dispatchLibraryUpdated();
       refetchPage();
@@ -1036,7 +1036,7 @@ const ArtistPage = () => {
     : isScanBusy
       ? 'Wait for scan to finish'
       : !hasProviderMatchedItems
-        ? 'No provider offers are matched yet'
+        ? 'Not found on a connected service yet'
       : 'Download missing releases';
 
   /** Stands for thousands of unrelated compilations, so only chosen albums are monitored. */

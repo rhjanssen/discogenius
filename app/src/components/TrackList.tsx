@@ -10,6 +10,7 @@ import {
 } from "@fluentui/react-components";
 import {
   CheckmarkCircle16Regular,
+  MusicNote220Regular,
   Play24Filled,
   Stop24Regular,
   CheckmarkCircle16Filled,
@@ -716,7 +717,7 @@ const TrackList = <T extends TrackListItem>({
             </div>
           ) : null}
           {mobileOffers.length > 0 ? (
-            <div className={styles.mobileQuality} aria-label="Available provider quality">
+            <div className={styles.mobileQuality} aria-label="Quality on the service">
               <ProviderQualityRow size="small" offers={mobileOffers} />
             </div>
           ) : null}
@@ -780,7 +781,7 @@ const TrackList = <T extends TrackListItem>({
           />
         ) : (
           <span className={styles.coverFallback}>
-            <Avatar name={getAlbumTitle(track) || track.title} shape="square" size={40} />
+            <Avatar icon={<MusicNote220Regular />} shape="square" size={40} />
           </span>
         )}
         {canPlay ? (
@@ -922,7 +923,7 @@ const TrackList = <T extends TrackListItem>({
       trackColumns.push({
         key: "availableQuality",
         // Remote provider offers (what can be downloaded / previewed).
-        header: "Provider",
+        header: "Service",
         width: "max-content",
         // On mobile, pills move under the title so this column can hide and
         // titles keep the horizontal room (Fluent compact list pattern).
@@ -934,7 +935,7 @@ const TrackList = <T extends TrackListItem>({
             return null;
           }
           return (
-            <div className={styles.qualityContent} aria-label="Available provider quality">
+            <div className={styles.qualityContent} aria-label="Quality on the service">
               <ProviderQualityRow size="small" offers={offers} />
             </div>
           );

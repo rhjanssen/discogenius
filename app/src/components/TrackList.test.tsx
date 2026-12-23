@@ -32,5 +32,5 @@ it("shows them as soon as one track has an offer or a file", () => {
   expect(headers([
     track("1", { remoteOffers: [{ slot: "stereo", provider: "tidal", providerTrackId: "5", quality: "LOSSLESS" }] }),
     track("2", { files: [{ id: 1, file_type: "track", quality: "LOSSLESS" }] }),
-  ])).toEqual(["#", "Title", "Provider", "Local files", "Time"]);
+  ])).toEqual(["#", "Title", "Service", "Local files", "Time"]);
 });

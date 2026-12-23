@@ -144,7 +144,7 @@ router.post('/', async (req: Request, res: Response) => {
       if (!resolvedTrack) {
         return res.status(409).json({
           error: 'provider match missing',
-          message: 'This MusicBrainz track is not matched to a provider track yet. Refresh and curate the artist before downloading.',
+          message: 'This track was not found on a connected service yet. Refresh and curate the artist before downloading.',
         });
       }
       resolvedProvider = resolvedTrack.provider;
@@ -170,7 +170,7 @@ router.post('/', async (req: Request, res: Response) => {
       } else {
         return res.status(409).json({
           error: 'provider match missing',
-          message: 'This video is not matched to a provider video offer yet.',
+          message: 'This video was not found on a connected service yet.',
         });
       }
     }

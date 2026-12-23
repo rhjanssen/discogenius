@@ -91,7 +91,7 @@ it.each([
   ["music-videos", "checkbox", "Lyric"],
   ["curation", "switch", "Remove duplicates"],
   ["monitoring", "switch", "Remove unmonitored files"],
-  ["streaming-providers", "button", "Add provider"],
+  ["streaming-providers", "button", "Add service"],
   ["media-servers", "switch", "Update Plex"],
   ["notifications", "switch", "Send messages"],
   ["appearance", "radio", "Light"],
