@@ -74,8 +74,10 @@ test("a download records transfer, import wait and import time on the command", 
     assert.ok(downloadSlot.totalMs >= downloadSlot.transferMs, "download-slot total covers the transfer");
 
     await sleep(STUB_MS);
+    const importStarted = performance.now();
     processor.dispatchImportPhase(processor.pendingImports.find((entry: any) => entry.commandId === commandId));
     await processor.activeImports.get(commandId)?.promise;
+    const importElapsed = performance.now() - importStarted;
 
     const finalJob = CommandQueueManager.get(commandId)!;
     assert.equal(finalJob.status, "completed");
@@ -83,7 +85,7 @@ test("a download records transfer, import wait and import time on the command", 
     assert.equal(timings.transferMs, downloadSlot.transferMs, "import keeps the download-slot phases");
     assert.ok(timings.importWaitMs >= STUB_MS - 1, `importWaitMs ${timings.importWaitMs}`);
     assert.ok(timings.importMs >= STUB_MS - 1, `importMs ${timings.importMs}`);
-    assert.ok(timings.importMs < STUB_MS * 2, "the transfer is not attributed to the import");
+    assert.ok(timings.importMs <= importElapsed + 1, "the transfer is not attributed to the import");
     assert.ok(Math.abs(timings.totalMs - (downloadSlot.totalMs + timings.importWaitMs + timings.importMs)) < 0.05,
       "totalMs is download slot + import wait + import");
   } finally {
