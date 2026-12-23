@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 
 export interface UltraBlurContextValue {
-  /** Artwork palette, or `null` for the neutral base (no artwork page, no artwork, or extraction failed). */
+  /** Artwork palette, or `null` where there is none (another page, no artwork, or extraction failed). */
   colors: UltraBlurColors | null;
   /** Optional artwork URL for blurred background layer */
   artworkUrl?: string;

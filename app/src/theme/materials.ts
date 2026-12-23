@@ -3,7 +3,7 @@ import { acrylicFilterVariable, materialTokens } from "@/theme/theme";
 
 /**
  * The one material system (docs/design/materials-and-layering.md):
- * - base: the neutral SolidBackground Base, or UltraBlur on artwork pages (`UltraBlurBackground`);
+ * - base: UltraBlur, from the artwork or the resting palette (`UltraBlurBackground`);
  * - layer: the content region beside the nav pane (`contentLayerStyles`);
  * - cards: translucent WinUI card fills (`cardSurfaceStyles`, `cardSecondarySurfaceStyles`);
  * - Acrylic: chrome (header blurred; nav pane and rail unblurred over the base) and

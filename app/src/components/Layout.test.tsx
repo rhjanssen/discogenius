@@ -123,14 +123,14 @@ describe("Layout shell", () => {
     expect(screen.queryByTestId("global-search")).toBeNull();
   });
 
-  it("shows Back only when there is in-app history", () => {
+  it("keeps Back in its place, and enables it once there is in-app history", () => {
     renderLayout("/album/1");
-    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
 
     cleanup();
     window.history.replaceState({ idx: 2 }, "");
     renderLayout("/album/1");
-    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
   });
 
   it("asks to reconnect on every page but the one where you do that", () => {

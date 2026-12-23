@@ -20,7 +20,7 @@ import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
 import { routeLabel } from "./navRoutes";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
-import type { UltraBlurColors } from "@/ultrablur/colors";
+import { restingUltraBlurColors, type UltraBlurColors } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
@@ -182,8 +182,10 @@ const useStyles = makeStyles({
       lineHeight: tokens.lineHeightBase500,
     },
   },
-  compactSearchTrigger: {
+  compactActions: {
     marginLeft: "auto",
+    display: "flex",
+    alignItems: "center",
   },
   searchSection: {
     display: "flex",
@@ -332,7 +334,7 @@ const Layout = () => {
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
   const { colors } = useUltraBlurContext();
   const { isDarkMode } = useTheme();
-  const ultraBlurLayers = useUltraBlurLayers(colors, isDarkMode);
+  const ultraBlurLayers = useUltraBlurLayers(colors ?? restingUltraBlurColors, isDarkMode);
   const { stats } = useQueueStatus();
   const { unmappedFiles, health } = useNavBadges();
   const isAuthRoute = location.pathname === "/auth";
@@ -471,11 +473,9 @@ const Layout = () => {
                         {...restoreFocusTargetAttributes}
                       />
                     </Tooltip>
-                    {canGoBack ? (
-                      <Tooltip content="Back" relationship="label">
-                        <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => navigate(-1)} />
-                      </Tooltip>
-                    ) : null}
+                    <Tooltip content="Back" relationship="label">
+                      <Button appearance="subtle" icon={<ArrowLeft20Regular />} disabled={!canGoBack} onClick={() => navigate(-1)} />
+                    </Tooltip>
                     <NavLink
                       to="/"
                       end
@@ -488,7 +488,8 @@ const Layout = () => {
                   </div>
 
                   {compactSearch ? (
-                    <div className={styles.compactSearchTrigger}>
+                    <div className={styles.compactActions}>
+                      <ProviderAuthNotice />
                       <Tooltip content="Search" relationship="label">
                         <Button appearance="subtle" icon={<Search20Regular />} onClick={() => setSearchOpen(true)} />
                       </Tooltip>
@@ -498,6 +499,7 @@ const Layout = () => {
                       <div className={styles.searchContainer}>
                         <GlobalSearch />
                       </div>
+                      <ProviderAuthNotice />
                     </div>
                   )}
                 </>
@@ -527,7 +529,6 @@ const Layout = () => {
             <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
               <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
                 <OfflineNotice />
-                <ProviderAuthNotice />
                 <Outlet />
               </main>
               <PlayerBarContext.Consumer>{(playerBar) => playerBar}</PlayerBarContext.Consumer>
