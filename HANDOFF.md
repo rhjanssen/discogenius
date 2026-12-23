@@ -31,6 +31,11 @@ your own; do not stop to ask, except for the three things under "Robert decides"
 2. Make a backup with the app (System > Tasks) and check that the file exists and is not empty.
 3. Turn **"Remove unmonitored files" off** (Settings > Monitoring). This version recognises more editions as
    one album, so the first curation would otherwise move or delete files.
+4. This version also downloads albums that somebody monitored by hand and that never got an edition. Count them
+   in a copy of the backup, and tell Robert first if it is more than a few dozen:
+   `SELECT COUNT(*) FROM LibraryAlbums chosen WHERE decision = 'user' AND NOT EXISTS (SELECT 1 FROM
+   LibraryEditions kept JOIN AlbumEditions edition ON edition.id = kept.edition_id WHERE kept.library_id =
+   chosen.library_id AND edition.release_group_id = chosen.release_group_id)`
 
 ## 2. Update
 
