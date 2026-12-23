@@ -60,10 +60,11 @@ interface FileRow {
 
 interface MonitoredTrack {
   album_artist_id: number;
+  release_group_id: number;
   library_id: number;
   track_id: number;
   recording_id: number;
-  edition_id: number;
+  album_edition_id: number;
   edition_title: string;
 }
 
@@ -121,6 +122,8 @@ export function classifyUnmonitoredFiles(
 /** The music on monitored editions that some unmonitored files could belong to. */
 class MonitoredMusic {
   private readonly unitOf: (row: { recording_id: number | null; provider_item_id: number | null }) => number;
+  /** The delivered music, and the tracks the provider track of this file was matched to. */
+  private readonly unitsFor: (row: FileRow) => number[];
   private readonly files = new Map<string, FileRow[]>();
   private readonly emptyTracks = new Map<string, MonitoredTrack[]>();
   private readonly profiles = new Map<number, QualityProfilePolicy>();
@@ -129,8 +132,8 @@ class MonitoredMusic {
     const libraryIds = jsonList(distinct(rows.map((row) => row.library_id)));
     // The same music sits on albums of the same artist, or carries the same recording.
     const tracks = database.prepare(`
-      SELECT monitored.library_id, track.id AS track_id, track.recording_id, track.album_edition_id AS edition_id,
-             edition.title AS edition_title, album.artist_metadata_id AS album_artist_id
+      SELECT monitored.library_id, track.id AS track_id, track.recording_id, track.album_edition_id,
+             edition.title AS edition_title, album.artist_metadata_id AS album_artist_id, album.id AS release_group_id
       FROM LibraryEditions monitored
       JOIN AlbumEditions edition ON edition.id = monitored.edition_id
       JOIN Albums album ON album.id = edition.release_group_id
@@ -146,28 +149,33 @@ class MonitoredMusic {
       WHERE file.missing_since IS NULL AND file.library_id IN ${SQL_JSON_LIST}
         AND (file.album_edition_id IN ${SQL_JSON_LIST} OR file.recording_id IN ${SQL_JSON_LIST})
     `).all(
-      libraryIds, jsonList(distinct(tracks.map((track) => track.edition_id))), jsonList(rows.map((row) => row.recording_id!)),
+      libraryIds, jsonList(distinct(tracks.map((track) => track.album_edition_id))), jsonList(rows.map((row) => row.recording_id!)),
     ) as FileRow[];
 
     const accepted = database.prepare(`
       SELECT recording_id FROM ProviderTrackMatches WHERE provider_track_item_id = ? AND match_state = 'accepted'
     `).pluck();
+    const matched = new Map([...rows, ...files].flatMap((row) => row.provider_item_id == null ? []
+      : [[row.provider_item_id, accepted.all(row.provider_item_id) as number[]] as const]));
     const sources = [...rows, ...files].flatMap((row) => row.provider_item_id == null || row.recording_id == null ? [] :
-      [row.recording_id, ...accepted.all(row.provider_item_id) as number[]]
+      [row.recording_id, ...matched.get(row.provider_item_id)!]
         .map((recordingId) => new Map([[recordingId, row.provider_item_id!]])));
     const delivered = loadDeliveredRecordings(database, sources);
     const { unitByRecording } = loadCoverageUnitsForRecordings(database, [
-      ...[...rows, ...files, ...tracks].flatMap((row) => row.recording_id ?? []), ...delivered.values(),
+      ...[...rows, ...files, ...tracks].flatMap((row) => row.recording_id ?? []), ...delivered.values(), ...[...matched.values()].flat(),
     ]);
     this.unitOf = (row) => {
       const recordingId = delivered.get(row.provider_item_id ?? 0) ?? row.recording_id!;
       return unitByRecording.get(recordingId) ?? recordingId;
     };
+    this.unitsFor = (row) => distinct([
+      this.unitOf(row), ...(matched.get(row.provider_item_id ?? 0) ?? []).map((id) => unitByRecording.get(id) ?? id),
+    ]);
     for (const file of files) if (file.recording_id != null) this.add(this.files, this.keyOf(file), file);
     const filled = new Set(files.map((file) => `${file.library_id}:${file.track_id}`));
     for (const track of tracks) {
       const key = `${track.library_id}:${unitByRecording.get(track.recording_id) ?? track.recording_id}`;
-      const onEdition = this.files.get(key)?.some((file) => file.album_edition_id === track.edition_id);
+      const onEdition = this.files.get(key)?.some((file) => file.album_edition_id === track.album_edition_id);
       if (!onEdition && !filled.has(`${track.library_id}:${track.track_id}`)) this.add(this.emptyTracks, key, track);
     }
   }
@@ -185,23 +193,33 @@ class MonitoredMusic {
 
   place(row: FileRow): Omit<UnmonitoredFileDecision, "id" | "filePath"> {
     const key = this.keyOf(row);
-    const canMoveTo = row.file_type === "track" && row.library_id != null && !this.isExcluded(row)
-      ? (place: { album_artist_id: number | null }) => place.album_artist_id === row.album_artist_id
-      : () => false;
-    const emptyTracks = this.emptyTracks.get(key) ?? [];
-    const empty = emptyTracks.find(canMoveTo);
-    if (empty) {
-      emptyTracks.splice(emptyTracks.indexOf(empty), 1);
-      this.add(this.files, key, { ...row, album_edition_id: empty.edition_id, track_id: empty.track_id, edition_title: empty.edition_title });
-      return { action: "move", trackId: empty.track_id, replacesFileId: null, reason: `${empty.edition_title} has no copy yet` };
-    }
     const copies = this.files.get(key) ?? [];
+    const canMove = row.file_type === "track" && row.library_id != null && !this.isExcluded(row);
+    const better = copies.filter((copy) => this.isBetter(row, copy));
+    const lesser = row.track_id == null ? [] : better.filter((copy) => copy.track_id != null);
+    const empty = this.unitsFor(row).flatMap((unit) => this.emptyTracks.get(`${row.library_id}:${unit}`) ?? []);
+    // Its own album first; a track without a file before one with a lesser copy.
+    const [track, copy] = !canMove ? [] : [
+      ...empty.map((place) => [place, null] as const),
+      ...lesser.map((place) => [place, place] as const),
+    ].filter(([place]) => place.album_artist_id === row.album_artist_id)
+      .sort(([left], [right]) => Number(right.release_group_id === row.release_group_id) - Number(left.release_group_id === row.release_group_id))[0] ?? [];
+
+    if (track) {
+      const moved = { ...row, album_edition_id: track.album_edition_id, track_id: track.track_id, edition_title: track.edition_title, release_group_id: track.release_group_id };
+      if (copy) copies[copies.indexOf(copy)] = moved;
+      else {
+        for (const tracks of this.emptyTracks.values()) if (tracks.includes(track as MonitoredTrack)) tracks.splice(tracks.indexOf(track as MonitoredTrack), 1);
+        this.add(this.files, key, moved);
+      }
+      return {
+        action: "move", trackId: track.track_id!, replacesFileId: copy?.id ?? null,
+        reason: copy ? `better than the copy on ${track.edition_title}` : `${track.edition_title} has no copy yet`,
+      };
+    }
     if (copies.length === 0) return { action: "keep", reason: "not on a monitored edition" };
-    const lesser = row.track_id == null ? undefined
-      : copies.find((copy) => copy.track_id != null && canMoveTo(copy) && this.isBetter(row, copy));
-    if (!lesser) return { action: "delete", reason: `also on ${copies[0].edition_title}` };
-    copies[copies.indexOf(lesser)] = { ...row, album_edition_id: lesser.album_edition_id, track_id: lesser.track_id, edition_title: lesser.edition_title };
-    return { action: "move", trackId: lesser.track_id!, replacesFileId: lesser.id, reason: `better than the copy on ${lesser.edition_title}` };
+    if (row.track_id == null && canMove && better.length === copies.length) return { action: "keep", reason: "better than the monitored copy, track unknown" };
+    return { action: "delete", reason: `also on ${copies[0].edition_title}` };
   }
 
   private add<T>(map: Map<string, T[]>, key: string, value: T): void {

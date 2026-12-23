@@ -29,15 +29,29 @@ export async function settleArtistFiles(artistId: string, options: {
   filesOnly?: boolean;
 } = {}): Promise<SettlementResult> {
   if (!isEnabled() || !isArtistLibraryMonitored(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
-  const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId).map((row) => row.id);
-  const decisions = classifyUnmonitoredFiles(db, candidates, { mode: "coverage", recordingIds: options.recordingIds });
+  const oldFolders = new Map<string, { directory: string; libraryRoot: string }>();
+  const ids: number[] = [];
+  const replaced: number[] = [];
+  let decisions = decide(artistId, options.recordingIds);
+  // A copy that made room for a better one can still fill a track elsewhere.
+  for (let moves = movesIn(decisions); moves.length > 0; moves = movesIn(decisions)) {
+    for (const { file_path, library_root } of db.prepare(`SELECT file_path, library_root FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`)
+      .all(jsonList(moves.map((move) => move.id))) as Array<{ file_path: string; library_root: string }>) {
+      oldFolders.set(path.dirname(file_path), { directory: path.dirname(file_path), libraryRoot: library_root });
+    }
+    await withSqliteWriteGate(() => assignMoves(moves), "unmonitored-files:move");
+    // Last mover first on disk: it frees the name the better copy gets.
+    ids.unshift(...moves.map((move) => move.id));
+    replaced.push(...moves.flatMap((move) => move.replacesFileId ?? []));
+    decisions = decide(artistId, options.recordingIds);
+  }
   const kept = new Map<string, number>();
   for (const decision of decisions) {
     if (decision.action === "keep") kept.set(decision.reason, (kept.get(decision.reason) ?? 0) + 1);
   }
   for (const [reason, count] of kept) console.log(`[unmonitored-files] ${artistId}: ${count} kept, ${reason}`);
 
-  const moved = await moveFiles(artistId, decisions.filter((decision) => decision.action === "move"));
+  const moved = ids.length > 0 ? await renameMovedFiles(artistId, ids, replaced, oldFolders) : 0;
   // Ungated deletes fail at once while a worker holds the shared writer.
   const pruned = await withSqliteWriteGate(
     () => LibraryFilesService.pruneUnmonitoredFiles(artistId, options), "unmonitored-files:delete",
@@ -45,27 +59,33 @@ export async function settleArtistFiles(artistId: string, options: {
   return { moved, ...pruned };
 }
 
-async function moveFiles(artistId: string, moves: readonly UnmonitoredFileDecision[]): Promise<number> {
-  if (moves.length === 0) return 0;
-  const oldFolders = new Map((db.prepare(`SELECT file_path, library_root FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`)
-    .all(jsonList(moves.map((move) => move.id))) as Array<{ file_path: string; library_root: string }>)
-    .map((row) => [path.dirname(row.file_path), { directory: path.dirname(row.file_path), libraryRoot: row.library_root }]));
+function decide(artistId: string, recordingIds?: readonly number[]): UnmonitoredFileDecision[] {
+  const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId).map((row) => row.id);
+  return classifyUnmonitoredFiles(db, candidates, { mode: "coverage", recordingIds });
+}
+
+const movesIn = (decisions: readonly UnmonitoredFileDecision[]) => decisions.filter((decision) => decision.action === "move");
+
+function assignMoves(moves: readonly UnmonitoredFileDecision[]): void {
   const trackOfFile = db.prepare("SELECT track_id FROM TrackFiles WHERE id = ?").pluck();
-  await withSqliteWriteGate(() => db.transaction(() => {
+  db.transaction(() => {
     for (const move of moves) {
       // The lesser copy takes the old place, and leaves as any other duplicate.
       if (move.replacesFileId != null) assignToTrack(move.replacesFileId, trackOfFile.get(move.id) as number);
       assignToTrack(move.id, move.trackId!);
       console.log(`[unmonitored-files] move ${move.filePath}: ${move.reason}`);
     }
-  })(), "unmonitored-files:move");
-  const replaced = moves.flatMap((move) => move.replacesFileId ?? []);
+  })();
+}
+
+async function renameMovedFiles(
+  artistId: string, ids: number[], replaced: readonly number[], oldFolders: Map<string, { directory: string; libraryRoot: string }>,
+): Promise<number> {
   if (replaced.length > 0) {
     await withSqliteWriteGate(
       () => LibraryFilesService.pruneUnmonitoredFiles(artistId, { fileIds: replaced, filesOnly: true }), "unmonitored-files:delete",
     );
   }
-  const ids = moves.map((move) => move.id);
   const { renamed } = await RenameTrackFileService.executeRenameFiles(ids);
   await withSqliteWriteGate(() => LibraryFilesService.pruneLeftoversInEditionDirectories(oldFolders), "unmonitored-files:delete");
   await withSqliteWriteGate(
@@ -154,9 +174,10 @@ export function previewUnmonitoredFiles(sampleSize = 25) {
   let files = 0;
   let movedFiles = 0;
   for (const artistId of followedArtistIds()) {
-    const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId).map((row) => row.id);
-    const decisions = classifyUnmonitoredFiles(db, candidates, { mode: "coverage" });
-    movedFiles += decisions.filter((decision) => decision.action === "move").length;
+    const decisions = decide(artistId);
+    const moves = movesIn(decisions);
+    movedFiles += moves.length;
+    files += moves.filter((move) => move.replacesFileId != null).length;
     const deletes = decisions.filter((decision) => decision.action === "delete");
     if (deletes.length > 0) artists += 1;
     files += deletes.length;

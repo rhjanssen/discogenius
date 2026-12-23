@@ -13,7 +13,7 @@ after(() => closeActiveSchemaDb(dbModule, tempDir));
 const { readConfig, updateConfig, writeConfig } = await import("../config/config.js");
 const { CurationService } = await import("../music/curation-service.js");
 const { applyLibrarySettingsFromConfig } = await import("../music/library-settings-sync.js");
-const { settleArtistFiles } = await import("./unmonitored-file-settlement.js");
+const { previewUnmonitoredFiles, settleArtistFiles } = await import("./unmonitored-file-settlement.js");
 const { MusicBrainzReleaseGroupReadService } = await import("../metadata/musicbrainz-release-group-read-service.js");
 
 const ARTIST = "0a000000-0000-4000-8000-000000000001";
@@ -153,6 +153,44 @@ test("a shorter recording that was filled from the same provider track is the sa
   await CurationService.processAll(ARTIST);
   assert.deepEqual(monitored(), [102]);
   assert.deepEqual(onDisk(), on(102, "2018"));
+});
+
+test("a missing track is filled by the provider track it was matched to, whatever length the catalogue lists", async () => {
+  db.prepare("UPDATE Recordings SET length_ms = 378800 WHERE id = 102").run();
+  db.prepare("UPDATE Tracks SET recording_id = 101, recording_mbid = 'recording-101' WHERE id = 101").run();
+  db.prepare("UPDATE ProviderItems SET duration_ms = 397533 WHERE id = 30102").run();
+  db.prepare("UPDATE ProviderEditionMembers SET member_item_id = 30102 WHERE id = 40101").run();
+  db.prepare("UPDATE ProviderTrackMatches SET recording_id = 101, provider_track_item_id = 30102 WHERE id = 50101").run();
+  const long = file(101, CD, "2008", 101);
+  db.prepare("UPDATE TrackFiles SET provider_item_id = 30102 WHERE id = ?").run(long);
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitored(), [102]);
+  assert.deepEqual(onDisk(), on(102, "2008"));
+});
+
+test("a better copy improves its own album and the copy it replaces fills another one", async () => {
+  db.prepare("INSERT INTO Albums (id, mbid, title, artist_mbid, artist_metadata_id) VALUES (9, 'group-9', 'Best Of', ?, 1)").run(ARTIST);
+  db.prepare(`INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title)
+    VALUES (109, 'edition-109', 9, 'group-9', ?, 'Best Of')`).run(ARTIST);
+  db.prepare(`INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title)
+    VALUES (109, 'track-109', 109, 'edition-109', 102, 'recording-102', 1, 1, 'Skateaway')`).run();
+  for (const [edition, album] of [[102, 1], [109, 9]]) {
+    db.prepare("INSERT OR IGNORE INTO LibraryAlbums (library_id, release_group_id, selection_mode) VALUES (?, ?, 'auto')").run(stereo, album);
+    db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version) VALUES (?, ?, 'auto', 1, 1)").run(stereo, edition);
+  }
+  file(101, HIRES, "24 bit");
+  file(102, CD, "16 bit");
+  assert.equal(previewUnmonitoredFiles().files, 1, "the copy it replaces counts as a deleted file");
+  await settleArtistFiles(ARTIST);
+  assert.deepEqual(onDisk(), { ...on(102, "24 bit"), "Bastille/Best Of {mbid-edition-109}/01 - Skateaway.flac": "16 bit" });
+});
+
+test("a better copy without a known track is kept", async () => {
+  const better = file(101, HIRES, "24 bit");
+  db.prepare("UPDATE TrackFiles SET track_id = NULL, canonical_track_mbid = NULL WHERE id = ?").run(better);
+  file(102, CD, "16 bit");
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(onDisk(), { ...on(101, "24 bit"), ...on(102, "16 bit") });
 });
 
 test("music on no monitored edition stays, and so does everything while the setting is off", async () => {
