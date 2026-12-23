@@ -1,9 +1,10 @@
 name: Live provider smoke
 
-# Manual only. Uses Robert's real provider credentials (repo secrets DG_*), so keep runs
-# rare: GitHub runners are mostly in the US and providers can geo-block or flag the account.
-# Metadata only, never downloads. Agent jobs do not receive these secrets; an agent that
-# needs a live check runs: gh workflow run live-smoke.yml -f providers=tidal,deezer
+# Manual only, and disabled between runs. Uses Robert's real provider credentials (repo
+# secrets DG_*), so keep runs rare: GitHub runners are mostly in the US and providers can
+# geo-block or flag the account. "metadata" looks up one album per provider. "track" and
+# "album" start the edge image and download one track or one short single; the files are
+# thrown away with the runner. The log is public: print facts, never credentials.
 
 on:
   workflow_dispatch:
@@ -13,6 +14,12 @@ on:
         required: true
         default: "tidal,deezer"
         type: string
+      check:
+        description: "What to check"
+        required: true
+        default: metadata
+        type: choice
+        options: [metadata, track, album]
 
 concurrency:
   group: live-provider-smoke
@@ -20,11 +27,12 @@ concurrency:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     env:
       PROVIDERS: ${{ inputs.providers }}
       DISCOGENIUS_DISABLE_DOWNLOADS: "true"
@@ -40,7 +48,10 @@ jobs:
         with:
           node-version: 22
           cache: yarn
-      - run: yarn install --frozen-lockfile
+      - if: inputs.check == 'metadata'
+        run: yarn install --frozen-lockfile
+      - if: inputs.check == 'metadata' && contains(inputs.providers, 'youtube')
+        run: pip install --quiet ytmusicapi==1.12.1
 
       - name: Materialise provider credentials (never printed)
         env:
@@ -64,6 +75,16 @@ jobs:
           # Shape check only: prints key names and sizes, never values.
           python3 - <<'PY'
           import json, os
+          def mask(value):
+              if isinstance(value, dict):
+                  for child in value.values(): mask(child)
+              elif isinstance(value, list):
+                  for child in value: mask(child)
+              elif len(str(value)) >= 6:
+                  for line in str(value).splitlines(): print(f"::add-mask::{line}")
+          for name in ["DG_TIDAL_TOKEN_JSON", "DG_TIDDL_AUTH_JSON", "DG_APPLE_MUSIC_TOKEN_JSON", "DG_YTMUSIC_BROWSER_JSON"]:
+              try: mask(json.loads(os.environ[name]))
+              except ValueError: pass
           p = os.path.join(os.environ["DISCOGENIUS_CONFIG_DIR"], "providers")
           for rel in ["tidal/token.json", "tidal/.tiddl/auth.json", "deezer/auth.json", "apple-music/token.json", "youtube-music/browser.json"]:
               f = os.path.join(p, rel)
@@ -75,13 +96,38 @@ jobs:
           print("youtube-music/cookies.txt:", os.path.getsize(os.path.join(p, "youtube-music/cookies.txt")), "bytes")
           PY
 
-      - name: Run live smoke suite
+      - name: Look up one album per provider
+        if: inputs.check == 'metadata'
+        run: yarn --cwd api test:live
+
+      - name: Download with the edge image
+        if: inputs.check != 'metadata'
+        env:
+          CHECK: ${{ inputs.check }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if node -e "process.exit(require('./api/package.json').scripts['test:live'] ? 0 : 1)"; then
-            yarn --cwd api test:live
-          else
-            echo "::notice::api has no test:live script yet (see the S3 issue); credentials were materialised and shape-checked only."
-          fi
+          set -uo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:edge"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          docker pull -q "$image"
+          result=0
+          for name in ${PROVIDERS//,/ }; do
+            case "$name" in apple) id=apple-music ;; youtube) id=youtube-music ;; *) id="$name" ;; esac
+            root="$RUNNER_TEMP/dg-$id"
+            mkdir -p "$root"/{config/providers,downloads,library/stereo-music,library/spatial-music,library/music-videos}
+            cp -r "$DISCOGENIUS_CONFIG_DIR/providers/$id" "$root/config/providers/"
+            docker run -d --name dg -p 3737:3737 -e PUID="$(id -u)" -e PGID="$(id -g)" \
+              -v "$root/config:/config" -v "$root/downloads:/downloads" -v "$root/library:/library" "$image" >/dev/null
+            timeout 180 sh -c 'until curl -sf http://127.0.0.1:3737/ping >/dev/null; do sleep 2; done'
+            echo "::group::$id"
+            node scripts/live-download-check.mjs http://127.0.0.1:3737 "$id" "$CHECK" || result=1
+            docker exec dg sh -c 'find /library -type f | sort' || true
+            docker exec dg sh -c 'find /library -name "*.flac" -o -name "*.m4a" -o -name "*.mp3" | head -1 | tr "\n" "\0" | xargs -0 -r ffprobe -v error -show_entries stream=codec_name,sample_rate,channels:format=duration:format_tags=title,artist,album,track,MUSICBRAINZ_TRACKID,MUSICBRAINZ_ALBUMID -of json' || true
+            echo "::endgroup::"
+            docker rm -f dg >/dev/null
+            sudo rm -rf "$root"
+          done
+          exit $result
 
       - name: Remove credentials
         if: always()
