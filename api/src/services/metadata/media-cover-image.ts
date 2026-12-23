@@ -141,6 +141,22 @@ const MISSING_ARTWORK_TTL_MS = 24 * 60 * 60 * 1000;
 const MISSING_ARTWORK_LIMIT = 10_000;
 
 /**
+ * One unanswered request takes up to a minute, and refreshing an artist can ask
+ * for hundreds of covers. A host that keeps failing gets a rest, so that the
+ * artists behind it are not held up.
+ */
+const failingHosts = new Map<string, { failures: number; pausedUntil: number }>();
+const HOST_FAILURE_LIMIT = 3;
+const HOST_PAUSE_MS = 5 * 60_000;
+
+function recordHostFailure(host: string): void {
+  const failures = (failingHosts.get(host)?.failures ?? 0) + 1;
+  const pausedUntil = failures >= HOST_FAILURE_LIMIT ? Date.now() + HOST_PAUSE_MS : 0;
+  if (failures === HOST_FAILURE_LIMIT) console.warn(`[MediaCoverService] ${host} is not answering; no covers from it for five minutes`);
+  failingHosts.set(host, { failures, pausedUntil });
+}
+
+/**
  * Fetch artwork, trying provider-specific lower-res fallbacks when the primary
  * URL 404s (see youTubeThumbnailFallbacks). Returns the first candidate that
  * is an image, or null when there is none.
@@ -148,6 +164,9 @@ const MISSING_ARTWORK_LIMIT = 10_000;
 export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ bytes: Buffer; extension: string } | null> {
   for (const candidate of [sourceUrl, ...youTubeThumbnailFallbacks(sourceUrl)]) {
     if ((missingArtwork.get(candidate) ?? 0) > Date.now()) continue;
+    const host = candidate.split("/")[2] ?? "";
+    if ((failingHosts.get(host)?.pausedUntil ?? 0) > Date.now()) continue;
+    let answered = false;
     try {
       const { response } = await activeArtworkHttpFetcher(
         candidate,
@@ -159,6 +178,7 @@ export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ by
         },
         { maxRedirects: 5, timeoutMs: 30_000 },
       );
+      answered = response.status < 500;
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
         if (response.status === 404 || response.status === 410) {
@@ -174,6 +194,9 @@ export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ by
       // Try the next candidate; a transient failure on one still should not
       // abandon a video that has a working lower-res still.
       console.warn(`[MediaCoverService] Failed to fetch artwork ${candidate}:`, (error as Error).message);
+    } finally {
+      if (answered) failingHosts.delete(host);
+      else recordHostFailure(host);
     }
   }
   return null;
