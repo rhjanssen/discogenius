@@ -351,9 +351,10 @@ function useQueueStatusContextValue(): QueueStatusContextType {
       const normalizedType = type === "video" || type === "album" || type === "track"
         ? type
         : "track";
-      if (response?.id && resolvedProviderId) {
+      const jobId = response.id;
+      if (jobId && resolvedProviderId) {
         updateProgressState((previous) => upsertProgressSnapshots(previous, [{
-          jobId: response.id,
+          jobId,
           providerId: resolvedProviderId,
           type: normalizedType,
           quality: typeof payload.quality === "string" ? payload.quality : null,
@@ -374,8 +375,10 @@ function useQueueStatusContextValue(): QueueStatusContextType {
       }
       if (!options?.silent) {
         toastRef.current({
-          title: options?.successTitle ?? "Added to queue",
-          description: options?.successDescription ?? "Download will start automatically",
+          title: jobId === null ? "Looking for it" : options?.successTitle ?? "Added to queue",
+          description: jobId === null
+            ? response.message
+            : options?.successDescription ?? "Download will start automatically",
         });
       }
       scheduleStatusRefresh(0);

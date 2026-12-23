@@ -14,7 +14,8 @@ import { DownloadQueueQueryService } from '../../services/download/download-queu
 import { DownloadWaitQueue } from '../../services/download/download-wait-queue.js';
 import { retryDownloadQueueItem } from '../../services/download/download-queue-retry.js';
 import { retryAuthFailedAlbums } from '../../services/download/download-auth-retry.js';
-import { looksLikeMusicBrainzMbid, resolveProviderTrackForCanonicalTrack } from '../../services/metadata/provider-track-resolver.js';
+import { looksLikeMusicBrainzMbid } from '../../services/metadata/provider-track-resolver.js';
+import { findTrackOffer, queueTrackDownload } from '../../services/music/track-download-service.js';
 import { resolvePreferredVideoOffer, resolveRequestedVideoOffer } from '../../services/music/video-offer-resolver.js';
 import { queueDownloadMissingPass } from '../../services/commands/scheduler.js';
 import { ACTIVITY_FILTERS, getActivityPage } from '../../services/commands/command-history.js';
@@ -133,24 +134,16 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     if (contentType === 'track' && !resolvedProviderId) {
-      const resolvedTrack = await resolveProviderTrackForCanonicalTrack({
-        releaseGroupMbid,
-        canonicalTrackMbid,
-        canonicalRecordingMbid,
-        provider: resolvedProvider,
-        slot: resolvedSlot,
-        title: getQueueRequestString(body.title),
-      });
-      if (!resolvedTrack) {
-        return res.status(409).json({
-          error: 'provider match missing',
-          message: 'This track was not found on a connected service yet. Refresh and curate the artist before downloading.',
-        });
+      const offer = await findTrackOffer(
+        { releaseGroupMbid, canonicalTrackMbid, canonicalRecordingMbid },
+        { provider: requestedProvider, slot: resolvedSlot },
+      );
+      if (offer) {
+        resolvedProvider = offer.provider;
+        resolvedProviderId = offer.providerTrackId;
+        resolvedSlot = offer.slot;
+        resolvedQuality = resolvedQuality ?? offer.quality;
       }
-      resolvedProvider = resolvedTrack.provider;
-      resolvedProviderId = resolvedTrack.providerTrackId;
-      resolvedSlot = resolvedSlot ?? resolvedTrack.slot;
-      resolvedQuality = resolvedQuality ?? resolvedTrack.quality;
     }
 
     // A selected UI offer is an explicit (provider, providerId) pair and must
@@ -175,29 +168,7 @@ router.post('/', async (req: Request, res: Response) => {
       }
     }
 
-    if (!url && !requestedProviderId && !resolvedProviderId) {
-      return res.status(400).json({
-        error: 'Either url, providerId, or a resolvable canonical track is required',
-      });
-    }
-
-    if (!resolvedProviderId) {
-      return res.status(400).json({ error: 'Unable to determine providerId' });
-    }
-
-    try {
-      resolvedProviderId = assertSafeDownloadResourceId(resolvedProviderId);
-    } catch (error) {
-      return res.status(400).json({
-        error: 'Invalid providerId',
-        message: error instanceof Error ? error.message : 'Provider resource ID is unsafe.',
-      });
-    }
-
-    const payload = {
-      provider: resolvedProvider,
-      providerId: resolvedProviderId,
-      url: url || buildStreamingMediaUrl(contentType, resolvedProviderId, resolvedProvider),
+    const requested = {
       type: contentType,
       releaseGroupMbid: releaseGroupMbid ?? undefined,
       canonicalTrackMbid: canonicalTrackMbid ?? undefined,
@@ -218,15 +189,64 @@ router.post('/', async (req: Request, res: Response) => {
       description: getQueueRequestString(body.description) ?? undefined,
     };
 
+    if (contentType === 'track' && !resolvedProviderId && releaseGroupMbid && (canonicalTrackMbid || canonicalRecordingMbid)) {
+      const track = { releaseGroupMbid, canonicalTrackMbid, canonicalRecordingMbid };
+      const commandId = await runQueueUserWrite(() => CommandQueueManager.push(
+        CommandNames.FindTrack,
+        { ...track, download: requested, description: `Find ${requested.title ?? 'track'}` },
+        `${releaseGroupMbid}:${canonicalTrackMbid ?? canonicalRecordingMbid}`,
+        1,
+        CommandTrigger.Manual,
+      ));
+      return res.status(202).json({
+        id: null,
+        message: commandId === -1
+          ? 'Your streaming services are already being searched for this track.'
+          : 'Searching your streaming services for this track. It downloads when it is found.',
+      });
+    }
+
+    if (!url && !requestedProviderId && !resolvedProviderId) {
+      return res.status(400).json({
+        error: 'Either url, providerId, or a resolvable canonical track is required',
+      });
+    }
+
+    if (!resolvedProviderId) {
+      return res.status(400).json({ error: 'Unable to determine providerId' });
+    }
+
+    try {
+      resolvedProviderId = assertSafeDownloadResourceId(resolvedProviderId);
+    } catch (error) {
+      return res.status(400).json({
+        error: 'Invalid providerId',
+        message: error instanceof Error ? error.message : 'Provider resource ID is unsafe.',
+      });
+    }
+
+    const payload = {
+      ...requested,
+      provider: resolvedProvider,
+      providerId: resolvedProviderId,
+      url: url || buildStreamingMediaUrl(contentType, resolvedProviderId, resolvedProvider),
+    };
+
     const queueRefId = contentType === 'album' && payload.releaseGroupMbid && payload.slot
       ? `${payload.releaseGroupMbid}:${payload.slot}`
       : resolvedProviderId;
     const commandName = contentType === 'album'
       ? CommandNames.DownloadAlbum
-      : contentType === 'video'
-        ? CommandNames.DownloadVideo
-        : CommandNames.DownloadTrack;
+      : CommandNames.DownloadVideo;
     const queued = await runQueueUserWrite(() => db.transaction(() => {
+      if (contentType === 'track') {
+        return queueTrackDownload({
+          provider: resolvedProvider,
+          providerTrackId: queueRefId,
+          slot: resolvedSlot,
+          quality: resolvedQuality,
+        }, payload);
+      }
       const result = DownloadWaitQueue.enqueue({
         refKey: queueRefId,
         mediaKind: contentType,

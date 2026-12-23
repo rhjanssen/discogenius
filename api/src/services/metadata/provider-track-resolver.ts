@@ -215,47 +215,20 @@ export async function resolveProviderTrackForCanonicalTrack(input: {
     };
 }
 
-/**
- * Resolve a preview independently of the selected acquisition provider.
- *
- * The current plan remains the first choice. If that provider cannot produce a
- * browser preview, callers may ask another provider for an accepted typed match.
- * The fallback fails closed when that provider has more than one distinct track
- * resource for the recording in this release group. Picking one occurrence by
- * row order would recreate the ambiguous provider-context bug that imports
- * deliberately reject.
- */
-export async function resolveProviderPreviewTrackForCanonicalTrack(input: {
-    releaseGroupMbid?: string | null;
-    canonicalTrackMbid?: string | null;
-    canonicalRecordingMbid?: string | null;
-    provider: string;
-    slot?: string | null;
-}): Promise<ResolvedProviderPreviewTrack | null> {
-    const provider = String(input.provider || "").trim().toLowerCase();
-    if (!provider) return null;
-
-    const planned = await resolveProviderTrackForCanonicalTrack({ ...input, provider });
-    if (planned) {
-        return {
-            provider: planned.provider,
-            providerTrackId: planned.providerTrackId,
-            quality: planned.quality,
-            score: planned.score,
-        };
-    }
-
-    const canonicalTrack = getCanonicalTrack(input);
-    const releaseGroupMbid = String(input.releaseGroupMbid || canonicalTrack?.release_group_mbid || "").trim();
-    if (!canonicalTrack || !releaseGroupMbid) return null;
-
-    const requestedSlot = String(input.slot || "").trim().toLowerCase();
-    const rows = db.prepare(`
+/** What one provider has of a recording in this release group, by accepted match. */
+function acceptedProviderTracks(
+    canonicalTrack: CanonicalTrackCandidate,
+    releaseGroupMbid: string,
+    provider: string,
+    requestedSlot: string,
+) {
+    return db.prepare(`
         SELECT
           provider_track.id AS provider_track_item_id,
           provider_track.provider,
           provider_track.provider_id AS provider_track_id,
           track_match.confidence * 100 AS score,
+          track_match.track_id,
           (
             SELECT COALESCE(variant.provider_quality_label, variant.quality_class)
             FROM ProviderItemAudioVariants variant
@@ -331,7 +304,46 @@ export async function resolveProviderPreviewTrackForCanonicalTrack(input: {
         provider_track_id: string;
         quality: string | null;
         score: number;
+        track_id: number | null;
     }>;
+}
+
+/**
+ * Resolve a preview independently of the selected acquisition provider.
+ *
+ * The current plan remains the first choice. If that provider cannot produce a
+ * browser preview, callers may ask another provider for an accepted typed match.
+ * The fallback fails closed when that provider has more than one distinct track
+ * resource for the recording in this release group. Picking one occurrence by
+ * row order would recreate the ambiguous provider-context bug that imports
+ * deliberately reject.
+ */
+export async function resolveProviderPreviewTrackForCanonicalTrack(input: {
+    releaseGroupMbid?: string | null;
+    canonicalTrackMbid?: string | null;
+    canonicalRecordingMbid?: string | null;
+    provider: string;
+    slot?: string | null;
+}): Promise<ResolvedProviderPreviewTrack | null> {
+    const provider = String(input.provider || "").trim().toLowerCase();
+    if (!provider) return null;
+
+    const planned = await resolveProviderTrackForCanonicalTrack({ ...input, provider });
+    if (planned) {
+        return {
+            provider: planned.provider,
+            providerTrackId: planned.providerTrackId,
+            quality: planned.quality,
+            score: planned.score,
+        };
+    }
+
+    const canonicalTrack = getCanonicalTrack(input);
+    const releaseGroupMbid = String(input.releaseGroupMbid || canonicalTrack?.release_group_mbid || "").trim();
+    if (!canonicalTrack || !releaseGroupMbid) return null;
+
+    const requestedSlot = String(input.slot || "").trim().toLowerCase();
+    const rows = acceptedProviderTracks(canonicalTrack, releaseGroupMbid, provider, requestedSlot);
 
     const distinct = new Map<number, typeof rows[number]>();
     for (const row of rows) distinct.set(row.provider_track_item_id, row);
@@ -344,4 +356,36 @@ export async function resolveProviderPreviewTrackForCanonicalTrack(input: {
         quality: row.quality,
         score: Number(row.score),
     };
+}
+
+/**
+ * Where to download one track from: the acquisition plan when its album is
+ * monitored, else the first service in the user's order that has it. Every
+ * accepted match is the same recording on the same album, so several of them
+ * (a standard and a deluxe edition) are no reason to refuse.
+ */
+export async function resolveTrackDownloadOffer(input: {
+    releaseGroupMbid?: string | null;
+    canonicalTrackMbid?: string | null;
+    canonicalRecordingMbid?: string | null;
+    provider?: string | null;
+    slots: readonly string[];
+    providerOrder: readonly string[];
+}): Promise<{ provider: string; providerTrackId: string; slot: string; quality: string | null } | null> {
+    for (const slot of input.slots) {
+        const planned = await resolveProviderTrackForCanonicalTrack({ ...input, slot });
+        if (planned) return planned;
+    }
+    const canonicalTrack = getCanonicalTrack(input);
+    const releaseGroupMbid = String(input.releaseGroupMbid || canonicalTrack?.release_group_mbid || "").trim();
+    if (!canonicalTrack || !releaseGroupMbid) return null;
+    for (const slot of input.slots) {
+        for (const provider of input.provider ? [input.provider] : input.providerOrder) {
+            const rows = acceptedProviderTracks(canonicalTrack, releaseGroupMbid, provider, slot)
+                .filter((row) => row.quality !== null);
+            const offer = rows.find((row) => row.track_id === canonicalTrack.id) ?? rows[0];
+            if (offer) return { provider: offer.provider, providerTrackId: offer.provider_track_id, slot, quality: offer.quality };
+        }
+    }
+    return null;
 }

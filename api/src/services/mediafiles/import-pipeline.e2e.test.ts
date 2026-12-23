@@ -436,6 +436,41 @@ test("a track upgrade import falls back to existing TrackFile slot when slot is 
   }
 });
 
+test("one track of an album nobody monitors is filed, and its artist joins the library without being followed", async () => {
+  const LONE = album("lone", "Lone Album");
+  seed(LONE);
+  dbModule.db.prepare("DELETE FROM LibraryArtists").run();
+  const [track, other] = LONE.tracks;
+  const staging = stage(LONE);
+  fs.rmSync(path.join(staging, `${other.providerTrackId}.flac`));
+  const job = importJob(LONE, staging);
+  Object.assign(job.payload, {
+    type: "track", providerId: track.providerTrackId, releaseMbid: undefined,
+    canonicalTrackMbid: track.trackMbid, canonicalRecordingMbid: track.recordingMbid,
+  });
+  const organizer = (await import("./organizer.js")).OrganizerService as any;
+  const originalFetch = organizer.fetchProviderTrack;
+  organizer.fetchProviderTrack = async () => ({ title: track.title, track_number: 1, volume_number: 1 });
+  try {
+    await importModule.DownloadedTracksImportService.process(job, { updateState: () => undefined });
+  } finally {
+    organizer.fetchProviderTrack = originalFetch;
+  }
+
+  const [file, ...rest] = trackFiles(LONE);
+  assert.deepEqual(rest, []);
+  assert.equal(file.canonical_track_mbid, track.trackMbid);
+  assert.equal(fs.existsSync(file.file_path), true);
+  const artists = () => dbModule.db.prepare("SELECT policy FROM LibraryArtists").pluck().all();
+  assert.deepEqual(artists(), ["none"]);
+  const albumId = dbModule.db.prepare("SELECT id FROM Albums WHERE mbid = ?").pluck().get(LONE.releaseGroupMbid) as number;
+  assert.equal(dbModule.db.prepare("SELECT COUNT(*) FROM LibraryAlbums WHERE release_group_id = ?").pluck().get(albumId), 0);
+
+  const { removeArtistWithoutChosenAlbum } = await import("../music/library-album-monitoring.js");
+  removeArtistWithoutChosenAlbum(dbModule.db, [stereoLibraryId()], albumId);
+  assert.deepEqual(artists(), ["none"], "an artist with a file stays");
+});
+
 test("an import files audio without lyric or supplement lookups and queues them for the files it placed", async () => {
   const FOURTH = album("fourth", "Fourth Album");
   seed(FOURTH);

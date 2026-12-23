@@ -82,13 +82,8 @@ export function useTrackQueueActions() {
             : trackTitle,
         },
       });
-    } catch (error) {
-      console.error("Error adding track to queue:", error);
-      toast({
-        title: "Failed to add to queue",
-        description: "Please try again",
-        variant: "destructive",
-      });
+    } catch {
+      // addToQueue has already shown what went wrong.
     } finally {
       setDownloadingTracks((previous) => {
         const next = new Set(previous);
