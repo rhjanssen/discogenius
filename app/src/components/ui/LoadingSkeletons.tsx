@@ -1,3 +1,4 @@
+import { useGridStyles } from "@/components/cards/cardStyles";
 import { DetailHeader, detailArtSizeStyles } from "@/components/media/DetailHeader";
 import {
   Skeleton,
@@ -242,18 +243,6 @@ const useStyles = makeStyles({
     width: "28px",
     height: "28px",
     borderRadius: tokens.borderRadiusCircular,
-  },
-  cardGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-    gap: tokens.spacingHorizontalS,
-    "@media (min-width: 640px)": {
-      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-    },
-    "@media (min-width: 900px)": {
-      gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-      gap: tokens.spacingHorizontalM,
-    },
   },
   mediaCard: {
     display: "flex",
@@ -995,12 +984,13 @@ export function CardGridSkeleton({
   className,
 }: CardGridSkeletonProps) {
   const styles = useStyles();
+  const gridStyles = useGridStyles();
   const previewClassName = getPreviewClassName(styles, thumbnailAspect);
 
   return (
     <Skeleton
       animation="wave"
-      className={mergeClasses(styles.cardGrid, className)}
+      className={mergeClasses(gridStyles.grid, className)}
       aria-busy="true"
       aria-label="Loading cards"
     >

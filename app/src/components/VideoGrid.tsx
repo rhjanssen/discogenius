@@ -13,7 +13,6 @@ import {
 } from "@fluentui/react-icons";
 import { CardGrid } from "@/components/cards/CardCollection";
 import { MediaCard } from "@/components/cards/MediaCard";
-import { useGridStyles } from "@/components/cards/cardStyles";
 import { mediaCoverProxySrc } from "@/utils/artwork";
 import { CardGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { DownloadedBadge } from "@/components/ui/StatusBadges";
@@ -111,7 +110,6 @@ const formatDuration = (seconds: number): string => {
 
 const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, selection, onSelectionIntent }: VideoGridProps) => {
   const styles = useStyles();
-  const gridStyles = useGridStyles();
   const handleVideoClick = (video: Video) => {
     if (onOpenVideo) {
       onOpenVideo(video);
@@ -125,7 +123,7 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
   if (loading) {
     return (
       <div className={styles.container}>
-        <CardGridSkeleton cards={6} thumbnailAspect="video" className={gridStyles.grid} />
+        <CardGridSkeleton cards={6} thumbnailAspect="video" />
       </div>
     );
   }

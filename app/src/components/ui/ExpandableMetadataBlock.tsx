@@ -19,6 +19,8 @@ const ChevronUp16 = bundleIcon(ChevronUp16Filled, ChevronUp16Regular);
 
 const useStyles = makeStyles({
     container: {
+        // A comfortable line length on a wide window.
+        maxWidth: '900px',
         // Parent flex gaps own the spacing (artist titleBlock XS/SNudge,
         // albumInfo section M). Extra margins here stacked and pushed name↔bio
         // / title↔review too far apart.

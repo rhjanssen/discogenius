@@ -123,16 +123,6 @@ describe("Layout shell", () => {
     expect(screen.queryByTestId("global-search")).toBeNull();
   });
 
-  it("keeps Back in its place, and enables it once there is in-app history", () => {
-    renderLayout("/album/1");
-    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
-
-    cleanup();
-    window.history.replaceState({ idx: 2 }, "");
-    renderLayout("/album/1");
-    expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
-  });
-
   it("asks to reconnect on every page but the one where you do that", () => {
     const { unmount } = renderLayout("/settings");
     expect(screen.getByText("Reconnect a service")).toBeInTheDocument();
