@@ -422,24 +422,6 @@ export const useActivityStyles = makeStyles({
         marginTop: tokens.spacingVerticalXXS,
         overflowWrap: "anywhere",
     },
-    downloadReorderActions: {
-        display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalXXS,
-        flexShrink: 0,
-    },
-    reorderDesktopOnly: {
-        display: "none",
-        "@media (min-width: 640px)": {
-            display: "inline-flex",
-        },
-    },
-    reorderMobileOnly: {
-        display: "inline-flex",
-        "@media (min-width: 640px)": {
-            display: "none",
-        },
-    },
     downloadStateIndicator: {
         display: "flex",
         alignItems: "center",

@@ -17,8 +17,10 @@ import type { FailureNoticeContract } from "@contracts/status";
 const useStyles = makeStyles({
   root: {
     display: "flex",
-    flexDirection: "column",
-    gap: tokens.spacingVerticalXXS,
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: tokens.spacingHorizontalM,
+    rowGap: tokens.spacingVerticalXXS,
     minWidth: 0,
   },
   summaryRow: {
@@ -40,12 +42,6 @@ const useStyles = makeStyles({
   hint: {
     color: tokens.colorNeutralForeground3,
     overflowWrap: "anywhere",
-  },
-  actions: {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    columnGap: tokens.spacingHorizontalM,
   },
   detailsButton: {
     minWidth: 0,
@@ -146,37 +142,35 @@ export function FailureNotice({ failure, fallbackText, className }: FailureNotic
         <Text size={200} weight="semibold" className={styles.summary}>{failure.summary}</Text>
       </div>
       {failure.hint ? <Text size={200} className={styles.hint}>{failure.hint}</Text> : null}
-      <div className={styles.actions}>
-        {failure.action ? (
-          <Link href={failure.action.href} onClick={openAction}>{failure.action.label}</Link>
-        ) : null}
-        <Popover
-          withArrow
-          positioning="below-start"
-          onOpenChange={() => {
-            clearCopiedTimer();
-            setCopied(false);
-          }}
-        >
-          <PopoverTrigger disableButtonEnhancement>
-            <Button appearance="transparent" size="small" className={styles.detailsButton}>
-              Details
+      {failure.action ? (
+        <Link href={failure.action.href} onClick={openAction}>{failure.action.label}</Link>
+      ) : null}
+      <Popover
+        withArrow
+        positioning="below-start"
+        onOpenChange={() => {
+          clearCopiedTimer();
+          setCopied(false);
+        }}
+      >
+        <PopoverTrigger disableButtonEnhancement>
+          <Button appearance="transparent" size="small" className={styles.detailsButton}>
+            Details
+          </Button>
+        </PopoverTrigger>
+        <PopoverSurface className={styles.surface} aria-label="Error details">
+          <pre className={styles.detail}>{failure.detail}</pre>
+          <div>
+            <Button
+              size="small"
+              icon={copied ? <Checkmark16Regular /> : <Copy16Regular />}
+              onClick={() => { void copyDetail(); }}
+            >
+              {copied ? "Copied" : "Copy details"}
             </Button>
-          </PopoverTrigger>
-          <PopoverSurface className={styles.surface} aria-label="Error details">
-            <pre className={styles.detail}>{failure.detail}</pre>
-            <div>
-              <Button
-                size="small"
-                icon={copied ? <Checkmark16Regular /> : <Copy16Regular />}
-                onClick={() => { void copyDetail(); }}
-              >
-                {copied ? "Copied" : "Copy details"}
-              </Button>
-            </div>
-          </PopoverSurface>
-        </Popover>
-      </div>
+          </div>
+        </PopoverSurface>
+      </Popover>
     </div>
   );
 }

@@ -47,11 +47,10 @@ const logo = "/assets/images/logo.png";
 
 const useStyles = makeStyles({
   container: {
-    // The app shell clips its content area (overflow-y: hidden, 100vh), so the
-    // auth page must be its own scroller: a fixed viewport height with internal
-    // overflow, rather than min-height that grows past the clip and can't scroll.
-    height: '100dvh',
-    maxHeight: '100dvh',
+    // The app shell clips its content area, so this page scrolls by itself.
+    flex: '1 1 0',
+    minHeight: 0,
+    boxSizing: 'border-box',
     width: '100%',
     display: 'flex',
     // "safe center" keeps the card centred when it fits but falls back to
@@ -61,7 +60,6 @@ const useStyles = makeStyles({
     justifyContent: 'center',
     overflowY: 'auto',
     padding: `clamp(${tokens.spacingVerticalL}, 5vw, 72px)`,
-    boxSizing: 'border-box',
     position: 'relative',
     zIndex: 1,
   },

@@ -143,4 +143,21 @@ describe("CommandList retry eligibility", () => {
     });
     expect(mockRetryItem).toHaveBeenCalledWith(101, "history");
   });
+
+  it("describes a waiting task in a whole sentence, and not twice", () => {
+    mockInFlightItems = [
+      { id: 1, type: "CheckUpgrades", status: "queued", description: "Scanning the library for quality upgrades" },
+      { id: 2, type: "RescanFolders", status: "queued", description: "Rescan folders" },
+    ];
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <FluentProvider theme={webLightTheme}><MemoryRouter><CommandList /></MemoryRouter></FluentProvider>,
+      );
+    });
+    expect(container.textContent).toContain("Check UpgradesScanning the library for quality upgrades");
+    expect(container.textContent?.match(/rescan folders/gi)).toHaveLength(1);
+  });
 });

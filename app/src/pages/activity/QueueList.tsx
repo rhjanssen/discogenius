@@ -26,19 +26,13 @@ import {
   MusicNote224Regular,
   Video24Regular,
   ArrowDownload24Regular,
-  ArrowUpload24Regular,
   MoreHorizontal24Regular,
-  ArrowUp24Regular,
-  ArrowDown24Regular,
   ArrowClockwise24Filled,
   Delete24Filled,
   MusicNote224Filled,
   Video24Filled,
   ArrowDownload24Filled,
-  ArrowUpload24Filled,
   MoreHorizontal24Filled,
-  ArrowUp24Filled,
-  ArrowDown24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
 import { Link } from "react-router-dom";
@@ -78,10 +72,7 @@ const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
-const ArrowUpload24 = bundleIcon(ArrowUpload24Filled, ArrowUpload24Regular);
 const MoreHorizontal24 = bundleIcon(MoreHorizontal24Filled, MoreHorizontal24Regular);
-const ArrowUp24 = bundleIcon(ArrowUp24Filled, ArrowUp24Regular);
-const ArrowDown24 = bundleIcon(ArrowDown24Filled, ArrowDown24Regular);
 
 function normalizeTrackLabel(value?: string | null): string {
     return String(value || "")
@@ -1343,48 +1334,7 @@ const QueueList = () => {
                                         )}
                                         <div className={styles.downloadActions} data-queue-control="true">
                                             {isPendingReorderable ? (
-                                                <div className={styles.downloadReorderActions}>
-                                                    <Button
-                                                        size="small"
-                                                        appearance="subtle"
-                                                        icon={<ArrowUpload24 />}
-                                                        aria-label={`Move ${group.title} to top`}
-                                                        title="Move to top"
-                                                        disabled={disableMoveTop}
-                                                        onClick={() => { void handleGroupMove(group.id, 'top'); }}
-                                                        className={styles.reorderDesktopOnly}
-                                                    />
-                                                    <Button
-                                                        size="small"
-                                                        appearance="subtle"
-                                                        icon={<ArrowUp24 />}
-                                                        aria-label={`Move ${group.title} up`}
-                                                        title="Move up"
-                                                        disabled={disableMoveUp}
-                                                        onClick={() => { void handleGroupMove(group.id, 'up'); }}
-                                                        className={styles.reorderDesktopOnly}
-                                                    />
-                                                    <Button
-                                                        size="small"
-                                                        appearance="subtle"
-                                                        icon={<ArrowDown24 />}
-                                                        aria-label={`Move ${group.title} down`}
-                                                        title="Move down"
-                                                        disabled={disableMoveDown}
-                                                        onClick={() => { void handleGroupMove(group.id, 'down'); }}
-                                                        className={styles.reorderDesktopOnly}
-                                                    />
-                                                    <Button
-                                                        size="small"
-                                                        appearance="subtle"
-                                                        icon={<ArrowDownload24 />}
-                                                        aria-label={`Move ${group.title} to bottom`}
-                                                        title="Move to bottom"
-                                                        disabled={disableMoveBottom}
-                                                        onClick={() => { void handleGroupMove(group.id, 'bottom'); }}
-                                                        className={styles.reorderDesktopOnly}
-                                                    />
-                                                    <Menu>
+                                                <Menu>
                                                         <MenuTrigger disableButtonEnhancement>
                                                             <Button
                                                                 size="small"
@@ -1392,7 +1342,6 @@ const QueueList = () => {
                                                                 icon={<MoreHorizontal24 />}
                                                                 aria-label={`Queue actions for ${group.title}`}
                                                                 disabled={isQueueMutationPending}
-                                                                className={styles.reorderMobileOnly}
                                                             />
                                                         </MenuTrigger>
                                                         <MenuPopover>
@@ -1407,12 +1356,11 @@ const QueueList = () => {
                                                                     Move down
                                                                 </MenuItem>
                                                                 <MenuItem disabled={disableMoveBottom} onClick={() => { void handleGroupMove(group.id, 'bottom'); }}>
-                                                                    Send to bottom
+                                                                    Move to bottom
                                                                 </MenuItem>
                                                             </MenuList>
                                                         </MenuPopover>
                                                     </Menu>
-                                                </div>
                                             ) : null}
                                             {isFailed && group.items.length === 1 && (
                                                 <Button

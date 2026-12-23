@@ -1115,7 +1115,7 @@ test.describe('Queue, history and tasks pages', () => {
 
     await expect(page.getByText('Discovery')).toBeVisible();
     await expect(page.getByText('Daft Punk')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Move Discovery up/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Queue actions for Discovery/i })).toBeVisible();
   });
 
   test('queue history row navigates to the album page when track history includes album context', async ({ page }) => {
@@ -1173,10 +1173,10 @@ test.describe('Queue, history and tasks pages', () => {
 
     await expect(page.getByText('Discovery')).toBeVisible();
     await expect(page.getByText('Homework')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Move Discovery up/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Move Discovery down/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Move Homework up/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Move Homework down/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Queue actions for Homework/i })).toBeVisible();
+    await page.getByRole('button', { name: /Queue actions for Discovery/i }).click();
+    await expect(page.getByRole('menuitem', { name: 'Move up' })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: 'Move down' })).toBeEnabled();
   });
 
   test('queue page keeps active and pending live queue groups visible in a stable list', async ({ page }) => {
@@ -1191,8 +1191,8 @@ test.describe('Queue, history and tasks pages', () => {
     await expect(liveQueue.getByText('Discovery')).toBeVisible();
     await expect(liveQueue.getByText('Homework')).toBeVisible();
     await expect(liveQueue.getByText('Bakermat - Dreamreacher')).toBeVisible();
-    await expect(liveQueue.getByRole('button', { name: /Move Discovery up/i })).toBeVisible();
-    await expect(liveQueue.getByRole('button', { name: /Move Homework down/i })).toBeVisible();
+    await expect(liveQueue.getByRole('button', { name: /Queue actions for Discovery/i })).toBeVisible();
+    await expect(liveQueue.getByRole('button', { name: /Queue actions for Homework/i })).toBeVisible();
 
     const boxesBeforeHover = await liveGroups.evaluateAll((elements) =>
       elements.map((element) => {
@@ -1235,7 +1235,7 @@ test.describe('Queue, history and tasks pages', () => {
     await expect(liveGroups.nth(0)).toContainText('Bravo importing');
     await expect(liveGroups.nth(1)).toContainText('Charlie downloading');
     await expect(liveGroups.nth(2)).toContainText('Alpha pending');
-    await expect(liveQueue.getByRole('button', { name: /Move Alpha pending up/i })).toBeVisible();
+    await expect(liveQueue.getByRole('button', { name: /Queue actions for Alpha pending/i })).toBeVisible();
     await expect(liveGroups.nth(0).getByText(/^importing$/i)).toBeVisible();
   });
 

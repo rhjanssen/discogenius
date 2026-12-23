@@ -16,6 +16,7 @@ import {
   Title1,
   makeStyles,
   tokens,
+  typographyStyles,
 } from "@fluentui/react-components";
 import {
   Grid24Regular,
@@ -104,9 +105,7 @@ const useStyles = makeStyles({
   titleButton: {
     minWidth: 0,
     paddingLeft: 0,
-    fontSize: tokens.fontSizeBase600,
-    lineHeight: tokens.lineHeightBase600,
-    fontWeight: tokens.fontWeightSemibold,
+    ...typographyStyles.title1,
     color: tokens.colorNeutralForeground1,
   },
   compactActions: {

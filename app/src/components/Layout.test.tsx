@@ -12,7 +12,7 @@ vi.mock("./ScrollRestoration", () => ({
 }));
 
 vi.mock("@/components/ProviderAuthNotice", () => ({
-  ProviderAuthNotice: () => null,
+  ProviderAuthNotice: () => <div>Reconnect a service</div>,
 }));
 
 vi.mock("@/ultrablur/UltraBlurBackground", async (importOriginal) => ({
@@ -131,5 +131,13 @@ describe("Layout shell", () => {
     window.history.replaceState({ idx: 2 }, "");
     renderLayout("/album/1");
     expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+  });
+
+  it("asks to reconnect on every page but the one where you do that", () => {
+    const { unmount } = renderLayout("/settings");
+    expect(screen.getByText("Reconnect a service")).toBeInTheDocument();
+    unmount();
+    renderLayout("/auth");
+    expect(screen.queryByText("Reconnect a service")).toBeNull();
   });
 });
