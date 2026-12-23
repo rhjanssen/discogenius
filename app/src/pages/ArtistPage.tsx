@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Avatar,
   Button,
   Title1,
   Title2,
@@ -80,9 +81,8 @@ import { isSpatialAudioQuality } from "@/utils/spatialAudio";
 import { DetailActions, useDetailActionButtonClass, type DetailAction } from "@/components/media/DetailActions";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { DataGrid } from "@/components/DataGrid";
-import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { QualityBadge } from "@/components/ui/QualityBadge";
-import { albumSelectedQualityOffers } from "@/utils/albumSelectedQualityOffers";
+import { albumQualities } from "@/utils/albumSelectedQualityOffers";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
 import { useAlbumTableColumns } from "@/components/library/useAlbumTableColumns";
 import { useFileActions } from "@/components/mediafiles/useFileActions";
@@ -114,6 +114,7 @@ const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDow
 const FolderSync24 = bundleIcon(FolderSync24Filled, FolderSync24Regular);
 
 const useStyles = makeStyles({
+  artistInitials: { width: "100%", height: "100%", fontSize: tokens.fontSizeHero900 },
   container: {
     ...compactPageTopOffset,
     display: "flex",
@@ -709,7 +710,6 @@ const ArtistPage = () => {
     const statusBadge = stateBadge
       ? <div className={styles.slotBadgeStack}>{stateBadge}</div>
       : undefined;
-    const qualityOffers = albumSelectedQualityOffers(item);
 
     return (
       <MediaCard
@@ -720,11 +720,7 @@ const ArtistPage = () => {
         title={albumTitle}
         subtitle={subtitle}
         explicit={item.explicit}
-        qualityBadges={qualityOffers.length > 0 ? (
-          <ProviderQualityRow size="small" offers={qualityOffers} />
-        ) : item.quality ? (
-          <QualityBadge quality={item.quality} size="small" />
-        ) : undefined}
+        qualities={albumQualities(item)}
         monitored={isAlbumMonitored}
         monitoringLocked={isLocked}
         onMonitorToggle={(e) => toggleAlbumMonitored(e, providerId, !isAlbumMonitored)}
@@ -745,18 +741,6 @@ const ArtistPage = () => {
     const imageUrl = mediaCoverProxySrc(item);
     const year = item.release_date ? new Date(item.release_date).getFullYear() : '';
     const subtitle = year ? String(year) : '';
-    const videoProvider = String(item.provider || "").trim() || null;
-    const videoProviderId = String(item.provider_id || "").trim() || null;
-    const videoQuality = String(item.quality || "").trim() || null;
-    const videoOffers = (videoProvider || videoQuality)
-      ? [{
-          slot: "video" as const,
-          quality: videoQuality,
-          provider: videoProvider,
-          providerAlbumId: videoProviderId,
-          providerUrl: item.url,
-        }]
-      : [];
 
     return (
       <MediaCard
@@ -766,9 +750,7 @@ const ArtistPage = () => {
         title={title}
         subtitle={subtitle}
         explicit={item.explicit}
-        qualityBadges={videoOffers.length > 0 ? (
-          <ProviderQualityRow size="small" offers={videoOffers} />
-        ) : undefined}
+        qualities={item.quality ? [item.quality] : undefined}
         monitored={isVideoMonitored}
         monitoringLocked={isLocked}
         videoAspect
@@ -1142,7 +1124,7 @@ const ArtistPage = () => {
               image={artistPictureUrl && !artistPictureFailed
                 ? { ...ultraBlurHeroProps, src: artistPictureUrl, onError: () => setArtistPictureFailed(true) }
                 : null}
-              fallback={artistName?.charAt(0)?.toUpperCase() || "?"}
+              fallback={<Avatar name={artistName} size={128} className={styles.artistInitials} />}
               onInfo={hasLocalArtistPicture ? () => setArtistInfoOpen(true) : undefined}
               infoLabel={`Artwork information for ${artistName}`}
             />

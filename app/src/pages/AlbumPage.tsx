@@ -1332,18 +1332,6 @@ const AlbumPage = () => {
                     ? "Video library"
                     : null;
                 const subtitle = [trackLabel, year || null, placementLabel].filter(Boolean).join(" · ");
-                const videoProvider = String(video.provider || "").trim() || null;
-                const videoProviderId = String(video.provider_id || "").trim() || null;
-                const videoQuality = String(video.quality || "").trim() || null;
-                const videoOffers: ProviderQualityOffer[] = (videoProvider || videoQuality)
-                  ? [{
-                      slot: "video",
-                      quality: videoQuality,
-                      provider: videoProvider,
-                      providerAlbumId: videoProviderId,
-                      providerUrl: video.provider_url,
-                    }]
-                  : [];
                 return (
                   <div
                     key={videoId}
@@ -1356,9 +1344,7 @@ const AlbumPage = () => {
                       title={video.title}
                       subtitle={subtitle || undefined}
                       explicit={video.explicit}
-                      qualityBadges={videoOffers.length > 0 ? (
-                        <ProviderQualityRow size="small" offers={videoOffers} />
-                      ) : undefined}
+                      qualities={video.quality ? [video.quality] : undefined}
                       monitored={Boolean(video.is_monitored)}
                       monitoringLocked={Boolean(video.monitored_lock)}
                       videoAspect

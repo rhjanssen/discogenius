@@ -17,7 +17,6 @@ import { useGridStyles } from "@/components/cards/cardStyles";
 import { mediaCoverProxySrc } from "@/utils/artwork";
 import { CardGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { DownloadedBadge } from "@/components/ui/StatusBadges";
-import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 
 const ArrowDownload16 = bundleIcon(ArrowDownload16Filled, ArrowDownload16Regular);
 
@@ -54,12 +53,6 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackgroundAlpha,
     color: tokens.colorNeutralForeground2,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-  },
-  offerBadges: {
-    display: "flex",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: tokens.spacingHorizontalXXS,
   },
 });
 
@@ -156,19 +149,6 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
           const imageUrl = mediaCoverProxySrc(video);
           const year = video.release_date ? new Date(video.release_date).getFullYear() : null;
           const subtitle = [video.artist_name || "Unknown Artist", year || ""].filter(Boolean).join(" · ");
-          // Show only the selected download offer (same as list view / tracks Available).
-          const selectedProvider = String(video.provider || "").trim() || null;
-          const selectedProviderId = String(video.provider_id || "").trim() || null;
-          const selectedQuality = String(video.quality || "").trim() || null;
-          const qualityOffers = (selectedProvider || selectedQuality)
-            ? [{
-                slot: "video" as const,
-                quality: selectedQuality,
-                provider: selectedProvider,
-                providerAlbumId: selectedProviderId,
-                providerUrl: video.url,
-              }]
-            : [];
 
           return (
             <MediaCard
@@ -178,11 +158,7 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
               title={video.title}
               subtitle={subtitle}
               explicit={video.explicit}
-              qualityBadges={qualityOffers.length > 0 ? (
-                <div className={styles.offerBadges}>
-                  <ProviderQualityRow size="small" offers={qualityOffers} />
-                </div>
-              ) : undefined}
+              qualities={video.quality ? [video.quality] : undefined}
               monitored={video.is_monitored}
               monitoringLocked={Boolean(video.monitored_lock)}
               videoAspect

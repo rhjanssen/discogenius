@@ -2,7 +2,7 @@
  * Artists tab pieces extracted from Library.tsx.
  * Column defs, no-results empty state, and selection toolbar — Fluent UI.
  */
-import { Text, mergeClasses } from "@fluentui/react-components";
+import { Avatar, Text } from "@fluentui/react-components";
 import {
   ArrowSync24Regular,
   ArrowDownload24Regular,
@@ -220,16 +220,9 @@ export function useLibraryArtistColumns({
       header: "",
       width: "40px",
       media: true,
-      render: (artist: any) => {
-        const src = artist.picture || artist.cover_image_url;
-        return src ? (
-          <img src={src} alt="" className={dgCell.thumbnailCircle} />
-        ) : (
-          <div className={mergeClasses(dgCell.thumbnailCircle, dgCell.thumbnailPlaceholder)}>
-            {artist.name?.charAt(0)?.toUpperCase() || "?"}
-          </div>
-        );
-      },
+      render: (artist: any) => (
+        <Avatar name={artist.name} image={{ src: artist.picture || artist.cover_image_url || undefined }} size={40} aria-hidden="true" />
+      ),
     },
     {
       key: "name",

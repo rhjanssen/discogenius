@@ -75,6 +75,14 @@ export const contentLayerStyles = {
   backgroundColor: materialTokens.fillLayer,
 } as const;
 
+/** A control on artwork: white on a dark veil, so it reads over any cover in either theme. */
+export const onArtworkControlStyles = {
+  color: tokens.colorNeutralForegroundStaticInverted,
+  backgroundColor: "rgba(0, 0, 0, 0.5)",
+  cursor: "pointer",
+  "&:hover": { backgroundColor: "rgba(0, 0, 0, 0.7)" },
+} as const;
+
 /**
  * Acrylic chrome and transient surfaces carry this attribute so one rule can
  * keep a single backdrop blur on screen (see `useMaterialStaticStyles`).

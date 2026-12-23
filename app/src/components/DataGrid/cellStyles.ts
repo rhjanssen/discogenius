@@ -7,18 +7,6 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
 
 export const useDataGridCellStyles = makeStyles({
-    /* Thumbnail images — circular (artists) */
-    thumbnailCircle: {
-        width: "36px",
-        height: "36px",
-        borderRadius: tokens.borderRadiusCircular,
-        objectFit: "cover",
-        backgroundColor: tokens.colorNeutralBackground3,
-        "@media (min-width: 768px)": {
-            width: "40px",
-            height: "40px",
-        },
-    },
     /* Thumbnail images — square/rounded (albums, videos) */
     thumbnailSquare: {
         width: "36px",
