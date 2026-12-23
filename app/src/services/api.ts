@@ -26,6 +26,7 @@ import type {
   MonitoringConfigUpdateResponseContract,
   MonitoringStatusResponseContract,
   UnmonitoredFilesPreviewContract,
+  CreditedAlbumsContract,
   NamingConfigContract,
   PathConfigContract,
   PathSettingsContract,
@@ -1650,6 +1651,10 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ artistId })
     });
+  }
+
+  async getCreditedAlbums(): Promise<CreditedAlbumsContract> {
+    return this.request('/v1/config/curation/credited-albums');
   }
 
   // Monitoring endpoints

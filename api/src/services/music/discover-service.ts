@@ -142,7 +142,8 @@ async function requestListenBrainz<Payload>(path: string): Promise<Payload> {
 
 /**
  * One list, kept in memory. An old list stays on screen while a new one loads,
- * and also when ListenBrainz does not answer.
+ * and also when ListenBrainz does not answer. A list that never loaded is asked
+ * for each time the page is opened.
  */
 function cachedList<Item>(name: string, load: () => Promise<Item[]>) {
   let items: Item[] | null = null;
@@ -164,7 +165,7 @@ function cachedList<Item>(name: string, load: () => Promise<Item[]>) {
   };
 
   return async (): Promise<Item[] | null> => {
-    if (Date.now() >= staleAt) {
+    if (!items || Date.now() >= staleAt) {
       const refreshed = refresh();
       if (!items) await refreshed;
     }

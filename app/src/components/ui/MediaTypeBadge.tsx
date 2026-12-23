@@ -1,7 +1,7 @@
 import React from 'react';
 import { Badge, makeStyles, mergeClasses, shorthands, tokens } from '@fluentui/react-components';
 
-export type MediaTypeBadgeKind = 'album' | 'album-group' | 'track' | 'video';
+export type MediaTypeBadgeKind = 'album-group' | 'track' | 'video';
 
 interface MediaTypeBadgeProps {
     kind: MediaTypeBadgeKind;
@@ -23,13 +23,13 @@ const useStyles = makeStyles({
 });
 
 function getAccentColor(kind: MediaTypeBadgeKind): string {
-    if (kind === 'album' || kind === 'album-group') return 'var(--dg-accent-albums-badge-foreground)';
+    if (kind === 'album-group') return 'var(--dg-accent-albums-badge-foreground)';
     if (kind === 'video') return 'var(--dg-accent-videos-badge-foreground)';
     return 'var(--dg-accent-tracks-badge-foreground)';
 }
 
 function getAccentBackground(kind: MediaTypeBadgeKind): string {
-    if (kind === 'album' || kind === 'album-group') return 'var(--dg-accent-albums-badge-background)';
+    if (kind === 'album-group') return 'var(--dg-accent-albums-badge-background)';
     if (kind === 'video') return 'var(--dg-accent-videos-badge-background)';
     return 'var(--dg-accent-tracks-badge-background)';
 }
@@ -38,8 +38,6 @@ function getDefaultLabel(kind: MediaTypeBadgeKind): string {
     switch (kind) {
         case 'album-group':
             return 'Album Group';
-        case 'album':
-            return 'Album';
         case 'video':
             return 'Video';
         case 'track':

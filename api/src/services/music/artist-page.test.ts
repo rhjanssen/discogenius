@@ -94,7 +94,14 @@ test("an unknown artist has no page, and a catalog that fails leaves what is sto
 
   assert.equal(await loadArtistPage("5c0c0d1a-c1d2-4e5f-8a9b-0c1d2e3f4a5b", IDENTITY), null);
   assert.equal(await loadArtistPage("not-an-mbid", IDENTITY), null);
-  assert.equal((await loadArtistPage(stored, IDENTITY)).artist.name, "Stored");
+  assert.equal((await loadArtistPage(stored, ALBUMS)).artist.name, "Stored");
+});
+
+test("the header of a known artist does not wait for the catalog", async () => {
+  const mbid = "6b0c0d1a-c1d2-4e5f-8a9b-0c1d2e3f4a5b";
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Guest')").run(mbid);
+  catalog.getArtist = () => new Promise(() => {});
+  assert.equal((await loadArtistPage(mbid, IDENTITY)).artist.name, "Guest");
 });
 
 test("opening an album stores that album once and not the rest of its artist's discography", async () => {

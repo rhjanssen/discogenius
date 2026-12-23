@@ -58,3 +58,10 @@ it("does not mention ListenBrainz when it is switched off", async () => {
   expect(await screen.findByText("Nothing new yet")).toBeInTheDocument();
   expect(screen.queryByText(/could not be reached/)).toBeNull();
 });
+
+it("says why it is empty and tries again when you ask", async () => {
+  renderPage([], { enabled: true, freshReleases: null, albums: null, artists: null });
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(api.getPopularMusic).toHaveBeenCalledTimes(2));
+  expect(screen.getByText(/ListenBrainz could not be reached/)).toBeInTheDocument();
+});
