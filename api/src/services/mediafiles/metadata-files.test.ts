@@ -158,6 +158,36 @@ test("Jellyfin NFO files use canonical local metadata and include MusicBrainz ID
     assert.equal(dbModule.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderMedia'").get(), undefined);
 });
 
+test("NFO files name every artist and album by MusicBrainz ID, and leave an unknown year out", async () => {
+    seedMusicBrainzMetadata();
+    const { db } = dbModule;
+    db.prepare("UPDATE ArtistMetadata SET type = 'Group', disambiguation = 'UK band', genres = '[\"Indie Pop\"]' WHERE mbid = 'artist-mbid-100'").run();
+    db.prepare("UPDATE Albums SET primary_type = 'Album', secondary_types = '[\"Live\"]' WHERE mbid = 'release-group-mbid-200'").run();
+    db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, first_release_date) VALUES ('undated', 'artist-mbid-100', 'Undated', '0001-01-01')").run();
+    db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('guest-mbid', 'Guest & Co')").run();
+    const credit = db.prepare(`
+        INSERT INTO AlbumArtists (release_group_mbid, artist_mbid, ord, credited_name) VALUES ('release-group-mbid-200', ?, ?, ?)
+    `);
+    db.prepare("DELETE FROM AlbumArtists WHERE release_group_mbid = 'release-group-mbid-200'").run();
+    credit.run("artist-mbid-100", 0, "The Example Artist");
+    credit.run("guest-mbid", 1, "Guest & Co");
+
+    const artistPath = path.join(tempDir, "ids-artist.nfo");
+    await metadataFilesModule.saveArtistNfoFile("100", artistPath);
+    const artistNfo = fs.readFileSync(artistPath, "utf-8").replace(/\s+</g, "<");
+    assert.ok(artistNfo.includes("<type>Group</type><disambiguation>UK band</disambiguation><genre>Indie Pop</genre>"), artistNfo);
+    assert.ok(artistNfo.includes("<album><title>Undated</title><musicbrainzreleasegroupid>undated</musicbrainzreleasegroupid></album>"), artistNfo);
+    assert.ok(artistNfo.includes("<musicbrainzreleasegroupid>release-group-mbid-200</musicbrainzreleasegroupid></album>"), artistNfo);
+
+    const albumPath = path.join(tempDir, "ids-album.nfo");
+    await metadataFilesModule.saveAlbumNfoFile("release-group-mbid-200", albumPath, { releaseGroupMbid: "release-group-mbid-200", releaseMbid: "album-mbid-200" });
+    const albumNfo = fs.readFileSync(albumPath, "utf-8").replace(/\s+</g, "<");
+    assert.ok(albumNfo.includes("<type>album / live</type>"), albumNfo);
+    assert.ok(albumNfo.includes("<albumArtistCredits><artist>The Example Artist</artist><musicBrainzArtistID>artist-mbid-100</musicBrainzArtistID></albumArtistCredits>"
+        + "<albumArtistCredits><artist>Guest &amp; Co</artist><musicBrainzArtistID>guest-mbid</musicBrainzArtistID></albumArtistCredits>"), albumNfo);
+    assert.doesNotMatch(albumNfo, /<compilation>/);
+});
+
 test("a control character in a biography does not break the NFO", async () => {
     seedMusicBrainzMetadata();
     dbModule.db.prepare("UPDATE ArtistMetadata SET overview = ? WHERE mbid = 'artist-mbid-100'").run("Formed\u0000 in\u000b London\nin 2010");
