@@ -1,281 +1,88 @@
-import {
-    Accordion,
-    AccordionHeader,
-    AccordionItem,
-    AccordionPanel,
-    Dropdown,
-    Option,
-    Radio,
-    RadioGroup,
-    SpinButton,
-    Switch,
-    Text,
-    makeStyles,
-    tokens,
-} from "@fluentui/react-components";
+import { Accordion, AccordionHeader, AccordionItem, AccordionPanel, SpinButton, makeStyles } from "@fluentui/react-components";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
+import { SettingsChoices, SettingsRow, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import type { QualityConfigContract } from "@contracts/config";
+import { useCurationConfig } from "@/hooks/useCurationConfig";
+import { useUserSettings } from "@/hooks/useUserSettings";
 
-export type AudioQualityValue = QualityConfigContract["audio_quality"];
-export type LosslessStorageValue = NonNullable<QualityConfigContract["lossless_storage"]>;
-
-export interface AudioQualitySettingsSectionProps {
-    audioQuality: AudioQualityValue;
-    includeSpatial: boolean;
-    losslessStorage: LosslessStorageValue;
-    recompressFlac: boolean;
-    filePassWorkers: number;
-    onAudioQualityChange: (quality: AudioQualityValue) => void | Promise<void>;
-    onIncludeSpatialChange: (includeSpatial: boolean) => void | Promise<void>;
-    onLosslessStorageChange: (value: LosslessStorageValue) => void | Promise<void>;
-    onRecompressFlacChange: (recompress: boolean) => void | Promise<void>;
-    onFilePassWorkersChange: (workers: number) => void | Promise<void>;
-}
-
-const MEDIA = {
-    mobile: "@media (max-width: 640px)",
-};
-
-const MODAL_LAYOUT = {
-    rowPadding: {
-        base: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-        mobile: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-    },
-    qualityPadding: {
-        base: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
-        mobile: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalS}`,
-    },
-};
-
-const rowBase = {
-    display: "flex",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    flexWrap: "wrap" as const,
-    padding: MODAL_LAYOUT.rowPadding.base,
-    columnGap: tokens.spacingHorizontalM,
-    rowGap: tokens.spacingVerticalXS,
-    [MEDIA.mobile]: {
-        padding: MODAL_LAYOUT.rowPadding.mobile,
-        columnGap: tokens.spacingHorizontalS,
-        rowGap: tokens.spacingVerticalXS,
-    },
-};
-
-const QUALITY_OPTIONS: Array<{
-    value: AudioQualityValue;
-    label: string;
-    description: string;
-}> = [
-    { value: "low", label: "Low", description: "Preferred max: lossy band — hi-res, lossless and lossy rank equally; Opus 96 kbps when converting leftover lossless" },
-    { value: "normal", label: "Normal", description: "Preferred max: lossy band — hi-res ≡ lossless ≡ lossy for ranking; Opus 160 kbps when converting leftover lossless" },
-    { value: "high", label: "High", description: "Preferred max: lossless — hi-res ≡ lossless; lossy only as last resort" },
-    { value: "max", label: "Max", description: "Preferred max: hi-res — each step counts (hi-res > lossless > lossy)" },
-];
+const QUALITIES = [
+    { value: "max", label: "Max", description: "Hi-res when a service has it, otherwise lossless." },
+    { value: "high", label: "High", description: "Lossless, CD quality. Lossy only when nothing better exists." },
+    { value: "normal", label: "Normal", description: "Lossy, about 160 kbps. Lossless downloads are converted to Opus." },
+    { value: "low", label: "Low", description: "Lossy, about 96 kbps. The smallest files." },
+] as const;
 
 const useStyles = makeStyles({
-    section: {
-        display: "flex",
-        width: "100%",
-        minWidth: 0,
-        marginBottom: tokens.spacingVerticalNone,
-        flexDirection: "column",
-        gap: tokens.spacingVerticalS,
-    },
-    qualityOption: {
-        display: "flex",
-        alignItems: "flex-start",
-        padding: MODAL_LAYOUT.qualityPadding.base,
-        gap: tokens.spacingHorizontalM,
-        cursor: "pointer",
-        width: "100%",
-        boxSizing: "border-box",
-        "&:hover": {
-            backgroundColor: tokens.colorNeutralBackground1Hover,
-        },
-        [MEDIA.mobile]: {
-            padding: MODAL_LAYOUT.qualityPadding.mobile,
-            gap: tokens.spacingHorizontalS,
-        },
-    },
-    qualityRadioGroup: {
-        display: "flex",
-        flexDirection: "column",
-        rowGap: tokens.spacingVerticalNone,
-        gap: tokens.spacingVerticalNone,
-        "& > *": {
-            marginTop: tokens.spacingVerticalNone,
-            marginBottom: tokens.spacingVerticalNone,
-        },
-    },
-    qualityContent: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalNone,
-        flex: 1,
-    },
-    mutedText: {
-        color: tokens.colorNeutralForeground2,
-    },
-    rowAfterGroup: {
-        ...rowBase,
-        borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        "&:last-child": {
-            borderBottom: "none",
-        },
-    },
-    rowContent: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalXXS,
-        flex: 1,
-        minWidth: 0,
-        paddingTop: tokens.spacingVerticalXXS,
-    },
-    workersInput: { width: "96px" },
-    rowControl: {
-        display: "flex",
-        alignItems: "center",
-        flexShrink: 0,
-        columnGap: tokens.spacingHorizontalS,
-        minHeight: "32px",
-        paddingTop: tokens.spacingVerticalXXS,
-    },
+    workers: { width: "96px" },
+    advanced: { marginLeft: 0, marginRight: 0 },
 });
 
-export const AudioQualitySettingsSection = ({
-    audioQuality,
-    includeSpatial,
-    losslessStorage,
-    recompressFlac,
-    filePassWorkers,
-    onAudioQualityChange,
-    onIncludeSpatialChange,
-    onLosslessStorageChange,
-    onRecompressFlacChange,
-    onFilePassWorkersChange,
-}: AudioQualitySettingsSectionProps) => {
+export function AudioQualitySettingsSection() {
     const styles = useStyles();
-
+    const { query, qualitySettings, updateQualitySettings } = useUserSettings();
+    const curation = useCurationConfig();
     return (
-        <SettingsSection
-            id="audio-quality"
-            title="Audio quality"
-            description="Stereo library preference: acquisition planning, downloads, and upgrades. Spatial audio is a separate on/off library."
-            className={styles.section}
-        >
-            <SettingsCard>
-                <RadioGroup
-                    className={styles.qualityRadioGroup}
-                    value={audioQuality || "max"}
-                    aria-label="Preferred stereo audio quality"
-                    onChange={(_, data) => onAudioQualityChange(
-                        data.value as AudioQualityValue,
-                    )}
-                >
-                    {QUALITY_OPTIONS.map((option) => (
-                        <Radio
-                            key={option.value}
-                            className={styles.qualityOption}
-                            value={option.value}
-                            label={(
-                                <div className={styles.qualityContent}>
-                                    <Text weight="semibold">{option.label}</Text>
-                                    <Text size={200} className={styles.mutedText}>
-                                        {option.description}
-                                    </Text>
-                                </div>
-                            )}
-                        />
-                    ))}
-                </RadioGroup>
-                <div className={styles.rowAfterGroup}>
-                    <div className={styles.rowContent}>
-                        <Text weight="semibold">Spatial audio</Text>
-                        <Text size={200} className={styles.mutedText}>
-                            Enable the Spatial library for Dolby Atmos / spatial editions. Quality ladder stays on stereo; spatial is on or off.
-                        </Text>
-                    </div>
-                    <div className={styles.rowControl}>
-                        <Switch
-                            aria-label="Spatial audio"
-                            checked={includeSpatial}
-                            onChange={(_, data) => onIncludeSpatialChange(data.checked)}
-                        />
-                    </div>
-                </div>
-                <Accordion collapsible>
-                    <AccordionItem value="advanced">
-                        <AccordionHeader>Advanced</AccordionHeader>
-                        <AccordionPanel>
-                            <div className={styles.rowAfterGroup}>
-                                <div className={styles.rowContent}>
-                                    <Text weight="semibold">Always store lossless audio as</Text>
-                                    <Text size={200} className={styles.mutedText}>
-                                        ALAC, WAV, AIFF, WavPack and APE become FLAC level 8 on download, manual import and in the daily library pass. Bit for bit (decoded MD5 verified), same bit depth and sample rate; tags, lyrics and artwork are kept. Lossy, Atmos and multichannel files are never touched.
-                                    </Text>
-                                </div>
-                                <div className={styles.rowControl}>
-                                    <Switch
-                                        aria-label="Always store lossless audio as"
-                                        checked={losslessStorage !== "off"}
-                                        onChange={(_, data) => onLosslessStorageChange(data.checked ? "flac" : "off")}
-                                    />
-                                    <Dropdown
-                                        aria-label="Lossless storage format"
-                                        disabled={losslessStorage === "off"}
-                                        value="FLAC"
-                                        selectedOptions={["flac"]}
-                                        onOptionSelect={(_, data) => onLosslessStorageChange(data.optionValue as LosslessStorageValue)}
-                                    >
-                                        <Option value="flac">FLAC</Option>
-                                    </Dropdown>
-                                </div>
-                            </div>
-                            <div className={styles.rowAfterGroup}>
-                                <div className={styles.rowContent}>
-                                    <Text weight="semibold">Recompress FLAC to level 8</Text>
-                                    <Text size={200} className={styles.mutedText}>
-                                        Trial-encode each library FLAC at level 8 and replace it only when that saves more than 0.5% or 1 MiB. Run Check FLAC Compression first to see the measured saving.
-                                    </Text>
-                                </div>
-                                <div className={styles.rowControl}>
-                                    <Switch
-                                        aria-label="Recompress FLAC to level 8"
-                                        checked={recompressFlac}
-                                        onChange={(_, data) => onRecompressFlacChange(data.checked)}
-                                    />
-                                </div>
-                            </div>
-                            <div className={styles.rowAfterGroup}>
-                                <div className={styles.rowContent}>
-                                    <Text weight="semibold">File pass workers</Text>
-                                    <Text size={200} className={styles.mutedText}>
-                                        Files converted or measured at once. 0 is automatic: half the CPU threads, at most 4 on spinning disks.
-                                    </Text>
-                                </div>
-                                <div className={styles.rowControl}>
-                                    <SpinButton
-                                        className={styles.workersInput}
-                                        aria-label="File pass workers"
-                                        min={0}
-                                        max={64}
-                                        value={filePassWorkers}
-                                        onChange={(_, data) => {
-                                            const next = data.value ?? Number(data.displayValue);
-                                            if (Number.isInteger(next) && next >= 0) void onFilePassWorkersChange(next);
-                                        }}
-                                    />
-                                </div>
-                            </div>
-                        </AccordionPanel>
-                    </AccordionItem>
-                </Accordion>
-            </SettingsCard>
+        <SettingsSection id="audio-quality" title="Audio" description="The quality to download and keep.">
+            <SettingsLoaded queries={[query, curation]}>
+                {() => (
+                    <>
+                        <SettingsCard>
+                            <SettingsChoices
+                                label="Audio quality"
+                                value={qualitySettings?.audio_quality ?? "max"}
+                                options={QUALITIES}
+                                onChange={(audio_quality) => void updateQualitySettings({ audio_quality })}
+                            />
+                        </SettingsCard>
+                        <SettingsCard>
+                            <SettingsToggle
+                                title="Spatial audio"
+                                description="Also keep a separate Dolby Atmos library, next to the stereo one."
+                                checked={curation.data?.include_spatial === true}
+                                onChange={(include_spatial) => void curation.update({ include_spatial })}
+                            />
+                        </SettingsCard>
+                        <SettingsCard>
+                            <Accordion collapsible>
+                                <AccordionItem value="advanced">
+                                    <AccordionHeader>Advanced</AccordionHeader>
+                                    <AccordionPanel className={styles.advanced}>
+                                        <SettingsToggle
+                                            title="Store lossless audio as FLAC"
+                                            description="Converts ALAC, WAV, AIFF, WavPack and APE without any loss, and checks the result bit for bit. Tags, lyrics and artwork are kept. Lossy, Dolby Atmos and multichannel files are never touched."
+                                            checked={qualitySettings?.lossless_storage !== "off"}
+                                            onChange={(checked) => void updateQualitySettings({ lossless_storage: checked ? "flac" : "off" })}
+                                        />
+                                        <SettingsToggle
+                                            title="Recompress FLAC files"
+                                            description="Compresses FLAC files harder (level 8) when that saves more than 0.5% or 1 MiB. The task Check FLAC Compression shows beforehand what it would save."
+                                            checked={qualitySettings?.recompress_flac_level8 === true}
+                                            onChange={(recompress_flac_level8) => void updateQualitySettings({ recompress_flac_level8 })}
+                                        />
+                                        <SettingsRow
+                                            title="Files at the same time"
+                                            description="How many files are converted or measured at once. 0 is automatic: half the processor threads, and at most 4 on a hard disk."
+                                        >
+                                            <SpinButton
+                                                className={styles.workers}
+                                                aria-label="Files at the same time"
+                                                min={0}
+                                                max={64}
+                                                value={qualitySettings?.file_pass_workers ?? 0}
+                                                onChange={(_, data) => {
+                                                    const next = data.value ?? Number(data.displayValue);
+                                                    if (Number.isInteger(next) && next >= 0) void updateQualitySettings({ file_pass_workers: next });
+                                                }}
+                                            />
+                                        </SettingsRow>
+                                    </AccordionPanel>
+                                </AccordionItem>
+                            </Accordion>
+                        </SettingsCard>
+                    </>
+                )}
+            </SettingsLoaded>
         </SettingsSection>
     );
-};
-
-export default AudioQualitySettingsSection;
+}

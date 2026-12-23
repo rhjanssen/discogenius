@@ -4,8 +4,6 @@ import {
     Field,
     Select,
     Spinner,
-    Switch,
-    Text,
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
@@ -13,6 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MediaServersConfigContract, MediaServersConfigUpdateContract } from "@contracts/config";
 import { SavedField } from "@/components/settings/SavedField";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
@@ -42,16 +41,6 @@ const SERVERS = [
 ] as const;
 
 const useStyles = makeStyles({
-    section: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalS, width: "100%", minWidth: 0 },
-    enable: { width: "100%", justifyContent: "space-between" },
-    description: { display: "block", color: tokens.colorNeutralForeground2 },
-    fields: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalM,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM}`,
-        borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    },
     folders: {
         display: "grid",
         gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
@@ -92,22 +81,14 @@ function MediaServerCard({ definition, config, onSave }: {
 
     return (
         <SettingsCard>
-            <Switch
-                className={styles.enable}
-                labelPosition="before"
+            <SettingsToggle
+                title={`Update ${name}`}
+                description={`${name} scans the folder of an album as soon as Discogenius imports, renames or retags it.`}
                 checked={enabled}
-                onChange={(_, data) => void save({ [`${server}_enabled`]: data.checked })}
-                label={(
-                    <>
-                        <Text weight="semibold">Update {name}</Text>
-                        <Text size={200} className={styles.description}>
-                            {name} scans the folder of an album as soon as Discogenius imports, renames or retags it.
-                        </Text>
-                    </>
-                )}
+                onChange={(checked) => void save({ [`${server}_enabled`]: checked })}
             />
             {enabled ? (
-                <div className={styles.fields}>
+                <SettingsFields>
                     <SavedField
                         label="Address"
                         value={config[`${server}_url`]}
@@ -160,14 +141,13 @@ function MediaServerCard({ definition, config, onSave }: {
                             Test connection
                         </Button>
                     </Field>
-                </div>
+                </SettingsFields>
             ) : null}
         </SettingsCard>
     );
 }
 
 export function MediaServersSettingsSection() {
-    const styles = useStyles();
     const { toast } = useToast();
     const queryClient = useQueryClient();
     const { data: config, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: () => api.getMediaServersConfig() });
@@ -195,7 +175,6 @@ export function MediaServersSettingsSection() {
             id="media-servers"
             title="Media Servers"
             description="Let the app you listen with know about new and changed music."
-            className={styles.section}
         >
             {isError ? (
                 <ErrorState title="Media server settings unavailable" actions={<Button onClick={() => void refetch()}>Retry</Button>} />

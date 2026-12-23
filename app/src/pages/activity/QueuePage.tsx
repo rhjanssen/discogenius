@@ -54,7 +54,7 @@ export default function QueuePage() {
             Downloads, previews and availability are off until you connect one.
           </MessageBarBody>
           <MessageBarActions>
-            <Button size="small" onClick={() => navigate("/settings")}>Open settings</Button>
+            <Button size="small" onClick={() => navigate("/settings/streaming-providers")}>Connect a provider</Button>
           </MessageBarActions>
         </MessageBar>
       ) : null}

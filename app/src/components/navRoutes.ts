@@ -57,9 +57,10 @@ const detailPages = [
   { prefix: "/artist/", label: "Artist", nav: "/" },
   { prefix: "/album/", label: "Album", nav: "/albums" },
   { prefix: "/video/", label: "Video", nav: "/videos" },
+  { prefix: "/settings/", label: "Settings", nav: "/settings" },
 ];
 
-/** The nav item to highlight; a detail page highlights the list it belongs to. */
+/** The nav item to highlight; a page beneath a destination highlights that destination. */
 export function resolveActiveNav(pathname: string): string {
   if (navDestinations.includes(pathname)) return pathname;
   return detailPages.find((page) => pathname.startsWith(page.prefix))?.nav ?? "";

@@ -50,15 +50,6 @@ const DoorArrowLeft24 = bundleIcon(DoorArrowLeft24Filled, DoorArrowLeft24Regular
 const ChevronDown24 = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
 const ChevronUp24 = bundleIcon(ChevronUp24Filled, ChevronUp24Regular);
 
-export interface ProvidersSettingsSectionProps {
-    providers: StreamingProviderStatus[];
-    loadFailed: boolean;
-    loadError: unknown;
-    fetching: boolean;
-    loading: boolean;
-    onRefetch: () => void | Promise<unknown>;
-}
-
 const MEDIA = { mobile: "@media (max-width: 720px)" };
 
 function DeezerArlStatus({
@@ -83,13 +74,6 @@ function DeezerArlStatus({
 }
 
 const useStyles = makeStyles({
-    section: {
-        display: "flex",
-        width: "100%",
-        minWidth: 0,
-        flexDirection: "column",
-        gap: tokens.spacingVerticalS,
-    },
     // Identity (left) fills the row so capabilities + actions right-align — no
     // stranded buttons clustered next to the name on a wide card.
     providerRow: {
@@ -228,14 +212,12 @@ const getProviderCapabilitySummary = (provider: StreamingProviderStatus): Provid
     ];
 };
 
-export const ProvidersSettingsSection = ({
-    providers,
-    loadFailed,
-    loadError,
-    fetching,
-    loading,
-    onRefetch,
-}: ProvidersSettingsSectionProps) => {
+export const ProvidersSettingsSection = () => {
+    const { data, isError: loadFailed, error: loadError, isFetching: fetching, isLoading: loading, refetch: onRefetch } = useQuery({
+        queryKey: ["streamingProviders"],
+        queryFn: () => api.getStreamingProviders(),
+    });
+    const providers = data?.providers ?? [];
     const styles = useStyles();
     const navigate = useNavigate();
     const { toast } = useToast();
@@ -254,7 +236,7 @@ export const ProvidersSettingsSection = ({
     const [disconnectingProviderId, setDisconnectingProviderId] = useState<string | null>(null);
 
     const openProviderAuth = () => navigate("/auth", {
-        state: { mode: "add-provider", from: { pathname: "/settings" } },
+        state: { mode: "add-provider", from: { pathname: "/settings/streaming-providers" } },
     });
 
     const handleDisconnectProvider = async (providerId: string, providerName: string) => {
@@ -445,7 +427,6 @@ export const ProvidersSettingsSection = ({
                 id="streaming-providers"
                 title="Providers"
                 description="Drag or use the arrows to order equal-quality matches and fallbacks. Discogenius chooses complete, higher-quality audio and higher-resolution video first; the top provider is also the default for provider metadata and manual lookups."
-                className={styles.section}
             >
                 <SettingsCard>
                     {loadFailed ? (

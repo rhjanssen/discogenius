@@ -168,7 +168,7 @@ export function AppRoutes() {
             }
           />
           <Route
-            path="/settings"
+            path="/settings/:section?"
             element={
               <SuspendedPage pageName="Settings">
                 <SettingsPage />
