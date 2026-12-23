@@ -2092,8 +2092,12 @@ export function discardEditionCoverIfDuplicateOfAlbum(
   }
 }
 
+/** Other artists wait while a refresh fetches covers, and some have thousands of albums. */
+const PRECACHE_LIMIT = 100;
+
 /**
- * Cover cache targets for an artist refresh/match.
+ * Cover cache targets for an artist refresh/match: the newest first, what an
+ * artist page opens with. The rest is fetched when something shows or imports it.
  *
  * Precache only albums selected into a library. Catalogue-only albums resolve
  * their artwork when viewed; eagerly caching every primary release group made
@@ -2130,7 +2134,8 @@ export function listArtistCoverPrecacheTargets(artistMbid: string): {
             ON other_library.edition_id = other_edition.id
           WHERE other_edition.release_group_id = rg.id
         ) >= 2
-      ORDER BY library_edition.representative DESC, edition.mbid, library_edition.library_id
+      ORDER BY rg.first_release_date DESC, library_edition.representative DESC, edition.mbid, library_edition.library_id
+      LIMIT ${PRECACHE_LIMIT}
     `).all(mbid, 1, mbid) as Array<{ release_mbid: string; library_id: number; album_mbid: string }>).map((row) => ({
       releaseMbid: row.release_mbid,
       libraryId: row.library_id,
@@ -2138,12 +2143,15 @@ export function listArtistCoverPrecacheTargets(artistMbid: string): {
     }));
 
     monitoredAlbums = (db.prepare(`
-      SELECT DISTINCT rg.mbid AS album_mbid
+      SELECT rg.mbid AS album_mbid
       FROM AlbumEditions edition
       JOIN Albums rg ON rg.id = edition.release_group_id
       JOIN LibraryEditions library_edition
         ON library_edition.edition_id = edition.id
       WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
+      GROUP BY rg.mbid
+      ORDER BY rg.first_release_date DESC, rg.mbid
+      LIMIT ${PRECACHE_LIMIT}
     `).all(mbid, 1, mbid) as Array<{ album_mbid: string }>).map((row) => row.album_mbid);
 
   } catch (error) {
@@ -2152,7 +2160,7 @@ export function listArtistCoverPrecacheTargets(artistMbid: string): {
 
   return {
     editions,
-    albumMbids: monitoredAlbums.sort(),
+    albumMbids: monitoredAlbums,
   };
 }
 
