@@ -8,6 +8,7 @@ import { seedTestLibrary } from "../../test-support/library-fixtures.js";
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-track-lyrics-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.track-lyrics.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
+process.env.DISCOGENIUS_LRCLIB_URL = "http://lrclib.test";
 
 let dbModule: typeof import("../../database.js");
 let materializerModule: typeof import("./track-lyrics-materializer.js");
@@ -62,11 +63,10 @@ test("import lyric materializer discovers, tracks, and reuses an adjacent sideca
   );
 
   const result = await materializerModule.TrackLyricsMaterializer.materializeForFileIds([Number(inserted.lastInsertRowid)]);
-  const key = materializerModule.providerMediaLyricsKey("tidal", "provider-track-300");
   assert.equal(result.discovered, 1);
   assert.equal(result.saved, 0);
   assert.equal(result.missing, 0);
-  assert.equal(result.lyricsByProviderMedia.get(key)?.subtitles, "[00:01.20]It isn't enough");
+  assert.equal(result.lyricsByFileId.get(Number(inserted.lastInsertRowid))?.subtitles, "[00:01.20]It isn't enough");
 
   const lyricRow = dbModule.db.prepare(`
     SELECT track_file_id, provider, provider_id, canonical_recording_mbid, file_path
@@ -137,13 +137,12 @@ test("import lyric materializer saves provider plain lyrics as txt and reuses th
 
   try {
     const result = await materializerModule.TrackLyricsMaterializer.materializeForFileIds([Number(inserted.lastInsertRowid)]);
-    const key = materializerModule.providerMediaLyricsKey("tidal", "provider-track-301");
 
     assert.equal(result.discovered, 1);
     assert.equal(result.saved, 1);
     assert.equal(result.missing, 0);
-    assert.equal(result.lyricsByProviderMedia.get(key)?.text, "Provider plain lyric without timestamps");
-    assert.equal(result.lyricsByProviderMedia.get(key)?.subtitles, "");
+    assert.equal(result.lyricsByFileId.get(Number(inserted.lastInsertRowid))?.text, "Provider plain lyric without timestamps");
+    assert.equal(result.lyricsByFileId.get(Number(inserted.lastInsertRowid))?.subtitles, "");
     assert.equal(fs.existsSync(lrcPath), false);
     assert.equal(fs.readFileSync(textPath, "utf8"), "Provider plain lyric without timestamps\n");
 
@@ -218,9 +217,8 @@ test("an unsynced tiddl sidecar does not hide catalogue timed lyrics", async () 
     const result = await materializerModule.TrackLyricsMaterializer.materializeForFileIds(
       [Number(inserted.lastInsertRowid)],
     );
-    const key = materializerModule.providerMediaLyricsKey("tidal", "provider-track-302");
     assert.equal(result.discovered, 1);
-    assert.equal(result.lyricsByProviderMedia.get(key)?.subtitles, "[00:04.10]Good Grief");
+    assert.equal(result.lyricsByFileId.get(Number(inserted.lastInsertRowid))?.subtitles, "[00:04.10]Good Grief");
     assert.equal(fs.existsSync(lrcPath), true);
     assert.match(fs.readFileSync(lrcPath, "utf8"), /\[00:04\.10\]Good Grief/);
     assert.equal(fs.existsSync(textPath), false, "the unsynced tiddl sidecar must be replaced, not left beside the .lrc");
@@ -275,11 +273,50 @@ test("import keeps the sidecar on disk when the lyrics lookup never answers", { 
       [Number(inserted.lastInsertRowid)],
       { lookupTimeoutMs: 50, budgetMs: 1_000 },
     );
-    const key = materializerModule.providerMediaLyricsKey("tidal", "provider-track-303");
     assert.equal(result.discovered, 1);
-    assert.equal(result.lyricsByProviderMedia.get(key)?.text, "Unsynced lyric already on disk");
+    assert.equal(result.lyricsByFileId.get(Number(inserted.lastInsertRowid))?.text, "Unsynced lyric already on disk");
   } finally {
     tidal.getLyrics = originalGetLyrics;
     console.warn = warn;
   }
+});
+
+test("a track the provider has no lyrics for gets them from LRCLIB, and is asked again after an outage", async (t) => {
+  const { db } = dbModule;
+  db.prepare("INSERT INTO ArtistMetadata(id, mbid, name) VALUES(105, 'artist-mbid-105', 'Bastille')").run();
+  db.prepare("INSERT INTO Recordings(mbid, title, artist_mbid, length_ms) VALUES('recording-mbid-305', 'Titanium', 'artist-mbid-105', 174000)").run();
+  const albumDir = path.join(tempDir, "Bastille", "Other People's Heartache");
+  fs.mkdirSync(albumDir, { recursive: true });
+  const trackPath = path.join(albumDir, "05 - Titanium.mp3");
+  fs.writeFileSync(trackPath, "fixture audio", "utf8");
+  const id = Number(db.prepare(`
+    INSERT INTO TrackFiles(artist_metadata_id, library_id, canonical_recording_mbid, library_slot,
+      file_path, relative_path, library_root, filename, extension, file_type, quality)
+    VALUES(105, ?, 'recording-mbid-305', 'stereo', ?, ?, ?, '05 - Titanium.mp3', 'mp3', 'track', 'HIGH')
+  `).run(lyricsLibraryId, trackPath, path.relative(tempDir, trackPath), tempDir).lastInsertRowid);
+
+  const asked: string[] = [];
+  let online = false;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    asked.push(url);
+    if (!online) return new Response("", { status: 503 });
+    if (url.includes("/api/get")) return new Response("{}", { status: 404 });
+    return Response.json([
+      { trackName: "Titanium", duration: 245, syncedLyrics: "[00:01.00]another take" },
+      { trackName: "Titanium", duration: 174, plainLyrics: "I am titanium", syncedLyrics: "[00:12.00]I am titanium" },
+    ]);
+  });
+
+  const during = await materializerModule.TrackLyricsMaterializer.materializeForFileIds([id]);
+  assert.deepEqual([...during.unanswered], [id]);
+  const paused = asked.length;
+  await materializerModule.TrackLyricsMaterializer.materializeForFileIds([id]);
+  assert.equal(asked.length, paused, "an outage is not asked about again right away");
+
+  online = true;
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 10 * 60_000);
+  const after = await materializerModule.TrackLyricsMaterializer.materializeForFileIds([id]);
+  assert.equal(after.unanswered.size, 0);
+  assert.equal(fs.readFileSync(path.join(albumDir, "05 - Titanium.lrc"), "utf8"), "[00:12.00]I am titanium\n");
 });
