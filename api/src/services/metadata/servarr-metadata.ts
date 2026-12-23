@@ -173,6 +173,8 @@ const DEFAULT_SERVARR_REQUEST_CONCURRENCY = 2;
 const DEFAULT_SERVARR_MAX_ATTEMPTS = 3;
 const DEFAULT_SERVARR_REQUEST_TIMEOUT_MS = 12_000;
 const MAX_SERVARR_RETRY_DELAY_MS = 30_000;
+/** One slow album must not cost an artist with hundreds of them its refresh; more than this and the service is down. */
+const MAX_UNANSWERED_ALBUMS = 5;
 
 function boundedInteger(value: unknown, fallback: number, minimum: number, maximum: number): number {
   const parsed = Number(value);
@@ -229,6 +231,10 @@ class ServarrMetadataRequestError extends Error {
     super(message, options);
     this.name = "ServarrMetadataRequestError";
   }
+}
+
+function isTemporaryFailure(error: unknown): boolean {
+  return error instanceof ServarrMetadataRequestError && error.retryable;
 }
 
 /**
@@ -848,6 +854,7 @@ export class ServarrMetadataService {
     }
     const { catalogProviderRegistry } = await import("../catalog/index.js");
     const provider = catalogProviderRegistry.getActive();
+    const unanswered: string[] = [];
     for (let offset = 0; offset < mbids.length; offset += CATALOG_DETAIL_BATCH_SIZE) {
       onProgress?.(offset + 1, mbids.length);
       const batch = mbids.slice(offset, offset + CATALOG_DETAIL_BATCH_SIZE);
@@ -866,11 +873,26 @@ export class ServarrMetadataService {
         // writers across RefreshArtist jobs.
         const limit = pLimit(4);
         const details = await Promise.all(batch.map((mbid) => limit(async () => ({
-          mbid, detail: await provider.getReleaseGroup(mbid),
+          mbid,
+          detail: await provider.getReleaseGroup(mbid).catch((error: unknown) => {
+            if (!isTemporaryFailure(error) || unanswered.length >= MAX_UNANSWERED_ALBUMS) throw error;
+            unanswered.push(mbid);
+            return null;
+          }),
         }))));
         for (const entry of details) {
-          await this.reconcileReleaseGroupDetail(entry.mbid, artistMbid, entry.detail);
+          if (entry.detail) await this.reconcileReleaseGroupDetail(entry.mbid, artistMbid, entry.detail);
         }
+      }
+    }
+
+    const isStored = db.prepare("SELECT 1 FROM Albums WHERE mbid = ? AND content_hash IS NOT NULL");
+    for (const mbid of unanswered) {
+      try {
+        await this.reconcileReleaseGroupDetail(mbid, artistMbid, await provider.getReleaseGroup(mbid));
+      } catch (error) {
+        if (!isTemporaryFailure(error) || !isStored.get(mbid)) throw error;
+        console.warn(`[ServarrMetadata] No answer for album ${mbid}; it keeps what is stored until the next refresh`);
       }
     }
   }
