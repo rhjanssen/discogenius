@@ -59,7 +59,7 @@ import { REPO_ROOT } from "./services/config/bootstrap.js";
 import path from "node:path";
 import { LibraryCurationRepository } from "./services/music/library-curation-repository.js";
 import { ensureDefaultQualityProfiles } from "./services/music/library-settings-sync.js";
-import { clearConfigCache, getConfigSection } from "./services/config/config.js";
+import { getConfigSection } from "./services/config/config.js";
 import { readIntEnv } from "./utils/env.js";
 import {
   isSqliteWriteGateContended,
@@ -1062,7 +1062,6 @@ function initializeDefaultData() {
       : path.resolve(REPO_ROOT, relativePath);
   };
   // Config defaults land before this so Settings → library mapping is available.
-  clearConfigCache();
   const quality = getConfigSection("quality");
   const filtering = getConfigSection("filtering");
   new LibraryCurationRepository(db).bootstrapDefaultLibraries(

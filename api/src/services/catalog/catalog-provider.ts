@@ -144,6 +144,8 @@ export interface CatalogSearchResults {
 
 export interface CatalogSearchOptions {
   limit?: number;
+  /** Albums are a second, much larger answer. Leave them out to only name an artist. */
+  artistsOnly?: boolean;
 }
 
 /**

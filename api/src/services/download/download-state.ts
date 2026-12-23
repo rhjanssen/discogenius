@@ -3,6 +3,7 @@ import { buildArtistCompletionPredicate } from "../music/managed-artists.js";
 import { forwardCacheInvalidate } from "../commands/worker/command-worker-protocol.js";
 import { getEnabledDownloadLibrarySlots } from "./download-library-slots.js";
 import { buildTrackFileCompletionExistsPredicate } from "./track-file-completion.js";
+import { jsonList } from "../../utils/sql-id-list.js";
 
 
 export interface AlbumDownloadStats {
@@ -158,54 +159,36 @@ export function getReleaseGroupDownloadStatsMap(
   const result = new Map<string, AlbumDownloadStats>();
   if (ids.length === 0) return result;
 
-  const values = ids.map(() => "(?)").join(", ");
   const libraryClasses = getAudioLibraryClassFlags(slot);
-  // The same canonical track selected into two libraries is two independent
-  // completion requirements.
-  const trackDiscriminator = "CAST(sr.library_id AS TEXT) || ':' || CAST(t.id AS TEXT)";
+  // One edition in two libraries is two independent completion requirements.
+  // CROSS JOIN keeps the album outermost: from LibraryEditions the same answer
+  // costs a second on an artist with thousands of albums.
   const rows = db.prepare(`
-    WITH target_release_groups(release_group_mbid) AS (
-      VALUES ${values}
-    ),
-    selected_releases AS (
-      SELECT
-        release_group.mbid AS release_group_mbid,
-        library_group.library_id,
-        library_release.edition_id
-      FROM target_release_groups trg
-      JOIN Albums release_group
-        ON release_group.mbid = trg.release_group_mbid
-      JOIN LibraryAlbums library_group
-        ON library_group.release_group_id = release_group.id
-      JOIN Libraries library
-        ON library.id = library_group.library_id
-      JOIN quality_profiles quality_profile
-        ON quality_profile.id = library.quality_profile_id
-      JOIN LibraryEditions library_release
-        ON library_release.library_id = library_group.library_id
-      JOIN AlbumEditions release
-        ON release.id = library_release.edition_id
-       AND release.release_group_id = release_group.id
+    WITH audio_libraries AS MATERIALIZED (
+      SELECT library.id
+      FROM Libraries library
+      JOIN quality_profiles quality_profile ON quality_profile.id = library.quality_profile_id
       WHERE ${audioLibraryClassPredicate("library", "quality_profile")}
     )
     SELECT
-      sr.release_group_mbid,
-      COUNT(DISTINCT ${trackDiscriminator}) AS total_tracks,
-      COUNT(DISTINCT CASE
-        WHEN ${buildTrackFileCompletionExistsPredicate("t", "sr.library_id", "release_group_file")}
-        THEN ${trackDiscriminator}
-      END) AS downloaded_tracks
-    FROM selected_releases sr
-    LEFT JOIN Tracks t
-      ON t.album_edition_id = sr.edition_id
-    LEFT JOIN Recordings recording
-      ON recording.id = t.recording_id
-    WHERE recording.is_video = 0
-    GROUP BY sr.release_group_mbid
+      album.mbid AS release_group_mbid,
+      COUNT(*) AS total_tracks,
+      SUM(${buildTrackFileCompletionExistsPredicate("t", "library_release.library_id", "release_group_file")}) AS downloaded_tracks
+    FROM json_each(?) target
+    CROSS JOIN Albums album ON album.mbid = target.value
+    CROSS JOIN LibraryAlbums library_group ON library_group.release_group_id = album.id
+    CROSS JOIN audio_libraries ON audio_libraries.id = library_group.library_id
+    CROSS JOIN AlbumEditions release ON release.release_group_id = album.id
+    CROSS JOIN LibraryEditions library_release
+      ON library_release.edition_id = release.id
+     AND library_release.library_id = library_group.library_id
+    CROSS JOIN Tracks t ON t.album_edition_id = release.id
+    CROSS JOIN Recordings recording ON recording.id = t.recording_id AND recording.is_video = 0
+    GROUP BY album.id
   `).all(
-    ...ids,
     libraryClasses.includeStereo,
     libraryClasses.includeSpatial,
+    jsonList(ids),
   ) as Array<{
     release_group_mbid: string;
     total_tracks: number;

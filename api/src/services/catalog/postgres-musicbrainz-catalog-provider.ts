@@ -1016,8 +1016,8 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
     } else {
       artists = (await this.searchViaPostgres(trimmed, limit)).artists;
     }
-    const releaseGroups = await this.searchReleaseGroupsViaPostgres(trimmed, limit);
-    return { artists, releaseGroups };
+    if (options.artistsOnly) return { artists };
+    return { artists, releaseGroups: await this.searchReleaseGroupsViaPostgres(trimmed, limit) };
   }
 
   private async searchViaSolr(query: string, limit: number): Promise<CatalogSearchResults> {

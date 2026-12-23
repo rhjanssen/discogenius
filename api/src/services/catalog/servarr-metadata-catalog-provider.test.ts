@@ -46,7 +46,7 @@ function spyService(overrides: Partial<Record<string, (...args: any[]) => any>> 
     getArtistInfo: overrides.getArtistInfo ?? record("getArtistInfo", makeArtist()),
     getAlbumInfo: overrides.getAlbumInfo ?? record("getAlbumInfo", makeGroupDetail()),
     searchForNewArtist: overrides.searchForNewArtist ?? record("searchForNewArtist", [makeArtist()]),
-    searchAll: overrides.searchAll ?? record("searchAll", [{ artist: makeArtist() }]),
+    searchAll: overrides.searchAll ?? record("searchAll", Promise.resolve([{ artist: makeArtist() }])),
   };
   return { service, calls };
 }
@@ -108,6 +108,12 @@ test("search delegates to both searchForNewArtist and searchAll", async () => {
   assert.deepEqual(methods, ["searchAll", "searchForNewArtist"]);
   // limit threaded through to both
   assert.deepEqual(calls.find((c) => c.method === "searchForNewArtist")?.args, ["test", 7]);
+});
+
+test("naming an artist does not fetch the album answer", async () => {
+  const { service, calls } = spyService();
+  await new ServarrMetadataCatalogProvider(service as any).search("test", { artistsOnly: true });
+  assert.deepEqual(calls.map((call) => call.method), ["searchForNewArtist"]);
 });
 
 test("search tolerates a failing searchAll (degrades to artists only)", async () => {

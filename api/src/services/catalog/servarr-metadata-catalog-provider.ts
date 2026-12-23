@@ -192,9 +192,9 @@ export class ServarrMetadataCatalogProvider implements CatalogProvider {
     const limit = options.limit ?? 20;
     const [artists, raw] = await Promise.all([
       this.service.searchForNewArtist(query, limit),
-      Promise.resolve(this.service.searchAll(query, limit)).catch(() => [] as unknown[]),
+      options.artistsOnly ? [] : this.service.searchAll(query, limit).catch(() => []),
     ]);
-    const releaseGroups = (Array.isArray(raw) ? raw : [])
+    const releaseGroups = raw
       .map((item: any) => item?.album)
       .filter((album: any) => album?.id && album?.title)
       .map((album: any) => ({

@@ -1,6 +1,6 @@
 import { CommandTrigger } from "../../services/commands/command-trigger.js";
 import { Router } from "express";
-import { db, withSqliteWriteGate } from "../../database.js";
+import { withSqliteWriteGate } from "../../database.js";
 import {
   queueArtistWorkflow,
 } from "../../services/music/artist-workflow.js";
@@ -12,7 +12,7 @@ import {
   setArtistMonitoredState,
   updateArtistLibraryState,
 } from "../../services/music/artist-monitoring.js";
-import { isArtistLibraryMonitored, listEnabledArtistLibraries, type ArtistPolicy } from "../../services/music/managed-artists.js";
+import { listEnabledArtistLibraries, type ArtistPolicy } from "../../services/music/managed-artists.js";
 import { MoveArtistService } from "../../services/mediafiles/move-artist-service.js";
 import {
   deletionScopeFromRequest,
@@ -28,9 +28,6 @@ import { CommandNames } from "../../services/commands/command-names.js";
 import { appEvents, AppEvent, type ImportArtistsProgressEventPayload, type CommandEventPayload } from "../../services/commands/app-events.js";
 import type { ImportProviderArtistsCommand } from "../../services/commands/command-bodies.js";
 import type { ProviderImportSelection } from "../../services/providers/streaming-provider.js";
-import { servarrMetadata, type LidarrArtist } from "../../services/metadata/servarr-metadata.js";
-import { catalogProviderRegistry } from "../../services/catalog/index.js";
-import { mediaCoverProxyUrl, resolveMediaCoverProxyUrl } from "../../services/metadata/media-cover-service.js";
 import {
   getObjectBody,
   getOptionalBoolean,
@@ -76,51 +73,6 @@ router.get("/libraries", (_req, res) => {
   res.json(listEnabledArtistLibraries());
 });
 
-function loadArtistByMusicBrainzId(mbid: string): { id: string | number; monitor: number | null; picture?: string | null; cover_image_url?: string | null } | undefined {
-  const row = db.prepare("SELECT id, picture, cover_image_url FROM ArtistMetadata WHERE mbid = ? LIMIT 1").get(mbid) as
-    { id: string | number; picture?: string | null; cover_image_url?: string | null } | undefined;
-  if (!row) return undefined;
-  return {
-    ...row,
-    monitor: isArtistLibraryMonitored(String(row.id)) ? 1 : 0,
-  };
-}
-
-function formatArtistLookupResult(artist: LidarrArtist) {
-  const localArtist = loadArtistByMusicBrainzId(artist.id);
-  const releaseGroupCount = Array.isArray(artist.Albums) ? artist.Albums.length : 0;
-  const disambiguation = String(artist.disambiguation || "").trim();
-  const details = [
-    disambiguation || String(artist.type || "").trim(),
-    releaseGroupCount > 0 ? `${releaseGroupCount} release groups` : null,
-  ].filter(Boolean).join(" · ");
-
-  const imageId = [
-    localArtist?.picture,
-    localArtist?.cover_image_url,
-    servarrMetadata.getArtistImageUrl(artist),
-  ].map((value) => {
-    const text = value == null ? "" : String(value).trim();
-    if (!text) return null;
-    const resolved = resolveMediaCoverProxyUrl(text);
-    if (resolved) return resolved;
-    return /^\/media-cover-proxy\//i.test(text) ? null : text;
-  }).find(Boolean);
-
-  return {
-    id: localArtist?.id != null ? String(localArtist.id) : artist.id,
-    mbid: artist.id,
-    name: artist.artistname,
-    type: "artist",
-    subtitle: details || null,
-    imageId: mediaCoverProxyUrl(imageId) || imageId,
-    monitored: Boolean(localArtist?.monitor),
-    in_library: Boolean(localArtist),
-    quality: null,
-    explicit: undefined,
-  };
-}
-
 function parseOptionalQueryBoolean(value: unknown): boolean | undefined {
   if (Array.isArray(value)) {
     return parseOptionalQueryBoolean(value[0]);
@@ -159,46 +111,6 @@ router.get("/", async (req, res) => {
     }));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
-  }
-});
-
-router.get("/lookup", async (req, res) => {
-  try {
-    const term = String(req.query.term ?? req.query.query ?? "").trim();
-    const parsedLimit = Number.parseInt(String(req.query.limit ?? ""), 10);
-    const limit = Number.isNaN(parsedLimit) ? 20 : Math.min(Math.max(parsedLimit, 1), 50);
-
-    if (!term || term.length < 2) {
-      return res.status(400).json({ detail: "Search term must be at least 2 characters" });
-    }
-
-    const metadataArtists = (await catalogProviderRegistry.getActive().search(term, { limit })).artists;
-    const seen = new Set<string>();
-    const artists = metadataArtists
-      .map(formatArtistLookupResult)
-      .filter((artist) => {
-        const key = String((artist as any).mbid || artist.id);
-        if (seen.has(key)) {
-          return false;
-        }
-        seen.add(key);
-        return true;
-      })
-      .slice(0, limit);
-
-    res.json({
-      success: true,
-      results: {
-        artists,
-        albums: [],
-        tracks: [],
-        videos: [],
-      },
-      remoteCatalogAvailable: false,
-    });
-  } catch (error: any) {
-    console.error("[artists/lookup] Error:", error);
-    res.status(500).json({ detail: error.message || "Artist lookup failed" });
   }
 });
 

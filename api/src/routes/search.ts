@@ -112,7 +112,7 @@ router.get("/", async (req, res) => {
         const remoteSearchPromise = remoteRequested
             && query.length >= 2
             && (requestedTypeSet.has("artists") || requestedTypeSet.has("albums"))
-            ? catalogProviderRegistry.getActive().search(query, { limit })
+            ? catalogProviderRegistry.getActive().search(query, { limit, artistsOnly: !requestedTypeSet.has("albums") })
             : null;
 
         // 1. Local library search
