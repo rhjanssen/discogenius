@@ -180,9 +180,25 @@ test("a better copy improves its own album and the copy it replaces fills anothe
   }
   file(101, HIRES, "24 bit");
   file(102, CD, "16 bit");
-  assert.equal(previewUnmonitoredFiles().files, 1, "the copy it replaces counts as a deleted file");
+  const { files, movedFiles } = previewUnmonitoredFiles();
+  assert.deepEqual({ files, movedFiles }, { files: 0, movedFiles: 2 });
   await settleArtistFiles(ARTIST);
   assert.deepEqual(onDisk(), { ...on(102, "24 bit"), "Bastille/Best Of {mbid-edition-109}/01 - Skateaway.flac": "16 bit" });
+});
+
+test("a better copy listed as another recording still takes the place of the lesser one", async () => {
+  db.prepare("UPDATE Recordings SET length_ms = 378800 WHERE id = 101").run();
+  db.prepare("UPDATE Tracks SET recording_id = 101, recording_mbid = 'recording-101' WHERE id = 101").run();
+  db.prepare("UPDATE ProviderItems SET duration_ms = 397533 WHERE id = 30102").run();
+  db.prepare("UPDATE ProviderEditionMembers SET member_item_id = 30102 WHERE id = 40101").run();
+  db.prepare("UPDATE ProviderTrackMatches SET recording_id = 101, provider_track_item_id = 30102 WHERE id = 50101").run();
+  const better = file(101, HIRES, "24 bit", 101);
+  db.prepare("UPDATE TrackFiles SET provider_item_id = 30102 WHERE id = ?").run(better);
+  const own = file(102, CD, "16 bit");
+  db.prepare("UPDATE TrackFiles SET provider_item_id = NULL WHERE id = ?").run(own);
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitored(), [102]);
+  assert.deepEqual(onDisk(), on(102, "24 bit"));
 });
 
 test("a better copy without a known track is kept", async () => {

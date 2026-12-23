@@ -68,6 +68,8 @@ interface MonitoredTrack {
   edition_title: string;
 }
 
+type Placement = Omit<UnmonitoredFileDecision, "id" | "filePath" | "replacesFileId"> & { replaces?: FileRow | null };
+
 const FILE_SQL = `
   SELECT file.id, file.file_path, file.file_type, file.library_id, file.release_group_id, file.album_edition_id,
          COALESCE(file.recording_id, (SELECT id FROM Recordings WHERE mbid = NULLIF(TRIM(file.canonical_recording_mbid), ''))) AS recording_id,
@@ -103,18 +105,25 @@ export function classifyUnmonitoredFiles(
   const stale = music ? staleEditions(database, rows) : null;
 
   const decisions: UnmonitoredFileDecision[] = [];
-  const decide = (row: FileRow): Omit<UnmonitoredFileDecision, "id" | "filePath"> => {
+  const decide = (row: FileRow): Placement => {
     if (isUnmapped(row)) return { action: "keep", reason: "unmapped file" };
     if (!music) return { action: "delete", reason: "unmonitored by you" };
     if (row.album_edition_id != null && stale!.has(row.album_edition_id)) return { action: "keep", reason: "stale automatic match" };
     if (row.recording_id == null) return { action: "keep", reason: "no recording identity" };
     return music.place(row);
   };
+  const pending = rows.filter((row) => !inScope || inScope.has(row.id));
   // The best copy is placed first, so that a lesser one finds its place taken.
-  const ordered = music ? [...rows].sort((left, right) => compareAudioFidelity(factsOf(right), factsOf(left)) || left.id - right.id) : rows;
-  for (const row of ordered) {
-    if (inScope && !inScope.has(row.id)) continue;
-    decisions.push({ id: row.id, filePath: row.file_path, ...decide(row) });
+  const bestFirst = () => { if (music) pending.sort((left, right) => compareAudioFidelity(factsOf(right), factsOf(left)) || left.id - right.id); };
+  bestFirst();
+  for (let row = pending.shift(); row; row = pending.shift()) {
+    const { replaces, ...decision } = decide(row);
+    decisions.push({ id: row.id, filePath: row.file_path, ...decision, ...(replaces ? { replacesFileId: replaces.id } : {}) });
+    // The copy that made room can still fill another track.
+    if (replaces) {
+      pending.push(replaces);
+      bestFirst();
+    }
   }
   return decisions;
 }
@@ -191,7 +200,7 @@ class MonitoredMusic {
       .map((row) => row.id));
   }
 
-  place(row: FileRow): Omit<UnmonitoredFileDecision, "id" | "filePath"> {
+  place(row: FileRow): Placement {
     const key = this.keyOf(row);
     const copies = this.files.get(key) ?? [];
     const canMove = row.file_type === "track" && row.library_id != null && !this.isExcluded(row);
@@ -213,7 +222,7 @@ class MonitoredMusic {
         this.add(this.files, key, moved);
       }
       return {
-        action: "move", trackId: track.track_id!, replacesFileId: copy?.id ?? null,
+        action: "move", trackId: track.track_id!, replaces: copy,
         reason: copy ? `better than the copy on ${track.edition_title}` : `${track.edition_title} has no copy yet`,
       };
     }
