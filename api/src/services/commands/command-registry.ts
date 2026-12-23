@@ -151,7 +151,7 @@ export const PENDING_ACTIVITY_COMMAND_NAMES = COMMAND_QUEUE_CATEGORY_TYPES.scans
 export const COMMAND_DEFINITIONS = {
   [CommandNames.DownloadTrack]: {
     type: CommandNames.DownloadTrack,
-    name: "Download Track",
+    name: "Download track",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -159,7 +159,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.BulkRefreshArtist]: {
     type: CommandNames.BulkRefreshArtist,
-    name: "Bulk Refresh Artist",
+    name: "Refresh all artists",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -167,7 +167,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.DownloadMissingForce]: {
     type: CommandNames.DownloadMissingForce,
-    name: "Download Missing (Force)",
+    name: "Download missing (force)",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -175,7 +175,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RescanAllRoots]: {
     type: CommandNames.RescanAllRoots,
-    name: "Rescan All Roots",
+    name: "Rescan all folders",
     requiresDiskAccess: true,
     isTypeExclusive: true,
     isExclusive: false,
@@ -183,7 +183,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.CheckHealth]: {
     type: CommandNames.CheckHealth,
-    name: "Check Health",
+    name: "Check health",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -191,7 +191,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.CompactDatabase]: {
     type: CommandNames.CompactDatabase,
-    name: "Compact Database",
+    name: "Compact database",
     requiresDiskAccess: true,
     isTypeExclusive: true,
     isExclusive: true,
@@ -199,7 +199,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.SendWeeklySummary]: {
     type: CommandNames.SendWeeklySummary,
-    name: "Send Weekly Summary",
+    name: "Send weekly summary",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -207,7 +207,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.BackupDatabase]: {
     type: CommandNames.BackupDatabase,
-    name: "Backup Database",
+    name: "Back up database",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -215,7 +215,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.CleanupTempFiles]: {
     type: CommandNames.CleanupTempFiles,
-    name: "Cleanup Temporary Files",
+    name: "Clean up temporary files",
     requiresDiskAccess: true,
     isTypeExclusive: false,
     isExclusive: false,
@@ -223,7 +223,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.CleanupLibrary]: {
     type: CommandNames.CleanupLibrary,
-    name: "Clean Library",
+    name: "Clean library",
     requiresDiskAccess: true,
     isTypeExclusive: true,
     isExclusive: true,
@@ -231,7 +231,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.UpdateLibraryMetadata]: {
     type: CommandNames.UpdateLibraryMetadata,
-    name: "Update Library Metadata",
+    name: "Update library metadata",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -239,7 +239,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ImportProviderArtists]: {
     type: CommandNames.ImportProviderArtists,
-    name: "Import Artists",
+    name: "Import artists",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -247,7 +247,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ImportUnmappedFiles]: {
     type: CommandNames.ImportUnmappedFiles,
-    name: "Import Unmapped Files",
+    name: "Import unmapped files",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: false,
@@ -256,7 +256,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.LibraryBulkAction]: {
     type: CommandNames.LibraryBulkAction,
-    name: "Library Bulk Action",
+    name: "Library bulk action",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -264,7 +264,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.SeedVideo]: {
     type: CommandNames.SeedVideo,
-    name: "Add Video",
+    name: "Add video",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -274,7 +274,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.DownloadVideo]: {
     type: CommandNames.DownloadVideo,
-    name: "Download Video",
+    name: "Download video",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -282,7 +282,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.DownloadAlbum]: {
     type: CommandNames.DownloadAlbum,
-    name: "Download Album",
+    name: "Download album",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -295,7 +295,7 @@ export const COMMAND_DEFINITIONS = {
   // without measuring busy-timeout / main-thread claim latency.
   [CommandNames.RefreshArtist]: {
     type: CommandNames.RefreshArtist,
-    name: "Refresh Artist",
+    name: "Refresh artist",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -306,7 +306,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.MatchArtistProviders]: {
     type: CommandNames.MatchArtistProviders,
-    name: "Find Artist on Services",
+    name: "Find artist on services",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -316,7 +316,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RefreshAlbum]: {
     type: CommandNames.RefreshAlbum,
-    name: "Refresh Album",
+    name: "Refresh album",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -324,7 +324,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RefreshMetadata]: {
     type: CommandNames.RefreshMetadata,
-    name: "Refresh Metadata",
+    name: "Refresh metadata",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -332,7 +332,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ApplyCuration]: {
     type: CommandNames.ApplyCuration,
-    name: "Apply Curation",
+    name: "Apply curation",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -348,7 +348,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.DownloadMissing]: {
     type: CommandNames.DownloadMissing,
-    name: "Download Missing",
+    name: "Download missing",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -356,7 +356,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.CheckUpgrades]: {
     type: CommandNames.CheckUpgrades,
-    name: "Check Upgrades",
+    name: "Check upgrades",
     // Reads TrackFiles (and probes a few bitrates) and queues downloads; it
     // never writes library files. As global disk work every aged import
     // handoff refused it (Lidarr's upgrade search needs no disk access either).
@@ -375,7 +375,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ConvertLossless]: {
     type: CommandNames.ConvertLossless,
-    name: "Store Lossless as FLAC",
+    name: "Store lossless as FLAC",
     // Disk work is per file: album folder lock and HDD permit only around
     // copy-in and copy-out. Holding a disk class would block global commands for days.
     requiresDiskAccess: false,
@@ -385,7 +385,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ReconcileLyrics]: {
     type: CommandNames.ReconcileLyrics,
-    name: "Reconcile Lyrics",
+    name: "Reconcile lyrics",
     // Locks per album folder around the tag write only, like ConvertLossless.
     requiresDiskAccess: false,
     isTypeExclusive: true,
@@ -404,7 +404,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.CheckFlacCompression]: {
     type: CommandNames.CheckFlacCompression,
-    name: "Check FLAC Compression",
+    name: "Check FLAC compression",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -412,7 +412,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ReconcileMediaServers]: {
     type: CommandNames.ReconcileMediaServers,
-    name: "Reconcile Media Servers",
+    name: "Reconcile media servers",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -420,7 +420,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.CurateArtist]: {
     type: CommandNames.CurateArtist,
-    name: "Curate Artist",
+    name: "Curate artist",
     requiresDiskAccess: false,
     isTypeExclusive: false,
     isExclusive: false,
@@ -430,7 +430,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ImportDownload]: {
     type: CommandNames.ImportDownload,
-    name: "Import Download",
+    name: "Import download",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: false,
@@ -439,7 +439,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.EnrichImportedFiles]: {
     type: CommandNames.EnrichImportedFiles,
-    name: "Enrich Imported Files",
+    name: "Enrich imported files",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: false,
@@ -449,7 +449,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RescanFolders]: {
     type: CommandNames.RescanFolders,
-    name: "Rescan Folders",
+    name: "Rescan folders",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: false,
@@ -459,7 +459,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ConfigPrune]: {
     type: CommandNames.ConfigPrune,
-    name: "Prune Configuration",
+    name: "Apply metadata settings",
     requiresDiskAccess: true,
     isTypeExclusive: true,
     isExclusive: true,
@@ -467,7 +467,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.MoveArtist]: {
     type: CommandNames.MoveArtist,
-    name: "Move Artist",
+    name: "Move artist",
     requiresDiskAccess: true,
     isTypeExclusive: false,
     isExclusive: false,
@@ -476,7 +476,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RenameFiles]: {
     type: CommandNames.RenameFiles,
-    name: "Rename Files",
+    name: "Rename files",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: true,
@@ -486,7 +486,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RenameArtist]: {
     type: CommandNames.RenameArtist,
-    name: "Rename Artist",
+    name: "Rename artist",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: true,
@@ -496,7 +496,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RetagFiles]: {
     type: CommandNames.RetagFiles,
-    name: "Retag Files",
+    name: "Retag files",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: true,
@@ -506,7 +506,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.RetagArtist]: {
     type: CommandNames.RetagArtist,
-    name: "Retag Artist",
+    name: "Retag artist",
     requiresDiskAccess: false,
     diskScope: "folder",
     isTypeExclusive: true,
@@ -516,12 +516,12 @@ export const COMMAND_DEFINITIONS = {
   },
 } satisfies Record<string, CommandDefinition>;
 
-const SYSTEM_TASK_DEFINITIONS = [
+const SYSTEM_TASK_DEFINITIONS: SystemTaskDefinition[] = ([
   {
     id: "monitoring-cycle",
     kind: "scheduled",
     commandName: "MonitoringCycle",
-    name: "Refresh Artists",
+    name: "Refresh artists",
     description: "Refresh due monitored artists, what the services have, and curation state.",
     taskName: CommandNames.RefreshMetadata,
     category: "monitoring",
@@ -533,7 +533,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "root-scan",
     kind: "scheduled",
     commandName: "RescanFolders",
-    name: "Rescan Folders",
     description: "Reconcile the configured library roots with tracked media files.",
     taskName: CommandNames.RescanFolders,
     category: "monitoring",
@@ -545,7 +544,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "housekeeping",
     kind: "scheduled",
     commandName: "Housekeeping",
-    name: "Housekeeping",
     description: "Prune stale runtime files, command history, and temp directories.",
     taskName: CommandNames.Housekeeping,
     category: "maintenance",
@@ -557,7 +555,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "health-check",
     kind: "scheduled",
     commandName: "CheckHealth",
-    name: "Check Health",
     description: "Run health diagnostics across runtime paths, tools, and downloader capability checks.",
     taskName: CommandNames.CheckHealth,
     category: "maintenance",
@@ -569,7 +566,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "backup-database",
     kind: "scheduled",
     commandName: "BackupDatabase",
-    name: "Backup Database",
     description: "Back up the database, check the copy for errors and remove the oldest backups.",
     taskName: CommandNames.BackupDatabase,
     category: "maintenance",
@@ -581,7 +577,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "refresh-metadata",
     kind: "manual",
     commandName: "RefreshMetadata",
-    name: "Refresh Metadata",
     description: "Queue metadata refresh work for managed artists.",
     taskName: CommandNames.RefreshMetadata,
     category: "metadata",
@@ -593,7 +588,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "apply-curation",
     kind: "manual",
     commandName: "ApplyCuration",
-    name: "Apply Curation",
     description: "Queue a full curation pass for managed artists.",
     taskName: CommandNames.ApplyCuration,
     category: "library",
@@ -605,7 +599,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "download-missing",
     kind: "manual",
     commandName: "DownloadMissing",
-    name: "Download Missing",
     description: "Queue monitored missing items so download jobs can be processed by the queue.",
     taskName: CommandNames.DownloadMissing,
     category: "downloads",
@@ -617,7 +610,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "check-upgrades",
     kind: "scheduled",
     commandName: "CheckUpgrades",
-    name: "Check Upgrades",
     description: "Upgrade files below the audio/video quality setting using the quality the services really deliver. Scheduled runs queue a small batch at a time; Run now scans everything.",
     taskName: CommandNames.CheckUpgrades,
     category: "downloads",
@@ -629,7 +621,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "refresh-all-monitored",
     kind: "manual",
     commandName: "BulkRefreshArtist",
-    name: "Bulk Refresh Artist",
     description: "Queue a full refresh pass across all monitored artists.",
     taskName: CommandNames.BulkRefreshArtist,
     category: "metadata",
@@ -641,7 +632,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "download-missing-force",
     kind: "manual",
     commandName: "DownloadMissingForce",
-    name: "Download Missing (Force)",
     description: "Force a missing-download pass across monitored items.",
     taskName: CommandNames.DownloadMissingForce,
     category: "downloads",
@@ -653,7 +643,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "rescan-all-roots",
     kind: "manual",
     commandName: "RescanAllRoots",
-    name: "Rescan All Roots",
     description: "Scan all configured library roots for new artist folders and unmanaged changes.",
     taskName: CommandNames.RescanAllRoots,
     category: "library",
@@ -665,7 +654,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "compact-database",
     kind: "scheduled",
     commandName: "CompactDatabase",
-    name: "Compact Database",
     description: "Rewrite the database without free space and without the catalog of artists you do not follow. Changes wait until it is done.",
     taskName: CommandNames.CompactDatabase,
     category: "maintenance",
@@ -677,7 +665,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "weekly-summary",
     kind: "scheduled",
     commandName: "SendWeeklySummary",
-    name: "Send Weekly Summary",
     description: "Send a message with what was added in the last seven days. Set up the messages under Settings > Notifications.",
     taskName: CommandNames.SendWeeklySummary,
     category: "maintenance",
@@ -689,7 +676,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "cleanup-temp-files",
     kind: "manual",
     commandName: "CleanupTempFiles",
-    name: "Cleanup Temporary Files",
     description: "Delete stale temp files left behind by downloads and processing.",
     taskName: CommandNames.CleanupTempFiles,
     category: "maintenance",
@@ -701,7 +687,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "update-library-metadata",
     kind: "manual",
     commandName: "UpdateLibraryMetadata",
-    name: "Update Library Metadata",
     description: "Queue metadata refresh work for the indexed local library surface.",
     taskName: CommandNames.UpdateLibraryMetadata,
     category: "metadata",
@@ -713,7 +698,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "convert-lossless",
     kind: "scheduled",
     commandName: "ConvertLossless",
-    name: "Store Lossless as FLAC",
     description: "Store stereo ALAC, WAV, AIFF, WavPack and APE library files as FLAC level 8 (verified bit for bit, tags carried), and recompress FLAC when that setting is on.",
     taskName: CommandNames.ConvertLossless,
     category: "library",
@@ -725,7 +709,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "reconcile-lyrics",
     kind: "scheduled",
     commandName: "ReconcileLyrics",
-    name: "Reconcile Lyrics",
     description: "Make lyric sidecars match Save lyrics (written from the file's own lyrics tag or the service when on, removed when off) and embed lyrics when Embed lyrics is on.",
     taskName: CommandNames.ReconcileLyrics,
     category: "library",
@@ -737,7 +720,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "replaygain-backfill",
     kind: "scheduled",
     commandName: "BackfillReplayGain",
-    name: "Measure ReplayGain",
     description: "Measure EBU R128 track and album ReplayGain for stereo albums that lack it and write only the ReplayGain tags. Low priority, idle disk I/O.",
     taskName: CommandNames.BackfillReplayGain,
     category: "metadata",
@@ -749,7 +731,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "check-flac-compression",
     kind: "manual",
     commandName: "CheckFlacCompression",
-    name: "Check FLAC Compression",
     description: "Re-encode a sample of library FLACs at level 8 in scratch and report the measured saving. Nothing in the library is written.",
     taskName: CommandNames.CheckFlacCompression,
     category: "maintenance",
@@ -761,7 +742,6 @@ const SYSTEM_TASK_DEFINITIONS = [
     id: "config-prune",
     kind: "manual",
     commandName: "ConfigPrune",
-    name: "Prune Configuration",
     description: "Remove stale config-driven queue and metadata references.",
     taskName: CommandNames.ConfigPrune,
     category: "maintenance",
@@ -769,7 +749,8 @@ const SYSTEM_TASK_DEFINITIONS = [
     visibleInSystemTasks: true,
     run: () => queueConfigPrune({ trigger: CommandTrigger.Manual }),
   },
-] satisfies readonly SystemTaskDefinition[];
+] satisfies Array<Omit<SystemTaskDefinition, "name"> & { name?: string }>)
+  .map((task) => ({ name: COMMAND_DEFINITIONS[task.taskName].name, ...task }));
 
 function normalizeCommandName(value: string): string {
   return String(value || "").trim().toLowerCase();
@@ -794,6 +775,20 @@ export function getCommandDefinition(jobType: string): CommandDefinition {
     isExclusive: false,
     isLongRunning: false,
   };
+}
+
+/** What this command is called on screen; a few commands do different work depending on their payload. */
+export function commandTitle(jobType: string, body?: object | null): string {
+  const payload = body as Record<string, unknown> | null | undefined;
+  if (jobType === CommandNames.ImportDownload && ["album", "track", "video"].includes(String(payload?.type))) {
+    return `Import ${payload?.type}`;
+  }
+  if (jobType === CommandNames.RescanFolders && payload?.addNewArtists) return "Scan library";
+  if (jobType === CommandNames.ConfigPrune) {
+    if (payload?.cleanupArtworkCache === true) return "Clean artwork cache";
+    if (payload?.refreshArtworkPreference === true) return "Update library artwork";
+  }
+  return getCommandDefinition(jobType).name;
 }
 
 export function getCommandDefinitions(): CommandDefinition[] {

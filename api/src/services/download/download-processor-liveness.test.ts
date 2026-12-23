@@ -1308,7 +1308,7 @@ test('an import that waits for a running command is explained, and tried again b
     const row = seedImportHandoff('waits-for-cleanup', { readyAt: new Date(Date.now() - 6 * 60_000).toISOString() });
     const waiting = collectHealthDiagnosticsSnapshot();
     assert.equal(waiting.subsystems.imports.status, 'ok');
-    assert.match(waiting.subsystems.imports.message, /Cleanup Temporary Files.*is running/);
+    assert.match(waiting.subsystems.imports.message, /Clean up temporary files.*is running/);
 
     const processor = new DownloadProcessor() as any;
     const dispatched: Array<{ commandId: number; workerId: string }> = [];

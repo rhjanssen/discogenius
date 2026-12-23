@@ -4,6 +4,7 @@ import { db } from "../../database.js";
 import {
     getCommandTypesForQueueCategory,
     type CommandQueueCategory,
+    commandTitle,
 } from "./command-registry.js";
 import { getArtistWorkflowLabel } from "../music/artist-workflow.js";
 import {
@@ -437,7 +438,7 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         return workflowLabel || "Artist refresh";
     }
 
-    if (jobType === "RefreshAlbum" || jobType === "ScanAlbum") {
+    if (jobType === "RefreshAlbum") {
         if (payload.albumTitle && payload.artistName) {
             return `${formatAlbumTitle(payload.albumTitle, payload.albumVersion)} by ${payload.artistName}`;
         }
@@ -498,11 +499,11 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         return artistName ? `Move Artist: ${artistName}` : "Move Artist";
     }
 
-    if (jobType === "RenameArtist" || jobType === "RenameFiles" || jobType === "ApplyRenames") {
+    if (jobType === "RenameArtist" || jobType === "RenameFiles") {
         return "Applying library rename plan";
     }
 
-    if (jobType === "RetagArtist" || jobType === "RetagFiles" || jobType === "ApplyRetags") {
+    if (jobType === "RetagArtist" || jobType === "RetagFiles") {
         return "Applying audio retag plan";
     }
 
@@ -668,6 +669,7 @@ export const mapJob = (job: CommandModel, options: { queuePosition?: number; des
     return {
         id: job.id,
         type: job.name,
+        name: commandTitle(job.name, job.payload),
         description: buildDescription(job, options.descriptionContext),
         progress: Number(job.progress || 0),
         startTime: parseSqliteDate(job.started_at) ?? parseSqliteDate(job.created_at) ?? Date.now(),

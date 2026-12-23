@@ -189,7 +189,7 @@ test("a waiting task says what it waits for, and that it keeps its progress", as
 
     const cleanup = CommandQueueManager.push(CommandNames.CleanupTempFiles, {});
     CommandQueueManager.claimForExecution(cleanup, "cleaner", 60_000);
-    assert.equal(status(rename), 'Paused at 43%, continues from there. Waiting: "Cleanup Temporary Files" is running');
+    assert.equal(status(rename), 'Paused at 43%, continues from there. Waiting: "Clean up temporary files" is running');
     const move = CommandQueueManager.push(CommandNames.MoveArtist, { artistId: "2" } as never, "2");
-    assert.equal(status(move), 'Waiting: "Cleanup Temporary Files" is running');
+    assert.equal(status(move), 'Waiting: "Clean up temporary files" is running');
 });

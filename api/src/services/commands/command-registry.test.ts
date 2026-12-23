@@ -12,6 +12,7 @@ const dbModule = await import("../../database.js");
 dbModule.initDatabase();
 
 const {
+  commandTitle,
   findSystemTaskDefinitionByCommandName,
   getCommandDefinition,
   getCommandTypesForQueueCategory,
@@ -29,14 +30,25 @@ test("every scheduled task has a description and can be run now", () => {
   assert.deepEqual(scheduled.filter((task) => !task.canRunNow || !task.description).map((task) => task.id), []);
 });
 
+test("a task has one name: on the Tasks page, in a waiting reason and in the history", () => {
+  const nameOf = new Map(listSystemTasks().map((task) => [task.id, task.name]));
+  assert.equal(nameOf.get("check-upgrades"), getCommandDefinition("CheckUpgrades").name);
+  assert.equal(nameOf.get("backup-database"), "Back up database");
+  assert.equal(nameOf.get("monitoring-cycle"), "Refresh artists");
+  assert.equal(commandTitle("CheckUpgrades"), "Check upgrades");
+  assert.equal(commandTitle("ImportDownload", { type: "album" }), "Import album");
+  assert.equal(commandTitle("RescanFolders", { addNewArtists: true }), "Scan library");
+  assert.equal(commandTitle("ConfigPrune", { cleanupArtworkCache: true }), "Clean artwork cache");
+});
+
 test("command registry exposes canonical command and task metadata", () => {
   const healthCheck = getCommandDefinition("CheckHealth");
-  assert.equal(healthCheck.name, "Check Health");
+  assert.equal(healthCheck.name, "Check health");
   assert.equal(healthCheck.isTypeExclusive, true);
   assert.equal(healthCheck.requiresDiskAccess, false);
 
   const databaseBackup = getCommandDefinition("BackupDatabase");
-  assert.equal(databaseBackup.name, "Backup Database");
+  assert.equal(databaseBackup.name, "Back up database");
   assert.equal(databaseBackup.requiresDiskAccess, false, "a backup writes no library files, so imports go on");
   const retagArtist = getCommandDefinition("RetagArtist");
   assert.equal(retagArtist.requiresDiskAccess, false);

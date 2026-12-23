@@ -81,8 +81,8 @@ describe("CommandList retry eligibility", () => {
 
   it("shows the progress of a running task and why another one waits", () => {
     mockInFlightItems = [
-      { id: 1, type: "RetagArtist", description: "Retag", status: "started", progress: 40, startTime: 1 },
-      { id: 2, type: "MoveArtist", description: "Move", status: "queued", progress: 0, startTime: 1, statusMessage: 'Waiting: "Retag Artist" is running' },
+      { id: 1, type: "RetagArtist", name: "Retag artist", description: "Retag", status: "started", progress: 40, startTime: 1 },
+      { id: 2, type: "MoveArtist", name: "Move artist", description: "Move", status: "queued", progress: 0, startTime: 1, statusMessage: 'Waiting: "Retag artist" is running' },
     ];
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -92,7 +92,7 @@ describe("CommandList retry eligibility", () => {
     });
     expect(container.querySelector('section[aria-label="Running"] [role="progressbar"][aria-valuenow]')?.getAttribute("aria-valuenow")).toBe("0.4");
     const waiting = container.querySelector('section[aria-label="Waiting"]');
-    expect(waiting?.textContent).toContain('Waiting: "Retag Artist" is running');
+    expect(waiting?.textContent).toContain('Waiting: "Retag artist" is running');
     expect(waiting?.querySelector('[aria-valuenow]')).toBeNull();
   });
 
@@ -102,6 +102,7 @@ describe("CommandList retry eligibility", () => {
       {
         id: 101,
         type: "DownloadAlbum",
+        name: "Download album",
         status: "failed",
         error: "Provider timed out",
         description: "Bad Blood by Bastille",
@@ -112,9 +113,10 @@ describe("CommandList retry eligibility", () => {
       {
         id: 102,
         type: "DownloadMissing",
+        name: "Download missing",
         status: "failed",
         error: "Batch interrupted",
-        description: "Download Missing",
+        description: "Download missing",
         startTime: Date.now() - 8_000,
         endTime: Date.now() - 4_000,
         payload: {},
@@ -146,8 +148,8 @@ describe("CommandList retry eligibility", () => {
 
   it("describes a waiting task in a whole sentence, and not twice", () => {
     mockInFlightItems = [
-      { id: 1, type: "CheckUpgrades", status: "queued", description: "Scanning the library for quality upgrades" },
-      { id: 2, type: "RescanFolders", status: "queued", description: "Rescan folders" },
+      { id: 1, type: "CheckUpgrades", name: "Check upgrades", status: "queued", description: "Scanning the library for quality upgrades" },
+      { id: 2, type: "RescanFolders", name: "Rescan folders", status: "queued", description: "Rescan folders" },
     ];
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -157,7 +159,7 @@ describe("CommandList retry eligibility", () => {
         <FluentProvider theme={webLightTheme}><MemoryRouter><CommandList /></MemoryRouter></FluentProvider>,
       );
     });
-    expect(container.textContent).toContain("Check UpgradesScanning the library for quality upgrades");
+    expect(container.textContent).toContain("Check upgradesScanning the library for quality upgrades");
     expect(container.textContent?.match(/rescan folders/gi)).toHaveLength(1);
   });
 });

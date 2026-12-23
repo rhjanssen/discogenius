@@ -36,13 +36,6 @@ function isActiveJob(job: JobLike): boolean {
     return job?.status === "started";
 }
 
-function humanizeJobType(type: string): string {
-    return type
-        .replace(/_/g, " ")
-        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-        .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
 function normalizeDescription(description: string): string {
     return description
         .replace(/^Download(Album|Track|Video):\s*/i, "")
@@ -98,85 +91,6 @@ function pluralize(count: number, singular: string, plural = `${singular}s`): st
     return `${count} ${count === 1 ? singular : plural}`;
 }
 
-function getImportDownloadLabel(job: JobLike): string {
-    const payload = getJobPayload(job);
-    switch (payload?.type) {
-        case "album":
-            return "Import Album";
-        case "track":
-            return "Import Track";
-        case "video":
-            return "Import Video";
-        default:
-            return "Import Download";
-    }
-}
-
-export function formatJobType(job: JobLike): string {
-    if (!job) return "Unknown Job";
-
-    const type = job.type || "";
-
-    switch (type) {
-        case "DownloadAlbum":
-            return "Download Album";
-        case "DownloadTrack":
-            return "Download Track";
-        case "DownloadVideo":
-            return "Download Video";
-        case "ImportDownload":
-            return getImportDownloadLabel(job);
-        case "RefreshArtist":
-            return "Refresh Artist";
-        case "RefreshMetadata":
-            return "Refresh Metadata";
-        case "ApplyCuration":
-            return "Apply Curation";
-        case "ReplanAcquisition":
-            return "Replan Acquisition";
-        case "DownloadMissing":
-            return "Queue Downloads";
-        case "CheckUpgrades":
-            return "Check Upgrades";
-        case "Housekeeping":
-            return "Run Housekeeping";
-        case "RefreshAlbum":
-        case "ScanAlbum":
-            return "Refresh Album";
-        case "RescanFolders": {
-            const rescanPayload = getJobPayload(job);
-            return rescanPayload?.addNewArtists ? "Scan Library" : "Rescan Folders";
-        }
-        case "CurateArtist":
-            return "Curate Artist";
-        case "ConfigPrune":
-            if (getJobPayload(job)?.cleanupArtworkCache === true) return "Clean Artwork Cache";
-            return getJobPayload(job)?.refreshArtworkPreference === true
-                ? "Update Library Artwork"
-                : "Apply Metadata Settings";
-        case "MoveArtist":
-            return "Move Artist";
-        case "RenameArtist":
-            return "Rename Artist";
-        case "RenameFiles":
-        case "ApplyRenames":
-            return "Rename Files";
-        case "RetagArtist":
-            return "Retag Artist";
-        case "RetagFiles":
-        case "ApplyRetags":
-            return "Retag Files";
-        case "ConvertLossless":
-            return "Store Lossless as FLAC";
-        case "BackfillReplayGain":
-            return "Measure ReplayGain";
-        case "CheckFlacCompression":
-            return "Check FLAC Compression";
-        default:
-            return humanizeJobType(type);
-    }
-}
-
 export function formatJobDescription(job: JobLike): string {
     if (!job) return "";
 
@@ -230,7 +144,6 @@ export function formatJobDescription(job: JobLike): string {
             return detail || "Managed library task";
         }
         case "RefreshAlbum":
-        case "ScanAlbum":
             return title ? joinSubject(title, artist) : stripLabel("Album", desc);
         case "RefreshMetadata":
         case "ApplyCuration":
@@ -264,11 +177,9 @@ export function formatJobDescription(job: JobLike): string {
             return desc || "Moving tracked artist files";
         case "RenameArtist":
         case "RenameFiles":
-        case "ApplyRenames":
             return (job.status !== "queued" && desc) || "Applying the current library naming plan";
         case "RetagArtist":
         case "RetagFiles":
-        case "ApplyRetags":
             return (job.status !== "queued" && desc) || "Applying configured audio metadata tags";
         default:
             return desc;
@@ -320,14 +231,11 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
                 'RefreshMetadata',
                 'RescanFolders',
                 'RefreshAlbum',
-                'ScanAlbum',
                 'MoveArtist',
                 'RenameArtist',
                 'RenameFiles',
-                'ApplyRenames',
                 'RetagArtist',
                 'RetagFiles',
-                'ApplyRetags',
                 'ConvertLossless',
                 'BackfillReplayGain',
                 'CheckFlacCompression',
@@ -355,7 +263,7 @@ export function getActivityTypeIcon(job: any) {
         }
         return createElement(ArrowDownload24Regular, { style: iconStyle });
     }
-    if (type === 'RefreshArtist' || type === 'RefreshAlbum' || type === 'ScanAlbum') {
+    if (type === 'RefreshArtist' || type === 'RefreshAlbum') {
         return createElement(FolderSearch24Regular, { style: iconStyle });
     }
     if (type === 'RescanFolders') {
