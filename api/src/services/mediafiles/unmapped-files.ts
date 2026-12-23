@@ -2,7 +2,10 @@ import fs from "fs";
 import path from "path";
 import * as mm from "music-metadata";
 import { getConfigSection } from "../config/config.js";
+import { readFolderIdentity } from "./loose-file-labels.js";
+import { NO_CATALOG_RELEASE_REASON, ROOT_REVIEW_REASON } from "./library-scan-root-review.js";
 import { unicodeSpellings } from "./path-utils.js";
+import { ensureAlbumInCatalog } from "../metadata/album-hydration.js";
 import { isReleaseStatusIncluded } from "../metadata/musicbrainz-release-group-filter.js";
 
 /** A JSON array of strings or objects (name/format fields), or a plain string. */
@@ -43,16 +46,18 @@ import { RequestValidationError } from "../../utils/request-validation.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import {
+    describeFolder,
+    fillMissingTags,
     isAutoImportStatusAllowed,
-    parseFolderAlbumTitle,
     parseFolderMbid,
     planFolderAutoImport,
-    stripFolderMbidSuffix,
+    readTag,
     titleDistance,
     type AutoImportCandidateRelease,
     type AutoImportFile,
     type CandidateQuery,
     type FingerprintEvidence,
+    type FolderDescription,
     type FolderAutoImportPlan,
 } from "./folder-auto-import-plan.js";
 import { UnmappedFileRepository, type UnmappedFile } from "../../repositories/mediafiles/UnmappedFileRepository.js";
@@ -124,6 +129,11 @@ async function readEmbeddedMusicBrainzRecordingMbid(filePath: string): Promise<s
 
 /** Release groups the online lookup may add per folder, and how close their title must be. */
 const ONLINE_LOOKUP_MAX_GROUPS = 5;
+const ONLINE_LOOKUP_MAX_ARTISTS = 3;
+const TRACK_TITLE_EVIDENCE_MIN = 3;
+const TRACK_TITLE_EVIDENCE_SHARE = 0.8;
+const TRACK_TITLE_DISTANCE = 0.2;
+const ONLINE_LOOKUP_ARTIST_DISTANCE = 0.1;
 const ONLINE_LOOKUP_TITLE_DISTANCE = 0.25;
 
 type AutoImportAction =
@@ -724,13 +734,15 @@ export class UnmappedFilesService {
     }
 
     /**
-     * Re-evaluate existing non-ignored unmapped files whose file size/mtime
-     * changed or whose artist catalog was updated since the last check.
+     * Evaluate the non-ignored unmapped files a scan just found, and those whose
+     * file size/mtime changed or whose artist catalog was updated since.
      * Matching folders queue ImportUnmappedFiles (rename + retag); non-matching
      * folders update their reason, file_size, file_mtime_ms, and updated_at.
      */
     async recheckExistingUnmappedFiles(options?: {
         artistIds?: readonly string[];
+        /** Look artists that are not in the catalog up on MusicBrainz (Lidarr AddNewArtists). */
+        addNewArtists?: boolean;
     }): Promise<{ checkedFolders: number; skippedFolders: number; queuedFiles: number; updatedFolders: number }> {
         const allRows = this.repository.findAll().filter((row) => !row.ignored);
         const artistFilter = options?.artistIds?.length
@@ -776,7 +788,7 @@ export class UnmappedFilesService {
                     continue;
                 }
                 statsById.set(file.id, stats);
-                if (!isUnmappedFileCheckCurrent({
+                if (SCAN_REASONS.has(file.reason ?? "") || !isUnmappedFileCheckCurrent({
                     fileSize: file.file_size,
                     fileMtimeMs: file.file_mtime_ms ?? null,
                     updatedAt: file.updated_at ?? null,
@@ -795,7 +807,8 @@ export class UnmappedFilesService {
             }
 
             checkedFolders++;
-            const planned = await this.planAutoImportForFolder(anchor, { writeCatalog: true });
+            const planned = await this.planAutoImportForFolder(anchor, { writeCatalog: true, addNewArtists: options?.addNewArtists });
+            planned.plan = withoutOwnedTracks(planned.plan);
             const queued = await this.autoImportFolderGroup(anchor, planned);
             if (queued > 0) {
                 queuedFiles += queued;
@@ -842,7 +855,9 @@ export class UnmappedFilesService {
 
         const plan = result.plan;
         const sortedIds = plan.mappings.map((mapping) => mapping.unmappedFileId).sort((left, right) => left - right);
-        await withSqliteWriteGate(() =>
+        await withSqliteWriteGate(() => {
+            const update = db.prepare("UPDATE UnmappedFiles SET reason = ? WHERE id = ?");
+            for (const id of sortedIds) update.run(IMPORT_QUEUED_REASON, id);
             CommandQueueManager.push(
                 CommandNames.ImportUnmappedFiles,
                 {
@@ -852,8 +867,8 @@ export class UnmappedFilesService {
                     description: `Auto-importing ${plan.mappings.length} file${plan.mappings.length === 1 ? "" : "s"}`,
                 },
                 `canonical-unmapped-import:${plan.libraryId}:${plan.editionId}:${sortedIds.join(",")}`,
-            ),
-         "unmapped:write");
+            );
+        }, "unmapped:write");
         return plan.mappings.length;
     }
 
@@ -908,18 +923,41 @@ export class UnmappedFilesService {
     }
 
     /**
-     * ADR-13 step 2b: ask the active catalog source (local MusicBrainz mirror or
-     * the public service) for the artist's release groups and add those whose
-     * title is close to the album tag but are not in the catalog yet. Returns
+     * ADR-13 step 2b: look the folder's release group up in the active catalog
+     * source. An artist that is not in the catalog is only added when asked.
+     */
+    private async addReleaseGroupsOfFolder(folder: FolderDescription, addNewArtists: boolean): Promise<number> {
+        const knownArtist = folder.artistMbid && isArtistInCatalog(folder.artistMbid) ? folder.artistMbid : artistMbidForName(folder.artistName);
+        if (!knownArtist && !addNewArtists) return 0;
+        const artistMbid = knownArtist ?? folder.artistMbid;
+        if (artistMbid && folder.releaseGroupMbid && !isReleaseGroupInCatalog(folder.releaseGroupMbid)) {
+            await ensureAlbumInCatalog(folder.releaseGroupMbid);
+            if (isReleaseGroupInCatalog(folder.releaseGroupMbid)) return 1;
+        }
+        if (!folder.album) return 0;
+        const artistMbids = artistMbid ? [artistMbid] : await findArtistMbidsOnline(folder.artistName);
+        for (const mbid of artistMbids) {
+            const added = await this.addMissingReleaseGroupsFromCatalogSource(mbid, folder.album);
+            if (added === 0) continue;
+            // An album payload names its artist by MBID only.
+            if (!knownArtist) await (await import("../metadata/servarr-metadata.js")).servarrMetadata.syncArtist(mbid);
+            return added;
+        }
+        return 0;
+    }
+
+    /**
+     * Ask the active catalog source (local MusicBrainz mirror or the public
+     * service) for the artist's release groups and add those whose title is
+     * close to the album tag but are not in the catalog yet. Returns
      * the number added. Catalog metadata only; no library files change.
      */
     async addMissingReleaseGroupsFromCatalogSource(artistMbid: string, album: string): Promise<number> {
         try {
             const { catalogProviderRegistry } = await import("../catalog/index.js");
             const groups = await catalogProviderRegistry.getActive().getArtistReleaseGroups(artistMbid);
-            const known = new Set((db.prepare("SELECT lower(mbid) AS mbid FROM Albums WHERE mbid IS NOT NULL").all() as Array<{ mbid: string }>).map((row) => row.mbid));
             const missing = groups
-                .filter((group) => group.mbid && !known.has(group.mbid.toLowerCase()) && titleDistance(album, group.title) <= ONLINE_LOOKUP_TITLE_DISTANCE)
+                .filter((group) => group.mbid && titleDistance(album, group.title) <= ONLINE_LOOKUP_TITLE_DISTANCE && !isReleaseGroupInCatalog(group.mbid))
                 .sort((a, b) => titleDistance(album, a.title) - titleDistance(album, b.title))
                 .slice(0, ONLINE_LOOKUP_MAX_GROUPS);
             if (missing.length === 0) return 0;
@@ -946,7 +984,7 @@ export class UnmappedFilesService {
      */
     async planAutoImportForFolder(
         anchorFile: UnmappedFile,
-        options: { writeCatalog?: boolean } = {},
+        options: { writeCatalog?: boolean; addNewArtists?: boolean } = {},
     ): Promise<{ files: UnmappedFile[]; plan: FolderAutoImportPlan }> {
         const folder = path.dirname(anchorFile.file_path);
         const siblings = (db.prepare(`
@@ -958,6 +996,7 @@ export class UnmappedFilesService {
 
         const libraries = this.listManualImportLibraries().map((library) => ({ id: library.id, rootPath: library.rootPath }));
         const autoFiles: AutoImportFile[] = [];
+        const rootPath = libraryRootPathFor(anchorFile.file_path, libraries);
         for (const file of files) {
             const identity = await this.readTags(file.file_path);
             const storedDuration = file.duration != null && file.duration > 0 ? file.duration : null;
@@ -975,31 +1014,37 @@ export class UnmappedFilesService {
         // ADR-13 identification order: own catalog by tags (step 1-2), then an
         // online MusicBrainz lookup that adds a missing release group to the
         // catalog, then AcoustID fingerprints when Lidarr's ShouldFingerprint says so.
-        let lastQuery: CandidateQuery | null = null;
-        const albumSegment = path.basename(folder);
-        const parentSegment = path.basename(path.dirname(folder));
-        const folderReleaseMbid = parseFolderMbid(albumSegment);
-        const folderArtistMbid = parseFolderMbid(parentSegment) ?? (!folderReleaseMbid ? parseFolderMbid(folder) : null);
-        const folderArtistName = folderArtistMbid ? stripFolderMbidSuffix(parentSegment) : null;
-        const folderAlbumTitle = folderReleaseMbid ? parseFolderAlbumTitle(albumSegment) : null;
+        const folderReleaseMbid = parseFolderMbid(path.basename(folder));
+        const folderArtistMbid = parseFolderMbid(path.basename(path.dirname(folder)))
+            ?? (!folderReleaseMbid ? parseFolderMbid(folder) : null);
+        const albumIsFolderName = autoFiles.every((file) => readTag(file.tags, "album") === null);
+        if (rootPath) {
+            const filled = fillMissingTags(
+                files.map((file, index) => ({ fileName: file.filename, tags: autoFiles[index].tags })),
+                readFolderIdentity(folder, rootPath),
+            );
+            filled.forEach((tags, index) => { autoFiles[index].tags = tags; });
+        }
         const decide = (fingerprints?: FingerprintEvidence) => planFolderAutoImport({
             files: autoFiles,
             libraries,
             findRelease: (releaseMbid) => this.getCanonicalImportRelease(releaseMbid),
-            findCandidates: (query) => { lastQuery = query; return this.findCatalogCandidates(query); },
+            findCandidates: (query) => this.findCatalogCandidates(query),
             folderArtistMbid,
-            folderArtistName,
             folderReleaseMbid,
-            folderAlbumTitle,
             fingerprints,
         });
         let plan = decide();
-        const query = lastQuery as CandidateQuery | null;
-        if (plan.decision === "review" && plan.needsEvidence === "online" && options.writeCatalog !== false && query?.album) {
-            const artistMbid = query.artistMbid ?? artistMbidForName(query.artistName);
-            if (artistMbid) {
-                const added = await this.addMissingReleaseGroupsFromCatalogSource(artistMbid, query.album);
-                if (added > 0) plan = decide();
+        if (plan.decision === "review" && plan.needsEvidence === "online" && options.writeCatalog !== false) {
+            const added = await this.addReleaseGroupsOfFolder(describeFolder(autoFiles, folderArtistMbid), options.addNewArtists === true);
+            if (added > 0) plan = decide();
+        }
+        if (plan.decision === "review" && plan.needsEvidence === "online" && albumIsFolderName) {
+            const { artistMbid, artistName } = describeFolder(autoFiles, folderArtistMbid);
+            const album = findAlbumByTrackTitles(artistMbid ?? artistMbidForName(artistName), autoFiles.map((file) => readTag(file.tags, "title")));
+            if (album) {
+                for (const file of autoFiles) file.tags = { ...file.tags, album };
+                plan = decide();
             }
         }
         // Lidarr ShouldFingerprint (distance > 0.15, extra or missing tracks, worst track > 0.40) decides inside the planner.
@@ -1137,6 +1182,68 @@ export function libraryRootPathFor(filePath: string, libraries: Array<{ rootPath
     return best;
 }
 
+/** Reasons a scan gives a file it only registered. The folder it is in still has to be evaluated. */
+const SCAN_REASONS = new Set([ROOT_REVIEW_REASON, NO_CATALOG_RELEASE_REASON]);
+const IMPORT_QUEUED_REASON = "Auto-import: identified, import queued";
+
+/** A scan never replaces a file the library already has; a person can, on the Unmapped page. */
+function withoutOwnedTracks(plan: FolderAutoImportPlan): FolderAutoImportPlan {
+    if (plan.decision !== "import") return plan;
+    const owned = db.prepare("SELECT 1 FROM TrackFiles WHERE library_id = ? AND track_id = ? AND file_type = 'track' LIMIT 1");
+    const mappings = plan.mappings.filter((mapping) => owned.get(plan.libraryId, mapping.trackId) === undefined);
+    return mappings.length > 0
+        ? { ...plan, mappings }
+        : { decision: "review", reason: "The library already has these tracks" };
+}
+
+function isArtistInCatalog(mbid: string): boolean {
+    return db.prepare("SELECT 1 FROM ArtistMetadata WHERE mbid = ?").get(mbid) !== undefined;
+}
+
+function isReleaseGroupInCatalog(mbid: string): boolean {
+    return db.prepare("SELECT 1 FROM AlbumEditions WHERE release_group_mbid = ? LIMIT 1").get(mbid) !== undefined;
+}
+
+/**
+ * The one album of the artist that has the folder's titles, for a folder whose
+ * name does not say ("OPH pt2"). Null when too few titles tell, or two albums fit.
+ */
+function findAlbumByTrackTitles(artistMbid: string | null, titles: Array<string | null>): string | null {
+    const named = titles.filter((title): title is string => Boolean(title));
+    if (!artistMbid || named.length < TRACK_TITLE_EVIDENCE_MIN || named.length !== titles.length) return null;
+    const rows = db.prepare(`
+        SELECT edition.id, album.id AS albumId, album.title AS album, track.title
+        FROM AlbumEditions edition
+        JOIN Albums album ON album.id = edition.release_group_id
+        JOIN Tracks track ON track.album_edition_id = edition.id
+        WHERE edition.artist_mbid = ? AND edition.track_count BETWEEN ? AND ?
+    `).all(artistMbid, named.length, Math.floor(named.length / TRACK_TITLE_EVIDENCE_SHARE)) as Array<{ id: number; albumId: number; album: string; title: string }>;
+    const editions = new Map<number, { albumId: number; album: string; titles: string[] }>();
+    for (const row of rows) {
+        const edition = editions.get(row.id) ?? { albumId: row.albumId, album: row.album, titles: [] };
+        edition.titles.push(row.title);
+        editions.set(row.id, edition);
+    }
+    const fitting = [...editions.values()].filter((edition) =>
+        named.filter((title) => edition.titles.some((track) => titleDistance(title, track) <= TRACK_TITLE_DISTANCE)).length
+            >= named.length * TRACK_TITLE_EVIDENCE_SHARE);
+    return new Set(fitting.map((edition) => edition.albumId)).size === 1 ? fitting[0].album : null;
+}
+
+/** Artists of the active catalog source with this very name; the album decides between namesakes. */
+async function findArtistMbidsOnline(name: string | null): Promise<string[]> {
+    if (!name) return [];
+    try {
+        const { catalogProviderRegistry } = await import("../catalog/index.js");
+        const { artists } = await catalogProviderRegistry.getActive().search(name, { limit: 10, artistsOnly: true });
+        return artists.filter((artist) => titleDistance(name, artist.artistname) <= ONLINE_LOOKUP_ARTIST_DISTANCE)
+            .map((artist) => artist.id).slice(0, ONLINE_LOOKUP_MAX_ARTISTS);
+    } catch (error) {
+        console.warn(`[AutoImport] Artist search for "${name}" failed:`, error);
+        return [];
+    }
+}
+
 function artistMbidForName(name: string | null): string | null {
     if (!name) return null;
     const row = db.prepare(`
@@ -1166,6 +1273,7 @@ async function readIdentityTags(filePath: string): Promise<PlanningIdentity> {
         put("ALBUMARTIST", common.albumartist);
         put("ARTIST", common.artist);
         put("MUSICBRAINZ_ALBUMARTISTID", common.musicbrainz_albumartistid?.[0]);
+        put("MUSICBRAINZ_RELEASEGROUPID", common.musicbrainz_releasegroupid);
         put("DATE", common.year);
         put("ORIGINALYEAR", common.originalyear);
         put("RELEASECOUNTRY", common.releasecountry);

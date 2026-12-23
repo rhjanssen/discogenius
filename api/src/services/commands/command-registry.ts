@@ -538,7 +538,7 @@ const SYSTEM_TASK_DEFINITIONS: SystemTaskDefinition[] = ([
     category: "monitoring",
     riskLevel: "medium",
     visibleInSystemTasks: false,
-    run: () => queueRescanFoldersPass({ trigger: CommandTrigger.Manual, fullProcessing: false, filter: "known" }),
+    run: () => queueRescanFoldersPass({ trigger: CommandTrigger.Manual, filter: "known" }),
   },
   {
     id: "housekeeping",

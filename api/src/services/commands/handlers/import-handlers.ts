@@ -2,9 +2,13 @@ import { FollowedArtistsImportService } from "../../providers/followed-artists-i
 import { CanonicalManualImportService } from "../../mediafiles/canonical-manual-import-service.js";
 import { CanonicalManualVideoImportService } from "../../mediafiles/canonical-manual-video-import-service.js";
 import { ManualImportService } from "../../mediafiles/manual-import-service.js";
+import { DiskScanService } from "../../mediafiles/library-scan.js";
 import { losslessStorageEnabled } from "../../mediafiles/lossless-flac-encoder.js";
 import { storeImportedFilesAsFlac } from "../../mediafiles/lossless-library-conversion.js";
-import { db } from "../../../database.js";
+import { db, withSqliteWriteGate } from "../../../database.js";
+import { getConfigSection } from "../../config/config.js";
+import { queueArtistIntake } from "../../music/artist-workflow.js";
+import { syncLibraryArtistMonitoring } from "../../music/managed-artists.js";
 import { appEvents, AppEvent } from "../app-events.js";
 import type { CommandHandler } from "./handler-context.js";
 
@@ -56,6 +60,17 @@ export const handleImportProviderArtists: CommandHandler<"ImportProviderArtists"
     ctx.updateCommandDescription(job, { progress: 100, description: summary.message });
 };
 
+function artistOfEdition(libraryId: number, editionId: number): { mbid: string; name: string; inLibrary: number } | undefined {
+    return db.prepare(`
+        SELECT artist.mbid, artist.name,
+               EXISTS (SELECT 1 FROM LibraryArtists member WHERE member.library_id = ? AND member.artist_metadata_id = artist.id) AS inLibrary
+        FROM AlbumEditions edition
+        JOIN Albums album ON album.id = edition.release_group_id
+        JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
+        WHERE edition.id = ?
+    `).get(libraryId, editionId) as { mbid: string; name: string; inLibrary: number } | undefined;
+}
+
 export const handleImportUnmappedFiles: CommandHandler<"ImportUnmappedFiles"> = async (job, ctx) => {
     const items = Array.isArray(job.payload.items) ? job.payload.items : [];
     const canonical = job.payload.canonical;
@@ -82,6 +97,7 @@ export const handleImportUnmappedFiles: CommandHandler<"ImportUnmappedFiles"> = 
 
     const legacyImporter = (legacyItems: Array<{ id: number; providerId: string }>, options?: { libraryRootPath?: string; forceCanonicalTags?: boolean; onImportedFiles?: (files: Record<string, number>) => void | Promise<void> }) =>
         new ManualImportService().bulkImportUnmapped(legacyItems, options);
+    const artist = canonical ? artistOfEdition(canonical.libraryId, canonical.editionId) : undefined;
     const summary = canonical
         ? await new CanonicalManualImportService(
             db,
@@ -95,6 +111,14 @@ export const handleImportUnmappedFiles: CommandHandler<"ImportUnmappedFiles"> = 
             legacyImporter,
         ).import(canonicalVideo!);
 
+    if (artist && !artist.inLibrary && summary.imported > 0) {
+        const follow = getConfigSection("monitoring").monitor_new_artists;
+        await withSqliteWriteGate(() => {
+            if (follow) syncLibraryArtistMonitoring(artist.mbid, true);
+            queueArtistIntake({ artistId: artist.mbid, artistName: artist.name, monitored: follow });
+        }, "manual-import:new-artist");
+    }
+
     let storedAsFlac = 0;
     if (canonical && losslessStorageEnabled()) {
         const reported = summary.importedFileIds;
@@ -104,6 +128,9 @@ export const handleImportUnmappedFiles: CommandHandler<"ImportUnmappedFiles"> = 
             { role: "import", commandId: job.id, reason: "store manual import as FLAC" },
         );
     }
+
+    // The folder also gets the covers and NFO files a download gets.
+    if (artist && summary.imported > 0) await DiskScanService.fillMissingMetadataFiles(artist.mbid);
 
     // Report what actually happened, not a blanket success — a silent no-op
     // (nothing resolved, all duplicates) must be visible in the activity log.

@@ -25,11 +25,6 @@ export interface LocalGroup {
     status: "queued" | "imported" | "manual_required";
 }
 
-export interface ImportCandidate {
-    group: LocalGroup;
-    matches: ProviderMatch[];
-}
-
 /**
  * rejection classification.
  * - permanent: Cannot be resolved without user intervention (e.g., duplicate file, wrong format)
@@ -60,22 +55,4 @@ export interface ProviderMatch {
     /** structured rejection reasons with permanent/temporary classification */
     typedRejections?: ImportRejection[];
     conflictPath?: string | null;
-}
-
-export interface AutoImportedGroupSummary {
-    folderName: string;
-    groupPath: string;
-    artistId: string;
-    artistName: string;
-    albumId: string | null;
-    albumTitle: string;
-    itemType: "album" | "video";
-}
-
-export interface RootFolderImportProgressEvent {
-    message: string;
-    currentFileNum: number;
-    totalFiles: number;
-    currentGroupNum: number;
-    totalGroups: number;
 }

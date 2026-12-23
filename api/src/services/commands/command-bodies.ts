@@ -117,7 +117,6 @@ export interface ScanWorkCheckpoint {
   result: { artists: number; orphansRemoved: number; filesIndexed: number; filesUpdated: number;
     downloadFlagsReset: number; unmappedOrphans: number };
   cleanupDone: boolean;
-  discovery?: import("../mediafiles/library-scan.js").DiscoveryResult;
   /** Phases summed over every settled work unit (excludes continuation waits). */
   phaseTimings?: import("./phase-timer.js").PhaseTimings;
 }
@@ -210,7 +209,6 @@ export interface CommandBodyCommon {
   skipCuration?: boolean;
   skipMetadataBackfill?: boolean;
   trackUnmappedFiles?: boolean;
-  fullProcessing?: boolean;
   addNewArtists?: boolean;
   applyAll?: boolean;
   expectedArtists?: number;
@@ -349,10 +347,8 @@ export interface RescanFoldersCommand extends CommandBodyCommon {
    * artist refresh is `matched`. Omitted defaults in the handler.
    */
   filter?: "none" | "known" | "matched";
-  // Library-wide scan options
+  /** Look folders of artists that are not in the catalog up on MusicBrainz (Lidarr AddNewArtists). */
   addNewArtists?: boolean;
-  monitorArtist?: boolean;
-  fullProcessing?: boolean;
   monitoringCycle?: MonitoringPassWorkflowValue;
 }
 
