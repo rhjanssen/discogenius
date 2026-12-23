@@ -1,11 +1,12 @@
 import fs from "fs";
 import path from "path";
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 
 import { CONFIG_DIR } from "../services/config/config.js";
 import {
   normalizeMediaCoverEntityId,
 } from "../services/metadata/media-cover-service.js";
+import { fetchMissingCover, type OnDemandCover } from "../services/metadata/media-cover-on-demand.js";
 
 const router = Router();
 const MEDIA_COVER_ROOT = path.resolve(CONFIG_DIR, "media-cover");
@@ -105,7 +106,7 @@ function resolveUiMediaCoverProxyFilePath(folder: string, filename: string): str
 /**
  * Serve display proxies for every scope, including aspect-preserving video art.
  */
-function sendMediaCover(req: any, res: any, filePath: string): void {
+function sendMediaCover(req: Request, res: Response, filePath: string): void {
   // Revisioned URLs are content-addressed and can be immutable. Stable aliases
   // must revalidate: refresh can replace their bytes, and marking `/cover.jpg`
   // immutable left browsers showing a corrected video's old thumbnail for a
@@ -125,64 +126,31 @@ function sendMediaCover(req: any, res: any, filePath: string): void {
   });
 }
 
-router.get("/Albums/:albumId/:filename", async (req, res) => {
-  const albumId = normalizeMediaCoverEntityId(req.params.albumId);
-  const albumFolder = albumId ? mediaCoverFolder("Albums", albumId) : null;
-  if (!albumId || !albumFolder) {
-    return res.status(400).end();
-  }
-  const filename = String(req.params.filename || "");
-  const filePath = resolveUiMediaCoverProxyFilePath(albumFolder, filename);
+const coverTypeOf = (filename: string) => path.basename(filename).match(/^(.+?)(?:-\d+)?\.[a-z0-9]+$/i)?.[1].toLowerCase() ?? "";
 
-  if (!filePath) {
-    return res.status(404).end();
-  }
-  return sendMediaCover(req, res, filePath);
-});
+function serveCovers(entity: OnDemandCover["entity"], folderName: string | null) {
+  return async (req: Request, res: Response) => {
+    const id = normalizeMediaCoverEntityId(String(req.params.id));
+    const folder = id ? mediaCoverFolder(...(folderName ? [folderName, id] : [id])) : null;
+    if (!id || !folder) return res.status(400).end();
 
-router.get("/AlbumEditions/:editionId/:filename", async (req, res) => {
-  const editionId = normalizeMediaCoverEntityId(req.params.editionId);
-  const editionFolder = editionId ? mediaCoverFolder("AlbumEditions", editionId) : null;
-  if (!editionId || !editionFolder) {
-    return res.status(400).end();
-  }
-  const filename = String(req.params.filename || "");
-  const filePath = resolveUiMediaCoverProxyFilePath(editionFolder, filename);
+    const filename = String(req.params.filename || "");
+    let filePath = resolveUiMediaCoverProxyFilePath(folder, filename);
+    if (!filePath) {
+      await fetchMissingCover({ entity, id, coverType: coverTypeOf(filename) });
+      filePath = resolveUiMediaCoverProxyFilePath(folder, filename);
+    }
+    if (!filePath) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(404).end();
+    }
+    return sendMediaCover(req, res, filePath);
+  };
+}
 
-  if (!filePath) {
-    return res.status(404).end();
-  }
-  return sendMediaCover(req, res, filePath);
-});
-
-router.get("/Videos/:videoId/:filename", async (req, res) => {
-  const videoId = normalizeMediaCoverEntityId(req.params.videoId);
-  const videoFolder = videoId ? mediaCoverFolder("Videos", videoId) : null;
-  if (!videoId || !videoFolder) {
-    return res.status(400).end();
-  }
-  const filename = String(req.params.filename || "");
-  const filePath = resolveUiMediaCoverProxyFilePath(videoFolder, filename);
-
-  if (!filePath) {
-    return res.status(404).end();
-  }
-  return sendMediaCover(req, res, filePath);
-});
-
-router.get("/:artistId/:filename", async (req, res) => {
-  const artistId = normalizeMediaCoverEntityId(req.params.artistId);
-  const artistFolder = artistId ? mediaCoverFolder(artistId) : null;
-  if (!artistId || !artistFolder) {
-    return res.status(400).end();
-  }
-  const filename = String(req.params.filename || "");
-  const filePath = resolveUiMediaCoverProxyFilePath(artistFolder, filename);
-
-  if (!filePath) {
-    return res.status(404).end();
-  }
-  return sendMediaCover(req, res, filePath);
-});
+router.get("/Albums/:id/:filename", serveCovers("Album", "Albums"));
+router.get("/AlbumEditions/:id/:filename", serveCovers("Edition", "AlbumEditions"));
+router.get("/Videos/:id/:filename", serveCovers("Video", "Videos"));
+router.get("/:id/:filename", serveCovers("Artist", null));
 
 export default router;
