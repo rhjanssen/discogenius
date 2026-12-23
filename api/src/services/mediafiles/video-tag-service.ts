@@ -138,7 +138,7 @@ export class VideoTagService {
         provider_item.provider_url,
         file.quality,
         COALESCE(recording.title, provider_item.title) AS title,
-        COALESCE(recording.release_date, edition.date, provider_item.release_date) AS release_date,
+        CAST(COALESCE(recording.release_date, edition.date, provider_item.release_date) AS TEXT) AS release_date,
         COALESCE(recording.copyright, provider_item.copyright) AS copyright,
         COALESCE(artist.name, artist_metadata.name) AS artist_name,
         COALESCE(file.canonical_artist_mbid, artist.mbid, artist_metadata.mbid) AS artist_mbid,

@@ -292,6 +292,16 @@ export function isYouTubeMusicVideoType(videoType: string | null | undefined): b
   return true;
 }
 
+/** Channels upload "Dire Straits - Skateaway"; the catalogue title is "Skateaway". */
+function withoutArtistPrefix(title: string, artists: ProviderArtist[]): string {
+  const separator = title.match(/\s+[-–—]\s+/u);
+  if (separator?.index === undefined) return title;
+  const prefix = title.slice(0, separator.index).trim().toLowerCase();
+  return artists.some((artist) => artist.name.trim().toLowerCase() === prefix)
+    ? title.slice(separator.index + separator[0].length).trim() || title
+    : title;
+}
+
 export function mapYouTubeMusicVideo(rawValue: unknown, fallbackArtist?: ProviderArtist): ProviderVideo {
   const raw = record(rawValue);
   const videoDetails = record(raw.videoDetails);
@@ -304,7 +314,7 @@ export function mapYouTubeMusicVideo(rawValue: unknown, fallbackArtist?: Provide
   const probedHeight = maxHeightFromStreamingData(raw);
   return {
     providerId,
-    title: text(merged.title, merged.name, videoDetails.title) || "Untitled YouTube video",
+    title: withoutArtistPrefix(text(merged.title, merged.name, videoDetails.title), artists) || "Untitled YouTube video",
     artist: artists[0],
     artists,
     duration: durationSeconds(merged) || durationSeconds(videoDetails) || null,

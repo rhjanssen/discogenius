@@ -121,7 +121,7 @@ function loadVideoForNfo(provider: string, providerId: string): VideoNfoRow | un
     return db.prepare(`
         SELECT
             COALESCE(recording.title, item.title) AS title,
-            COALESCE(recording.release_date, item.release_date) AS release_date,
+            CAST(COALESCE(recording.release_date, item.release_date) AS TEXT) AS release_date,
             recording.credits,
             recording.mbid AS recording_mbid,
             artist.name AS artist_name,

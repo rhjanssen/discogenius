@@ -28,6 +28,7 @@ function readyProbe() {
 function stubYouTubeProvider(options: {
   searchCalls?: string[];
   videoFetches?: string[];
+  emptyChannels?: string[];
 }): YouTubeVideoCatalogProvider {
   const searchCalls = options.searchCalls ?? [];
   const videoFetches = options.videoFetches ?? [];
@@ -45,6 +46,7 @@ function stubYouTubeProvider(options: {
     },
     getArtistVideos: async (id) => {
       videoFetches.push(String(id));
+      if (options.emptyChannels?.includes(String(id))) return [];
       return [{
         providerId: WATCH_ID,
         title: "Pompeii (Official Music Video)",
@@ -68,7 +70,8 @@ beforeEach(() => {
   dbModule.db.prepare("DELETE FROM ProviderArtistMatches").run();
   dbModule.db.prepare("DELETE FROM ProviderItems").run();
   dbModule.db.prepare("DELETE FROM LibraryArtists").run();
-  dbModule.db.prepare("DELETE FROM Recordings").run();  dbModule.db.prepare("DELETE FROM ArtistMetadata").run();
+  dbModule.db.prepare("DELETE FROM Recordings").run();
+  dbModule.db.prepare("DELETE FROM ArtistMetadata").run();
   dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
     .run(ARTIST_MBID, "Bastille");
 });
@@ -123,6 +126,23 @@ test("YouTube catalog ingest uses an MB artist channel URL without searching", a
 
   assert.equal(searchCalls.length, 0);
   assert.deepEqual(videoFetches, [YOUTUBE_CHANNEL]);
+});
+
+test("YouTube catalog ingest tries the next linked channel when one has no videos", async () => {
+  dbModule.db.prepare("UPDATE ArtistMetadata SET links = ? WHERE mbid = ?").run(JSON.stringify([
+    { type: "youtube", target: "https://www.youtube.com/channel/UCc4o6gJBS8VQto3ZR5Z_wcw" },
+    { type: "youtube", target: `https://www.youtube.com/channel/${YOUTUBE_CHANNEL}` },
+    { type: "youtube music", target: `https://music.youtube.com/channel/${YOUTUBE_CHANNEL}` },
+  ]), ARTIST_MBID);
+
+  const videoFetches: string[] = [];
+  const count = await catalog.syncYouTubeVideoCatalogForArtist("artist-1", ARTIST_MBID, {
+    probeCapabilities: async () => readyProbe(),
+    getProvider: () => stubYouTubeProvider({ videoFetches, emptyChannels: ["UCc4o6gJBS8VQto3ZR5Z_wcw"] }),
+  });
+
+  assert.equal(count, 1);
+  assert.deepEqual(videoFetches, ["UCc4o6gJBS8VQto3ZR5Z_wcw", YOUTUBE_CHANNEL]);
 });
 
 test("sparse provider videos inherit a unique nearby YouTube cut identity", async () => {

@@ -79,6 +79,15 @@ test("YouTube Music origin artwork requests uncapped Google and max-res video so
   );
 });
 
+test("YouTube video title drops the artist name it starts with, and no other prefix", () => {
+  const title = (value: string) => mapYouTubeMusicVideo({
+    videoId: "vcwl-Q7pAtY", title: value, artists: [{ name: "Dire Straits", id: "UCA37MBUzQgLbUHoUQgl-p0g" }],
+  }).title;
+  assert.equal(title("Dire Straits - Skateaway"), "Skateaway");
+  assert.equal(title("Dire Straits – Lions (Chorus, 14.10.1978)"), "Lions (Chorus, 14.10.1978)");
+  assert.equal(title("Local Hero - Wild Theme"), "Local Hero - Wild Theme");
+});
+
 test("YouTube video cover is the watch-id still, not a related-video thumbnail", () => {
   const mapped = mapYouTubeMusicVideo({
     videoId: "08AUS7lfXCU",

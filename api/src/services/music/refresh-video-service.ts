@@ -952,7 +952,8 @@ function ensureProviderVideoRecording(input: {
             return finish(input.existingRecordingId);
         }
         const existing = db.prepare(`
-            SELECT id, title, length_ms, mbid, youtube_video_id, video_variant, release_date
+            SELECT id, title, length_ms, mbid, youtube_video_id, video_variant,
+                   CAST(release_date AS TEXT) AS release_date
             FROM Recordings
             WHERE id = ? AND is_video = 1
         `).get(input.existingRecordingId) as {
@@ -1341,7 +1342,7 @@ function findVideoRecordingIdByTitle(
           r.title,
           r.length_ms,
           r.video_variant,
-          r.release_date,
+          CAST(r.release_date AS TEXT) AS release_date,
           r.mbid,
           r.youtube_video_id
         FROM Recordings r
