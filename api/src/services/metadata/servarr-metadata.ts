@@ -681,9 +681,9 @@ export class ServarrMetadataService {
     // to identical values. This is the throughput fix for re-refreshes: an
     // unchanged artist costs one hash + one indexed read, not hundreds of upserts.
     const contentHash = computeContentHash(artist);
-    const existingHash = (db.prepare("SELECT content_hash FROM ArtistMetadata WHERE mbid = ?")
-      .get(artist.id) as { content_hash?: string | null } | undefined)?.content_hash ?? null;
-    if (existingHash && existingHash === contentHash) {
+    const existing = db.prepare("SELECT name, content_hash FROM ArtistMetadata WHERE mbid = ?")
+      .get(artist.id) as { name: string; content_hash: string | null } | undefined;
+    if (existing?.content_hash === contentHash) {
       return artist;
     }
 
@@ -750,6 +750,7 @@ export class ServarrMetadataService {
         JSON.stringify(raw.artistaliases ?? raw.aliases ?? []),
         JSON.stringify(raw.oldids ?? raw.oldIds ?? []),
       );
+      if (existing?.name === artist.id) MusicBrainzArtistCreditService.nameArtistCredits(artist.id);
 
       // The artist payload carries only summary album entries (no images, links,
       // genres, or full release detail). On conflict, update only the shallow
@@ -890,6 +891,8 @@ export class ServarrMetadataService {
    */
   private async reconcileReleaseGroupDetail(releaseGroupMbid: string, artistMbid: string, detail: LidarrReleaseGroupDetail): Promise<void> {
     const ownerArtistMbid = String(detail.artistid || detail.artistId || artistMbid).trim();
+    const ownerArtistName = detail.artists?.find((artist) => artist.id === ownerArtistMbid)?.artistname
+      || detail.ArtistCredits?.find((credit) => credit.artistId === ownerArtistMbid)?.artistName;
     const releases = (detail.Releases || []).map(release => ({
       ...release, Tracks: normalizeEditionTracks(release.Id, release.Tracks),
     }));
@@ -910,11 +913,12 @@ export class ServarrMetadataService {
     const existing = db.prepare(`
       SELECT
         rg.content_hash AS contentHash,
-        EXISTS(SELECT 1 FROM AlbumEditions ar WHERE ar.release_group_mbid = rg.mbid) AS hasReleases
+        EXISTS(SELECT 1 FROM AlbumEditions ar WHERE ar.release_group_mbid = rg.mbid) AS hasReleases,
+        EXISTS(SELECT 1 FROM ArtistMetadata owner WHERE owner.mbid = ? AND owner.name = owner.mbid) AS ownerUnnamed
       FROM Albums rg
       WHERE rg.mbid = ?
-    `).get(releaseGroupMbid) as { contentHash?: string | null; hasReleases?: number } | undefined;
-    if (existing?.contentHash && existing.contentHash === contentHash && existing.hasReleases) {
+    `).get(ownerArtistMbid, releaseGroupMbid) as { contentHash?: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
+    if (existing?.contentHash && existing.contentHash === contentHash && existing.hasReleases && !existing.ownerUnnamed) {
       // Older completion markers may precede an interrupted track chunk. Check
       // exact catalogue track identities, using the indexed edition boundary,
       // so a matching hash cannot suppress repair of absent/pruned children.
@@ -1053,7 +1057,8 @@ export class ServarrMetadataService {
     // row that was never written is not a state any reader should observe.
     await withSqliteWriteGate(() => {
       db.transaction(() => {
-        MusicBrainzArtistCreditService.ensureArtist(ownerArtistMbid);
+        MusicBrainzArtistCreditService.ensureArtist(ownerArtistMbid, ownerArtistName);
+        if (existing?.ownerUnnamed) MusicBrainzArtistCreditService.nameArtistCredits(ownerArtistMbid);
 
         insertRg.run(
           releaseGroupMbid,
@@ -1072,7 +1077,7 @@ export class ServarrMetadataService {
           JSON.stringify(rawDetail.oldids ?? rawDetail.oldIds ?? []),
           null, // Completion is committed only after every track chunk and credit succeeds.
         );
-        MusicBrainzArtistCreditService.ensurePrimaryScope(releaseGroupMbid, ownerArtistMbid);
+        MusicBrainzArtistCreditService.ensurePrimaryScope(releaseGroupMbid, ownerArtistMbid, ownerArtistName);
 
         for (const release of releases) {
           const rawRelease = release as Record<string, any>;
