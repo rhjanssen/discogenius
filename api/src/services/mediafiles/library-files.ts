@@ -1,6 +1,5 @@
 import { linkCachedMediaCoverSidecar } from "../metadata/media-cover-service.js";
-import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
-import { classifyUnmonitoredFileDeletes } from "./unmonitored-file-policy.js";
+import { classifyUnmonitoredFiles } from "./unmonitored-file-policy.js";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -54,7 +53,6 @@ import { removeLibraryFile } from "./recycle-bin.js";
 import { isNonProviderSource, normalizeSourceProvider } from "../../utils/source-provider.js";
 import { resolvePersistedVideoPlacement } from "../music/video-placement-resolver.js";
 import {
-  buildLibraryArtistActivePolicyExistsSql,
   isArtistLibraryMonitored,
   loadArtistMetadataIdentity,
   resolveArtistMetadataId,
@@ -3441,6 +3439,7 @@ export class LibraryFilesService {
       releaseGroupIds?: readonly number[];
       editionIds?: readonly number[];
       recordingIds?: readonly number[];
+      fileIds?: readonly number[];
       /** Skip artist-wide folder sweeps. Used after one import. */
       filesOnly?: boolean;
     },
@@ -3456,13 +3455,14 @@ export class LibraryFilesService {
     }
 
     const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId);
-    const decisions = classifyUnmonitoredFileDeletes(db, candidates.map((row) => row.id), {
+    const decisions = classifyUnmonitoredFiles(db, candidates.map((row) => row.id), {
       mode: options?.mode ?? "coverage",
       releaseGroupIds: options?.releaseGroupIds,
       editionIds: options?.editionIds,
       recordingIds: options?.recordingIds,
-    });
-    const deleteIds = new Set(decisions.filter((decision) => decision.delete).map((decision) => decision.id));
+    }).filter((decision) => decision.action === "delete" && (!options?.fileIds || options.fileIds.includes(decision.id)));
+    for (const decision of decisions) console.log(`[unmonitored-files] delete ${decision.filePath}: ${decision.reason}`);
+    const deleteIds = new Set(decisions.map((decision) => decision.id));
     const rows = candidates.filter((row) => deleteIds.has(row.id));
     const prunedDirectories = new Map<string, { directory: string; libraryRoot: string }>();
 
@@ -3666,7 +3666,7 @@ export class LibraryFilesService {
    * After tracked unmonitored files are gone, wipe leftover sidecars/media in
    * those album folders when no tracked or monitored audio remains there.
    */
-  private static pruneLeftoversInEditionDirectories(
+  static pruneLeftoversInEditionDirectories(
     directories: Map<string, { directory: string; libraryRoot: string }>,
   ): { deleted: number; missing: number; errors: number } {
     let deleted = 0;
@@ -3917,146 +3917,6 @@ export class LibraryFilesService {
       editionIds: options?.editionIds,
       filesOnly: true,
     });
-  }
-
-  /**
-   * After a successful import, delete unmonitored files whose recordings this
-   * import covered. Does not scan the artist folder.
-   */
-  static async settleImportedRecordings(recordingIds: readonly number[]): Promise<void> {
-    if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) return;
-    const ids = [...new Set(recordingIds.filter((id) => Number.isInteger(id) && id > 0))];
-    if (ids.length === 0) return;
-    const artists = db.prepare(`
-      SELECT DISTINCT artist.mbid AS mbid
-      FROM TrackFiles file
-      JOIN ArtistMetadata artist ON artist.id = file.artist_metadata_id
-      WHERE file.recording_id IN ${SQL_JSON_LIST}
-         OR file.canonical_recording_mbid IN (
-           SELECT recording.mbid FROM Recordings recording
-           WHERE recording.id IN ${SQL_JSON_LIST}
-             AND recording.mbid IS NOT NULL
-         )
-    `).all(jsonList(ids), jsonList(ids)) as Array<{ mbid: string }>;
-    for (const artist of artists) {
-      if (!artist.mbid) continue;
-      // Ungated deletes fail at once while a worker holds the shared writer.
-      await withSqliteWriteGate(() => this.pruneUnmonitoredFiles(artist.mbid, {
-        mode: "coverage",
-        recordingIds: ids,
-        filesOnly: true,
-      }), "import:unmonitored-settlement");
-    }
-  }
-
-  /**
-   * Read-only: what "Remove unmonitored files" would delete right now, as
-   * library track files grouped by album folder and split into compilation
-   * and other releases. Folder sweeps of untracked leftovers are not counted.
-   */
-  static previewUnmonitoredFiles(sampleSize = 25): {
-    artists: number;
-    files: number;
-    folders: number;
-    compilationFolders: number;
-    otherFolders: number;
-    /** Folders whose album curation still keeps through another edition. */
-    keptAlbumFolders: number;
-    samples: { compilation: string[]; other: string[]; keptAlbum: string[] };
-  } {
-    const keptAlbum = db.prepare(`
-      SELECT 1
-      FROM TrackFiles lf
-      JOIN AlbumEditions owned ON owned.id = lf.album_edition_id
-      JOIN AlbumEditions sibling ON sibling.release_group_id = owned.release_group_id
-      JOIN LibraryEditions monitored ON monitored.edition_id = sibling.id AND monitored.library_id = lf.library_id
-      WHERE lf.id = ?
-      LIMIT 1
-    `);
-    const keptFolders = new Set<string>();
-    const artists = db.prepare(`
-      SELECT a.mbid AS id
-      FROM ArtistMetadata a
-      WHERE ${buildLibraryArtistActivePolicyExistsSql("a")}
-    `).all() as Array<{ id: string }>;
-    const secondaryTypes = db.prepare(`
-      SELECT release_group.secondary_types
-      FROM TrackFiles lf
-      JOIN Albums release_group ON release_group.id = COALESCE(
-        lf.release_group_id,
-        (SELECT edition.release_group_id FROM AlbumEditions edition WHERE edition.id = lf.album_edition_id)
-      )
-      WHERE lf.id = ?
-    `);
-    const folders = new Map<string, boolean>();
-    let files = 0;
-    let artistCount = 0;
-    for (const artist of artists) {
-      const candidates = this.selectUnmonitoredFileRows(artist.id);
-      const decisions = classifyUnmonitoredFileDeletes(db, candidates.map((row) => row.id), {
-        mode: "coverage",
-        dryRun: true,
-      });
-      const deleteIds = new Set(decisions.filter((decision) => decision.delete).map((decision) => decision.id));
-      const rows = candidates.filter((row) => deleteIds.has(row.id));
-      if (rows.length === 0) continue;
-      artistCount += 1;
-      for (const row of rows) {
-        files += 1;
-        const folder = path.dirname(row.file_path);
-        if (!keptFolders.has(folder) && keptAlbum.get(row.id)) keptFolders.add(folder);
-        if (folders.get(folder) === true) continue;
-        const types = (secondaryTypes.get(row.id) as { secondary_types?: string | null } | undefined)?.secondary_types;
-        folders.set(folder, /compilation|dj-mix|mixtape/i.test(String(types || "")));
-      }
-    }
-    const compilation = [...folders].filter(([, c]) => c).map(([f]) => f);
-    const other = [...folders].filter(([, c]) => !c).map(([f]) => f);
-    return {
-      artists: artistCount,
-      files,
-      folders: folders.size,
-      compilationFolders: compilation.length,
-      otherFolders: other.length,
-      keptAlbumFolders: keptFolders.size,
-      samples: {
-        compilation: compilation.slice(0, sampleSize),
-        other: other.slice(0, sampleSize),
-        keptAlbum: [...keptFolders].slice(0, sampleSize),
-      },
-    };
-  }
-
-  static async pruneUnmonitoredFilesForMonitoredArtists(options?: {
-    isCancelled?: () => boolean;
-    isTimedOut?: () => boolean;
-    yieldToEventLoop?: () => Promise<void>;
-  }): Promise<{ artists: number; deleted: number; missing: number; errors: number }> {
-    if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) {
-      return { artists: 0, deleted: 0, missing: 0, errors: 0 };
-    }
-    const artists = db.prepare(`
-      SELECT a.mbid AS id
-      FROM ArtistMetadata a
-      WHERE ${buildLibraryArtistActivePolicyExistsSql("a")}
-    `).all() as Array<{ id: string }>;
-    let deleted = 0;
-    let missing = 0;
-    let errors = 0;
-    for (const artist of artists) {
-      if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
-      if (options?.isTimedOut?.()) break;
-      if (options?.yieldToEventLoop) {
-        await options.yieldToEventLoop();
-      } else {
-        await new Promise<void>(resolve => setImmediate(resolve));
-      }
-      const result = await withSqliteWriteGate(() => this.pruneUnmonitoredFiles(artist.id), "housekeeping:prune-artist");
-      deleted += result.deleted;
-      missing += result.missing;
-      errors += result.errors;
-    }
-    return { artists: artists.length, deleted, missing, errors };
   }
 
   /**

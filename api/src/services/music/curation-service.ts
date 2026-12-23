@@ -1,3 +1,4 @@
+import { settleArtistFiles } from "../mediafiles/unmonitored-file-settlement.js";
 import { ArtistTopTrackService } from "./artist-top-track-service.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
@@ -151,6 +152,10 @@ export class CurationService {
       // Only tracks of monitored editions are ranked, and those were just chosen.
       await ArtistTopTrackService.rebuildForArtist(artistId, identityMbid, "curation:top-tracks");
     }
+
+    // The files follow the decision at once: left for housekeeping, an edition
+    // that was just replaced would be on disk twice for up to a day.
+    await settleArtistFiles(identity.artistMbid, { filesOnly: true });
 
     const selectedAfter = Number((db.prepare(`
       SELECT COUNT(*) AS count

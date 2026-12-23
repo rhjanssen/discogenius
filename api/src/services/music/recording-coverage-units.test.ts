@@ -76,6 +76,7 @@ test("within-RG curation drops Japan when units already covered by deluxe", () =
     hasUsablePlan: true,
     planExplicitPreferenceRank: 1,
     editionExplicitPreferenceRank: 1,
+    planQualityRank: 0,
     protected: false,
     existingRepresentative: false,
   };
@@ -93,6 +94,7 @@ test("within-RG curation drops Japan when units already covered by deluxe", () =
     hasUsablePlan: true,
     planExplicitPreferenceRank: 1,
     editionExplicitPreferenceRank: 1,
+    planQualityRank: 0,
     protected: false,
     existingRepresentative: false,
   };
@@ -143,6 +145,7 @@ test("clean twin is dropped when coverage units match and prefer_explicit ranks 
     hasUsablePlan: true,
     planExplicitPreferenceRank: planExplicitRank,
     editionExplicitPreferenceRank: 1,
+    planQualityRank: 0,
     protected: false,
     existingRepresentative: false,
   });
@@ -188,6 +191,7 @@ test("when only clean and explicit twins exist, prefer_explicit keeps the explic
       hasUsablePlan: true,
       planExplicitPreferenceRank: 1,
       editionExplicitPreferenceRank: 1,
+      planQualityRank: 0,
       protected: false,
       existingRepresentative: false,
     },
@@ -205,6 +209,7 @@ test("when only clean and explicit twins exist, prefer_explicit keeps the explic
       hasUsablePlan: true,
       planExplicitPreferenceRank: 0,
       editionExplicitPreferenceRank: 1,
+      planQualityRank: 0,
       protected: false,
       existingRepresentative: false,
     },

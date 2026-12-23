@@ -35,6 +35,9 @@ export interface CurationEditionCandidate {
   planExplicitPreferenceRank: 0 | 1;
   editionExplicitPreferenceRank: number;
 
+  /** Place of the best plan's quality in the library's preference order. Lower is better. */
+  planQualityRank: number;
+
   /** Manual or locked selection. */
   protected: boolean;
 
@@ -132,6 +135,7 @@ export function comparePrimaryEditionCandidates(
     || (right.statusRank ?? 0) - (left.statusRank ?? 0)
     || (right.planExplicitPreferenceRank ?? 0) - (left.planExplicitPreferenceRank ?? 0)
     || (right.editionExplicitPreferenceRank ?? 0) - (left.editionExplicitPreferenceRank ?? 0)
+    || left.planQualityRank - right.planQualityRank
     || mediumRank[left.medium] - mediumRank[right.medium]
     || Number(right.preferredCountry) - Number(left.preferredCountry)
     || left.mediaCount - right.mediaCount

@@ -27,6 +27,7 @@ function candidate(
     hasUsablePlan: true,
     planExplicitPreferenceRank: 1,
     editionExplicitPreferenceRank: 1,
+    planQualityRank: 0,
     protected: false,
     existingRepresentative: false,
     ...overrides,
