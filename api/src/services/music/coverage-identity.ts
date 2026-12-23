@@ -13,6 +13,11 @@
  *  - It is not provider matching. A provider Track accepted against several
  *    incompatible Recordings is an ambiguity in the match data, not proof that
  *    those Recordings are one performance, so it is not an input here.
+ *  - An album is evidence. The same title by the same artist on two editions of
+ *    one album is one song, even when a fade or a remaster makes it run some
+ *    seconds longer and MusicBrainz gives each pressing its own Recording. Two
+ *    Recordings that sit together on one edition are the exception: there the
+ *    album itself says they differ.
  *  - It is not unrestricted transitive closure. A≈B and B≈C only merge A and C
  *    when A and C are themselves compatible, so one bad edge cannot weld a
  *    component together. Edges are admitted strongest-first, and an edge that
@@ -54,6 +59,10 @@ export interface CoverageRecording {
    * similarity judgement.
    */
   aliasRecordingIds?: readonly number[];
+  artistId?: number | null;
+  editionIds?: readonly number[];
+  /** Albums it is on. A single is left out: its editions differ by their edits. */
+  albumIds?: readonly number[];
 }
 
 /** Strongest first. Ordering is what makes admission deterministic. */
@@ -438,6 +447,65 @@ interface CandidateEdge {
   left: number;
   right: number;
   kind: CoverageEvidenceKind;
+  gapMs: number;
+}
+
+/** The smallest difference between the lengths two Recordings are known to run to. */
+function lengthGap(left: CoverageRecording, right: CoverageRecording): number {
+  const rightLengths = candidateLengths(right);
+  let gap = Number.POSITIVE_INFINITY;
+  for (const a of candidateLengths(left)) {
+    for (const b of rightLengths) gap = Math.min(gap, Math.abs(a - b));
+  }
+  return gap;
+}
+
+/** How far a pressing's fades, gaps and speed move one album track: Dire Straits' "Single-Handed Sailor" runs 4:12 or 4:43. */
+const ALBUM_TWIN_LENGTH_RATIO = 0.12;
+
+function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
+  const a = left.recording;
+  const b = right.recording;
+  if (a.artistId !== b.artistId || !titlesMatch(left.baseTitle, right.baseTitle)) return false;
+  const albums = new Set(a.albumIds);
+  if (!b.albumIds?.some((id) => albums.has(id))) return false;
+  const editions = new Set(a.editionIds);
+  if (b.editionIds?.some((id) => editions.has(id))) return false;
+  const gap = lengthGap(a, b);
+  const lengths = [...candidateLengths(a), ...candidateLengths(b)];
+  if (left.versionKey === right.versionKey) {
+    return gap === Number.POSITIVE_INFINITY || gap <= ALBUM_TWIN_LENGTH_RATIO * Math.max(...lengths);
+  }
+  // One edition of a live album writes "(live)" after every title, the next does not.
+  const markers = (facts: RecordingFacts) => new Set(facts.versionKey.split(",").filter(Boolean));
+  const [ours, theirs] = [markers(left), markers(right)];
+  const onlyOccasion = [...ours, ...theirs]
+    .every((marker) => (ours.has(marker) && theirs.has(marker)) || OCCASION_QUALIFIERS.has(marker));
+  return onlyOccasion && gap < 1000;
+}
+
+/** Pairs that are one song on an album, closest in length first. */
+function albumTwins(facts: readonly RecordingFacts[]): Array<{ left: number; right: number; gapMs: number }> {
+  const byAlbumTitle = new Map<string, RecordingFacts[]>();
+  for (const fact of facts) {
+    for (const album of fact.baseTitle ? fact.recording.albumIds ?? [] : []) {
+      const key = `${album} ${titleBucketKey(fact.baseTitle)}`;
+      const list = byAlbumTitle.get(key);
+      if (list) list.push(fact);
+      else byAlbumTitle.set(key, [fact]);
+    }
+  }
+  const twins: Array<{ left: number; right: number; gapMs: number }> = [];
+  for (const list of byAlbumTitle.values()) {
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        if (!sameSongOnAlbum(list[i], list[j])) continue;
+        const ids = [list[i].recording.recordingId, list[j].recording.recordingId].sort((a, b) => a - b);
+        twins.push({ left: ids[0], right: ids[1], gapMs: lengthGap(list[i].recording, list[j].recording) });
+      }
+    }
+  }
+  return twins.sort((a, b) => a.gapMs - b.gapMs || a.left - b.left || a.right - b.right);
 }
 
 function append(lists: Map<string, number[]>, key: string, id: number): void {
@@ -485,10 +553,47 @@ export function resolveCoverageUnits(
     return root;
   };
 
+  /** Lowest id roots the class so unit ids stay stable across runs. */
+  const merge = (left: number, right: number): void => {
+    const [keep, absorb] = left < right ? [left, right] : [right, left];
+    parent.set(absorb, keep);
+    componentMembers.set(keep, [...componentMembers.get(keep)!, ...componentMembers.get(absorb)!]);
+    componentMembers.delete(absorb);
+  };
+
+  for (const edge of albumTwins([...factsById.values()])) {
+    const left = find(edge.left);
+    const right = find(edge.right);
+    if (left === right) continue;
+    const leftMembers = componentMembers.get(left)!;
+    const rightMembers = componentMembers.get(right)!;
+    if (leftMembers.every((a) => rightMembers.every((b) => sameSongOnAlbum(factsById.get(a)!, factsById.get(b)!)))) {
+      merge(left, right);
+    }
+  }
+  // From here on such a class is one Recording that runs to several lengths.
+  for (const members of componentMembers.values()) {
+    if (members.length < 2) continue;
+    const shared: RecordingFacts = {
+      ...factsById.get(members[0])!,
+      versionKey: members.map((id) => factsById.get(id)!.versionKey).sort((x, y) => y.length - x.length)[0],
+      recording: {
+        ...byId.get(members[0])!,
+        observedLengthsMs: members.flatMap((id) => candidateLengths(byId.get(id)!)),
+      },
+    };
+    for (const id of members) factsById.set(id, shared);
+  }
+
   const edges: CandidateEdge[] = [];
   const addEdge = (left: number, right: number, kind: CoverageEvidenceKind) => {
     if (left === right || !byId.has(left) || !byId.has(right)) return;
-    edges.push({ left: Math.min(left, right), right: Math.max(left, right), kind });
+    edges.push({
+      left: Math.min(left, right),
+      right: Math.max(left, right),
+      kind,
+      gapMs: lengthGap(factsById.get(left)!.recording, factsById.get(right)!.recording),
+    });
   };
 
   // Exact catalogue identity: MusicBrainz merges / Servarr old recording ids.
@@ -551,8 +656,11 @@ export function resolveCoverageUnits(
   // Admit strongest evidence first, and only while the resulting component stays
   // internally consistent: every member of one side must be compatible with
   // every member of the other. That is what stops A≈B, B≈C from implying A≈C.
+  // Of equal evidence the closest length goes first: a near miss admitted before
+  // an exact match can keep the exact one out.
   edges.sort((a, b) =>
     EVIDENCE_RANK[a.kind] - EVIDENCE_RANK[b.kind]
+    || (a.gapMs === b.gapMs ? 0 : a.gapMs - b.gapMs)
     || a.left - b.left
     || a.right - b.right);
 
@@ -582,11 +690,7 @@ export function resolveCoverageUnits(
       }
     }
 
-    // Lowest id roots the class so unit ids stay stable across runs.
-    const [keep, absorb] = leftRoot < rightRoot ? [leftRoot, rightRoot] : [rightRoot, leftRoot];
-    parent.set(absorb, keep);
-    componentMembers.set(keep, [...componentMembers.get(keep)!, ...componentMembers.get(absorb)!]);
-    componentMembers.delete(absorb);
+    merge(leftRoot, rightRoot);
   }
 
   const unitByRecording = new Map<number, number>();

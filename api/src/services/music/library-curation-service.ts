@@ -30,7 +30,7 @@ import {
   syncCurationOutcomes,
 } from "./library-user-decisions.js";
 import { createCurationPhaseTimer } from "./curation-profile.js";
-import { editionRendition, renditionPreferenceRank } from "./rendition-policy.js";
+import { editionMixFormat, editionRendition, renditionPreferenceRank } from "./rendition-policy.js";
 import { mapRecordingsToCoverageUnits } from "./recording-coverage-units.js";
 import {
   planExplicitPreferenceRank,
@@ -425,6 +425,11 @@ export class LibraryCurationService {
     `).run(planId);
   }
 
+  /** Until a service was looked up, what it has is unknown, and wanting an album must not wait for that. */
+  private anyServiceLookedUp(): boolean {
+    return this.db.prepare("SELECT 1 FROM ProviderEditionMatches LIMIT 1").get() !== undefined;
+  }
+
   /** The user's decisions and settings a curation decision was based on. */
   private userDecisions(libraryId: number): string {
     const rows = [
@@ -507,7 +512,8 @@ export class LibraryCurationService {
     const userDecisions = this.userDecisions(input.libraryId);
 
     const filtering = getConfigSection("filtering");
-    const requireProviderAvailability = filtering.require_provider_availability !== false;
+    const requireProviderAvailability = filtering.require_provider_availability !== false
+      && this.anyServiceLookedUp();
     const selection = this.selectCandidateEditions(input, filtering);
     if (!selection) {
       return null;
@@ -598,7 +604,7 @@ export class LibraryCurationService {
 
     const canonicalByRelease = requireProviderAvailability
       ? null
-      : this.canonicalRecordingIdsByEdition(evaluatedEditionIds);
+      : this.canonicalRecordingIdsByEdition(evaluatedEditionIds, library);
 
     // Coverage identity is resolved over the Recordings this scope actually
     // evaluates — the LibraryArtist candidate scope — not the whole catalogue.
@@ -661,9 +667,8 @@ export class LibraryCurationService {
         || excludedEditionIdSet.has(release.edition_id)
       ) continue;
       const statusEligible = isReleaseStatusIncluded(release.status, filtering);
-      const eligible = statusEligible && (requireProviderAvailability
-        ? viableEditionIds.has(release.edition_id)
-        : true);
+      const eligible = statusEligible
+        && (canonicalByRelease ?? viableEditionIds).has(release.edition_id);
       const isProtected = manualEditionIds.has(release.edition_id);
       // Availability failure is not a reason to drop an edition the library
       // already monitors while automatic curation is off, or that only the
@@ -1006,16 +1011,33 @@ export class LibraryCurationService {
     return selection ? selection.evaluatedEditions.map((release) => release.edition_id) : [];
   }
 
-  /** Canonical recordings per edition; `editionIds` omitted means every edition. */
-  private canonicalRecordingIdsByEdition(editionIds?: readonly number[]): Map<number, Set<number>> {
+  /** What an edition has for this library. A 5.1 or Atmos mix is nothing a stereo library can keep. */
+  private canonicalRecordingIdsByEdition(
+    editionIds: readonly number[],
+    library: LibraryPolicyRow,
+  ): Map<number, Set<number>> {
+    const allowsSpatial = library.allowed_source_formats?.includes('"spatial"') ?? false;
     const byEdition = new Map<number, Set<number>>();
-    const rows = editionIds === undefined
-      ? this.db.prepare("SELECT album_edition_id, recording_id FROM Tracks").all() as Array<{ album_edition_id: number; recording_id: number }>
-      : chunked(editionIds, 800).flatMap((chunk) => this.db.prepare(`
-          SELECT album_edition_id, recording_id FROM Tracks
-          WHERE album_edition_id IN (${chunk.map(() => "?").join(",")})
-        `).all(...chunk) as Array<{ album_edition_id: number; recording_id: number }>);
+    const rows = chunked(editionIds, 800).flatMap((chunk) => this.db.prepare(`
+      SELECT track.album_edition_id, track.recording_id, recording.title, recording.disambiguation,
+             edition.title AS edition_title, edition.disambiguation AS edition_disambiguation
+      FROM AlbumEditions edition
+      JOIN Tracks track ON track.album_edition_id = edition.id
+      JOIN Recordings recording ON recording.id = track.recording_id
+      WHERE edition.id IN (${chunk.map(() => "?").join(",")})
+    `).all(...chunk) as Array<{
+      album_edition_id: number;
+      recording_id: number;
+      title: string | null;
+      disambiguation: string | null;
+      edition_title: string | null;
+      edition_disambiguation: string | null;
+    }>);
     for (const row of rows) {
+      if (!allowsSpatial && (
+        editionMixFormat(row.edition_title, row.edition_disambiguation) === "spatial"
+        || editionMixFormat(row.title, row.disambiguation) === "spatial"
+      )) continue;
       const recordingIds = byEdition.get(row.album_edition_id) || new Set<number>();
       recordingIds.add(row.recording_id);
       byEdition.set(row.album_edition_id, recordingIds);

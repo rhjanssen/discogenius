@@ -305,6 +305,12 @@ Elke beslissing heeft de vorm: context → beslissing → gevolgen.
   - **Inline** (in de stereomap bij het album): `{Album Artist}/{Album}/{Track Title}-video.{ext}`, of `{Album Artist}/{Title}-video.ext` voor een video zonder album.
   - Koppeling gaat via MB `music_video_for`. Is die er niet, dan via een geaccepteerde `ProviderVideoMatches`-koppeling.
 - **Gevolgen.** Plex toont video's bij het juiste nummer of bij de artiest. Jellyfin en Navidrome negeren of tonen ze, zonder fouten.
+- **Hoe de mediaservers ermee omgaan** (nagezocht op 23-12-2026, niet op een echte server geprobeerd):
+  - **Plex** heeft geen bibliotheektype voor muziekvideo's. Er zijn twee manieren: een video naast de track (Inline), of één algemene videomap die de beheerder in Plex zelf instelt (Local Media Assets, geldt voor de hele server). Na een nieuwe video laat Plex die pas zien als de **artiest** is ververst; een mapscan alleen is niet genoeg.
+  - **Jellyfin** heeft wel een bibliotheektype "Muziekvideo's". De koppeling met artiest en album komt uit het NFO-bestand (`<artist>`, `<album>` onder `musicvideo`), en dat schrijven we al.
+- **Vorm in de mediaserver-koppeling.** Video is een derde map naast stereo en spatial (ADR-15), met één verschil: een ontbrekende bibliotheek is hier geen fout, want bij Plex hoort er geen te zijn. Dat is gebouwd.
+- **Volgende stap.** Na een nieuwe video in Plex de artiest verversen: `GET /library/sections/{id}/all?type=8&title=…`, daarna `PUT /library/metadata/{key}/refresh`, gebundeld per artiest. Eerst op een echte Plex uitproberen, want verversen vervangt mogelijk ook afbeeldingen die de gebruiker zelf koos.
+- **Bewust niet:** de instelling voor de algemene videomap in Plex zelf aanpassen. Die geldt voor alle muziekbibliotheken op die server, dus ook voor mappen die niet van Discogenius zijn.
 
 ### ADR-7: Bestandsveiligheid
 - **Beslissing.** Wijzigingen gaan via een journaal (oud pad, nieuw pad, checksum, reden). **Automatisch** verwijderen gebeurt alleen bij een betere kopie van dezelfde recording in dezelfde bibliotheek, of via de Unmapped-termijn (ADR-14). **Handmatig** mag altijd: bij ontmonitoren worden de bestanden meteen verwijderd als de instelling "bestanden verwijderen bij ontmonitoren" aan staat, en net als Lidarr's *Manage Tracks* kun je per album of track bestanden kiezen en verwijderen (met bevestiging en journaal). Onbekende bestanden worden nooit automatisch verwijderd, behalve via ADR-14. Een batch begint met een proefrun en kan worden teruggedraaid. Integriteit (L9) meldt problemen en lost niets stil op.
@@ -363,6 +369,9 @@ Elke beslissing heeft de vorm: context → beslissing → gevolgen.
   - **Kodi** (`xbmc`): `AudioLibrary.Scan` met een map.
   - **Plex-melding zonder app** (arr-scripts `PlexNotify.bash`): hetzelfde `refresh?path=` per map; bevestigt de aanpak.
 - **Beslissing.** Gebundeld per 30 s per artiestmap. Dit komt in een latere fase (zie Roadmap).
+- **Gebouwd in 2.33–2.34, Plex en Jellyfin.** Twee keuzes wijken af van Lidarr:
+  - Een wijziging wordt gemeld **waar het bestand verandert** (importeren, hernoemen, verwijderen, taggen, video plaatsen), niet per taak. Zo kan een nieuwe taak de melding niet vergeten.
+  - **Stereo, spatial en video hebben elk een eigen map**, zoals de mediaserver die ziet. Of dat één of meer bibliotheken zijn, bepaalt de mediaserver: Discogenius zoekt bij elke map de bibliotheek die hem bevat en laat alleen die scannen. Er is dus geen aparte keuze "samen of gescheiden" die kan afwijken van wat er in Plex staat.
 
 ### ADR-16: Beschikbaarheid → curatie → plan; geen mengen van diensten
 - **Context.** Curatie moet weten wat te krijgen is (welke editie dekt de discografie en is beschikbaar). Volledige plannen voor elke editie maken is duur, en plan-wisselingen vervuilden de wachtrij.
@@ -371,6 +380,11 @@ Elke beslissing heeft de vorm: context → beslissing → gevolgen.
   - L3 kiest daarmee de gewenste edities. L4 maakt **alleen voor gewenste edities** een plan (1:1 of samengesteld).
   - **Eén dienst per plan.** Een editie wordt niet gemengd uit meerdere diensten (bijvoorbeeld 5 tracks van Apple Music en 5 van TIDAL): mastering, loudness en kwaliteit lopen dan uiteen binnen één album. Kan geen dienst de editie volledig leveren, dan wacht ze met de reden "niet compleet bij één dienst" en kiest de curatie zo mogelijk een andere editie.
 - **Gevolgen.** Minder plannen, een stabielere wachtrij en consistente albums. Na een nieuwe dienst of een catalogusupdate kan een wachtende editie alsnog compleet worden.
+- **Herzien op 23-12-2026 (#357): klopt deze opzet, of moet het eenvoudiger?**
+  - **Het model blijft.** De twee vragen zijn echt verschillend. "Welke edities wil ik?" volgt uit MusicBrainz en het beleid. "Waar haal ik ze?" volgt uit het aanbod. Lidarr kan ze samennemen omdat een torrent altijd één hele uitgave is; een streamingdienst heeft vaak net een andere uitgave, of mist één track. Daarom legt een plan per track vast welk aanbod hem levert.
+  - **Alleen het plan dat draait wordt opgeslagen.** Voorheen stonden ook alle alternatieven in de database. Die waren een kopie van iets wat uit de koppelingen volgt (P2), raakten verouderd zodra een koppeling veranderde, en moesten overal worden uitgesloten. De albumpagina en de curatie rekenen ze nu uit op het moment dat ze nodig zijn.
+  - **Een vergrendeling houdt een keuze vast, niet een dienst.** Een vergrendeld album toont het aanbod van alle diensten, zodat je altijd kunt wisselen.
+  - **De fouten die in #357 zijn gemeld**, zaten niet in dit model maar eromheen: in het vergelijken van opnames en in het opruimen van bestanden.
 
 
 ### ADR-17: Werken met een vergrootglas op 600–700%
@@ -401,6 +415,14 @@ Elke beslissing heeft de vorm: context → beslissing → gevolgen.
 ### ADR-20: Doelformaat en omzetten
 - **Beslissing.** Per bibliotheek een doelformaat. Omlaag (bijvoorbeeld FLAC → Opus 256 of AAC 256 in m4a, instelbaar) gebeurt **lokaal** met ffmpeg, zonder opnieuw downloaden; tags, hoes en MBID's gaan mee; het origineel wordt pas verwijderd na een geslaagde controle, via het journaal. Omhoog kan alleen door opnieuw te downloaden: de albums komen dan in Ontbrekend/Cutoff.
 
+### ADR-21: Albums met andere artiesten
+- **Context.** Op de live-server stonden 1.469 artiestmappen van artiesten die niemand volgt. Ze komen mee met een samenwerking, een gastbijdrage, een remix of een klassieke opname met meerdere uitvoerenden. Lidarr heeft dit niet: daar hoort een album bij precies één artiest, en een gastbijdrage is onzichtbaar.
+- **Beslissing.**
+  - **Een album staat in de map van zijn eerste artiest**, met die artiest als `ALBUMARTIST`. Plex en Jellyfin groeperen daarop. Een map per gevolgde artiest met een kopie van het gedeelde album zou dubbele bestanden geven, en verplaatsen zou de mediaserver een verkeerde albumartiest laten zien.
+  - **Welke albums meekomen, kiest de gebruiker**, in drie stappen: alleen eigen albums; ook albums die ze samen maakten; ook albums van anderen waarop ze voorkomen. De standaard blijft de ruimste, zodat een update niets weghaalt.
+  - **Minder kiezen toont eerst het gevolg:** hoeveel albums en bestanden verdwijnen. Wat de gebruiker zelf koos, blijft altijd staan.
+- **Gevolgen.** Een artiest die alleen meekomt, is een gewone artiest in de catalogus: de naam is overal aan te klikken en de pagina opent met wat al bekend is, terwijl de rest wordt opgehaald. Openen volgt of downloadt niets.
+
 ---
 
 ## 7. UI/UX-richtlijnen (de vijf vlakken van Garrett, van onder naar boven)
@@ -429,6 +451,12 @@ Navigatie (zoals bij Lidarr, maar platter):
 | **Activiteit** | Actieve taken, geschiedenis en het logboek. |
 | **Instellingen** | Bibliotheken, bronnen, mediaservers, naamgeving, tags en curatie. |
 
+Regels voor de indeling:
+- **Een toestand van de hele app is één teken in de bovenbalk**, met de uitleg erachter. Nooit een balk die de pagina omlaag duwt.
+- **Ontbrekend toont alleen wat aandacht nodig heeft.** Een album dat nog moet uitkomen, of al in de wachtrij staat, hoort daar niet.
+- **Instellingen: één onderwerp per pagina.** Elke pagina laadt alleen wat ze bewerkt, en gebruikt dezelfde rijen en kaarten.
+- **Welke editie bewaard wordt, is een feit in de kop van het album.** Een andere kiezen is een actie.
+
 ### 7.4 Skeleton
 - Per scherm één primaire actie.
 - Lijsten als tabel met grote rijen (Fluent `Table`), meldingen als `MessageBar` naast de actie (sluit bij klikken ernaast), details in een `Drawer`, popovers en tooltips alleen als Fluent `Popover`/`Tooltip` met de glas/acryl-stijl.
@@ -437,7 +465,13 @@ Navigatie (zoals bij Lidarr, maar platter):
 - Op de artiestpagina staan een grote foto en de albums als hoezen-grid, zoals in Plex. Per album zie je een dekkingsbalk per bibliotheek.
 - Elk album toont de beslissing, bijvoorbeeld "Gekozen door curatie: dekt 14/14", "Door jou gekozen" of "Wacht op bron".
 
+- **Een lijst herhaalt niet wat voor bijna elke rij geldt.** In de wachtrij staat alleen een label bij een losse track of een video. Een kolom die overal leeg is, bestaat niet.
+- **Een instelling die iets verwijdert, laat eerst zien wat.** Het aantal komt uit dezelfde lijst als de verwijdering zelf.
+- **Een geweigerde wijziging blijft niet op het scherm staan.** De oude waarde komt terug, met een melding.
+
 ### 7.5 Surface
+- **Kleur betekent: dit gaat over wat je bekijkt.** Elke pagina rust op UltraBlur. Op een artiest, album of video neemt die de kleuren van de afbeelding over; elders zijn het de kleuren van het logo. Glas zit alleen op de navigatie, de bovenbalk en wat erboven zweeft. De maten staan in `design/materials-and-layering.md`.
+- **Een hoes draagt alleen kwaliteit.** Van welke dienst iets komt, staat op de eigen pagina van het album.
 - Fluent 2-tokens, met donker thema standaard. Het accent volgt de artiestfoto, maar alleen binnen het AA-contrast.
 - Lettergrootte 16 px of meer, rijen 44 px of hoger.
 - Status is altijd woord + icoon + kleur, nooit alleen kleur.
@@ -478,6 +512,7 @@ Status na beoordeling door de eigenaar. "Akkoord" wordt een eis zodra het op de 
 | Project | Code | Overnemen | Vermijden |
 |---|---|---|---|
 | Lidarr | `AlbumRepository.AlbumsWithoutFiles/AlbumsWhereCutoffUnmet`; `DownloadDecisionMaker` + specs; `TrackImport/ImportDecisionMaker` + `CloseAlbumMatchSpecification` (0,20/0,40); `Identification/IdentificationService.IdentifyRelease`; `DistanceCalculator`; `CommandQueue.TryGet` (exclusief, schijf, prioriteit); `ShouldRefreshArtist`; `ThingiProvider`; `Notifications/Plex/Server/PlexServerService.UpdateLibrary`; `Organizer/FileNameBuilder` | Missing en cutoff als view, specificaties met een reden, de identificatievolgorde, de refresh-regels, de providerregistry en de pad-scan na import | Afhankelijkheid van indexers |
+| Sonarr (v5, `develop`) | `frontend/src`: `Components/Page`, `Settings`, `Activity/Queue` | Indeling die op een telefoon werkt, instellingen per onderwerp, hooks per gegevensbron. Alleen de indeling, vertaald naar Fluent UI | Eigen componenten waar Fluent UI ze al heeft |
 | Picard | `matching.compare_to_release`, `find_best_match_with_margin`, `Metadata` weights; `file.File._save_and_rename`, `_move_additional_files`; `plugin.register` | Score met marge; eerst opslaan, dan atomisch verplaatsen; tag-namen | – |
 | Navidrome | `scanner/phase_1_folders`, `phase_2_missing_tracks` (PID, verplaatsingen), `phase_3_refresh_albums`, `watcher.go`; `plugins/capabilities` | Incrementele scan in fasen en verplaatsingen herkennen | Volledige scans |
 | Jellyfin | `IRemoteMetadataProvider`, `IImageProvider`, `IHasOrder`, `IMetadataService.RefreshMetadata`; `LibraryController` `Media/Updated` | Vermogens met volgorde, gerichte refresh | – |
@@ -506,7 +541,7 @@ De roadmap heeft drie lagen: waarde, product en techniek.
 | **3. Afwerking** | Mooie bibliotheek | Tagprofielen Plex en Navidrome; artwork volgens ADR-5; video's volgens ADR-6 | L8 met proefrun; artwork-pijplijn |
 | **4. Eigen import en bibliotheken** | Minder werk | Vertrouwde herkomst (ADR-18); bibliotheekinstellingen kort (ADR-3); Unmapped-opruimen (ADR-14); voorluisteren | importengine met verwachte identiteit |
 | **5. Slim** | Bibliotheek groeit mee | V1, V2/ADR-20, V3, V4, V8, V11 | integriteitslus; ffmpeg-omzetting; back-up |
-| **6. Koppelingen** | Werkt overal | Mediaservers volgens Lidarr (ADR-15), Plex eerst; daarna V13 playlists | notificatiekoppelingen per gebeurtenis |
+| **6. Koppelingen** | Werkt overal | Mediaservers volgens Lidarr (ADR-15), Plex en Jellyfin gebouwd; daarna V13 playlists | notificatiekoppelingen per gebeurtenis |
 | **7. Breedte** | Meer bronnen | extra bron (bijvoorbeeld Qobuz); bibliotheken zoals Lidarr (ADR-3 lang); V14 | adaptercontracten gestabiliseerd |
 
 ---

@@ -6,6 +6,7 @@ import {
   providerSupportsAppAuthentication,
   providerSupportsDeviceAuthentication,
 } from "../services/providers/provider-auth-support.js";
+import { lookUpArtistsAtNewProvider } from "../services/providers/provider-first-look.js";
 import type { ProviderAuthStatus, StreamingProvider } from "../services/providers/streaming-provider.js";
 
 const router = Router();
@@ -125,7 +126,9 @@ router.post("/credentials", async (req, res) => {
     if (provider.id === "youtube-music") {
       await withSqliteWriteGate(() => markAcquisitionPlanningStale(), "route:auth");
     }
-    res.json({ success: true, provider: provider.id, status: await provider.getAuthStatus() });
+    const status = await provider.getAuthStatus();
+    if (status.connected) await lookUpArtistsAtNewProvider(provider.id);
+    res.json({ success: true, provider: provider.id, status });
   } catch (error: any) {
     res.status(400).json({ detail: error.message });
   }
@@ -196,7 +199,9 @@ router.get("/check-login", async (req, res) => {
       return res.status(400).json({ detail: `provider ${providerId} does not support device login polling.` });
     }
 
-    res.json(await provider.pollDeviceLogin());
+    const login = await provider.pollDeviceLogin();
+    if (login.logged_in) await lookUpArtistsAtNewProvider(provider.id);
+    res.json(login);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

@@ -110,7 +110,7 @@ function attributeSegments(text: string): string[] {
  */
 const SPATIAL_SEGMENT = new RegExp(
   [
-    "^(?:dolby\\s+)?atmos(?:\\s+mix)?$",
+    "^(?:\\d{4}\\s+)?(?:dolby\\s+)?atmos(?:\\s+mix)?$",
     "^360\\s+reality\\s+audio(?:\\s+mix)?$",
     "^[57][.\\s]1(?:\\s+(?:mix|audio|surround(?:\\s+(?:mix|sound))?))?$",
     "^quadraphonic(?:\\s+\\S.*)?$",
@@ -173,7 +173,7 @@ export function editionMixFormat(
   for (const segment of attributeSegments(disambiguation ?? "")) {
     if (SPATIAL_SEGMENT.test(segment)) return "spatial";
   }
-  for (const segment of bracketedSegments(title ?? "")) {
+  for (const segment of bracketedSegments(title ?? "").flatMap(attributeSegments)) {
     if (SPATIAL_SEGMENT.test(segment)) return "spatial";
   }
   return "unlabelled";
