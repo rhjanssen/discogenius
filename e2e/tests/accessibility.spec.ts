@@ -37,7 +37,7 @@ test.describe("Accessibility smoke", () => {
           hasMore: false,
         },
         activityResponse: {
-          items: [{ id: 1, type: "RefreshArtist", status: "started", description: "Bakermat", startTime: Date.now() - 5_000 }],
+          items: [{ id: 1, type: "RefreshArtist", name: "Refresh artist", status: "started", description: "Bakermat", startTime: Date.now() - 5_000 }],
           total: 1,
           limit: 100,
           offset: 0,
