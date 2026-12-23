@@ -153,7 +153,7 @@ test("ArtistPipelineService executes all 5 stages in order for monitoring-intake
 
   // 2. Verify progress reported all 5 phases
   assert.ok(progressSteps.some((p) => p.progress === 5));
-  assert.ok(progressSteps.some((p) => p.progress >= 25 && p.desc.includes("provider")));
+  assert.ok(progressSteps.some((p) => p.progress >= 25 && p.desc.includes("services")));
   assert.ok(progressSteps.some((p) => p.progress >= 55 && p.desc.includes("scanning")));
   assert.ok(progressSteps.some((p) => p.progress >= 75 && p.desc.includes("monitoring rules")));
   assert.ok(progressSteps.some((p) => p.progress === 100 && p.desc.includes("queued 3 missing download(s)")));
