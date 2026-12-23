@@ -27,6 +27,7 @@ import { getDownloadQueueControlState } from "../download/download-queue-control
 import { listProviderAuthPublic, type ProviderAuthPublic } from "../providers/provider-auth-state.js";
 import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
+import { providerLabel } from "./failure-presentation.js";
 import { importAdmissionStallMs, listStrandedImportHandoffs } from "./import-admission.js";
 
 // Single source of truth; see the note on the constant.
@@ -95,8 +96,6 @@ export interface HealthDiagnosticsSnapshot {
     commandQueue: HealthCheckResult;
     scheduledTasks: HealthCheckResult;
     imports: HealthCheckResult;
-    statistics: HealthCheckResult;
-    catalog: HealthCheckResult;
     providerAuth: HealthCheckResult;
   };
   /** Current rows. Empty when the table is not there yet. Never contains secrets. */
@@ -269,7 +268,7 @@ function collectStorageCheck(paths: string[]): HealthCheckResult {
     return {
       scope: "database.storage",
       status: "warning",
-      message: "Free disk space could not be determined",
+      message: "Could not read how much disk space is free",
       details: { error: error instanceof Error ? error.message : String(error) },
     };
   }
@@ -279,7 +278,7 @@ function collectStorageCheck(paths: string[]): HealthCheckResult {
     return {
       scope: "database.storage",
       status: "warning",
-      message: "No existing configured volume was available for a free-space check",
+      message: "None of the configured folders exists, so free disk space is unknown",
       details: { configuredPathCount: paths.length },
     };
   }
@@ -289,6 +288,8 @@ function collectStorageCheck(paths: string[]): HealthCheckResult {
     !errors.includes(volume)
     && (volume.freeBytes < warningFreeBytes || volume.freePercent < 5)
   ));
+  const free = (volumes: typeof snapshots) => volumes
+    .map((volume) => `${volume.path} has ${(volume.freeBytes / GIB).toFixed(1)} GB free`).join(", ");
   const details = {
     volumes: snapshots,
     thresholds: {
@@ -303,7 +304,7 @@ function collectStorageCheck(paths: string[]): HealthCheckResult {
     return {
       scope: "database.storage",
       status: "warning",
-      message: `${errors.length} configured volume(s) have critically low free space`,
+      message: `The disk is almost full: ${free(errors)}`,
       details,
     };
   }
@@ -311,14 +312,14 @@ function collectStorageCheck(paths: string[]): HealthCheckResult {
     return {
       scope: "database.storage",
       status: "warning",
-      message: `${warnings.length} configured volume(s) have low free space`,
+      message: `The disk is getting full: ${free(warnings)}`,
       details,
     };
   }
   return {
     scope: "database.storage",
     status: "ok",
-    message: `Free space is adequate on ${snapshots.length} configured volume(s)`,
+    message: "Enough free disk space",
     details,
   };
 }
@@ -330,7 +331,7 @@ function collectSchemaCheck(): HealthCheckResult {
       return {
         scope: "database.schema",
         status: "warning",
-        message: "Database schema has not been initialized yet",
+        message: "The database is still being set up",
         details: { userVersion, expectedUserVersion: EXPECTED_SCHEMA_VERSION },
       };
     }
@@ -338,7 +339,7 @@ function collectSchemaCheck(): HealthCheckResult {
       return {
         scope: "database.schema",
         status: "error",
-        message: `Database schema ${userVersion} does not match expected schema ${EXPECTED_SCHEMA_VERSION}`,
+        message: `The database has version ${userVersion}, this Discogenius needs version ${EXPECTED_SCHEMA_VERSION}`,
         details: { userVersion, expectedUserVersion: EXPECTED_SCHEMA_VERSION },
       };
     }
@@ -348,15 +349,15 @@ function collectSchemaCheck(): HealthCheckResult {
       scope: "database.schema",
       status: journalMode === "wal" ? "ok" : "warning",
       message: journalMode === "wal"
-        ? `Database schema ${userVersion} is active with WAL journaling`
-        : `Database schema ${userVersion} is active, but journal mode is ${journalMode || "unknown"}`,
+        ? "The database is in use and up to date"
+        : `The database is up to date, but uses journal mode ${journalMode || "unknown"} instead of WAL`,
       details: { userVersion, expectedUserVersion: EXPECTED_SCHEMA_VERSION, journalMode },
     };
   } catch (error) {
     return {
       scope: "database.schema",
       status: "warning",
-      message: "Database schema state is temporarily unavailable",
+      message: "Could not read the version of the database",
       details: { error: error instanceof Error ? error.message : String(error) },
     };
   }
@@ -375,18 +376,16 @@ function collectWalCheck(): HealthCheckResult {
     return {
       scope: "database.wal",
       status,
-      message: walBytes >= errorBytes
-        ? "SQLite WAL is critically large; inspect active readers and checkpoint health"
-        : status === "warning"
-          ? "SQLite WAL is large; inspect long-lived readers and checkpoint progress"
-          : "SQLite WAL size is within its configured threshold",
+      message: status === "warning"
+        ? `The database has ${(walBytes / GIB).toFixed(1)} GB of changes to fold in. That happens by itself once slow work finishes`
+        : "Database changes are folded in on time",
       details: { walPath, walBytes, warningBytes, errorBytes },
     };
   } catch (error) {
     return {
       scope: "database.wal",
       status: "warning",
-      message: "SQLite WAL size could not be inspected",
+      message: "Could not read how many database changes are waiting",
       details: { walPath, error: error instanceof Error ? error.message : String(error) },
     };
   }
@@ -621,47 +620,47 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
 
     if (deadPool || expiredLeases > 0 || staleBusyWorkers.length > 0) {
       const errorReasons: string[] = [];
-      if (deadPool) errorReasons.push("command worker pool has no live workers");
-      if (expiredLeases > 0) errorReasons.push(`${expiredLeases} expired command lease(s)`);
-      if (staleBusyWorkers.length > 0) errorReasons.push(`${staleBusyWorkers.length} unresponsive busy worker(s)`);
+      if (deadPool) errorReasons.push("nothing is running them");
+      if (expiredLeases > 0) errorReasons.push(`${expiredLeases} stopped without finishing`);
+      if (staleBusyWorkers.length > 0) errorReasons.push(`${staleBusyWorkers.length} no longer respond${staleBusyWorkers.length === 1 ? "s" : ""}`);
       return {
         scope: "commands.queue",
         status: "error",
-        message: `Command queue liveness failure: ${errorReasons.join("; ")}`,
+        message: `Tasks are stuck: ${errorReasons.join(", ")}`,
         details,
       };
     }
     if (noProgress > 0 || agingWarning) {
       const warningReasons: string[] = [];
-      if (noProgress > 0) warningReasons.push(`${noProgress} command(s) stalled with no progress`);
+      if (noProgress > 0) warningReasons.push(`${noProgress} made no progress for a while`);
       if (agingWarning && oldestEligibleAgeMs != null) {
-        warningReasons.push(`oldest eligible queued command has waited ${Math.max(1, Math.round(oldestEligibleAgeMs / 60_000))}m`);
+        warningReasons.push(`the oldest has waited ${Math.max(1, Math.round(oldestEligibleAgeMs / 60_000))} minutes`);
       }
       return {
         scope: "commands.queue",
         status: "warning",
-        message: `Command queue needs attention: ${warningReasons.join("; ")}`,
+        message: `Tasks are slow: ${warningReasons.join(", ")}`,
         details,
       };
     }
     const failureNote = failedLast24h > 0
-      ? ` (${failedLast24h} unresolved failure(s) in last 24h)`
+      ? ` (${failedLast24h} failed in the last 24 hours)`
       : "";
     return {
       scope: "commands.queue",
       status: "ok",
       message: drainingWave
-        ? `Command queue is draining an active refresh wave (${queued} queued, ${started} started)${failureNote}`
+        ? `Artists are being refreshed: ${started} tasks running, ${queued} waiting${failureNote}`
         : queued > 0 || started > 0
-          ? `Command queue is making work available (${queued} queued, ${started} started)${failureNote}`
-          : `Command queue has no active backlog${failureNote}`,
+          ? `Tasks run normally: ${started} running, ${queued} waiting${failureNote}`
+          : `No tasks are waiting${failureNote}`,
       details,
     };
   } catch (error) {
     return {
       scope: "commands.queue",
       status: "warning",
-      message: "Command queue diagnostics are unavailable during database bootstrap",
+      message: "Could not read the tasks",
       details: { error: error instanceof Error ? error.message : String(error) },
     };
   }
@@ -687,8 +686,8 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
         scope: "scheduler.tasks",
         status: runtime.uptimeMs > warmupMs ? "warning" : "ok",
         message: runtime.uptimeMs > warmupMs
-          ? "Scheduled task definitions have not been initialized"
-          : "Scheduled task definitions are waiting for scheduler startup",
+          ? "The scheduled tasks did not start"
+          : "The scheduled tasks are starting",
         details: { taskCount: 0, runtimeUptimeMs: runtime.uptimeMs, warmupMs },
       };
     }
@@ -723,15 +722,15 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
       scope: "scheduler.tasks",
       status: overdue.length > 0 ? "warning" : "ok",
       message: overdue.length > 0
-        ? `${overdue.length} enabled scheduled task(s) are overdue`
-        : `${enabled.length} enabled scheduled task(s) are within their queueing window`,
+        ? `Scheduled tasks are late: ${overdue.map((task) => task.name).join(", ")}`
+        : "Scheduled tasks run on time",
       details,
     };
   } catch (error) {
     return {
       scope: "scheduler.tasks",
       status: "warning",
-      message: "Scheduled task diagnostics are unavailable during database bootstrap",
+      message: "Could not read the scheduled tasks",
       details: { error: error instanceof Error ? error.message : String(error) },
     };
   }
@@ -829,7 +828,7 @@ function collectImportCheck(): HealthCheckResult {
       return {
         scope: "imports.health",
         status: "error",
-        message: `${stale.length} import(s) have remained active beyond the stale threshold`,
+        message: `${stale.length === 1 ? "An import has" : `${stale.length} imports have`} made no progress for ${Math.round(staleImportMs / 60_000)} minutes: ${stale.map((command) => `#${command.id}`).join(", ")}`,
         details,
       };
     }
@@ -840,76 +839,29 @@ function collectImportCheck(): HealthCheckResult {
         scope: "imports.health",
         status: blocker?.running ? "ok" : "error",
         message: blocker
-          ? `${stranded.length} completed download(s) wait to be imported. ${blocker.reason}: ${ids}`
-          : `${stranded.length} completed download(s) are waiting for disk admission and no import is running: ${ids}`,
+          ? `Finished downloads wait to be imported. ${blocker.reason}: ${ids}`
+          : `Finished downloads wait to be imported, but no import is running: ${ids}`,
         details,
       };
     }
     const failureNote = failedCount > 0
-      ? ` (${failedCount} unresolved failure(s) in last 7 days)`
+      ? ` (${failedCount} failed in the last 7 days)`
       : "";
     return {
       scope: "imports.health",
       status: "ok",
       message: active.length > 0
-        ? `${active.length} import(s) are active within the expected window${failureNote}`
-        : failedCount > 0
-          ? `No stale imports detected${failureNote}`
-          : "No failed or stale imports were detected",
+        ? `Imports run normally: ${active.length} running${failureNote}`
+        : `No imports are waiting${failureNote}`,
       details,
     };
   } catch (error) {
     return {
       scope: "imports.health",
       status: "warning",
-      message: "Import diagnostics are unavailable during database bootstrap",
+      message: "Could not read the imports",
       details: { error: error instanceof Error ? error.message : String(error) },
     };
-  }
-}
-
-function collectStatisticsCheck(): HealthCheckResult {
-  try {
-    // An existence probe: COUNT(*) scanned every row on each health request.
-    const details = {
-      artistStatisticsPresent: Boolean(db.prepare("SELECT EXISTS (SELECT 1 FROM ArtistStatistics)").pluck().get()),
-      dashboardSnapshotCache: "in-memory stale-while-revalidate; age is not persisted",
-    };
-
-    return {
-      scope: "statistics.freshness",
-      status: "ok",
-      message: "Library statistics are read from live tables",
-      details,
-    };
-  } catch (error) {
-    return {
-      scope: "statistics.freshness",
-      status: "warning",
-      message: "Statistics freshness diagnostics are unavailable during database bootstrap",
-      details: { error: error instanceof Error ? error.message : String(error) },
-    };
-  }
-}
-
-function collectCatalogCheck(): HealthCheckResult {
-  try {
-    const catalog = getConfigSection("catalog");
-    return {
-      scope: "catalog.configuration",
-      status: "ok",
-      message: catalog.source === "musicbrainz"
-        ? "Local MusicBrainz catalog mode is configured"
-        : "Servarr metadata catalog mode is configured",
-      details: {
-        source: catalog.source,
-        musicbrainzHost: catalog.source === "musicbrainz" ? catalog.musicbrainz_host : undefined,
-        connectivity: "unknown",
-        connectivityPolicy: "The lightweight health probe does not make live catalog requests",
-      },
-    };
-  } catch (error) {
-    return diagnosticFailure("catalog.configuration", "Catalog configuration", error);
   }
 }
 
@@ -937,14 +889,12 @@ function readLastDeepHealthResult(): DeepDatabaseHealthResult | null {
   }
 }
 
-function deepHealthCheckResult(result: DeepDatabaseHealthResult | null, schema: HealthCheckResult): HealthCheckResult {
+function deepHealthCheckResult(result: DeepDatabaseHealthResult | null): HealthCheckResult {
   if (!result) {
     return {
       scope: "database.deep",
-      status: schema.details?.userVersion === 0 ? "ok" : "warning",
-      message: schema.details?.userVersion === 0
-        ? "Deep database integrity check is waiting for schema initialization"
-        : "No completed deep database integrity check has been recorded",
+      status: "ok",
+      message: "The database is checked for damage with each backup",
       details: {
         requiredChecks: ["PRAGMA quick_check", "PRAGMA foreign_key_check"],
       },
@@ -958,7 +908,7 @@ function deepHealthCheckResult(result: DeepDatabaseHealthResult | null, schema: 
     return {
       scope: "database.deep",
       status: "error",
-      message: "The most recent deep database integrity check failed",
+      message: "The last check found damage in the database. Restore a backup",
       details: { ...result, ageMs, staleAfterMs },
     };
   }
@@ -966,14 +916,14 @@ function deepHealthCheckResult(result: DeepDatabaseHealthResult | null, schema: 
     return {
       scope: "database.deep",
       status: "warning",
-      message: "The most recent deep database integrity check is stale",
+      message: "The database has not been checked for damage for a while",
       details: { ...result, ageMs, staleAfterMs },
     };
   }
   return {
     scope: "database.deep",
     status: "ok",
-    message: "The most recent deep database integrity check passed",
+    message: "The last check found no damage in the database",
     details: { ...result, ageMs, staleAfterMs },
   };
 }
@@ -1065,20 +1015,20 @@ function providerAuthCheckFrom(rows: ProviderAuthPublic[]): HealthCheckResult {
     return {
       scope: "providers.auth",
       status: "ok",
-      message: "Provider logins are usable",
+      message: "Every sign-in works",
     };
   }
   const held = blocked.reduce((sum, row) => sum + row.held, 0);
-  const summaries = blocked.map((row) => {
-    if (row.lastError) {
-      return `${row.provider}: ${row.lastError}${row.held > 0 ? ` (${row.held} held)` : ""}`;
-    }
-    return `${row.provider}: ${row.held} held`;
+  const reasons = blocked.map((row) => {
+    const label = providerLabel(row.provider) ?? row.provider;
+    const reason = row.lastError?.replace(/\.\s*$/u, "") || "sign in again";
+    const waiting = row.held === 1 ? "one download waits" : `${row.held} downloads wait`;
+    return `${reason.includes(label) ? reason : `${label}: ${reason}`}${row.held > 0 ? ` (${waiting})` : ""}`;
   });
   return {
     scope: "providers.auth",
     status: "warning",
-    message: `Provider action required (${summaries.join("; ")})`,
+    message: reasons.join("; "),
     details: {
       held,
       providers: blocked.map((row) => row.provider),
@@ -1191,8 +1141,6 @@ export function collectHealthDiagnosticsSnapshot(
   const commandQueueCheck = collectCommandQueueCheck(runtime);
   const scheduledTaskCheck = collectScheduledTaskCheck(runtime);
   const importCheck = collectImportCheck();
-  const statisticsCheck = collectStatisticsCheck();
-  const catalogCheck = collectCatalogCheck();
   const providerAuth = readProviderAuthRows();
   const providerAuthCheck = providerAuthCheckFrom(providerAuth);
 
@@ -1214,8 +1162,6 @@ export function collectHealthDiagnosticsSnapshot(
       commandQueueCheck,
       scheduledTaskCheck,
       importCheck,
-      statisticsCheck,
-      catalogCheck,
       providerAuthCheck,
       safeCheck("downloads.offerBugs", "Download failures after a working preview", () => {
         const row = db.prepare(
@@ -1226,8 +1172,8 @@ export function collectHealthDiagnosticsSnapshot(
           scope: "downloads.offerBugs",
           status: count > 0 ? "warning" : "ok",
           message: count > 0
-            ? `${count} track(s) still preview but the download keeps failing`
-            : "No download failures after a working preview",
+            ? `${count === 1 ? "One track plays" : `${count} tracks play`} as a preview, but the download keeps failing`
+            : "No track that plays fails to download",
           details: { count },
         };
       }),
@@ -1238,7 +1184,7 @@ export function collectHealthDiagnosticsSnapshot(
           (SELECT COUNT(*) FROM ArtworkMutationJournal WHERE recovery_error IS NOT NULL) AS count`).get() as { count: number };
         return {
           scope: "files.recovery", status: failures.count > 0 ? "error" : "ok",
-          message: failures.count > 0 ? `${failures.count} file mutation(s) need recovery; library file jobs are blocked` : "No unresolved file mutation recovery errors",
+          message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired. Tasks that change library files wait` : "No file change was cut short",
           details: { count: failures.count },
         };
       }),
@@ -1285,8 +1231,6 @@ export function collectHealthDiagnosticsSnapshot(
       commandQueue: commandQueueCheck,
       scheduledTasks: scheduledTaskCheck,
       imports: importCheck,
-      statistics: statisticsCheck,
-      catalog: catalogCheck,
       providerAuth: providerAuthCheck,
     },
     providerAuth,

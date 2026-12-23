@@ -88,15 +88,9 @@ test("lightweight diagnostics expose schema, WAL, storage, queue, and configured
   assert.equal(snapshot.subsystems.commandQueue.status, "ok");
   assert.equal(snapshot.subsystems.scheduledTasks.status, "ok");
   assert.equal(snapshot.subsystems.imports.status, "ok");
-  assert.equal(snapshot.subsystems.statistics.status, "ok");
   assert.equal(snapshot.subsystems.providerAuth.status, "ok");
   assert.deepEqual(snapshot.providerAuth, []);
-  assert.equal(snapshot.subsystems.catalog.details?.connectivity, "unknown");
-  assert.match(
-    String(snapshot.subsystems.catalog.details?.connectivityPolicy),
-    /does not make live catalog requests/,
-  );
-  assert.equal(snapshot.subsystems.database.deep.status, "warning");
+  assert.equal(snapshot.subsystems.database.deep.status, "ok");
 });
 
 test("a runtime with downloads disabled reports the tiddl backend as not required", () => {
@@ -267,12 +261,11 @@ test("bounded diagnostics flag aging work, failed imports, and overdue tasks", (
   try {
     const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
     assert.equal(snapshot.subsystems.commandQueue.status, "warning");
-    assert.match(snapshot.subsystems.commandQueue.message, /oldest eligible queued command has waited/i);
+    assert.match(snapshot.subsystems.commandQueue.message, /the oldest has waited \d+ minutes/);
     assert.equal(snapshot.subsystems.imports.status, "ok");
     assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 1);
-    assert.match(snapshot.subsystems.imports.message, /1 unresolved failure/i);
+    assert.match(snapshot.subsystems.imports.message, /1 failed in the last 7 days/);
     assert.equal(snapshot.subsystems.scheduledTasks.status, "warning");
-    assert.equal(snapshot.subsystems.statistics.status, "ok");
   } finally {
     delete process.env.DISCOGENIUS_QUEUE_AGE_WARNING_MS;
     delete process.env.DISCOGENIUS_QUEUE_AGE_ERROR_MS;

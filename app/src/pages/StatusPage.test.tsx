@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HealthCheckResultContract, SystemStatusContract } from "@contracts/system-status";
 import { api } from "@/services/api";
@@ -16,8 +17,7 @@ vi.mock("@/hooks/useLibrary", () => ({
   }),
 }));
 
-import StatusPage, { CheckList } from "./StatusPage";
-import { backendBadge } from "./statusBadges";
+import StatusPage from "./StatusPage";
 
 afterEach(() => {
   cleanup();
@@ -30,8 +30,8 @@ function check(scope: string, status: HealthCheckResultContract["status"], messa
 
 function buildStatusPayload(): SystemStatusContract {
   const okCheck = (scope: string, message = `${scope} ok`) => check(scope, "ok", message);
-  const providerAuthWarning = check("providers.auth", "warning", "Provider action required (deezer: ARL expired)");
-  const recoveryError = check("files.recovery", "error", "1 file mutation(s) need recovery; library file jobs are blocked");
+  const providerAuthWarning = check("providers.auth", "warning", "Deezer ARL is invalid or expired (4 downloads wait)");
+  const recoveryError = check("files.recovery", "error", "One file change was cut short and could not be repaired. Tasks that change library files wait");
   return {
     version: "2.27.0",
     checkedAt: "2026-11-23T00:00:00.000Z",
@@ -96,8 +96,6 @@ function buildStatusPayload(): SystemStatusContract {
       commandQueue: okCheck("commands.queue"),
       scheduledTasks: okCheck("scheduler.tasks"),
       imports: okCheck("imports.health"),
-      statistics: okCheck("statistics.freshness"),
-      catalog: okCheck("catalog.configuration"),
       providerAuth: providerAuthWarning,
     },
     providerAuth: [],
@@ -106,18 +104,16 @@ function buildStatusPayload(): SystemStatusContract {
   };
 }
 
-function renderStatusPage(payload: SystemStatusContract) {
+const Elsewhere = () => `at ${useLocation().pathname}`;
+
+function renderStatusPage(payload: SystemStatusContract, diagnostic?: { status: "error"; message: string }) {
   vi.spyOn(api, "getSystemStatus").mockResolvedValue(payload);
   vi.spyOn(api, "getStreamingProviders").mockResolvedValue({
-    providers: [],
+    providers: [{ id: "tidal", name: "TIDAL", authenticated: true }],
     defaultProviderId: "tidal",
     providerPriority: [],
-  });
-  vi.spyOn(api, "getStatusOverview").mockResolvedValue({
-    stats: { artists: { monitored: 0, downloaded: 0 }, albums: { monitored: 0, downloaded: 0 }, tracks: { monitored: 0, downloaded: 0 } },
-    queue: { isPaused: false, processing: false, activeCount: 0, pendingCount: 0 },
-    rateLimitMetrics: null,
   } as never);
+  vi.spyOn(api, "getProviderDiagnostics").mockResolvedValue({ diagnostics: diagnostic ? [{ kind: "catalog", ...diagnostic }] : [] } as never);
 
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -126,76 +122,55 @@ function renderStatusPage(payload: SystemStatusContract) {
   render(
     <QueryClientProvider client={queryClient}>
       <FluentProvider theme={webLightTheme}>
-        <StatusPage />
+        <MemoryRouter>
+          <Routes>
+            <Route path="/" element={<StatusPage />} />
+            <Route path="*" element={<Elsewhere />} />
+          </Routes>
+        </MemoryRouter>
       </FluentProvider>
     </QueryClientProvider>,
   );
 }
 
-describe("Status page health checks", () => {
-  it("leads with the problems and folds the passing checks away", () => {
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <CheckList
-          checks={[
-            check("paths.config", "ok", "Config directory is writable"),
-            check("paths.database", "ok", "Database file is writable"),
-            check("tools.tiddl", "error", "tiddl is not available on PATH"),
-          ]}
-        />
-      </FluentProvider>,
-    );
-
-    expect(screen.getByText("tiddl is not available on PATH")).toBeTruthy();
-    expect(screen.queryByText("Config directory is writable")).toBeNull();
-
-    const disclosure = screen.getByRole("button", { name: "2 checks passed" });
-    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(disclosure);
-    expect(screen.getByText("Config directory is writable")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Hide passing checks" }).getAttribute("aria-expanded")).toBe("true");
-  });
-
-  it("renders app version, providerAuth, extra issues like files.recovery, and SQLite write-lock hold", async () => {
+describe("Status page", () => {
+  it("leads with what needs attention, errors first, each with the place to solve it", async () => {
     renderStatusPage(buildStatusPayload());
 
-    await waitFor(() => {
-      expect(screen.getByText("v2.27.0")).toBeTruthy();
-      expect(screen.getByText("of 26 monitored")).toBeTruthy();
-    });
-    expect(screen.getByText("Problems found")).toBeTruthy();
-    expect(screen.getByText("Provider action required (deezer: ARL expired)")).toBeTruthy();
-    expect(screen.getByText("1 file mutation(s) need recovery; library file jobs are blocked")).toBeTruthy();
-    expect(screen.getByText(/Longest hold: 4\.2 s \(curation:audio-library\)/)).toBeTruthy();
+    const recovery = await screen.findByText(/cut short and could not be repaired/);
+    const auth = screen.getByText("Deezer ARL is invalid or expired (4 downloads wait)");
+    expect(recovery.compareDocumentPosition(auth) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Discogenius 2.27.0")).toBeTruthy();
+    expect(screen.queryByText("Everything works")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open providers" }));
+    expect(await screen.findByText("at /settings/streaming-providers")).toBeTruthy();
+  });
+
+  it("says so when everything works, and keeps passed checks and technical details folded", async () => {
+    renderStatusPage({ ...buildStatusPayload(), status: "healthy", issues: [] });
+
+    expect(await screen.findByText("Everything works")).toBeTruthy();
+    expect(screen.queryByText("paths.config ok")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /checks passed/ }));
+    expect(screen.getByText("paths.config ok")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Technical details" }));
+    expect(screen.getByText("Longest database write: 4.2 s (curation:audio-library)")).toBeTruthy();
   });
 
   it.each([
-    { disabled: false, isPaused: false, label: "Downloads running" },
-    { disabled: false, isPaused: true, label: "Downloads paused (saved)" },
-    { disabled: true, isPaused: false, label: "Downloads disabled" },
-  ])("shows $label", async ({ disabled, isPaused, label }) => {
+    { disabled: false, isPaused: true, text: "Downloads are paused" },
+    { disabled: true, isPaused: false, text: "Downloads are turned off on this server" },
+  ])("mentions it when nothing downloads: $text", async ({ disabled, isPaused, text }) => {
     const payload = buildStatusPayload();
     payload.controls.downloadQueue = { disabled, isPaused, persisted: true, updatedAt: null };
     renderStatusPage(payload);
-    expect(await screen.findByText(label)).toBeTruthy();
+    expect(await screen.findByText(text)).toBeTruthy();
   });
 
-  it.each([
-    { name: "not required", backend: { required: false, status: "healthy", available: false, ready: false }, label: "Not required", color: "informative" },
-    { name: "available", backend: { required: true, status: "healthy", available: true, ready: true }, label: "Available", color: "success" },
-    { name: "unavailable", backend: { required: true, status: "unhealthy", available: false, ready: false }, label: "Unavailable", color: "danger" },
-  ] as const)("labels and colours the tiddl backend badge from one state: $name", async ({ backend, label, color }) => {
-    const payload = buildStatusPayload();
-    payload.backends.tiddl = { ...payload.backends.tiddl, ...backend };
-
-    renderStatusPage(payload);
-
-    const card = await screen.findByText("tiddl: the TIDAL download and tagging backend.");
-    const section = card.closest("section") ?? document.body;
-    expect(within(section as HTMLElement).getByText(label)).toBeTruthy();
-    for (const other of ["Not required", "Available", "Unavailable"].filter((text) => text !== label)) {
-      expect(within(section as HTMLElement).queryByText(other)).toBeNull();
-    }
-    expect(backendBadge(payload.backends.tiddl).color).toBe(color);
+  it("shows a service's own problem next to its name", async () => {
+    renderStatusPage(buildStatusPayload(), { status: "error", message: "The service does not answer" });
+    expect(await screen.findByText("TIDAL")).toBeTruthy();
+    expect(await screen.findByText("The service does not answer")).toBeTruthy();
   });
 });
