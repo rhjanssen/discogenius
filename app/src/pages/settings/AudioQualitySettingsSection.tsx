@@ -8,7 +8,7 @@ import { useUserSettings } from "@/hooks/useUserSettings";
 
 const QUALITIES = [
     { value: "max", label: "Max", description: "Hi-res when a service has it, otherwise lossless." },
-    { value: "high", label: "High", description: "Lossless, CD quality. Lossy only when nothing better exists." },
+    { value: "high", label: "High", description: "Lossless, CD quality; hi-res is converted to it. Lossy only when nothing better exists." },
     { value: "normal", label: "Normal", description: "Lossy, about 160 kbps. Lossless downloads are converted to Opus." },
     { value: "low", label: "Low", description: "Lossy, about 96 kbps. The smallest files." },
 ] as const;

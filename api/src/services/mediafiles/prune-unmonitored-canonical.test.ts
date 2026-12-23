@@ -322,7 +322,7 @@ test("unmonitored-edition files are pruned even when they could fill a hole on t
   assert.deepEqual(ids, [keepFiller, pruneDuplicate, pruneBonus].sort((a, b) => a - b));
 });
 
-test("unmonitored edition folders lose untracked extra media when cleanup is on", () => {
+test("unmonitored edition folders lose untracked extra media when cleanup is on, and the preview says so", async () => {
   seedArtist();
   seedLibraryGroup("rg-bad-blood", 1);
   const albumId = (db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-bad-blood'").get() as { id: number }).id;
@@ -425,6 +425,10 @@ test("unmonitored edition folders lose untracked extra media when cleanup is on"
     "duplicate",
     "stereo",
   );
+
+  const preview = await settlement.previewUnmonitoredFiles();
+  assert.deepEqual(preview.folders.map(({ path: folder, files }) => [folder, files]), [[leftoverDir, 3]]);
+  assert.ok([holeFillPath, extraPath, extraMp3Path].every((file) => fs.existsSync(file)));
 
   const result = LibraryFilesService.pruneUnmonitoredFiles("artist-mbid");
   assert.equal(fs.existsSync(holeFillPath), false, "unmonitored-edition audio is removed with the folder");
