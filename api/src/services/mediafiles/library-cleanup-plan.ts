@@ -19,6 +19,7 @@ function protectedPath(file:string): boolean {
 function classify(file:string,root:string,siblings:string[]): Reason | undefined {
     if (protectedPath(file) || isMediaRewriteTemporaryName(path.basename(file))) return undefined;
     if (SUPPORTED_IMPORT_EXTENSIONS.has(path.extname(file).toLowerCase())) {
+        if (fs.lstatSync(file).size === 0) return "unowned";
         throw new Error(`Applicable media was not registered during inventory: ${file}`);
     }
     const decision=inspectInventorySidecar(file,root,siblings);
@@ -52,8 +53,10 @@ export function previewLibraryCleanup(inventoryId:number,options:{limit?:number;
     const job=db.prepare("SELECT payload FROM commands WHERE id=?").get(inventoryId) as {payload:string} | undefined;
     const body=job ? JSON.parse(job.payload) as RescanFoldersCommand : undefined;
     if (body?.rootInventory?.cleanupPlanVersion !== 1) throw new Error("Cleanup preview requires a fresh witnessed candidate inventory");
-    for (const root of body.rootInventory.roots) LibraryCleanupJournal.inventoryWitness(inventoryId,root.path);
-    const roots=new Set(body.rootInventory.roots.map(root=>root.path));
+    const scanned=body.rootInventory.roots.filter(root=>!body.rootInventory!.missingRoots.includes(root.path));
+    if (!scanned.length) throw new Error("No library folder was available during the last scan. Run Scan Library Files again.");
+    for (const root of scanned) LibraryCleanupJournal.inventoryWitness(inventoryId,root.path);
+    const roots=new Set(scanned.map(root=>root.path));
     const rows=db.prepare(`SELECT file_path,root_path,source_identity,reason FROM LibraryCleanupCandidates
         WHERE inventory_command_id=? AND file_path>? ORDER BY file_path LIMIT ?`).all(inventoryId,afterPath,limit+1) as CleanupCandidate[];
     const entries=rows.slice(0,limit).map(row=>{

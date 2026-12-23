@@ -1,6 +1,6 @@
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/services/api";
@@ -20,8 +20,9 @@ function CurrentLocation() {
 
 function renderNotice(providers: Provider[]) {
   vi.spyOn(api, "getProviderAuthHealth").mockResolvedValue({ providers } as Awaited<ReturnType<typeof api.getProviderAuthHealth>>);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <FluentProvider theme={webLightTheme}>
         <MemoryRouter>
           <ProviderAuthNotice />
@@ -30,6 +31,7 @@ function renderNotice(providers: Provider[]) {
       </FluentProvider>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 describe("ProviderAuthNotice", () => {
@@ -58,6 +60,20 @@ describe("ProviderAuthNotice", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     fireEvent.click(await screen.findByRole("button", { name: "Retrying…" }));
     expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("is closed again when a resolved sign-in problem returns", async () => {
+    const queryClient = renderNotice([provider("tidal")]);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in to tidal again" }));
+    const health = (providers: Provider[]) => {
+      vi.mocked(api.getProviderAuthHealth).mockResolvedValue({ providers } as Awaited<ReturnType<typeof api.getProviderAuthHealth>>);
+      return act(() => queryClient.invalidateQueries());
+    };
+    await health([provider("tidal", { status: "ok", banner: null })]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Sign in to tidal again" })).toBeNull());
+    await health([provider("tidal")]);
+    expect(await screen.findByRole("button", { name: "Sign in to tidal again" })).toBeInTheDocument();
+    expect(screen.queryByText("3 albums are waiting for TIDAL to reconnect.")).toBeNull();
   });
 
   it("shows nothing while every service is usable", async () => {

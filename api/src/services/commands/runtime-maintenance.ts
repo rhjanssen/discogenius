@@ -1,3 +1,4 @@
+import { settleFollowedArtists } from "../mediafiles/unmonitored-file-settlement.js";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -470,7 +471,7 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   checkCancelled();
   await yieldFn();
   reportProgress(60, "Pruning unmonitored files");
-  summary.unmonitoredFilesRemoved = (await LibraryFilesService.pruneUnmonitoredFilesForMonitoredArtists(loopOptions)).deleted;
+  summary.unmonitoredFilesRemoved = (await settleFollowedArtists(loopOptions)).deleted;
 
   // Distinct physical paths remain distinct TrackFiles. Deleting only their
   // rows makes the next scan mint new IDs for the same files and breaks linked

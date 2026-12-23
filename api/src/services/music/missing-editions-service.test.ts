@@ -88,6 +88,11 @@ test("lists every incomplete monitored edition, newest first, with the reason it
   assert.equal(items[0].slot, "stereo");
 });
 
+test("leaves out what is already on its way when asked", () => {
+  const { items } = listMissingEditions({ limit: 50, offset: 0, includeQueued: false });
+  assert.deepEqual(items.map((item) => item.albumId), ["part-elsewhere", "failed", "retried-in-part", "nowhere"]);
+});
+
 test("pages through the list without skipping or repeating an edition", async () => {
   const seen: string[] = [];
   let offset = 0;

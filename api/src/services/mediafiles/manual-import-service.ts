@@ -1,3 +1,4 @@
+import { settleImportedRecordings } from "./unmonitored-file-settlement.js";
 import { withSqliteWriteGate } from "../../database.js";
 import fs from "fs";
 import path from "path";
@@ -1039,7 +1040,6 @@ export class ManualImportService {
 
         try {
             const fileIds = Object.values(importedFileIds);
-            const { LibraryFilesService } = await import("./library-files.js");
             const { SQL_JSON_LIST, jsonList } = await import("../../utils/sql-id-list.js");
             const recordingIds = fileIds.length === 0
                 ? []
@@ -1049,7 +1049,7 @@ export class ManualImportService {
                     WHERE id IN ${SQL_JSON_LIST}
                       AND recording_id IS NOT NULL
                   `).all(jsonList(fileIds)) as Array<{ id: number }>).map((row) => row.id);
-            await LibraryFilesService.settleImportedRecordings(recordingIds);
+            await settleImportedRecordings(recordingIds);
         } catch (error) {
             console.warn("[ManualImport] Unmonitored-file settlement failed:", error);
         }

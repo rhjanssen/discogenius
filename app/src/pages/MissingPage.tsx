@@ -9,6 +9,7 @@ import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { CoverThumb } from "@/components/ui/CoverThumb";
 import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { PageHeader } from "@/components/ui/PageHeader";
+import FilterMenu from "@/components/FilterMenu";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
@@ -50,12 +51,20 @@ export default function MissingPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [busy, setBusy] = useState<ReadonlySet<number | "all">>(new Set());
+  const [includeQueued, setIncludeQueued] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const feed = useInfiniteFeed<MissingEditionContract>({
-    queryKey: ["missingEditions"],
+    queryKey: ["missingEditions", includeQueued],
     pageSize: 50,
     refreshErrorFallbackMessage: "The missing albums could not be loaded.",
-    fetchPage: async ({ limit, offset, timeoutMs }) => ({ ...await api.getMissingEditions({ limit, offset, timeoutMs }), offset }),
+    fetchPage: async ({ limit, offset, timeoutMs }) => {
+      let page = await api.getMissingEditions({ limit, offset, includeQueued, timeoutMs });
+      // A page without results can still be followed by one with results.
+      while (page.items.length === 0 && page.hasMore) {
+        page = await api.getMissingEditions({ limit, offset: page.nextOffset, includeQueued, timeoutMs });
+      }
+      return { ...page, offset };
+    },
     getItemId: (item) => item.id,
     // An import reports every file, and then itself.
     globalEventFilter: (event) => event.type !== "file.added" && ignoreProgressTickEvents(event),
@@ -66,7 +75,9 @@ export default function MissingPage() {
     isLoading: feed.isFetchingNextPage,
     onLoadMore: async () => { await feed.fetchNextPage(); },
   });
-  const showSkeleton = useDelayedVisible(feed.isInitialLoading);
+  // After a filter change the feed still holds the albums of the other filter.
+  const isLoading = feed.isInitialLoading || feed.isPlaceholderData;
+  const showSkeleton = useDelayedVisible(isLoading);
 
   const start = async (key: number | "all", title: string, run: () => Promise<unknown>) => {
     setBusy((current) => new Set(current).add(key));
@@ -178,17 +189,28 @@ export default function MissingPage() {
         title="Missing"
         description="Monitored albums that are out but not complete, and why."
         actions={(
-          <Button
-            appearance="primary"
-            icon={<ArrowDownload24 />}
-            disabledFocusable={busy.has("all") || feed.items.length === 0}
-            onClick={() => void start("all", "Everything available is being queued", () => api.runSystemTask("download-missing"))}
-          >
-            Download all
-          </Button>
+          <>
+            <FilterMenu
+              groups={[{
+                name: "queued",
+                label: "Also show",
+                options: [{ value: "queued", label: "Albums in the queue" }],
+                checked: includeQueued ? ["queued"] : [],
+                onChange: (checked) => setIncludeQueued(checked.includes("queued")),
+              }]}
+            />
+            <Button
+              appearance="primary"
+              icon={<ArrowDownload24 />}
+              disabledFocusable={busy.has("all") || feed.items.length === 0}
+              onClick={() => void start("all", "Everything available is being queued", () => api.runSystemTask("download-missing"))}
+            >
+              Download all
+            </Button>
+          </>
         )}
       />
-      {feed.isInitialLoading ? (
+      {isLoading ? (
         showSkeleton ? <DataGridSkeleton /> : null
       ) : feed.hasRefreshError && feed.items.length === 0 ? (
         <ErrorState
@@ -206,8 +228,10 @@ export default function MissingPage() {
           virtualized
           emptyContent={(
             <EmptyState
-              title="Nothing is missing"
-              description="Every monitored album that is out is complete."
+              title={includeQueued ? "Nothing is missing" : "Nothing needs your attention"}
+              description={includeQueued
+                ? "Every monitored album that is out is complete."
+                : "Every monitored album that is out is complete, or in the queue."}
               icon={<CheckmarkCircle24Regular />}
             />
           )}

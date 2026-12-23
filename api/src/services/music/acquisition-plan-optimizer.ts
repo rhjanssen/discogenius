@@ -406,9 +406,9 @@ export function planExplicitPreferenceRank(
  * Gap fill (Option B) is **not** nested plans: one AcquisitionPlan may assign
  * lower-quality variants only to holes; band reflects the best tier reached.
  */
-function planFidelityBand(
+export function planQualityRank(
   profile: AcquisitionQualityProfile,
-  plan: Pick<CandidatePlan, "qualityTier" | "tracks">,
+  plan: Pick<OptimizedAcquisitionPlan, "qualityTier" | "tracks">,
 ): number {
   const tier = plan.tracks.length > 0
     ? achievedTier(plan.tracks, profile.cutoff, profile)
@@ -428,7 +428,7 @@ function planFidelityBand(
  * Order of importance:
  *   1. prefer_explicit / prefer clean — soft coverage floor (GMTF reprise case)
  *   2. **Coverage** — complete beats partial at any quality band
- *   3. **Fidelity band** — among equal coverage (see planFidelityBand)
+ *   3. **Fidelity band** — among equal coverage (see planQualityRank)
  *   4. Quality score / rank total (Max still splits hi-res vs lossless inside band)
  *   5. Assembly simplicity — single-source over composite when bands/coverage tie
  *   6. Relation / provider preference
@@ -465,7 +465,7 @@ function compareCandidatePlans(
   // Max plan. Only another full-coverage plan (single-source or composite) at
   // higher quality may outrank a complete lower-tier match.
   return right.coverage - left.coverage
-    || planFidelityBand(profile, left) - planFidelityBand(profile, right)
+    || planQualityRank(profile, left) - planQualityRank(profile, right)
     || right.cutoffSatisfied - left.cutoffSatisfied
     || planExplicitPreferenceRank(right.explicitContent, preferExplicit)
       - planExplicitPreferenceRank(left.explicitContent, preferExplicit)

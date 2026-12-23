@@ -124,14 +124,14 @@ test("settings changes between staging and commit preserve the staged file",asyn
     const intent=await prepare();journal.stage(intent);const cfg=config.readConfig();cfg.naming.artist_folder="changed";
     // Naming is not a scan setting. Change a path that invalidates inventory.
     cfg.path.video_path=path.join(root,"new-video-root");fs.mkdirSync(cfg.path.video_path);config.writeConfig(cfg);
-    await assert.rejects(journal.commit(intent),/complete current library inventory/);
+    await assert.rejects(journal.commit(intent),/settings changed since/);
     await journal.recoverOne(intent);assert.equal(fs.readFileSync(file,"utf8"),"original leftover");
 });
 
 test("replacing any inventoried root blocks cleanup, including unused roots",async()=>{
     const intent=await prepare(),spatial=config.Config.getSpatialPath(),saved=spatial+"-saved";
     fs.renameSync(spatial,saved);fs.mkdirSync(spatial);
-    try{assert.throws(()=>journal.stage(intent),/root was replaced/);}finally{fs.rmdirSync(spatial);fs.renameSync(saved,spatial);}
+    try{assert.throws(()=>journal.stage(intent),/was replaced after the last scan/);}finally{fs.rmdirSync(spatial);fs.renameSync(saved,spatial);}
     await journal.recoverOne(intent);assert.equal(fs.existsSync(file),true);
 });
 
@@ -164,7 +164,7 @@ test("cleanup preview uses candidates captured by the completed root inventory",
 test("cleanup preview refuses incomplete or legacy candidate inventories",async()=>{
     const {previewLibraryCleanup}=await import("./library-cleanup-plan.js");
     database.db.prepare("UPDATE commands SET status='started' WHERE id=?").run(inventoryId);
-    assert.throws(()=>previewLibraryCleanup(inventoryId),/complete current library inventory/);
+    assert.throws(()=>previewLibraryCleanup(inventoryId),/scan did not finish/);
     database.db.prepare("UPDATE commands SET status='completed' WHERE id=?").run(inventoryId);
     const command=queue.CommandQueueManager.get(inventoryId)!;
     delete (command.payload as any).rootInventory.cleanupPlanVersion;
@@ -182,7 +182,21 @@ test("cleanup preview rechecks newly claimed review paths and changed physical f
 test("cleanup preview invalidates when the scan configuration changes",async()=>{
     const {previewLibraryCleanup}=await import("./library-cleanup-plan.js");
     const cfg=config.readConfig();cfg.metadata.album_cover_name="different.jpg";config.writeConfig(cfg);
-    assert.throws(()=>previewLibraryCleanup(inventoryId),/complete current library inventory/);
+    assert.throws(()=>previewLibraryCleanup(inventoryId),/metadata settings changed since/);
+});
+test("cleanup preview survives a change of what is monitored or downloaded",async()=>{
+    const {previewLibraryCleanup}=await import("./library-cleanup-plan.js");
+    const cfg=config.readConfig();cfg.filtering.include_live=!cfg.filtering.include_live;config.writeConfig(cfg);
+    assert.equal(previewLibraryCleanup(inventoryId).entries[0].eligible,true);
+});
+test("a library folder that was not there during the scan does not block the others",async()=>{
+    const {previewLibraryCleanup}=await import("./library-cleanup-plan.js");
+    const payload=queue.CommandQueueManager.get(inventoryId)!.payload as any,videos=config.readConfig().path.video_path;
+    payload.rootInventory.missingRoots=[path.resolve(videos)];payload.rootInventory.rootIdentities[2]=null;
+    database.db.prepare("UPDATE commands SET payload=? WHERE id=?").run(JSON.stringify(payload),inventoryId);
+    fs.rmdirSync(videos);
+    assert.equal(previewLibraryCleanup(inventoryId).entries[0].eligible,true);
+    await assert.rejects(journal.prepare({inventoryCommandId:inventoryId,filePath:path.join(videos,"x.json"),rootPath:videos}),/was not available/);
 });
 test("candidate collection protects review companions and reports unresolved metadata",async()=>{
     const {recordCleanupCandidate}=await import("./library-cleanup-plan.js");

@@ -77,9 +77,8 @@ function mixHex(a: string, b: string, t: number): string {
   });
 }
 
-function deriveStatusBarColor(colors: UltraBlurColors | null, isDark: boolean): string {
+function deriveStatusBarColor(colors: UltraBlurColors, isDark: boolean): string {
   const baseSurface = getMaterialPalette(isDark ? "dark" : "light").fillBase.color;
-  if (!colors) return baseSurface;
   return mixHex(mixHex(colors.topLeft, colors.topRight, 0.5), baseSurface, 0.65);
 }
 
@@ -332,7 +331,8 @@ const Layout = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
-  const { colors } = useUltraBlurContext();
+  const { colors: pageColors } = useUltraBlurContext();
+  const colors = pageColors ?? restingUltraBlurColors;
   const { isDarkMode } = useTheme();
   const ultraBlurLayers = useUltraBlurLayers(colors ?? restingUltraBlurColors, isDarkMode);
   const { stats } = useQueueStatus();
