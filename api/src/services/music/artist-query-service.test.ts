@@ -13,6 +13,7 @@ import { seedSelectedAcquisitionPlan } from "../../test-support/acquisition-plan
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-artist-query-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
+process.env.JWT_SECRET = "artist-query-test";
 
 let dbModule: typeof import("../../database.js");
 let artistQueryModule: typeof import("./artist-query-service.js");
@@ -818,4 +819,19 @@ test("artist activity keeps Refresh & Scan busy through provider matching and it
       .sort(),
     ["MatchArtistProviders", "RescanFolders"],
   );
+});
+
+test("an artist's wide photo is the catalog's original, and only when there is one", async () => {
+  const { openMediaCoverProxyToken } = await import("../metadata/media-cover-service.js");
+  const photo = "https://images.example/wide.jpg";
+  const images = (types: Record<string, string>) => JSON.stringify(Object.entries(types).map(([coverType, url]) => ({ coverType, url })));
+  const insert = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name, images) VALUES (?, ?, ?)");
+  const withPhoto = "b0000000-0000-4000-8000-0000000000f1";
+  const portraitOnly = "b0000000-0000-4000-8000-0000000000f2";
+  insert.run(withPhoto, "With photo", images({ Poster: "https://images.example/p.jpg", Fanart: photo }));
+  insert.run(portraitOnly, "Portrait only", images({ Poster: "https://images.example/p.jpg", Banner: "https://images.example/b.jpg" }));
+
+  const url = artistQueryModule.ArtistQueryService.getArtistById(withPhoto)?.cover_image_url;
+  assert.equal(openMediaCoverProxyToken(String(url).split("/")[2]), photo);
+  assert.equal(artistQueryModule.ArtistQueryService.getArtistById(portraitOnly)?.cover_image_url, null);
 });

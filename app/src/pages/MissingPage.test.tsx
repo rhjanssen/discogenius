@@ -33,6 +33,12 @@ function renderPage(items: MissingEditionContract[]) {
   mount();
 }
 
+function serviceLogin(connected: boolean) {
+  vi.spyOn(api, "getAuthStatus").mockResolvedValue({
+    connected, tokenExpired: false, refreshTokenExpired: false, remoteCatalogAvailable: true,
+  } as Awaited<ReturnType<typeof api.getAuthStatus>>);
+}
+
 function mount() {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -45,6 +51,7 @@ function mount() {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  serviceLogin(true);
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
 });
 
@@ -62,7 +69,7 @@ it("says why each album is missing and offers a download only where that helps",
   expect(await row("Album 2")).toHaveTextContent("3 of 12 tracks");
   expect(await row("Album 2")).toHaveTextContent("TIDAL has 1 of these 3 tracks");
   expect(await row("Album 3")).toHaveTextContent("Download failed: Rate limited");
-  expect(await row("Album 4")).toHaveTextContent("Not available from a connected provider");
+  expect(await row("Album 4")).toHaveTextContent("Not available from a connected service");
   expect(await row("Album 5")).toHaveTextContent("In the queue");
   for (const title of ["Album 4", "Album 5"]) {
     expect(within(await row(title)).queryByRole("button")).toBeNull();
@@ -114,4 +121,12 @@ it("does not pass the albums of one filter off as those of the other", async () 
   fireEvent.click(screen.getByRole("button", { name: /filter/i }));
   fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Albums in the queue" }));
   await waitFor(() => expect(screen.queryByText("Album 1")).toBeNull());
+});
+
+it("says that no service is connected, instead of that every album is unavailable", async () => {
+  serviceLogin(false);
+  renderPage([edition(1, { reason: "unavailable", availableTracks: 0, provider: null })]);
+  expect(await screen.findByRole("button", { name: "Connect a service" })).toBeTruthy();
+  expect(screen.queryByText("Not available from a connected service")).toBeNull();
+  expect(screen.getByRole("button", { name: "Download all" }).getAttribute("aria-disabled")).toBe("true");
 });

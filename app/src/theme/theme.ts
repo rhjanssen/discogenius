@@ -361,6 +361,8 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         // UltraBlur. WinUI makes them lighter: its card and subtle fills.
         colorNeutralBackground3: rgba("#FFFFFF", 0.07),
         colorNeutralBackground4: rgba("#FFFFFF", 0.09),
+        colorNeutralBackground6: rgba("#FFFFFF", 0.12),
+        colorNeutralBackgroundDisabled: rgba("#FFFFFF", 0.04),
     };
 }
 

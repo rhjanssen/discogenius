@@ -8,11 +8,6 @@ export const appBarHeightCssVariable = "--dg-app-bar-height";
 export const pageInsetTop = tokens.spacingVerticalS;
 export const pageInsetTopDesktop = tokens.spacingVerticalL;
 
-/** Top-level pages inherit the app-wide inset instead of cancelling it. */
-export const compactPageTopOffset = {
-    marginTop: tokens.spacingVerticalNone,
-} as const;
-
 export const collectionActionSurfacePadding = `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`;
 export const collectionRowPadding = tokens.spacingHorizontalM;
 

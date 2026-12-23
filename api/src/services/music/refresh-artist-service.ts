@@ -457,12 +457,6 @@ export class RefreshArtistService {
             providerCandidates,
             preferredCoverTypes: ["Poster", "Headshot"],
         });
-        const fanartUrl = await resolveArtistArtwork({
-            artistMbid,
-            servarrMetadataData: artistData,
-            providerCandidates,
-            preferredCoverTypes: ["Fanart"],
-        }) || posterUrl;
         const resolvedArtistFolder = resolveArtistFolderForIdentityUpdate({
             artistId: artistMbid,
             artistName,
@@ -476,7 +470,6 @@ export class RefreshArtistService {
                 UPDATE ArtistMetadata SET
                     name = ?,
                     picture = COALESCE(?, picture),
-                    cover_image_url = COALESCE(?, cover_image_url),
                     popularity = ?,
                     overview = COALESCE(NULLIF(TRIM(overview), ''), ?),
                     type = COALESCE(?, type),
@@ -485,7 +478,6 @@ export class RefreshArtistService {
             `).run(
                 artistName,
                 posterUrl,
-                fanartUrl,
                 maxPopularity,
                 artistData.overview || null,
                 artistData.type || null,
@@ -2195,15 +2187,11 @@ export class RefreshArtistService {
     ): Promise<void> {
         if (artistMbid) {
             try {
-                // These calls are idempotent when source markers match and also
-                // refresh artwork when the selected catalog URL changes.
+                // Idempotent when the source marker matches; also refreshes the
+                // artwork when the selected catalog URL changes.
                 await resolveArtistArtwork({
                     artistMbid,
                     preferredCoverTypes: ["Poster", "Headshot"],
-                });
-                await resolveArtistArtwork({
-                    artistMbid,
-                    preferredCoverTypes: ["Fanart"],
                 });
             } catch (error) {
                 console.warn(

@@ -4,6 +4,7 @@ import { ArrowDownload24Filled, ArrowDownload24Regular, CheckmarkCircle24Regular
 import { useNavigate } from "react-router-dom";
 import type { MissingEditionContract } from "@contracts/wanted";
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
+import { NoServiceNotice } from "@/components/NoServiceNotice";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { CoverThumb } from "@/components/ui/CoverThumb";
@@ -13,6 +14,7 @@ import FilterMenu from "@/components/FilterMenu";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
+import { useNoServiceConnected } from "@/hooks/useNoServiceConnected";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import { navigateToAlbum } from "@/utils/albumNavigation";
@@ -31,13 +33,13 @@ const useStyles = makeStyles({
 
 const tracks = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
 
-function describeReason(item: MissingEditionContract): string {
+function describeReason(item: MissingEditionContract, noService: boolean): string {
   const provider = formatSourceProviderLabel(item.provider);
   switch (item.reason) {
     case "downloading": return "Downloading";
     case "queued": return "In the queue";
     case "failed": return `Download failed: ${item.error}`;
-    case "unavailable": return "Not available from a connected provider";
+    case "unavailable": return noService ? "No streaming service connected" : "Not available from a connected service";
     case "available":
       return item.availableTracks < item.missingTracks
         ? `${provider} has ${item.availableTracks} of these ${tracks(item.missingTracks)}`
@@ -50,6 +52,7 @@ export default function MissingPage() {
   const dgCell = useDataGridCellStyles();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const noService = useNoServiceConnected();
   const [busy, setBusy] = useState<ReadonlySet<number | "all">>(new Set());
   const [includeQueued, setIncludeQueued] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -121,7 +124,7 @@ export default function MissingPage() {
           <span className={dgCell.subtitleText}>{item.artistName}</span>
           <div className={dgCell.mobileMetaLine}>
             <span className={mergeClasses(dgCell.mobileMetaText, item.reason === "failed" && styles.error)}>
-              {item.slot === "spatial" ? `${item.libraryName} · ` : ""}{describeReason(item)}
+              {item.slot === "spatial" ? `${item.libraryName} · ` : ""}{describeReason(item, noService)}
             </span>
           </div>
         </div>
@@ -160,7 +163,7 @@ export default function MissingPage() {
       hideBelowWidth: 768,
       render: (item) => (
         <Text size={200} className={mergeClasses(styles.reason, item.reason === "failed" ? styles.error : styles.muted)}>
-          {describeReason(item)}
+          {describeReason(item, noService)}
         </Text>
       ),
     },
@@ -202,7 +205,7 @@ export default function MissingPage() {
             <Button
               appearance="primary"
               icon={<ArrowDownload24 />}
-              disabledFocusable={busy.has("all") || feed.items.length === 0}
+              disabledFocusable={busy.has("all") || noService || feed.items.length === 0}
               onClick={() => void start("all", "Everything available is being queued", () => api.runSystemTask("download-missing"))}
             >
               Download all
@@ -210,6 +213,7 @@ export default function MissingPage() {
           </>
         )}
       />
+      <NoServiceNotice />
       {isLoading ? (
         showSkeleton ? <DataGridSkeleton /> : null
       ) : feed.hasRefreshError && feed.items.length === 0 ? (

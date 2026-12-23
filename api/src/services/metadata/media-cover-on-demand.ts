@@ -18,8 +18,6 @@ const KNOWN_SQL = {
   Video: "SELECT 1 FROM Recordings WHERE id = ? AND is_video = 1",
 } as const;
 
-const ARTIST_COVER_TYPES = new Set(["poster", "fanart", "banner", "logo"]);
-
 const limit = pLimit(4);
 const running = new Map<string, Promise<void>>();
 /** Only covers that were not stored are asked for again. */
@@ -31,7 +29,7 @@ const triedAt = new Map<string, number>();
  * someone looks at it.
  */
 export async function fetchMissingCover(cover: OnDemandCover): Promise<void> {
-  if (!(cover.entity === "Artist" ? ARTIST_COVER_TYPES.has(cover.coverType) : cover.coverType === "cover")) return;
+  if (cover.coverType !== (cover.entity === "Artist" ? "poster" : "cover")) return;
   const key = `${cover.entity}:${cover.id}:${cover.coverType}`;
   if (Date.now() - (triedAt.get(key) ?? -Infinity) < RETRY_AFTER_MS) return;
   if (!running.has(key)) {
@@ -48,9 +46,9 @@ export async function fetchMissingCover(cover: OnDemandCover): Promise<void> {
   await withTimeout(running.get(key)!, REQUEST_WAIT_MS, `Cover of ${key}`).catch(() => undefined);
 }
 
-function store({ entity, id, coverType }: OnDemandCover): Promise<string | null> {
+function store({ entity, id }: OnDemandCover): Promise<string | null> {
   if (entity === "Album") return resolveAlbumArtwork({ albumMbid: id });
   if (entity === "Edition") return resolveEditionArtwork({ releaseMbid: id });
   if (entity === "Video") return resolveVideoArtwork({ videoId: id });
-  return resolveArtistArtwork({ artistMbid: id, preferredCoverTypes: coverType });
+  return resolveArtistArtwork({ artistMbid: id });
 }

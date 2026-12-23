@@ -210,6 +210,8 @@ const useStyles = makeStyles({
   contentLayer: {
     ...contentLayerStyles,
     position: "relative",
+    // A page may draw a photo behind its own content (DetailPhoto).
+    isolation: "isolate",
     flex: "1 1 auto",
     minWidth: 0,
     display: "flex",

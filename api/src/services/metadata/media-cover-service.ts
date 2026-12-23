@@ -561,23 +561,39 @@ function appendMediaCoverQuery(url: string, key: string, value: string): string 
   return `${url}${url.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(value)}`;
 }
 
-function resizeRgbaNearest(
+/** Every target pixel is the average of the source pixels it covers; picking one of them leaves jagged edges. */
+function resizeRgba(
   source: { width: number; height: number; data: Uint8Array },
   targetHeight: number,
 ): { width: number; height: number; data: Buffer } {
   const targetWidth = Math.max(1, Math.round(source.width * targetHeight / source.height));
   const output = Buffer.alloc(targetWidth * targetHeight * 4);
+  const span = (index: number, from: number, to: number): [number, number] => {
+    const start = Math.floor(index * from / to);
+    return [start, Math.min(from, Math.max(start + 1, Math.floor((index + 1) * from / to)))];
+  };
+  const columns = Array.from({ length: targetWidth }, (_, x) => span(x, source.width, targetWidth));
 
+  let target = 0;
   for (let y = 0; y < targetHeight; y += 1) {
-    const sourceY = Math.min(source.height - 1, Math.floor(y * source.height / targetHeight));
-    for (let x = 0; x < targetWidth; x += 1) {
-      const sourceX = Math.min(source.width - 1, Math.floor(x * source.width / targetWidth));
-      const sourceIndex = (sourceY * source.width + sourceX) * 4;
-      const targetIndex = (y * targetWidth + x) * 4;
-      output[targetIndex] = source.data[sourceIndex];
-      output[targetIndex + 1] = source.data[sourceIndex + 1];
-      output[targetIndex + 2] = source.data[sourceIndex + 2];
-      output[targetIndex + 3] = source.data[sourceIndex + 3];
+    const [top, bottom] = span(y, source.height, targetHeight);
+    for (const [left, right] of columns) {
+      let red = 0; let green = 0; let blue = 0; let alpha = 0;
+      for (let row = top; row < bottom; row += 1) {
+        const end = (row * source.width + right) * 4;
+        for (let index = (row * source.width + left) * 4; index < end; index += 4) {
+          red += source.data[index];
+          green += source.data[index + 1];
+          blue += source.data[index + 2];
+          alpha += source.data[index + 3];
+        }
+      }
+      const pixels = (bottom - top) * (right - left);
+      output[target] = Math.round(red / pixels);
+      output[target + 1] = Math.round(green / pixels);
+      output[target + 2] = Math.round(blue / pixels);
+      output[target + 3] = Math.round(alpha / pixels);
+      target += 4;
     }
   }
 
@@ -610,7 +626,7 @@ export function prepareResizedMediaCovers(
   const derivatives: PreparedMediaCoverDerivative[] = [];
   for (const targetHeight of heights) {
     try {
-      const resized = resizeRgbaNearest(decoded, targetHeight);
+      const resized = resizeRgba(decoded, targetHeight);
       let encoded: Uint8Array | null = null;
       for (const quality of [82, 70, 60, 50]) {
         const candidate = jpeg.encode({

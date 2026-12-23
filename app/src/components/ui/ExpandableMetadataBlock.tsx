@@ -44,7 +44,7 @@ const useStyles = makeStyles({
     },
     attribution: {
         marginTop: tokens.spacingVerticalXS,
-        color: tokens.colorNeutralForeground3,
+        color: tokens.colorNeutralForeground2,
         fontSize: tokens.fontSizeBase200,
         lineHeight: tokens.lineHeightBase200,
     },
@@ -55,7 +55,7 @@ const useStyles = makeStyles({
         height: 'auto',
         backgroundColor: tokens.colorTransparentBackground,
         border: 'none',
-        color: tokens.colorBrandForeground1,
+        color: tokens.colorNeutralForeground2,
         fontSize: tokens.fontSizeBase200,
         cursor: 'pointer',
         '&:hover': {

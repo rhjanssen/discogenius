@@ -2317,3 +2317,15 @@ test("cover precache lists edition covers only when two monitored editions share
     [`${groupMbid}-release`, "precache-deluxe-edition"].sort(),
   );
 });
+
+test("a smaller cover blends the pixels it leaves out", async () => {
+  const { prepareResizedMediaCovers } = await import("./media-cover-service.js");
+  const width = 1000, height = 1000, data = Buffer.alloc(width * height * 4, 255);
+  for (let pixel = 0; pixel < width * height; pixel += 2) data.fill(0, pixel * 4, pixel * 4 + 3);
+  const [half] = prepareResizedMediaCovers(Buffer.alloc(1e6), ".jpg", [500], { width, height, data });
+  const decoded = jpeg.decode(half.buffer);
+  assert.equal(decoded.width, 500);
+  for (const index of [0, 250 * 500 + 250, 499 * 500 + 499]) {
+    assert.ok(Math.abs(decoded.data[index * 4] - 128) <= 4, `one-pixel stripes become grey, got ${decoded.data[index * 4]}`);
+  }
+});
