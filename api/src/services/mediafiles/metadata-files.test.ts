@@ -122,7 +122,7 @@ test("Jellyfin NFO files use canonical local metadata and include MusicBrainz ID
         provider: "tidal",
         providerAlbumId: "200",
     });
-    await metadataFilesModule.saveVideoNfoFile("400", videoPath);
+    metadataFilesModule.saveVideoNfoFile("tidal", "400", videoPath);
 
     const artistNfo = fs.readFileSync(artistPath, "utf-8");
     assert.match(artistNfo, /<artist>/);
@@ -151,7 +151,8 @@ test("Jellyfin NFO files use canonical local metadata and include MusicBrainz ID
     assert.match(videoNfo, /<musicvideo>/);
     assert.match(videoNfo, /<musicbrainzartistid>artist-mbid-100<\/musicbrainzartistid>/);
     assert.match(videoNfo, /<musicbrainzalbumid>album-mbid-200<\/musicbrainzalbumid>/);
-    assert.match(videoNfo, /<uniqueid type="tidalVideo" default="true">400<\/uniqueid>/);
+    assert.match(videoNfo, /<uniqueid type="MusicBrainzRecording" default="true">video-mbid-400<\/uniqueid>/);
+    assert.match(videoNfo, /<uniqueid type="tidalVideo" default="false">400<\/uniqueid>/);
     assert.match(videoNfo, /<artist>The Example Artist<\/artist>/);
     assert.match(videoNfo, /<artist>Guest Artist<\/artist>/);
     assert.equal(dbModule.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderAlbums'").get(), undefined);
@@ -652,4 +653,26 @@ test("downloadAlbumVideoCover resolves artwork through the requested provider", 
             // ignore
         }
     }
+});
+
+test("a video without its own MusicBrainz ID keeps the provider's, and the album is the studio album of its song", () => {
+    seedMusicBrainzMetadata();
+    const { db } = dbModule;
+    db.prepare("UPDATE Recordings SET mbid = NULL, metadata_status = 'provider_catalog' WHERE mbid = 'video-mbid-400'").run();
+    // An older compilation with the same song.
+    db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, primary_type, secondary_types) VALUES ('hits-group', 'artist-mbid-100', 'Hits', 'Album', '[\"Compilation\"]')").run();
+    db.prepare(`INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, date)
+        SELECT 'hits-release', id, mbid, artist_mbid, title, '1990-01-01' FROM Albums WHERE mbid = 'hits-group'`).run();
+    db.prepare(`INSERT INTO Tracks (mbid, release_mbid, album_edition_id, recording_id, recording_mbid, medium_position, position, title)
+        SELECT 'hits-track', 'hits-release', release.id, recording.id, recording.mbid, 1, 1, 'Example Track'
+        FROM AlbumEditions release, Recordings recording WHERE release.mbid = 'hits-release' AND recording.mbid = 'recording-mbid-300'`).run();
+
+    const nfoPath = path.join(tempDir, "video-only.nfo");
+    metadataFilesModule.saveVideoNfoFile("tidal", "400", nfoPath);
+    const nfo = fs.readFileSync(nfoPath, "utf-8");
+    assert.match(nfo, /<uniqueid type="tidalVideo" default="true">400<\/uniqueid>/);
+    assert.doesNotMatch(nfo, /MusicBrainzRecording/);
+    assert.match(nfo, /<premiered>2024-02-03<\/premiered>/);
+    assert.match(nfo, /<musicbrainzalbumid>album-mbid-200<\/musicbrainzalbumid>/);
+    assert.throws(() => metadataFilesModule.saveVideoNfoFile("tidal", "unknown", nfoPath), /not in the catalogue/);
 });

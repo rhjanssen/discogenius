@@ -874,7 +874,7 @@ class LibraryMetadataBackfillService {
                 const nfoPath = path.join(path.dirname(video.file_path), `${path.parse(video.file_path).name}.nfo`);
                 try {
                     const needsWrite = !repairMissingOnly || !fs.existsSync(nfoPath);
-                    if (needsWrite) await saveVideoNfoFile(String(video.provider_id), nfoPath, video.provider);
+                    if (needsWrite) saveVideoNfoFile(String(video.provider), String(video.provider_id), nfoPath);
                     await this.upsertLibraryFile({
                         artistId,
                         albumId: video.album_id ? String(video.album_id) : null,

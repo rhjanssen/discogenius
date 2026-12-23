@@ -291,6 +291,35 @@ test("required canonical sync failure rejects without stamping success or matchi
   assert.equal(providerMatchCalls, 0);
 });
 
+test("MusicBrainz being busy with the videos does not stop the refresh of the albums", async () => {
+  const artistMbid = "44444444-4444-4444-8444-444444444444";
+  seedCanonicalArtistForRefresh({ artistId: artistMbid, artistMbid, lastScanned: "2001-02-03 04:05:06" });
+  dbModule.db.prepare("UPDATE Libraries SET enabled = 1 WHERE name = 'Video'").run();
+  const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
+  const originalSyncArtist = servarrMetadata.syncArtist;
+  const originalFetch = globalThis.fetch;
+  const originalPython = process.env.YTMUSICAPI_PYTHON_BIN;
+  process.env.YTMUSICAPI_PYTHON_BIN = "/nonexistent-python";
+  servarrMetadata.syncArtist = (async () => undefined) as any;
+  let asked = 0;
+  globalThis.fetch = (async () => {
+    asked += 1;
+    return new Response("no", { status: 500 });
+  }) as typeof globalThis.fetch;
+  try {
+    assert.deepEqual(
+      await (refreshServiceModule.RefreshArtistService as any).syncArtistMusicBrainzCatalog(artistMbid),
+      { artistMbid },
+    );
+    assert.equal(asked, 1);
+  } finally {
+    servarrMetadata.syncArtist = originalSyncArtist;
+    globalThis.fetch = originalFetch;
+    if (originalPython === undefined) delete process.env.YTMUSICAPI_PYTHON_BIN;
+    else process.env.YTMUSICAPI_PYTHON_BIN = originalPython;
+  }
+});
+
 test("required scoped release hydration failure rejects before provider matching and preserves watermark", async () => {
   const artistMbid = "22222222-2222-4222-8222-222222222222";
   const releaseGroupMbid = "33333333-3333-4333-8333-333333333333";

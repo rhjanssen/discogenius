@@ -13,6 +13,7 @@ type MusicBrainzRecording = {
   length?: number | null;
   video?: boolean | string | null;
   isrcs?: string[] | null;
+  "first-release-date"?: string | null;
   "artist-credit"?: Array<{ name?: string; artist?: { id?: string; name?: string } }>;
   relations?: Array<{
     type?: string;
@@ -29,9 +30,16 @@ type BrowseRecordingsResponse = {
   recordings?: MusicBrainzRecording[];
 };
 
+type SearchRecordingsResponse = { count?: number; recordings?: MusicBrainzRecording[] };
+
 const MUSICBRAINZ_BASE_URL = "https://musicbrainz.org/ws/2";
 const MUSICBRAINZ_PAGE_SIZE = 100;
-const MUSICBRAINZ_FETCH_ATTEMPTS = 2;
+/** The public server answers "currently busy" for seconds at a time. */
+const MUSICBRAINZ_FETCH_ATTEMPTS = 4;
+/** url-rels carry the YouTube and TIDAL links that become offers. */
+const DETAILS = "artist-credits+isrcs+recording-rels+url-rels";
+/** One request each; more new videos than this are fetched with all recordings of the artist. */
+const MAX_LOOKUPS = 10;
 
 type SyncContext = {
   artistMetadataIds: Map<string, number | null>;
@@ -136,8 +144,8 @@ function createSyncContext(): SyncContext {
       INSERT INTO Recordings (
         foreign_recording_id, mbid, artist_metadata_id, artist_mbid, title,
         disambiguation, artist_credit, credits, length_ms, is_video, isrcs,
-        metadata_status, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'musicbrainz', CURRENT_TIMESTAMP)
+        release_date, metadata_status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'musicbrainz', CURRENT_TIMESTAMP)
       ON CONFLICT(mbid) DO UPDATE SET
         foreign_recording_id = COALESCE(Recordings.foreign_recording_id, excluded.foreign_recording_id),
         artist_metadata_id = COALESCE(Recordings.artist_metadata_id, excluded.artist_metadata_id),
@@ -149,6 +157,7 @@ function createSyncContext(): SyncContext {
         length_ms = COALESCE(excluded.length_ms, Recordings.length_ms),
         is_video = CASE WHEN excluded.is_video = 1 THEN 1 ELSE Recordings.is_video END,
         isrcs = COALESCE(excluded.isrcs, Recordings.isrcs),
+        release_date = COALESCE(Recordings.release_date, excluded.release_date),
         metadata_status = 'musicbrainz',
         updated_at = CURRENT_TIMESTAMP
       RETURNING id
@@ -214,6 +223,7 @@ function upsertRecording(recording: MusicBrainzRecording, options: {
     Number(recording.length || 0) > 0 ? Number(recording.length) : null,
     options.isVideo ? 1 : 0,
     isrcJson,
+    nullableText(recording["first-release-date"]),
   ) as { id?: number | null } | undefined;
 
   let recordingId = row?.id == null ? null : Number(row.id);
@@ -339,21 +349,46 @@ function upsertMusicBrainzVideoUrlOffers(
   return created;
 }
 
-export async function syncMusicBrainzVideosForArtist(
-  artistMbid: string,
-  options: { force?: boolean } = {},
-): Promise<number> {
-  const existing = db.prepare(`
-    SELECT COUNT(*) AS count
-    FROM Recordings
-    WHERE artist_mbid = ?
-      AND is_video = 1 AND mbid IS NOT NULL
-  `).get(artistMbid) as { count?: number } | undefined;
+async function storeVideos(artistMbid: string, videos: MusicBrainzRecording[]): Promise<void> {
+  if (videos.length === 0) return;
+  await withSqliteWriteGate(() => db.transaction(() => {
+    const context = createSyncContext();
+    for (const video of videos) {
+      const recordingId = upsertRecording(video, { artistMbid, isVideo: true }, context);
+      upsertMusicVideoRelations(video, recordingId, context);
+      upsertMusicBrainzVideoUrlOffers(video, recordingId, artistMbid);
+    }
+  })(), "musicbrainz:videos");
+}
 
-  if (!options.force && Number(existing?.count || 0) > 0) {
-    return 0;
+/** Every video of the artist, without its relations. */
+async function searchArtistVideos(artistMbid: string): Promise<MusicBrainzRecording[]> {
+  const videos: MusicBrainzRecording[] = [];
+  for (;;) {
+    const params = new URLSearchParams({
+      query: `arid:${artistMbid} AND video:true`,
+      fmt: "json",
+      limit: String(MUSICBRAINZ_PAGE_SIZE),
+      offset: String(videos.length),
+    });
+    const { count = 0, recordings = [] } = await fetchMusicBrainzJson<SearchRecordingsResponse>(`/recording?${params}`);
+    videos.push(...recordings);
+    if (recordings.length === 0 || videos.length >= count) return videos;
   }
+}
 
+async function* browseArtistRecordings(artistMbid: string): AsyncGenerator<MusicBrainzRecording[]> {
+  for (let offset = 0; ; offset += MUSICBRAINZ_PAGE_SIZE) {
+    const page = await fetchMusicBrainzJson<BrowseRecordingsResponse>(
+      `/recording?artist=${artistMbid}&inc=${DETAILS}&fmt=json&limit=${MUSICBRAINZ_PAGE_SIZE}&offset=${offset}`,
+    );
+    const recordings = page.recordings ?? [];
+    yield recordings;
+    if (recordings.length === 0 || offset + recordings.length >= Number(page["recording-count"] ?? 0)) return;
+  }
+}
+
+export async function syncMusicBrainzVideosForArtist(artistMbid: string): Promise<number> {
   // Prefer the active catalog source when it can serve MB video recordings
   // directly (MB-local reads them straight from Postgres — no public-MB browse,
   // no 1req/s limit). Falls back to the public MB browse below when unavailable.
@@ -361,59 +396,33 @@ export async function syncMusicBrainzVideosForArtist(
     const { catalogProviderRegistry } = await import("../../services/catalog/index.js");
     const active = catalogProviderRegistry.getActive();
     if (typeof active.getArtistVideoRecordings === "function") {
-      const recordings = await active.getArtistVideoRecordings(artistMbid);
-      let synced = 0;
-      await withSqliteWriteGate(() => db.transaction(() => {
-        const context = createSyncContext();
-        for (const recording of recordings.filter(isVideoRecording)) {
-          const recordingId = upsertRecording(recording, { artistMbid, isVideo: true }, context);
-          upsertMusicVideoRelations(recording, recordingId, context);
-          upsertMusicBrainzVideoUrlOffers(recording, recordingId, artistMbid);
-          synced++;
-        }
-      })(), "musicbrainz:videos");
-      return synced;
+      const videos = (await active.getArtistVideoRecordings(artistMbid)).filter(isVideoRecording);
+      await storeVideos(artistMbid, videos);
+      return videos.length;
     }
   } catch (error) {
     console.warn(`[MusicBrainzVideoService] Active-source video fetch failed for ${artistMbid}; falling back to public MB:`, error);
   }
 
-  let offset = 0;
-  let total = Number.POSITIVE_INFINITY;
-  let synced = 0;
+  // Browsing is the only way to get the relations of many recordings at once, but
+  // it cannot leave out the audio: thousands of them for one artist. So a search
+  // for the videos first, and details only of those not stored before.
+  const found = await searchArtistVideos(artistMbid);
+  // Only this sync stores credits; an album refresh can have stored the video without its relations.
+  const known = new Set(db.prepare(`
+    SELECT mbid FROM Recordings
+    WHERE mbid IN (SELECT value FROM json_each(?)) AND is_video = 1 AND credits IS NOT NULL
+  `).pluck().all(JSON.stringify(found.map(({ id }) => id))) as string[]);
+  const isNew = (recording: MusicBrainzRecording) => isVideoRecording(recording) && !known.has(String(recording.id));
+  await storeVideos(artistMbid, found.filter((recording) => !isNew(recording)));
 
-  while (offset < total) {
-    const params = new URLSearchParams({
-      artist: artistMbid,
-      // url-rels carry YouTube/TIDAL free-streaming links that become ProviderItems
-      // — without them MB-only performances stay offer-less after provider matching.
-      inc: "artist-credits+isrcs+recording-rels+url-rels",
-      fmt: "json",
-      limit: String(MUSICBRAINZ_PAGE_SIZE),
-      offset: String(offset),
-    });
-    const page = await fetchMusicBrainzJson<BrowseRecordingsResponse>(`/recording?${params.toString()}`);
-    const recordings = page.recordings || [];
-    total = Number(page["recording-count"] ?? recordings.length);
-
-    await withSqliteWriteGate(() => db.transaction(() => {
-      const context = createSyncContext();
-      for (const recording of recordings.filter(isVideoRecording)) {
-        const recordingId = upsertRecording(recording, {
-          artistMbid,
-          isVideo: true,
-        }, context);
-        upsertMusicVideoRelations(recording, recordingId, context);
-        upsertMusicBrainzVideoUrlOffers(recording, recordingId, artistMbid);
-        synced++;
-      }
-    })(), "musicbrainz:videos");
-
-    offset += MUSICBRAINZ_PAGE_SIZE;
-    if (recordings.length === 0) {
-      break;
+  const missing = found.filter(isNew);
+  if (missing.length > MAX_LOOKUPS) {
+    for await (const page of browseArtistRecordings(artistMbid)) await storeVideos(artistMbid, page.filter(isNew));
+  } else {
+    for (const { id } of missing) {
+      await storeVideos(artistMbid, [await fetchMusicBrainzJson<MusicBrainzRecording>(`/recording/${id}?inc=${DETAILS}&fmt=json`)]);
     }
   }
-
-  return synced;
+  return found.length;
 }
