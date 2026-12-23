@@ -32,7 +32,6 @@ import {
   MusicNote224Filled,
   bundleIcon
 } from "@fluentui/react-icons";
-import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
 import { api, isNotFoundError } from "@/services/api";
 import { NotFoundState } from "@/components/ui/NotFoundState";
 import { QualityBadge } from "@/components/ui/QualityBadge";
@@ -104,7 +103,6 @@ function albumAssociatedVideoElementId(videoId: string): string {
 
 const useStyles = makeStyles({
   container: {
-    ...compactPageTopOffset,
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalM,

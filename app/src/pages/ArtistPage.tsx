@@ -34,6 +34,8 @@ import {
   Eye24Filled,
   EyeOff24Filled,
   ArrowDownload24Filled,
+  Info24Filled,
+  Info24Regular,
   LockClosed24Filled,
   LockOpen24Filled,
   Grid24Filled,
@@ -72,7 +74,6 @@ import { StatusFilters, defaultStatusFilters, matchesStatusFilters } from "@/uti
 import { parseWimpLinks } from "@/utils/wimpLinks";
 import { formatMetadataAttribution } from "@/utils/date";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
-import { compactPageTopOffset } from "@/components/ui/sharedLayoutStyles";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumPath, navigateToAlbumTrack } from "@/utils/albumNavigation";
@@ -104,6 +105,7 @@ const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
+const Info24 = bundleIcon(Info24Filled, Info24Regular);
 const LockClosed24 = bundleIcon(LockClosed24Filled, LockClosed24Regular);
 const LockOpen24 = bundleIcon(LockOpen24Filled, LockOpen24Regular);
 const Grid24 = bundleIcon(Grid24Filled, Grid24Regular);
@@ -115,7 +117,6 @@ const FolderSync24 = bundleIcon(FolderSync24Filled, FolderSync24Regular);
 const useStyles = makeStyles({
   artistInitials: { width: "100%", height: "100%", fontSize: tokens.fontSizeHero900 },
   container: {
-    ...compactPageTopOffset,
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalM,
@@ -378,12 +379,15 @@ const ArtistPage = () => {
       }) || null)
     : undefined;
   const [artistPictureFailed, setArtistPictureFailed] = useState(false);
+  const artistPhotoUrl = artistInfo?.cover_image_url || null;
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
+  const hasArtistPhoto = Boolean(artistPhotoUrl) && failedPhotoUrl !== artistPhotoUrl;
   useArtworkBrandColor({
     artworkUrl: artistPictureFailed ? null : artistPictureUrl,
     deriveBrandFromArtwork: true,
   });
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(
-    artistPictureFailed ? null : artistPictureUrl,
+    hasArtistPhoto ? artistPhotoUrl : artistPictureFailed ? null : artistPictureUrl,
   );
   const isMonitored = monitorOverride ?? Boolean(artistInfo?.is_monitored);
   const artistPolicy = policyOverride
@@ -1109,6 +1113,13 @@ const ArtistPage = () => {
     },
   ];
 
+  const menuActions = hasArtistPhoto && hasLocalArtistPicture
+    ? [
+      ...fileActions.actions,
+      { key: "artwork-info", label: "Artwork info", icon: <Info24 />, onClick: () => setArtistInfoOpen(true) },
+    ]
+    : fileActions.actions;
+
   sectionControlsClaimed.current = false;
   const sections = modules.map((mod, i) => renderModule(mod, i));
   const filtersHideEverything = modules.length > 0 && !contentLoading && sections.every((section) => !section);
@@ -1117,6 +1128,9 @@ const ArtistPage = () => {
     <div className={styles.container}>
         {fileActions.dialogs}
         <DetailHeader
+          photo={hasArtistPhoto
+            ? { ...ultraBlurHeroProps, src: artistPhotoUrl!, onError: () => setFailedPhotoUrl(artistPhotoUrl) }
+            : null}
           artwork={
             <DetailArtwork
               circle
@@ -1140,7 +1154,7 @@ const ArtistPage = () => {
               />
             )}
           </div>
-          <DetailActions actions={actions} menuActions={fileActions.actions} />
+          <DetailActions actions={actions} menuActions={menuActions} />
         </DetailHeader>
 
         {/* Dynamic Modules */}

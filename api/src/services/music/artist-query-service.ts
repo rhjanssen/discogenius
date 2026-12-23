@@ -18,7 +18,9 @@ import {
     albumProviderArtworkCandidatesFromRow,
     providerArtworkIdFromCandidates,
     imageContainerFromImagesColumn,
+    getServarrMetadataArtistImageUrl,
     mapArtistArtworkToLocalUrl,
+    mediaCoverProxyUrl,
     videoCoverLocalUrl,
 } from "../metadata/media-cover-service.js";
 import { getConfigSection } from "../config/config.js";
@@ -58,12 +60,10 @@ function artistArtworkUrl(artistMbid: unknown, ...values: unknown[]): string | n
     });
 }
 
-function artistFanartUrl(artistMbid: unknown, value: unknown): string | null {
-    return mapArtistArtworkToLocalUrl({
-        artistMbid: artistMbid == null ? null : String(artistMbid),
-        preferredCoverTypes: ["Fanart"],
-        sourceUrls: [value == null ? null : String(value)],
-    });
+/** The wide photo, in full size: it fills the top of a page and only the artist page shows it, so nothing stores a copy. */
+function artistPhotoUrl(artistMbid: unknown): string | null {
+    const row = db.prepare("SELECT images FROM ArtistMetadata WHERE mbid = ?").get(artistMbid ?? "") as { images: string | null } | undefined;
+    return mediaCoverProxyUrl(getServarrMetadataArtistImageUrl(imageContainerFromImagesColumn(row?.images), ["Fanart"]));
 }
 
 export interface ArtistListQuery {
@@ -602,7 +602,7 @@ export class ArtistQueryService {
             id: String(artist.id),
             name: resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist")),
             picture: artistArtworkUrl(artist.mbid, artist.picture),
-            cover_image_url: artistFanartUrl(artist.mbid, artist.cover_image_url),
+            cover_image_url: artistPhotoUrl(artist.mbid),
             last_scanned: artist.last_scanned == null ? null : String(artist.last_scanned),
             bio: biography,
             biography,
@@ -1291,7 +1291,7 @@ export class ArtistQueryService {
             artist: {
                 ...artist,
                 picture: artistArtworkUrl(artist.mbid, artist.picture),
-                cover_image_url: artistFanartUrl(artist.mbid, artist.cover_image_url),
+                cover_image_url: artistPhotoUrl(artist.mbid),
                 bio,
                 files: artistFiles,
                 downloaded: artistDownloadStats.downloadedPercent,

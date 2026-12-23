@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router-dom";
 import {
   Button,
   MessageBar,
@@ -13,8 +12,8 @@ import {
   Play24Regular,
   bundleIcon,
 } from "@fluentui/react-icons";
+import { NoServiceNotice } from "@/components/NoServiceNotice";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { useProviderConnection } from "@/hooks/useProviderConnection";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { useActivityStyles } from "./activityStyles";
 import QueueList from "./QueueList";
@@ -26,9 +25,7 @@ const DOWNLOADS_DISABLED_REASON = "This server runs with DISCOGENIUS_DISABLE_DOW
 
 export default function QueuePage() {
   const styles = useActivityStyles();
-  const navigate = useNavigate();
   const { isPaused, downloadsDisabled, pauseQueue, resumeQueue } = useQueueStatus();
-  const { canAccessShell, remoteCatalogAvailable, isSessionExpired } = useProviderConnection();
 
   return (
     <div className={styles.page}>
@@ -47,17 +44,7 @@ export default function QueuePage() {
           </Button>
         )}
       />
-      {canAccessShell && !remoteCatalogAvailable && !isSessionExpired ? (
-        <MessageBar intent="warning" layout="multiline">
-          <MessageBarBody>
-            <MessageBarTitle>No provider connected</MessageBarTitle>
-            Downloads, previews and availability are off until you connect one.
-          </MessageBarBody>
-          <MessageBarActions>
-            <Button size="small" onClick={() => navigate("/settings/streaming-providers")}>Connect a provider</Button>
-          </MessageBarActions>
-        </MessageBar>
-      ) : null}
+      <NoServiceNotice />
       {downloadsDisabled ? (
         <MessageBar intent="info">
           <MessageBarBody id="downloads-disabled">

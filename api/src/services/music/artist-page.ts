@@ -94,7 +94,7 @@ function catalogDisplay(artist: LidarrArtist) {
         name: resolveArtistDisplayName(artist.id, artist.artistname, artist.sortname),
         overview: artist.overview || null,
         picture: poster,
-        fanart: mediaCoverProxyUrl(servarrMetadata.getArtistImageUrl(artist, "Fanart")) ?? poster,
+        fanart: mediaCoverProxyUrl(servarrMetadata.getArtistImageUrl(artist, "Fanart")),
     };
 }
 

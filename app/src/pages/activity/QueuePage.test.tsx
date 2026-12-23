@@ -10,9 +10,7 @@ const queue = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/useQueueStatus", () => ({ useQueueStatus: () => queue }));
-vi.mock("@/hooks/useProviderConnection", () => ({
-  useProviderConnection: () => ({ canAccessShell: true, remoteCatalogAvailable: true, isSessionExpired: false }),
-}));
+vi.mock("@/hooks/useNoServiceConnected", () => ({ useNoServiceConnected: () => false }));
 vi.mock("./QueueList", () => ({ default: () => null }));
 
 import QueuePage from "./QueuePage";

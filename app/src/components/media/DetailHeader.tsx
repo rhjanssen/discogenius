@@ -1,4 +1,4 @@
-import type { ImgHTMLAttributes, ReactNode } from "react";
+import { useState, type ImgHTMLAttributes, type ReactNode } from "react";
 import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Info24Regular } from "@fluentui/react-icons";
 import { AppTooltip } from "@/components/ui/AppTooltip";
@@ -12,7 +12,38 @@ export const detailArtSizeStyles = {
   "@media (min-width: 768px)": { width: "220px", height: "220px" },
 } as const;
 
+const photoHeight = "clamp(240px, 44vh, 560px)";
+
 const useStyles = makeStyles({
+  // Fills the content layer from edge to edge and dissolves into UltraBlur,
+  // which takes its colours from the same photo.
+  photo: {
+    position: "absolute",
+    zIndex: -1,
+    top: 0,
+    left: 0,
+    width: "100%",
+    height: photoHeight,
+    objectFit: "cover",
+    objectPosition: "50% 12%",
+    borderTopLeftRadius: "inherit",
+    // The steps keep the text on it at 4.5:1 for a white and for a black photo.
+    maskImage: "linear-gradient(to bottom, #000 25%, rgba(0, 0, 0, 0.3) 50%, rgba(0, 0, 0, 0.12) 68%, transparent)",
+    opacity: 0,
+    transitionProperty: "opacity",
+    transitionDuration: tokens.durationSlower,
+    transitionTimingFunction: tokens.curveEasyEase,
+    pointerEvents: "none",
+    "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0.01ms" },
+  },
+  photoLoaded: { opacity: 1 },
+  // A long biography grows downward, never up over the clear part of the photo.
+  belowPhoto: {
+    boxSizing: "border-box",
+    minHeight: photoHeight,
+    paddingTop: `calc(${photoHeight} * 0.45)`,
+    justifyContent: "flex-end",
+  },
   root: {
     display: "flex",
     flexDirection: "column",
@@ -114,12 +145,30 @@ export function DetailArtwork({ image, fallback, circle = false, onInfo, infoLab
   );
 }
 
-/** Artwork beside the title, facts and actions of an artist or album. */
-export function DetailHeader({ artwork, children }: { artwork: ReactNode; children: ReactNode }) {
+/**
+ * Artwork beside the title, facts and actions of an artist or album. A wide
+ * photo takes the place of the artwork: it runs behind the title.
+ */
+export function DetailHeader({ artwork, photo, children }: {
+  artwork: ReactNode;
+  photo?: ImgHTMLAttributes<HTMLImageElement> | null;
+  children: ReactNode;
+}) {
   const styles = useStyles();
+  const [loadedPhoto, setLoadedPhoto] = useState<string>();
   return (
-    <div className={styles.root}>
-      {artwork}
+    <div className={mergeClasses(styles.root, photo ? styles.belowPhoto : undefined)}>
+      {photo ? (
+        <img
+          {...photo}
+          alt=""
+          className={mergeClasses(styles.photo, loadedPhoto === photo.src && styles.photoLoaded)}
+          onLoad={(event) => {
+            setLoadedPhoto(photo.src);
+            photo.onLoad?.(event);
+          }}
+        />
+      ) : artwork}
       <div className={styles.info}>{children}</div>
     </div>
   );
