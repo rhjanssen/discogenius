@@ -27,6 +27,7 @@ Status: pending | in progress | decided | revisit
 
 ## Features and architecture, still open
 
+- pending: refresh the artist in Plex after a new music video (ADR-6 in `PRODUCT_VISION.md`). Needs a real server.
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: `COALESCE(canonical, provider)` sweep in read services, tag builder, organizer. Provider values are match-time only.
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
@@ -42,7 +43,6 @@ Status: pending | in progress | decided | revisit
 
 ## Performance and metadata refresh
 
-- pending: merge remote catalogue discovery with local identities and show progress for queued hydration of unknown album/artist pages. Page opening must not monitor or download implicitly.
 - pending: measure broad one/two-character search and cold track-list filters separately from selective album searches.
 - pending: profile cold statistics reads and video-update transactions during concurrent catalogue refresh; the scale run still recorded 2.3 s and 6.5 s respectively.
 
@@ -52,19 +52,16 @@ Status: pending | in progress | decided | revisit
   completed/total counts, the current artist/album/file, and a percentage only
   when the total is known. Keep these updated through events plus reconciliation;
   show the last confirmed state when no fresh progress is available.
+- pending: give every task one name. It stands in `command-registry.ts`, `scheduler.ts`,
+  `command-history.ts` and `activityUtils.ts`, and they differ. Send the registry's name with each
+  command and delete the others.
 - pending: compare Jellyfin's scheduled-task progress and current-item display.
   Exercise rename, retag, scan, metadata refresh, download and import in both
   desktop and mobile layouts, including yielded work and restart recovery.
-- pending: use Streaming services for media sources and provider-specific
-  download tools. Explain artwork supplementation separately from canonical
-  metadata, rather than describing everything as one provider.
 - pending: name the two metadata modes clearly: MusicBrainz metadata through
   Servarr, and the local MusicBrainz database. Show the selected mode and mirror
   freshness. Detailed transport, matching and edition explanations belong in
   help popovers, while useful edition distinctions remain visible.
-- pending: audit labels, icons, empty/error states, spacing and overflow menus
-  throughout the app. Prefer concise actions and descriptions; keep operational
-  detail available without putting implementation terminology in routine flows.
 
 ## Artwork storage and embedding acceptance
 
@@ -154,7 +151,7 @@ The measured ownership problems and remaining acceptance gates are in
 
 ## Deprioritized
 
-- Notifications, tags, blocklist/failed releases.
+- Tags, blocklist/failed releases.
 - Per-artist metadata or quality profiles (prefer library-type quality).
 - Metadata-consumer profiles beyond MBID tagging and NFO/artwork sidecars.
 - Flush SQLite catalog + live-query Postgres only (superseded by replicated-cache behavior).
