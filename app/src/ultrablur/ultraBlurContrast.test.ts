@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acrylicRecipe, darkTheme, getMaterialPalette, lightTheme, type MaterialFill } from "@/theme/theme";
+import { acrylicRecipe, createDiscogeniusTheme, getMaterialPalette, themeColors, type MaterialFill } from "@/theme/theme";
 import { acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
 import type { UltraBlurColors } from "@/ultrablur/colors";
@@ -34,20 +34,19 @@ function over(top: RGB, alpha: number, bottom: RGB): RGB {
 const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
 
 // Extreme artwork: blown-out white, crushed black, saturated primaries and
-// yellow (the brightest hue), plus mixed corners. There is no default palette.
+// yellow (the brightest hue), plus mixed corners, and what the theme colours rest on.
 const palettes: Record<string, UltraBlurColors> = {
   white: uniform("#ffffff"),
   black: uniform("#000000"),
   yellow: uniform("#ffff00"),
   red: uniform("#ff0000"),
   blue: uniform("#0000ff"),
+  ...Object.fromEntries(Object.entries(themeColors).map(([color, { resting }]) => [`resting ${color}`, resting])),
   mixed: { topLeft: "#ffffff", topRight: "#000000", bottomLeft: "#ffff00", bottomRight: "#00ffff" },
 };
 
-const themes = [
-  { mode: "light" as const, theme: lightTheme },
-  { mode: "dark" as const, theme: darkTheme },
-];
+const themes = Object.entries(themeColors).flatMap(([accent, { brand }]) =>
+  (["light", "dark"] as const).map((mode) => ({ accent, mode, theme: createDiscogeniusTheme(brand, mode) })));
 
 function worstContrast(textHex: string, backgrounds: RGB[]): number {
   const text = hexToRgb(textHex);
@@ -68,7 +67,7 @@ const textTokens = [
 const controlStrokeTokens = ["colorNeutralStrokeAccessible", "colorStrokeFocus2"] as const;
 
 describe("contrast on the neutral base, layer and cards", () => {
-  for (const { mode, theme } of themes) {
+  for (const { accent, mode, theme } of themes) {
     const palette = getMaterialPalette(mode);
     const base = hexToRgb(palette.fillBase.color);
     const layer = lay(palette.fillLayer, base);
@@ -82,7 +81,7 @@ describe("contrast on the neutral base, layer and cards", () => {
     // Brand text on a hovered list row measures 4.37–4.49:1; only neutral text is gated there.
     const hoveredRow = lay(palette.fillSubtleHover, surfaces["card secondary"]);
 
-    it(`${mode}: text`, () => {
+    it(`${accent} ${mode}: text`, () => {
       for (const [name, surface] of Object.entries(surfaces)) {
         for (const token of textTokens) {
           expect(worstContrast(theme[token], [surface]), `${token} on ${name}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
@@ -93,7 +92,7 @@ describe("contrast on the neutral base, layer and cards", () => {
       }
     });
 
-    it(`${mode}: control strokes`, () => {
+    it(`${accent} ${mode}: control strokes`, () => {
       for (const [name, surface] of Object.entries(surfaces)) {
         for (const token of controlStrokeTokens) {
           expect(worstContrast(theme[token], [surface]), `${token} on ${name}`).toBeGreaterThanOrEqual(WCAG_UI);
@@ -104,7 +103,7 @@ describe("contrast on the neutral base, layer and cards", () => {
 });
 
 describe("contrast over the worst-case UltraBlur", () => {
-  for (const { mode, theme } of themes) {
+  for (const { accent, mode, theme } of themes) {
     const palette = getMaterialPalette(mode);
     for (const [name, colors] of Object.entries(palettes)) {
       const washes = ultraBlurWashExtremes(colors, mode === "dark");
@@ -112,13 +111,13 @@ describe("contrast over the worst-case UltraBlur", () => {
       const cards = layers.map((layer) => lay(palette.fillCard, layer));
 
       // Hero text sits on the bitmap where the content layer is thinnest.
-      it(`${mode} / ${name}: body and secondary text directly on UltraBlur`, () => {
+      it(`${accent} ${mode} / ${name}: body and secondary text directly on UltraBlur`, () => {
         for (const token of ["colorNeutralForeground1", "colorNeutralForeground2"] as const) {
           expect(worstContrast(theme[token], washes), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
         }
       });
 
-      it(`${mode} / ${name}: track lists on the layer and text on cards`, () => {
+      it(`${accent} ${mode} / ${name}: track lists on the layer and text on cards`, () => {
         for (const token of ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const) {
           expect(worstContrast(theme[token], layers), `${token} on layer`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
         }
@@ -171,19 +170,19 @@ describe("contrast on Acrylic over any backdrop", () => {
   // blur only averages them.
   const backdrops = ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ffff"].map(hexToRgb);
 
-  for (const { mode, theme } of themes) {
+  for (const { accent, mode, theme } of themes) {
     const palette = getMaterialPalette(mode);
     const surfaces = backdrops.flatMap((backdrop) => withGrain(blurredAcrylic(backdrop, mode)));
 
     // Menus, the search flyout and the nav pane use neutral text only.
-    it(`${mode}: chrome, menu and flyout text`, () => {
+    it(`${accent} ${mode}: chrome, menu and flyout text`, () => {
       for (const token of neutralTextTokens) {
         expect(worstContrast(theme[token], surfaces), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }
     });
 
     // The inline pane and rail are unblurred: only the base or the UltraBlur wash is beneath them.
-    it(`${mode}: nav pane text over the base and every UltraBlur wash`, () => {
+    it(`${accent} ${mode}: nav pane text over the base and every UltraBlur wash`, () => {
       const beneath = [hexToRgb(palette.fillBase.color), ...Object.values(palettes).flatMap((colors) => ultraBlurWashExtremes(colors, mode === "dark"))];
       const panes = beneath.flatMap((backdrop) => withGrain(paneAcrylic(backdrop, mode)));
       for (const token of neutralTextTokens) {
@@ -191,7 +190,7 @@ describe("contrast on Acrylic over any backdrop", () => {
       }
     });
 
-    it(`${mode}: solid fallback`, () => {
+    it(`${accent} ${mode}: solid fallback`, () => {
       for (const token of textTokens) {
         expect(worstContrast(theme[token], [hexToRgb(palette.acrylicFallback.color)]), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }

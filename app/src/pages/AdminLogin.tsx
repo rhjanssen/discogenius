@@ -11,7 +11,6 @@ import {
 } from "@fluentui/react-components";
 import { useToast } from "@/hooks/useToast";
 import { useTheme } from "@/providers/themeContext";
-import { restingUltraBlurColors } from "@/ultrablur/colors";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
 import {
@@ -61,8 +60,8 @@ export default function AdminLogin() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { isAuthActive, isAccessGranted, login } = useAppAuth();
-  const { isDarkMode } = useTheme();
-  const backdrop = useUltraBlurLayers(restingUltraBlurColors, isDarkMode);
+  const { isDarkMode, restingColors } = useTheme();
+  const backdrop = useUltraBlurLayers(restingColors, isDarkMode);
 
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);

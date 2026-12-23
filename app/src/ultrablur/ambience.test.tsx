@@ -1,7 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { restingUltraBlurColors, type UltraBlurColors } from "@/ultrablur/colors";
+import type { UltraBlurColors } from "@/ultrablur/colors";
 
 vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({
   renderUltraBlurDataUrl: (colors: UltraBlurColors) => `data:image/png;bake=${colors.topLeft}`,
@@ -13,6 +13,7 @@ vi.mock("@/providers/themeContext", () => {
 });
 
 import { UltraBlurProvider } from "@/providers/UltraBlurProvider";
+import { themeColors } from "@/theme/theme";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
 import { seedUltraBlurColorCache } from "@/ultrablur/useUltraBlur";
@@ -22,13 +23,13 @@ import { ULTRABLUR_FADE_MS, useUltraBlurLayers } from "@/ultrablur/useUltraBlurL
 const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
 const artistCover = "/media-cover/Artists/1/poster.jpg";
 const albumCover = "/media-cover/Albums/2/cover.jpg";
-const restingBake = `data:image/png;bake=${restingUltraBlurColors.topLeft}`;
+const restingBake = `data:image/png;bake=${themeColors.teal.resting.topLeft}`;
 const artistBake = "data:image/png;bake=#112233";
 const albumBake = "data:image/png;bake=#445566";
 
 function Shell() {
   const { colors } = useUltraBlurContext();
-  return <UltraBlurBackground layers={useUltraBlurLayers(colors ?? restingUltraBlurColors, false)} />;
+  return <UltraBlurBackground layers={useUltraBlurLayers(colors ?? themeColors.teal.resting, false)} />;
 }
 
 function ArtworkPage({ cover }: { cover: string | null | undefined }) {

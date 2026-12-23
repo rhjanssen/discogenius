@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildDiscogeniusSearchUnderlineGradient,
   buildMaterialCss,
   compositeFill,
   createDiscogeniusTheme,
@@ -71,11 +70,6 @@ describe("Discogenius theme semantics", () => {
       expect(contrastRatio(darkAccents[accent].foreground, dark.colorNeutralBackground1)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(lightAccents[accent].badgeForeground, lightAccents[accent].badgeBackground)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(darkAccents[accent].badgeForeground, darkAccents[accent].badgeBackground)).toBeGreaterThanOrEqual(4.5);
-    }
-
-    const gradient = buildDiscogeniusSearchUnderlineGradient("dark");
-    for (const accent of discogeniusAccentKeys) {
-      expect(gradient).toContain(darkAccents[accent].foreground);
     }
   });
 

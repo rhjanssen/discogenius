@@ -37,7 +37,7 @@ import {
 import { useToast } from "@/hooks/useToast";
 import { useTheme } from "@/providers/themeContext";
 import { cardSecondarySurfaceStyles, cardSurfaceStyles } from "@/theme/materials";
-import { darkTheme, lightTheme } from "@/theme/theme";
+import { createDiscogeniusTheme, themeColors } from "@/theme/theme";
 import type { AuthStatusContract } from "@contracts/auth";
 import { ProviderMark } from "@/components/ui/ProviderMark";
 
@@ -442,7 +442,7 @@ const Auth = () => {
   } | null;
   const isAddingProvider = authNavigationState?.mode === "add-provider";
   const { toast } = useToast();
-  const { theme, setTheme, isDarkMode } = useTheme();
+  const { theme, setTheme, themeColor, isDarkMode } = useTheme();
 
   const isLikelyNavigationAbort = (error: any) => {
     const failedFetch = String(error?.message || '').includes('Failed to fetch');
@@ -610,7 +610,7 @@ const Auth = () => {
     }
 
     try {
-      const popupTheme = isDarkMode ? darkTheme : lightTheme;
+      const popupTheme = createDiscogeniusTheme(themeColors[themeColor].brand, isDarkMode ? "dark" : "light");
       popup.document.title = "Discogenius TIDAL Login";
       const styleEl = popup.document.createElement("style");
       styleEl.textContent = `
