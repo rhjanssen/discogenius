@@ -7,7 +7,7 @@ import { useConfigQuery } from "./useConfigQuery";
 
 type Config = { videos: boolean; days: number };
 
-async function open(load: () => Promise<Config>, save: () => Promise<unknown>) {
+async function open(load: () => Promise<Config>, save: (updates: Partial<Config>) => Promise<unknown>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}><FluentProvider theme={webLightTheme}>{children}</FluentProvider></QueryClientProvider>
@@ -37,4 +37,18 @@ it("keeps a saved change when an earlier read answers late", async () => {
     await new Promise((resolve) => { setTimeout(resolve, 20); });
   });
   expect(result.current.data?.videos).toBe(false);
+});
+
+it("keeps the newer change when an older save is refused late", async () => {
+  let refuse: (error: Error) => void = () => {};
+  const load = vi.fn<[], Promise<Config>>().mockResolvedValueOnce({ videos: true, days: 7 }).mockRejectedValue(new Error("offline"));
+  const result = await open(load, ({ days }) => (days === 14 ? new Promise((_, reject) => { refuse = reject; }) : Promise.resolve()));
+  await act(async () => {
+    const older = result.current.update({ days: 14 });
+    await result.current.update({ days: 30 });
+    refuse(new Error("offline"));
+    await older;
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+  });
+  expect(result.current.data?.days).toBe(30);
 });

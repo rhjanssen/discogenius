@@ -26,7 +26,8 @@ export function MetadataSourceSettingsSection() {
         save: (updates) => api.updateCatalogConfig(updates),
         errorTitle: "Couldn't change the metadata source",
     });
-    const host = catalog.data?.musicbrainz_host ?? "";
+    const [typedHost, setTypedHost] = useState<string | null>(null);
+    const host = typedHost ?? catalog.data?.musicbrainz_host ?? "";
     const [test, setTest] = useState<ConnectionTest>({ status: "idle" });
 
     const testConnection = async () => {
@@ -67,9 +68,12 @@ export function MetadataSourceSettingsSection() {
                                             placeholder="192.168.1.100"
                                             onChange={(_, data) => {
                                                 setTest({ status: "idle" });
-                                                catalog.edit({ musicbrainz_host: data.value });
+                                                setTypedHost(data.value);
                                             }}
-                                            onBlur={() => void catalog.update({ musicbrainz_host: host })}
+                                            onBlur={() => {
+                                                if (typedHost !== null) void catalog.update({ musicbrainz_host: typedHost });
+                                                setTypedHost(null);
+                                            }}
                                         />
                                     </Field>
                                     <Button
