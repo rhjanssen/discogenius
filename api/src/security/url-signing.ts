@@ -2,19 +2,19 @@ import crypto from "node:crypto";
 
 export const MAX_SIGNED_PLAYBACK_LIFETIME_SECONDS = 2 * 60 * 60;
 
-export function getPlaybackSigningSecret(): string | null {
+export function getUrlSigningSecret(): string | null {
   return String(process.env.JWT_SECRET ?? "").trim() || null;
 }
 
-export function signPlaybackValue(value: string): string {
-  const secret = getPlaybackSigningSecret();
-  if (!secret) throw new Error("Playback signing secret is unavailable");
+export function signValue(value: string): string {
+  const secret = getUrlSigningSecret();
+  if (!secret) throw new Error("The URL signing secret is unavailable");
   return crypto.createHmac("sha256", secret).update(value).digest("hex");
 }
 
-export function playbackSignatureMatches(actual: string, value: string): boolean {
+export function signatureMatches(actual: string, value: string): boolean {
   if (!/^[a-f0-9]{64}$/i.test(actual)) return false;
-  const expected = signPlaybackValue(value);
+  const expected = signValue(value);
   return crypto.timingSafeEqual(Buffer.from(actual, "hex"), Buffer.from(expected, "hex"));
 }
 

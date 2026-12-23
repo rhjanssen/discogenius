@@ -7,7 +7,6 @@ import type { ProviderAlbum, ProviderTrack, ProviderVideo } from "../providers/s
 import { normalizeIsrc } from "../mediafiles/import-matching-utils.js";
 export { normalizeIsrc };
 
-const MUSICBRAINZ_MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * YouTube Music is a core video *catalog* source (same role as MusicBrainz),
@@ -17,10 +16,6 @@ const MUSICBRAINZ_MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-
  */
 export function isCoreVideoCatalogProvider(providerId: string): boolean {
     return String(providerId || "").trim().toLowerCase() === "youtube-music";
-}
-
-export function isMusicBrainzMbid(value: string | number | null | undefined): boolean {
-    return MUSICBRAINZ_MBID_RE.test(String(value || "").trim());
 }
 
 export function providerAlbumToOfferRow(providerAlbum: ProviderAlbum, fallbackArtistId: string): any {

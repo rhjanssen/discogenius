@@ -10,7 +10,7 @@ import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 import {
   albumCoverLocalUrl,
   imageContainerFromImagesColumn,
-  registerMediaCoverProxyUrl,
+  mediaCoverProxyUrl,
 } from "../metadata/media-cover-service.js";
 
 const LISTENBRAINZ_API = "https://api.listenbrainz.org";
@@ -120,7 +120,7 @@ function toCatalogAlbums(rows: ListenBrainzAlbum[]): CatalogAlbum[] {
       releaseDate: row.release_date || null,
       type: row.release_group_primary_type || null,
       cover: row.caa_id && row.caa_release_mbid
-        ? registerMediaCoverProxyUrl(`https://coverartarchive.org/release/${row.caa_release_mbid}/${row.caa_id}-250.jpg`)
+        ? mediaCoverProxyUrl(`https://coverartarchive.org/release/${row.caa_release_mbid}/${row.caa_id}-250.jpg`)
         : null,
     });
     if (albums.size === SECTION_SIZE) break;

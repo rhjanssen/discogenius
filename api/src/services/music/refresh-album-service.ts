@@ -30,12 +30,7 @@ import {
     type ProviderArtistCreditFacts,
 } from "../providers/provider-release-ingestion-service.js";
 import { RefreshVideoService } from "./refresh-video-service.js";
-
-const MUSICBRAINZ_MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function isMusicBrainzMbid(value: string | number | null | undefined): boolean {
-    return MUSICBRAINZ_MBID_RE.test(String(value || "").trim());
-}
+import { isMusicBrainzMbid } from "../../utils/mbid.js";
 
 export function providerAlbumToAlbumMetadataRow(providerAlbum: ProviderAlbum): any {
     const raw = providerAlbum.raw;

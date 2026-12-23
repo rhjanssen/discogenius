@@ -6,7 +6,7 @@ import {
     albumCoverLocalUrl,
     imageContainerFromImagesColumn,
     mapArtistArtworkToLocalUrl,
-    registerMediaCoverProxyUrl,
+    mediaCoverProxyUrl,
     resolveMediaCoverProxyUrl,
     videoCoverLocalUrl,
 } from "../services/metadata/media-cover-service.js";
@@ -643,7 +643,7 @@ router.get("/", async (req, res) => {
                     results.artists.push(formatSearchResult({
                         id: localArtist.id,
                         name: artist.artistname,
-                        picture: registerMediaCoverProxyUrl(imageId) || imageId || null,
+                        picture: mediaCoverProxyUrl(imageId) || imageId || null,
                         monitored: inLibrary,
                         in_library: inLibrary,
                     }, 'artist'));
@@ -660,7 +660,7 @@ router.get("/", async (req, res) => {
                     results.artists.push(formatSearchResult({
                         id: mbid,
                         name: artist.artistname,
-                        picture: registerMediaCoverProxyUrl(imageId) || imageId || null,
+                        picture: mediaCoverProxyUrl(imageId) || imageId || null,
                         monitored: false,
                         in_library: false,
                         subtitle: details || null,
@@ -683,7 +683,7 @@ router.get("/", async (req, res) => {
                 results.albums.push(formatSearchResult({
                     id: mbid,
                     name: releaseGroup.title,
-                    cover_id: registerMediaCoverProxyUrl(imageId) || imageId || null,
+                    cover_id: mediaCoverProxyUrl(imageId) || imageId || null,
                     artist_name: releaseGroup.artistName || null,
                     release_date: releaseGroup.releaseDate || null,
                     monitored: Boolean(localAlbum?.monitored),

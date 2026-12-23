@@ -7,6 +7,7 @@ import { after, before, beforeEach, test } from "node:test";
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-artist-route-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.artist-route.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
+process.env.JWT_SECRET = "test-secret";
 
 let dbModule: typeof import("../../database.js");
 let artistRouter: typeof import("./artist.js").default;

@@ -9,7 +9,7 @@ import {
     buildManagedArtistPredicate,
     loadArtistLibraryMembershipMap,
 } from "./managed-artists.js";
-import { loadArtistWithEffectiveMonitor, type ArtistMonitorRow } from "./artist-monitoring.js";
+import { loadArtistWithEffectiveMonitor } from "./artist-monitoring.js";
 import { LibraryFilesService } from "../mediafiles/library-files.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import type { ArtistContract, ArtistsListResponseContract } from "../../contracts/catalog.js";
@@ -17,14 +17,10 @@ import {
     albumCoverLocalUrl,
     albumProviderArtworkCandidatesFromRow,
     providerArtworkIdFromCandidates,
-    getCoverArtArchiveReleaseGroupUrl,
     imageContainerFromImagesColumn,
     mapArtistArtworkToLocalUrl,
-    registerMediaCoverProxyUrl,
     videoCoverLocalUrl,
 } from "../metadata/media-cover-service.js";
-import { servarrMetadata, type LidarrArtist } from "../metadata/servarr-metadata.js";
-import { getCachedCatalogArtist } from "../catalog/catalog-artist-cache.js";
 import { getConfigSection } from "../config/config.js";
 import { resolveArtistDisplayName } from "../metadata/artist-locale-names.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
@@ -33,7 +29,7 @@ import {
     planQualityExpression,
     releaseGroupLibraryStateCte,
 } from "./release-group-library-state-sql.js";
-import { ARTIST_TOP_TRACK_LIMIT, ArtistTopTrackService } from "./artist-top-track-service.js";
+import { ARTIST_TOP_TRACK_LIMIT, resolveArtistProjectionIdentity } from "./artist-top-track-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 
 const managedArtistPredicate = buildManagedArtistPredicate("a");
@@ -81,6 +77,14 @@ export interface ArtistListQuery {
     includeCounts?: boolean;
 }
 
+/** Parts of the artist page to read; each one that is left out counts as wanted. */
+export interface ArtistPageSections {
+    includeReleaseGroups?: boolean;
+    includeTracks?: boolean;
+    includeVideos?: boolean;
+    includeStatistics?: boolean;
+}
+
 export interface ArtistActivitySnapshot {
     scanning: boolean;
     curating: boolean;
@@ -88,119 +92,6 @@ export interface ArtistActivitySnapshot {
     libraryScan: boolean;
     totalActive: number;
     jobs: Array<{ id: number; type: string; status: string }>;
-}
-
-function hasArtistIdentityGap(artist: ArtistMonitorRow): boolean {
-    const artistName = String(artist.name ?? "").trim();
-    return !artistName || artistName === "Unknown Artist" || artist.artist_types == null;
-}
-
-function artistMusicBrainzId(artist: ArtistMonitorRow | undefined, fallbackArtistId: string): string | null {
-    const mbid = String(artist?.mbid || "").trim();
-    if (MUSICBRAINZ_MBID_RE.test(mbid)) {
-        return mbid;
-    }
-
-    return MUSICBRAINZ_MBID_RE.test(fallbackArtistId) ? fallbackArtistId : null;
-}
-
-const MUSICBRAINZ_MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-type CatalogArtistDisplay = {
-    name: string;
-    overview: string | null;
-    picture: string | null;
-    fanart: string | null;
-};
-
-async function loadCatalogArtistDisplay(artistMbid: string): Promise<{ artist: LidarrArtist; display: CatalogArtistDisplay } | null> {
-    try {
-        const artist = await getCachedCatalogArtist(artistMbid);
-        const poster = servarrMetadata.getArtistImageUrl(artist, "Poster");
-        const fanart = servarrMetadata.getArtistImageUrl(artist, "Fanart");
-        return {
-            artist,
-            display: {
-                name: artist.artistname,
-                overview: artist.overview || null,
-                picture: registerMediaCoverProxyUrl(poster),
-                fanart: registerMediaCoverProxyUrl(fanart) || registerMediaCoverProxyUrl(poster),
-            },
-        };
-    } catch (error) {
-        console.warn(`[ArtistQueryService] Catalog lookup failed for ${artistMbid}:`, error);
-        return null;
-    }
-}
-
-/**
- * A stub row (credited artist, never refreshed) is shown with catalog
- * identity read from the response cache. Reads never write it back.
- */
-async function catalogDisplayForIdentityGap(
-    artist: ArtistMonitorRow,
-    artistId: string,
-): Promise<CatalogArtistDisplay | null> {
-    const mbid = artistMusicBrainzId(artist, artistId);
-    if (!mbid || !hasArtistIdentityGap(artist)) {
-        return null;
-    }
-    return (await loadCatalogArtistDisplay(mbid))?.display ?? null;
-}
-
-function buildCatalogArtistPreviewPage(
-    artistMbid: string,
-    artist: LidarrArtist,
-    display: CatalogArtistDisplay,
-    includeReleaseGroups: boolean,
-): any {
-    const includeSpatial = getConfigSection("filtering").include_spatial === true;
-    const releaseGroupCards = includeReleaseGroups
-        ? (artist.Albums || [])
-            .filter((album) => album.Id)
-            .sort((left, right) => String(right.ReleaseDate || "").localeCompare(String(left.ReleaseDate || "")))
-            .map((album) => {
-                const card = mapReleaseGroupCardForArtistPage({
-                    mbid: album.Id,
-                    title: album.Title,
-                    primary_type: album.Type || null,
-                    secondary_types: JSON.stringify(album.SecondaryTypes || []),
-                    first_release_date: album.ReleaseDate || null,
-                }, {
-                    artistId: artistMbid,
-                    artistName: display.name,
-                    includeSpatial,
-                });
-                const cover = registerMediaCoverProxyUrl(
-                    servarrMetadata.getAlbumImageUrl(album) || getCoverArtArchiveReleaseGroupUrl(album.Id),
-                );
-                return { ...card, cover, cover_id: cover, cover_art_url: cover };
-            })
-        : [];
-
-    return {
-        artist: {
-            id: artistMbid,
-            mbid: artistMbid,
-            name: display.name,
-            type: artist.type || null,
-            picture: display.picture,
-            cover_image_url: display.fanart,
-            bio: display.overview,
-            overview: display.overview,
-            files: [],
-            downloaded: 0,
-            is_monitored: false,
-            policy: null,
-            memberships: [],
-            is_downloaded: false,
-            last_scanned: null,
-        },
-        rows: releaseGroupModuleRows(releaseGroupCards),
-        needs_scan: true,
-        album_count: releaseGroupCards.length,
-        monitored_album_count: 0,
-    };
 }
 
 function parseJsonStringArray(value: unknown): string[] {
@@ -322,7 +213,7 @@ function releaseGroupBucket(row: any): keyof typeof RELEASE_GROUP_BUCKETS {
 }
 
 
-function mapReleaseGroupCard(row: Record<string, any>, options: {
+export function mapReleaseGroupCard(row: Record<string, any>, options: {
     artistId: string;
     artistName: string;
     includeSpatial: boolean;
@@ -402,28 +293,6 @@ function mapReleaseGroupCard(row: Record<string, any>, options: {
     };
 }
 
-function mapReleaseGroupCardForArtistPage(row: Record<string, any>, options: {
-    artistId: string;
-    artistName: string;
-    includeSpatial: boolean;
-    downloadStats?: {
-        downloadedPercent?: number;
-        isDownloaded?: boolean;
-        totalTracks?: number;
-        downloadedTracks?: number;
-    };
-}): any {
-    const card = mapReleaseGroupCard(row, options);
-    const coverUrl = card.cover_art_url;
-
-    return {
-        ...card,
-        cover: coverUrl,
-        cover_id: coverUrl,
-        cover_art_url: coverUrl,
-    };
-}
-
 function loadArtistReleaseGroupRows(artistMbid: string): any[] {
     const stereoQuality = planQualityExpression("stereo.selected_plan_id");
     const spatialQuality = planQualityExpression("spatial.selected_plan_id");
@@ -499,7 +368,7 @@ const RELEASE_GROUP_BUCKETS = {
     OTHER: "ARTIST_OTHER_RELEASES",
 } as const;
 
-function releaseGroupModuleRows(releaseGroupCards: any[]): any[] {
+export function releaseGroupModuleRows(releaseGroupCards: any[]): any[] {
     const modules: Record<string, any[]> = {
         ARTIST_ALBUMS: [],
         ARTIST_EPS: [],
@@ -727,45 +596,20 @@ export class ArtistQueryService {
         };
     }
 
-    static async getArtistById(artistId: string): Promise<ArtistContract | null> {
+    static getArtistById(artistId: string): ArtistContract | null {
         const artist = loadArtistWithEffectiveMonitor(artistId);
-        if (!artist) {
-            if (!MUSICBRAINZ_MBID_RE.test(artistId)) {
-                return null;
-            }
-            const catalog = await loadCatalogArtistDisplay(artistId);
-            if (!catalog) {
-                return null;
-            }
-            return {
-                id: artistId,
-                name: catalog.display.name,
-                picture: catalog.display.picture,
-                cover_image_url: catalog.display.fanart,
-                last_scanned: null,
-                bio: catalog.display.overview,
-                biography: catalog.display.overview,
-                album_count: (catalog.artist.Albums || []).length,
-                downloaded: 0,
-                is_monitored: false,
-                policy: null,
-                memberships: [],
-                is_downloaded: false,
-            };
-        }
-        const catalogDisplay = await catalogDisplayForIdentityGap(artist, artistId);
+        if (!artist) return null;
 
         const artistDownloadStats = getArtistDownloadStats(artistId);
         const biography = artist.overview == null
-            ? (artist.biography == null ? catalogDisplay?.overview ?? null : String(artist.biography))
+            ? (artist.biography == null ? null : String(artist.biography))
             : String(artist.overview);
 
         return {
             id: String(artist.id),
-            name: resolveArtistDisplayName(artist.mbid, String(catalogDisplay?.name || artist.name || "Unknown Artist")),
-            picture: (artist.picture ? null : catalogDisplay?.picture) || artistArtworkUrl(artist.mbid, artist.picture),
-            cover_image_url: (artist.cover_image_url ? null : catalogDisplay?.fanart)
-                || artistFanartUrl(artist.mbid, artist.cover_image_url),
+            name: resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist")),
+            picture: artistArtworkUrl(artist.mbid, artist.picture),
+            cover_image_url: artistFanartUrl(artist.mbid, artist.cover_image_url),
             last_scanned: artist.last_scanned == null ? null : String(artist.last_scanned),
             bio: biography,
             biography,
@@ -890,30 +734,13 @@ export class ArtistQueryService {
         };
     }
 
-    static async getArtistPage(
-        artistId: string,
-        options: {
-            includeReleaseGroups?: boolean;
-            includeTracks?: boolean;
-            includeVideos?: boolean;
-            includeStatistics?: boolean;
-        } = {},
-    ): Promise<any | null> {
+    static getArtistPage(artistId: string, options: ArtistPageSections = {}): any | null {
         const includeReleaseGroups = options.includeReleaseGroups !== false;
         const includeTracks = options.includeTracks !== false;
         const includeVideos = options.includeVideos !== false;
         const includeStatistics = options.includeStatistics !== false;
         const artist = loadArtistWithEffectiveMonitor(artistId);
-        if (!artist) {
-            if (!MUSICBRAINZ_MBID_RE.test(artistId)) {
-                return null;
-            }
-            const catalog = await loadCatalogArtistDisplay(artistId);
-            return catalog
-                ? buildCatalogArtistPreviewPage(artistId, catalog.artist, catalog.display, includeReleaseGroups)
-                : null;
-        }
-        const catalogDisplay = await catalogDisplayForIdentityGap(artist, artistId);
+        if (!artist) return null;
 
         // Scope to this artist's video recordings via a UNION of the two
         // artist-link columns — each branch uses a covering index
@@ -1083,7 +910,7 @@ export class ArtistQueryService {
         // section, so the feature was removed during the provider-table retirement.
 
         const topTrackIdentity = includeTracks
-            ? ArtistTopTrackService.ensureForArtist(artistId, String(artist.mbid || artistId))
+            ? resolveArtistProjectionIdentity(artistId, String(artist.mbid || artistId))
             : null;
         const providerPreferenceOrderSql = buildProviderPreferenceOrderSql("provider_item.provider");
         const topTracks = includeTracks && topTrackIdentity ? db.prepare(`
@@ -1353,7 +1180,7 @@ export class ArtistQueryService {
         // Exclude raw provider albums from modules to restrict discography entirely to MusicBrainz release groups.
 
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
-        const releaseGroupCards = musicBrainzReleaseGroups.map((row) => mapReleaseGroupCardForArtistPage(row, {
+        const releaseGroupCards = musicBrainzReleaseGroups.map((row) => mapReleaseGroupCard(row, {
             artistId: String(artist.id),
             artistName: resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist")),
             includeSpatial,
@@ -1413,7 +1240,7 @@ export class ArtistQueryService {
             });
         }
 
-        const bio = artist.overview || catalogDisplay?.overview || null;
+        const bio = artist.overview || null;
         const artistFiles = LibraryFilesService.resolveExistingFiles(db.prepare(`
       SELECT id AS id,
         COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
@@ -1468,10 +1295,8 @@ export class ArtistQueryService {
         return {
             artist: {
                 ...artist,
-                name: catalogDisplay?.name || artist.name,
-                picture: (artist.picture ? null : catalogDisplay?.picture) || artistArtworkUrl(artist.mbid, artist.picture),
-                cover_image_url: (artist.cover_image_url ? null : catalogDisplay?.fanart)
-                    || artistFanartUrl(artist.mbid, artist.cover_image_url),
+                picture: artistArtworkUrl(artist.mbid, artist.picture),
+                cover_image_url: artistFanartUrl(artist.mbid, artist.cover_image_url),
                 bio,
                 files: artistFiles,
                 downloaded: artistDownloadStats.downloadedPercent,

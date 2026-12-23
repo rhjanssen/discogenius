@@ -61,10 +61,10 @@ import {
     stampArtistLibraryRefresh,
     syncLibraryArtistMonitoring,
 } from "./managed-artists.js";
+import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import {
     completeBulkTrackList,
     isCoreVideoCatalogProvider,
-    isMusicBrainzMbid,
     normalizeIsrc,
     providerAlbumToOfferRow,
     providerVideoToOfferRow,
@@ -114,7 +114,6 @@ function isWidePlaylistSearchReleaseGroup(
 
 export {
     completeBulkTrackList,
-    isMusicBrainzMbid,
     providerAlbumToOfferRow,
 } from "./refresh-artist-support.js";
 

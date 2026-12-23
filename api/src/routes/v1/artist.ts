@@ -21,6 +21,7 @@ import {
 import { deleteArtistLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
 import { deleteArtistFromLibrary } from "../../services/music/artist-delete-service.js";
 import { runRead } from "../../services/database/read-workers.js";
+import { loadArtist, loadArtistPage } from "../../services/music/artist-page.js";
 import { ArtistQueryService } from "../../services/music/artist-query-service.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { CommandNames } from "../../services/commands/command-names.js";
@@ -29,7 +30,7 @@ import type { ImportProviderArtistsCommand } from "../../services/commands/comma
 import type { ProviderImportSelection } from "../../services/providers/streaming-provider.js";
 import { servarrMetadata, type LidarrArtist } from "../../services/metadata/servarr-metadata.js";
 import { catalogProviderRegistry } from "../../services/catalog/index.js";
-import { registerMediaCoverProxyUrl, resolveMediaCoverProxyUrl } from "../../services/metadata/media-cover-service.js";
+import { mediaCoverProxyUrl, resolveMediaCoverProxyUrl } from "../../services/metadata/media-cover-service.js";
 import {
   getObjectBody,
   getOptionalBoolean,
@@ -112,7 +113,7 @@ function formatArtistLookupResult(artist: LidarrArtist) {
     name: artist.artistname,
     type: "artist",
     subtitle: details || null,
-    imageId: registerMediaCoverProxyUrl(imageId) || imageId,
+    imageId: mediaCoverProxyUrl(imageId) || imageId,
     monitored: Boolean(localArtist?.monitor),
     in_library: Boolean(localArtist),
     quality: null,
@@ -461,7 +462,7 @@ router.get("/:artistId/activity", (req, res) => {
 
 router.get("/:artistId", async (req, res) => {
   try {
-    const artist = await ArtistQueryService.getArtistById(req.params.artistId);
+    const artist = await loadArtist(req.params.artistId);
     if (!artist) {
       return res.status(404).json({ detail: "Artist not found" });
     }
@@ -499,7 +500,7 @@ router.get("/:artistId/page", async (req, res) => {
       // same artist-wide scans before returning their bounded content.
       includeStatistics: section === "all" || section === "summary" || section === "albums",
     };
-    const page = await runRead("artistPage", req.params.artistId, pageOptions);
+    const page = await loadArtistPage(req.params.artistId, pageOptions);
     if (!page) {
       return res.status(404).json({ detail: "Artist not found" });
     }

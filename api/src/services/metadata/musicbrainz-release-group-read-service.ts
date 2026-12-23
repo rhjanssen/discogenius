@@ -4,8 +4,6 @@ import { albumDecisionView } from "../music/library-user-decisions.js";
 import type { AlbumContract } from "../../contracts/catalog.js";
 import type { AlbumPageContract } from "../../contracts/pages.js";
 import type { AlbumTrackContract, AlbumVersionContract } from "../../contracts/media.js";
-import { servarrMetadata } from "./servarr-metadata.js";
-import { catalogProviderRegistry } from "../catalog/index.js";
 import {
     albumCoverLocalUrl,
     albumProviderArtworkCandidatesFromRow,
@@ -14,7 +12,6 @@ import {
     imageContainerFromImagesColumn,
     mapArtistArtworkToLocalUrl,
 } from "./media-cover-service.js";
-import { resolveHydratedReleaseGroupArtwork } from "./release-group-artwork-service.js";
 import { MusicBrainzReleaseSelectionService } from "./musicbrainz-release-selection-service.js";
 import { MusicBrainzArtistCreditService, type CanonicalAlbumArtist } from "./musicbrainz-artist-credit-service.js";
 import { getConfigSection } from "../config/config.js";
@@ -475,73 +472,12 @@ function chooseReleaseGroupProviderArtwork(releaseGroup: any): string | null {
     return providerArtworkIdFromCandidates(albumProviderArtworkCandidatesFromRow(releaseGroup), "album");
 }
 
-async function resolveReleaseGroupArtwork(releaseGroup: any): Promise<string | null> {
-    return resolveHydratedReleaseGroupArtwork(releaseGroup, "MusicBrainzReleaseGroupReadService");
-}
-
-const ALBUM_REMOTE_HYDRATION_TIMEOUT_MS = 10_000;
-
-function withRemoteTimeout<T>(promise: Promise<T>, label: string, timeoutMs = ALBUM_REMOTE_HYDRATION_TIMEOUT_MS): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    return Promise.race([
-        promise.finally(() => {
-            if (timer) clearTimeout(timer);
-        }),
-        new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-                reject(new Error(`${label} timed out after ${timeoutMs}ms`));
-            }, timeoutMs);
-            timer.unref?.();
-        }),
-    ]);
-}
-
-async function resolveProviderAlbumReview(releaseGroup: any): Promise<{
-    review: string;
-    source: string;
-    updatedAt: string;
-} | null> {
-    const storedReview = String(releaseGroup.review_text || "").trim();
-    if (storedReview) {
-        return {
-            review: storedReview,
-            source: String(releaseGroup.review_source || "provider").trim() || "provider",
-            updatedAt: String(releaseGroup.review_last_updated || new Date().toISOString()),
-        };
-    }
-
-    // First visit (or first visit after matching) may fetch once and persist.
-    // Failed attempts stamp review_last_updated so we do not 404 on every GET.
-    try {
-        const { RefreshAlbumService } = await import("../music/refresh-album-service.js");
-        const editorial = await withRemoteTimeout(
-            RefreshAlbumService.refreshCanonicalAlbumReview(String(releaseGroup.mbid)),
-            `Album review lookup (${releaseGroup.mbid})`,
-        );
-        if (editorial) {
-            return {
-                review: editorial.text,
-                source: editorial.source,
-                updatedAt: new Date().toISOString(),
-            };
-        }
-    } catch (error) {
-        console.warn(
-            `[MusicBrainzReleaseGroupReadService] Album review lookup failed for ${releaseGroup.mbid}:`,
-            error,
-        );
-    }
-
-    const overview = String(releaseGroup.overview || "").trim();
-    if (overview) {
-        return {
-            review: overview,
-            source: "musicbrainz",
-            updatedAt: String(releaseGroup.updated_at || new Date().toISOString()),
-        };
-    }
-
-    return null;
+function releaseGroupCoverUrl(releaseGroup: any): string | null {
+    return albumCoverLocalUrl({
+        albumMbid: releaseGroup.mbid,
+        images: imageContainerFromImagesColumn(releaseGroup.images),
+        providerCandidates: albumProviderArtworkCandidatesFromRow(releaseGroup),
+    });
 }
 
 export function normalizeMusicBrainzReleaseGroupAlbum(
@@ -615,7 +551,8 @@ export function normalizeMusicBrainzReleaseGroupAlbum(
         group_type: primaryType,
         review: String(releaseGroup.review_text || releaseGroup.overview || "").trim() || null,
         review_text: String(releaseGroup.review_text || "").trim() || null,
-        review_source: releaseGroup.review_source || null,
+        review_source: releaseGroup.review_source
+            || (!releaseGroup.review_text && releaseGroup.overview ? "musicbrainz" : null),
         review_last_updated: releaseGroup.review_last_updated || null,
     };
 }
@@ -1247,11 +1184,11 @@ function attachProviderPreviewTracks(
     });
 }
 
-async function buildReleaseGroupTrackContracts(
+function buildReleaseGroupTrackContracts(
     releaseGroup: any,
     release: any,
     album: AlbumContract,
-): Promise<AlbumTrackContract[]> {
+): AlbumTrackContract[] {
     const canonicalTracks = getReleaseTrackContracts(
         release.mbid,
         releaseGroup.mbid,
@@ -1266,66 +1203,8 @@ async function buildReleaseGroupTrackContracts(
 
 export class MusicBrainzReleaseGroupReadService {
 
-    /** The album from the catalogue, fetched first when it is not there yet. */
-    static async loadReleaseGroup(releaseGroupMbid: string): Promise<any | null> {
-        let releaseGroup = queryReleaseGroup(releaseGroupMbid);
-        if (!releaseGroup) {
-            try {
-                const detail = await withRemoteTimeout(
-                    catalogProviderRegistry.getActive().getReleaseGroup(releaseGroupMbid),
-                    `Remote release group lookup (${releaseGroupMbid})`,
-                );
-                if (detail) {
-                    const artistMbid = (detail as any).artistid || (detail as any).artistId || (detail as any).ArtistId || (detail as any).Artist?.Id || (detail as any).Artist?.id || (detail as any).artists?.[0]?.id || (detail as any).artists?.[0]?.Id;
-                    if (artistMbid) {
-                        const artistExists = db.prepare("SELECT 1 FROM ArtistMetadata WHERE mbid = ? LIMIT 1").get(artistMbid);
-                        if (!artistExists) {
-                            await withRemoteTimeout(
-                                servarrMetadata.syncArtist(artistMbid),
-                                `Remote artist sync (${artistMbid})`,
-                            );
-                        }
-                        await withRemoteTimeout(
-                            servarrMetadata.syncReleaseGroup(releaseGroupMbid, artistMbid),
-                            `Remote release group sync (${releaseGroupMbid})`,
-                        );
-                        releaseGroup = queryReleaseGroup(releaseGroupMbid);
-                    }
-                }
-            } catch (error) {
-                console.warn(`[MusicBrainzReleaseGroupReadService] Failed to load remote MusicBrainz release group ${releaseGroupMbid}:`, error);
-            }
-        }
-
-        if (!releaseGroup) {
-            return null;
-        }
-
-        // Hydrate only when the release group has no local releases yet.
-        // Re-syncing on every album-page GET always paid a remote catalog round
-        // trip even when content_hash would skip the write (Lidarr/Jellyfin keep
-        // detail GETs DB-only; freshness is the refresh/scheduler path).
-        const releaseCount = db.prepare(
-            "SELECT COUNT(*) AS count FROM AlbumEditions WHERE release_group_mbid = ?",
-        ).get(releaseGroupMbid) as { count?: number } | undefined;
-
-        if (Number(releaseCount?.count || 0) === 0) {
-            try {
-                await withRemoteTimeout(
-                    servarrMetadata.syncReleaseGroup(releaseGroupMbid, releaseGroup.artist_mbid),
-                    `Remote release group hydration (${releaseGroupMbid})`,
-                );
-            } catch (error) {
-                console.warn(`[MusicBrainzReleaseGroupReadService] Failed to hydrate MusicBrainz release group ${releaseGroupMbid}:`, error);
-            }
-            return queryReleaseGroup(releaseGroupMbid);
-        }
-
-        return releaseGroup;
-    }
-
-    static async getAlbum(releaseGroupMbid: string): Promise<AlbumContract | null> {
-        const releaseGroup = await this.loadReleaseGroup(releaseGroupMbid);
+    static getAlbum(releaseGroupMbid: string): AlbumContract | null {
+        const releaseGroup = queryReleaseGroup(releaseGroupMbid);
         if (!releaseGroup) {
             return null;
         }
@@ -1333,18 +1212,18 @@ export class MusicBrainzReleaseGroupReadService {
         return applyAlbumDownloadStats(normalizeMusicBrainzReleaseGroupAlbum(
             releaseGroup,
             selectPreferredRelease(releaseGroupMbid),
-            await resolveReleaseGroupArtwork(releaseGroup),
+            releaseGroupCoverUrl(releaseGroup),
         ));
     }
 
-    static async getTracks(releaseGroupMbid: string): Promise<AlbumTrackContract[]> {
-        const releaseGroup = await this.loadReleaseGroup(releaseGroupMbid);
+    static getTracks(releaseGroupMbid: string): AlbumTrackContract[] {
+        const releaseGroup = queryReleaseGroup(releaseGroupMbid);
         const release = releaseGroup ? selectPreferredRelease(releaseGroupMbid) : null;
         if (!releaseGroup || !release) {
             return [];
         }
 
-        const album = normalizeMusicBrainzReleaseGroupAlbum(releaseGroup, release, await resolveReleaseGroupArtwork(releaseGroup));
+        const album = normalizeMusicBrainzReleaseGroupAlbum(releaseGroup, release, releaseGroupCoverUrl(releaseGroup));
         return buildReleaseGroupTrackContracts(releaseGroup, release, album);
     }
 
@@ -1361,11 +1240,11 @@ export class MusicBrainzReleaseGroupReadService {
      * provider coverage would redefine the Edition as the subset somebody
      * happens to sell.
      */
-    static async getEditionTracks(
+    static getEditionTracks(
         releaseGroupMbid: string,
         editionId: number,
-    ): Promise<AlbumTrackContract[]> {
-        const releaseGroup = await this.loadReleaseGroup(releaseGroupMbid);
+    ): AlbumTrackContract[] {
+        const releaseGroup = queryReleaseGroup(releaseGroupMbid);
         if (!releaseGroup) return [];
 
         const release = db.prepare(`
@@ -1379,30 +1258,22 @@ export class MusicBrainzReleaseGroupReadService {
         const album = normalizeMusicBrainzReleaseGroupAlbum(
             releaseGroup,
             release,
-            await resolveReleaseGroupArtwork(releaseGroup),
+            releaseGroupCoverUrl(releaseGroup),
         );
         return buildReleaseGroupTrackContracts(releaseGroup, release, album);
     }
 
-    static async getPage(releaseGroupMbid: string): Promise<AlbumPageContract | null> {
-        const releaseGroup = await this.loadReleaseGroup(releaseGroupMbid);
+    static getPage(releaseGroupMbid: string): AlbumPageContract | null {
+        const releaseGroup = queryReleaseGroup(releaseGroupMbid);
         if (!releaseGroup) {
             return null;
         }
 
         const release = selectPreferredRelease(releaseGroupMbid);
-        const coverUrl = await resolveReleaseGroupArtwork(releaseGroup);
+        const coverUrl = releaseGroupCoverUrl(releaseGroup);
         const album = applyAlbumDownloadStats(
             normalizeMusicBrainzReleaseGroupAlbum(releaseGroup, release, coverUrl),
         );
-        const providerReview = await resolveProviderAlbumReview(releaseGroup);
-        if (providerReview) {
-            album.review = providerReview.review;
-            album.review_text = providerReview.review;
-            album.review_source = providerReview.source;
-            album.review_last_updated = providerReview.updatedAt;
-        }
-
         const navService = new AlbumTrackListNavigationService(db);
         const navInfo = navService.getNavigationInfo(releaseGroupMbid);
         const initialRelease = navInfo.initialTrackListEditionId != null
@@ -1412,7 +1283,7 @@ export class MusicBrainzReleaseGroupReadService {
         return {
             album,
             tracks: initialRelease
-                ? await buildReleaseGroupTrackContracts(releaseGroup, initialRelease, album)
+                ? buildReleaseGroupTrackContracts(releaseGroup, initialRelease, album)
                 : [],
             otherVersions: listMusicBrainzReleaseVersions(releaseGroup, album.cover_id || coverUrl),
             artistPicture: album.album_artists?.[0]?.picture || localArtistArtworkUrl(releaseGroup.artist_mbid, releaseGroup.artist_picture, releaseGroup.artist_cover_image_url),
@@ -1422,13 +1293,13 @@ export class MusicBrainzReleaseGroupReadService {
         };
     }
 
-    static async getVersions(releaseGroupMbid: string): Promise<AlbumVersionContract[]> {
-        const releaseGroup = await this.loadReleaseGroup(releaseGroupMbid);
+    static getVersions(releaseGroupMbid: string): AlbumVersionContract[] {
+        const releaseGroup = queryReleaseGroup(releaseGroupMbid);
         if (!releaseGroup) {
             return [];
         }
 
-        return listMusicBrainzReleaseVersions(releaseGroup, await resolveReleaseGroupArtwork(releaseGroup));
+        return listMusicBrainzReleaseVersions(releaseGroup, releaseGroupCoverUrl(releaseGroup));
     }
 }
 

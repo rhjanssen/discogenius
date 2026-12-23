@@ -36,6 +36,7 @@ export function prepareActiveSchemaEnv(label: string): ActiveSchemaEnv {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `discogenius-${label}-`));
   process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
   process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
+  process.env.JWT_SECRET = "test-secret";
   return { tempDir };
 }
 

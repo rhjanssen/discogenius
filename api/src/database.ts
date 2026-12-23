@@ -16,7 +16,6 @@ import {
   ensureTrackFileForeignKeyTriggers,
   createMetadataIdentitySchema,
   createExtraFileSchema,
-  createMediaCoverProxyCacheSchema,
 } from "./database/schema/files.js";
 import {
   createArtistTopTrackProjectionSchema,
@@ -543,6 +542,7 @@ const RETIRED_INDEXES = [
  */
 function ensureLibraryLookupIndexes(): void {
   db.exec(RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index};`).join("\n"));
+  db.exec("DROP TABLE IF EXISTS MediaCoverProxyCache");
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_track_files_videos
       ON TrackFiles(recording_id, id) WHERE file_type = 'video';
@@ -892,7 +892,6 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   createArtistTopTrackProjectionSchema(schemaDb);
   createTrackLibraryProjectionSchema(schemaDb);
   createExtraFileSchema(schemaDb);
-  createMediaCoverProxyCacheSchema(schemaDb);
   createArtworkStateSchema(schemaDb);
   ensureTrackFileForeignKeyTriggers(schemaDb);
 
