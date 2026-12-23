@@ -57,30 +57,28 @@ test("MP4 text verification retains semicolons and multiline comments and lyrics
   } finally { fs.rmSync(tempDir, { recursive: true, force: true }); }
 });
 
-for (const version of [3, 4]) {
-  test(`ISRC values follow Picard's ID3v2.${version} representation`, { skip: !hasFfmpeg }, async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-id3-isrc-"));
-    try {
-      const mediaPath = path.join(tempDir, "sample.mp3");
-      generateAudio(mediaPath, ["-c:a", "libmp3lame", "-id3v2_version", String(version)]);
-      const beforeHash = decodedAudioHash(mediaPath);
-      const result = await writeMediaTagsWithTagLib(mediaPath, { isrc: "USUM70722793; USUM70809583" });
-      assert.equal(result.success, true, result.error);
-      const { parseFile } = await import("music-metadata");
-      const metadata = await parseFile(mediaPath);
-      const native = metadata.native[`ID3v2.${version}`].filter(tag => tag.id === "TSRC").map(tag => tag.value);
-      assert.deepEqual(native, ["USUM70722793", "USUM70809583"]);
-      if (version === 3) {
-        // music-metadata also splits v2.3 native TSRC values on '/'. Check the
-        // serialized frame so parsing cannot hide an incorrect representation.
-        const bytes = fs.readFileSync(mediaPath);
-        const joined = "USUM70722793/USUM70809583";
-        assert.ok(bytes.includes(Buffer.from(joined, "utf8")) || bytes.includes(Buffer.from(joined, "utf16le")));
-      }
-      assert.equal(decodedAudioHash(mediaPath), beforeHash);
-    } finally { fs.rmSync(tempDir, { recursive: true, force: true }); }
-  });
-}
+test("tagging an MP3 with an ID3v2.3 tag upgrades it to v2.4 with sort names and separate values", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-id3-upgrade-"));
+  try {
+    const mediaPath = path.join(tempDir, "sample.mp3");
+    generateAudio(mediaPath, ["-c:a", "libmp3lame", "-id3v2_version", "3",
+      "-metadata", "title=05. TITANIUM (ft. Barnaby Keen Band)", "-metadata", "artist=BASTILLE", "-metadata", "date=2012", "-metadata", "TBPM=108"]);
+    const beforeHash = decodedAudioHash(mediaPath);
+    const result = await writeMediaTagsWithTagLib(mediaPath, {
+      title: "Titanium", TSOP: "Bastille", date: "2012-02-14", TDOR: "2012-02-14", TSST: "Side A",
+      isrc: "USUM70722793; USUM70809583", TIPL: "producer\0Mark Crew",
+    });
+    assert.equal(result.success, true, result.error);
+    const { parseFile } = await import("music-metadata");
+    const metadata = await parseFile(mediaPath);
+    assert.deepEqual(metadata.format.tagTypes, ["ID3v2.4"]);
+    const native = metadata.native["ID3v2.4"].map((tag) => `${tag.id}=${typeof tag.value === "string" ? tag.value : JSON.stringify(tag.value)}`);
+    for (const expected of ["TIT2=Titanium", "TPE1=BASTILLE", "TSOP=Bastille", "TDRC=2012-02-14", "TDOR=2012-02-14", "TSST=Side A",
+      "TBPM=108", "TSRC=USUM70722793", "TSRC=USUM70809583"]) assert.ok(native.includes(expected), `${expected} in ${native.join(" | ")}`);
+    assert.equal(native.some((tag) => /^(TYER|TDAT|TORY|IPLS)=/.test(tag)), false, native.join(" | "));
+    assert.equal(decodedAudioHash(mediaPath), beforeHash);
+  } finally { fs.rmSync(tempDir, { recursive: true, force: true }); }
+});
 
 const formats = [
   { extension: ".aac", codec: ["-c:a", "aac", "-f", "adts"] },
@@ -364,31 +362,20 @@ for (const format of [
   });
 }
 
-for (const version of [3, 4]) {
-  test(`MusicBrainz Album Type follows Picard's ID3v2.${version} multi-value form`, { skip: !hasFfmpeg }, async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-id3-release-type-"));
-    try {
-      const mediaPath = path.join(tempDir, "sample.mp3");
-      generateAudio(mediaPath, ["-c:a", "libmp3lame", "-id3v2_version", String(version)]);
-      const beforeHash = decodedAudioHash(mediaPath);
-      const result = await writeMediaTagsWithTagLib(mediaPath, {
-        "TXXX:MusicBrainz Album Type": "album;remix",
-      });
-      assert.equal(result.success, true, result.error);
-      const bytes = fs.readFileSync(mediaPath);
-      if (version === 4) {
-        assert.ok(bytes.includes(Buffer.from("album\0remix", "utf8")));
-      } else {
-        const joined = "album/remix";
-        assert.ok(bytes.includes(Buffer.from(joined, "utf8")) || bytes.includes(Buffer.from(joined, "utf16le")));
-        assert.equal(bytes.includes(Buffer.from("album\0remix", "utf8")), false);
-      }
-      assert.equal(decodedAudioHash(mediaPath), beforeHash);
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-}
+test("MusicBrainz Album Type is written as separate ID3v2.4 values", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-id3-release-type-"));
+  try {
+    const mediaPath = path.join(tempDir, "sample.mp3");
+    generateAudio(mediaPath, ["-c:a", "libmp3lame", "-id3v2_version", "3"]);
+    const beforeHash = decodedAudioHash(mediaPath);
+    const result = await writeMediaTagsWithTagLib(mediaPath, { "TXXX:MusicBrainz Album Type": "album;remix" });
+    assert.equal(result.success, true, result.error);
+    assert.ok(fs.readFileSync(mediaPath).includes(Buffer.from("album\0remix", "utf8")));
+    assert.equal(decodedAudioHash(mediaPath), beforeHash);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
 
 test("M4A writes each release type as its own freeform atom and splits a Picard genre list", { skip: !hasFfmpeg }, async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-m4a-release-type-"));

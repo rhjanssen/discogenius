@@ -19,7 +19,6 @@ const { moveFileNoOverwrite } = await import("./mediafiles/path-utils.js");
 const { convertToMp4, resolveFfmpegBinary, resolveFfprobeBinary } = await import("./mediafiles/audioUtils.js");
 const { transcodeForQualityProfile } = await import("./mediafiles/quality-profile-transcoder.js");
 const { conformExistingTrackFile } = await import("./mediafiles/library-quality-conform.js");
-const { writeMediaTagsWithTagLib } = await import("./mediafiles/media-tag-io.js");
 const { normalizeComparableText, stringSimilarity } = await import("./mediafiles/import-matching-utils.js");
 const { lookupAcoustIdDetailed, generateFingerprint } = await import("./mediafiles/fingerprint.js");
 const { listTracks } = await import("./music/track-query-service.js");
@@ -238,59 +237,6 @@ test("F-16: transcodeForQualityProfile preserves attached cover art and conformE
   });
   const updated = dbModule.db.prepare("SELECT managed_tag_fingerprint FROM TrackFiles WHERE id = ?").get(fileRow.id) as { managed_tag_fingerprint: string | null };
   assert.equal(updated.managed_tag_fingerprint, null);
-});
-
-test("F-21 & F-23: ID3v2.3 MP3 accepts multi-value frames and writes valid TYER/TDAT, 4-digit TORY, and IPLS", {
-  skip: !ffmpegAvailable,
-}, async () => {
-  const dir = path.join(tempDir, "id3v23-tags");
-  fs.mkdirSync(dir, { recursive: true });
-  const mp3 = path.join(dir, "track.mp3");
-  execFileSync(ffmpeg, [
-    "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-    "-f", "lavfi", "-i", "sine=frequency=440:duration=0.2",
-    "-id3v2_version", "3", "-metadata", "title=Seed",
-    mp3,
-  ], { windowsHide: true });
-
-  const wrote = await writeMediaTagsWithTagLib(
-    mp3,
-    {
-      TCOM: "Alice; Bob",
-      TPUB: "Label A; Label B",
-      DATE: "2023-08-15",
-      TDOR: "2020-05-01",
-      TIPL: "producer\0Carol",
-      TMCL: "guitar\0Dave",
-    },
-    [],
-  );
-  assert.equal(wrote.success, true, wrote.error);
-
-  const raw = fs.readFileSync(mp3);
-  assert.equal(raw[3], 3, "existing ID3v2.3 version is preserved");
-  const tagSize = ((raw[6] & 0x7f) << 21) | ((raw[7] & 0x7f) << 14) | ((raw[8] & 0x7f) << 7) | (raw[9] & 0x7f);
-  const header = raw.subarray(0, 10 + tagSize);
-  const frames = new Map<string, string>();
-  for (let i = 10; i + 10 <= header.length;) {
-    const id = header.subarray(i, i + 4).toString("latin1");
-    if (!/^[A-Z0-9]{4}$/.test(id)) break;
-    const size = header.readUInt32BE(i + 4);
-    const rawBody = header.subarray(i + 10, i + 10 + size);
-    const encoding = rawBody[0];
-    const body = encoding === 1
-      ? rawBody.subarray(1).toString("utf16le").replace(/^\uFEFF/, "")
-      : rawBody.subarray(1).toString("latin1");
-    frames.set(id, body);
-    i += 10 + size;
-  }
-  assert.equal(frames.has("TMCL"), false, "ID3v2.3 must not contain invalid TMCL frame");
-  assert.equal(frames.has("TIPL"), false, "ID3v2.3 must not contain invalid TIPL frame");
-  assert.ok(frames.has("IPLS"), "ID3v2.3 must merge TIPL+TMCL into IPLS");
-  assert.ok(frames.get("IPLS")?.includes("Carol") && frames.get("IPLS")?.includes("Dave"));
-  assert.match(frames.get("TYER") || "", /2023/);
-  assert.match(frames.get("TDAT") || "", /1508/, "TDAT must use DDMM order");
-  assert.equal((frames.get("TORY") || "").replace(/[^\d]/g, "").length, 4, "TORY must be a 4-digit year");
 });
 
 test("F-22: mutagen-cover-bridge splits multi-value tags into separate MP4 atoms and Vorbis comments", {

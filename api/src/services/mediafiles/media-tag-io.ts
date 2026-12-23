@@ -398,9 +398,7 @@ function setId3UserText(tag: Id3v2Tag, description: string, value: string): void
   }
   const frame = existing ?? Id3v2UserTextInformationFrame.fromDescription(description);
   const values = tagValues(description, value);
-  // ID3v2.3 has no multi-value text; "/" is ambiguous for names like AC/DC.
-  const v23Separator = isMultiValueList(description) && !SLASH_LIST_FIELD_NAMES.has(multiValueFieldName(description)) ? "; " : "/";
-  frame.text = tag.version >= 4 ? values : [values.join(v23Separator)];
+  frame.text = values;
   if (!existing) tag.addFrame(frame);
 }
 
@@ -421,8 +419,7 @@ function setId3Value(tag: Id3v2Tag, rawKey: string, value: string): void {
   }
   if (["isrc", "tsrc"].includes(rawKey.toLowerCase())) {
     const values = parseRecordingIsrcs(value);
-    // Picard writes separate text values in v2.4 and joins them in v2.3.
-    tag.setTextFrame(Id3v2FrameIdentifiers.TSRC, ...(tag.version >= 4 ? values : [values.join("/")]));
+    tag.setTextFrame(Id3v2FrameIdentifiers.TSRC, ...values);
     return;
   }
   const key = rawKey.trim();
@@ -432,28 +429,14 @@ function setId3Value(tag: Id3v2Tag, rawKey: string, value: string): void {
     return;
   }
   if (lower === "tmcl" || lower === "tipl") {
-    if (tag.version >= 4) {
-      const identifier = id3TextIdentifier(lower);
-      if (!identifier) return;
-      if (!value) {
-        tag.removeFrames(identifier);
-        return;
-      }
-      if (lower === "tmcl") keepWrittenPeopleFrames(tag);
-      tag.setTextFrame(identifier, ...value.split("\0"));
-      return;
-    }
-    // ID3v2.3 has neither TMCL nor TIPL; node-taglib-sharp drops TMCL on save
-    // and serializes TIPL as IPLS, so merge both into IPLS.
+    const identifier = id3TextIdentifier(lower);
+    if (!identifier) return;
     if (!value) {
-      if (lower === "tipl") tag.removeFrames(Id3v2FrameIdentifiers.IPLS);
+      tag.removeFrames(identifier);
       return;
     }
-    const existing = lower === "tmcl" ? readPeopleFrame(tag, "tipl") : "";
-    const existingPairs = existing ? existing.split("\0").filter(Boolean) : [];
-    const nextPairs = value.split("\0").filter(Boolean);
-    const merged = [...existingPairs, ...nextPairs];
-    tag.setTextFrame(Id3v2FrameIdentifiers.IPLS, ...merged);
+    if (lower === "tmcl") keepWrittenPeopleFrames(tag);
+    tag.setTextFrame(identifier, ...value.split("\0"));
     return;
   }
   if (lower === "lyrics-eng" || lower === "lyrics" || lower === "unsyncedlyrics") {
@@ -465,43 +448,17 @@ function setId3Value(tag: Id3v2Tag, rawKey: string, value: string): void {
     return;
   }
   if (lower === "date" || lower === "year") {
-    if (tag.version >= 4) {
-      tag.setTextFrame(Id3v2FrameIdentifiers.TDRC, value);
-    } else {
-      const dateMatch = value.match(/^(\d{4})(?:-(\d{2})-(\d{2}))?/);
-      const yearText = dateMatch ? dateMatch[1] : value.slice(0, 4);
-      const year = parseInt(yearText, 10);
-      if (!Number.isNaN(year) && year > 0) {
-        tag.year = year;
-      }
-      tag.setTextFrame(Id3v2FrameIdentifiers.TYER, yearText);
-      if (dateMatch?.[2] && dateMatch?.[3]) {
-        tag.setTextFrame(Id3v2FrameIdentifiers.TDAT, `${dateMatch[3]}${dateMatch[2]}`);
-      } else {
-        tag.removeFrames(Id3v2FrameIdentifiers.TDAT);
-      }
-    }
+    tag.setTextFrame(Id3v2FrameIdentifiers.TDRC, value);
     return;
   }
   if (lower === "original_date" || lower === "originaldate" || lower === "tdor" || lower === "tory") {
-    if (tag.version >= 4) {
-      tag.setTextFrame(Id3v2FrameIdentifiers.TDOR, value);
-    } else {
-      tag.setTextFrame(Id3v2FrameIdentifiers.TORY, value.slice(0, 4));
-    }
+    tag.setTextFrame(Id3v2FrameIdentifiers.TDOR, value);
     return;
   }
   const identifier = id3TextIdentifier(lower);
-  // TSST exists only in ID3v2.4. v2.3 keeps the disc subtitle as TXXX.
-  if (identifier && lower === "tsst" && tag.version < 4) {
-    setId3UserText(tag, "DISCSUBTITLE", value);
-    return;
-  }
   if (identifier) {
     if (value && isMultiValueList(lower)) {
-      const values = tagValues(lower, value);
-      const v23Separator = SLASH_LIST_FIELD_NAMES.has(multiValueFieldName(lower)) ? "/" : "; ";
-      tag.setTextFrame(identifier, ...(tag.version >= 4 ? values : [values.join(v23Separator)]));
+      tag.setTextFrame(identifier, ...tagValues(lower, value));
       return;
     }
     tag.setTextFrame(identifier, value);
@@ -675,9 +632,8 @@ function writeTagLibValues(
       }
     } else if (ID3_EXTENSIONS.has(extension)) {
       const tag = file.getTag(TagTypes.Id3v2, true) as Id3v2Tag;
-      // New tags (AIFF/WAV start at v2.2, AAC/MP3 at v2.3) need v2.4 for
-      // null-separated text and TSST. An existing v2.3 tag keeps its version.
-      if (tag.version < 3 || (tag.version < 4 && tag.isEmpty)) tag.version = 4;
+      // Sort names, multi-value text and TSST exist only in v2.4 (Picard's default).
+      tag.version = 4;
       for (const key of removeKeys) {
         if (key === "ID3v1") continue;
         const identifier = !key.includes(":") ? id3TextIdentifier(key) : undefined;
@@ -725,7 +681,7 @@ function verifyTagLibValuesInFile(
   for (const [key, expected] of Object.entries(tags)) {
     const actual = readTagLibValueFromFile(file, extension, key);
     if (isMultiValueTagKey(key)) {
-      // ID3v2.3 stores the list as one slash-joined string. Vorbis and MP4
+      // A pre-existing ID3v2.3 list is one slash-joined string. Vorbis and MP4
       // read back as separate values joined with "; ". Compare the type list.
       // Checked before the Picard list so release type is not split on "/".
       if (!sameReleaseTypeValues(actual, expected)) {
@@ -750,31 +706,6 @@ function verifyTagLibValuesInFile(
     const normActual = normalizeTagValue(actual);
     const normExpected = normalizeTagValue(expected);
     if (normActual !== normExpected) {
-      if (ID3_EXTENSIONS.has(extension) && (key.toLowerCase() === "tmcl" || key.toLowerCase() === "tipl")) {
-        const tag = file.getTag(TagTypes.Id3v2, false) as Id3v2Tag | undefined;
-        if (tag && tag.version < 4) {
-          // On ID3v2.3 both TMCL and TIPL are merged into IPLS (joined with '/' by TagLib on readback).
-          const iplsTokens = readPeopleFrame(tag, "tipl").split(/[\0/]+/).filter(Boolean);
-          const expectedTokens = expected.split("\0").filter(Boolean);
-          let allFound = true;
-          for (let i = 0; i + 1 < expectedTokens.length; i += 2) {
-            const role = expectedTokens[i];
-            const person = expectedTokens[i + 1];
-            let found = false;
-            for (let j = 0; j + 1 < iplsTokens.length; j += 2) {
-              if (iplsTokens[j] === role && iplsTokens[j + 1] === person) {
-                found = true;
-                break;
-              }
-            }
-            if (!found) {
-              allFound = false;
-              break;
-            }
-          }
-          if (allFound && expectedTokens.length > 0) continue;
-        }
-      }
       const isDateKey =
         key.toLowerCase().includes("date") ||
         key.toLowerCase().includes("year") ||
