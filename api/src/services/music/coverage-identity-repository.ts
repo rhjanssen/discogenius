@@ -23,6 +23,7 @@ interface RecordingRow {
   length_ms: number | null;
   disambiguation: string | null;
   isrcs: string | null;
+  artist_metadata_id: number | null;
 }
 
 interface ProviderIsrcRow {
@@ -30,8 +31,9 @@ interface ProviderIsrcRow {
   isrc: string | null;
 }
 
-interface TrackLengthRow {
+interface TrackRow {
   recording_id: number;
+  album_edition_id: number;
   length_ms: number | null;
 }
 
@@ -67,13 +69,13 @@ export function loadCoverageUnitsForRecordings(
 
   const recordingRows: RecordingRow[] = [];
   const providerIsrcRows: ProviderIsrcRow[] = [];
-  const trackLengthRows: TrackLengthRow[] = [];
+  const trackRows: TrackRow[] = [];
 
   for (const chunk of chunked(ids)) {
     const placeholders = chunk.map(() => "?").join(",");
 
     recordingRows.push(...db.prepare(`
-      SELECT id, title, length_ms, disambiguation, isrcs
+      SELECT id, title, length_ms, disambiguation, isrcs, artist_metadata_id
       FROM Recordings
       WHERE id IN (${placeholders})
     `).all(...chunk) as RecordingRow[]);
@@ -93,13 +95,12 @@ export function loadCoverageUnitsForRecordings(
     // carries one stamped length and MusicBrainz reuses it across releases that
     // run to different lengths, so the stamped number can describe a release
     // other than the one being curated. See CoverageRecording.observedLengthsMs.
-    trackLengthRows.push(...db.prepare(`
-      SELECT DISTINCT recording_id, length_ms
+    // The edition is there because an album is evidence too.
+    trackRows.push(...db.prepare(`
+      SELECT recording_id, album_edition_id, length_ms
       FROM Tracks
       WHERE recording_id IN (${placeholders})
-        AND length_ms IS NOT NULL
-        AND length_ms > 0
-    `).all(...chunk) as TrackLengthRow[]);
+    `).all(...chunk) as TrackRow[]);
   }
 
   const isrcsByRecording = new Map<number, Set<string>>();
@@ -113,19 +114,37 @@ export function loadCoverageUnitsForRecordings(
   for (const row of recordingRows) addIsrc(row.id, row.isrcs);
   for (const row of providerIsrcRows) addIsrc(row.recording_id, row.isrc);
 
-  const observedLengths = new Map<number, number[]>();
-  for (const row of trackLengthRows) {
-    if (row.length_ms == null) continue;
-    const lengths = observedLengths.get(row.recording_id) ?? [];
-    lengths.push(Number(row.length_ms));
-    observedLengths.set(row.recording_id, lengths);
+  const albumByEdition = new Map<number, number>();
+  for (const chunk of chunked([...new Set(trackRows.map((row) => row.album_edition_id))])) {
+    for (const row of db.prepare(`
+      SELECT edition.id, edition.release_group_id
+      FROM AlbumEditions edition
+      JOIN Albums album ON album.id = edition.release_group_id
+      WHERE edition.id IN (${chunk.map(() => "?").join(",")})
+        AND COALESCE(album.primary_type, '') <> 'Single'
+    `).all(...chunk) as Array<{ id: number; release_group_id: number }>) {
+      albumByEdition.set(row.id, row.release_group_id);
+    }
+  }
+
+  const occurrences = new Map<number, { lengths: Set<number>; editions: Set<number>; albums: Set<number> }>();
+  for (const row of trackRows) {
+    const seen = occurrences.get(row.recording_id) ?? { lengths: new Set(), editions: new Set(), albums: new Set() };
+    occurrences.set(row.recording_id, seen);
+    if (row.length_ms != null && row.length_ms > 0) seen.lengths.add(Number(row.length_ms));
+    seen.editions.add(row.album_edition_id);
+    const album = albumByEdition.get(row.album_edition_id);
+    if (album != null) seen.albums.add(album);
   }
 
   const recordings: CoverageRecording[] = recordingRows.map((row) => ({
     recordingId: row.id,
     title: row.title ?? "",
     lengthMs: row.length_ms,
-    observedLengthsMs: observedLengths.get(row.id) ?? [],
+    observedLengthsMs: [...occurrences.get(row.id)?.lengths ?? []],
+    editionIds: [...occurrences.get(row.id)?.editions ?? []],
+    albumIds: [...occurrences.get(row.id)?.albums ?? []],
+    artistId: row.artist_metadata_id,
     // MusicBrainz keeps titles clean and puts "live" / "dolby atmos mix" in the
     // comment, so without this a live take and the studio one are one title at
     // one length — a false merge, which silently drops wanted content.

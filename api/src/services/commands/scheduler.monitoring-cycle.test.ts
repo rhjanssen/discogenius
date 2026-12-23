@@ -36,6 +36,27 @@ beforeEach(() => {
     dbModule.db.prepare("DELETE FROM ArtistMetadata").run();
 });
 
+test("signing in to a new service looks up every artist, signing in again none", async () => {
+    const { lookUpArtistsAtNewProvider } = await import("../providers/provider-first-look.js");
+    seedMonitoredArtist();
+    dbModule.db.prepare("UPDATE LibraryArtists SET metadata_last_checked_at = CURRENT_TIMESTAMP").run();
+    const refreshes = () => queueModule.CommandQueueManager.getTopPendingJobsByTypes([queueModule.CommandNames.RefreshMetadata], 10);
+
+    await lookUpArtistsAtNewProvider("tidal");
+    assert.equal(refreshes().length, 1);
+    assert.equal(refreshes()[0].payload.artistIds?.length, 1);
+    assert.equal(refreshes()[0].payload.monitoringCycle, "curation-cycle");
+
+    queueModule.CommandQueueManager.complete(refreshes()[0].id);
+    dbModule.db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('tidal', 'release', 'r1', 'Doom Days')").run();
+    try {
+        await lookUpArtistsAtNewProvider("tidal");
+        assert.equal(refreshes().length, 0);
+    } finally {
+        dbModule.db.prepare("DELETE FROM ProviderItems").run();
+    }
+});
+
 test("a pending provider order waits for curation before Download Missing", () => {
     seedMonitoredArtist();
     const revision = planningControlModule.markAcquisitionPlanningStale();

@@ -20,7 +20,7 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 
 const { tempDir } = prepareActiveSchemaEnv("library-curation-decisions");
 const { db, dbModule } = await openActiveSchemaDb();
-const { loadDeliveredRecordings } = await import("./coverage-identity-repository.js");
+const { loadCoverageUnitsForRecordings, loadDeliveredRecordings } = await import("./coverage-identity-repository.js");
 const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
 const { unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
@@ -314,10 +314,40 @@ test("an edition that would only download the same provider track again is not m
   assert.deepEqual(monitoredEditions().length, 1);
 });
 
-test("a different length that the provider really has is still monitored", () => {
+test("one album is kept once, also when the provider has both the long and the short version of a track", () => {
   seedMakingMovies({ editItemId: 100512 });
   curate();
+  assert.equal(monitoredEditions().length, 1);
+});
+
+test("an edit that is much shorter is other music", () => {
+  seedMakingMovies({ editItemId: 100512 });
+  db.prepare("UPDATE Recordings SET length_ms = 240000 WHERE id = 802").run();
+  db.prepare("UPDATE Tracks SET length_ms = 240000 WHERE id = 512").run();
+  curate();
   assert.deepEqual(monitoredEditions(), [51, 52]);
+});
+
+test("without a service to ask, a stereo library does not want an Atmos edition", () => {
+  const artistId = seedArtist("artist-un", "Bastille");
+  seedAlbum({ id: 6, mbid: "rg-un", artistId, artistMbid: "artist-un", title: "MTV Unplugged" });
+  for (const [editionId, mbid] of [[61, "ed-stereo"], [62, "ed-atmos"]] as const) {
+    seedEdition({ id: editionId, mbid, albumId: 6, albumMbid: "rg-un", artistMbid: "artist-un", title: "MTV Unplugged" });
+  }
+  seedTrack(61, 611, 811, "Blame");
+  seedTrack(62, 612, 812, "Other Song");
+  db.prepare("UPDATE AlbumEditions SET disambiguation = 'Dolby Atmos mix' WHERE id = 62").run();
+  curate();
+  assert.deepEqual(monitoredEditions(), [61]);
+});
+
+// MusicBrainz keeps titles clean and puts "live" in the comment: 34,154 of its
+// recordings say it only there and have a sibling of the same title and length.
+test("a version named only in the comment keeps recordings apart", () => {
+  db.prepare("INSERT INTO Recordings (id, mbid, title, length_ms, disambiguation) VALUES (901, 'c-1', 'Pompeii', 214148, NULL), (902, 'c-2', 'Pompeii', 214148, 'live'), (903, 'c-3', 'Pompeii', 214148, 'dolby atmos mix')").run();
+  const { unitByRecording } = loadCoverageUnitsForRecordings(db, [901, 902, 903]);
+  assert.notEqual(unitByRecording.get(901), unitByRecording.get(902));
+  assert.equal(unitByRecording.get(901), unitByRecording.get(903));
 });
 
 test("the recording a shared provider track delivers is found through its track length", () => {
