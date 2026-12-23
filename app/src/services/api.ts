@@ -19,6 +19,8 @@ import type {
   MediaServerCheckContract,
   MediaServersConfigContract,
   MediaServersConfigUpdateContract,
+  NotificationsConfigContract,
+  NotificationsConfigUpdateContract,
   MetadataConfigContract,
   MonitoringConfigContract,
   MonitoringConfigUpdateResponseContract,
@@ -33,6 +35,7 @@ import {
   parseFilteringConfigContract,
   parseMediaServerCheckContract,
   parseMediaServersConfigContract,
+  parseNotificationsConfigContract,
   parseMetadataConfigContract,
   parseMonitoringConfigUpdateResponseContract,
   parseMonitoringStatusResponseContract,
@@ -662,6 +665,19 @@ class ApiClient {
   /** Checks the saved settings. */
   testMediaServer(server: MediaServer): Promise<MediaServerCheckContract> {
     return this.request(`/v1/config/media-servers/${server}/test`, { method: 'POST' }, parseMediaServerCheckContract);
+  }
+
+  getNotificationsConfig(): Promise<NotificationsConfigContract> {
+    return this.request('/v1/config/notifications', {}, parseNotificationsConfigContract);
+  }
+
+  updateNotificationsConfig(updates: NotificationsConfigUpdateContract): Promise<unknown> {
+    return this.request('/v1/config/notifications', { method: 'POST', body: JSON.stringify(updates) });
+  }
+
+  /** Sends a message with the saved settings. */
+  testNotifications(): Promise<{ error: string | null }> {
+    return this.request('/v1/config/notifications/test', { method: 'POST' });
   }
 
   async getAppReleaseInfo(): Promise<AppReleaseInfoContract> {

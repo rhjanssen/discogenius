@@ -1,7 +1,7 @@
 import { CommandTrigger } from "../../services/commands/command-trigger.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { CommandNames } from "../../services/commands/command-names.js";
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { getConfigSection, updateConfig, Config } from "../../services/config/config.js";
 import { streamingProviderManager } from "../../services/providers/index.js";
 import { getAppReleaseInfo } from "../../services/config/app-release.js";
@@ -26,9 +26,10 @@ import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "
 import { applyLibrarySettingsFromConfig } from "../../services/music/library-settings-sync.js";
 
 const { Client: PgClient } = pg;
+import { sendPushMessage } from "../../services/notifications/push-messages.js";
 import { checkMediaServer } from "../../services/media-servers/media-server-check.js";
 import { MEDIA_SERVERS } from "../../contracts/config.js";
-import type { LibraryPathKey, MediaServersConfigContract, PathSettingsContract, PublicAppConfigContract } from "../../contracts/config.js";
+import type { LibraryPathKey, MediaServersConfigContract, NotificationsConfigContract, PathSettingsContract, PublicAppConfigContract } from "../../contracts/config.js";
 import { previewNamingConfig, validateNamingConfig } from "../../services/config/naming.js";
 
 import {
@@ -465,23 +466,45 @@ router.get("/media-servers", (_, res) => {
   }
 });
 
-router.post("/media-servers", async (req, res) => {
-  try {
-    const body = getObjectBody(req.body);
-    const updates = Object.fromEntries(Object.entries(getConfigSection("media_servers")!)
-      .filter(([key, current]) => typeof body[key] === typeof current)
-      .map(([key]) => [key, body[key]]));
-    await runConfigUserWrite(() => updateConfig("media_servers", updates));
-    res.json({ success: true });
-  } catch (error: any) {
-    res.status(configMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
+/** Saves the known fields that arrive with the right type. */
+function saveConfigSection(section: "media_servers" | "notifications") {
+  return async (req: Request, res: Response) => {
+    try {
+      const body = getObjectBody(req.body);
+      const updates = Object.fromEntries(Object.entries(getConfigSection(section)!)
+        .filter(([key, current]) => typeof body[key] === typeof current)
+        .map(([key]) => [key, body[key]]));
+      await runConfigUserWrite(() => updateConfig(section, updates));
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(configMutationHttpStatus(error)).json({ detail: error.message });
+    }
+  };
+}
+
+router.post("/media-servers", saveConfigSection("media_servers"));
 
 router.post("/media-servers/:server/test", async (req, res) => {
   const server = MEDIA_SERVERS.find((name) => name === req.params.server);
   if (!server) return res.status(404).json({ detail: "Unknown media server" });
   res.json(await checkMediaServer(server));
+});
+
+router.get("/notifications", (_, res) => {
+  const { token, ...config } = getConfigSection("notifications");
+  const response: NotificationsConfigContract = { ...config, token_configured: Boolean(token) };
+  res.json(response);
+});
+
+router.post("/notifications", saveConfigSection("notifications"));
+
+router.post("/notifications/test", async (_, res) => {
+  try {
+    await sendPushMessage({ title: "Discogenius", message: "Messages from Discogenius arrive here." });
+    res.json({ error: null });
+  } catch (error: any) {
+    res.json({ error: error.message });
+  }
 });
 
 export default router;

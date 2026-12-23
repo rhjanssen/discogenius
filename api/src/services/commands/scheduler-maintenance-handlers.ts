@@ -9,6 +9,7 @@ import { libraryMetadataBackfillService, type MetadataFillOptions } from "../med
 import { OrganizerService } from "../mediafiles/organizer.js";
 import { CommandModel, type CommandModelOf } from "./command-model.js";
 import { CommandNames } from "./command-names.js";
+import { getConfigSection } from "../config/config.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { ArtistTopTrackService } from "../music/artist-top-track-service.js";
 
@@ -178,6 +179,18 @@ export async function runLowCouplingMaintenanceJob(
                 progress: 100,
                 description: formatHealthCheckDescription(snapshot),
             });
+            return;
+        }
+        case CommandNames.SendWeeklySummary: {
+            const { sendPushMessage, weeklySummary } = await import('../notifications/push-messages.js');
+            const { enabled } = getConfigSection("notifications");
+            const summary = enabled ? weeklySummary() : null;
+            if (summary) {
+                await sendPushMessage(summary).catch((error: Error) => {
+                    throw new Error(`The message was not sent: ${error.message}`);
+                });
+            }
+            context.updateCommandDescription({ progress: 100, description: summary ? 'Weekly summary sent' : enabled ? 'Nothing to report this week' : 'Nothing sent: notifications are off' });
             return;
         }
         case CommandNames.CompactDatabase: {

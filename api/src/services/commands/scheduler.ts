@@ -43,6 +43,7 @@ const MONITORING_DUE_CHECK_INTERVAL_MINUTES = readIntEnv("DISCOGENIUS_MONITORING
 const HEALTH_CHECK_INTERVAL_MINUTES = 360;
 const DATABASE_BACKUP_INTERVAL_MINUTES = 10_080;
 const COMPACT_DATABASE_INTERVAL_MINUTES = 10_080;
+const WEEKLY_SUMMARY_INTERVAL_MINUTES = 10_080;
 // Paced upgrade pass: small batches several times a day (see handleCheckUpgrades).
 const CHECK_UPGRADES_INTERVAL_MINUTES = 180;
 // Daily library passes; each finds only the files still left to do.
@@ -55,6 +56,7 @@ export type ScheduledTaskKey =
     | "health-check"
     | "backup-database"
     | "compact-database"
+    | "weekly-summary"
     | "check-upgrades"
     | "convert-lossless"
     | "reconcile-lyrics"
@@ -70,6 +72,7 @@ interface ScheduledTaskDefinition {
         | typeof CommandNames.CheckHealth
         | typeof CommandNames.BackupDatabase
         | typeof CommandNames.CompactDatabase
+        | typeof CommandNames.SendWeeklySummary
         | typeof CommandNames.CheckUpgrades
         | typeof CommandNames.ConvertLossless
         | typeof CommandNames.ReconcileLyrics
@@ -617,6 +620,13 @@ function getScheduledTaskDefinitions(): ScheduledTaskDefinition[] {
             enabled: true,
         },
         {
+            key: "weekly-summary",
+            name: "Send Weekly Summary",
+            taskName: CommandNames.SendWeeklySummary,
+            intervalMinutes: WEEKLY_SUMMARY_INTERVAL_MINUTES,
+            enabled: true,
+        },
+        {
             key: "check-upgrades",
             name: "Check Upgrades",
             taskName: CommandNames.CheckUpgrades,
@@ -831,6 +841,7 @@ const SCHEDULED_TASK_QUEUERS: Record<Exclude<ScheduledTaskKey, "monitoring-cycle
     "health-check": queueCheckHealth,
     "backup-database": queueBackupDatabase,
     "compact-database": queueCompactDatabase,
+    "weekly-summary": queueSendWeeklySummary,
 };
 
 /**
@@ -978,6 +989,16 @@ export function queueCompactDatabase(options: { trigger?: number } = {}) {
         CommandNames.CompactDatabase,
         {},
         'compact-database',
+        0,
+        options.trigger ?? CommandTrigger.Manual,
+    );
+}
+
+export function queueSendWeeklySummary(options: { trigger?: number } = {}) {
+    return CommandQueueManager.push(
+        CommandNames.SendWeeklySummary,
+        {},
+        "weekly-summary",
         0,
         options.trigger ?? CommandTrigger.Manual,
     );

@@ -420,6 +420,8 @@ export type CheckHealthCommand = CommandBodyCommon;
 
 export type CompactDatabaseCommand = CommandBodyCommon;
 
+export type SendWeeklySummaryCommand = CommandBodyCommon;
+
 export type BackupDatabaseCommand = CommandBodyCommon;
 
 export type CleanupTempFilesCommand = CommandBodyCommon;

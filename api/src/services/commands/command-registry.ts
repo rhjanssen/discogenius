@@ -8,6 +8,7 @@ import {type CommandName} from "./command-queue-manager.js";
 import {
   queueCleanupTempFiles,
   queueCompactDatabase,
+  queueSendWeeklySummary,
   queueConfigPrune,
   queueCurationPass,
   queueCheckHealth,
@@ -195,6 +196,14 @@ export const COMMAND_DEFINITIONS = {
     isTypeExclusive: true,
     isExclusive: true,
     isLongRunning: true,
+  },
+  [CommandNames.SendWeeklySummary]: {
+    type: CommandNames.SendWeeklySummary,
+    name: "Send Weekly Summary",
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: false,
   },
   [CommandNames.BackupDatabase]: {
     type: CommandNames.BackupDatabase,
@@ -663,6 +672,18 @@ const SYSTEM_TASK_DEFINITIONS = [
     riskLevel: "high",
     visibleInSystemTasks: false,
     run: () => queueCompactDatabase({ trigger: CommandTrigger.Manual }),
+  },
+  {
+    id: "weekly-summary",
+    kind: "scheduled",
+    commandName: "SendWeeklySummary",
+    name: "Send Weekly Summary",
+    description: "Send a message with what was added in the last seven days. Set up the messages under Settings > Notifications.",
+    taskName: CommandNames.SendWeeklySummary,
+    category: "maintenance",
+    riskLevel: "low",
+    visibleInSystemTasks: false,
+    run: () => queueSendWeeklySummary({ trigger: CommandTrigger.Manual }),
   },
   {
     id: "cleanup-temp-files",

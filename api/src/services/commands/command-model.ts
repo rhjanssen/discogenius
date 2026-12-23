@@ -14,6 +14,7 @@ import type {
     CleanupTempFilesCommand,
     CleanupLibraryCommand,
     CompactDatabaseCommand,
+    SendWeeklySummaryCommand,
     ConfigPruneCommand,
     CurateArtistCommand,
     DownloadAlbumCommand,
@@ -78,6 +79,7 @@ export interface CommandBodyMap {
     [CommandNames.RescanAllRoots]: RescanAllRootsCommand;
     [CommandNames.CheckHealth]: CheckHealthCommand;
     [CommandNames.CompactDatabase]: CompactDatabaseCommand;
+    [CommandNames.SendWeeklySummary]: SendWeeklySummaryCommand;
     [CommandNames.BackupDatabase]: BackupDatabaseCommand;
     [CommandNames.CleanupTempFiles]: CleanupTempFilesCommand;
     [CommandNames.CleanupLibrary]: CleanupLibraryCommand;
