@@ -25,6 +25,8 @@ const CATALOG_TIMEOUT_MS = 10_000;
 export async function loadArtistPage(artistId: string, sections: ArtistPageSections): Promise<any | null> {
     const local = await runRead("artistPage", artistId, sections);
     if (local?.artist.memberships.length && !local.needs_scan) return local;
+    // The catalogue adds to a known artist only with the albums; the rest of the page does not wait for it.
+    if (local && !sections.includeReleaseGroups) return local;
 
     const mbid = String(local?.artist.mbid ?? artistId);
     const catalog = await catalogArtist(mbid);
