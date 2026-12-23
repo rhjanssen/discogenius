@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import http from "node:http";
+import { Readable } from "node:stream";
 import test from "node:test";
 import {
   createPinnedLookup,
@@ -79,4 +81,23 @@ test("a request that is aborted after the headers stops waiting for the body", a
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("cancelling a body that already arrived does not crash the process", async (t) => {
+  const uncaught: Error[] = [];
+  const record = (error: Error) => uncaught.push(error);
+  process.on("uncaughtException", record);
+  t.after(() => process.off("uncaughtException", record));
+  t.mock.method(http, "request", (_url: URL, _options: unknown, onResponse: (upstream: Readable) => void) => {
+    const upstream = Object.assign(new Readable({ read() {} }), { statusCode: 403, statusMessage: "Forbidden", headers: {} });
+    upstream.push("not allowed");
+    upstream.push(null);
+    queueMicrotask(() => onResponse(upstream));
+    return Object.assign(new EventEmitter(), { end() {}, destroy() {} });
+  });
+
+  const response = await requestPinned(new URL("http://203.0.113.1/cover.jpg"), { address: "203.0.113.1", family: 4 }, {}, 5_000);
+  await response.body!.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(uncaught, []);
 });
