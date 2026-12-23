@@ -2,6 +2,48 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.35.0] - 2026-12-23
+
+2.34.0 was not published on its own; this version contains it. A database of 2.30.x to 2.33.0 opens as it is. Make a backup first, and read the note about "Remove unmonitored files" under 2.34.0.
+
+### Added
+
+- **Music you add yourself.** Put a folder with music in a library folder, also with untidy names, and scan. Discogenius recognises artist and album, also of releases no streaming service has, and files it with the right names, tags, cover and lyrics. Covers and texts in the folder come along; the empty folder goes. What it is not sure of waits under Unmapped files. On the first scan after the update, folders that were already there are looked at again.
+- **One album or one track, without following the artist.** Search for "bastille bad blood" and the album is on top. Download, in search or on the album page, looks it up on your services and gets it, and nothing else of that artist. The same goes for one track.
+- **All videos of an artist.** Discogenius reads the whole list of the artist's YouTube channel instead of the first ten or so.
+- **Lyrics from LRCLIB.** When a streaming service has no synchronized lyrics, Discogenius asks LRCLIB, the open lyrics database. It does the same once for the music you already have, in the background. `DISCOGENIUS_LRCLIB_URL` points to another server; empty turns it off.
+- **Compare with Plex or Jellyfin.** Settings > Media servers shows which albums the media server has split up, or takes for another album. "Repair" then tells the server which release each album is. Two editions you keep on purpose stay two albums. Nothing runs by itself.
+- **Choose a colour.** Settings > Appearance has five accent colours, next to System, Light and Dark, and a switch for colours from the artwork.
+- **Skip shorter single versions.** An option in Settings > Filters, off by default. A radio edit that is only on a single is then no reason to keep that single.
+
+### Changed
+
+- **A calmer look.** Pages have a neutral background, dark grey or nearly white, with orange as the accent. Artist, album and video pages, and the player, take their colours from the artwork. The top bar, the side bar and the player bar are one surface.
+- **Pages use the whole window.** Covers have one size everywhere: six in a row on Full HD, more on a wider screen, and they always fill the row. The artist page shows the round portrait again, beside the name.
+- **NFO files** name every artist, album and video by its MusicBrainz ID, for Kodi, Jellyfin and Plex, with release dates, genres and album types. The NFO file of a video comes from the catalogue instead of the streaming service.
+- **Music videos** of an artist are found with one request to MusicBrainz instead of up to seventy, and keep their release date.
+- MP3 files are always tagged as ID3v2.4, the only version that has room for every tag.
+
+### Fixed
+
+- **An album you choose is always fetched.** For an artist you follow, monitoring an album that curation had left out did nothing, because of its release type or because its songs are on another album. It now gets an edition and is downloaded. Albums you monitored by hand earlier and never got come in with the next curation.
+- Files of an artist who is not in the library were tagged with the artist's MusicBrainz ID as the name. New downloads are right; retag the albums that already have it (More > Retag).
+- A single track is filed in the album you asked it for, not in another edition with the same song.
+- A download no longer falls back to a service you are not signed in to.
+- The Videos page did not load when one video had only a year as its date.
+- A music video that MusicBrainz and YouTube time a few seconds apart was listed twice. A studio clip could also end up under a live recording.
+- The album page shows the chosen edition as soon as curation has picked it.
+- Turning on music videos or Dolby Atmos looks them up for every artist at once. Before, the pages stayed empty until the next monthly refresh.
+- MP3 files with an ID3v2.3 tag could not be tagged at all.
+- A cover download that was broken off could stop a background process.
+- An artist with thousands of albums, or an image host that is down, no longer holds up refreshing the other artists.
+- A short outage of MusicBrainz no longer stops the refresh of an artist when the video library is on, and no longer holds an import for review.
+- "Follow newly found artists" does what it says. It did nothing before.
+
+### Removed
+
+- `POST /api/v1/media-servers/reconcile`. It could merge two editions into one album in Plex. `/api/v1/config/media-servers/:server/comparison` replaces it.
+
 ## [2.34.0] - 2026-12-23
 
 A database of 2.30.x to 2.33.0 opens as it is. Make a backup first, as with every update.

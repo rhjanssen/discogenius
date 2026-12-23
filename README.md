@@ -92,13 +92,17 @@ Apple Music downloads also need the `apple-music-wrapper` service from the
 example compose file. Remove that service if you will not use Apple Music
 downloads.
 
+Lyrics that a streaming service does not have come from [LRCLIB](https://lrclib.net).
+Set `DISCOGENIUS_LRCLIB_URL` to use your own copy, or set it to nothing to turn
+that off.
+
 **Updates:**
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-Prefer a pinned tag (for example `rhjanssen/discogenius:2.6.4`) on hosts that
+Prefer a pinned tag (for example `rhjanssen/discogenius:2.35.0`) on hosts that
 cache `latest` aggressively.
 
 > **Note:** Image upgrades that bump the SQLite schema currently need a fresh
