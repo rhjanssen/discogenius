@@ -36,7 +36,7 @@ CORS note: same-origin `/media-cover` URLs stay canvas-untainted when the hero s
 | `app/src/ultrablur/extractColorsFromImage.ts` | Pick four colours of different hue from an `HTMLImageElement` |
 | `app/src/ultrablur/renderUltraBlurBitmap.ts` | One-shot canvas bake → PNG data URL |
 | `app/src/ultrablur/UltraBlurBackground.tsx` | Fixed full-viewport layers + theme overlay; opacity cross-fade only |
-| `app/src/ultrablur/colors.ts` | Colour types and the resting palette for pages without artwork |
+| `app/src/ultrablur/colors.ts` | Colour types; the resting palettes for pages without artwork are `themeColors` in `app/src/theme/theme.ts` |
 
 ### Navigation hold
 

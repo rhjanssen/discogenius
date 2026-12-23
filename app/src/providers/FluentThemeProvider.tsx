@@ -42,7 +42,7 @@ const THEME_COLOR_STORAGE_KEY = "discogenius-theme-color";
 
 function storedThemeColor(): ThemeColor {
     const stored = localStorage.getItem(THEME_COLOR_STORAGE_KEY);
-    return stored && stored in themeColors ? stored as ThemeColor : defaultThemeColor;
+    return stored && Object.keys(themeColors).includes(stored) ? stored as ThemeColor : defaultThemeColor;
 }
 
 type ThemeProviderProps = {

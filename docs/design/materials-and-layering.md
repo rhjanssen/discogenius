@@ -8,7 +8,7 @@ Status: **normative** for all UI work (issue #262 and later). Implementers and r
 - Exact WinUI fill values: `microsoft-ui-xaml/controls/dev/CommonStyles/Common_themeresources_any.xaml` (checked 2026-12-17).
 
 ## Deliberate deviations from WinUI
-1. **UltraBlur replaces Mica** as the base layer of every page. On artist, album and video pages it takes the colours of the artwork (crossfade on change). Everywhere else it rests on the logo's colours (`restingUltraBlurColors`), so a page is never a flat grey sheet and colour still means "this is about that album". The solid base (SolidBackground Base) is our "Mica off" state: it shows only with reduced transparency or forced colours.
+1. **UltraBlur replaces Mica** as the base layer of every page. On artist, album and video pages it takes the colours of the artwork (crossfade on change). Everywhere else it rests on one hue: that of the colour chosen in Settings > Appearance (`themeColors` in `theme.ts`; dark blue into teal by default, with teal as the accent). Never all four logo colours at once: that reads as an artwork nobody recognises. The solid base (SolidBackground Base) is our "Mica off" state: it shows only with reduced transparency or forced colours.
 2. **Acrylic (glass) on chrome and light-dismiss transient surfaces** (nav pane, title/app bar, flyouts, menus, tooltips, toasts) via `backdrop-filter`. **Modal dialogs are not glass**: like WinUI ContentDialog they get an (near-)solid fill of their own plus a Smoke overlay that dims the page.
 3. Fluent 2 web shadows are used instead of XAML ThemeShadow depths.
 
@@ -26,7 +26,7 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 
 | Surface | Material | Fill D | Fill L | Stroke | Shadow | Radius |
 |---|---|---|---|---|---|---|
-| Page base (library, discover, activity, settings, system) | UltraBlur, resting palette | logo colours + scrim, as below | same | none | none | 0 |
+| Page base (library, discover, activity, settings, system) | UltraBlur, resting palette | theme colour + scrim, as below | same | none | none | 0 |
 | Page base (artist, album, now playing) | UltraBlur from artwork, crossfade 300–400 ms | artwork blur + scrim to keep ≥4.5:1 text contrast | same | none | none | 0 |
 | Content region / main panel on base | Layer | `#3A3A3A` @30% (LayerFill Default) | `#FFFFFF` @50% | 1px `CardStroke` only on the edge that meets chrome | none | 8px top-left where it meets nav (WinUI NavigationView content) |
 | Panel on base where more opacity is needed (e.g. on UltraBlur) | LayerOnMicaBaseAlt | `#3A3A3A` @45% | `#FFFFFF` @70% | CardStroke | none | 8px |

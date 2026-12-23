@@ -348,8 +348,8 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
     }
     return {
         ...createDarkTheme(brand),
-        colorBrandForeground1: brand[120],
-        colorBrandForeground2: brand[130],
+        colorBrandForeground1: brand[130],
+        colorBrandForeground2: brand[140],
         colorNeutralForeground3: "#C5C5C5",
         // Fluent web makes nested surfaces darker, which reads as black holes on
         // UltraBlur. WinUI makes them lighter: its card and subtle fills.
