@@ -719,10 +719,11 @@ export function resolveCoverageUnits(
   };
 
   // Nothing contradicts that a recording without a length is the only other one of that name.
+  // Two without a length stay apart: neither says anything about the other.
   for (const [id, facts] of factsById) {
     if (candidateLengths(facts.recording).length > 0) continue;
     const same = namesakes(id).filter(({ members }) => members.every((other) => other.versionKey === facts.versionKey));
-    if (same.length === 1) mergeInto(id, same[0].root);
+    if (same.length === 1 && same[0].members.some((other) => candidateLengths(other.recording).length > 0)) mergeInto(id, same[0].root);
   }
   if (options.singleVersionsAreDuplicates) {
     for (const [id, facts] of factsById) {
