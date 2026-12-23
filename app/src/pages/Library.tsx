@@ -8,6 +8,8 @@ import {
 } from "@fluentui/react-components";
 import {
   Search24Regular,
+  Video24Filled,
+  Video24Regular,
   ArrowDownload24Regular,
   Eye24Regular,
   EyeOff24Regular,
@@ -83,6 +85,7 @@ import {
 } from "@/utils/artistMonitoring";
 
 const Search24 = bundleIcon(Search24Filled, Search24Regular);
+const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
@@ -1272,16 +1275,31 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
 
   const isFiltered = libraryFilter !== "all" || Boolean(albumProviderFilter) || Boolean(albumQualityTierFilter)
     || Object.values(effectiveStatusFilters).some(Boolean);
-  const renderNoResultsContent = (mediaLabel: "artists" | "albums" | "tracks" | "videos") => (
-    <EmptyState
-      title={isFiltered ? `No ${mediaLabel} found` : `No ${mediaLabel} yet`}
-      description={isFiltered
-        ? `No ${mediaLabel} match your current filters.`
-        : `The artists you follow have no known ${mediaLabel}.`}
-      icon={<Search24 />}
-      minHeight="220px"
-    />
-  );
+  const renderNoResultsContent = (mediaLabel: "artists" | "albums" | "tracks" | "videos") => {
+    if (mediaLabel === "videos" && curationConfig && !musicVideosEnabled) {
+      return (
+        <EmptyState
+          title="Music videos are off"
+          description="Turn them on to see and keep the videos of the artists you follow."
+          icon={<Video24 />}
+          minHeight="220px"
+          actions={<Button onClick={() => navigate("/settings/music-videos")}>Open settings</Button>}
+        />
+      );
+    }
+    return (
+      <EmptyState
+        title={isFiltered ? `No ${mediaLabel} found` : `No ${mediaLabel} yet`}
+        description={isFiltered
+          ? `No ${mediaLabel} match your current filters.`
+          : mediaLabel === "artists"
+            ? "Search for an artist or album above to add it."
+            : `The artists you follow have no known ${mediaLabel}.`}
+        icon={<Search24 />}
+        minHeight="220px"
+      />
+    );
+  };
 
   const renderErrorContent = (
     title: string,

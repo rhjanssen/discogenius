@@ -19,6 +19,11 @@ h6 {
   margin: 0;
 }
 
+/* A page's heading takes focus for screen readers; it is not something to operate. */
+h1:focus-visible {
+  outline: none;
+}
+
 .visually-hidden {
   position: absolute !important;
   width: 1px !important;
