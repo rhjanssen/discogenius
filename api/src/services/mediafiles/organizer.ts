@@ -969,7 +969,7 @@ export class OrganizerService {
     await withSqliteWriteGate(() => db.prepare("DELETE FROM TrackFiles WHERE file_type NOT IN ('track', 'video')").run(), "import:sidecar-facts");
 
     const artists = db.prepare(`
-      SELECT CAST(id AS TEXT) AS id FROM ArtistMetadata
+      SELECT artist_id AS id FROM MetadataFiles UNION SELECT artist_id FROM LyricFiles
     `).all() as Array<{ id: string }>;
     let deleted = 0;
     for (const artist of artists) {

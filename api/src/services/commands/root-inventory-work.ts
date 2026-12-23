@@ -162,7 +162,13 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
         const name = current.files[current.cursor];
         const file = path.join(current.directory, name);
         const ext = path.extname(name).toLowerCase();
-        if (SUPPORTED_IMPORT_EXTENSIONS.has(ext) && !isMediaRewriteTemporaryName(name)
+        if (SUPPORTED_IMPORT_EXTENSIONS.has(ext) && fs.lstatSync(file).size === 0) {
+            // Nothing in it to review or import: a leftover for the cleanup below.
+            if (reviewed.get(file)) await withSqliteWriteGate(() => {
+                assertOwner();
+                db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(file);
+            }, "scan:empty-media");
+        } else if (SUPPORTED_IMPORT_EXTENSIONS.has(ext) && !isMediaRewriteTemporaryName(name)
             && !owned.get(file, file, file, file) && !reviewed.get(file)) {
             const before = fs.lstatSync(file);
             if (!before.isFile() || before.isSymbolicLink()) throw new Error(`Inventory file changed: ${file}`);
