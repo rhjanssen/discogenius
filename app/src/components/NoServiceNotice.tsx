@@ -7,7 +7,7 @@ export function NoServiceNotice() {
   const navigate = useNavigate();
   if (!useNoServiceConnected()) return null;
   return (
-    <MessageBar intent="info" layout="multiline">
+    <MessageBar intent="info">
       <MessageBarBody>
         <MessageBarTitle>No streaming service connected</MessageBarTitle>
         Connect one to see what it has and to download it.

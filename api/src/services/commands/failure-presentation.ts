@@ -62,7 +62,7 @@ type Rule = {
 type RuleContext = { provider: string | null; label: string; match: RegExpMatchArray };
 
 const signInAction = ({ provider }: RuleContext): FailureNoticeContract["action"] => {
-  if (!provider) return { label: "Open provider settings", href: "/auth" };
+  if (!provider) return { label: "Open streaming services", href: "/auth" };
   const copy = providerAuthCopy(provider);
   return { label: copy.settingsLabel, href: copy.href };
 };
@@ -100,7 +100,7 @@ const RULES: Rule[] = [
     test: /sign in to confirm your age/iu,
     category: "account",
     summary: () => "YouTube asks for age verification for this video",
-    hint: () => "Add YouTube cookies under Providers to download age-restricted videos.",
+    hint: () => "Add YouTube cookies under Streaming services to download age-restricted videos.",
     action: () => ({ label: "Go to YouTube Music", href: "/auth?provider=youtube-music" }),
   },
   {
@@ -228,7 +228,7 @@ export function presentFailure(
   if (!detail) return null;
   const message = detail.replace(/^Command stopped after \d+ execution attempt\(s\):\s*/iu, "");
   const provider = context.provider ? String(context.provider).trim().toLowerCase() || null : null;
-  const label = providerLabel(provider) ?? "the provider";
+  const label = providerLabel(provider) ?? "the service";
 
   for (const rule of RULES) {
     const match = message.match(rule.test);

@@ -472,6 +472,7 @@ Regels voor de indeling:
 ### 7.5 Surface
 - **Kleur betekent: dit gaat over wat je bekijkt.** Elke pagina rust op UltraBlur. Op een artiest, album of video neemt die de kleuren van de afbeelding over; elders zijn het de kleuren van het logo. Glas zit alleen op de navigatie, de bovenbalk en wat erboven zweeft. De maten staan in `design/materials-and-layering.md`.
 - **Een hoes draagt alleen kwaliteit.** Van welke dienst iets komt, staat op de eigen pagina van het album.
+- **Eén woord: dienst (*service*).** "Provider", "offer" en "match" zijn woorden uit de code; op het scherm staat wat het voor de gebruiker betekent, zoals "Not available from a connected service".
 - Fluent 2-tokens, met donker thema standaard. Het accent volgt de artiestfoto, maar alleen binnen het AA-contrast.
 - Lettergrootte 16 px of meer, rijen 44 px of hoger.
 - Status is altijd woord + icoon + kleur, nooit alleen kleur.

@@ -146,7 +146,7 @@ export function localVideoResolutionDescription(quality: string | null | undefin
 export function localFileQualityTooltip(file: LocalFileQualityProps | null | undefined): string {
   const measured = describeLocalFileQuality(file);
   const advertised = String(file?.advertised_quality || "").trim();
-  const base = advertised ? `${measured} · Provider advertised ${advertised}, delivered lower` : measured;
+  const base = advertised ? `${measured} · Service advertised ${advertised}, delivered lower` : measured;
   const sourceLabel = formatSourceProviderLabel(file?.source_provider);
   return sourceLabel ? `${base} · Source: ${sourceLabel}` : base;
 }

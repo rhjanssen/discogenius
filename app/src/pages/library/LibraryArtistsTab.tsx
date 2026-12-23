@@ -9,7 +9,6 @@ import {
   Eye24Regular,
   EyeOff24Regular,
   ArrowSortDownLines24Regular,
-  Search24Regular,
   Tag24Regular,
   Rename24Regular,
   Video24Regular,
@@ -18,14 +17,12 @@ import {
   Eye24Filled,
   EyeOff24Filled,
   ArrowSortDownLines24Filled,
-  Search24Filled,
   Tag24Filled,
   Rename24Filled,
   Video24Filled,
   bundleIcon,
 } from "@fluentui/react-icons";
 import { useMemo, type MouseEvent, type ReactElement, type ReactNode } from "react";
-import { EmptyState } from "@/components/ui/ContentState";
 import { CompletionProgressPill } from "@/components/ui/CompletionProgressPill";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
@@ -39,7 +36,6 @@ const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
 const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDownLines24Regular);
-const Search24 = bundleIcon(Search24Filled, Search24Regular);
 const Tag24 = bundleIcon(Tag24Filled, Tag24Regular);
 const Rename24 = bundleIcon(Rename24Filled, Rename24Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
@@ -65,17 +61,6 @@ function formatArtistType(artistTypes: unknown): string | null {
   const label = String(first ?? "").trim();
   if (!label || label.toLowerCase() === "artist") return null;
   return label.charAt(0).toUpperCase() + label.slice(1).toLowerCase();
-}
-
-export function LibraryArtistsNoResults(): ReactElement {
-  return (
-    <EmptyState
-      title="No artists found"
-      description="No artists match your current filters."
-      icon={<Search24 />}
-      minHeight="220px"
-    />
-  );
 }
 
 type ArtistSelectionBarProps = {

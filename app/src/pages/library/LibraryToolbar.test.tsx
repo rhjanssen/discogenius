@@ -131,7 +131,7 @@ describe("LibraryToolbar", () => {
 
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Locked" }));
     expect(props.onStatusFiltersChange).toHaveBeenCalledWith({ ...props.statusFilters, onlyLocked: true });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "All providers" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "All services" }));
     expect(props.onAlbumProviderFilterChange).toHaveBeenCalledWith(undefined);
   });
 });

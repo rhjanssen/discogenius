@@ -106,7 +106,8 @@ function buildStatusPayload(): SystemStatusContract {
 
 const Elsewhere = () => `at ${useLocation().pathname}`;
 
-function renderStatusPage(payload: SystemStatusContract, diagnostic?: { status: "error"; message: string }) {
+function renderStatusPage(payload: SystemStatusContract, diagnostic?: { status: "error"; message: string }, connected = true) {
+  vi.spyOn(api, "getAuthStatus").mockResolvedValue({ connected } as never);
   vi.spyOn(api, "getSystemStatus").mockResolvedValue(payload);
   vi.spyOn(api, "getStreamingProviders").mockResolvedValue({
     providers: [{ id: "tidal", name: "TIDAL", authenticated: true }],
@@ -143,7 +144,15 @@ describe("Status page", () => {
     expect(screen.getByText("Discogenius 2.27.0")).toBeTruthy();
     expect(screen.queryByText("Everything works")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open providers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open services" }));
+    expect(await screen.findByText("at /settings/streaming-providers")).toBeTruthy();
+  });
+
+  it("does not say everything works when no service can download", async () => {
+    renderStatusPage({ ...buildStatusPayload(), status: "healthy", issues: [] }, undefined, false);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect a service" }));
+    expect(screen.queryByText("Everything works")).toBeNull();
     expect(await screen.findByText("at /settings/streaming-providers")).toBeTruthy();
   });
 

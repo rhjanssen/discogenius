@@ -113,7 +113,7 @@ export function useAlbumTableColumns<T extends AlbumTableRow = AlbumTableRow>({
                 </Text>
               ) : null}
               {available ? (
-                <div className={dgCell.mobileQuality} aria-label="Available provider quality">
+                <div className={dgCell.mobileQuality} aria-label="Quality on the service">
                   {available}
                 </div>
               ) : null}
@@ -172,7 +172,7 @@ export function useAlbumTableColumns<T extends AlbumTableRow = AlbumTableRow>({
       },
       {
         key: "quality",
-        header: "Provider",
+        header: "Service",
         width: "max-content",
         align: "left",
         hideBelowWidth: 768,

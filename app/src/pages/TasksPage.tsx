@@ -46,7 +46,7 @@ const useStyles = makeStyles({
   times: {
     display: "flex",
     flexDirection: "column",
-    flex: "0 0 200px",
+    flex: "0 0 240px",
   },
   actions: {
     display: "flex",

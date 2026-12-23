@@ -19,7 +19,7 @@ export async function aggregateProviderAuthStatus(
   let refreshTokenExpired = false;
   let remoteCatalogAvailable = false;
   let canAuthenticate = false;
-  let message = "Connect a provider to access remote features.";
+  let message = "Connect a streaming service first.";
   let expiredMessage: string | null = null;
   let user: ProviderAuthStatus["user"] = null;
   let refreshing = false;

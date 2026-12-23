@@ -20,7 +20,7 @@ router.get("/missing", async (req, res) => {
 router.post("/missing/:id/download", async (req, res) => {
   try {
     if (await downloadMissingEdition(Number(req.params.id))) return res.json({ success: true });
-    res.status(409).json({ detail: "This album is no longer available from a connected provider." });
+    res.status(409).json({ detail: "This album is no longer available from a connected service." });
   } catch (error) {
     console.error("[Wanted] Could not queue a missing edition:", error);
     res.status(500).json({ detail: "The download could not be queued." });

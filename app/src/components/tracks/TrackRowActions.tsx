@@ -125,7 +125,7 @@ export function TrackRowActions({
           />
         </AppTooltip>
       ) : showDownload ? (
-        <AppTooltip content={onDownload ? "Download track" : "No provider offer available"} relationship="label">
+        <AppTooltip content={onDownload ? "Download track" : "Not available from a connected service"} relationship="label">
           <Button
             appearance="subtle"
             aria-label="Download track"

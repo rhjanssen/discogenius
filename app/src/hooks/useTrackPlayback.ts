@@ -171,7 +171,7 @@ export function useTrackPlayback<T extends PlayableTrack>() {
     const sign = async () => {
       const providerTrackId = getPreviewTrackId(track);
       if (!providerTrackId) {
-        throw new Error("Track is not matched to a provider preview resource.");
+        throw new Error("This track was not found on a connected service yet.");
       }
 
       const signed = await api.signTrackPreviewStream(providerTrackId, {
@@ -239,7 +239,7 @@ export function useTrackPlayback<T extends PlayableTrack>() {
 
           toast({
             title: "Playback failed",
-            description: "Could not get a preview stream from the provider",
+            description: "Could not get a preview from the service",
             variant: "destructive",
           });
           return;

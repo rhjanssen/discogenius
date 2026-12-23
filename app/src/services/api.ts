@@ -1266,7 +1266,7 @@ class ApiClient {
     const data = await this.request(`/playback/video/sign/${videoId}${query ? `?${query}` : ''}`);
     const url = typeof (data as any)?.url === "string" ? (data as any).url.trim() : "";
     if (!url) {
-      throw new Error("The provider returned an empty video preview URL.");
+      throw new Error("The service returned no address for the video preview.");
     }
     return url.startsWith("http") ? url : `${this.baseUrl}${url}`;
   }

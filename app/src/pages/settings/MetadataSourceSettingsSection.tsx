@@ -41,7 +41,7 @@ export function MetadataSourceSettingsSection() {
     };
 
     return (
-        <SettingsSection id="metadata-source" title="Metadata Source" description="Where the details of artists, albums and songs come from.">
+        <SettingsSection id="metadata-source" title="Metadata source" description="Where the details of artists, albums and songs come from.">
             <SettingsLoaded queries={[query, catalog]}>
                 {() => (
                     <>

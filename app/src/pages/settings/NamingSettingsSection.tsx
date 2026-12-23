@@ -163,12 +163,12 @@ const ORIGINAL_NAMING_TOKENS: NamingToken[] = [
 ];
 
 const PROVIDER_NAMING_TOKENS: NamingToken[] = [
-    { section: "Provider", token: "{Provider Name}", example: "TIDAL" },
-    { section: "Provider", token: "{Provider ArtistId}", example: "8847" },
-    { section: "Provider", token: "{Provider AlbumId}", example: "1550545" },
-    { section: "Provider", token: "{Provider TrackId}", example: "1550546" },
-    { section: "Provider", token: "{Provider MediaId}", example: "1550546" },
-    { section: "Provider", token: "{Provider VideoId}", example: "44187439" },
+    { section: "Service", token: "{Provider Name}", example: "TIDAL" },
+    { section: "Service", token: "{Provider ArtistId}", example: "8847" },
+    { section: "Service", token: "{Provider AlbumId}", example: "1550545" },
+    { section: "Service", token: "{Provider TrackId}", example: "1550546" },
+    { section: "Service", token: "{Provider MediaId}", example: "1550546" },
+    { section: "Service", token: "{Provider VideoId}", example: "44187439" },
 ];
 
 const VIDEO_NAMING_TOKENS: NamingToken[] = [
@@ -656,7 +656,7 @@ export const NamingSettingsSection = ({
     return (
         <SettingsSection
             id="media-management"
-            title="Media Management"
+            title="Media management"
             description="Where your music lives, and how folders and files are named."
         >
             <SettingsGroup title="Folders">

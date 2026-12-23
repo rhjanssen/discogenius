@@ -584,7 +584,7 @@ const AlbumPage = () => {
     .find((selection) => selection.monitored && selection.plan && selection.plan.state !== "current")?.plan;
   const missingOfferDescription = pendingSelectedOffer
     ? pendingSelectedOffer.state === "stale" ? "Selected offer needs refreshing" : "Selected offer is unavailable"
-    : "No provider offer selected";
+    : "No version of a service chosen";
   /**
    * Every monitored edition the download action will queue a plan for.
    *
@@ -821,7 +821,7 @@ const AlbumPage = () => {
       dispatchLibraryUpdated();
       toast({
         title: "Release selection updated",
-        description: "The selected provider offer has been switched for this library.",
+        description: "This library now uses the version you chose.",
       });
     },
     onError: (mutationError) => {

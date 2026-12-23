@@ -170,7 +170,7 @@ function buildFilterGroups(props: LibraryToolbarProps): FilterGroup[] {
   if (props.selectedTab !== "artists" && props.onAlbumProviderFilterChange && props.providerFilterOptions?.length) {
     const options = props.providerFilterOptions.map(({ id, name }) => ({ value: id, label: name }));
     groups.push(optionalFilterGroup(
-      { name: "provider", label: "Provider", allLabel: "All providers", options },
+      { name: "provider", label: "Service", allLabel: "All services", options },
       props.albumProviderFilter,
       props.onAlbumProviderFilterChange,
     ));

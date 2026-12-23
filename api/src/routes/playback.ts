@@ -277,7 +277,7 @@ router.get("/stream/sign/:trackId", authMiddleware, async (req: Request, res: Re
             if (!requestedProvider.getPlaybackInfo && !hasCanonicalContext) {
                 return res.status(501).json({ error: `${requestedProvider.name} does not support track preview` });
             }
-            return res.status(502).json({ error: "No provider preview is currently playable" });
+            return res.status(502).json({ error: "No connected service has a playable preview now" });
         }
 
         providerId = playable.providerId;

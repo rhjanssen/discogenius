@@ -30,7 +30,7 @@ export function MusicVideosSettingsSection() {
     const { query, qualitySettings, pathSettings, updateQualitySettings, updatePathSettings } = useUserSettings();
     const curation = useCurationConfig();
     return (
-        <SettingsSection id="music-videos" title="Music Videos" description="Which music videos to keep, and where.">
+        <SettingsSection id="music-videos" title="Music videos" description="Which music videos to keep, and where.">
             <SettingsLoaded queries={[query, curation]}>
                 {() => (
                     <>
