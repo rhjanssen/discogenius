@@ -1040,3 +1040,16 @@ test("video files are the video itself, found by row id, without its sidecars or
   assert.equal(files[0].height, 1080);
   assert.deepEqual(videoQueryModule.getVideoFiles("999"), []);
 });
+
+test("a video MusicBrainz dates by year only lists with that year as text", () => {
+  const artist = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('ds-artist', 'Dire Straits') RETURNING id")
+    .get() as { id: number };
+  const recording = dbModule.db.prepare(`
+    INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, is_video, metadata_status, release_date)
+    VALUES ('ds-video', ?, 'ds-artist', 'Skateaway', 1, 'musicbrainz', '1981')
+    RETURNING id
+  `).get(artist.id) as { id: number };
+
+  assert.equal(videoQueryModule.listVideos({ limit: 10, offset: 0 }).items[0]?.release_date, "1981");
+  assert.equal(videoQueryModule.getVideoDetail(String(recording.id))?.release_date, "1981");
+});

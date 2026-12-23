@@ -853,7 +853,7 @@ export class ArtistQueryService {
              provider_item.duration,
              0
            ) AS duration,
-           COALESCE(recording.release_date, provider_item.release_date) AS release_date,
+           CAST(COALESCE(recording.release_date, provider_item.release_date) AS TEXT) AS release_date,
            provider_item.version,
            provider_item.explicit,
            provider_item.provider AS provider,
