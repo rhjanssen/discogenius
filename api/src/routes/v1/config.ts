@@ -4,6 +4,7 @@ import { CommandNames } from "../../services/commands/command-names.js";
 import { Router, type Request, type Response } from "express";
 import { getConfigSection, updateConfig, Config } from "../../services/config/config.js";
 import { streamingProviderManager } from "../../services/providers/index.js";
+import { lookUpEveryArtistAgain } from "../../services/providers/provider-first-look.js";
 import { getAppReleaseInfo } from "../../services/config/app-release.js";
 import {
   parseAccountConfigUpdate,
@@ -292,7 +293,7 @@ const updateFilteringConfig = async (req: any, res: any) => {
       if (updates.credited_scope) applyCreditedScope(db, updates.credited_scope);
       // A refresh only looks for the kinds of music that are on, so nothing is known yet of one just added.
       return kindAdded
-        ? queueMetadataRefreshPass({ trigger: CommandTrigger.Manual })
+        ? lookUpEveryArtistAgain()
         : queueCurationPass({ trigger: CommandTrigger.Manual });
     });
     res.json({ success: true, commandId });
