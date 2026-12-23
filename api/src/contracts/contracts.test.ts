@@ -98,6 +98,7 @@ test("config contract parsers normalize expected public settings shapes", () => 
     include_video_visualizer: true,
     include_video_official_audio: true,
     prefer_explicit: true,
+    skip_single_versions: false,
     enable_redundancy_filter: true,
     require_provider_availability: true,
   });

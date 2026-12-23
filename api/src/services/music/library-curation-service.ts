@@ -618,7 +618,9 @@ export class LibraryCurationService {
       for (const recordingId of recordingIds ?? []) scopeRecordingIds.add(recordingId);
     }
     const { unitByRecording: coverageUnitByRecording } =
-      timer.phase("coverage-identity", () => loadCoverageUnitsForRecordings(this.db, scopeRecordingIds));
+      timer.phase("coverage-identity", () => loadCoverageUnitsForRecordings(this.db, scopeRecordingIds, {
+        singleVersionsAreDuplicates: filtering.skip_single_versions === true,
+      }));
     const deliveredRecordingByItem = loadDeliveredRecordings(this.db, sourceItemsByEdition.values());
     const redundancyEnabled = filtering.enable_redundancy_filter !== false;
     const compilationPolicy = filtering.compilation_policy ?? DEFAULT_COMPILATION_POLICY;

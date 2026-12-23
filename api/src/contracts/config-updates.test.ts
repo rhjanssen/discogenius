@@ -89,6 +89,7 @@ test("config update parsers return only validated partial updates", () => {
     include_video_visualizer: true,
     include_video_official_audio: true,
     prefer_explicit: true,
+    skip_single_versions: false,
     enable_redundancy_filter: true,
     compilation_policy: "original_discography",
     credited_scope: "release_and_track_credit",

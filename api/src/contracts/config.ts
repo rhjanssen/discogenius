@@ -189,6 +189,7 @@ export interface FilteringConfigContract {
   include_video_visualizer: boolean;
   include_video_official_audio: boolean;
   prefer_explicit: boolean;
+  skip_single_versions: boolean;
   enable_redundancy_filter: boolean;
   compilation_policy: CompilationPolicyContract;
   credited_scope: CreditedScope;
@@ -531,6 +532,7 @@ export function parseFilteringConfigContract(value: unknown): FilteringConfigCon
       "curation.include_video_official_audio",
     ),
     prefer_explicit: expectBoolean(record.prefer_explicit, "curation.prefer_explicit"),
+    skip_single_versions: expectBoolean(record.skip_single_versions, "curation.skip_single_versions"),
     enable_redundancy_filter: expectBoolean(record.enable_redundancy_filter, "curation.enable_redundancy_filter"),
     compilation_policy: record.compilation_policy === undefined
       ? "original_discography"

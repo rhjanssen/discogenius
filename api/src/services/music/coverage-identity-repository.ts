@@ -12,6 +12,7 @@
 import type Database from "better-sqlite3";
 import {
   resolveCoverageUnits,
+  type CoverageOptions,
   type CoverageRecording,
   type CoverageUnitResolution,
 } from "./coverage-identity.js";
@@ -58,6 +59,7 @@ function chunked<T>(values: readonly T[], size = CHUNK): T[][] {
 export function loadCoverageUnitsForRecordings(
   db: Database.Database,
   recordingIds: Iterable<number>,
+  options: CoverageOptions = {},
 ): CoverageUnitResolution {
   const ids = [...new Set(
     [...recordingIds].map(Number).filter((id) => Number.isFinite(id) && id > 0),
@@ -152,7 +154,7 @@ export function loadCoverageUnitsForRecordings(
     isrcs: [...(isrcsByRecording.get(row.id) ?? [])],
   }));
 
-  return resolveCoverageUnits(recordings);
+  return resolveCoverageUnits(recordings, options);
 }
 
 /**

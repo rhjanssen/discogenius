@@ -87,6 +87,11 @@ export interface CoverageRejection {
   reason: CoverageRejectionReason;
 }
 
+export interface CoverageOptions {
+  /** A shorter version that is only on a single counts as the song on the album. */
+  singleVersionsAreDuplicates?: boolean;
+}
+
 export interface CoverageUnitResolution {
   /** Recording id → stable unit id (the lowest recording id in its class). */
   unitByRecording: Map<number, number>;
@@ -156,6 +161,9 @@ const NEUTRAL_QUALIFIERS = new Set([
   "deluxe", "digital", "single", "edit version",
   ...MIX_FORMAT_QUALIFIERS,
 ]);
+
+/** How a title says it is the shorter version made for a single. */
+const SINGLE_VERSION_QUALIFIERS = new Set(["edit", "radio edit", "radio version", "single version"]);
 
 /** `Title (live at X) [remix]` → base `title`, qualifiers `live`, `remix`. */
 export interface RecordingVersion {
@@ -508,6 +516,10 @@ function albumTwins(facts: readonly RecordingFacts[]): Array<{ left: number; rig
   return twins.sort((a, b) => a.gapMs - b.gapMs || a.left - b.left || a.right - b.right);
 }
 
+function isSingleVersion(facts: RecordingFacts): boolean {
+  return facts.versionKey.split(",").every((qualifier) => !qualifier || SINGLE_VERSION_QUALIFIERS.has(qualifier));
+}
+
 function append(lists: Map<string, number[]>, key: string, id: number): void {
   const list = lists.get(key);
   if (list) list.push(id);
@@ -522,6 +534,7 @@ function append(lists: Map<string, number[]>, key: string, id: number): void {
  */
 export function resolveCoverageUnits(
   recordings: readonly CoverageRecording[],
+  options: CoverageOptions = {},
 ): CoverageUnitResolution {
   const byId = new Map<number, CoverageRecording>();
   for (const recording of recordings) {
@@ -691,6 +704,41 @@ export function resolveCoverageUnits(
     }
 
     merge(leftRoot, rightRoot);
+  }
+
+  const byTitleOnly = new Map<string, number[]>();
+  for (const [id, facts] of factsById) if (facts.baseTitle) append(byTitleOnly, facts.baseTitle, id);
+  const namesakes = (id: number): Array<{ root: number; members: RecordingFacts[] }> =>
+    [...new Set(byTitleOnly.get(factsById.get(id)!.baseTitle)?.map(find))]
+      .filter((root) => root !== find(id))
+      .map((root) => ({ root, members: componentMembers.get(root)!.map((member) => factsById.get(member)!) }))
+      .filter(({ members }) => members.every((other) => other.recording.artistId === factsById.get(id)!.recording.artistId));
+  const mergeInto = (id: number, root: number): void => {
+    const own = find(id);
+    merge(Math.min(own, root), Math.max(own, root));
+  };
+
+  // Nothing contradicts that a recording without a length is the only other one of that name.
+  for (const [id, facts] of factsById) {
+    if (candidateLengths(facts.recording).length > 0) continue;
+    const same = namesakes(id).filter(({ members }) => members.every((other) => other.versionKey === facts.versionKey));
+    if (same.length === 1) mergeInto(id, same[0].root);
+  }
+  if (options.singleVersionsAreDuplicates) {
+    for (const [id, facts] of factsById) {
+      const lengths = candidateLengths(facts.recording);
+      if (facts.recording.albumIds?.length || lengths.length === 0 || !isSingleVersion(facts)) continue;
+      const longer = namesakes(id)
+        .filter(({ members }) => members.every((other) => other.versionKey === ""))
+        .map(({ root, members }) => ({
+          root,
+          length: Math.min(...members.flatMap((other) => other.recording.albumIds?.length ? candidateLengths(other.recording) : [])
+            .filter((length) => length > Math.max(...lengths))),
+        }))
+        .filter(({ length }) => Number.isFinite(length))
+        .sort((left, right) => left.length - right.length || left.root - right.root)[0];
+      if (longer) mergeInto(id, longer.root);
+    }
   }
 
   const unitByRecording = new Map<number, number>();
