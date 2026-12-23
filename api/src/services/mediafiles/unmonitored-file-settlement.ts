@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { UnmonitoredFilesPreviewContract } from "../../contracts/config.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { CommandNames } from "../commands/command-names.js";
@@ -155,49 +156,26 @@ export async function settleFollowedArtists(options: {
   return total;
 }
 
-/** Read-only: what "Remove unmonitored files" would do right now, by album folder. */
-export function previewUnmonitoredFiles(sampleSize = 25) {
-  const isCompilation = db.prepare(`
-    SELECT album.secondary_types
-    FROM TrackFiles file
-    LEFT JOIN AlbumEditions edition ON edition.id = file.album_edition_id
-    JOIN Albums album ON album.id = COALESCE(edition.release_group_id, file.release_group_id)
-    WHERE file.id = ?
-  `).pluck();
-  const keptAlbum = db.prepare(`
-    SELECT 1
-    FROM TrackFiles file
-    JOIN AlbumEditions owned ON owned.id = file.album_edition_id
-    JOIN AlbumEditions sibling ON sibling.release_group_id = owned.release_group_id
-    JOIN LibraryEditions monitored ON monitored.edition_id = sibling.id AND monitored.library_id = file.library_id
-    WHERE file.id = ?
-  `);
-  const folders = { compilation: new Set<string>(), other: new Set<string>(), keptAlbum: new Set<string>() };
-  let artists = 0;
-  let files = 0;
-  let movedFiles = 0;
+/** Read-only: what "Remove unmonitored files" would do right now, by folder. */
+export async function previewUnmonitoredFiles(folderLimit = 500): Promise<UnmonitoredFilesPreviewContract> {
+  const sizeOf = db.prepare("SELECT file_size FROM TrackFiles WHERE id = ?").pluck();
+  const folders = new Map<string, { path: string; files: number; bytes: number }>();
+  const total = { files: 0, bytes: 0, movedFiles: 0 };
   for (const artistId of followedArtistIds()) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const decisions = decide(artistId);
-    movedFiles += movesIn(decisions).length;
-    const deletes = decisions.filter((decision) => decision.action === "delete");
-    if (deletes.length > 0) artists += 1;
-    files += deletes.length;
-    for (const { id, filePath } of deletes) {
-      const folder = path.dirname(filePath);
-      folders[/compilation|dj-mix|mixtape/i.test(String(isCompilation.get(id) ?? "")) ? "compilation" : "other"].add(folder);
-      if (keptAlbum.get(id)) folders.keptAlbum.add(folder);
+    total.movedFiles += movesIn(decisions).length;
+    for (const { id, filePath, action } of decisions) {
+      if (action !== "delete") continue;
+      const bytes = Number(sizeOf.get(id) ?? 0);
+      const folder = folders.get(path.dirname(filePath)) ?? { path: path.dirname(filePath), files: 0, bytes: 0 };
+      folders.set(folder.path, folder);
+      for (const count of [total, folder]) {
+        count.files += 1;
+        count.bytes += bytes;
+      }
     }
   }
-  const sample = (paths: ReadonlySet<string>) => [...paths].slice(0, sampleSize);
-  return {
-    artists,
-    files,
-    movedFiles,
-    folders: folders.compilation.size + folders.other.size,
-    compilationFolders: folders.compilation.size,
-    otherFolders: folders.other.size,
-    /** Folders whose album curation still keeps through another edition. */
-    keptAlbumFolders: folders.keptAlbum.size,
-    samples: { compilation: sample(folders.compilation), other: sample(folders.other), keptAlbum: sample(folders.keptAlbum) },
-  };
+  const byPath = [...folders.values()].sort((left, right) => left.path.localeCompare(right.path));
+  return { ...total, folderCount: byPath.length, folders: byPath.slice(0, folderLimit) };
 }

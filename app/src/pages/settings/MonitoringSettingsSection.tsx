@@ -10,6 +10,7 @@ import { useQueuedAction } from "@/hooks/useQueuedAction";
 import { useUserSettings } from "@/hooks/useUserSettings";
 import { api } from "@/services/api";
 import { StrayFilesDialog } from "./StrayFilesDialog";
+import { UnmonitoredFilesDialog } from "./UnmonitoredFilesDialog";
 
 const useStyles = makeStyles({ days: { width: "96px" } });
 
@@ -28,6 +29,7 @@ export function MonitoringSettingsSection() {
         failed: "Couldn't start the check",
     });
     const checking = check.running || Boolean(config?.checkInProgress);
+    const [unmonitoredFiles, setUnmonitoredFiles] = useState<"look" | "turn-on" | null>(null);
     const [strayFilesOpen, setStrayFilesOpen] = useState(false);
 
     return (
@@ -74,9 +76,18 @@ export function MonitoringSettingsSection() {
                             <SettingsCard>
                                 <SettingsToggle
                                     title="Remove unmonitored files"
-                                    description="Deletes the files of an album when you stop keeping it. When Discogenius drops an album as a duplicate, a file goes only once the same recording is on an album it keeps."
+                                    description={(
+                                        <>
+                                            Deletes the files of an album when you stop keeping it. When Discogenius drops an album as a
+                                            duplicate, a file goes only once the same recording is on an album it keeps.{" "}
+                                            <Link inline onClick={() => setUnmonitoredFiles("look")}>Show what would be removed</Link>
+                                        </>
+                                    )}
                                     checked={config?.removeUnmonitoredFiles === true}
-                                    onChange={(removeUnmonitoredFiles) => void monitoring.update({ removeUnmonitoredFiles })}
+                                    onChange={(checked) => {
+                                        if (checked) setUnmonitoredFiles("turn-on");
+                                        else void monitoring.update({ removeUnmonitoredFiles: false });
+                                    }}
                                 />
                                 <SettingsToggle
                                     title="Remove stray files after a folder scan"
@@ -106,6 +117,12 @@ export function MonitoringSettingsSection() {
                                     />
                                 </SettingsRow>
                             </SettingsCard>
+                            <UnmonitoredFilesDialog
+                                open={unmonitoredFiles !== null}
+                                keepDays={config?.recycleBinDays ?? 0}
+                                onClose={() => setUnmonitoredFiles(null)}
+                                onTurnOn={unmonitoredFiles === "turn-on" ? () => void monitoring.update({ removeUnmonitoredFiles: true }) : undefined}
+                            />
                             <StrayFilesDialog open={strayFilesOpen} onClose={() => setStrayFilesOpen(false)} />
                         </SettingsGroup>
                     </>

@@ -208,6 +208,17 @@ export interface MonitoringStatusResponseContract {
   config: MonitoringConfigContract;
 }
 
+/** What "Remove unmonitored files" would do right now. */
+export interface UnmonitoredFilesPreviewContract {
+  files: number;
+  bytes: number;
+  /** Files that would go to another album that misses them, instead of being deleted. */
+  movedFiles: number;
+  folderCount: number;
+  /** The first folders by name; `folderCount` counts all of them. */
+  folders: Array<{ path: string; files: number; bytes: number }>;
+}
+
 export interface MonitoringConfigUpdateResponseContract {
   success: boolean;
   config: MonitoringConfigContract;
