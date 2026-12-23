@@ -20,7 +20,7 @@ import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
 import { routeLabel } from "./navRoutes";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
-import type { UltraBlurColors } from "@/ultrablur/colors";
+import { restingUltraBlurColors, type UltraBlurColors } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
 import { ProviderAuthNotice } from "@/components/ProviderAuthNotice";
@@ -77,9 +77,8 @@ function mixHex(a: string, b: string, t: number): string {
   });
 }
 
-function deriveStatusBarColor(colors: UltraBlurColors | null, isDark: boolean): string {
+function deriveStatusBarColor(colors: UltraBlurColors, isDark: boolean): string {
   const baseSurface = getMaterialPalette(isDark ? "dark" : "light").fillBase.color;
-  if (!colors) return baseSurface;
   return mixHex(mixHex(colors.topLeft, colors.topRight, 0.5), baseSurface, 0.65);
 }
 
@@ -182,8 +181,10 @@ const useStyles = makeStyles({
       lineHeight: tokens.lineHeightBase500,
     },
   },
-  compactSearchTrigger: {
+  compactActions: {
     marginLeft: "auto",
+    display: "flex",
+    alignItems: "center",
   },
   searchSection: {
     display: "flex",
@@ -330,7 +331,8 @@ const Layout = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
-  const { colors } = useUltraBlurContext();
+  const { colors: pageColors } = useUltraBlurContext();
+  const colors = pageColors ?? restingUltraBlurColors;
   const { isDarkMode } = useTheme();
   const ultraBlurLayers = useUltraBlurLayers(colors, isDarkMode);
   const { stats } = useQueueStatus();
@@ -471,11 +473,9 @@ const Layout = () => {
                         {...restoreFocusTargetAttributes}
                       />
                     </Tooltip>
-                    {canGoBack ? (
-                      <Tooltip content="Back" relationship="label">
-                        <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => navigate(-1)} />
-                      </Tooltip>
-                    ) : null}
+                    <Tooltip content="Back" relationship="label">
+                      <Button appearance="subtle" icon={<ArrowLeft20Regular />} disabled={!canGoBack} onClick={() => navigate(-1)} />
+                    </Tooltip>
                     <NavLink
                       to="/"
                       end
@@ -488,7 +488,8 @@ const Layout = () => {
                   </div>
 
                   {compactSearch ? (
-                    <div className={styles.compactSearchTrigger}>
+                    <div className={styles.compactActions}>
+                      <ProviderAuthNotice />
                       <Tooltip content="Search" relationship="label">
                         <Button appearance="subtle" icon={<Search20Regular />} onClick={() => setSearchOpen(true)} />
                       </Tooltip>
@@ -500,6 +501,7 @@ const Layout = () => {
                       </div>
                     </div>
                   )}
+                  {compactSearch ? null : <ProviderAuthNotice />}
                 </>
               )}
             </div>
@@ -527,7 +529,6 @@ const Layout = () => {
             <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
               <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
                 <OfflineNotice />
-                <ProviderAuthNotice />
                 <Outlet />
               </main>
               <PlayerBarContext.Consumer>{(playerBar) => playerBar}</PlayerBarContext.Consumer>

@@ -42,7 +42,7 @@ const useStyles = makeStyles({
  */
 const rasterOnce = "linear-gradient(transparent, transparent)";
 
-/** The base layer: the neutral base, with the artwork UltraBlur fading over it. */
+/** The base layer: UltraBlur over the solid base, which only shows where UltraBlur is off. */
 export function UltraBlurBackground({ layers }: { layers: UltraBlurLayer[] }) {
   const styles = useStyles();
   return (

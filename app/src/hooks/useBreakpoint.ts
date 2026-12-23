@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 /** WinUI NavigationView thresholds: LeftMinimal < 641 px ≤ LeftCompact < 1008 px ≤ Left. */
 export type Breakpoint = "compact" | "medium" | "expanded";
@@ -16,22 +16,9 @@ export const breakpointMedia = {
   compactOnly: `@media (max-width: ${MEDIUM_MIN_WIDTH - 1}px)`,
 } as const;
 
-function readBreakpoint(): Breakpoint {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "expanded";
-  if (window.matchMedia(expandedQuery).matches) return "expanded";
-  if (window.matchMedia(mediumQuery).matches) return "medium";
-  return "compact";
-}
-
-function subscribe(onChange: () => void): () => void {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
-  const lists = [window.matchMedia(mediumQuery), window.matchMedia(expandedQuery)];
-  for (const list of lists) list.addEventListener("change", onChange);
-  return () => {
-    for (const list of lists) list.removeEventListener("change", onChange);
-  };
-}
-
 export function useBreakpoint(): Breakpoint {
-  return useSyncExternalStore(subscribe, readBreakpoint, () => "expanded");
+  const belowMedium = useMediaQuery(`not all and ${mediumQuery}`);
+  const belowExpanded = useMediaQuery(`not all and ${expandedQuery}`);
+  if (belowMedium) return "compact";
+  return belowExpanded ? "medium" : "expanded";
 }

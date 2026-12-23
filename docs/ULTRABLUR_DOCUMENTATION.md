@@ -36,7 +36,7 @@ CORS note: same-origin `/media-cover` URLs stay canvas-untainted when the hero s
 | `app/src/ultrablur/extractColorsFromImage.ts` | Pick four colours of different hue from an `HTMLImageElement` |
 | `app/src/ultrablur/renderUltraBlurBitmap.ts` | One-shot canvas bake → PNG data URL |
 | `app/src/ultrablur/UltraBlurBackground.tsx` | Fixed full-viewport layers + theme overlay; opacity cross-fade only |
-| `app/src/ultrablur/colors.ts` | Colour types and theme default corners |
+| `app/src/ultrablur/colors.ts` | Colour types and the resting palette for pages without artwork |
 
 ### Navigation hold
 
@@ -44,7 +44,7 @@ Detail pages pass `artworkUrl` as:
 
 - `string` — apply this cover
 - `undefined` — entity still loading; **do not clear** ambience
-- `null` — entity loaded with no cover; clear to theme defaults (`ownsAmbience`)
+- `null` — entity loaded with no cover; go to the resting palette
 
 `useArtworkBrandColor` only calls `setArtwork(undefined)` on `null`, so artist → album keeps the artist ultrablur until the album cover is ready. `UltraBlurProvider` also holds the last good palette while `isLoading` is true after a URL change.
 

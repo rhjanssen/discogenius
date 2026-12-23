@@ -10,9 +10,9 @@ interface UltraBlurProviderProps {
 }
 
 /**
- * Global UltraBlur state. Only artwork pages show it: they claim the ambience
- * while mounted (`claimAmbience`); with no claim the palette is `null` and the
- * shell shows the neutral base.
+ * The artwork palette. Artwork pages claim the ambience while mounted
+ * (`claimAmbience`); with no claim it is `null` and the shell shows the
+ * resting palette.
  */
 export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
   const { setBrandKeyColor } = useTheme();
@@ -27,8 +27,8 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
 
   // Artist → album unmounts one claimant and mounts the next in the same
   // commit, so `claims` never renders as 0 there and the artist palette holds
-  // until the album's is ready. Leaving for a neutral page drops the artwork,
-  // so the next artwork page starts from the neutral base, not a stale palette,
+  // until the album's is ready. Leaving for another page drops the artwork,
+  // so the next artwork page starts from the resting palette, not a stale one,
   // and gives the accent back to the logo colour.
   // Only on a drop to 0: on mount this effect runs after the page's own claim.
   const previousClaimsRef = useRef(claims);

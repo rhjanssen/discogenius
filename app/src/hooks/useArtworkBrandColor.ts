@@ -7,8 +7,8 @@ interface UseArtworkBrandColorOptions {
   /**
    * Cover URL for ambience.
    * - string: apply this artwork
-   * - null: page resolved and has no cover — fade to the neutral base
-   * - undefined: still loading — hold the previous artwork page's UltraBlur (no neutral dip)
+   * - null: page resolved and has no cover — fade to the resting palette
+   * - undefined: still loading — hold the previous artwork page's UltraBlur
    */
   artworkUrl?: string | null;
   brandKeyColor?: string | null;

@@ -72,11 +72,11 @@ test.describe('Material system', () => {
     await stubMaterials(page);
   });
 
-  test('neutral pages show the solid base with Acrylic chrome; an open menu is the one blur', async ({ page }) => {
+  test('pages without artwork rest on UltraBlur with Acrylic chrome; an open menu is the one blur', async ({ page }) => {
     await page.goto(`${baseURL}/`);
     await expect(page.getByRole('button', { name: 'Sort library' }).first()).toBeVisible();
-    await expect(layers(page)).toHaveCount(0);
-    await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(243, 243, 243)');
+    await expect(layers(page)).toHaveCount(1);
+    await expect(layers(page)).toHaveCSS('opacity', '1');
     expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
     await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('background-color', 'rgba(252, 252, 252, 0.5)');
 
@@ -124,9 +124,10 @@ test.describe('Material system', () => {
     }
   });
 
-  test('dark base is SolidBackground Base #202020', async ({ page }) => {
-    await page.emulateMedia({ colorScheme: 'dark' });
+  test('the solid base beneath UltraBlur is SolidBackground Base', async ({ page }) => {
     await page.goto(`${baseURL}/`);
+    await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(243, 243, 243)');
+    await page.emulateMedia({ colorScheme: 'dark' });
     await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(32, 32, 32)');
   });
 
@@ -169,20 +170,20 @@ test.describe('Material system', () => {
     expect(await blurredElements(page)).toEqual(['fui-MenuPopover']);
   });
 
-  test('artwork UltraBlur fades in on the album page and out on a neutral page', async ({ page }) => {
+  test('artwork UltraBlur crossfades to the resting palette on a page without artwork', async ({ page }) => {
     await page.goto(`${baseURL}/album/album-1`);
     await expect(page.getByRole('heading', { name: 'Material Album' })).toBeVisible();
     await expect(layers(page)).toHaveCount(1);
     await expect(layers(page).first()).toHaveCSS('opacity', '1');
     expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
 
-    // Sample the base layer's computed opacity every frame until it is removed.
+    // Sample the incoming layer's computed opacity every frame until the artwork is removed.
     const samples = page.evaluate(() => new Promise<number[]>((resolve) => {
       const layer = document.querySelector('[data-testid="app-base-layer"] [data-ultrablur-layer]')!;
       const seen: number[] = [];
       const tick = () => {
         if (!layer.isConnected) return resolve(seen);
-        seen.push(Number(getComputedStyle(layer).opacity));
+        if (layer.nextElementSibling) seen.push(Number(getComputedStyle(layer.nextElementSibling).opacity));
         requestAnimationFrame(tick);
       };
       tick();
@@ -190,7 +191,8 @@ test.describe('Material system', () => {
     await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Settings' }).click();
     const opacities = await samples;
     expect(opacities.some((opacity) => opacity > 0.05 && opacity < 0.95), opacities.join(',')).toBe(true);
-    await expect(layers(page)).toHaveCount(0);
+    await expect(layers(page)).toHaveCount(1);
+    await expect(layers(page)).toHaveCSS('opacity', '1');
   });
 
   test('reduced transparency: solid fills, no blur and no UltraBlur bitmap', async ({ page }) => {

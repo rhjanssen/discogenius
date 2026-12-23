@@ -3,19 +3,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 import { ULTRABLUR_FADE_MS, useUltraBlurLayers } from "./useUltraBlurLayers";
 
-vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({ renderUltraBlurDataUrl: () => "data:image/png;base64,artwork" }));
+vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({ renderUltraBlurDataUrl: (colors: UltraBlurColors) => colors.topLeft }));
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] }); });
 afterEach(() => { vi.useRealTimers(); });
 
-it("keeps artwork that arrives while the neutral base is still fading in", () => {
-  const { result, rerender } = renderHook(
-    ({ colors }: { colors: UltraBlurColors | null }) => useUltraBlurLayers(colors, true),
-    { initialProps: { colors: null as UltraBlurColors | null } },
-  );
+const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
+
+it("keeps artwork that arrives while the one before it is still fading in", () => {
+  const { result, rerender } = renderHook(({ hex }) => useUltraBlurLayers(uniform(hex), true), { initialProps: { hex: "#000000" } });
+  rerender({ hex: "#112233" });
   act(() => { vi.advanceTimersByTime(ULTRABLUR_FADE_MS + 45); });
-  rerender({ colors: { topLeft: "#112233", topRight: "#112233", bottomLeft: "#112233", bottomRight: "#112233" } as UltraBlurColors });
+  rerender({ hex: "#445566" });
   act(() => { vi.advanceTimersByTime(2 * ULTRABLUR_FADE_MS); });
 
-  expect(result.current.map((layer) => layer.visible)).toEqual([true]);
+  expect(result.current.map(({ url, visible }) => [url, visible])).toEqual([["#445566", true]]);
 });

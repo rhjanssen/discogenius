@@ -21,7 +21,7 @@ const FALLOFF = 5;
 const GLOWS = { tl: [0.18, 0.2], tr: [0.88, 0.12], bl: [0.12, 0.88], br: [0.78, 0.86] } as const;
 /** Field vs paper/void. Light stays mostly white with a soft pastel tint. */
 const DARK_MIX = 0.95;
-const LIGHT_MIX = 0.24;
+const LIGHT_MIX = 0.5;
 /** Fluent BrandVariants steps — same L for every corner within a theme. */
 const DARK_BRAND_STEP = 40 as const;
 const LIGHT_BRAND_STEP = 120 as const;

@@ -1,7 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UltraBlurColors } from "@/ultrablur/colors";
+import { restingUltraBlurColors, type UltraBlurColors } from "@/ultrablur/colors";
 
 vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({
   renderUltraBlurDataUrl: (colors: UltraBlurColors) => `data:image/png;bake=${colors.topLeft}`,
@@ -22,12 +22,13 @@ import { ULTRABLUR_FADE_MS, useUltraBlurLayers } from "@/ultrablur/useUltraBlurL
 const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
 const artistCover = "/media-cover/Artists/1/poster.jpg";
 const albumCover = "/media-cover/Albums/2/cover.jpg";
+const restingBake = `data:image/png;bake=${restingUltraBlurColors.topLeft}`;
 const artistBake = "data:image/png;bake=#112233";
 const albumBake = "data:image/png;bake=#445566";
 
 function Shell() {
   const { colors } = useUltraBlurContext();
-  return <UltraBlurBackground layers={useUltraBlurLayers(colors, false)} />;
+  return <UltraBlurBackground layers={useUltraBlurLayers(colors ?? restingUltraBlurColors, false)} />;
 }
 
 function ArtworkPage({ cover }: { cover: string | null | undefined }) {
@@ -101,38 +102,26 @@ describe("UltraBlur ambience", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows only the neutral base on a neutral page", () => {
+  it("shows the resting palette from the first paint on a page without artwork", () => {
     renderApp("/library");
-    advance(1000);
-    expect(document.querySelector("[data-testid='app-base-layer']")).toBeTruthy();
-    expect(layers()).toEqual([]);
+    expect(layers()).toEqual([[restingBake, "1"]]);
   });
 
-  it("fades artwork in from neutral, crossfades between artwork pages and fades out to neutral", () => {
+  it("crossfades from one palette to the next without anything in between", () => {
     renderApp("/library");
-
-    go("/artist");
-    expect(layers()).toEqual([[artistBake, "0"]]);
-    advance(40);
-    expect(layers()).toEqual([[artistBake, "1"]]);
-    advance(ULTRABLUR_FADE_MS + 100);
-
-    // Artist → album: the artist bake stays fully opaque under the incoming
-    // album bake. No neutral dip, and no other palette at any step.
-    go("/album");
-    expect(layers()).toEqual([[artistBake, "1"], [albumBake, "0"]]);
-    advance(40);
-    expect(layers()).toEqual([[artistBake, "1"], [albumBake, "1"]]);
-    advance(ULTRABLUR_FADE_MS + 100);
-    expect(layers()).toEqual([[albumBake, "1"]]);
-
-    go("/settings");
-    expect(layers()).toEqual([[albumBake, "0"]]);
-    advance(ULTRABLUR_FADE_MS + 100);
-    expect(layers()).toEqual([]);
+    let current = restingBake;
+    for (const [path, bake] of [["/artist", artistBake], ["/album", albumBake], ["/settings", restingBake]]) {
+      go(path);
+      expect(layers()).toEqual([[current, "1"], [bake, "0"]]);
+      advance(40);
+      expect(layers()).toEqual([[current, "1"], [bake, "1"]]);
+      advance(ULTRABLUR_FADE_MS + 100);
+      expect(layers()).toEqual([[bake, "1"]]);
+      current = bake;
+    }
   });
 
-  it("holds the previous artwork while the next artwork page loads, but never reuses it after a neutral page", () => {
+  it("holds the previous artwork while the next artwork page loads, but never reuses it after a page without", () => {
     renderApp("/artist");
     advance(ULTRABLUR_FADE_MS + 100);
 
@@ -144,17 +133,16 @@ describe("UltraBlur ambience", () => {
     advance(ULTRABLUR_FADE_MS + 100);
     go("/album-loading");
     advance(ULTRABLUR_FADE_MS + 100);
-    expect(layers()).toEqual([]);
+    expect(layers()).toEqual([[restingBake, "1"]]);
   });
 
-  it("fades to neutral when an artwork page has no artwork", () => {
+  it("goes to the resting palette when an artwork page has no artwork", () => {
     renderApp("/artist");
     advance(ULTRABLUR_FADE_MS + 100);
 
     go("/album-no-cover");
-    expect(layers()).toEqual([[artistBake, "0"]]);
     advance(ULTRABLUR_FADE_MS + 100);
-    expect(layers()).toEqual([]);
+    expect(layers()).toEqual([[restingBake, "1"]]);
   });
 
   it("swaps instantly under prefers-reduced-motion", () => {
@@ -166,6 +154,6 @@ describe("UltraBlur ambience", () => {
     go("/album");
     expect(layers()).toEqual([[albumBake, "1"]]);
     go("/library");
-    expect(layers()).toEqual([]);
+    expect(layers()).toEqual([[restingBake, "1"]]);
   });
 });

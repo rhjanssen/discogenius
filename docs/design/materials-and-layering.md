@@ -8,12 +8,12 @@ Status: **normative** for all UI work (issue #262 and later). Implementers and r
 - Exact WinUI fill values: `microsoft-ui-xaml/controls/dev/CommonStyles/Common_themeresources_any.xaml` (checked 2026-12-17).
 
 ## Deliberate deviations from WinUI
-1. **UltraBlur replaces Mica** as the base layer. On artist/album/now-playing pages it is derived from artwork (crossfade on change). Everywhere else the base is a **neutral UltraBlur-free Fluent base** (`colorNeutralBackground1`-family / SolidBackground Base), which is our "Mica off" state.
+1. **UltraBlur replaces Mica** as the base layer of every page. On artist, album and video pages it takes the colours of the artwork (crossfade on change). Everywhere else it rests on the logo's colours (`restingUltraBlurColors`), so a page is never a flat grey sheet and colour still means "this is about that album". The solid base (SolidBackground Base) is our "Mica off" state: it shows only with reduced transparency or forced colours.
 2. **Acrylic (glass) on chrome and light-dismiss transient surfaces** (nav pane, title/app bar, flyouts, menus, tooltips, toasts) via `backdrop-filter`. **Modal dialogs are not glass**: like WinUI ContentDialog they get an (near-)solid fill of their own plus a Smoke overlay that dims the page.
 3. Fluent 2 web shadows are used instead of XAML ThemeShadow depths.
 
 ## Layer model (bottom → top)
-1. **Base**: UltraBlur (artwork pages) or neutral base. Gives every page its subtle tint. Never more than one UltraBlur instance on screen.
+1. **Base**: UltraBlur. Gives every page its subtle tint. Never more than one UltraBlur instance on screen.
 2. **Layer**: the main content region / page panel that sits on the base (WinUI `LayerFill` / `LayerOnMicaBaseAlt`). Translucent so the base tint shows through.
 3. **Cards / containers**: content cards, list containers, settings groups (WinUI `CardBackgroundFill`). Translucent, graded. Only where grouping is useful; headers, hero text, artwork grids and simple lists may sit **directly on the base or layer** with no card.
 4. **Subtle fills**: hover/pressed states on list rows, subtle buttons (`SubtleFill`).
@@ -26,7 +26,7 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 
 | Surface | Material | Fill D | Fill L | Stroke | Shadow | Radius |
 |---|---|---|---|---|---|---|
-| Page base (library, home, settings, queue, status) | Neutral base | `#202020` (SolidBackground Base) | `#F3F3F3` | none | none | 0 |
+| Page base (library, discover, activity, settings, system) | UltraBlur, resting palette | logo colours + scrim, as below | same | none | none | 0 |
 | Page base (artist, album, now playing) | UltraBlur from artwork, crossfade 300–400 ms | artwork blur + scrim to keep ≥4.5:1 text contrast | same | none | none | 0 |
 | Content region / main panel on base | Layer | `#3A3A3A` @30% (LayerFill Default) | `#FFFFFF` @50% | 1px `CardStroke` only on the edge that meets chrome | none | 8px top-left where it meets nav (WinUI NavigationView content) |
 | Panel on base where more opacity is needed (e.g. on UltraBlur) | LayerOnMicaBaseAlt | `#3A3A3A` @45% | `#FFFFFF` @70% | CardStroke | none | 8px |
@@ -44,7 +44,10 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 Implement these as CSS custom properties (`--dg-fill-layer`, `--dg-fill-card`, `--dg-fill-card-secondary`, `--dg-fill-subtle-*`, `--dg-fill-smoke`, `--dg-material-acrylic-*`, `--dg-stroke-card`, `--dg-stroke-surface`) generated per theme in `app/src/theme/theme.ts`, mapped onto Fluent v9 tokens where a v9 token exists. No raw hex/rgba in components.
 
 ## Rules
-- **Graded translucency, not solid cards.** Cards are translucent so the base tint (UltraBlur or neutral) unifies the page; light theme uses higher alpha than dark, as in WinUI.
+- **Nothing pushes a page down that is not about that page.** A state of the whole app (a service that needs a sign-in) is one button in the app bar with the details behind it, plus a toast when it changes. A `MessageBar` belongs to the page or section it is on.
+- **The app bar does not move.** Its buttons keep their place; one that cannot be used is disabled, not removed.
+- **Accent buttons are for the one main action.** A warning is an icon and words, never an accent-coloured slab.
+- **Graded translucency, not solid cards.** Cards are translucent so the base tint unifies the page; light theme uses higher alpha than dark, as in WinUI.
 - **Card only when it helps**: grouping of related controls (settings sections), repeated items with actions, status blocks. Hero headers, artwork grids, track lists sit on the layer/base directly.
 - **One blur per stack.** At most one `backdrop-filter` between the viewer and the base at any pixel (chrome *or* a flyout, never acrylic on acrylic); cards use plain alpha fills, never blur. UltraBlur is a pre-blurred image/canvas, not a live `backdrop-filter` over content.
 - **Performance budget**: measure scroll on the 168k fixture library page (Chrome performance panel or `requestAnimationFrame` frame times) with and without materials; no regression >10% in p95 frame time; document numbers in the PR.
