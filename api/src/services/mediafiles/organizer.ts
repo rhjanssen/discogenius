@@ -3152,11 +3152,15 @@ export class OrganizerService {
       }
 
       const jobReleaseGroupMbid = String(raw.releaseGroupMbid || "").trim() || null;
-      const jobReleaseMbid = String(raw.releaseMbid || "").trim() || null;
+      const jobCanonicalTrackMbid = String(raw.canonicalTrackMbid || "").trim() || null;
+      const jobReleaseMbid = String(raw.releaseMbid || "").trim()
+        || (jobCanonicalTrackMbid && db.prepare("SELECT release_mbid FROM Tracks WHERE mbid = ?").pluck().get(jobCanonicalTrackMbid) as string | undefined)
+        || null;
 
-      // Canonical album identity comes from accepted typed matches. A provider
+      // The job names the edition its track is for; the service may deliver that
+      // recording from another of its albums, a single for example. Without a
+      // named edition, every accepted match must agree on the group: a provider
       // release can match several editions; never pick one with ORDER BY LIMIT 1.
-      // Job context wins; otherwise every accepted match must agree on the group.
       const album = db.prepare(`
         SELECT
           CASE WHEN COUNT(DISTINCT release_group.mbid) = 1 THEN MAX(canonical_artist.mbid) END AS artist_id,
@@ -3164,35 +3168,39 @@ export class OrganizerService {
           CASE WHEN COUNT(DISTINCT canonical_release.mbid) = 1 THEN MAX(canonical_release.mbid) END AS mbid,
           NULL AS quality,
           CASE WHEN COUNT(DISTINCT release_group.mbid) = 1 THEN MAX(NULLIF(TRIM(release_group.title), '')) END AS title,
-          MAX(pi.version) AS version,
           CASE WHEN COUNT(DISTINCT canonical_release.mbid) = 1
-            THEN MAX(COALESCE(canonical_release.date, pi.release_date))
+            THEN MAX(canonical_release.date)
             ELSE MAX(release_group.first_release_date)
           END AS release_date,
           CASE WHEN COUNT(DISTINCT canonical_release.mbid) = 1 THEN MAX(canonical_release.media_count) END AS num_volumes,
           CASE WHEN COUNT(DISTINCT release_group.mbid) = 1 THEN MAX(release_group.primary_type) END AS type,
           CASE WHEN COUNT(DISTINCT release_group.mbid) = 1 THEN MAX(release_group.primary_type) END AS mb_primary
-        FROM ProviderItems pi
-        JOIN ProviderEditionMatches release_match
-          ON release_match.provider_edition_item_id = pi.id
-         AND release_match.match_state = 'accepted'
-        JOIN AlbumEditions canonical_release ON canonical_release.id = release_match.edition_id
+        FROM AlbumEditions canonical_release
         JOIN Albums release_group ON release_group.id = canonical_release.release_group_id
         LEFT JOIN ArtistMetadata canonical_artist
           ON canonical_artist.id = release_group.artist_metadata_id
-        WHERE pi.provider = ?
-          AND pi.entity_type = 'release'
-          AND pi.provider_id = CAST(? AS TEXT)
-          AND (? IS NULL OR canonical_release.mbid = ?)
-          AND (? IS NULL OR release_group.mbid = ?)
+        WHERE (? IS NULL OR release_group.mbid = ?)
+          AND canonical_release.id IN (
+            SELECT id FROM AlbumEditions WHERE mbid = ?
+            UNION ALL
+            SELECT release_match.edition_id
+            FROM ProviderItems pi
+            JOIN ProviderEditionMatches release_match
+              ON release_match.provider_edition_item_id = pi.id
+             AND release_match.match_state = 'accepted'
+            WHERE ? IS NULL
+              AND pi.provider = ?
+              AND pi.entity_type = 'release'
+              AND pi.provider_id = CAST(? AS TEXT)
+          )
         HAVING COUNT(DISTINCT release_group.mbid) = 1
       `).get(
+        jobReleaseGroupMbid,
+        jobReleaseGroupMbid,
+        jobReleaseMbid,
+        jobReleaseMbid,
         streamingProviderId,
         albumId,
-        jobReleaseMbid,
-        jobReleaseMbid,
-        jobReleaseGroupMbid,
-        jobReleaseGroupMbid,
       ) as any;
       if (!album?.mb_release_group_id) {
         throw new Error(`Album ${albumId} has no unique canonical release group`);
@@ -3201,7 +3209,7 @@ export class OrganizerService {
       // Catalog-first: resolve title/position via the Tracks table on the
       // best-known release (job-supplied release mbid, else the album's own).
       // Never use match_evidence or live provider-native disc/track numbers.
-      const trackPositionReleaseMbid = String(raw.releaseMbid || "").trim() || album.mbid || null;
+      const trackPositionReleaseMbid = album.mbid || null;
       // Release-track identity comes from the accepted typed track match, scoped
       // to the release this download targets. Title/position are canonical; the
       // provider row supplies only its own version/explicit facts.
@@ -3290,7 +3298,6 @@ export class OrganizerService {
         existingPath: artistContext.artistPath || null,
       }, targetRoot);
 
-      const jobCanonicalTrackMbid = String(raw.canonicalTrackMbid || "").trim() || null;
       const jobCanonicalRecordingMbid = String(raw.canonicalRecordingMbid || "").trim() || null;
       const jobSlot = String(raw.slot || requestedSlot || "").trim() || null;
       const jobTrackNumber = Number(raw.trackNumber || 0) > 0 ? Number(raw.trackNumber) : null;
