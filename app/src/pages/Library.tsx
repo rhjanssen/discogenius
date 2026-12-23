@@ -36,6 +36,7 @@ import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
+import { useGridStyles } from "@/components/cards/cardStyles";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
 import { LibrarySelectionBar } from "@/components/library/LibrarySelectionBar";
@@ -149,21 +150,6 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
   },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-    gap: tokens.spacingHorizontalXS,
-    width: "100%",
-    boxSizing: "border-box",
-    "@media (min-width: 640px)": {
-      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-      gap: tokens.spacingHorizontalS,
-    },
-    "@media (min-width: 900px)": {
-      gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-      gap: tokens.spacingHorizontalM,
-    },
-  },
   pageBody: {
     display: "flex",
     flexDirection: "column",
@@ -218,6 +204,7 @@ function loadPersistedLibrarySettings() {
 
 const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   const styles = useStyles();
+  const gridStyles = useGridStyles();
   const dgCell = useDataGridCellStyles();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -1263,7 +1250,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
             />
           );
         }
-        return <CardGridSkeleton cards={12} className={styles.grid} />;
+        return <CardGridSkeleton cards={12} />;
       case "artists":
       default:
         if (viewMode === "list") {
@@ -1279,7 +1266,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
             />
           );
         }
-        return <CardGridSkeleton cards={12} className={styles.grid} />;
+        return <CardGridSkeleton cards={12} />;
     }
   };
 
@@ -1626,7 +1613,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
                 isFetching: artistsFetchingMore,
                 topContent: renderSelectionBar(),
                 children: viewMode === 'grid' ? (
-                  <div className={styles.grid}>
+                  <div className={gridStyles.grid}>
                     {artists.map((artist) => renderArtistCard(artist))}
                   </div>
                 ) : (
@@ -1666,7 +1653,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
                 isFetching: albumsFetchingMore,
                 topContent: renderSelectionBar(),
                 children: viewMode === 'grid' ? (
-                  <div className={styles.grid}>
+                  <div className={gridStyles.grid}>
                     {albums.map((album) => renderAlbumCard(album))}
                   </div>
                 ) : (
