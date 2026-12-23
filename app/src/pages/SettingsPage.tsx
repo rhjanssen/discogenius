@@ -102,7 +102,8 @@ const useStyles = makeStyles({
         alignItems: "center",
         justifyContent: "space-between",
         width: "100%",
-        minHeight: "32px",
+        // A list to tap on a phone; beside the settings Fluent's own height fits them all.
+        [breakpointMedia.compactOnly]: { minHeight: "32px" },
     },
     panel: {
         flex: "1 1 auto",

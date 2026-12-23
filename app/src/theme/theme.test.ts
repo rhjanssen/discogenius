@@ -93,15 +93,15 @@ describe("material custom properties", () => {
     const [dark] = buildMaterialCss("dark").split("@media");
     const [light] = buildMaterialCss("light").split("@media");
     expect(declarations(dark)).toMatchObject({
-      "--dg-fill-base": "#202020",
+      "--dg-fill-base": "#161616",
       "--dg-fill-layer": "rgba(58, 58, 58, 0.3)",
       "--dg-fill-card": "rgba(255, 255, 255, 0.05)",
       "--dg-fill-card-secondary": "rgba(255, 255, 255, 0.03)",
       "--dg-fill-smoke": "rgba(0, 0, 0, 0.3)",
-      "--dg-stroke-card": "rgba(0, 0, 0, 0.1)",
+      "--dg-stroke-card": "rgba(255, 255, 255, 0.07)",
       "--dg-stroke-surface": "rgba(117, 117, 117, 0.4)",
       "--dg-material-acrylic-luminosity": "rgba(44, 44, 44, 0.38)",
-      "--dg-material-acrylic-pane-luminosity": "rgba(44, 44, 44, 0.5)",
+      "--dg-material-acrylic-pane-luminosity": "rgba(22, 22, 22, 0.5)",
       "--dg-material-acrylic-filter": "blur(30px) contrast(50%) brightness(35%) saturate(300%)",
     });
     expect(declarations(light)).toMatchObject({
@@ -110,20 +110,20 @@ describe("material custom properties", () => {
       "--dg-fill-card": "rgba(255, 255, 255, 0.7)",
       "--dg-fill-card-secondary": "rgba(246, 246, 246, 0.5)",
       "--dg-material-acrylic-luminosity": "rgba(252, 252, 252, 0.89)",
-      "--dg-material-acrylic-pane-luminosity": "rgba(252, 252, 252, 0.5)",
+      "--dg-material-acrylic-pane-luminosity": "rgba(243, 243, 243, 0.5)",
       "--dg-material-acrylic-filter": "blur(30px) saturate(125%)",
     });
   });
 
-  it("flattens every translucent fill onto the solid base under reduced transparency", () => {
+  it("flattens every translucent fill onto the base under reduced transparency", () => {
     const [, reduced] = buildMaterialCss("dark").split("@media (prefers-reduced-transparency: reduce)");
     expect(declarations(reduced)).toMatchObject({
-      // #FFFFFF at 5 % over #202020.
-      "--dg-fill-card": "#2B2B2B",
-      // #3A3A3A at 30 % over #202020.
-      "--dg-fill-layer": "#282828",
+      // #FFFFFF at 5 % over #161616.
+      "--dg-fill-card": "#222222",
+      // #3A3A3A at 30 % over #161616.
+      "--dg-fill-layer": "#212121",
       "--dg-material-acrylic-luminosity": "#2C2C2C",
-      "--dg-material-acrylic-pane-luminosity": "#2C2C2C",
+      "--dg-material-acrylic-pane-luminosity": "#161616",
       "--dg-material-acrylic-tint": "transparent",
     });
     for (const value of Object.values(declarations(reduced))) expect(value).not.toMatch(/rgba/);

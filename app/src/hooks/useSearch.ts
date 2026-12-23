@@ -42,6 +42,27 @@ function isIgnorableSearchError(error: any): boolean {
     return error?.name === 'AbortError' || (isFailedFetch && isHidden);
 }
 
+const searchWords = (text: string) =>
+    text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * The item that explains most of the query: "bastille bad blood" is the album,
+ * "bastille" the artist. On a tie an exact name wins, then the first item.
+ */
+export function bestMatch(items: SearchResultItem[], query: string): SearchResultItem | undefined {
+    const wanted = [...new Set(searchWords(query))];
+    let best: { item: SearchResultItem; score: number } | undefined;
+    for (const item of items) {
+        const name = searchWords(item.name);
+        const known = new Set([...name, ...searchWords(item.subtitle ?? "")]);
+        const covered = wanted.filter((word) => known.has(word)).length;
+        const exactName = name.length > 0 && name.every((word) => wanted.includes(word)) ? 0.5 : 0;
+        const score = covered + exactName;
+        if (!best || score > best.score) best = { item, score };
+    }
+    return best?.item;
+}
+
 export const useSearch = () => {
     const queryClient = useQueryClient();
     const [searchResults, setSearchResults] = useState<SearchResults>({
@@ -146,20 +167,6 @@ export const useSearch = () => {
                 };
             };
 
-            const pickTopResult = (
-                artists: SearchResultItem[],
-                albums: SearchResultItem[],
-                tracks: SearchResultItem[],
-                lowerQuery: string,
-            ): SearchResultItem | undefined =>
-                tracks.find((a) => a.name.toLowerCase() === lowerQuery)
-                || artists.find((a) => a.name.toLowerCase() === lowerQuery)
-                || albums.find((a) => a.name.toLowerCase() === lowerQuery)
-                || artists[0]
-                || tracks[0]
-                || albums[0];
-
-            const lowerQuery = query.toLowerCase();
             let local: Omit<SearchResults, 'topResult'> | null = null;
             let remoteArtists: SearchResultItem[] = [];
             let remoteAlbums: SearchResultItem[] = [];
@@ -167,8 +174,18 @@ export const useSearch = () => {
                 if (searchId !== latestSearchIdRef.current) return;
                 const base = local ?? { artists: [], albums: [], tracks: [], videos: [] };
                 const mergeById = (items: SearchResultItem[], extra: SearchResultItem[]) => {
+                    const extraById = new Map(extra.map((item) => [item.id, item]));
                     const seen = new Set(items.map((item) => item.id));
-                    return [...items, ...extra.filter((item) => !seen.has(item.id))];
+                    return [
+                        // Of an artist nobody follows, the picture and description are only in the catalog.
+                        ...items.map((item) => {
+                            const found = extraById.get(item.id);
+                            return !found || item.inLibrary
+                                ? item
+                                : { ...item, imageId: found.imageId ?? item.imageId, subtitle: found.subtitle };
+                        }),
+                        ...extra.filter((item) => !seen.has(item.id)),
+                    ];
                 };
                 const artists = mergeById(base.artists, remoteArtists);
                 const albums = mergeById(base.albums, remoteAlbums);
@@ -177,7 +194,7 @@ export const useSearch = () => {
                     albums,
                     tracks: base.tracks,
                     videos: base.videos,
-                    topResult: pickTopResult(artists, albums, base.tracks, lowerQuery),
+                    topResult: bestMatch([...artists, ...albums, ...base.tracks, ...base.videos], query),
                 });
             };
 

@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/services/api";
-import { useSearch } from "@/hooks/useSearch";
+import { bestMatch, useSearch, type SearchResultItem } from "@/hooks/useSearch";
 import type { SearchResponseContract } from "@contracts/catalog";
 
 vi.mock("@/hooks/useToast", () => ({
@@ -84,5 +84,57 @@ describe("useSearch", () => {
 
     expect(hook!.searchResults.artists.map((artist) => artist.name)).toEqual(["Bastille (local)", "Bastille"]);
     expect(hook!.isSearching).toBe(false);
+  });
+});
+
+describe("useSearch results of both halves", () => {
+  it("shows an artist nobody follows once, with the picture the catalog has", async () => {
+    const artist = (imageId: string, subtitle: string | null) => ({
+      ...response([]),
+      results: {
+        artists: [{ id: "bastille-mbid", name: "Bastille", type: "artist", monitored: false, in_library: false, imageId, subtitle }],
+        albums: [], tracks: [], videos: [],
+      },
+    }) as unknown as SearchResponseContract;
+    vi.spyOn(api, "search").mockImplementation((_query, _types, _limit, _signal, options) => Promise.resolve(
+      options?.remote ? artist("/catalog.jpg", "British indie pop band") : artist("/not-stored.jpg", null),
+    ));
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    let hook: ReturnType<typeof useSearch> | null = null;
+    function Probe() {
+      hook = useSearch();
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<QueryClientProvider client={new QueryClient()}><Probe /></QueryClientProvider>));
+
+    await act(() => hook!.search("Bastille"));
+
+    expect(hook!.searchResults.artists).toMatchObject([
+      { id: "bastille-mbid", imageId: "/catalog.jpg", subtitle: "Artist · British indie pop band" },
+    ]);
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+  });
+});
+
+describe("bestMatch", () => {
+  const item = (type: SearchResultItem["type"], name: string, subtitle: string): SearchResultItem =>
+    ({ id: name, providerId: name, name, type, subtitle, imageUrl: null });
+  const results = [
+    item("artist", "Bastille", "Artist · British indie pop band"),
+    item("album", "Bad Blood", "Album · Bastille · 2012"),
+    item("album", "No Bad Days", "Album · Bastille · 2022"),
+    item("track", "Pompeii", "Track · Bastille · 3:35"),
+  ];
+
+  it.each([
+    ["bastille", "Bastille"],
+    ["bastille bad blood", "Bad Blood"],
+    ["Bad Blood Bastille", "Bad Blood"],
+    ["pompeii bastille", "Pompeii"],
+    ["bad blood", "Bad Blood"],
+  ])("answers %s with %s", (query, expected) => {
+    expect(bestMatch(results, query)?.name).toBe(expected);
   });
 });

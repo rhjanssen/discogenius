@@ -1,4 +1,4 @@
-import { db, runGatedChunkedWrite } from "../../database.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { getConfigSection } from "../config/config.js";
 import type { CatalogArtistCreditReleaseGroup } from "../catalog/catalog-provider.js";
@@ -115,6 +115,10 @@ function parseArtistCredits(rawCredits: unknown, fallbackArtistMbid?: string): M
     })
     .filter(Boolean) as MusicBrainzArtistCredit[];
 }
+
+const CREDIT_TABLES = ["ReleaseGroupArtistCredits", "ReleaseArtistCredits", "RecordingArtistCredits", "TrackArtistCredits"];
+const CREDIT_SCAN_ROWS = 50_000;
+const NAMED_CREDITS_MARKER = "maintenance.artist-credits-named";
 
 /**
  * Credits mint catalog rows only. Library membership is never created here.
@@ -327,6 +331,52 @@ export class MusicBrainzArtistCreditService {
       joinPhrase: "",
       artistName: String(artistName || "").trim() || null,
     }, origin);
+  }
+
+  /** Credits stored before the artist's name was known carry the MBID as the credited name. */
+  static nameArtistCredits(artistMbid: string): void {
+    const artist = db.prepare("SELECT id, name FROM ArtistMetadata WHERE mbid = ? AND name <> mbid")
+      .get(artistMbid) as { id: number; name: string } | undefined;
+    if (!artist) return;
+    for (const table of CREDIT_TABLES) {
+      db.prepare(`UPDATE ${table} SET credited_name = ? WHERE artist_id = ? AND credited_name = ?`)
+        .run(artist.name, artist.id, artistMbid);
+    }
+    db.prepare("UPDATE AlbumArtists SET credited_name = ? WHERE artist_mbid = ? AND credited_name = ?")
+      .run(artist.name, artistMbid, artistMbid);
+  }
+
+  /**
+   * One pass over the credits earlier versions stored, which could hold the
+   * MBID for an artist that has a name by now. Read in ranges: these tables have
+   * millions of rows. Returns the number of artists corrected.
+   */
+  static async nameStoredArtistCredits(options: {
+    isStopped: () => boolean;
+    yieldToEventLoop: () => Promise<void>;
+  }): Promise<number> {
+    if (db.prepare("SELECT 1 FROM config WHERE key = ?").get(NAMED_CREDITS_MARKER)) return 0;
+    const artistMbids = new Set<string>();
+    for (const table of CREDIT_TABLES) {
+      const last = Number(db.prepare(`SELECT MAX(rowid) FROM ${table}`).pluck().get() ?? 0);
+      const find = db.prepare(`
+        SELECT DISTINCT artist.mbid
+        FROM ${table} credit
+        JOIN ArtistMetadata artist ON artist.id = credit.artist_id
+        WHERE credit.rowid > ? AND credit.rowid <= ?
+          AND length(credit.credited_name) = 36
+          AND credit.credited_name = artist.mbid AND artist.name <> artist.mbid
+      `).pluck();
+      for (let from = 0; from < last; from += CREDIT_SCAN_ROWS) {
+        for (const mbid of find.all(from, from + CREDIT_SCAN_ROWS) as string[]) artistMbids.add(mbid);
+        await options.yieldToEventLoop();
+        if (options.isStopped()) return 0;
+      }
+    }
+    await runGatedChunkedWrite([...artistMbids], (mbid) => this.nameArtistCredits(mbid), 20, "credits:name-artists");
+    await withSqliteWriteGate(() => db.prepare("INSERT OR IGNORE INTO config (key, value, description) VALUES (?, 'applied', ?)")
+      .run(NAMED_CREDITS_MARKER, "Artist credits that held a MusicBrainz ID now hold the artist's name."), "credits:name-artists");
+    return artistMbids.size;
   }
 
   static ensurePrimaryScope(releaseGroupMbid: string, artistMbid: string, artistName?: string): void {
@@ -581,6 +631,7 @@ export class MusicBrainzArtistCreditService {
     const normalizedName = String(single.artist_name || "").trim();
     if (
       !normalizedName
+      || normalizedName.toLowerCase() === normalizedMbid
       || normalizedMbid === "89ad4ac3-39f7-470e-963a-56509c546377"
       || normalizedName.toLowerCase() === "various artists"
     ) {

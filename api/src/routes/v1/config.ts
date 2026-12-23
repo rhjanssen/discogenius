@@ -4,6 +4,7 @@ import { CommandNames } from "../../services/commands/command-names.js";
 import { Router, type Request, type Response } from "express";
 import { getConfigSection, updateConfig, Config } from "../../services/config/config.js";
 import { streamingProviderManager } from "../../services/providers/index.js";
+import { lookUpEveryArtistAgain } from "../../services/providers/provider-first-look.js";
 import { getAppReleaseInfo } from "../../services/config/app-release.js";
 import {
   parseAccountConfigUpdate,
@@ -282,12 +283,18 @@ const getFilteringConfig = (_: any, res: any) => {
 const updateFilteringConfig = async (req: any, res: any) => {
   try {
     const updates = parseFilteringConfigUpdate(getObjectBody(req.body), getConfigSection("filtering"));
+    const current = getConfigSection("filtering");
+    const kindAdded = (updates.include_spatial === true && !current.include_spatial)
+      || (updates.include_videos === true && !current.include_videos);
     const commandId = await runConfigUserWrite(() => {
       updateConfig("filtering", updates);
       // Spatial and Video library enabled flags follow their Settings toggles.
       syncLibrariesFromSettings();
       if (updates.credited_scope) applyCreditedScope(db, updates.credited_scope);
-      return queueCurationPass({ trigger: CommandTrigger.Manual });
+      // A refresh only looks for the kinds of music that are on, so nothing is known yet of one just added.
+      return kindAdded
+        ? lookUpEveryArtistAgain()
+        : queueCurationPass({ trigger: CommandTrigger.Manual });
     });
     res.json({ success: true, commandId });
   } catch (error: any) {

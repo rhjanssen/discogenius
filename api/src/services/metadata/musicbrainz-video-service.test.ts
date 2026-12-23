@@ -19,6 +19,30 @@ before(async () => {
   dbModule.initDatabase();
 });
 
+/** MusicBrainz with these recordings: a search answers without relations, as the real one does. */
+function serveRecordings(recordings: Array<{ id: string; video: boolean } & Record<string, unknown>>): string[] {
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(input);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const looked = /\/recording\/(.+)/.exec(url.pathname)?.[1];
+    const videos = recordings.filter(({ video }) => video).map(({ relations: _, ...found }) => found);
+    requests.push(looked ? "lookup" : url.searchParams.has("query") ? "search" : "browse");
+    const body = looked ? recordings.find(({ id }) => id === looked)
+      : url.searchParams.has("query") ? { count: videos.length, recordings: videos.slice(offset, offset + 100) }
+        : { "recording-count": recordings.length, recordings: recordings.slice(offset, offset + 100) };
+    return new Response(JSON.stringify(body));
+  }) as typeof globalThis.fetch;
+  return requests;
+}
+
+function emptyCatalogue(artistMbid: string, name: string): void {
+  for (const table of ["RecordingRelations", "ProviderItems", "Recordings", "LibraryArtists", "ArtistMetadata"]) {
+    dbModule.db.prepare(`DELETE FROM ${table}`).run();
+  }
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(artistMbid, name);
+}
+
 after(() => {
   globalThis.fetch = originalFetch;
   dbModule.closeDatabase();
@@ -26,50 +50,36 @@ after(() => {
 });
 
 test("syncMusicBrainzVideosForArtist upserts relation artists before recording rows", async () => {
-  dbModule.db.prepare("DELETE FROM RecordingRelations").run();
-  dbModule.db.prepare("DELETE FROM ProviderItems").run();
-  dbModule.db.prepare("DELETE FROM Recordings").run();
-  dbModule.db.prepare("DELETE FROM LibraryArtists").run();
-  dbModule.db.prepare("DELETE FROM ArtistMetadata").run();
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid-1", "Root Artist");
+  emptyCatalogue("artist-mbid-1", "Root Artist");
 
-  globalThis.fetch = (async () => ({
-    ok: true,
-    status: 200,
-    statusText: "OK",
-    json: async () => ({
-      "recording-count": 1,
-      "recording-offset": 0,
-      recordings: [
+  serveRecordings([
+    {
+      id: "video-recording-mbid-1",
+      title: "Video Recording",
+      video: true,
+      length: 180000,
+      "artist-credit": [
+        { name: "Root Artist", artist: { id: "artist-mbid-1", name: "Root Artist" } },
+      ],
+      relations: [
         {
-          id: "video-recording-mbid-1",
-          title: "Video Recording",
-          video: true,
-          length: 180000,
-          "artist-credit": [
-            { name: "Root Artist", artist: { id: "artist-mbid-1", name: "Root Artist" } },
-          ],
-          relations: [
-            {
-              type: "music video",
-              "type-id": "music-video-type-id",
-              recording: {
-                id: "audio-recording-mbid-1",
-                title: "Audio Recording",
-                video: false,
-                length: 178000,
-                "artist-credit": [
-                  { name: "Related Artist", artist: { id: "related-artist-mbid-1", name: "Related Artist" } },
-                ],
-              },
-            },
-          ],
+          type: "music video",
+          "type-id": "music-video-type-id",
+          recording: {
+            id: "audio-recording-mbid-1",
+            title: "Audio Recording",
+            video: false,
+            length: 178000,
+            "artist-credit": [
+              { name: "Related Artist", artist: { id: "related-artist-mbid-1", name: "Related Artist" } },
+            ],
+          },
         },
       ],
-    }),
-  } as Response)) as typeof globalThis.fetch;
+    },
+  ]);
 
-  const synced = await videoService.syncMusicBrainzVideosForArtist("artist-mbid-1", { force: true });
+  const synced = await videoService.syncMusicBrainzVideosForArtist("artist-mbid-1");
 
   assert.equal(synced, 1);
   const relatedArtist = dbModule.db.prepare(`
@@ -105,50 +115,36 @@ test("syncMusicBrainzVideosForArtist upserts relation artists before recording r
   assert.equal(videoRecording.artist_mbid, "artist-mbid-1");
   assert.ok(videoRecording.artist_metadata_id, "video recording should link to local artist metadata");
 
-  const resynced = await videoService.syncMusicBrainzVideosForArtist("artist-mbid-1", { force: true });
+  const resynced = await videoService.syncMusicBrainzVideosForArtist("artist-mbid-1");
   assert.equal(resynced, 1);
   assert.equal(
     (dbModule.db.prepare("SELECT COUNT(*) AS count FROM Recordings").get() as { count: number }).count,
     2,
-    "force refresh should update canonical recordings rather than duplicate them",
+    "a second sync should update canonical recordings rather than duplicate them",
   );
 });
 
 test("syncMusicBrainzVideosForArtist creates youtube-music offers from free-streaming url-rels", async () => {
-  dbModule.db.prepare("DELETE FROM RecordingRelations").run();
-  dbModule.db.prepare("DELETE FROM ProviderItems").run();
-  dbModule.db.prepare("DELETE FROM Recordings").run();
-  dbModule.db.prepare("DELETE FROM LibraryArtists").run();
-  dbModule.db.prepare("DELETE FROM ArtistMetadata").run();
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid-yt", "URL Artist");
+  emptyCatalogue("artist-mbid-yt", "URL Artist");
 
-  globalThis.fetch = (async () => ({
-    ok: true,
-    status: 200,
-    statusText: "OK",
-    json: async () => ({
-      "recording-count": 1,
-      "recording-offset": 0,
-      recordings: [
+  serveRecordings([
+    {
+      id: "video-recording-mbid-yt",
+      title: "Tears Dry on Their Own",
+      disambiguation: "Watch Listen Tell session",
+      video: true,
+      length: 196000,
+      "artist-credit": [
+        { name: "URL Artist", artist: { id: "artist-mbid-yt", name: "URL Artist" } },
+      ],
+      relations: [
         {
-          id: "video-recording-mbid-yt",
-          title: "Tears Dry on Their Own",
-          disambiguation: "Watch Listen Tell session",
-          video: true,
-          length: 196000,
-          "artist-credit": [
-            { name: "URL Artist", artist: { id: "artist-mbid-yt", name: "URL Artist" } },
-          ],
-          relations: [
-            {
-              type: "free streaming",
-              url: { resource: "https://www.youtube.com/watch?v=a1xFsoRYrds", id: "url-mbid-1" },
-            },
-          ],
+          type: "free streaming",
+          url: { resource: "https://www.youtube.com/watch?v=a1xFsoRYrds", id: "url-mbid-1" },
         },
       ],
-    }),
-  } as Response)) as typeof globalThis.fetch;
+    },
+  ]);
 
   // A prior public YouTube discovery must not suppress MusicBrainz enrichment.
   dbModule.db.prepare(`INSERT INTO Recordings (artist_mbid, title, is_video, youtube_video_id, metadata_status)
@@ -196,4 +192,39 @@ test("syncMusicBrainzVideosForArtist creates youtube-music offers from free-stre
   assert.equal(offer.match_method, "musicbrainz-recording-url");
   assert.equal(offer.match_confidence, 0.98);
   assert.equal(offer.provider_url, "https://www.youtube.com/watch?v=a1xFsoRYrds");
+});
+
+const credit = [{ name: "Queen", artist: { id: "queen", name: "Queen" } }];
+const storedVideos = () => dbModule.db.prepare("SELECT mbid FROM Recordings WHERE is_video = 1 ORDER BY mbid").pluck().all();
+
+test("a later refresh asks details only of new videos, not of every recording again", async () => {
+  emptyCatalogue("queen", "Queen");
+  const songs = Array.from({ length: 250 }, (_, index) => ({ id: `song-${index}`, video: false, title: "Song", "artist-credit": credit }));
+  const videos = Array.from({ length: 12 }, (_, index) => ({
+    id: `video-${index}`, video: true, title: "Video", "artist-credit": credit, "first-release-date": "1975-11-21",
+    relations: [{ type: "music video", recording: songs[index] }],
+  }));
+
+  const first = serveRecordings([...songs, ...videos]);
+  assert.equal(await videoService.syncMusicBrainzVideosForArtist("queen"), 12);
+  assert.deepEqual(first, ["search", "browse", "browse", "browse"]);
+  assert.equal(storedVideos().length, 12);
+  assert.equal(dbModule.db.prepare("SELECT COUNT(*) FROM RecordingRelations").pluck().get(), 12);
+  assert.equal(dbModule.db.prepare("SELECT release_date FROM Recordings WHERE mbid = 'video-0'").pluck().get(), "1975-11-21");
+
+  const second = serveRecordings([...songs, ...videos, { ...videos[0], id: "video-new" }]);
+  assert.equal(await videoService.syncMusicBrainzVideosForArtist("queen"), 13);
+  assert.deepEqual(second, ["search", "lookup"]);
+  assert.equal(dbModule.db.prepare("SELECT COUNT(*) FROM RecordingRelations").pluck().get(), 13);
+});
+
+test("a video that only an album refresh stored still gets its relations", async () => {
+  emptyCatalogue("queen", "Queen");
+  dbModule.db.prepare("INSERT INTO Recordings (mbid, title, is_video, artist_mbid) VALUES ('video-1', 'Video', 1, 'queen')").run();
+  serveRecordings([{
+    id: "video-1", video: true, title: "Video", "artist-credit": credit,
+    relations: [{ type: "music video", recording: { id: "song-1", video: false, title: "Song", "artist-credit": credit } }],
+  }]);
+  await videoService.syncMusicBrainzVideosForArtist("queen");
+  assert.equal(dbModule.db.prepare("SELECT COUNT(*) FROM RecordingRelations").pluck().get(), 1);
 });

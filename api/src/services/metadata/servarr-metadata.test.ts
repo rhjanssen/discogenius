@@ -274,6 +274,41 @@ test("a hosted catalogue detail failure fails the refresh instead of silently om
   } finally { catalogProviderRegistry.getActive = original; }
 });
 
+test("one album that gets no answer is asked again, and does not cost the artist its refresh", async () => {
+  resetCatalog();
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const original = catalogProviderRegistry.getActive;
+  const down = new Set<string>();
+  const service = new servarrMetadataModule.ServarrMetadataService({
+    maxAttempts: 1,
+    fetch: async (url) => {
+      const id = String(url).split("/").pop()!;
+      if (down.has(id)) return new Response("busy", { status: 503 });
+      return new Response(JSON.stringify({ id, title: id, artistid: "artist-mbid", type: "Album", images: [], Releases: [] }));
+    },
+  });
+  let afterFirst: (id: string) => void = () => undefined;
+  catalogProviderRegistry.getActive = () => ({
+    getReleaseGroup: (id: string) => service.getAlbumInfo(id).finally(() => afterFirst(id)),
+  }) as any;
+  const refresh = () => servarrMetadataModule.servarrMetadata.syncArtistReleaseGroups("artist-mbid", ["fast", "slow"]);
+  const stored = () => dbModule.db.prepare("SELECT mbid FROM Albums ORDER BY mbid").pluck().all();
+  try {
+    down.add("slow");
+    await assert.rejects(refresh, /503/, "an album that was never stored may not be missing in silence");
+    assert.deepEqual(stored(), ["fast"]);
+
+    afterFirst = (id) => { down.delete(id); };
+    await refresh();
+    assert.deepEqual(stored(), ["fast", "slow"]);
+
+    afterFirst = () => undefined;
+    down.add("slow");
+    await refresh();
+    assert.deepEqual(stored(), ["fast", "slow"]);
+  } finally { catalogProviderRegistry.getActive = original; }
+});
+
 test("interrupted catalogue track chunks remain incomplete and the same payload repairs them on retry", async () => {
   resetCatalog();
   const { db } = dbModule;
@@ -647,37 +682,25 @@ test("syncArtist populates curated artist columns from the payload", async () =>
   assert.deepEqual(JSON.parse(am.old_foreign_ids), ["old-1"]);
 });
 
-test("searchAll ranks the substantial exact-name artist ahead of same-name collisions", async () => {
+test("artist search ranks the substantial exact-name artist ahead of same-name collisions", async () => {
   globalThis.fetch = (async () => ({
     ok: true,
     status: 200,
     statusText: "OK",
     json: async () => ([
+      { id: "metal-band", artistname: "Bastille", type: "Group", Albums: [{ Id: "one" }] },
       {
-        artist: {
-          id: "metal-band",
-          artistname: "Bastille",
-          disambiguation: "metal band",
-          type: "Group",
-          Albums: [{ Id: "one" }],
-        },
-      },
-      {
-        artist: {
-          id: "indie-pop-band",
-          artistname: "Bastille",
-          disambiguation: "British indie pop band",
-          type: "Group",
-          Albums: Array.from({ length: 20 }, (_, index) => ({ Id: `album-${index}` })),
-        },
+        id: "indie-pop-band",
+        artistname: "Bastille",
+        type: "Group",
+        Albums: Array.from({ length: 20 }, (_, index) => ({ Id: `album-${index}` })),
       },
     ]),
   })) as unknown as typeof fetch;
 
-  const results = await servarrMetadataModule.servarrMetadata.searchAll("Bastille", 10);
+  const results = await servarrMetadataModule.servarrMetadata.searchForNewArtist("Bastille", 10);
 
-  assert.equal(results[0].artist.id, "indie-pop-band");
-  assert.equal(results[1].artist.id, "metal-band");
+  assert.deepEqual(results.map((artist) => artist.id), ["indie-pop-band", "metal-band"]);
 });
 
 test("syncArtist keeps an existing biography when the catalog payload has no overview", async () => {
@@ -1047,3 +1070,66 @@ test("an incomplete catalog edition response cannot clear stored track identitie
   await assert.rejects(servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid"), /complete catalog edition identity and track list/);
   assert.deepEqual(db.prepare("SELECT id,mbid,position FROM Tracks").all(), before);
 });
+
+const POMPEII_ALBUM = {
+  id: "bad-blood",
+  title: "Bad Blood",
+  type: "Album",
+  secondarytypes: [] as string[],
+  images: [] as unknown[],
+  artistid: "7808accb-6395-4b25-858c-678bbb73896b",
+  artists: [{ id: "7808accb-6395-4b25-858c-678bbb73896b", artistname: "Bastille", sortname: "Bastille" }],
+  Releases: [{
+    Id: "bad-blood-gb", Title: "Bad Blood", Status: "Official", Country: ["GB"], Label: [], Media: [], TrackCount: 1,
+    Tracks: [{ Id: "pompeii-track", RecordingId: "pompeii", TrackName: "Pompeii", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 214000 }],
+  }],
+};
+
+test("an album opened before its artist is in the library credits the artist by name", async () => {
+  const { db } = dbModule;
+  db.prepare("DELETE FROM ArtistMetadata WHERE mbid = ?").run(POMPEII_ALBUM.artistid);
+  globalThis.fetch = (async () => new Response(JSON.stringify(POMPEII_ALBUM))) as typeof fetch;
+
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("bad-blood", POMPEII_ALBUM.artistid);
+
+  assert.equal(db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = ?").pluck().get(POMPEII_ALBUM.artistid), "Bastille");
+  assert.deepEqual(creditedNames(), ["Bastille", "Bastille", "Bastille", "Bastille", "Bastille"]);
+});
+
+test("reopening an album stored with an artist code replaces the code in every credit", async () => {
+  const { db } = dbModule;
+  const code = POMPEII_ALBUM.artistid;
+  db.prepare("UPDATE ArtistMetadata SET name = mbid WHERE mbid = ?").run(code);
+  storeCodeAsCredit(code);
+  globalThis.fetch = (async () => new Response(JSON.stringify(POMPEII_ALBUM))) as typeof fetch;
+
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("bad-blood", code);
+
+  assert.deepEqual(creditedNames(), ["Bastille", "Bastille", "Bastille", "Bastille", "Bastille"]);
+});
+
+test("upkeep replaces artist codes that earlier versions stored as credits, once", async () => {
+  const { MusicBrainzArtistCreditService } = await import("./musicbrainz-artist-credit-service.js");
+  storeCodeAsCredit(POMPEII_ALBUM.artistid);
+  const options = { isStopped: () => false, yieldToEventLoop: async () => {} };
+
+  assert.equal(await MusicBrainzArtistCreditService.nameStoredArtistCredits(options), 1);
+  assert.deepEqual(creditedNames(), ["Bastille", "Bastille", "Bastille", "Bastille", "Bastille"]);
+  assert.equal(await MusicBrainzArtistCreditService.nameStoredArtistCredits(options), 0);
+});
+
+function storeCodeAsCredit(code: string): void {
+  for (const table of ["AlbumArtists", "ReleaseGroupArtistCredits", "ReleaseArtistCredits", "RecordingArtistCredits", "TrackArtistCredits"]) {
+    dbModule.db.prepare(`UPDATE ${table} SET credited_name = ? WHERE credited_name = 'Bastille'`).run(code);
+  }
+}
+
+function creditedNames(): unknown[] {
+  return dbModule.db.prepare(`
+    SELECT credited_name FROM AlbumArtists WHERE release_group_mbid = 'bad-blood'
+    UNION ALL SELECT credited_name FROM ReleaseGroupArtistCredits WHERE release_group_id = (SELECT id FROM Albums WHERE mbid = 'bad-blood')
+    UNION ALL SELECT credited_name FROM ReleaseArtistCredits WHERE edition_id = (SELECT id FROM AlbumEditions WHERE mbid = 'bad-blood-gb')
+    UNION ALL SELECT credited_name FROM RecordingArtistCredits WHERE recording_id = (SELECT id FROM Recordings WHERE mbid = 'pompeii')
+    UNION ALL SELECT credited_name FROM TrackArtistCredits WHERE track_id = (SELECT id FROM Tracks WHERE mbid = 'pompeii-track')
+  `).pluck().all();
+}

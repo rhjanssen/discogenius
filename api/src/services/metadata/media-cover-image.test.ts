@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {test} from 'node:test';
+import {mock,test} from 'node:test';
 import http from 'node:http';
 import {decodeArtworkImage,decodeImage,fetchArtworkWithFallbacks,setArtworkHttpFetcher} from './media-cover-image.js';
 import {resolveFfmpegBinary} from '../mediafiles/audioUtils.js';
@@ -91,6 +91,30 @@ test('a cover the host does not have is not requested again, a failing host is',
     }
     assert.deepEqual(requests, ['https://art.example/absent', 'https://art.example/down', 'https://art.example/down']);
   } finally {
+    setArtworkHttpFetcher(null);
+  }
+});
+
+test('a host that does not answer is left alone for five minutes, other hosts are not', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const asked: string[] = [];
+  let down = true;
+  setArtworkHttpFetcher(async (url) => {
+    asked.push(String(url));
+    if (down && String(url).includes('down.example')) throw new Error('timeout');
+    return { url: new URL(url), response: new Response(png) };
+  });
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    for (const n of [1, 2, 3, 4, 5]) assert.equal(await fetchArtworkWithFallbacks(`https://down.example/${n}.png`), null);
+    assert.deepEqual(asked, [1, 2, 3].map((n) => `https://down.example/${n}.png`));
+    assert.ok(await fetchArtworkWithFallbacks('https://up.example/1.png'));
+
+    down = false;
+    mock.timers.tick(5 * 60_000 + 1);
+    assert.ok(await fetchArtworkWithFallbacks('https://down.example/4.png'), 'asked again after the pause');
+  } finally {
+    mock.timers.reset();
     setArtworkHttpFetcher(null);
   }
 });

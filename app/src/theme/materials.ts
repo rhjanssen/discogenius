@@ -1,9 +1,9 @@
 import { makeStaticStyles, shorthands, tokens } from "@fluentui/react-components";
-import { acrylicFilterVariable, materialTokens } from "@/theme/theme";
+import { acrylicBlurRadius, acrylicFilterVariable, chromeBaseOpacityVariable, materialTokens } from "@/theme/theme";
 
 /**
  * The one material system (docs/design/materials-and-layering.md):
- * - base: UltraBlur, from the artwork or the resting palette (`UltraBlurBackground`);
+ * - base: UltraBlur, from artwork, over a neutral fill (`UltraBlurBackground`);
  * - layer: the content region beside the nav pane (`contentLayerStyles`);
  * - cards: translucent WinUI card fills (`cardSurfaceStyles`, `cardSecondarySurfaceStyles`);
  * - Acrylic: chrome (header blurred; nav pane and rail unblurred over the base) and
@@ -26,16 +26,14 @@ const acrylicNoise = `url("data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 ${acrylicTokens.noiseOpacity}'/></filter><rect width='128' height='128' filter='url(#n)'/></svg>`,
 )}")`;
 
-const acrylicFallback = {
-  backgroundColor: materialTokens.acrylicFallback,
-  backgroundImage: "none",
-  backdropFilter: "none",
-} as const;
+const solid = (backgroundColor: string) => ({ backgroundColor, backgroundImage: "none", backdropFilter: "none" }) as const;
+const acrylicFallback = solid(materialTokens.acrylicFallback);
+const chromeFallback = solid(materialTokens.fillBase);
 
-const acrylicLayers = (luminosity: string) => ({
+const acrylicLayers = (luminosity: string, fallback: ReturnType<typeof solid>, tint = "") => ({
   backgroundColor: luminosity,
-  backgroundImage: `${acrylicNoise}, linear-gradient(${materialTokens.acrylicTint}, ${materialTokens.acrylicTint})`,
-  [reducedTransparencyMedia]: acrylicFallback,
+  backgroundImage: `${acrylicNoise}${tint}`,
+  [reducedTransparencyMedia]: fallback,
   [forcedColorsMedia]: {
     backgroundColor: "Canvas",
     ...shorthands.border("1px", "solid", "CanvasText"),
@@ -48,11 +46,21 @@ const acrylicLayers = (luminosity: string) => ({
  * is the base, which is flat or already blurred, so a thinner luminosity fill
  * lets the artwork hue through and blurring adds nothing visible.
  */
-export const acrylicFillStyles = acrylicLayers(materialTokens.acrylicPaneLuminosity);
+export const acrylicFillStyles = acrylicLayers(materialTokens.acrylicPaneLuminosity, chromeFallback);
 
-/** WinUI in-app Acrylic: blur + luminosity filters, luminosity fill, tint, grain. Solid where it cannot or should not blur. */
-export const acrylicSurfaceStyles = {
-  ...acrylicLayers(materialTokens.acrylicLuminosity),
+/** The blur of chrome with content scrolling beneath it, and the base laid over that (`ChromeBackdrop`). */
+export const chromeBlurStyles = {
+  backdropFilter: `blur(${acrylicBlurRadius})`,
+  [reducedTransparencyMedia]: { backdropFilter: "none" },
+} as const;
+export const chromeBaseStyles = {
+  opacity: `var(${chromeBaseOpacityVariable})`,
+  [noBackdropFilterSupport]: { opacity: 1 },
+} as const;
+
+/** WinUI in-app Acrylic for what floats above the page: blur + luminosity filters, luminosity fill, tint, grain. Solid where it cannot or should not blur. */
+const acrylicSurfaceStyles = {
+  ...acrylicLayers(materialTokens.acrylicLuminosity, acrylicFallback, `, linear-gradient(${materialTokens.acrylicTint}, ${materialTokens.acrylicTint})`),
   backdropFilter: `var(${acrylicFilterVariable})`,
   [noBackdropFilterSupport]: acrylicFallback,
 } as const;
@@ -113,8 +121,8 @@ const staticRule = (selector: string, style: StyleTree) => `${selector}{${declar
  * Fluent's transient surfaces render in portals, so their materials are
  * applied once by static class name. `:root` outranks Fluent's atomic classes.
  *
- * One blur per stack: while any transient surface is open, chrome turns
- * solid (its thin luminosity fill needs the filter to keep text legible), and
+ * One blur per stack: while any transient surface is open, chrome shows only
+ * the base and none of the content beneath it, and
  * a transient opened over another one
  * (a submenu, a listbox in a popover) is solid. So the page has at
  * most one `backdrop-filter` at any time.
@@ -141,7 +149,8 @@ export const useMaterialStaticStyles = makeStaticStyles([
   staticRule(`:root .fui-MenuPopover ${menuItems}`, { backgroundColor: tokens.colorTransparentBackground }),
   staticRule(`:root .fui-MenuPopover ${menuItems}:hover`, { backgroundColor: materialTokens.fillSubtleHover }),
   staticRule(`:root .fui-MenuPopover ${menuItems}:active`, { backgroundColor: materialTokens.fillSubtlePressed }),
-  staticRule(`:root:has(${transientSurfaces}) ${chromeSurfaces}`, acrylicFallback),
+  staticRule(`:root:has(${transientSurfaces}) ${chromeSurfaces}`, { backdropFilter: "none" }),
+  staticRule(`:root:has(${transientSurfaces}) ${chromeSurfaces} + *`, { opacity: "1" }),
   staticRule(`:root [data-portal-node]:has(${transientSurfaces}) ~ [data-portal-node] ${transientSurfaces}`, acrylicFallback),
   staticRule(`:root:has([data-dg-acrylic="transient"]) [data-portal-node] ${transientSurfaces}`, acrylicFallback),
   // ContentDialog: solid SolidBackground Base with a surface stroke, over Smoke.

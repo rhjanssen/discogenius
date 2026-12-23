@@ -38,12 +38,14 @@ export const albumReleaseAvailabilityQueryKey = (albumId: string | undefined) =>
 
 export function useAlbumPage(albumId: string | undefined) {
     useDebouncedQueryInvalidation({
-        queryKeys: [albumPageQueryKey(albumId), albumReleaseAvailabilityQueryKey(albumId)],
+        queryKeys: [albumPageQueryKey(albumId)],
         globalEvents: [
             "file.added",
             "file.deleted",
             "file.upgraded",
+            "library.updated",
         ],
+        globalEventFilter: ({ data }) => !data?.releaseGroupMbids || data.releaseGroupMbids.includes(albumId),
         windowEvents: [LIBRARY_UPDATED_EVENT, MONITOR_STATE_CHANGED_EVENT],
         enabled: Boolean(albumId),
         debounceMs: 400,

@@ -1,7 +1,6 @@
 import { createLightTheme, createDarkTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
 import { hexToRgb, rgba } from "@/ultrablur/color";
-import type { UltraBlurColors } from "@/ultrablur/colors";
 
 export const discogeniusLogoColor = {
     Orange: "#fc7134",
@@ -179,6 +178,7 @@ export const materialVariables = {
     fillCardTertiary: "--dg-fill-card-tertiary",
     fillSubtleHover: "--dg-fill-subtle-hover",
     fillSubtlePressed: "--dg-fill-subtle-pressed",
+    fillSelected: "--dg-fill-selected",
     fillLayerOnAcrylic: "--dg-fill-layer-on-acrylic",
     fillControl: "--dg-fill-control",
     fillControlHover: "--dg-fill-control-hover",
@@ -216,8 +216,12 @@ const fill = (color: string, alpha = 1): MaterialFill => ({ color, alpha });
  * context, so the blend only sees itself), so `backdrop` filters do that work
  * instead: contrast and brightness pin the backdrop's luminance into a narrow
  * band and saturate gives back its hue. The luminosity fill on top can then be
- * thin. `paneLuminosityOpacity` is for chrome with only the base beneath it
- * (no blur and no filter), so it is gated over the base and the UltraBlur wash,
+ * thin.
+ *
+ * Chrome (nav pane, header, player bar) has no tint: that is what lifts a
+ * flyout off it. It is the base under `paneLuminosityOpacity` of the base
+ * colour. Header and player bar also have content scrolling beneath them, which
+ * shows for 1 - `chromeBaseOpacity`. The pane has only the base there (no blur and no filter), so it is gated over the base and the UltraBlur wash,
  * not over arbitrary content.
  *
  * Light keeps WinUI's plain recipe at 89 % rather than 85 %: at 85 %
@@ -226,17 +230,18 @@ const fill = (color: string, alpha = 1): MaterialFill => ({ color, alpha });
  */
 export const acrylicRecipe = {
     light: {
-        tint: "#FCFCFC", tintOpacity: 0, luminosityOpacity: 0.89, paneLuminosityOpacity: 0.5, fallback: "#F9F9F9",
+        tint: "#FCFCFC", tintOpacity: 0, luminosityOpacity: 0.89, chromeBaseOpacity: 0.92, paneLuminosityOpacity: 0.5, fallback: "#F9F9F9",
         backdrop: { contrast: 1, brightness: 1, saturate: 1.25 },
     },
     dark: {
-        tint: "#2C2C2C", tintOpacity: 0.15, luminosityOpacity: 0.38, paneLuminosityOpacity: 0.5, fallback: "#2C2C2C",
+        tint: "#2C2C2C", tintOpacity: 0.15, luminosityOpacity: 0.38, chromeBaseOpacity: 0.7, paneLuminosityOpacity: 0.5, fallback: "#2C2C2C",
         backdrop: { contrast: 0.5, brightness: 0.35, saturate: 3 },
     },
 } as const;
 
 export const acrylicBlurRadius = "30px";
 export const acrylicFilterVariable = "--dg-material-acrylic-filter";
+export const chromeBaseOpacityVariable = "--dg-material-chrome-base-opacity";
 
 /** The Acrylic `backdrop-filter` for one theme: blur, then the luminosity-pinning filters. */
 export function acrylicBackdropFilter(mode: "light" | "dark"): string {
@@ -252,18 +257,19 @@ export function acrylicBackdropFilter(mode: "light" | "dark"): string {
 
 export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken, MaterialFill> {
     const acrylic = acrylicRecipe[mode];
+    const base = mode === "dark" ? "#161616" : "#F3F3F3";
     const shared = {
         fillSmoke: fill("#000000", 0.3),
         strokeSurface: fill("#757575", 0.4),
         acrylicLuminosity: fill(acrylic.tint, acrylic.luminosityOpacity),
-        acrylicPaneLuminosity: fill(acrylic.tint, acrylic.paneLuminosityOpacity),
+        fillBase: fill(base),
+        acrylicPaneLuminosity: fill(base, acrylic.paneLuminosityOpacity),
         acrylicTint: fill(acrylic.tint, acrylic.tintOpacity),
         acrylicFallback: fill(acrylic.fallback),
     };
     if (mode === "dark") {
         return {
             ...shared,
-            fillBase: fill("#202020"),
             fillSolidBase: fill("#202020"),
             fillLayer: fill("#3A3A3A", 0.3),
             fillLayerAlt: fill("#3A3A3A", 0.45),
@@ -272,17 +278,18 @@ export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken
             fillCardTertiary: fill("#FFFFFF", 0.07),
             fillSubtleHover: fill("#FFFFFF", 0.06),
             fillSubtlePressed: fill("#FFFFFF", 0.04),
+            fillSelected: fill("#FFFFFF", 0.14),
             fillLayerOnAcrylic: fill("#FFFFFF", 0.035),
             fillControl: fill("#FFFFFF", 0.06),
             fillControlHover: fill("#FFFFFF", 0.09),
             fillControlPressed: fill("#FFFFFF", 0.04),
-            strokeCard: fill("#000000", 0.1),
+            // WinUI strokes dark cards in black, which only shows on a tinted base.
+            strokeCard: fill("#FFFFFF", 0.07),
             strokeFlyout: fill("#000000", 0.2),
         };
     }
     return {
         ...shared,
-        fillBase: fill("#F3F3F3"),
         fillSolidBase: fill("#F3F3F3"),
         fillLayer: fill("#FFFFFF", 0.5),
         fillLayerAlt: fill("#FFFFFF", 0.7),
@@ -291,6 +298,7 @@ export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken
         fillCardTertiary: fill("#FFFFFF"),
         fillSubtleHover: fill("#000000", 0.037),
         fillSubtlePressed: fill("#000000", 0.024),
+        fillSelected: fill("#000000", 0.08),
         fillLayerOnAcrylic: fill("#FFFFFF", 0.25),
         fillControl: fill("#FFFFFF", 0.7),
         fillControlHover: fill("#F9F9F9", 0.5),
@@ -310,30 +318,30 @@ export function compositeFill(top: MaterialFill, bottom: string): string {
 
 const fillCss = ({ color, alpha }: MaterialFill) => (alpha === 1 ? color : rgba(color, alpha));
 
-/** Fills that let the base show through; reduced transparency flattens them onto the solid base. */
+/** Fills that let the base show through; reduced transparency flattens them onto the base. */
 const translucentFills: MaterialToken[] = [
     "fillLayer", "fillLayerAlt", "fillCard", "fillCardSecondary", "fillCardTertiary", "fillLayerOnAcrylic",
-    "fillControl", "fillControlHover", "fillControlPressed",
+    "fillControl", "fillControlHover", "fillControlPressed", "fillSelected",
 ];
 
 /**
  * The `:root` rule for one theme. Under `prefers-reduced-transparency` each
- * translucent fill becomes the colour it already shows over the solid base,
+ * translucent fill becomes the colour it already shows over the base,
  * so hierarchy is kept without anything showing through.
  */
 export function buildMaterialCss(mode: "light" | "dark"): string {
     const palette = getMaterialPalette(mode);
-    const base = palette.fillSolidBase.color;
+    const base = palette.fillBase.color;
     const declare = (entries: [MaterialToken, string][]) =>
         entries.map(([key, value]) => `${materialVariables[key]}:${value};`).join("");
     const all = declare((Object.keys(palette) as MaterialToken[]).map((key) => [key, fillCss(palette[key])]));
     const solid = declare([
         ...translucentFills.map((key): [MaterialToken, string] => [key, compositeFill(palette[key], base)]),
         ["acrylicLuminosity", palette.acrylicFallback.color],
-        ["acrylicPaneLuminosity", palette.acrylicFallback.color],
+        ["acrylicPaneLuminosity", base],
         ["acrylicTint", "transparent"],
     ]);
-    return `:root{${all}${acrylicFilterVariable}:${acrylicBackdropFilter(mode)};}@media (prefers-reduced-transparency: reduce){:root{${solid}}}`;
+    return `:root{${all}${acrylicFilterVariable}:${acrylicBackdropFilter(mode)};${chromeBaseOpacityVariable}:${acrylicRecipe[mode].chromeBaseOpacity};}@media (prefers-reduced-transparency: reduce){:root{${solid}${chromeBaseOpacityVariable}:1;}}`;
 }
 
 // Keep Fluent's distinct text, fill and interaction steps. Making all of them
@@ -343,11 +351,31 @@ export function buildMaterialCss(mode: "light" | "dark"): string {
 // Secondary text sits on UltraBlur rather than on flat grey, so it takes
 // WinUI's TextFillColorSecondary, which is stronger than Fluent web's step 3.
 export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "dark"): Theme {
+    const palette = getMaterialPalette(mode);
+    // Fluent web paints a hovered, pressed or selected element in flat grey. It
+    // keeps showing the surface below it here, a step lighter or darker.
+    const states = {
+        colorNeutralBackground1Hover: fillCss(palette.fillSubtleHover),
+        colorNeutralBackground1Pressed: fillCss(palette.fillSubtlePressed),
+        colorNeutralBackground1Selected: fillCss(palette.fillSelected),
+        colorSubtleBackgroundHover: fillCss(palette.fillSubtleHover),
+        colorSubtleBackgroundPressed: fillCss(palette.fillSubtlePressed),
+        colorSubtleBackgroundSelected: fillCss(palette.fillSelected),
+    };
     if (mode === "light") {
-        return { ...createLightTheme(brand), colorBrandForeground1: brand[70], colorNeutralForeground3: "#5C5C5C" };
+        return {
+            ...createLightTheme(brand),
+            ...states,
+            colorBrandForeground1: brand[70],
+            colorNeutralForeground3: "#5C5C5C",
+            colorNeutralBackground3: rgba("#000000", 0.04),
+            colorNeutralBackground4: rgba("#000000", 0.06),
+            colorNeutralBackground6: rgba("#000000", 0.09),
+        };
     }
     return {
         ...createDarkTheme(brand),
+        ...states,
         colorBrandForeground1: brand[130],
         colorBrandForeground2: brand[140],
         colorNeutralForeground3: "#C5C5C5",
@@ -360,39 +388,13 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
     };
 }
 
-/** The colours a user can choose from: an accent, and the UltraBlur a page without artwork of its own rests on. */
-export const themeColors = {
-    teal: {
-        label: "Teal",
-        swatch: discogeniusLogoColor.Teal,
-        brand: discogeniusTealTheme,
-        resting: { topLeft: "#24406B", topRight: "#1F5C84", bottomLeft: "#1C3558", bottomRight: "#17788C" },
-    },
-    blue: {
-        label: "Blue",
-        swatch: discogeniusLogoColor.Blue,
-        brand: discogeniusBlueTheme,
-        resting: { topLeft: "#2C3F86", topRight: "#2353CA", bottomLeft: "#28386B", bottomRight: "#3E4CA8" },
-    },
-    purple: {
-        label: "Purple",
-        swatch: discogeniusLogoColor.Purple,
-        brand: discogeniusPurpleTheme,
-        resting: { topLeft: "#4B3480", topRight: "#6B35A8", bottomLeft: "#3A2F66", bottomRight: "#7E3C8C" },
-    },
-    orange: {
-        label: "Orange",
-        swatch: discogeniusLogoColor.Orange,
-        brand: discogeniusOrangeTheme,
-        resting: { topLeft: "#6B3B2E", topRight: "#8F4A2A", bottomLeft: "#57342F", bottomRight: "#A8502E" },
-    },
-    grey: {
-        label: "Grey",
-        swatch: "#7A7A7A",
-        brand: discogeniusTealTheme,
-        resting: { topLeft: "#5E6063", topRight: "#6A6D70", bottomLeft: "#55575A", bottomRight: "#626567" },
-    },
-} as const satisfies Record<string, { label: string; swatch: string; brand: BrandVariants; resting: UltraBlurColors }>;
+/** The accent colours a user can choose from: those of the logo. */
+export const accentColors = {
+    orange: { label: "Orange", swatch: discogeniusLogoColor.Orange, brand: discogeniusOrangeTheme },
+    purple: { label: "Purple", swatch: discogeniusLogoColor.Purple, brand: discogeniusPurpleTheme },
+    blue: { label: "Blue", swatch: discogeniusLogoColor.Blue, brand: discogeniusBlueTheme },
+    teal: { label: "Teal", swatch: discogeniusLogoColor.Teal, brand: discogeniusTealTheme },
+} as const satisfies Record<string, { label: string; swatch: string; brand: BrandVariants }>;
 
-export type ThemeColor = keyof typeof themeColors;
-export const defaultThemeColor: ThemeColor = "teal";
+export type AccentColor = keyof typeof accentColors;
+export const defaultAccentColor: AccentColor = "orange";

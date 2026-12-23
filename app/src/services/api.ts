@@ -932,7 +932,7 @@ class ApiClient {
   }
 
   async addAlbum(albumId: string, options?: { slot?: 'stereo' | 'spatial' }) {
-    return this.request(`/v1/album`, {
+    return this.request<{ commandIds: number[] }>(`/v1/album`, {
       method: 'POST',
       body: JSON.stringify({ id: albumId, slot: options?.slot }),
     });

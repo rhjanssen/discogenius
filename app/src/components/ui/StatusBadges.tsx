@@ -30,7 +30,7 @@ export const DownloadedBadge: React.FC<{ className?: string }> = ({ className })
 );
 
 export const NotScannedBadge: React.FC<{ className?: string }> = ({ className }) => (
-    <Badge appearance="outline" color="warning" size="small" className={className}>
-        Not Scanned
+    <Badge appearance="tint" color="warning" size="small" className={className}>
+        Not scanned
     </Badge>
 );

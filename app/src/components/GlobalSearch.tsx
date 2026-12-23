@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
+import React, { Fragment, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
     useId,
@@ -37,11 +37,12 @@ import { ErrorState } from "@/components/ui/ContentState";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { api } from "@/services/api";
+import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useToast } from "@/hooks/useToast";
 import { navigateToAlbum, navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { navigateToVideo } from "@/utils/videoNavigation";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
-import { OPEN_SEARCH_EVENT, dispatchActivityRefresh, dispatchLibraryUpdated } from "@/utils/appEvents";
+import { OPEN_SEARCH_EVENT } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 import { acrylicTransientAttribute } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
@@ -425,6 +426,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
     const navigate = useNavigate();
     const location = useLocation();
     const { toast } = useToast();
+    const { downloadingAlbums, downloadAlbum } = useAlbumDownload();
     const { addToQueue } = useQueueStatus();
     const searchActivityLabel = "Searching library...";
 
@@ -608,19 +610,13 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
     const handleDownloadItem = async (item: SearchResultItem, e: React.MouseEvent) => {
         e.stopPropagation();
 
+        if (item.type === "album") {
+            await downloadAlbum(item.providerId, item.name);
+            return;
+        }
+
         setDownloadingItems(prev => new Set(prev).add(item.providerId));
         try {
-            if (item.type === 'album') {
-                await api.addAlbum(item.providerId);
-                toast({
-                    title: "Added to queue",
-                    description: `${item.name} will be downloaded shortly`,
-                });
-                dispatchLibraryUpdated();
-                dispatchActivityRefresh();
-                return;
-            }
-
             await addToQueue(null, item.type, item.providerId, {
                 successTitle: "Added to queue",
                 successDescription: `${item.name} will be downloaded shortly`,
@@ -752,7 +748,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
     };
 
     const renderDetailedRow = (item: SearchResultItem) => {
-        const isDownloading = downloadingItems.has(item.providerId);
+        const isDownloading = downloadingItems.has(item.providerId) || downloadingAlbums.has(item.providerId);
         const isVideo = item.type === 'video';
         const canDownload = item.type === 'track' || item.type === 'album' || item.type === 'video';
         const downloadDisabled = isDownloading;
@@ -859,11 +855,16 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
             );
         }
 
-        // Top Results Logic: Pick 1 best match
-        let topItem: SearchResultItem | undefined;
-        if (activeTab === 'top') {
-            topItem = searchResults.artists[0] || searchResults.albums[0] || searchResults.tracks[0] || searchResults.videos[0];
-        }
+        const { topResult } = searchResults;
+        const topSections = [
+            { title: "Albums", items: searchResults.albums },
+            { title: "Tracks", items: searchResults.tracks },
+            { title: "Artists", items: searchResults.artists },
+            { title: "Videos", items: searchResults.videos },
+        ].map(({ title, items }) => ({
+            title,
+            items: items.filter((item) => item !== topResult).slice(0, 3),
+        })).filter(({ items }) => items.length > 0);
 
         return (
             <div className={styles.scrollableContent}>
@@ -879,18 +880,17 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                     </div>
                 )}
 
-                {activeTab === 'top' && topItem && (
+                {activeTab === 'top' && topResult && (
                     <div className={styles.listContainer}>
                         <Subtitle2 className={styles.sectionTitle}>Top result</Subtitle2>
-                        {renderDetailedRow(topItem)}
-                        <div className={styles.sectionSpacer} />
-
-                        {searchResults.tracks.length > 0 && (
-                            <>
-                                <Subtitle2 className={styles.sectionTitle}>Tracks</Subtitle2>
-                                {searchResults.tracks.slice(0, 3).map(renderDetailedRow)}
-                            </>
-                        )}
+                        {renderDetailedRow(topResult)}
+                        {topSections.map(({ title, items }) => (
+                            <Fragment key={title}>
+                                <div className={styles.sectionSpacer} />
+                                <Subtitle2 className={styles.sectionTitle}>{title}</Subtitle2>
+                                {items.map(renderDetailedRow)}
+                            </Fragment>
+                        ))}
                     </div>
                 )}
 
@@ -963,13 +963,6 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
         }
     };
 
-    const getTopResult = () => (
-        searchResults.artists[0]
-        || searchResults.albums[0]
-        || searchResults.tracks[0]
-        || searchResults.videos[0]
-    );
-
     return (
         <div ref={searchRef} className={styles.container}>
             <SearchBox
@@ -994,9 +987,8 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                     }
                     if (e.key === 'Enter') {
                         if (!searchQuery.trim()) return;
-                        const topResult = getTopResult();
-                        if (topResult) {
-                            void handleItemClick(topResult);
+                        if (searchResults.topResult) {
+                            void handleItemClick(searchResults.topResult);
                             return;
                         }
                         search(searchQuery.trim());

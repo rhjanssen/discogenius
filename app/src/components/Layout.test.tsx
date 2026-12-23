@@ -80,10 +80,11 @@ describe("Layout shell", () => {
     window.history.replaceState(null, "");
   });
 
-  it("owns the single UltraBlurBackground and renders the inline pane at expanded width", () => {
+  it("shows one base behind the page and the same one in the header, and renders the inline pane at expanded width", () => {
     renderLayout();
 
-    expect(screen.getAllByTestId("ultrablur-background")).toHaveLength(1);
+    const bases = screen.getAllByTestId("ultrablur-background");
+    expect(bases.map((base) => screen.getByRole("banner").contains(base))).toEqual([false, true]);
     expect(screen.getByTestId("global-search")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
     expect(screen.getByText("Unmapped files")).toBeTruthy();

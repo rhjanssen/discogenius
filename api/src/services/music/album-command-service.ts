@@ -100,16 +100,20 @@ export class AlbumCommandService {
         return { success: true };
     }
 
+    /** Search and Discover list albums the catalogue does not hold yet. */
+    private static async ensureListedAlbumInCatalog(albumId: string): Promise<void> {
+        if (isMusicBrainzMbid(albumId) && !this.releaseGroupExists(albumId)) {
+            await ensureAlbumInCatalog(albumId);
+        }
+    }
+
     /** Set release-group wanted state in the Libraries the caller named. */
     static async setAlbumMonitored(
         albumId: string,
         monitored: boolean,
         scope: AlbumLibraryScope,
     ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
-        // Search and Discover list albums the catalogue does not hold yet.
-        if (monitored && isMusicBrainzMbid(albumId) && !this.releaseGroupExists(albumId)) {
-            await ensureAlbumInCatalog(albumId);
-        }
+        if (monitored) await this.ensureListedAlbumInCatalog(albumId);
         if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope), "route:v1:album")) {
             invalidateReleaseGroupDownloadStatus(albumId);
             return { success: true, albumId, monitored };
@@ -120,6 +124,7 @@ export class AlbumCommandService {
 
     /** Mark a release group wanted and queue its selected provider offer. */
     static async addAlbum(albumId: string, shouldDownload: boolean, requestedSlot?: string | null): Promise<{ success: boolean; albumId?: string; commandId?: number | null; commandIds?: number[]; status?: number; message?: string }> {
+        await this.ensureListedAlbumInCatalog(albumId);
         return withSqliteWriteGate(() => db.transaction(() => this.addAlbumWithinTransaction(albumId, shouldDownload, requestedSlot))(), "album:add");
     }
 
@@ -152,22 +157,13 @@ export class AlbumCommandService {
             requestedSlot ?? null,
             requestedSlot ?? null,
         ) as Array<{ id: number }>).map(({ id }) => id);
-        if (shouldDownload && normalizedPlanIds.length === 0) {
-            return {
-                success: false,
-                status: 409,
-                message: requestedSlot
-                    ? `No current acquisition plan exists for the ${requestedSlot} library.`
-                    : "No current acquisition plan exists for this release group. Connect a provider and refresh the artist before downloading.",
-            };
-        }
+        // Without a plan nothing is queued here: the intake of the chosen album finds one.
         const commandIds: number[] = [];
         if (shouldDownload) {
             for (const planId of normalizedPlanIds) {
                 const queued = queueAcquisitionPlan(db, planId);
                 if (queued.commandId != null) commandIds.push(queued.commandId);
             }
-            return { success: true, albumId, commandId: commandIds[0] ?? null, commandIds };
         }
 
         return { success: true, albumId, commandId: commandIds[0] ?? null, commandIds };

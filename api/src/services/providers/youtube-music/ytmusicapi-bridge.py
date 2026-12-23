@@ -18,6 +18,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterable
 
 from ytmusicapi import YTMusic
@@ -333,31 +334,23 @@ def enrich_videos(api: YTMusic, videos: list[dict[str, Any]]) -> list[dict[str, 
                         pass
                 if details.get("title") and not video.get("title"):
                     video["title"] = details["title"]
-        # oEmbed is cheap and restores lyric/live cut labels YTM strips — run for
-        # every artist-video row, not only the song-enrich cap.
-        try:
-            apply_oembed_title(video)
-        except Exception:
-            pass
+    # oEmbed restores lyric/live cut labels YTM strips. A channel can hold hundreds
+    # of videos, one request each, and the bridge has to answer within its timeout.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(apply_oembed_title, videos))
     return videos
 
 
 def get_artist_videos(api: YTMusic, artist_id: str) -> list[dict[str, Any]]:
     artist = api.get_artist(artist_id)
     section = artist.get("videos") if isinstance(artist, dict) else None
-    videos = section_results(section)
-    if videos:
-        return enrich_videos(api, videos)
     if isinstance(section, dict) and section.get("browseId"):
-        playlist_id = str(section["browseId"])
-        if playlist_id.startswith("VL"):
-            playlist_id = playlist_id[2:]
-        playlist = api.get_playlist(playlist_id, limit=None)
-        return enrich_videos(
-            api,
-            section_results(playlist.get("tracks") if isinstance(playlist, dict) else None),
-        )
-    return []
+        playlist_id = str(section["browseId"]).removeprefix("VL")
+        videos = section_results(api.get_playlist(playlist_id, limit=None).get("tracks"))
+    else:
+        # The artist page itself previews ten at most and links the full list.
+        videos = section_results(section)
+    return enrich_videos(api, videos)
 
 
 def artist_entries(items: Iterable[Any]) -> list[dict[str, Any]]:

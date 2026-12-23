@@ -218,7 +218,7 @@ function getCanonicalVideoSelectSql(whereClause: string): string {
         CAST(ROUND(provider_item.duration_ms / 1000.0) AS INT),
         0
       ) AS duration,
-      COALESCE(recording.release_date, provider_item.release_date) AS release_date,
+      CAST(COALESCE(recording.release_date, provider_item.release_date) AS TEXT) AS release_date,
       provider_item.version AS version,
       recording.video_variant AS video_variant,
       provider_item.explicit AS explicit,
@@ -652,7 +652,7 @@ function associatedVideoSelectSql(input: {
       CAST(video.id AS TEXT) AS id,
       ${videoDisplayTitleSql("video", "pi")} AS title,
       video.video_variant AS video_variant,
-      video.release_date AS release_date,
+      CAST(video.release_date AS TEXT) AS release_date,
       ${monitoredVideoPredicate("video.id")} AS monitored,
       ${manuallySelectedVideoPredicate("video.id")} AS monitored_lock,
       CASE WHEN pi.explicit IS NULL THEN NULL ELSE pi.explicit END AS explicit,
@@ -941,11 +941,7 @@ function getVideoProviderOffers(recordingId: string): VideoProviderOfferContract
     let connected = false;
     try {
       const provider = streamingProviderManager.getStreamingProvider(row.provider);
-      const requiresConnection = provider.manifest?.auth.mediaAccessRequiresConnection
-        ?? provider.manifest?.auth.kind !== "none";
-      connected = !requiresConnection
-        || typeof provider.isAuthenticated !== "function"
-        || provider.isAuthenticated();
+      connected = streamingProviderManager.canAccessMedia(row.provider);
       canPreview = connected && provider.capabilities.videoPreviews;
       canDownload = connected && provider.capabilities.videoDownloads;
     } catch {

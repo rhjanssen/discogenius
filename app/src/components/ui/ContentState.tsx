@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 import { Card, Text, Title3, Body1, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ErrorCircle48Color } from "@fluentui/react-icons";
+import { materialTokens } from "@/theme/theme";
 
 interface ContentStateProps {
   children?: ReactNode;
@@ -45,9 +46,8 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalM,
     padding: tokens.spacingHorizontalXL,
     textAlign: "center",
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    boxShadow: tokens.shadow16,
+    backgroundColor: materialTokens.fillCard,
+    border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
     borderRadius: tokens.borderRadiusLarge,
     boxSizing: "border-box",
   },

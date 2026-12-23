@@ -3,33 +3,33 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 
+const setting = vi.hoisted(() => ({ artworkColors: "pages" }));
+
 vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({
   renderUltraBlurDataUrl: (colors: UltraBlurColors) => `data:image/png;bake=${colors.topLeft}`,
 }));
 
 vi.mock("@/providers/themeContext", () => {
   const setBrandKeyColor = () => undefined;
-  return { useTheme: () => ({ isDarkMode: false, setBrandKeyColor }) };
+  return { useTheme: () => ({ isDarkMode: false, artworkColors: setting.artworkColors, setBrandKeyColor }) };
 });
 
 import { UltraBlurProvider } from "@/providers/UltraBlurProvider";
-import { themeColors } from "@/theme/theme";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
 import { seedUltraBlurColorCache } from "@/ultrablur/useUltraBlur";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
-import { ULTRABLUR_FADE_MS, useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
+import { ULTRABLUR_FADE_MS } from "@/ultrablur/useUltraBlurLayers";
 
 const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
 const artistCover = "/media-cover/Artists/1/poster.jpg";
 const albumCover = "/media-cover/Albums/2/cover.jpg";
-const restingBake = `data:image/png;bake=${themeColors.teal.resting.topLeft}`;
 const artistBake = "data:image/png;bake=#112233";
 const albumBake = "data:image/png;bake=#445566";
 
 function Shell() {
-  const { colors } = useUltraBlurContext();
-  return <UltraBlurBackground layers={useUltraBlurLayers(colors ?? themeColors.teal.resting, false)} />;
+  play = useUltraBlurContext().setPlayingArtwork;
+  return <UltraBlurBackground />;
 }
 
 function ArtworkPage({ cover }: { cover: string | null | undefined }) {
@@ -37,6 +37,7 @@ function ArtworkPage({ cover }: { cover: string | null | undefined }) {
   return null;
 }
 
+let play: (cover?: string) => void;
 let navigate: NavigateFunction;
 function NavigateHandle() {
   navigate = useNavigate();
@@ -91,6 +92,7 @@ function mockReducedMotion(reduce: boolean) {
 
 describe("UltraBlur ambience", () => {
   beforeEach(() => {
+    setting.artworkColors = "pages";
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
     mockReducedMotion(false);
     seedUltraBlurColorCache(artistCover, uniform("#112233"));
@@ -103,23 +105,54 @@ describe("UltraBlur ambience", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the resting palette from the first paint on a page without artwork", () => {
+  it("leaves the plain base on a page without artwork, also while music plays", () => {
     renderApp("/library");
-    expect(layers()).toEqual([[restingBake, "1"]]);
+    act(() => play(albumCover));
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([]);
+  });
+
+  it("takes no colours at all when that is switched off", () => {
+    setting.artworkColors = "off";
+    renderApp("/artist");
+    act(() => play(albumCover));
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([]);
+  });
+
+  it("with the player: what is playing colours other pages, a page with artwork keeps its own", () => {
+    setting.artworkColors = "player";
+    renderApp("/library");
+    act(() => play(albumCover));
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([[albumBake, "1"]]);
+
+    go("/artist");
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([[artistBake, "1"]]);
+
+    go("/library");
+    act(() => play(undefined));
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([]);
   });
 
   it("crossfades from one palette to the next without anything in between", () => {
-    renderApp("/library");
-    let current = restingBake;
-    for (const [path, bake] of [["/artist", artistBake], ["/album", albumBake], ["/settings", restingBake]]) {
-      go(path);
-      expect(layers()).toEqual([[current, "1"], [bake, "0"]]);
-      advance(40);
-      expect(layers()).toEqual([[current, "1"], [bake, "1"]]);
-      advance(ULTRABLUR_FADE_MS + 100);
-      expect(layers()).toEqual([[bake, "1"]]);
-      current = bake;
-    }
+    renderApp("/artist");
+    expect(layers()).toEqual([[artistBake, "0"]]);
+    advance(ULTRABLUR_FADE_MS + 100);
+
+    go("/album");
+    expect(layers()).toEqual([[artistBake, "1"], [albumBake, "0"]]);
+    advance(40);
+    expect(layers()).toEqual([[artistBake, "1"], [albumBake, "1"]]);
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([[albumBake, "1"]]);
+
+    go("/settings");
+    expect(layers()).toEqual([[albumBake, "0"]]);
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([]);
   });
 
   it("holds the previous artwork while the next artwork page loads, but never reuses it after a page without", () => {
@@ -134,16 +167,16 @@ describe("UltraBlur ambience", () => {
     advance(ULTRABLUR_FADE_MS + 100);
     go("/album-loading");
     advance(ULTRABLUR_FADE_MS + 100);
-    expect(layers()).toEqual([[restingBake, "1"]]);
+    expect(layers()).toEqual([]);
   });
 
-  it("goes to the resting palette when an artwork page has no artwork", () => {
+  it("goes to the plain base when an artwork page has no artwork", () => {
     renderApp("/artist");
     advance(ULTRABLUR_FADE_MS + 100);
 
     go("/album-no-cover");
     advance(ULTRABLUR_FADE_MS + 100);
-    expect(layers()).toEqual([[restingBake, "1"]]);
+    expect(layers()).toEqual([]);
   });
 
   it("swaps instantly under prefers-reduced-motion", () => {
@@ -155,6 +188,6 @@ describe("UltraBlur ambience", () => {
     go("/album");
     expect(layers()).toEqual([[albumBake, "1"]]);
     go("/library");
-    expect(layers()).toEqual([[restingBake, "1"]]);
+    expect(layers()).toEqual([]);
   });
 });

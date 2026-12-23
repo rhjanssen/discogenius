@@ -48,6 +48,7 @@ import {
 import { api, isNotFoundError, type ArtistPolicy } from "@/services/api";
 import { NotFoundState } from "@/components/ui/NotFoundState";
 import { useArtistPage } from "@/hooks/useArtistPage";
+import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import type { TrackListItem } from "@/types/track-list";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
@@ -225,6 +226,7 @@ const ArtistPage = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { downloadAlbum } = useAlbumDownload();
   const { downloadingTracks, handleDownloadTrack } = useTrackQueueActions();
 
   // State
@@ -626,8 +628,8 @@ const ArtistPage = () => {
 
   const handleDownloadAlbumRow = useCallback(async (e: React.MouseEvent, album: any) => {
     e.stopPropagation();
-    await api.addAlbum(String(album.id));
-  }, []);
+    await downloadAlbum(String(album.id), album.title);
+  }, [downloadAlbum]);
 
   const renderAlbumRowActions = useCallback((album: any) => {
     const isLocked = Boolean(album.monitored_lock);

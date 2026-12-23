@@ -3,6 +3,7 @@ import { Button, Badge, Overflow, OverflowItem, makeStyles, mergeClasses, tokens
 import { ActionOverflowMenu } from "@/components/overflow/ActionOverflowMenu";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { collectionActionSurfacePadding, visuallyHiddenStyle } from "@/components/ui/sharedLayoutStyles";
+import { materialTokens } from "@/theme/theme";
 
 export interface LibrarySelectionAction {
   key: string;
@@ -32,9 +33,9 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     flexWrap: "nowrap",
     padding: collectionActionSurfacePadding,
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: materialTokens.fillCard,
     borderRadius: tokens.borderRadiusLarge,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
     "@media (min-width: 600px)": {
       gap: tokens.spacingHorizontalM,
     },
