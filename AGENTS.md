@@ -30,12 +30,13 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   Check them first when copying an approach; never import from them. When
   comparing our behaviour, code or UI against reference apps, look at every
   `.ref_*` clone, not just a few (most relevant: Lidarr, Aurral, Picard and
-  Jellyfin; Kodi and Tidarr can help for specific aspects). If a clone is
+  Jellyfin; Sonarr's v5 interface for responsive layout, translated to Fluent UI;
+  Kodi and Tidarr can help for specific aspects). If a clone is
   missing, say so in your report:
   `.ref_apple-music-downloader`,
   `.ref_arr_scripts`, `.ref_aurral`, `.ref_fluentui`, `.ref_immich`, `.ref_jellyfin`,
   `.ref_kodi`, `.ref_lidarr`, `.ref_musicbrainz-docker`, `.ref_picard`,
-  `.ref_qbittorrent`, `.ref_tidarr`, `.ref_tiddl`, `.ref_yt-dlp`.
+  `.ref_qbittorrent`, `.ref_sonarr`, `.ref_tidarr`, `.ref_tiddl`, `.ref_yt-dlp`.
 - `docs/LIDARR_STRUCTURE_ALIGNMENT.md` is a historical folder-mapping reference.
 
 ## How to work (every change)
@@ -298,6 +299,8 @@ from. Same reason `foreign_release_id` keeps its name.
   `TrackFiles.id` it produced; callers never re-find rows by `provider_id`, and
   never position-match two lists. Missing or ambiguous identity is an error.
 - Never assume one selected edition per album.
+- `AcquisitionPlans` holds the plan that runs. Alternatives are computed
+  (`AcquisitionPlanningService.evaluate`), never stored.
 - Every acquisition plan is mono-provider. A composite may use several editions from one provider, never TIDAL plus Deezer (or any other cross-provider mix). A per-track fallback inside an album download stays on the command provider. A whole-album fallback switches the provider and remaps every offer.
 - **MusicBrainz / the configured catalog provider is the source of truth for
   audio.** Video recordings are catalog identity with a MusicBrainz `mbid`
