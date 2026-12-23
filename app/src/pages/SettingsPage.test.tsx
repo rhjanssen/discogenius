@@ -69,7 +69,7 @@ it("shows what would be deleted before it starts removing unmonitored files", as
   const save = vi.spyOn(api, "updateMonitoringConfig").mockResolvedValue({} as never);
   renderSettings("/settings/monitoring");
   fireEvent.click(await screen.findByRole("switch", { name: "Remove unmonitored files" }));
-  expect(await screen.findByText(/3 files in 2 folders would be removed, 3\.0 MB in total\. They are deleted at once/)).toBeInTheDocument();
+  expect(await screen.findByText(/3 files in 2 folders would be removed with their covers and lyrics, 3\.0 MB in total\. They are deleted at once/)).toBeInTheDocument();
   expect(screen.getByText("/music/Hits")).toBeInTheDocument();
   expect(screen.getByText("And 1 more folder.")).toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
