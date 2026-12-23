@@ -77,16 +77,22 @@ export class LibraryCleanupJournal {
         const roots = [{key:"music",path:path.resolve(Config.getMusicPath())},
             {key:"spatial",path:path.resolve(Config.getSpatialPath())},{key:"videos",path:path.resolve(Config.getVideoPath())}];
         const index = roots.findIndex(entry => entry.path === root);
-        if (!command || command.name !== "RescanFolders" || command.status !== "completed" || body?.artistId
-            || body?.artistIds?.length || !work?.cleanupDone || work.cursor !== work.artistIds.length
-            || work.configRevision !== scanConfigRevision() || (body?.addNewArtists && !work.discovery)
-            || !inventory?.complete || inventory.pending.length || inventory.current || inventory.missingRoots.length
-            || JSON.stringify(inventory.roots) !== JSON.stringify(roots) || index < 0
-            || !inventory.rootIdentities || inventory.rootIdentities.length !== roots.length
-            || inventory.rootIdentities.some(witness => !witness)) throw new Error("Cleanup requires a complete current library inventory");
+        const refuse = (reason: string) => new Error(`${reason} Run Scan Library Files again.`);
+        if (!command || command.name !== "RescanFolders" || body?.artistId || body?.artistIds?.length) {
+            throw refuse("Cleanup needs a scan of the whole library.");
+        }
+        if (command.status !== "completed" || !work?.cleanupDone || work.cursor !== work.artistIds.length
+            || (body?.addNewArtists && !work.discovery) || !inventory?.complete || inventory.pending.length || inventory.current) {
+            throw refuse("The library scan did not finish.");
+        }
+        if (work.configRevision !== scanConfigRevision() || JSON.stringify(inventory.roots) !== JSON.stringify(roots) || index < 0) {
+            throw refuse("Library folders or metadata settings changed since the last library scan.");
+        }
+        if (!inventory.rootIdentities?.[index]) throw refuse(`The library folder ${root} was not available during the last scan.`);
         roots.forEach((entry,i) => {
-            if (JSON.stringify(rootIdentity(entry.path)) !== JSON.stringify(inventory.rootIdentities![i])) {
-                throw new Error("Cleanup root was replaced after inventory");
+            const scanned = inventory.rootIdentities![i];
+            if (scanned && JSON.stringify(rootIdentity(entry.path)) !== JSON.stringify(scanned)) {
+                throw refuse(`The library folder ${entry.path} was replaced after the last scan.`);
             }
         });
         return JSON.stringify(rootIdentity(root));
@@ -100,7 +106,8 @@ export class LibraryCleanupJournal {
         const reviewed = review(source);
         if (options.discardReviewId !== undefined && (!Number.isSafeInteger(options.discardReviewId) || options.discardReviewId < 1
             || reviewed?.id !== options.discardReviewId)) throw new Error("Explicit review disposition does not match the file");
-        if (options.discardReviewId === undefined && SUPPORTED_IMPORT_EXTENSIONS.has(path.extname(source).toLowerCase())) {
+        if (options.discardReviewId === undefined && SUPPORTED_IMPORT_EXTENSIONS.has(path.extname(source).toLowerCase())
+            && fs.lstatSync(source).size > 0) {
             throw new Error("Applicable media must be identified or registered for review before cleanup");
         }
         const id = randomUUID();

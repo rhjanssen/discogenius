@@ -241,3 +241,15 @@ test("symlinks outside a root are not traversed", async t => {
         assert.equal(fs.existsSync(file), true);
     } finally { fs.rmSync(outside, { recursive: true, force: true }); }
 });
+
+test("an empty media file is a leftover to clean up, not a file to review", async () => {
+    const empty = path.join(root, "Artist", "11 - Rattler.flac");
+    fs.mkdirSync(path.dirname(empty)); fs.writeFileSync(empty, "");
+    database.db.prepare(`INSERT INTO UnmappedFiles (file_path,relative_path,filename,extension,library_root,file_size)
+        VALUES (?, 'Artist/11 - Rattler.flac', '11 - Rattler.flac', 'flac', 'music', 0)`).run(empty);
+    const result = await finish();
+    assert.equal(result.reviewFiles, 0);
+    assert.deepEqual(database.db.prepare("SELECT file_path FROM UnmappedFiles").all(), []);
+    assert.deepEqual(database.db.prepare("SELECT file_path, reason FROM LibraryCleanupCandidates").all(),
+        [{ file_path: empty, reason: "unowned" }]);
+});
