@@ -3,16 +3,16 @@ import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProviderContext, type ThemeProviderState } from "@/providers/themeContext";
-import { themeColors } from "@/theme/theme";
 import { QualityBadge } from "./QualityBadge";
 
 const LIGHT_THEME = {
   theme: "light",
   setTheme: () => undefined,
   isDarkMode: false,
-  themeColor: "teal",
-  setThemeColor: () => undefined,
-  restingColors: themeColors.teal.resting,
+  accentColor: "orange",
+  setAccentColor: () => undefined,
+  artworkColors: "pages",
+  setArtworkColors: () => undefined,
   brandKeyColor: null,
   setBrandKeyColor: () => undefined,
 } satisfies ThemeProviderState;

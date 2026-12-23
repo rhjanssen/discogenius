@@ -37,9 +37,10 @@ import {
 import { useToast } from "@/hooks/useToast";
 import { useTheme } from "@/providers/themeContext";
 import { cardSecondarySurfaceStyles, cardSurfaceStyles } from "@/theme/materials";
-import { createDiscogeniusTheme, themeColors } from "@/theme/theme";
+import { createDiscogeniusTheme, accentColors } from "@/theme/theme";
 import type { AuthStatusContract } from "@contracts/auth";
 import { ProviderMark } from "@/components/ui/ProviderMark";
+import { materialTokens } from "@/theme/theme";
 
 const Door24 = bundleIcon(Door24Filled, Door24Regular);
 const Open24 = bundleIcon(Open24Filled, Open24Regular);
@@ -192,7 +193,7 @@ const useStyles = makeStyles({
     width: '100%',
   },
   codeDisplay: {
-    backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 52%, transparent)',
+    backgroundColor: materialTokens.fillCard,
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorBrandBackground) 58%, transparent)`,
     borderRadius: tokens.borderRadiusLarge,
     padding: tokens.spacingVerticalL,
@@ -280,17 +281,17 @@ const useStyles = makeStyles({
     paddingRight: tokens.spacingHorizontalL,
   },
   providerButton: {
-    backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 50%, transparent)',
+    backgroundColor: materialTokens.fillControl,
     color: tokens.colorNeutralForeground1,
     border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
     boxShadow: tokens.shadow2,
     transition: 'background-color 0.2s',
     '&:hover': {
-      backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1Hover) 80%, transparent)',
+      backgroundColor: materialTokens.fillControlHover,
       color: tokens.colorNeutralForeground1,
     },
     '&:disabled': {
-      backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 30%, transparent)',
+      backgroundColor: materialTokens.fillCardSecondary,
       border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 30%, transparent)`,
       color: tokens.colorNeutralForegroundDisabled,
       opacity: 1,
@@ -442,7 +443,7 @@ const Auth = () => {
   } | null;
   const isAddingProvider = authNavigationState?.mode === "add-provider";
   const { toast } = useToast();
-  const { theme, setTheme, themeColor, isDarkMode } = useTheme();
+  const { theme, setTheme, accentColor, isDarkMode } = useTheme();
 
   const isLikelyNavigationAbort = (error: any) => {
     const failedFetch = String(error?.message || '').includes('Failed to fetch');
@@ -610,7 +611,7 @@ const Auth = () => {
     }
 
     try {
-      const popupTheme = createDiscogeniusTheme(themeColors[themeColor].brand, isDarkMode ? "dark" : "light");
+      const popupTheme = createDiscogeniusTheme(accentColors[accentColor].brand, isDarkMode ? "dark" : "light");
       popup.document.title = "Discogenius TIDAL Login";
       const styleEl = popup.document.createElement("style");
       styleEl.textContent = `

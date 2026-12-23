@@ -36,6 +36,7 @@ import type {
     PathConfigContract,
     PathSettingsContract,
 } from "@contracts/config";
+import { materialTokens } from "@/theme/theme";
 
 const Dismiss24 = bundleIcon(Dismiss24Filled, Dismiss24Regular);
 
@@ -356,9 +357,9 @@ const useStyles = makeStyles({
         cursor: "pointer",
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: tokens.colorNeutralBackground1,
+        backgroundColor: materialTokens.fillControl,
         "&:hover": {
-            backgroundColor: tokens.colorNeutralBackground1Hover,
+            backgroundColor: materialTokens.fillControlHover,
         },
     },
     tokenCode: {

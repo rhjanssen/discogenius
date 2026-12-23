@@ -941,11 +941,7 @@ function getVideoProviderOffers(recordingId: string): VideoProviderOfferContract
     let connected = false;
     try {
       const provider = streamingProviderManager.getStreamingProvider(row.provider);
-      const requiresConnection = provider.manifest?.auth.mediaAccessRequiresConnection
-        ?? provider.manifest?.auth.kind !== "none";
-      connected = !requiresConnection
-        || typeof provider.isAuthenticated !== "function"
-        || provider.isAuthenticated();
+      connected = streamingProviderManager.canAccessMedia(row.provider);
       canPreview = connected && provider.capabilities.videoPreviews;
       canDownload = connected && provider.capabilities.videoDownloads;
     } catch {

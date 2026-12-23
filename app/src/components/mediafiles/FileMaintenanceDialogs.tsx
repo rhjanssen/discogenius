@@ -32,6 +32,7 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import { useSelectableCollection } from "@/hooks/useSelectableCollection";
+import { materialTokens } from "@/theme/theme";
 
 const ArrowRight16 = bundleIcon(ArrowRight16Filled, ArrowRight16Regular);
 const ArrowSortDownLines24 = bundleIcon(ArrowSortDownLines24Filled, ArrowSortDownLines24Regular);
@@ -108,11 +109,11 @@ const useStyles = makeStyles({
     alignItems: "start",
     padding: tokens.spacingVerticalM,
     borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+    backgroundColor: materialTokens.fillCard,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     transition: "background-color 0.15s ease",
     "&:hover": {
-      backgroundColor: tokens.colorNeutralBackgroundAlpha,
+      backgroundColor: materialTokens.fillCardTertiary,
     },
     "@media (max-width: 640px)": {
       gap: tokens.spacingHorizontalS,
@@ -181,7 +182,7 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase100,
     padding: "1px 6px",
     borderRadius: tokens.borderRadiusSmall,
-    backgroundColor: tokens.colorNeutralBackgroundAlpha,
+    backgroundColor: materialTokens.fillCardSecondary,
     border: `1px dashed ${tokens.colorNeutralStroke2}`,
   },
   tagChangeRow: {
@@ -212,7 +213,7 @@ const useStyles = makeStyles({
       flexDirection: "column",
       alignItems: "stretch",
       gap: tokens.spacingVerticalXXS,
-      backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+      backgroundColor: materialTokens.fillCard,
       padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
       borderRadius: tokens.borderRadiusSmall,
       border: `1px solid ${tokens.colorNeutralStroke2}`,

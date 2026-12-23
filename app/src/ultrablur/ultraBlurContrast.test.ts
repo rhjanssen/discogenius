@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acrylicRecipe, createDiscogeniusTheme, getMaterialPalette, themeColors, type MaterialFill } from "@/theme/theme";
+import { acrylicRecipe, createDiscogeniusTheme, getMaterialPalette, accentColors, type MaterialFill } from "@/theme/theme";
 import { acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
 import type { UltraBlurColors } from "@/ultrablur/colors";
@@ -34,18 +34,17 @@ function over(top: RGB, alpha: number, bottom: RGB): RGB {
 const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
 
 // Extreme artwork: blown-out white, crushed black, saturated primaries and
-// yellow (the brightest hue), plus mixed corners, and what the theme colours rest on.
+// yellow (the brightest hue), plus mixed corners.
 const palettes: Record<string, UltraBlurColors> = {
   white: uniform("#ffffff"),
   black: uniform("#000000"),
   yellow: uniform("#ffff00"),
   red: uniform("#ff0000"),
   blue: uniform("#0000ff"),
-  ...Object.fromEntries(Object.entries(themeColors).map(([color, { resting }]) => [`resting ${color}`, resting])),
   mixed: { topLeft: "#ffffff", topRight: "#000000", bottomLeft: "#ffff00", bottomRight: "#00ffff" },
 };
 
-const themes = Object.entries(themeColors).flatMap(([accent, { brand }]) =>
+const themes = Object.entries(accentColors).flatMap(([accent, { brand }]) =>
   (["light", "dark"] as const).map((mode) => ({ accent, mode, theme: createDiscogeniusTheme(brand, mode) })));
 
 function worstContrast(textHex: string, backgrounds: RGB[]): number {
@@ -156,9 +155,13 @@ function blurredAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
   return lay(palette.acrylicTint, lay(palette.acrylicLuminosity, acrylicFilter(backdrop, mode)));
 }
 
+/** Header and player bar: the base over the blurred content, under the fill of the pane. */
+function chromeAcrylic(content: RGB, base: RGB, mode: "light" | "dark"): RGB {
+  return paneAcrylic(over(base, acrylicRecipe[mode].chromeBaseOpacity, content), mode);
+}
+
 function paneAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
-  const palette = getMaterialPalette(mode);
-  return lay(palette.acrylicTint, lay(palette.acrylicPaneLuminosity, backdrop));
+  return lay(getMaterialPalette(mode).acrylicPaneLuminosity, backdrop);
 }
 
 const chroma = ({ r, g, b }: RGB) => Math.max(r, g, b) - Math.min(r, g, b);
@@ -174,17 +177,17 @@ describe("contrast on Acrylic over any backdrop", () => {
     const palette = getMaterialPalette(mode);
     const surfaces = backdrops.flatMap((backdrop) => withGrain(blurredAcrylic(backdrop, mode)));
 
-    // Menus, the search flyout and the nav pane use neutral text only.
-    it(`${accent} ${mode}: chrome, menu and flyout text`, () => {
+    // Menus and the search flyout use neutral text only.
+    it(`${accent} ${mode}: menu and flyout text`, () => {
       for (const token of neutralTextTokens) {
         expect(worstContrast(theme[token], surfaces), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }
     });
 
-    // The inline pane and rail are unblurred: only the base or the UltraBlur wash is beneath them.
-    it(`${accent} ${mode}: nav pane text over the base and every UltraBlur wash`, () => {
+    // The pane has only the base or the UltraBlur wash beneath it; header and player bar also any content.
+    it(`${accent} ${mode}: chrome text over the base and every UltraBlur wash`, () => {
       const beneath = [hexToRgb(palette.fillBase.color), ...Object.values(palettes).flatMap((colors) => ultraBlurWashExtremes(colors, mode === "dark"))];
-      const panes = beneath.flatMap((backdrop) => withGrain(paneAcrylic(backdrop, mode)));
+      const panes = beneath.flatMap((base) => [paneAcrylic(base, mode), ...backdrops.map((content) => chromeAcrylic(content, base, mode))].flatMap(withGrain));
       for (const token of neutralTextTokens) {
         expect(worstContrast(theme[token], panes), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }

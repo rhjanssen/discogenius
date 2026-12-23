@@ -6,10 +6,12 @@ import { AppTooltip } from "@/components/ui/AppTooltip";
 import { AudioPlayer } from "@/components/ui/AudioPlayer";
 import { LyricsPanel, UpNextPanel } from "./PlayerPanels";
 import { breakpointMedia } from "@/hooks/useBreakpoint";
-import { acrylicChromeAttribute, acrylicSurfaceStyles, forcedColorsMedia } from "@/theme/materials";
+import { forcedColorsMedia } from "@/theme/materials";
+import { ChromeBackdrop } from "@/ultrablur/ChromeBackdrop";
 import { materialTokens } from "@/theme/theme";
 import type { TrackListItem } from "@/types/track-list";
 import { navigateToAlbumTrack } from "@/utils/albumNavigation";
+import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { mediaCoverSrc } from "@/utils/artwork";
 
 const Lyrics = bundleIcon(TextQuote20Filled, TextQuote20Regular);
@@ -27,15 +29,16 @@ const useStyles = makeStyles({
     columnGap: tokens.spacingHorizontalM,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
     paddingBottom: `max(${tokens.spacingVerticalS}, env(safe-area-inset-bottom))`,
-    ...acrylicSurfaceStyles,
-    borderTop: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
-    [forcedColorsMedia]: { backgroundColor: "Canvas", borderTop: "1px solid CanvasText" },
     [breakpointMedia.medium]: {
       gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr) auto",
       gridTemplateAreas: '"panel panel panel" "track controls actions"',
       paddingLeft: tokens.spacingHorizontalXXL,
       paddingRight: tokens.spacingHorizontalXXL,
     },
+  },
+  backdrop: {
+    borderTop: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
+    [forcedColorsMedia]: { backgroundColor: "Canvas", borderTop: "1px solid CanvasText" },
   },
   track: {
     gridArea: "track",
@@ -55,7 +58,7 @@ const useStyles = makeStyles({
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+    backgroundColor: materialTokens.fillCard,
     color: tokens.colorNeutralForeground3,
   },
   names: { display: "flex", flexDirection: "column", alignItems: "flex-start", minWidth: 0 },
@@ -97,6 +100,7 @@ export interface PlayerBarProps {
 export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevious, onNext, onEnded, onPlaybackError, onClose }: PlayerBarProps) {
   const styles = useStyles();
   const navigate = useNavigate();
+  const { setPlayingArtwork } = useUltraBlurContext();
   const [panel, setPanel] = useState<"lyrics" | "next" | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const seekRef = useRef<((seconds: number) => void) | null>(null);
@@ -104,6 +108,11 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
   const albumId = track.album_id ?? track.album?.id ?? null;
   const albumTitle = track.album?.title ?? track.album_title ?? "";
   const coverUrl = mediaCoverSrc({ cover: track.cover_url ?? track.album_cover ?? track.album?.cover_id });
+
+  useEffect(() => {
+    setPlayingArtwork(coverUrl ?? undefined);
+    return () => setPlayingArtwork(undefined);
+  }, [coverUrl, setPlayingArtwork]);
 
   // Lock screen, headset and media keys.
   useEffect(() => {
@@ -128,7 +137,8 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
   }, [onNext, onPrevious]);
 
   return (
-    <section className={styles.root} aria-label="Player" {...acrylicChromeAttribute}>
+    <section className={styles.root} aria-label="Player">
+      <ChromeBackdrop className={styles.backdrop} />
       {panel ? (
         <div className={styles.panel}>
           {panel === "lyrics"

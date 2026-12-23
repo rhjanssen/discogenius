@@ -29,6 +29,8 @@ function registerProvider(id: string): void {
   } as never);
 }
 
+streamingProviderManager.getStreamingProvider("apple-music").isAuthenticated = () => true;
+
 function seedOffer(input: {
   recordingId: number;
   recordingMbid: string;
@@ -1013,6 +1015,58 @@ test("only a switch to another provider is reported as a fallback", async () => 
     assert.equal(other.provider, "label-s");
     assert.equal(other.downloadState?.outcome, "completedWithWarning");
     assert.match(other.downloadState?.warningMessage, /label-s after label-r failed/);
+  } finally {
+    clearInterval(processor.progressFlushTimer);
+    processor.progressBuffer?.clear();
+  }
+});
+
+test("a failed video never falls back to a service that is not signed in", async () => {
+  registerProvider("video-a");
+  streamingProviderManager.registerStreamingProvider({
+    id: "video-b", name: "video-b", capabilities: {}, isAuthenticated: () => false,
+  } as never);
+  const recording = db.prepare(`
+    INSERT INTO Recordings (mbid, title, length_ms, is_video) VALUES ('rec-video-fb', 'Clip', 180000, 1)
+  `).run().lastInsertRowid;
+  for (const provider of ["video-a", "video-b"]) {
+    const item = db.prepare(`
+      INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+      VALUES (?, 'video', ?, 'Clip', 'available')
+    `).run(provider, `${provider}-clip`).lastInsertRowid;
+    db.prepare(`
+      INSERT INTO ProviderVideoMatches (
+        provider_video_item_id, recording_id, match_state, decision_source, confidence, method, matcher_version
+      ) VALUES (?, ?, 'accepted', 'automatic', 1, 'fixture', 5)
+    `).run(item, recording);
+  }
+  const calls: string[] = [];
+  for (const provider of ["video-a", "video-b"]) {
+    downloadBackendRegistry.register({
+      id: `${provider}-backend`,
+      supportedProviders: [provider],
+      capabilities: ["video"],
+      async download() {
+        calls.push(provider);
+        throw new Error(`${provider} refused the video`);
+      },
+    });
+  }
+  const payload = {
+    type: "video", provider: "video-a", providerId: "video-a-clip", canonicalRecordingId: String(recording),
+  };
+  db.prepare(`
+    INSERT INTO commands (id, name, payload, status, worker_id)
+    VALUES (93001, 'DownloadVideo', ?, 'started', 'same-provider-test')
+  `).run(JSON.stringify(payload));
+
+  const processor = new DownloadProcessor() as any;
+  try {
+    await assert.rejects(
+      () => processor.downloadItem(93001, "video-a-clip", "video", payload, { ...entryFor("video-a"), type: "video" }),
+      /video-a refused the video/,
+    );
+    assert.deepEqual(calls, ["video-a"]);
   } finally {
     clearInterval(processor.progressFlushTimer);
     processor.progressBuffer?.clear();

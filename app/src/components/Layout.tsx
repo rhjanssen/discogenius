@@ -19,7 +19,7 @@ import ScrollRestoration from "./ScrollRestoration";
 import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
 import { routeLabel } from "./navRoutes";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
-import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
+import { ChromeBackdrop } from "@/ultrablur/ChromeBackdrop";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { hexToRgb } from "@/ultrablur/color";
@@ -28,7 +28,7 @@ import { OfflineNotice } from "@/components/OfflineNotice";
 import { PlayerBarContext } from "@/providers/PlayerContext";
 import { useTheme } from "@/providers/themeContext";
 import { getMaterialPalette, materialTokens } from "@/theme/theme";
-import { acrylicChromeAttribute, acrylicFillStyles, acrylicSurfaceStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
+import { acrylicFillStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
 import {
   appBarHeightCssVariable,
   pageInsetTop,
@@ -71,8 +71,9 @@ function mixHex(a: string, b: string, t: number): string {
   });
 }
 
-function deriveStatusBarColor(colors: UltraBlurColors, isDark: boolean): string {
+function deriveStatusBarColor(colors: UltraBlurColors | null, isDark: boolean): string {
   const baseSurface = getMaterialPalette(isDark ? "dark" : "light").fillBase.color;
+  if (!colors) return baseSurface;
   return mixHex(mixHex(colors.topLeft, colors.topRight, 0.5), baseSurface, 0.65);
 }
 
@@ -90,11 +91,6 @@ const useStyles = makeStyles({
     display: "block",
   },
   headerBackdrop: {
-    position: "absolute",
-    inset: 0,
-    zIndex: -1,
-    pointerEvents: "none",
-    ...acrylicSurfaceStyles,
     borderBottom: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
     [forcedColorsMedia]: {
       backgroundColor: "Canvas",
@@ -325,10 +321,8 @@ const Layout = () => {
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
-  const { colors: pageColors } = useUltraBlurContext();
-  const { isDarkMode, restingColors } = useTheme();
-  const colors = pageColors ?? restingColors;
-  const ultraBlurLayers = useUltraBlurLayers(colors, isDarkMode);
+  const { colors } = useUltraBlurContext();
+  const { isDarkMode } = useTheme();
   const { stats } = useQueueStatus();
   const { unmappedFiles, health } = useNavBadges();
   const isAuthRoute = location.pathname === "/auth";
@@ -427,7 +421,7 @@ const Layout = () => {
   return (
     <>
       <ScrollRestoration />
-      <UltraBlurBackground layers={ultraBlurLayers} />
+      <UltraBlurBackground />
       {!isAuthRoute ? (
         <a className={styles.skipLink} href="#main-content">
           Skip to main content
@@ -436,7 +430,7 @@ const Layout = () => {
       <div className={mergeClasses(styles.wrapper, isAuthRoute && styles.authWrapper)}>
         {!isAuthRoute ? (
           <header ref={appBarRef} className={styles.header}>
-            <div className={mergeClasses(styles.headerBackdrop, paneBeside && styles.headerBackdropBesidePane)} aria-hidden="true" {...acrylicChromeAttribute} />
+            <ChromeBackdrop className={mergeClasses(styles.headerBackdrop, paneBeside && styles.headerBackdropBesidePane)} />
             <div className={styles.headerInner}>
               {compactSearch && searchOpen ? (
                 <>

@@ -21,7 +21,8 @@ const { db } = databaseModule;
 const configModule = await import("../config/config.js");
 configModule.updateConfig("filtering", { include_videos: true });
 enableVideoLibraryForTests(db);
-await import("../providers/index.js");
+const { streamingProviderManager } = await import("../providers/index.js");
+streamingProviderManager.getStreamingProvider("apple-music").isAuthenticated = () => true;
 
 const { DownloadProcessor } = await import("./download-processor.js");
 const { downloadBackendRegistry } = await import("./download-backend.js");

@@ -1,7 +1,8 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
 import { reducedTransparencyMedia } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
-import { ULTRABLUR_FADE_MS, type UltraBlurLayer } from "@/ultrablur/useUltraBlurLayers";
+import { useUltraBlurContext } from "@/providers/UltraBlurContext";
+import { ULTRABLUR_FADE_MS } from "@/ultrablur/useUltraBlurLayers";
 
 const useStyles = makeStyles({
   base: {
@@ -43,7 +44,8 @@ const useStyles = makeStyles({
 const rasterOnce = "linear-gradient(transparent, transparent)";
 
 /** The base layer: UltraBlur over the solid base, which only shows where UltraBlur is off. */
-export function UltraBlurBackground({ layers }: { layers: UltraBlurLayer[] }) {
+export function UltraBlurBackground() {
+  const { layers } = useUltraBlurContext();
   const styles = useStyles();
   return (
     <div className={styles.base} data-testid="app-base-layer" aria-hidden="true">

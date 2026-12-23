@@ -772,8 +772,8 @@ const VideoPage = () => {
                             <div className={styles.metaItems}>
                                 {year ? <Text>{year}</Text> : null}
                                 {year ? <div className={styles.metaSeparator} /> : null}
-                                <Text>{formatDurationSeconds(video.duration)}</Text>
-                                <div className={styles.metaSeparator} />
+                                {video.duration ? <Text>{formatDurationSeconds(video.duration)}</Text> : null}
+                                {video.duration ? <div className={styles.metaSeparator} /> : null}
                                 <Text title="Discogenius video type">{videoVariantLabel(video.video_variant)}</Text>
                                 {(offers.length > 0 || video.quality) ? (
                                     <div className={styles.metaSeparator} />
