@@ -3044,7 +3044,10 @@ export class DownloadProcessor {
         while (true) {
             const next = nextOfferAfterTried(ranked, skipped);
             if (!next) return null;
-            if (!providerNeedsReauth(next.provider)) return next;
+            if (
+                streamingProviderManager.canAccessMedia(next.provider)
+                && !providerNeedsReauth(next.provider)
+            ) return next;
             skipped.add(makeOfferAttemptKey(next.provider, next.providerId));
         }
     }
