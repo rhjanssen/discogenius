@@ -319,13 +319,9 @@ export function queueArtistMonitoringIntake(options: {
     });
 }
 
-/**
- * No scheduled pass brings in a chosen album of an artist the user does not
- * follow, so it gets the intake a followed artist gets. Curation then keeps to
- * the chosen albums.
- */
-export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
-    const artist = db.prepare(`
+/** The artist of a chosen album, when the user does not follow that artist. */
+export function unfollowedArtistOfAlbum(releaseGroupMbid: string): { mbid: string; name: string } | undefined {
+    return db.prepare(`
         SELECT artist.mbid, artist.name
         FROM Albums album
         JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
@@ -334,6 +330,15 @@ export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
         WHERE album.mbid = ?
         LIMIT 1
     `).get(releaseGroupMbid) as { mbid: string; name: string } | undefined;
+}
+
+/**
+ * No scheduled pass brings in a chosen album of an artist the user does not
+ * follow, so it gets the intake a followed artist gets. Curation then keeps to
+ * the chosen albums.
+ */
+export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
+    const artist = unfollowedArtistOfAlbum(releaseGroupMbid);
     if (artist) {
         queueArtistMonitoringIntake({
             artistId: artist.mbid,

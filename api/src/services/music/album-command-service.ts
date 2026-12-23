@@ -15,7 +15,7 @@ import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { clearUserExclusions, followersOfAlbum } from "./library-user-decisions.js";
 import { queueArtistWorkflow } from "./artist-workflow.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
-import { queueChosenAlbumIntake } from "./artist-monitoring.js";
+import { queueChosenAlbumIntake, unfollowedArtistOfAlbum } from "./artist-monitoring.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { ensureAlbumInCatalog } from "../metadata/album-hydration.js";
 
@@ -100,16 +100,20 @@ export class AlbumCommandService {
         return { success: true };
     }
 
+    /** Search and Discover list albums the catalogue does not hold yet. */
+    private static async ensureListedAlbumInCatalog(albumId: string): Promise<void> {
+        if (isMusicBrainzMbid(albumId) && !this.releaseGroupExists(albumId)) {
+            await ensureAlbumInCatalog(albumId);
+        }
+    }
+
     /** Set release-group wanted state in the Libraries the caller named. */
     static async setAlbumMonitored(
         albumId: string,
         monitored: boolean,
         scope: AlbumLibraryScope,
     ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
-        // Search and Discover list albums the catalogue does not hold yet.
-        if (monitored && isMusicBrainzMbid(albumId) && !this.releaseGroupExists(albumId)) {
-            await ensureAlbumInCatalog(albumId);
-        }
+        if (monitored) await this.ensureListedAlbumInCatalog(albumId);
         if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope), "route:v1:album")) {
             invalidateReleaseGroupDownloadStatus(albumId);
             return { success: true, albumId, monitored };
@@ -120,6 +124,7 @@ export class AlbumCommandService {
 
     /** Mark a release group wanted and queue its selected provider offer. */
     static async addAlbum(albumId: string, shouldDownload: boolean, requestedSlot?: string | null): Promise<{ success: boolean; albumId?: string; commandId?: number | null; commandIds?: number[]; status?: number; message?: string }> {
+        await this.ensureListedAlbumInCatalog(albumId);
         return withSqliteWriteGate(() => db.transaction(() => this.addAlbumWithinTransaction(albumId, shouldDownload, requestedSlot))(), "album:add");
     }
 
@@ -152,7 +157,8 @@ export class AlbumCommandService {
             requestedSlot ?? null,
             requestedSlot ?? null,
         ) as Array<{ id: number }>).map(({ id }) => id);
-        if (shouldDownload && normalizedPlanIds.length === 0) {
+        // Its intake is queued: that finds the offers and downloads the album.
+        if (shouldDownload && normalizedPlanIds.length === 0 && !unfollowedArtistOfAlbum(albumId)) {
             return {
                 success: false,
                 status: 409,
@@ -167,7 +173,6 @@ export class AlbumCommandService {
                 const queued = queueAcquisitionPlan(db, planId);
                 if (queued.commandId != null) commandIds.push(queued.commandId);
             }
-            return { success: true, albumId, commandId: commandIds[0] ?? null, commandIds };
         }
 
         return { success: true, albumId, commandId: commandIds[0] ?? null, commandIds };

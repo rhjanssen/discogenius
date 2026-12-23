@@ -999,7 +999,7 @@ const AlbumPage = () => {
   }, [albumId, representativeMutation]);
 
   const handleDownloadAlbum = async (slot?: 'stereo' | 'spatial') => {
-    if (!album || !hasAnyProviderOffer) return;
+    if (!album) return;
     setDownloadingAlbum(true);
     try {
       await api.addAlbum(album.id, slot ? { slot } : undefined);
@@ -1042,7 +1042,7 @@ const AlbumPage = () => {
       void handleDownloadAlbum('spatial');
       return;
     }
-    void handleDownloadAlbum('stereo');
+    void handleDownloadAlbum(hasStereoOffer ? 'stereo' : undefined);
   };
 
   const fileActions = useFileActions(
@@ -1077,8 +1077,10 @@ const AlbumPage = () => {
       key: "download",
       label: downloadButtonLabel,
       icon: <ArrowDownload24 />,
-      tooltip: hasAnyProviderOffer ? downloadScopeDescription : missingOfferDescription,
-      disabled: downloadingAlbum || !hasAnyProviderOffer,
+      tooltip: hasAnyProviderOffer
+        ? downloadScopeDescription
+        : isMonitored ? missingOfferDescription : "Monitor this album and download it",
+      disabled: downloadingAlbum || (isMonitored && !hasAnyProviderOffer),
       onClick: handleDownloadPrimary,
     },
     ...((releaseAvailability?.releases.length ?? 0) > 0 ? [{
