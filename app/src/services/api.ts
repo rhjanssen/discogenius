@@ -25,6 +25,7 @@ import type {
   MonitoringConfigContract,
   MonitoringConfigUpdateResponseContract,
   MonitoringStatusResponseContract,
+  UnmonitoredFilesPreviewContract,
   NamingConfigContract,
   PathConfigContract,
   PathSettingsContract,
@@ -1656,7 +1657,9 @@ class ApiClient {
     return this.request('/monitoring/status', {}, parseMonitoringStatusResponseContract);
   }
 
-
+  async getUnmonitoredFilesPreview(): Promise<UnmonitoredFilesPreviewContract> {
+    return this.request('/monitoring/prune-preview');
+  }
 
   async triggerAllMonitoring() {
     return this.request('/monitoring/trigger-all', { method: 'POST' });
