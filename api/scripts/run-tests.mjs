@@ -39,7 +39,15 @@ function runFile(root, file, runnerArgs) {
     const child = spawn(
       process.execPath,
       ["--import", "tsx", "--test", "--experimental-test-isolation=none", ...runnerArgs, file],
-      { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
+      {
+        cwd: root,
+        stdio: ["ignore", "pipe", "pipe"],
+        // Never the developer's ./config, and never the database of another file.
+        env: {
+          ...process.env,
+          DISCOGENIUS_CONFIG_DIR: process.env.DISCOGENIUS_CONFIG_DIR?.trim() || mkdtempSync(join(tmpdir(), "discogenius-test-config-")),
+        },
+      },
     );
     const output = [];
     child.stdout.on("data", (chunk) => output.push(chunk));
@@ -82,13 +90,6 @@ export async function runTests(root, files, runnerArgs, { concurrency = 1, write
 
 async function main() {
   const root = process.cwd();
-
-  // Isolate tests from the developer's live runtime config (provider tokens,
-  // config.toml). Real credentials in ./config must never change test results —
-  // CI runs with an empty config directory and local runs must match it.
-  if (!process.env.DISCOGENIUS_CONFIG_DIR?.trim()) {
-    process.env.DISCOGENIUS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "discogenius-test-config-"));
-  }
 
   const args = process.argv.slice(2).filter((arg) => arg !== "--live");
   const liveOnly = args.length < process.argv.length - 2;

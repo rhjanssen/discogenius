@@ -6,12 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import express from "express";
+import * as jpeg from "jpeg-js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-media-cover-route-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.media-cover-route.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../database.js");
+let setArtworkHttpFetcher: typeof import("../services/metadata/media-cover-image.js").setArtworkHttpFetcher;
 let server: Server;
 let baseUrl: string;
 const originalFetch = globalThis.fetch;
@@ -20,6 +22,7 @@ before(async () => {
   dbModule = await import("../database.js");
   dbModule.initDatabase();
   const mediaCoverRouter = (await import("./media-cover.js")).default;
+  ({ setArtworkHttpFetcher } = await import("../services/metadata/media-cover-image.js"));
   const app = express();
   app.use("/media-cover", mediaCoverRouter);
   server = app.listen(0, "127.0.0.1");
@@ -29,6 +32,7 @@ before(async () => {
 });
 
 beforeEach(() => {
+  setArtworkHttpFetcher(null);
   globalThis.fetch = originalFetch;
   fs.rmSync(path.join(tempDir, "media-cover"), { recursive: true, force: true });
 });
@@ -164,30 +168,42 @@ test("local covers expose validators, content length, HEAD, and conditional 304"
   assert.equal(revisioned.headers.get("cache-control"), "public, max-age=31536000, immutable");
 });
 
-test("a true cache miss returns 404 without acquiring artwork on the delivery route", async () => {
-  const albumMbid = "route-cold-miss-album";
-  const artistMbid = "route-cold-miss-artist";
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
-    .run(artistMbid, "Cold Miss Artist");
-  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, images) VALUES (?, ?, ?, ?)")
-    .run(
-      albumMbid,
-      artistMbid,
-      "Cold Miss Album",
-      JSON.stringify([{ coverType: "Cover", url: "https://example.test/remote.jpg" }]),
-    );
+test("a cover nobody looked at before is fetched once, stored, and served", async () => {
+  const albumMbid = "route-cold-album";
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('route-cold-artist', 'Cold Artist')").run();
+  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, images) VALUES (?, 'route-cold-artist', 'Cold Album', ?)")
+    .run(albumMbid, JSON.stringify([{ coverType: "Cover", url: "https://example.test/remote.jpg" }]));
+  const image = jpeg.encode({ width: 600, height: 600, data: Buffer.alloc(600 * 600 * 4, 90) }, 80).data;
+  const fetched: string[] = [];
+  setArtworkHttpFetcher(async (url) => {
+    fetched.push(String(url));
+    return { response: new Response(new Uint8Array(image)), url: new URL(String(url)) } as never;
+  });
 
-  let remoteFetches = 0;
-  globalThis.fetch = (async () => {
-    remoteFetches += 1;
-    throw new Error("delivery route must not fetch");
-  }) as typeof fetch;
+  const url = `${baseUrl}/media-cover/Albums/${albumMbid}/cover-250.jpg`;
+  const responses = await Promise.all([rawRequest(url), rawRequest(url)]);
+  assert.deepEqual(responses.map((response) => response.statusCode), [200, 200]);
+  assert.equal(jpeg.decode(responses[0].body).height, 250);
+  assert.equal((await rawRequest(url)).statusCode, 200);
+  assert.deepEqual(fetched, ["https://example.test/remote.jpg"]);
+});
 
-  const response = await rawRequest(
-    `${baseUrl}/media-cover/Albums/${albumMbid}/cover.jpg`,
-  );
-  assert.equal(response.statusCode, 404);
-  assert.equal(remoteFetches, 0);
+test("a missing cover is not asked for again on every view, and unknown ids never leave the server", async () => {
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name, images) VALUES ('route-gone-artist', 'Gone', ?)")
+    .run(JSON.stringify([{ coverType: "Poster", url: "https://example.test/gone.jpg" }]));
+  let requests = 0;
+  setArtworkHttpFetcher(async (url) => {
+    requests += 1;
+    return { response: new Response(null, { status: 503 }), url: new URL(String(url)) } as never;
+  });
+
+  assert.equal((await rawRequest(`${baseUrl}/media-cover/route-gone-artist/poster.jpg`)).statusCode, 404);
+  const asked = requests;
+  assert.ok(asked > 0);
+  for (const missing of ["route-gone-artist/poster.jpg", "nobody/poster.jpg", "route-gone-artist/anything.jpg", "Albums/nothing/cover.jpg"]) {
+    assert.equal((await rawRequest(`${baseUrl}/media-cover/${missing}`)).statusCode, 404);
+  }
+  assert.equal(requests, asked);
 });
 
 test("existing local covers are served immediately without blocking on source refresh", async () => {
