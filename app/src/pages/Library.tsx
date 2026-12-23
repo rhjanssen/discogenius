@@ -45,6 +45,7 @@ import { LibrarySelectionBar } from "@/components/library/LibrarySelectionBar";
 import { useAlbumTableColumns } from "@/components/library/useAlbumTableColumns";
 import { StatusFilters, defaultStatusFilters } from "@/utils/statusFilters";
 import TrackList from "@/components/TrackList";
+import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { navigateToAlbumTrack } from "@/utils/albumNavigation";
@@ -396,6 +397,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     getItemId: (track: any) => track.id,
   });
   const clearTrackSelection = trackSelection.clearSelection;
+  const { downloadAlbum } = useAlbumDownload();
   const { downloadingTracks, handleDownloadTrack } = useTrackQueueActions();
   const videoSelection = useSelectableCollection({
     items: videos,
@@ -966,10 +968,8 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   // Render album as datagrid columns
   const handleDownloadAlbumRow = useCallback(async (e: React.MouseEvent, album: any) => {
     e.stopPropagation();
-
-
-    await api.addAlbum(String(album.id));
-  }, []);
+    await downloadAlbum(String(album.id), album.title);
+  }, [downloadAlbum]);
 
   const renderAlbumRowActions = useCallback((album: any) => {
     const isLocked = Boolean(album.monitored_lock);

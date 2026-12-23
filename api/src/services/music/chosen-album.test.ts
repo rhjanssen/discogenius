@@ -70,6 +70,52 @@ test("monitoring one album of an unfollowed artist brings in that album only", a
   assert.equal(monitoredVideos(), 1);
 });
 
+const leftOutBy = {
+  "the release types": () => db.prepare("UPDATE Albums SET primary_type = 'Other' WHERE id = 2").run(),
+  "another album with the same song": () => {
+    db.prepare("UPDATE Tracks SET recording_id = 101, recording_mbid = 'recording-101' WHERE id = 102").run();
+    db.prepare("UPDATE ProviderTrackMatches SET recording_id = 101 WHERE track_id = 102").run();
+    db.prepare("UPDATE Albums SET primary_type = 'Single' WHERE id = 2").run();
+  },
+};
+for (const [reason, leaveOut] of Object.entries(leftOutBy)) {
+  test(`choosing an album of a followed artist that ${reason} left out fetches it now`, async () => {
+    applyArtistMonitoringState(ARTIST, true);
+    leaveOut();
+    await CurationService.processAll(ARTIST);
+    assert.deepEqual(monitoredEditions(), [101, 103]);
+    db.prepare("DELETE FROM commands").run();
+
+    const added = await AlbumCommandService.addAlbum("group-2", true);
+    assert.deepEqual([added.success, added.commandIds], [true, []]);
+    const queued = db.prepare("SELECT name, ref_id, payload FROM commands").all() as Array<{ name: string; ref_id: string; payload: string }>;
+    assert.deepEqual(
+      queued.map(({ name, ref_id, payload }) => [name, ref_id, JSON.parse(payload).workflow]),
+      [["CurateArtist", ARTIST, "monitoring-intake"]],
+    );
+    await CurationService.processAll(ARTIST);
+    assert.deepEqual(monitoredEditions(), [101, 102, 103]);
+  });
+}
+
+test("downloading an album the catalogue does not hold yet looks it up first", async () => {
+  const album = "0b000000-0000-4000-8000-000000000009";
+  const original = servarrMetadata.syncReleaseGroup;
+  servarrMetadata.syncReleaseGroup = (async (mbid: string) => {
+    db.prepare(`
+      INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title, primary_type)
+      VALUES (90, ?, 1, ?, 'Days Are Gone', 'Album')
+    `).run(mbid, ARTIST);
+  }) as unknown as typeof original;
+  try {
+    assert.equal((await AlbumCommandService.addAlbum(album, true)).success, true);
+  } finally {
+    servarrMetadata.syncReleaseGroup = original;
+  }
+  assert.deepEqual(monitoredAlbums(), [90]);
+  assert.deepEqual(queuedIntakes(), [{ artistId: ARTIST, workflow: "monitoring-intake" }]);
+});
+
 test("a chosen album outside the release type filter still gets its edition", async () => {
   db.prepare("UPDATE Albums SET primary_type = 'Other' WHERE id = 2").run();
   await chooseAlbum("group-2");

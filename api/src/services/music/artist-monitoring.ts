@@ -1,5 +1,7 @@
 import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
-import { CommandTrigger } from "../commands/command-trigger.js";
+import { CommandNames } from "../commands/command-names.js";
+import { CommandQueueManager } from "../commands/command-queue-manager.js";
+import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { invalidateReleaseGroupDownloadStatus, updateArtistDownloadStatus } from "../download/download-state.js";
@@ -17,7 +19,7 @@ import {
 } from "./managed-artists.js";
 import { unmonitorAlbumInLibraries } from "./library-album-monitoring.js";
 import { RefreshArtistService } from "./refresh-artist-service.js";
-import { queueArtistIntake, queueArtistWorkflow } from "./artist-workflow.js";
+import { buildCurateArtistCommand, queueArtistIntake, queueArtistWorkflow } from "./artist-workflow.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
@@ -319,34 +321,38 @@ export function queueArtistMonitoringIntake(options: {
     });
 }
 
-/** The artist of a chosen album, when the user does not follow that artist. */
-export function unfollowedArtistOfAlbum(releaseGroupMbid: string): { mbid: string; name: string } | undefined {
-    return db.prepare(`
-        SELECT artist.mbid, artist.name
-        FROM Albums album
-        JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
-        JOIN LibraryArtists library_artist
-          ON library_artist.artist_metadata_id = artist.id AND library_artist.policy = 'none'
-        WHERE album.mbid = ?
-        LIMIT 1
-    `).get(releaseGroupMbid) as { mbid: string; name: string } | undefined;
-}
-
 /**
- * No scheduled pass brings in a chosen album of an artist the user does not
- * follow, so it gets the intake a followed artist gets. Curation then keeps to
- * the chosen albums.
+ * Choosing an album fetches it now instead of in the next scheduled pass. An
+ * artist the user does not follow gets the intake a followed artist gets, and
+ * curation keeps to the chosen albums. A followed artist is up to date already:
+ * curation picks the edition and queues what is missing.
  */
 export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
-    const artist = unfollowedArtistOfAlbum(releaseGroupMbid);
-    if (artist) {
+    const artist = db.prepare(`
+        SELECT artist.mbid, artist.name, MAX(library_artist.policy = 'none') AS unfollowed
+        FROM Albums album
+        JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
+        JOIN LibraryArtists library_artist ON library_artist.artist_metadata_id = artist.id
+        WHERE album.mbid = ?
+        GROUP BY artist.id
+    `).get(releaseGroupMbid) as { mbid: string; name: string; unfollowed: number } | undefined;
+    if (!artist) return;
+    if (artist.unfollowed) {
         queueArtistMonitoringIntake({
             artistId: artist.mbid,
             artistName: artist.name,
-            priority: 1,
+            priority: CommandPriority.Interactive,
             trigger: CommandTrigger.Manual,
         });
+        return;
     }
+    CommandQueueManager.push(
+        CommandNames.CurateArtist,
+        buildCurateArtistCommand({ artistId: artist.mbid, artistName: artist.name, workflow: "monitoring-intake" }),
+        artist.mbid,
+        CommandPriority.Interactive,
+        CommandTrigger.Manual,
+    );
 }
 
 /**

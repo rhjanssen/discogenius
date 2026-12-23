@@ -15,7 +15,7 @@ import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { clearUserExclusions, followersOfAlbum } from "./library-user-decisions.js";
 import { queueArtistWorkflow } from "./artist-workflow.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
-import { queueChosenAlbumIntake, unfollowedArtistOfAlbum } from "./artist-monitoring.js";
+import { queueChosenAlbumIntake } from "./artist-monitoring.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { ensureAlbumInCatalog } from "../metadata/album-hydration.js";
 
@@ -157,16 +157,7 @@ export class AlbumCommandService {
             requestedSlot ?? null,
             requestedSlot ?? null,
         ) as Array<{ id: number }>).map(({ id }) => id);
-        // Its intake is queued: that finds the offers and downloads the album.
-        if (shouldDownload && normalizedPlanIds.length === 0 && !unfollowedArtistOfAlbum(albumId)) {
-            return {
-                success: false,
-                status: 409,
-                message: requestedSlot
-                    ? `No current acquisition plan exists for the ${requestedSlot} library.`
-                    : "No current acquisition plan exists for this release group. Connect a provider and refresh the artist before downloading.",
-            };
-        }
+        // Without a plan nothing is queued here: the intake of the chosen album finds one.
         const commandIds: number[] = [];
         if (shouldDownload) {
             for (const planId of normalizedPlanIds) {
