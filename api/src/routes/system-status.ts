@@ -5,7 +5,7 @@ import { Router } from "express";
 import { HEALTH_SNAPSHOT_MAX_AGE_MS, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
 import { queueBackupDatabase } from "../services/commands/scheduler.js";
 import { CommandNames } from "../services/commands/command-names.js";
-import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
+import { hasActiveTask } from "../services/commands/task-state.js";
 import { BACKUPS_DIR, backupFile, listBackups } from "../services/database/backup-files.js";
 import { RETAINED_BACKUPS } from "../services/database/database-backup.js";
 import { cancelRestore, getRestoreRequest, requestRestore } from "../services/database/database-restore.js";
@@ -95,7 +95,7 @@ router.get("/backups", (_req, res) => {
     backups: listBackups(),
     folder: BACKUPS_DIR,
     kept: RETAINED_BACKUPS,
-    running: CommandQueueManager.getByRefId("backup-database", CommandNames.BackupDatabase) != null,
+    running: hasActiveTask(CommandNames.BackupDatabase),
     restore: getRestoreRequest(),
   };
   res.json(backups);
