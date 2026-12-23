@@ -1184,6 +1184,15 @@ function attachProviderPreviewTracks(
     });
 }
 
+function isEditionMonitored(editionMbid: string): boolean {
+    return db.prepare(`
+      SELECT 1 FROM LibraryEditions monitored
+      JOIN AlbumEditions edition ON edition.id = monitored.edition_id
+      JOIN Libraries library ON library.id = monitored.library_id AND library.enabled = 1
+      WHERE edition.mbid = ?
+    `).get(editionMbid) != null;
+}
+
 function buildReleaseGroupTrackContracts(
     releaseGroup: any,
     release: any,
@@ -1195,7 +1204,7 @@ function buildReleaseGroupTrackContracts(
         album.title,
         album.artist_name,
         album.artist_id,
-        Boolean(releaseGroup.wanted),
+        isEditionMonitored(String(release.mbid)),
     );
     const withCanonicalFiles = attachCanonicalFilesToTracks(canonicalTracks, releaseGroup.mbid, String(release.mbid));
     return attachProviderPreviewTracks(withCanonicalFiles, releaseGroup, String(release.mbid));

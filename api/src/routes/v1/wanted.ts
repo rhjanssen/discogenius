@@ -8,7 +8,9 @@ const router = Router();
 router.get("/missing", async (req, res) => {
   try {
     const { limit, offset } = parseListPagination(req.query, { limit: 50 });
-    res.json(await runRead("missingEditions", { limit: Math.min(limit, 200), offset }));
+    res.json(await runRead("missingEditions", {
+      limit: Math.min(limit, 200), offset, includeQueued: req.query.includeQueued !== "false",
+    }));
   } catch (error) {
     console.error("[Wanted] Could not list missing editions:", error);
     res.status(500).json({ detail: "The missing albums could not be loaded." });

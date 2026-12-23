@@ -114,8 +114,7 @@ export interface EvaluatedEditionPlanSummary {
   viable: boolean;
   bestPlan: {
     explicit_content: string;
-    coverage: number;
-    quality_tier: string;
+    quality_rank: number;
   } | null;
   sourceItemByRecording: Map<number, number>;
 }
@@ -584,8 +583,7 @@ export class LibraryCurationService {
     const viableEditionIds = new Set<number>();
     const bestPlanByEdition = new Map<number, {
       explicit_content: string;
-      coverage: number;
-      quality_tier: string;
+      quality_rank: number;
     }>();
     const sourceItemsByEdition = new Map<number, Map<number, number>>();
     for (const editionId of evaluatedEditionIds) {
@@ -710,6 +708,7 @@ export class LibraryCurationService {
         hasUsablePlan,
         planExplicitPreferenceRank: planPreferenceRank,
         editionExplicitPreferenceRank: editionPreferenceRank,
+        planQualityRank: bestPlan?.quality_rank ?? Number.MAX_SAFE_INTEGER,
         protected: isProtected,
         existingRepresentative: isExistingRep,
         albumTitleMatch: editionTitleMatchesAlbum(release.title, release.album_title),

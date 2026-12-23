@@ -1,6 +1,6 @@
 import { db } from "../../database.js";
 import { providerItemAvailableSql } from "./offer-availability.js";
-import { compareVideoOffersByQualityThenProvider } from "../music/video-offer-resolver.js";
+import { listVideoOffers } from "../music/video-offer-resolver.js";
 import {
   compareAudioOffersByQualityThenProvider,
   compareSpatialOffersByQualityThenProvider,
@@ -138,12 +138,12 @@ export function listRankedAlbumOffers(
            variant.quality_class,
            variant.spatial_format,
            variant.id AS provider_audio_variant_id
-    FROM ProviderItems item
-    JOIN ProviderEditionMatches release_match
-      ON release_match.provider_edition_item_id = item.id
+    FROM Albums release_group
+    CROSS JOIN AlbumEditions release ON release.release_group_id = release_group.id
+    CROSS JOIN ProviderEditionMatches release_match
+      ON release_match.edition_id = release.id
      AND release_match.match_state = 'accepted'
-    JOIN AlbumEditions release ON release.id = release_match.edition_id
-    JOIN Albums release_group ON release_group.id = release.release_group_id
+    JOIN ProviderItems item ON item.id = release_match.provider_edition_item_id
     LEFT JOIN ProviderItemAudioVariants variant
       ON variant.provider_item_id = item.id
      AND ${availabilitySql("variant.availability")}
@@ -169,6 +169,13 @@ export function listRankedAlbumOffers(
   ));
 }
 
+/** Two indexed lookups: an OR over the joined track and recording reads every match in the database. */
+const MATCHES_OF_TRACK_OR_RECORDING_SQL = `
+  SELECT id FROM ProviderTrackMatches WHERE track_id = (SELECT id FROM Tracks WHERE mbid = ?)
+  UNION
+  SELECT id FROM ProviderTrackMatches WHERE recording_id = (SELECT id FROM Recordings WHERE mbid = ?)
+`;
+
 export function listRankedTrackOffers(options: {
   trackMbid?: string | null;
   recordingMbid?: string | null;
@@ -192,23 +199,18 @@ export function listRankedTrackOffers(options: {
            variant.id AS provider_audio_variant_id,
            parent.id AS provider_album_item_id,
            CAST(parent.provider_id AS TEXT) AS provider_album_id
-    FROM ProviderItems item
-    JOIN ProviderTrackMatches track_match
-      ON track_match.provider_track_item_id = item.id
+    FROM (${MATCHES_OF_TRACK_OR_RECORDING_SQL}) wanted
+    CROSS JOIN ProviderTrackMatches track_match
+      ON track_match.id = wanted.id
      AND track_match.match_state = 'accepted'
+    JOIN ProviderItems item ON item.id = track_match.provider_track_item_id
     LEFT JOIN ProviderEditionMembers member
       ON member.id = track_match.provider_edition_member_id
     LEFT JOIN ProviderItems parent ON parent.id = member.provider_edition_item_id
-    LEFT JOIN Tracks track ON track.id = track_match.track_id
-    JOIN Recordings recording ON recording.id = track_match.recording_id
     LEFT JOIN ProviderItemAudioVariants variant
       ON variant.provider_item_id = item.id
      AND ${availabilitySql("variant.availability")}
     WHERE item.entity_type = 'track'
-      AND (
-        (? != '' AND track.mbid = ?)
-        OR (? != '' AND recording.mbid = ?)
-      )
       AND NOT EXISTS (
         SELECT 1
         FROM ProviderTrackMatches conflicting_match
@@ -218,7 +220,7 @@ export function listRankedTrackOffers(options: {
       )
       AND ${availabilitySql("item.availability", "item.provider")}
       AND (parent.id IS NULL OR ${availabilitySql("parent.availability", "parent.provider")})
-  `).all(trackMbid, trackMbid, recordingMbid, recordingMbid) as AudioOfferRow[];
+  `).all(trackMbid, recordingMbid) as AudioOfferRow[];
 
   const slot = String(options.librarySlot || "stereo").trim().toLowerCase();
   if (slot === "spatial") {
@@ -274,7 +276,8 @@ export function listRankedAlbumTrackOffers(options: {
            parent.id AS provider_album_item_id,
            CAST(parent.provider_id AS TEXT) AS provider_album_id,
            variant.id AS provider_audio_variant_id
-    FROM ProviderTrackMatches track_match
+    FROM (${MATCHES_OF_TRACK_OR_RECORDING_SQL}) wanted
+    CROSS JOIN ProviderTrackMatches track_match ON track_match.id = wanted.id
     JOIN ProviderItems item
       ON item.id = track_match.provider_track_item_id
      AND item.entity_type = 'track'
@@ -288,8 +291,6 @@ export function listRankedAlbumTrackOffers(options: {
       ON release_match.id = track_match.provider_edition_match_id
      AND release_match.provider_edition_item_id = parent.id
      AND release_match.match_state = 'accepted'
-    LEFT JOIN Tracks track ON track.id = track_match.track_id
-    JOIN Recordings recording ON recording.id = track_match.recording_id
     LEFT JOIN ProviderItemAudioVariants variant
       ON variant.provider_item_id = item.id
      AND ${availabilitySql("variant.availability")}
@@ -297,20 +298,14 @@ export function listRankedAlbumTrackOffers(options: {
       AND item.provider = ?
       AND parent.provider = ?
       AND parent.provider_id = CAST(? AS TEXT)
-      AND (
-        (? != '' AND track.mbid = ?)
-        OR (? != '' AND recording.mbid = ?)
-      )
       AND ${availabilitySql("item.availability", "item.provider")}
       AND ${availabilitySql("parent.availability", "parent.provider")}
   `).all(
+    trackMbid,
+    recordingMbid,
     provider,
     provider,
     providerAlbumId,
-    trackMbid,
-    trackMbid,
-    recordingMbid,
-    recordingMbid,
   ) as AudioOfferRow[];
 
   const slot = String(options.librarySlot || "stereo").trim().toLowerCase();
@@ -330,40 +325,12 @@ export function listRankedAlbumTrackOffers(options: {
 }
 
 export function listRankedVideoOffers(recordingRef: string | null | undefined): RankedDownloadOffer[] {
-  const key = String(recordingRef || "").trim();
-  if (!key) return [];
-
-  const rows = db.prepare(`
-    SELECT item.id AS provider_item_id,
-           item.provider,
-           CAST(item.provider_id AS TEXT) AS provider_id,
-           item.video_quality AS quality
-    FROM ProviderItems item
-    JOIN ProviderVideoMatches video_match
-      ON video_match.provider_video_item_id = item.id
-     AND video_match.match_state = 'accepted'
-    JOIN Recordings recording ON recording.id = video_match.recording_id
-    WHERE item.entity_type = 'video'
-      AND (video_match.recording_id = ? OR recording.mbid = ?)
-      AND ${availabilitySql("item.availability", "item.provider")}
-  `).all(key, key) as Array<{
-    provider_item_id: number;
-    provider: string;
-    provider_id: string;
-    quality: string | null;
-  }>;
-
-  const offers = dedupeOffers(rows.map((row) => ({
-    provider: row.provider,
-    providerId: row.provider_id,
-    quality: row.quality ?? null,
-    providerItemId: row.provider_item_id,
+  return dedupeOffers(listVideoOffers(recordingRef).map((offer) => ({
+    provider: offer.provider,
+    providerId: offer.providerId,
+    quality: offer.quality,
+    providerItemId: offer.providerItemId,
   })));
-
-  return offers.sort((left, right) => compareVideoOffersByQualityThenProvider(
-    { provider: left.provider, quality: left.quality, providerId: left.providerId },
-    { provider: right.provider, quality: right.quality, providerId: right.providerId },
-  ));
 }
 
 export function nextOfferAfterTried(

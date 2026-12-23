@@ -7,6 +7,7 @@ import {
   seedAcceptedProviderTrackMatch,
   seedAcceptedProviderVideoMatch,
 } from "../../test-support/normalized-provider-fixtures.js";
+import { seedLibraryArtistMonitoring } from "../../test-support/active-schema-fixture.js";
 import { seedTestLibrary } from "../../test-support/library-fixtures.js";
 import { seedSelectedAcquisitionPlan } from "../../test-support/acquisition-plan-fixture.js";
 
@@ -514,6 +515,25 @@ test("metadata pruning removes NFO files when save_nfo is disabled", async () =>
     SELECT file_type FROM MetadataFiles ORDER BY file_type ASC
   `).all() as Array<{ file_type: string }>;
   assert.deepEqual(remaining.map((row) => row.file_type), ["cover"]);
+});
+
+test("the artist picture goes when nobody follows the artist and their last file is gone", async () => {
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-gone', 'Brahms'), ('artist-kept', 'Followed')").run();
+  seedLibraryArtistMonitoring(dbModule.db, "artist-kept");
+  const pictures = ["artist-gone", "artist-kept"].map((artist) => {
+    const picture = path.join(tempDir, `picture-${artist}`, "folder.jpg");
+    fs.mkdirSync(path.dirname(picture), { recursive: true });
+    fs.writeFileSync(picture, "picture");
+    dbModule.db.prepare(`
+      INSERT INTO MetadataFiles (artist_id, relative_path, file_path, library_root, extension, type, file_type, canonical_artist_mbid)
+      VALUES (?, ?, ?, ?, 'jpg', 'cover', 'cover', ?)
+    `).run(artist, path.relative(tempDir, picture), picture, tempDir, artist);
+    return picture;
+  });
+
+  await organizerModule.OrganizerService.pruneDisabledMetadata();
+
+  assert.deepEqual(pictures.map((picture) => fs.existsSync(path.dirname(picture))), [false, true]);
 });
 
 test("singleton sidecar relocation uses clean metadata identity columns", async () => {

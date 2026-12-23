@@ -1,3 +1,4 @@
+import { settleImportedRecordings } from "./unmonitored-file-settlement.js";
 import fs from "fs";
 import path from "path";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
@@ -25,7 +26,7 @@ import { MetadataIdentityService } from "../metadata/metadata-identity-service.j
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
 import { ProviderTrackTagSupplementService } from "./provider-track-tag-supplement-service.js";
 import { TrackLyricsMaterializer, type TrackLyricsMaterializeResult } from "./track-lyrics-materializer.js";
-import { LibraryFilesService, removeEmptyParents } from "./library-files.js";
+import { removeEmptyParents } from "./library-files.js";
 import { Config } from "../config/config.js";
 import {
     decideImportedQuality,
@@ -1792,7 +1793,7 @@ export class DownloadedTracksImportService {
                     WHERE id IN ${SQL_JSON_LIST}
                       AND recording_id IS NOT NULL
                 `).all(jsonList(settledFileIds)) as Array<{ id: number }>).map((row) => row.id);
-                await LibraryFilesService.settleImportedRecordings(recordingIds);
+                await settleImportedRecordings(recordingIds);
             }
         } catch (settleError) {
             console.warn("[ImportDownload] Unmonitored-file settlement failed:", settleError);
