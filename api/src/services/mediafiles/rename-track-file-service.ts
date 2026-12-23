@@ -27,6 +27,7 @@ import { normalizeResolvedPath } from "./path-utils.js";
 import { providerUnambiguousAlbumIdSql } from "../providers/provider-item-artist-scope.js";
 import { loadArtistMetadataIdentity, resolveArtistMbid } from "../music/managed-artists.js";
 import { FileMutationJournal } from "./file-mutation-journal.js";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { extractNamingMbid } from "./import-discovery.js";
 import { describeOverlongPathComponents } from "../config/naming.js";
 import { artistLocaleAliasesPending, resolveArtistDisplayName } from "../metadata/artist-locale-names.js";
@@ -805,6 +806,7 @@ export class RenameTrackFileService {
             WHERE ${idCol} != ? AND file_path = ?
           `).get(decoded.id, expectedPath) as { id: number } | undefined;
           renameToCanonicalCase(resolvedFilePath, expectedPath);
+          libraryFoldersChanged(path.dirname(expectedPath));
           if (occupant) {
             if (tableName === "MetadataFiles") {
               dbUpdates.push({

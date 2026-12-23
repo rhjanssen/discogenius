@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { getConfigSection } from "../config/config.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 import { getCurrentLibraryRootPath } from "./library-paths.js";
@@ -49,6 +50,7 @@ export function recycleLibraryFile(filePath: string): boolean {
 export function removeLibraryFile(filePath: string): void {
   if (!fs.lstatSync(filePath, { throwIfNoEntry: false })) return;
   if (!recycleLibraryFile(filePath)) fs.rmSync(filePath, { force: true });
+  libraryFoldersChanged(path.dirname(filePath));
 }
 
 /** Removes the days that are past the retention, or all of them when the bin is off. */

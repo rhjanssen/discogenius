@@ -225,15 +225,16 @@ export interface MediaServersConfig {
   plex_enabled: boolean;
   plex_url: string;
   plex_token: string;
-  plex_music_section_id: string;
-  /** A folder as Discogenius names it, and the same folder as Plex names it. */
-  plex_path_from: string;
-  plex_path_to: string;
+  /** Each library folder as Plex names it. Empty: the same name as here. */
+  plex_music_path: string;
+  plex_spatial_path: string;
+  plex_video_path: string;
   jellyfin_enabled: boolean;
   jellyfin_url: string;
   jellyfin_api_key: string;
-  jellyfin_path_from: string;
-  jellyfin_path_to: string;
+  jellyfin_music_path: string;
+  jellyfin_spatial_path: string;
+  jellyfin_video_path: string;
 }
 
 export interface NotificationsConfig {
@@ -392,14 +393,15 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     plex_enabled: false,
     plex_url: "",
     plex_token: "",
-    plex_music_section_id: "",
-    plex_path_from: "",
-    plex_path_to: "",
+    plex_music_path: "",
+    plex_spatial_path: "",
+    plex_video_path: "",
     jellyfin_enabled: false,
     jellyfin_url: "",
     jellyfin_api_key: "",
-    jellyfin_path_from: "",
-    jellyfin_path_to: "",
+    jellyfin_music_path: "",
+    jellyfin_spatial_path: "",
+    jellyfin_video_path: "",
   },
   notifications: {
     enabled: false,
@@ -591,21 +593,35 @@ function normalizeNamingConfig(raw?: Partial<NamingConfig> | null): NamingConfig
   return { ...DEFAULT_CONFIG.naming, ...(raw || {}) };
 }
 
-function normalizeMediaServersConfig(raw?: Partial<MediaServersConfig> | null): MediaServersConfig {
+function normalizeMediaServersConfig(
+  raw: Partial<MediaServersConfig> | null | undefined,
+  pathConfig: PathConfig,
+): MediaServersConfig {
   const defaults = DEFAULT_CONFIG.media_servers!;
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  // 2.33 stored one pair of folder names per server. It becomes the three folders and is not saved again.
+  const stored = (raw ?? {}) as Record<string, unknown>;
+  const folder = (server: "plex" | "jellyfin", key: "music" | "spatial" | "video") => {
+    const from = text(stored[`${server}_path_from`]).replace(/\/+$/, "");
+    const to = text(stored[`${server}_path_to`]).replace(/[\\/]+$/, "");
+    const chosen = text(stored[`${server}_${key}_path`]);
+    if (chosen || !from || !to) return chosen;
+    const local = { music: Config.getMusicPath, spatial: Config.getSpatialPath, video: Config.getVideoPath }[key](pathConfig);
+    return local === from || local.startsWith(`${from}/`) ? `${to}${local.slice(from.length)}` : "";
+  };
   return {
     plex_enabled: typeof raw?.plex_enabled === "boolean" ? raw.plex_enabled : defaults.plex_enabled,
     plex_url: text(raw?.plex_url).replace(/\/+$/, ""),
     plex_token: text(raw?.plex_token),
-    plex_music_section_id: text(raw?.plex_music_section_id),
-    plex_path_from: text(raw?.plex_path_from),
-    plex_path_to: text(raw?.plex_path_to),
+    plex_music_path: folder("plex", "music"),
+    plex_spatial_path: folder("plex", "spatial"),
+    plex_video_path: folder("plex", "video"),
     jellyfin_enabled: typeof raw?.jellyfin_enabled === "boolean" ? raw.jellyfin_enabled : defaults.jellyfin_enabled,
     jellyfin_url: text(raw?.jellyfin_url).replace(/\/+$/, ""),
     jellyfin_api_key: text(raw?.jellyfin_api_key),
-    jellyfin_path_from: text(raw?.jellyfin_path_from),
-    jellyfin_path_to: text(raw?.jellyfin_path_to),
+    jellyfin_music_path: folder("jellyfin", "music"),
+    jellyfin_spatial_path: folder("jellyfin", "spatial"),
+    jellyfin_video_path: folder("jellyfin", "video"),
   };
 }
 
@@ -630,7 +646,7 @@ function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig 
     quality: normalizeQualityConfig(config.quality),
     streaming: { ...DEFAULT_CONFIG.streaming, ...(config.streaming || {}) },
     catalog: normalizeCatalogConfig(config.catalog),
-    media_servers: normalizeMediaServersConfig(config.media_servers),
+    media_servers: normalizeMediaServersConfig(config.media_servers, { ...DEFAULT_CONFIG.path, ...(config.path || {}) }),
     notifications: normalizeNotificationsConfig(config.notifications),
     account: { ...DEFAULT_CONFIG.account, ...(config.account || {}) },
   };
@@ -653,9 +669,7 @@ function readConfigFromDb(): DiscoGeniusConfig {
         else if (row.key === "settings.streaming") Object.assign(config.streaming, parsed);
         else if (row.key === "settings.catalog") Object.assign(config.catalog, parsed);
         else if (row.key === "settings.notifications") Object.assign(config.notifications, parsed);
-        else if (row.key === "settings.media_servers") {
-          config.media_servers = normalizeMediaServersConfig(parsed);
-        }
+        else if (row.key === "settings.media_servers") Object.assign(config.media_servers!, parsed);
         else if (row.key === "settings.account") {
           config.account = config.account || {};
           Object.assign(config.account, parsed);
@@ -759,7 +773,7 @@ export function updateConfig<K extends keyof DiscoGeniusConfig>(
     config.media_servers = normalizeMediaServersConfig({
       ...config.media_servers,
       ...(updates as Partial<MediaServersConfig>),
-    });
+    }, config.path);
   } else {
     config[section] = {
       ...config[section],

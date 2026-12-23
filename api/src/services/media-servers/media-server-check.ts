@@ -1,50 +1,49 @@
 import { db } from "../../database.js";
 import type { MediaServer, MediaServerCheckContract } from "../../contracts/config.js";
-import { getConfigSection } from "../config/config.js";
+import { Config, getConfigSection } from "../config/config.js";
 import { JellyfinClient } from "./jellyfin-client.js";
-import { isInside, mediaServerPaths } from "./media-server-paths.js";
+import { isInside, mediaServerFolders } from "./media-server-paths.js";
 import { PlexClient } from "./plex-client.js";
 
 const NAMES: Record<MediaServer, string> = { plex: "Plex", jellyfin: "Jellyfin" };
+const LIBRARY_NAMES = { music: "Stereo", spatial: "Spatial", video: "Video" } as const;
 
-function musicFolders(): string[] {
-  return db.prepare("SELECT DISTINCT root_path FROM Libraries WHERE enabled = 1 AND name <> 'Video' ORDER BY id")
-    .pluck().all() as string[];
-}
-
-async function loadLibraries(server: MediaServer): Promise<MediaServerCheckContract["libraries"]> {
+async function loadSections(server: MediaServer): Promise<Array<{ title: string; locations: string[] }>> {
   const config = getConfigSection("media_servers")!;
-  if (server === "jellyfin") return new JellyfinClient(config.jellyfin_url, config.jellyfin_api_key).getMusicLibraries();
-  const sections = await new PlexClient(config.plex_url, config.plex_token).getMusicSections();
-  return sections.map((section) => ({ id: section.key, title: section.title, folders: section.locations }));
+  return server === "plex"
+    ? new PlexClient(config.plex_url, config.plex_token).getSections()
+    : new JellyfinClient(config.jellyfin_url, config.jellyfin_api_key).getLibraries();
 }
 
-/** Whether the server answers, and whether it knows the folders a scan would name. */
+/** The libraries that have a folder of their own. */
+function usedFolders(server: MediaServer) {
+  const enabled = new Set(db.prepare("SELECT name FROM Libraries WHERE enabled = 1").pluck().all() as string[]);
+  return mediaServerFolders(server).filter(({ key }) => enabled.has(LIBRARY_NAMES[key])
+    && (key !== "video" || Config.getPathConfig().video_folder_layout !== "inline_only"));
+}
+
+/** Whether the server answers, and in which of its libraries each Discogenius library is. */
 export async function checkMediaServer(server: MediaServer): Promise<MediaServerCheckContract> {
   const name = NAMES[server];
-  let libraries: MediaServerCheckContract["libraries"];
+  let sections: Awaited<ReturnType<typeof loadSections>>;
   try {
-    libraries = await loadLibraries(server);
+    sections = await loadSections(server);
   } catch (error) {
     const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : null;
     const message = error instanceof Error ? error.message : String(error);
-    return { status: "error", message: `${name} could not be reached: ${cause ?? message}`, libraries: [] };
+    return { status: "error", message: `${name} could not be reached: ${cause ?? message}`, folders: [], server_folders: [] };
   }
-  const chosen = server === "plex" ? getConfigSection("media_servers")!.plex_music_section_id : "";
-  const scanned = libraries.filter((library) => !chosen || library.id === chosen);
-  if (scanned.length === 0) {
-    return { status: "warning", message: `Connected, but ${name} has no music library${chosen && ` ${chosen}`}.`, libraries };
-  }
-
-  const { toServer } = mediaServerPaths(server);
-  const known = scanned.flatMap((library) => library.folders);
-  const unknown = musicFolders().map(toServer)
-    .filter((folder) => !known.some((root) => isInside(folder, root)));
-  return unknown.length === 0
-    ? { status: "ok", message: `Connected. ${name} has your music folders.`, libraries }
-    : {
-      status: "warning",
-      message: `Connected, but ${name} does not have ${unknown.join(" and ")}. Its music folders are ${known.join(", ")}.`,
-      libraries,
-    };
+  const folders = usedFolders(server).map(({ key, remote }) => ({
+    key,
+    path: remote,
+    libraries: sections.filter((section) => section.locations.some((location) => isInside(remote, location))).map(({ title }) => title),
+  }));
+  // Music videos need no library of their own: Plex can also show them on the artist.
+  const complete = folders.every(({ key, libraries }) => key === "video" || libraries.length > 0);
+  return {
+    status: complete ? "ok" : "warning",
+    message: complete ? `Connected to ${name}.` : `Connected, but ${name} does not know every folder below.`,
+    folders,
+    server_folders: sections.flatMap(({ title, locations }) => locations.map((path) => ({ library: title, path }))),
+  };
 }

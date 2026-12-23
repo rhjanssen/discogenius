@@ -8,7 +8,7 @@ import {
   type PlexLibraryItem,
 } from "./plex-client.js";
 import { JellyfinClient } from "./jellyfin-client.js";
-import { mediaServerPaths } from "./media-server-paths.js";
+import { isInside, mediaServerFolders, toLocalFolder } from "./media-server-paths.js";
 
 export interface PlexMergeCandidate {
   sectionId: string;
@@ -218,16 +218,15 @@ export async function reconcileMediaServers(options: { dryRun?: boolean } = {}):
   if (report.plex.enabled && config) {
     try {
       const plex = new PlexClient(config.plex_url, config.plex_token);
-      const sectionIds = config.plex_music_section_id
-        ? [config.plex_music_section_id]
-        : (await plex.getMusicSections()).map((s) => s.key);
+      const folders = mediaServerFolders("plex");
+      const sections = (await plex.getSections()).filter((section) => section.type === "artist"
+        && section.locations.some((location) => folders.some(({ remote }) => isInside(remote, location))));
 
-      for (const sectionId of sectionIds) {
-        const { toLocal } = mediaServerPaths("plex");
+      for (const { key: sectionId } of sections) {
         const [artists, albums] = (await Promise.all([
           plex.listArtists(sectionId),
           plex.listAlbums(sectionId),
-        ])).map((items) => items.map((item) => ({ ...item, locations: item.locations.map(toLocal) })));
+        ])).map((items) => items.map((item) => ({ ...item, locations: item.locations.map((location) => toLocalFolder(location, folders) ?? location) })));
 
         const artistPlan = planPlexGroupReconciliation(sectionId, artists, artistDirToInfo, "artist");
         const albumPlan = planPlexGroupReconciliation(sectionId, albums, albumDirToInfo, "album");
@@ -272,10 +271,10 @@ export async function reconcileMediaServers(options: { dryRun?: boolean } = {}):
         jellyfin.listMusicItems("MusicAlbum"),
       ]);
 
-      const { toLocal } = mediaServerPaths("jellyfin");
+      const folders = mediaServerFolders("jellyfin");
       const affectedIds: string[] = [];
       for (const item of [...artists, ...albums]) {
-        const normPath = item.path ? normalizePathForMatch(toLocal(item.path)) : null;
+        const normPath = item.path ? normalizePathForMatch(toLocalFolder(item.path, folders) ?? item.path) : null;
         const matchedByMbid = Boolean(item.musicBrainzId && knownMbids.has(item.musicBrainzId));
         const matchedByPath = Boolean(normPath && (albumDirToInfo.has(normPath) || artistDirToInfo.has(normPath)));
         if (matchedByMbid || matchedByPath) {

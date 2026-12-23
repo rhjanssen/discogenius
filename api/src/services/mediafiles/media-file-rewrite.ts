@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { withMediaFileLock } from "./media-file-lock.js";
@@ -109,6 +110,7 @@ export function replaceMediaFile(originalPath: string, preparedPath: string): vo
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(prepared, original);
   fsyncDirectory(path.dirname(original));
+  libraryFoldersChanged(path.dirname(original));
 }
 
 /** Wait for the child to close before deleting temporary output or releasing

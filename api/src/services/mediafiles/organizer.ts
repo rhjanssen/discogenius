@@ -68,6 +68,7 @@ import {
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
 import { removeLibraryFile } from "./recycle-bin.js";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 
 export {
   loadBundledVideoTrackCandidates,
@@ -1836,6 +1837,7 @@ export class OrganizerService {
 
   private static moveFileBytes(sourcePath: string, destPath: string): void {
     this.ensureDir(path.dirname(destPath));
+    libraryFoldersChanged(path.dirname(sourcePath), path.dirname(destPath));
     try {
       fs.renameSync(sourcePath, destPath);
       return;

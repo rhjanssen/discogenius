@@ -12,8 +12,8 @@ describe("MediaServersSettingsSection", () => {
 
   beforeEach(() => {
     config = {
-      plex_enabled: false, plex_url: "", plex_token_configured: false, plex_music_section_id: "", plex_path_from: "", plex_path_to: "",
-      jellyfin_enabled: false, jellyfin_url: "", jellyfin_api_key_configured: false, jellyfin_path_from: "", jellyfin_path_to: "",
+      plex_enabled: false, plex_url: "", plex_token_configured: false, plex_music_path: "", plex_spatial_path: "", plex_video_path: "",
+      jellyfin_enabled: false, jellyfin_url: "", jellyfin_api_key_configured: false, jellyfin_music_path: "", jellyfin_spatial_path: "", jellyfin_video_path: "",
     };
     vi.spyOn(api, "getMediaServersConfig").mockImplementation(async () => ({ ...config }));
     update = vi.spyOn(api, "updateMediaServersConfig").mockImplementation(async ({ plex_token, ...updates }) => {
@@ -32,11 +32,16 @@ describe("MediaServersSettingsSection", () => {
     fireEvent.blur(input);
   };
 
-  it("sets up Plex, tells which folder it does not know and offers its music libraries", async () => {
+  it("sets up Plex, tells which library has each folder and offers the folders of Plex", async () => {
     const test = vi.spyOn(api, "testMediaServer").mockResolvedValue({
       status: "warning",
-      message: "Connected, but Plex does not have /library/music.",
-      libraries: [{ id: "1", title: "Music", folders: [] }, { id: "5", title: "Atmos", folders: [] }],
+      message: "Connected, but Plex does not know every folder below.",
+      folders: [
+        { key: "music", path: "/music", libraries: ["Music"] },
+        { key: "spatial", path: "/library/spatial", libraries: [] },
+        { key: "video", path: "/library/videos", libraries: [] },
+      ],
+      server_folders: [{ library: "Music", path: "/music" }, { library: "Atmos", path: "/atmos" }],
     });
     fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
     await screen.findByLabelText("Address");
@@ -53,10 +58,15 @@ describe("MediaServersSettingsSection", () => {
     ]);
 
     fireEvent.click(button);
-    expect(await screen.findByText("Connected, but Plex does not have /library/music.")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Music library"), { target: { value: "5" } });
-    await waitFor(() => expect(config.plex_music_section_id).toBe("5"));
-    expect(screen.getByLabelText("Music library")).toHaveValue("5");
+    expect(await screen.findByText("Connected, but Plex does not know every folder below.")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Stereo" })).toHaveAccessibleDescription("In “Music”.");
+    const spatial = screen.getByRole("combobox", { name: "Dolby Atmos" });
+    expect(spatial).toHaveAccessibleDescription(/No Plex library has this folder/);
+    expect(screen.getByRole("combobox", { name: "Music videos" })).toHaveAccessibleDescription(/Global Music Videos/);
+    fireEvent.click(spatial);
+    fireEvent.click(await screen.findByRole("option", { name: "/atmos (Atmos)" }));
+    await waitFor(() => expect(config.plex_spatial_path).toBe("/atmos"));
+    expect(spatial).toHaveValue("/atmos");
     await waitFor(() => expect(test).toHaveBeenCalledTimes(2));
   });
 
@@ -66,7 +76,7 @@ describe("MediaServersSettingsSection", () => {
     let tested: string | undefined;
     vi.spyOn(api, "testMediaServer").mockImplementation(async () => {
       tested = config.jellyfin_url;
-      return { status: "ok", message: "Connected.", libraries: [] };
+      return { status: "ok", message: "Connected.", folders: [], server_folders: [] };
     });
     const save = update.getMockImplementation()!;
     update.mockImplementation(async (updates) => {

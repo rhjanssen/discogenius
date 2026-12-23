@@ -48,22 +48,15 @@ export class JellyfinClient {
     }
   }
 
-  async getMusicLibraries(): Promise<Array<{ id: string; title: string; folders: string[] }>> {
-    const libraries = await this.request<Array<{
-      ItemId?: string; Name?: string; CollectionType?: string | null; Locations?: string[];
-    }>>("GET", "/Library/VirtualFolders") ?? [];
-    return libraries
-      .filter((library) => library.CollectionType === "music" || library.CollectionType == null || library.CollectionType === "mixed")
-      .map((library) => ({ id: String(library.ItemId ?? library.Name), title: String(library.Name), folders: library.Locations ?? [] }));
+  async getLibraries(): Promise<Array<{ title: string; locations: string[] }>> {
+    const libraries = await this.request<Array<{ Name?: string; Locations?: string[] }>>("GET", "/Library/VirtualFolders") ?? [];
+    return libraries.map((library) => ({ title: String(library.Name), locations: library.Locations ?? [] }));
   }
 
-  /** Targeted path update notification (avoids full library scan). */
-  async notifyPathUpdated(
-    folderPath: string,
-    updateType: "Created" | "Modified" | "Deleted" = "Modified",
-  ): Promise<void> {
+  /** Jellyfin looks up the library itself and refreshes only these folders. */
+  async notifyFoldersChanged(folders: string[]): Promise<void> {
     await this.request("POST", "/Library/Media/Updated", {
-      Updates: [{ Path: folderPath, UpdateType: updateType }],
+      Updates: folders.map((Path) => ({ Path, UpdateType: "Modified" })),
     });
   }
 
