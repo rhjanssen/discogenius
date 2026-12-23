@@ -52,6 +52,15 @@ class StreamingProviderManager {
     return provider;
   }
 
+  /** Whether media can be fetched now: signed in, or a service that needs no sign-in. */
+  canAccessMedia(id: string): boolean {
+    const provider = this.providers.get(id);
+    if (!provider) return false;
+    const requiresConnection = provider.manifest?.auth.mediaAccessRequiresConnection
+      ?? provider.manifest?.auth.kind !== "none";
+    return !requiresConnection || (provider.isAuthenticated?.() ?? true);
+  }
+
   getAllStreamingProviders(): StreamingProvider[] {
     return Array.from(this.providers.values());
   }
