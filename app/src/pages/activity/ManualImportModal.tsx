@@ -708,7 +708,7 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
                                                     subtitle={getResultSubtitle(result)}
                                                     imageUrl={getResultImage(result, isVideoImport)}
                                                     alt={getResultTitle(result)}
-                                                    quality={result.quality}
+                                                    qualities={result.quality ? [result.quality] : undefined}
                                                     explicit={result.explicit}
                                                     onClick={() => void handleSelectMatch(result)}
                                                 />

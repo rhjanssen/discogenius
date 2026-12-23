@@ -81,7 +81,6 @@ import { isSpatialAudioQuality } from "@/utils/spatialAudio";
 import { DetailActions, useDetailActionButtonClass, type DetailAction } from "@/components/media/DetailActions";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { DataGrid } from "@/components/DataGrid";
-import { QualityBadge } from "@/components/ui/QualityBadge";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
 import { useAlbumTableColumns } from "@/components/library/useAlbumTableColumns";

@@ -431,8 +431,9 @@ const AlbumPage = () => {
       : [];
   // A column that repeats the album's own artist on every row says nothing.
   const albumArtistIds = albumArtists.map((artist) => artist.id).join();
-  const showTrackArtists = visibleTracks.some((track) => (
-    (track.artist_credits?.map((credit) => credit.id) ?? [track.artist_id]).join() !== albumArtistIds));
+  const showTrackArtists = visibleTracks.some((track) => (track.artist_credits
+    ? track.artist_credits.map((credit) => credit.id).join() !== albumArtistIds
+    : Boolean(track.artist_name) && track.artist_name !== album?.artist_name));
   const albumCanonicalArtworkUrl = album ? mediaCoverSrc(album) : null;
   const albumArtworkUrl = album
     ? (albumCanonicalArtworkUrl && !coverImageFailed ? albumCanonicalArtworkUrl : null)

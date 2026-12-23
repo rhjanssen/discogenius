@@ -34,7 +34,7 @@ import {
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
-import { albumQualities, albumSelectedQualityOffers } from "@/utils/albumSelectedQualityOffers";
+import { albumQualities } from "@/utils/albumSelectedQualityOffers";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";

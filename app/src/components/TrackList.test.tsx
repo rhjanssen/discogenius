@@ -5,9 +5,10 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import TrackList from "./TrackList";
 
+vi.mock("@/providers/themeContext", () => ({ useTheme: () => ({ isDarkMode: false }) }));
 vi.mock("@/providers/PlayerContext", () => ({ usePlayer: () => ({ playingTrackId: null, toggle: vi.fn() }) }));
 
-beforeEach(() => Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 }));
+beforeEach(() => { Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 }); });
 
 type Tracks = Parameters<typeof TrackList>[0]["tracks"];
 const track = (id: string, extra: object = {}) => ({ id, title: `Track ${id}`, duration: 180, track_number: Number(id), ...extra });
