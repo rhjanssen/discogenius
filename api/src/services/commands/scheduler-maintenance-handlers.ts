@@ -1,3 +1,4 @@
+import { registerSqliteWriteHoldBudget } from "../../database/sqlite-write-mutex.js";
 import path from "node:path";
 import { CommandTrigger } from "./command-trigger.js";
 import { db, withSqliteWriteGate } from "../../database.js";
@@ -16,6 +17,9 @@ import { ArtistTopTrackService } from "../music/artist-top-track-service.js";
 /** VACUUM rewrites the whole file, so a schedule only pays for it when a quarter of it is free. */
 const COMPACT_FREE_PAGE_RATIO = 0.25;
 const COMPACT_LEASE_MS = 4 * 60 * 60_000;
+for (const step of ["compact:catalog", "compact:vacuum"]) {
+    registerSqliteWriteHoldBudget(step, { maxHoldMs: COMPACT_LEASE_MS, reason: "Rewrites the whole database file; the task says that other changes wait" });
+}
 
 export interface SchedulerJobDescriptionUpdate {
     progress?: number;

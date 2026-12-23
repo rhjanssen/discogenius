@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   parsePlaybackExpiration,
-  playbackSignatureMatches,
-  signPlaybackValue,
-} from "./playback-signing.js";
+  signatureMatches,
+  signValue,
+} from "./url-signing.js";
 
 test("playback signing fails closed without a configured secret", () => {
   const previous = process.env.JWT_SECRET;
   try {
     delete process.env.JWT_SECRET;
-    assert.throws(() => signPlaybackValue("tidal:track:1"), /unavailable/);
+    assert.throws(() => signValue("tidal:track:1"), /unavailable/);
   } finally {
     if (previous === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = previous;
@@ -21,10 +21,10 @@ test("playback signatures bind the complete value and reject malformed input", (
   const previous = process.env.JWT_SECRET;
   try {
     process.env.JWT_SECRET = "test-secret-that-is-not-used-outside-this-test";
-    const signature = signPlaybackValue("tidal:track:LOSSLESS:123");
-    assert.equal(playbackSignatureMatches(signature, "tidal:track:LOSSLESS:123"), true);
-    assert.equal(playbackSignatureMatches(signature, "tidal:other:LOSSLESS:123"), false);
-    assert.equal(playbackSignatureMatches("not-hex", "tidal:track:LOSSLESS:123"), false);
+    const signature = signValue("tidal:track:LOSSLESS:123");
+    assert.equal(signatureMatches(signature, "tidal:track:LOSSLESS:123"), true);
+    assert.equal(signatureMatches(signature, "tidal:other:LOSSLESS:123"), false);
+    assert.equal(signatureMatches("not-hex", "tidal:track:LOSSLESS:123"), false);
   } finally {
     if (previous === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = previous;

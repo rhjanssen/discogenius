@@ -56,6 +56,12 @@ beforeEach(() => {
   db.prepare("DELETE FROM ArtistMetadata").run();
 });
 
+/** The page of an artist whose tracks were ranked, as curation leaves them. */
+async function readArtistPage(artistId: string, sections?: Parameters<typeof artistQueryModule.ArtistQueryService.getArtistPage>[1]) {
+  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
+  return artistQueryModule.ArtistQueryService.getArtistPage(artistId, sections);
+}
+
 after(() => {
   dbModule.closeDatabase();
   fs.rmSync(tempDir, { recursive: true, force: true });
@@ -225,7 +231,7 @@ function seedCanonicalArtistPage() {
 test("artist page uses canonical release groups, tracks, and video recordings", async () => {
   const { artistId } = seedCanonicalArtistPage();
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  const page = await readArtistPage(artistId);
   assert.ok(page);
 
   const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
@@ -271,7 +277,7 @@ test("a donor album matched onto this release group is not the album provider", 
   db.prepare("UPDATE AcquisitionPlans SET composition = 'composite'").run();
   db.prepare("UPDATE ProviderEditionMatches SET relation = 'overlap' WHERE edition_id = 201").run();
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  const page = await readArtistPage(artistId);
   const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
   const albums = modules.find((module: any) => module.title === "Albums")?.items || [];
   assert.equal(albums[0].selected_provider_id, null);
@@ -281,23 +287,23 @@ test("a donor album matched onto this release group is not the album provider", 
 
 test("artist page sections can be loaded independently", async () => {
   const { artistId } = seedCanonicalArtistPage();
-  const identity = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+  const identity = await readArtistPage(artistId, {
     includeReleaseGroups: false,
     includeTracks: false,
     includeVideos: false,
     includeStatistics: false,
   });
-  const summary = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+  const summary = await readArtistPage(artistId, {
     includeReleaseGroups: true,
     includeTracks: false,
     includeVideos: false,
   });
-  const tracks = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+  const tracks = await readArtistPage(artistId, {
     includeReleaseGroups: false,
     includeTracks: true,
     includeVideos: false,
   });
-  const videos = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+  const videos = await readArtistPage(artistId, {
     includeReleaseGroups: false,
     includeTracks: false,
     includeVideos: true,
@@ -359,7 +365,7 @@ test("artist page top tracks ignore unselected alternate editions", async () => 
     ) VALUES ('tidal', 'track', 'provider-track-atmos', 'Canonical Track', '13bb32e2-e326-4ee5-be74-f3320ad3379c', 180)
   `).run();
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  const page = await readArtistPage(artistId);
   const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
   const topTracks = modules.find((module: any) => module.title === "Top Tracks")?.items || [];
 
@@ -374,7 +380,7 @@ test("artist page top tracks resolve provider previews through typed plan matche
 
   // Provider items never carry a direct canonical track/recording id anymore;
   // the preview resolves purely through the typed plan matches seeded above.
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+  const page = await readArtistPage(artistId, {
     includeReleaseGroups: false,
     includeTracks: true,
     includeVideos: false,
@@ -404,7 +410,7 @@ test("artist page top tracks prefer the selected plan provider over a newer alte
     ) VALUES ('apple-music', 'track', 'apple-track-newer', 'Canonical Track', '2026-01-01T00:00:00.000Z')
   `).run();
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+  const page = await readArtistPage(artistId, {
     includeReleaseGroups: false,
     includeTracks: true,
     includeVideos: false,
@@ -498,7 +504,7 @@ test("artist top tracks prefer the default provider popularity and fall back to 
   linkProviderTrack("apple-track-1", "apple-music", "apple-album-1", 201, 401, 301, 1);
 
   const loadTopTracks = async () => {
-    const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+    const page = await readArtistPage(artistId, {
       includeReleaseGroups: false,
       includeTracks: true,
       includeVideos: false,
@@ -549,7 +555,7 @@ test("artist top-track projection returns the indexed top 100 recordings", async
     }
   })();
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+  const page = await readArtistPage(artistId, {
     includeReleaseGroups: false,
     includeTracks: true,
     includeVideos: false,
@@ -620,7 +626,7 @@ test("artist page does not treat a due metadata refresh as needs_scan", async ()
     WHERE artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE mbid = ?)
   `).run(artistId);
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  const page = await readArtistPage(artistId);
   assert.equal(page?.needs_scan, false);
   assert.ok(page?.artist?.last_scanned);
 });
@@ -663,7 +669,7 @@ test("artist page album cards prefer cached Servarr Metadata Server artwork over
       "release-group-mbid-1",
     );
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  const page = await readArtistPage(artistId);
   const albums = (page?.rows || [])
     .flatMap((row: any) => row.modules || [])
     .find((module: any) => module.title === "Albums")?.items || [];
@@ -684,7 +690,7 @@ test("artist page album cards resolve Servarr Metadata Server artwork before pro
       "release-group-mbid-1",
     );
 
-  const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  const page = await readArtistPage(artistId);
   const albums = (page?.rows || [])
     .flatMap((row: any) => row.modules || [])
     .find((module: any) => module.title === "Albums")?.items || [];
@@ -716,7 +722,7 @@ test("artist page uses provider fallback without hydrating missing release-group
   }) as typeof servarrMetadataModule.servarrMetadata.syncReleaseGroup;
 
   try {
-    const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+    const page = await readArtistPage(artistId);
     const albums = (page?.rows || [])
       .flatMap((row: any) => row.modules || [])
       .find((module: any) => module.title === "Albums")?.items || [];
@@ -747,7 +753,7 @@ test("artist page uses selected provider artwork for blank release-group artwork
   }) as typeof servarrMetadataModule.servarrMetadata.syncReleaseGroup;
 
   try {
-    const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+    const page = await readArtistPage(artistId);
     const albums = (page?.rows || [])
       .flatMap((row: any) => row.modules || [])
       .find((module: any) => module.title === "Albums")?.items || [];
@@ -812,99 +818,4 @@ test("artist activity keeps Refresh & Scan busy through provider matching and it
       .sort(),
     ["MatchArtistProviders", "RescanFolders"],
   );
-});
-
-function browseWriteFootprint() {
-  const { db } = dbModule;
-  return {
-    artists: (db.prepare("SELECT COUNT(*) AS n FROM ArtistMetadata").get() as { n: number }).n,
-    albums: (db.prepare("SELECT COUNT(*) AS n FROM Albums").get() as { n: number }).n,
-    editions: (db.prepare("SELECT COUNT(*) AS n FROM AlbumEditions").get() as { n: number }).n,
-    tracks: (db.prepare("SELECT COUNT(*) AS n FROM Tracks").get() as { n: number }).n,
-    commands: (db.prepare("SELECT COUNT(*) AS n FROM commands").get() as { n: number }).n,
-  };
-}
-
-test("browsing an artist that is not in the library reads the catalog once and writes nothing", async () => {
-  const { catalogProviderRegistry } = await import("../catalog/index.js");
-  const provider = catalogProviderRegistry.getActive();
-  const originalGetArtist = provider.getArtist;
-  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
-  let catalogFetches = 0;
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  provider.getArtist = (async (mbid: string) => {
-    catalogFetches += 1;
-    await gate;
-    return {
-      id: mbid,
-      artistname: "Bastille",
-      sortname: "Bastille",
-      type: "Group",
-      overview: "British band.",
-      images: [{ CoverType: "Poster", Url: "https://images.example/bastille.jpg" }],
-      Albums: [
-        { Id: "a0000000-0000-4000-8000-000000000001", Title: "Bad Blood", Type: "Album", SecondaryTypes: [], ReleaseDate: "2013-03-04" },
-        { Id: "a0000000-0000-4000-8000-000000000002", Title: "Pompeii", Type: "Single", SecondaryTypes: [], ReleaseDate: "2013-02-24" },
-      ],
-    } as any;
-  }) as typeof provider.getArtist;
-  const before = browseWriteFootprint();
-
-  try {
-    const identity = artistQueryModule.ArtistQueryService.getArtistPage(artistMbid, {
-      includeReleaseGroups: false, includeTracks: false, includeVideos: false, includeStatistics: false,
-    });
-    const albums = artistQueryModule.ArtistQueryService.getArtistPage(artistMbid, {
-      includeReleaseGroups: true, includeTracks: false, includeVideos: false, includeStatistics: true,
-    });
-    release();
-    const [identityPage, albumsPage] = await Promise.all([identity, albums]);
-    const header = await artistQueryModule.ArtistQueryService.getArtistById(artistMbid);
-
-    assert.equal(catalogFetches, 1);
-    assert.deepEqual(browseWriteFootprint(), before);
-    assert.equal(identityPage.artist.name, "Bastille");
-    assert.equal(identityPage.artist.is_monitored, false);
-    assert.equal(identityPage.needs_scan, true);
-    assert.match(identityPage.artist.picture, /^\/media-cover-proxy\/[a-f0-9]{64}\//);
-    assert.deepEqual(
-      albumsPage.rows.map((row: any) => [row.modules[0].title, row.modules[0].items.map((item: any) => [item.title, item.is_monitored])]),
-      [["Albums", [["Bad Blood", false]]], ["Singles", [["Pompeii", false]]]],
-    );
-    assert.equal(header?.name, "Bastille");
-    assert.equal(header?.is_monitored, false);
-  } finally {
-    provider.getArtist = originalGetArtist;
-  }
-});
-
-test("a credited stub artist is shown with catalog identity without writing it back", async () => {
-  const { catalogProviderRegistry } = await import("../catalog/index.js");
-  const provider = catalogProviderRegistry.getActive();
-  const originalGetArtist = provider.getArtist;
-  const artistMbid = "3a0c0d1a-c1d2-4e5f-8a9b-0c1d2e3f4a5b";
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(artistMbid, "Bakermat");
-  provider.getArtist = (async (mbid: string) => ({
-    id: mbid,
-    artistname: "Bakermat",
-    sortname: "Bakermat",
-    type: "Person",
-    overview: "Dutch DJ.",
-    images: [{ CoverType: "Poster", Url: "https://images.example/bakermat.jpg" }],
-    Albums: [],
-  }) as any) as typeof provider.getArtist;
-  const stored = () => dbModule.db.prepare("SELECT name, overview, picture, type, updated_at FROM ArtistMetadata WHERE mbid = ?").get(artistMbid);
-  const before = stored();
-
-  try {
-    const page = await artistQueryModule.ArtistQueryService.getArtistPage(artistMbid, {
-      includeReleaseGroups: false, includeTracks: false, includeVideos: false, includeStatistics: false,
-    });
-    assert.equal(page.artist.bio, "Dutch DJ.");
-    assert.match(page.artist.picture, /^\/media-cover-proxy\/[a-f0-9]{64}\//);
-    assert.deepEqual(stored(), before);
-  } finally {
-    provider.getArtist = originalGetArtist;
-  }
 });

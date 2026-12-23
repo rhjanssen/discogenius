@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { runRead } from "../../services/database/read-workers.js";
+import { ensureAlbumInCatalog, fetchMissingAlbumReview } from "../../services/metadata/album-hydration.js";
 import { AlbumQueryService } from "../../services/music/album-query-service.js";
 import { AlbumCommandService } from "../../services/music/album-command-service.js";
 import {
@@ -128,7 +129,8 @@ router.get("/", async (req, res) => {
 router.get("/:albumId", async (req, res) => {
   try {
     const albumId = req.params.albumId;
-    const album = await AlbumQueryService.getAlbum(albumId);
+    await ensureAlbumInCatalog(albumId);
+    const album = AlbumQueryService.getAlbum(albumId);
 
     if (!album) {
       return res.status(404).json({ detail: "Album not found" });
@@ -143,6 +145,7 @@ router.get("/:albumId", async (req, res) => {
 router.get("/:albumId/page", async (req, res) => {
   try {
     const albumId = req.params.albumId;
+    await ensureAlbumInCatalog(albumId);
     const albumPage = await runRead("albumPage", albumId);
 
     if (!albumPage) {
@@ -150,6 +153,7 @@ router.get("/:albumId/page", async (req, res) => {
     }
 
     res.json(albumPage);
+    void fetchMissingAlbumReview(albumId);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -158,7 +162,8 @@ router.get("/:albumId/page", async (req, res) => {
 router.get("/:albumId/tracks", async (req, res) => {
   try {
     const albumId = req.params.albumId;
-    res.json(await AlbumQueryService.getAlbumTracks(albumId));
+    await ensureAlbumInCatalog(albumId);
+    res.json(AlbumQueryService.getAlbumTracks(albumId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -178,7 +183,7 @@ router.get("/:albumId/editions/:editionId/tracks", async (req, res) => {
     if (!Number.isInteger(editionId) || editionId <= 0) {
       return res.status(400).json({ detail: "editionId must be a positive integer" });
     }
-    res.json(await AlbumQueryService.getEditionTracks(req.params.albumId, editionId));
+    res.json(AlbumQueryService.getEditionTracks(req.params.albumId, editionId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -227,14 +232,16 @@ router.post("/:albumId/monitor", async (req, res) => {
 // Get MusicBrainz releases belonging to the release group.
 router.get("/:albumId/versions", async (req, res) => {
   try {
-    res.json(await AlbumQueryService.getAlbumVersions(req.params.albumId));
+    await ensureAlbumInCatalog(req.params.albumId);
+    res.json(AlbumQueryService.getAlbumVersions(req.params.albumId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
 });
 
-router.get("/:albumId/library-availability", (req, res) => {
+router.get("/:albumId/library-availability", async (req, res) => {
   try {
+    await ensureAlbumInCatalog(req.params.albumId);
     res.json(new LibraryReleaseSelectionService(db).getAvailability(req.params.albumId));
   } catch (error: any) {
     const status = String(error?.message || "").startsWith("Unknown release group") ? 404 : 500;

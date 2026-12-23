@@ -4,7 +4,8 @@ import { streamingProviderManager } from "../providers/index.js";
 import { firstProviderEditorialText } from "../providers/provider-editorial-text.js";
 import type { RefreshOptions } from "./scan-types.js";
 import { getLinkedProviderArtistId, storeProviderArtistMatch } from "./refresh-artist-match.js";
-import { isMusicBrainzMbid, normalizeMatchText } from "./refresh-artist-support.js";
+import { isMusicBrainzMbid } from "../../utils/mbid.js";
+import { normalizeMatchText } from "./refresh-artist-support.js";
 import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
 import type { StreamingProvider } from "../providers/streaming-provider.js";
 

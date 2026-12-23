@@ -1,3 +1,4 @@
+import { ArtistTopTrackService } from "./artist-top-track-service.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import {
@@ -147,6 +148,8 @@ export class CurationService {
         );
       }
       await refreshTrackLibraryPopularity(identityMbid);
+      // Only tracks of monitored editions are ranked, and those were just chosen.
+      await ArtistTopTrackService.rebuildForArtist(artistId, identityMbid, "curation:top-tracks");
     }
 
     const selectedAfter = Number((db.prepare(`

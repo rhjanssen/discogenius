@@ -44,6 +44,9 @@ const monitoredAlbums = () => db.prepare(
   "SELECT DISTINCT release_group_id FROM LibraryAlbums ORDER BY release_group_id",
 ).pluck().all();
 const monitoredVideos = () => db.prepare("SELECT COUNT(*) FROM LibraryVideos").pluck().get();
+const topTrackEditions = () => db.prepare(`
+  SELECT DISTINCT track.album_edition_id FROM ArtistTopTracks top JOIN Tracks track ON track.id = top.track_id
+`).pluck().all();
 const queuedIntakes = () => (db.prepare(
   "SELECT payload FROM commands WHERE name = 'RefreshArtist'",
 ).pluck().all() as string[]).map((payload) => JSON.parse(payload)).map(({ artistId, workflow }) => ({ artistId, workflow }));
@@ -60,6 +63,7 @@ test("monitoring one album of an unfollowed artist brings in that album only", a
   assert.deepEqual(monitoredEditions(), [102]);
   assert.deepEqual(monitoredAlbums(), [2]);
   assert.equal(monitoredVideos(), 0);
+  assert.deepEqual(topTrackEditions(), [102]);
 
   applyArtistMonitoringState(ARTIST, true);
   await CurationService.processAll(ARTIST);

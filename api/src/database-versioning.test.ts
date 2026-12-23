@@ -54,7 +54,7 @@ test("fresh database initializes the current development baseline", () => {
     "MetadataFileLibraries", "LyricFileLibraries", "ExtraFileLibraries",
     "UnmappedFiles",
     "commands", "DownloadQueue", "scheduled_tasks", "runtime_controls", "quality_profiles",
-    "history_events", "MediaCoverProxyCache",
+    "history_events",
     "metadata_identity_status",
     "ArtistStatistics",
     "ArtistTopTracks", "ArtistTopTrackProjectionState",

@@ -6,7 +6,8 @@ import { commitArtworkSidecar } from "./artwork-sidecar-commit.js";
 import { findLibraryCoverMaster, linkLibraryCoverSidecar } from "./media-cover-library-storage.js";
 import { readArtworkSource, type ArtworkSource } from "./media-cover-state.js";
 import { CONFIG_DIR, getConfigSection } from "../config/config.js";
-import { db, SQLITE_BUSY_TIMEOUT_MS } from "../../database.js";
+import { db } from "../../database.js";
+import { signatureMatches, signValue } from "../../security/url-signing.js";
 import { queueBatchedWrite } from "../../database/write-batcher.js";
 import crypto from "crypto";
 import fs from "fs";
@@ -51,18 +52,9 @@ export type ProviderArtworkCandidate = {
   supplemental?: boolean;
 };
 
-type MediaCoverProxyEntry = {
-  url: string;
-  expiresAt: number;
-};
-
-const MEDIA_COVER_PROXY_TTL_MS = 24 * 60 * 60 * 1000;
-const MEDIA_COVER_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 /** Album/artist UI cache: both sizes. Videos only need a small card proxy + full origin. */
 const MEDIA_COVER_DEFAULT_HEIGHTS = [500, 250] as const;
 const MEDIA_COVER_VIDEO_HEIGHTS = [250] as const;
-const mediaCoverProxyMemoryCache = new Map<string, MediaCoverProxyEntry>();
-let lastMediaCoverCleanupAt = 0;
 
 /** Resolve at call time so test suites that override DISCOGENIUS_CONFIG_DIR work. */
 function mediaCoverRoot(): string {
@@ -879,39 +871,6 @@ export function resolveMediaCoverFilePath(folder: string, filename: string): str
   return null;
 }
 
-function runBestEffortMediaCoverWrite(action: () => void): void {
-  try {
-    db.pragma("busy_timeout = 0");
-    action();
-  } catch {
-    // This cache is an optimization for proxied artwork URLs. During heavy
-    // command-worker writes, never let cache maintenance block library reads.
-  } finally {
-    try {
-      db.pragma(`busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
-    } catch {
-      // Ignore restore failures; the next connection initialization will set it.
-    }
-  }
-}
-
-function clearExpiredMediaCoverProxyEntries(now = Date.now()): void {
-  if (now - lastMediaCoverCleanupAt < MEDIA_COVER_CLEANUP_INTERVAL_MS) {
-    return;
-  }
-  lastMediaCoverCleanupAt = now;
-
-  for (const [hash, entry] of mediaCoverProxyMemoryCache) {
-    if (entry.expiresAt <= now) {
-      mediaCoverProxyMemoryCache.delete(hash);
-    }
-  }
-
-  runBestEffortMediaCoverWrite(() => {
-    db.prepare("DELETE FROM MediaCoverProxyCache WHERE expires_at <= ?").run(now);
-  });
-}
-
 function getSafeMediaCoverFilename(url: string): string {
   try {
     const parsed = new URL(url);
@@ -928,45 +887,24 @@ function getSafeMediaCoverFilename(url: string): string {
   }
 }
 
-export function registerMediaCoverProxyUrl(value: unknown): string | null {
+/**
+ * A URL this app serves a remote image under. The address travels signed in the
+ * URL itself: read workers build these pages, so nothing may have to be stored.
+ */
+export function mediaCoverProxyUrl(value: unknown): string | null {
   const url = normalizeArtworkUrl(value);
   if (!url) {
     return null;
   }
-
-  const now = Date.now();
-  clearExpiredMediaCoverProxyEntries(now);
-
-  const hash = crypto.createHash("sha256").update(url).digest("hex");
-  const expiresAt = now + MEDIA_COVER_PROXY_TTL_MS;
-  mediaCoverProxyMemoryCache.set(hash, { url, expiresAt });
-
-  runBestEffortMediaCoverWrite(() => {
-    db.prepare(`
-      INSERT INTO MediaCoverProxyCache (hash, url, expires_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(hash) DO UPDATE SET
-        expires_at = excluded.expires_at
-    `).run(hash, url, expiresAt);
-  });
-
-  return `/media-cover-proxy/${hash}/${getSafeMediaCoverFilename(url)}`;
+  const token = Buffer.from(url).toString("base64url");
+  return `/media-cover-proxy/${token}.${signValue(`media-cover:${url}`)}/${getSafeMediaCoverFilename(url)}`;
 }
 
-export function getRegisteredMediaCoverProxyUrl(hash: string): string | null {
-  clearExpiredMediaCoverProxyEntries();
-  const memoryEntry = mediaCoverProxyMemoryCache.get(hash);
-  if (memoryEntry && memoryEntry.expiresAt > Date.now()) {
-    return memoryEntry.url;
-  }
-
-  try {
-    const row = db.prepare("SELECT url FROM MediaCoverProxyCache WHERE hash = ?").get(hash) as { url: string } | undefined;
-    return row?.url ?? null;
-  } catch (error) {
-    console.warn("Failed to get registered media cover proxy URL from DB:", error);
-    return null;
-  }
+/** The remote address behind a token from `mediaCoverProxyUrl`, or null when this app did not sign it. */
+export function openMediaCoverProxyToken(token: string): string | null {
+  const [encoded, signature] = token.split(".");
+  const url = Buffer.from(encoded, "base64url").toString();
+  return signatureMatches(signature ?? "", `media-cover:${url}`) ? url : null;
 }
 
 export function resolveMediaCoverProxyUrl(value: unknown): string | null {
@@ -975,9 +913,9 @@ export function resolveMediaCoverProxyUrl(value: unknown): string | null {
     return null;
   }
 
-  const match = text.match(/^\/media-cover-proxy\/([a-f0-9]{64})\//i);
+  const match = text.match(/^\/media-cover-proxy\/([^/]+)\//);
   if (match) {
-    return getRegisteredMediaCoverProxyUrl(match[1]);
+    return openMediaCoverProxyToken(match[1]);
   }
 
   return normalizeArtworkUrl(text);
@@ -1499,7 +1437,7 @@ function chooseImageFromStoredList(
     if (match?.url || match?.Url || match?.remoteUrl || match?.RemoteUrl) {
       const url = normalizeArtworkUrl(match.url || match.Url || match.remoteUrl || match.RemoteUrl);
       if (url) {
-        return options.proxy ? registerMediaCoverProxyUrl(url) || url : url;
+        return options.proxy ? mediaCoverProxyUrl(url) || url : url;
       }
     }
   }
@@ -2737,8 +2675,7 @@ export class MediaCoverService {
   static videoProviderArtworkCandidatesFromRow = videoProviderArtworkCandidatesFromRow;
   static parseJsonObject = parseJsonObject;
   static normalizeArtworkUrl = normalizeArtworkUrl;
-  static registerUrl = registerMediaCoverProxyUrl;
-  static getUrl = getRegisteredMediaCoverProxyUrl;
+  static proxyUrl = mediaCoverProxyUrl;
   static resolveProxyUrl = resolveMediaCoverProxyUrl;
   static ensureCachedMediaCover = ensureCachedMediaCover;
   static getCoverArtArchiveReleaseGroupUrl = getCoverArtArchiveReleaseGroupUrl;

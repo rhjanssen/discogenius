@@ -16,8 +16,8 @@ import { clearUserExclusions, followersOfAlbum } from "./library-user-decisions.
 import { queueArtistWorkflow } from "./artist-workflow.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { queueChosenAlbumIntake } from "./artist-monitoring.js";
-import { isMusicBrainzMbid } from "./refresh-artist-service.js";
-import { MusicBrainzReleaseGroupReadService } from "../metadata/musicbrainz-release-group-read-service.js";
+import { isMusicBrainzMbid } from "../../utils/mbid.js";
+import { ensureAlbumInCatalog } from "../metadata/album-hydration.js";
 
 export class AlbumCommandService {
     private static releaseGroupExists(releaseGroupMbid: string): { id: number; mbid: string } | null {
@@ -108,7 +108,7 @@ export class AlbumCommandService {
     ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
         // Search and Discover list albums the catalogue does not hold yet.
         if (monitored && isMusicBrainzMbid(albumId) && !this.releaseGroupExists(albumId)) {
-            await MusicBrainzReleaseGroupReadService.loadReleaseGroup(albumId);
+            await ensureAlbumInCatalog(albumId);
         }
         if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope), "route:v1:album")) {
             invalidateReleaseGroupDownloadStatus(albumId);

@@ -187,14 +187,3 @@ export function createExtraFileSchema(db: Database.Database): void {
     CREATE INDEX idx_extra_file_libraries_library ON ExtraFileLibraries(library_id, extra_file_id);
   `);
 }
-
-export function createMediaCoverProxyCacheSchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE MediaCoverProxyCache (
-      hash TEXT PRIMARY KEY,
-      url TEXT NOT NULL,
-      expires_at INTEGER NOT NULL
-    )
-  `);
-  db.exec("CREATE INDEX idx_media_cover_proxy_expires ON MediaCoverProxyCache(expires_at)");
-}

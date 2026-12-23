@@ -11,7 +11,7 @@ import {
 } from "./provider-artist-identity-service.js";
 import { ensureMonitoredArtist } from "../providers/followed-artists-import.js";
 import { queueArtistMonitoringIntake } from "../music/artist-monitoring.js";
-import { isMusicBrainzMbid } from "../music/refresh-artist-service.js";
+import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { streamingProviderManager } from "../providers/index.js";
 
 /**

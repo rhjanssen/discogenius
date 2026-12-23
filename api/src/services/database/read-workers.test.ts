@@ -39,6 +39,20 @@ test("a read worker sees what this thread committed and leaves the event loop fr
   assert.ok(ticks > 0);
 });
 
+test("pages of an artist nobody follows are read without a write", async () => {
+  const artistMbid = "72c090b6-a68d-4bd2-b2fd-3a6a1f0f3f3e";
+  const albumMbid = "a0000000-0000-4000-8000-000000000001";
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'John Cale')").run(artistMbid);
+  db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, primary_type) VALUES (?, ?, 'Paris 1919', 'Album')")
+    .run(albumMbid, artistMbid);
+
+  const page = await runRead("artistPage", artistMbid);
+  const album = await runRead("albumPage", albumMbid);
+
+  assert.equal(page.artist.name, "John Cale");
+  assert.equal(album?.album.title, "Paris 1919");
+});
+
 test("a read that fails rejects its own caller only", async () => {
   await assert.rejects(runRead("albumPage", { toString: () => "x" } as never));
   assert.equal((await runRead("libraryStats")).artists.monitored, 1);

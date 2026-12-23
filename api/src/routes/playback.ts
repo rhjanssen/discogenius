@@ -25,11 +25,11 @@ import { normalizePlaybackQuality } from "../services/music/playback-quality.js"
 import { isKnownProviderVideoOffer, resolvePreferredVideoOffer, resolveVideoOfferForProvider } from "../services/music/video-offer-resolver.js";
 import { fetchPublicHttpUrl } from "../security/outbound-http.js";
 import {
-    getPlaybackSigningSecret,
+    getUrlSigningSecret,
     parsePlaybackExpiration,
-    playbackSignatureMatches,
-    signPlaybackValue,
-} from "../security/playback-signing.js";
+    signatureMatches,
+    signValue,
+} from "../security/url-signing.js";
 
 const streamPipeline = promisify(pipeline);
 const router = Router();
@@ -56,11 +56,11 @@ function resolvePlaybackProvider(providerId?: unknown) {
 }
 
 function signUrl(providerId: string, id: string, expires: number, quality?: string | null): string {
-    return signPlaybackValue(`${providerId}:${id}:${quality || ""}:${expires}`);
+    return signValue(`${providerId}:${id}:${quality || ""}:${expires}`);
 }
 
 function signHlsProxyUrl(providerId: string, trackId: string, expires: number, quality: string | null, targetUrl: string): string {
-    return signPlaybackValue(`${providerId}:${trackId}:${quality || ""}:${expires}:${targetUrl}`);
+    return signValue(`${providerId}:${trackId}:${quality || ""}:${expires}:${targetUrl}`);
 }
 
 function registerHlsProxyTarget(
@@ -322,11 +322,11 @@ function verifySignedPlayback(req: Request): { ok: false; status: number; error:
     if (requestedQuality !== undefined && !quality) return { ok: false, status: 400, error: "Unsupported playback quality" };
     if (!providerId) return { ok: false, status: 400, error: "Missing provider" };
 
-    if (!getPlaybackSigningSecret()) return { ok: false, status: 503, error: "Playback signing is unavailable" };
+    if (!getUrlSigningSecret()) return { ok: false, status: 503, error: "Playback signing is unavailable" };
     const expires = parsePlaybackExpiration(exp);
     if (expires === null) return { ok: false, status: 403, error: "URL expired or invalid" };
 
-    if (!playbackSignatureMatches(sig, `${providerId}:${trackId}:${quality || ""}:${expires}`)) {
+    if (!signatureMatches(sig, `${providerId}:${trackId}:${quality || ""}:${expires}`)) {
         return { ok: false, status: 403, error: "Invalid signature" };
     }
 
@@ -448,11 +448,11 @@ router.get("/stream/hls-proxy/:trackId", async (req: Request, res: Response) => 
     if (!providerId) return res.status(400).json({ error: "Missing provider" });
     if (!targetUrl) return res.status(400).json({ error: "Missing segment URL" });
 
-    if (!getPlaybackSigningSecret()) return res.status(503).json({ error: "Playback signing is unavailable" });
+    if (!getUrlSigningSecret()) return res.status(503).json({ error: "Playback signing is unavailable" });
     const expires = parsePlaybackExpiration(exp);
     if (expires === null) return res.status(403).json({ error: "URL expired or invalid" });
 
-    if (!playbackSignatureMatches(sig, `${providerId}:${trackId}:${quality || ""}:${expires}:${targetUrl}`)) {
+    if (!signatureMatches(sig, `${providerId}:${trackId}:${quality || ""}:${expires}:${targetUrl}`)) {
         return res.status(403).json({ error: "Invalid signature" });
     }
     if (!isRegisteredHlsProxyTarget(sig, providerId, trackId, expires, quality, targetUrl)) {
@@ -717,11 +717,11 @@ router.get("/video/play/:videoId", async (req: Request, res: Response) => {
     if (!exp || !sig) return res.status(403).json({ error: "Missing signature" });
     if (!providerId) return res.status(400).json({ error: "Missing provider" });
 
-    if (!getPlaybackSigningSecret()) return res.status(503).json({ error: "Playback signing is unavailable" });
+    if (!getUrlSigningSecret()) return res.status(503).json({ error: "Playback signing is unavailable" });
     const expires = parsePlaybackExpiration(exp);
     if (expires === null) return res.status(403).json({ error: "URL expired or invalid" });
 
-    if (!playbackSignatureMatches(sig, `${providerId}:video:${videoId}::${expires}`)) {
+    if (!signatureMatches(sig, `${providerId}:video:${videoId}::${expires}`)) {
         return res.status(403).json({ error: "Invalid signature" });
     }
 

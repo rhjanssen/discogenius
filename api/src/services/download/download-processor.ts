@@ -2405,7 +2405,7 @@ export class DownloadProcessor {
                         initialTracks = [{ title: resolved.title, status: 'queued', providerTrackId: providerId }];
                     } else if (type === 'album') {
                         if (payload.releaseGroupMbid) {
-                            const albumTracks = await AlbumQueryService.getAlbumTracks(payload.releaseGroupMbid);
+                            const albumTracks = AlbumQueryService.getAlbumTracks(payload.releaseGroupMbid);
                             initialTracks = albumTracks.map(t => ({
                                 title: formatDisambiguatedTitle(t.title, t.version, 'Unknown Track'),
                                 trackNum: t.track_number,

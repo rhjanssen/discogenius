@@ -16,7 +16,7 @@ type RankedTrack = {
   rank: number;
 };
 
-function resolveArtistProjectionIdentity(artistId: string, artistMbid?: string | null): ArtistProjectionIdentity | null {
+export function resolveArtistProjectionIdentity(artistId: string, artistMbid?: string | null): ArtistProjectionIdentity | null {
   const resolvedMbid = String(artistMbid || "").trim();
   const row = db.prepare(`
     SELECT metadata.id AS artistMetadataId, metadata.mbid AS artistMbid
@@ -94,31 +94,6 @@ export class ArtistTopTrackService {
     }
 
     return this.rebuildForArtist(String(artist.artistId || artist.artistMbid), artist.artistMbid, writeLabel);
-  }
-
-  static ensureForArtist(artistId: string, artistMbid?: string | null): ArtistProjectionIdentity | null {
-    const identity = resolveArtistProjectionIdentity(artistId, artistMbid);
-    if (!identity) {
-      return null;
-    }
-
-    const state = db.prepare(`
-      SELECT 1
-      FROM ArtistTopTrackProjectionState
-      WHERE artist_metadata_id = ?
-    `).get(identity.artistMetadataId);
-
-    if (!state) {
-      try {
-        this.storeRanking(identity.artistMetadataId, this.rankTracks(identity));
-      } catch (error: any) {
-        if (error?.code !== "SQLITE_BUSY") {
-          throw error;
-        }
-      }
-    }
-
-    return identity;
   }
 
   /** Rank outside the writer gate: for a large discography the ranking query runs for seconds. */

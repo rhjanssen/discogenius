@@ -18,7 +18,7 @@ import {
 import { unmonitorAlbumInLibraries } from "./library-album-monitoring.js";
 import { RefreshArtistService } from "./refresh-artist-service.js";
 import { queueArtistIntake, queueArtistWorkflow } from "./artist-workflow.js";
-import { isMusicBrainzMbid } from "./refresh-artist-service.js";
+import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 import { getCachedCatalogArtist } from "../catalog/catalog-artist-cache.js";

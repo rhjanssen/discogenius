@@ -506,25 +506,25 @@ export class AlbumQueryService {
         };
     }
 
-    static async getAlbum(albumId: string): Promise<AlbumContract | null> {
+    static getAlbum(albumId: string): AlbumContract | null {
         return MusicBrainzReleaseGroupReadService.getAlbum(albumId);
     }
 
-    static async getAlbumTracks(albumId: string): Promise<AlbumTrackContract[]> {
-        const tracks = await MusicBrainzReleaseGroupReadService.getTracks(albumId);
+    static getAlbumTracks(albumId: string): AlbumTrackContract[] {
+        const tracks = MusicBrainzReleaseGroupReadService.getTracks(albumId);
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
         return tracks.map((track) => sanitizeAlbumTrack(track, includeSpatial));
     }
 
     /** Complete canonical tracks of one Edition — never trimmed to provider coverage. */
-    static async getEditionTracks(albumId: string, editionId: number): Promise<AlbumTrackContract[]> {
-        const tracks = await MusicBrainzReleaseGroupReadService.getEditionTracks(albumId, editionId);
+    static getEditionTracks(albumId: string, editionId: number): AlbumTrackContract[] {
+        const tracks = MusicBrainzReleaseGroupReadService.getEditionTracks(albumId, editionId);
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
         return tracks.map((track) => sanitizeAlbumTrack(track, includeSpatial));
     }
 
-    static async getAlbumPage(albumId: string): Promise<AlbumPageContract | null> {
-        const page = await MusicBrainzReleaseGroupReadService.getPage(albumId);
+    static getAlbumPage(albumId: string): AlbumPageContract | null {
+        const page = MusicBrainzReleaseGroupReadService.getPage(albumId);
         if (!page) return null;
 
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
@@ -538,7 +538,7 @@ export class AlbumQueryService {
         };
     }
 
-    static async getAlbumVersions(albumId: string): Promise<AlbumVersionContract[]> {
+    static getAlbumVersions(albumId: string): AlbumVersionContract[] {
         return MusicBrainzReleaseGroupReadService.getVersions(albumId);
     }
 }
