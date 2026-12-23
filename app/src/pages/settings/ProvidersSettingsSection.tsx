@@ -22,6 +22,7 @@ import {
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { EmptyState } from "@/components/ui/ContentState";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -159,16 +160,7 @@ const useStyles = makeStyles({
         justifyContent: "center",
         padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
     },
-    emptyState: {
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: tokens.spacingVerticalM,
-        textAlign: "center",
-        padding: "32px 16px",
-    },
     mutedText: { color: tokens.colorNeutralForeground2 },
-    mutedTextBlock: { color: tokens.colorNeutralForeground2, display: "block" },
 });
 
 type ProviderCapability = { label: string; badgeQuality: string | null; caption: string };
@@ -428,19 +420,12 @@ export const ProvidersSettingsSection = () => {
                     {() => (
                         <SettingsCard>
                             {activeProviders.length === 0 ? (
-                                <div className={styles.emptyState}>
-                                    <div>
-                                        <Text weight="semibold" size={400} block style={{ marginBottom: "4px" }}>
-                                            No service connected
-                                        </Text>
-                                        <Caption1 className={styles.mutedTextBlock}>
-                                            Connect a streaming service to enable downloads and metadata features.
-                                        </Caption1>
-                                    </div>
-                                    <Button appearance="primary" onClick={openProviderAuth} size="large" icon={<Open24 />}>
-                                        Add service
-                                    </Button>
-                                </div>
+                                <EmptyState
+                                    title="No service connected"
+                                    description="Connect one to see what it has and to download it."
+                                    minHeight="180px"
+                                    actions={<Button appearance="primary" onClick={openProviderAuth} icon={<Open24 />}>Add service</Button>}
+                                />
                             ) : (
                                 <>
                                     {activeProviders.map(renderProviderRow)}
@@ -458,7 +443,7 @@ export const ProvidersSettingsSection = () => {
 
             <ConfirmDialog
                 open={disconnectTarget !== null}
-                title={`Disconnect ${disconnectTarget?.name || "provider"}?`}
+                title={`Disconnect ${disconnectTarget?.name || "service"}?`}
                 confirm={{ children: disconnectingProviderId ? "Disconnecting…" : "Disconnect" }}
                 busy={disconnectingProviderId !== null}
                 onCancel={() => setDisconnectTarget(null)}

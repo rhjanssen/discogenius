@@ -29,16 +29,16 @@ const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
     {
         label: "Library",
         categories: [
-            { id: "media-management", label: "Media Management", Panel: MediaManagementSettingsSection },
+            { id: "media-management", label: "Media management", Panel: MediaManagementSettingsSection },
             { id: "metadata", label: "Metadata", Panel: MetadataFilesSettingsSection },
-            { id: "metadata-source", label: "Metadata Source", Panel: MetadataSourceSettingsSection },
+            { id: "metadata-source", label: "Metadata source", Panel: MetadataSourceSettingsSection },
         ],
     },
     {
         label: "What to keep",
         categories: [
             { id: "audio-quality", label: "Audio", Panel: AudioQualitySettingsSection },
-            { id: "music-videos", label: "Music Videos", Panel: MusicVideosSettingsSection },
+            { id: "music-videos", label: "Music videos", Panel: MusicVideosSettingsSection },
             { id: "curation", label: "Filters", Panel: CurationSettingsSection },
             { id: "monitoring", label: "Monitoring", Panel: MonitoringSettingsSection },
         ],
@@ -47,7 +47,7 @@ const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
         label: "Connections",
         categories: [
             { id: "streaming-providers", label: "Streaming services", Panel: ProvidersSettingsSection },
-            { id: "media-servers", label: "Media Servers", Panel: MediaServersSettingsSection },
+            { id: "media-servers", label: "Media servers", Panel: MediaServersSettingsSection },
             { id: "notifications", label: "Notifications", Panel: NotificationsSettingsSection },
         ],
     },

@@ -215,7 +215,7 @@ export function MediaServersSettingsSection() {
     return (
         <SettingsSection
             id="media-servers"
-            title="Media Servers"
+            title="Media servers"
             description="Let the app you listen with know about new and changed music."
         >
             {isError ? (

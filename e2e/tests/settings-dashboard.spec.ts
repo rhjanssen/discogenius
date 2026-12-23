@@ -3,15 +3,15 @@ import { expect, test } from '@playwright/test';
 const baseURL = process.env.BASE_URL || `http://127.0.0.1:${process.env.E2E_PORT || '3737'}`;
 
 const SETTINGS_SECTIONS = [
-  ['media-management', 'Media Management'],
+  ['media-management', 'Media management'],
   ['metadata', 'Metadata'],
-  ['metadata-source', 'Metadata Source'],
+  ['metadata-source', 'Metadata source'],
   ['audio-quality', 'Audio'],
-  ['music-videos', 'Music Videos'],
+  ['music-videos', 'Music videos'],
   ['curation', 'Filters'],
   ['monitoring', 'Monitoring'],
   ['streaming-providers', 'Streaming services'],
-  ['media-servers', 'Media Servers'],
+  ['media-servers', 'Media servers'],
   ['notifications', 'Notifications'],
   ['appearance', 'Appearance'],
   ['about', 'About'],
@@ -22,7 +22,7 @@ test.describe('Settings page', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${baseURL}/settings`, { waitUntil: 'domcontentloaded' });
     const nav = page.getByRole('navigation', { name: 'Settings sections' });
-    await expect(page.getByRole('heading', { name: 'Media Management', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Media management', level: 2 })).toBeVisible();
     const top = (await nav.boundingBox())!.y;
 
     for (const [id, label] of SETTINGS_SECTIONS) {
@@ -39,7 +39,7 @@ test.describe('Settings page', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${baseURL}/settings`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('main section')).toHaveCount(0);
-    await page.getByRole('link', { name: 'Media Servers', exact: true }).click();
+    await page.getByRole('link', { name: 'Media servers', exact: true }).click();
     await expect(page.locator('#media-servers')).toBeVisible();
     await page.getByRole('main').getByRole('link', { name: 'Settings', exact: true }).click();
     await expect(page).toHaveURL(/\/settings$/);

@@ -32,6 +32,7 @@ import { SettingsSection } from "@/components/settings/SettingsSection";
 import { ErrorState } from "@/components/ui/ContentState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useLibraryStats } from "@/hooks/useLibrary";
+import { useNoServiceConnected } from "@/hooks/useNoServiceConnected";
 import { useToast } from "@/hooks/useToast";
 import { api, type ProviderDiagnosticsResponse, type StreamingProviderStatus } from "@/services/api";
 import { cardSurfaceStyles } from "@/theme/materials";
@@ -168,6 +169,7 @@ const NEXT_STEP: Partial<Record<string, { label: string; path: string }>> = {
 function HealthSection({ status }: { status: SystemStatusContract }) {
     const styles = useStyles();
     const navigate = useNavigate();
+    const noServiceConnected = useNoServiceConnected();
     const { paths, tools, subsystems, backends, controls, runtime, issues } = status;
     const passed = [
         paths.config, paths.database, paths.download, paths.library.music, paths.library.spatial, paths.library.video,
@@ -185,7 +187,8 @@ function HealthSection({ status }: { status: SystemStatusContract }) {
     return (
         <SettingsSection id="health" title="Health" description="What needs you, and what works.">
             <SettingsCard>
-                {problems.length === 0 ? <StatusRow status="ok" title="Everything works" /> : problems.map((issue) => {
+                {problems.length === 0 && !noServiceConnected ? <StatusRow status="ok" title="Everything works" /> : null}
+                {problems.map((issue) => {
                     const next = NEXT_STEP[issue.scope];
                     return (
                         <StatusRow key={issue.scope} status={issue.status} title={issue.message}>
@@ -193,6 +196,11 @@ function HealthSection({ status }: { status: SystemStatusContract }) {
                         </StatusRow>
                     );
                 })}
+                {noServiceConnected ? (
+                    <StatusRow status="info" title="No streaming service connected, so nothing can be downloaded">
+                        <Button onClick={open("/settings/streaming-providers")}>Connect a service</Button>
+                    </StatusRow>
+                ) : null}
                 {downloads ? (
                     <StatusRow status="info" title={downloads}>
                         <Button onClick={open("/activity/queue")}>Open queue</Button>

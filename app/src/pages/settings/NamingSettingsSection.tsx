@@ -656,7 +656,7 @@ export const NamingSettingsSection = ({
     return (
         <SettingsSection
             id="media-management"
-            title="Media Management"
+            title="Media management"
             description="Where your music lives, and how folders and files are named."
         >
             <SettingsGroup title="Folders">
