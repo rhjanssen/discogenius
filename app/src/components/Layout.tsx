@@ -334,7 +334,7 @@ const Layout = () => {
   const { colors: pageColors } = useUltraBlurContext();
   const colors = pageColors ?? restingUltraBlurColors;
   const { isDarkMode } = useTheme();
-  const ultraBlurLayers = useUltraBlurLayers(colors, isDarkMode);
+  const ultraBlurLayers = useUltraBlurLayers(colors ?? restingUltraBlurColors, isDarkMode);
   const { stats } = useQueueStatus();
   const { unmappedFiles, health } = useNavBadges();
   const isAuthRoute = location.pathname === "/auth";
