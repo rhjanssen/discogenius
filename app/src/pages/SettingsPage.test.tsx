@@ -98,6 +98,7 @@ it.each([
   ["about", "heading", "About"],
 ])("%s: every control has a name", async (section, role, name) => {
   vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: monitoring });
+  vi.spyOn(api, "getCreditedAlbums").mockResolvedValue({ shared: { albums: 0, files: 0, bytes: 0 }, appearsOn: { albums: 0, files: 0, bytes: 0 } });
   vi.spyOn(api, "getCurationConfig").mockResolvedValue({ include_videos: true } as never);
   vi.spyOn(api, "getCatalogConfig").mockResolvedValue({ source: "musicbrainz", musicbrainz_host: "" } as never);
   vi.spyOn(api, "getStreamingProviders").mockResolvedValue({ providers: [] } as never);

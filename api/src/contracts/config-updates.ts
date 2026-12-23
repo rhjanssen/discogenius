@@ -137,6 +137,7 @@ const FILTERING_UPDATE_KEYS = [
   "prefer_explicit",
   "enable_redundancy_filter",
   "compilation_policy",
+  "credited_scope",
   "require_provider_availability",
 ] as const satisfies readonly (keyof FilteringConfigContract)[];
 

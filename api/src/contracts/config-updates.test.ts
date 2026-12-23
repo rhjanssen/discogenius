@@ -91,6 +91,7 @@ test("config update parsers return only validated partial updates", () => {
     prefer_explicit: true,
     enable_redundancy_filter: true,
     compilation_policy: "original_discography",
+    credited_scope: "release_and_track_credit",
     require_provider_availability: true,
   });
   assert.deepEqual(filteringUpdate, {

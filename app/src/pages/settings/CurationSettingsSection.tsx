@@ -7,6 +7,7 @@ import { SettingsSection } from "@/components/settings/SettingsSection";
 import { useCurationConfig } from "@/hooks/useCurationConfig";
 import { useQueuedAction } from "@/hooks/useQueuedAction";
 import { api } from "@/services/api";
+import { CreditedAlbumsSetting } from "./CreditedAlbumsSetting";
 
 const RELEASE_TYPES = [
     { key: "include_album", title: "Albums" },
@@ -86,6 +87,11 @@ export function CurationSettingsSection() {
                                 />
                             </SettingsCard>
                         </SettingsGroup>
+                        <CreditedAlbumsSetting
+                            value={config?.credited_scope ?? "release_and_track_credit"}
+                            duplicatesRemoved={config?.enable_redundancy_filter !== false}
+                            onChange={(credited_scope) => void curation.update({ credited_scope })}
+                        />
                         <SettingsGroup title="Release types">
                             <SettingsCard>
                                 <SettingsChecks

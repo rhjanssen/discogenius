@@ -12,6 +12,10 @@ import {
   expectString,
 } from "./runtime.js";
 
+/** Which albums come with an artist you follow: their own, also shared ones, also others' albums they are on one song of. */
+export const CREDITED_SCOPE_VALUES = ["primary_only", "release_credit", "release_and_track_credit"] as const;
+export type CreditedScope = (typeof CREDITED_SCOPE_VALUES)[number];
+
 export const COMPILATION_POLICY_CONTRACT_VALUES = ["original_discography", "fewest_albums"] as const;
 export type CompilationPolicyContract = (typeof COMPILATION_POLICY_CONTRACT_VALUES)[number];
 export const AUDIO_QUALITY_VALUES = ["low", "normal", "high", "max"] as const;
@@ -187,7 +191,22 @@ export interface FilteringConfigContract {
   prefer_explicit: boolean;
   enable_redundancy_filter: boolean;
   compilation_policy: CompilationPolicyContract;
+  credited_scope: CreditedScope;
   require_provider_availability: boolean;
+}
+
+interface CreditedAlbumCount {
+  albums: number;
+  files: number;
+  bytes: number;
+}
+
+/** Albums that are only in the library because of a followed artist who is not its first artist. */
+export interface CreditedAlbumsContract {
+  /** Credited on the album, after the first artist. */
+  shared: CreditedAlbumCount;
+  /** Credited on a song only. */
+  appearsOn: CreditedAlbumCount;
 }
 
 export interface MonitoringConfigContract {
@@ -516,6 +535,7 @@ export function parseFilteringConfigContract(value: unknown): FilteringConfigCon
     compilation_policy: record.compilation_policy === undefined
       ? "original_discography"
       : expectOneOf(record.compilation_policy, COMPILATION_POLICY_CONTRACT_VALUES, "curation.compilation_policy"),
+    credited_scope: expectOneOf(record.credited_scope, CREDITED_SCOPE_VALUES, "curation.credited_scope"),
     require_provider_availability: expectBoolean(record.require_provider_availability, "curation.require_provider_availability"),
   };
 }

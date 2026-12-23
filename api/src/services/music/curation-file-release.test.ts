@@ -17,6 +17,7 @@ const activeDbModule = await import("../../database.js");
 const { createBaselineSchemaV41 } = activeDbModule;
 after(() => closeActiveSchemaDb(activeDbModule, activeTempDir));
 const { curateLibrary } = await import("../../test-support/curate-library.js");
+const { applyCreditedScope, creditedAlbums } = await import("./credited-scope.js");
 
 /**
  * One accepted provider offer per canonical track, so every Edition has a
@@ -155,5 +156,36 @@ test("a covered compilation and a redundant studio edition are unmonitored even 
     assert.ok(!after.includes(201), "the compilation the studio album covers is unmonitored");
     assert.ok(!after.includes(other), "the redundant studio edition is unmonitored even though it has files");
     assert.ok(after.includes(chosen[0]), "the representative stays monitored");
+  });
+});
+
+test("the chosen scope decides which albums by others a followed artist brings in", () => {
+  withLibrary((db) => {
+    // The followed artist shares the compilation, and sings one song on the studio album of somebody else.
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (2, 'guest', 'Guest');
+      INSERT INTO Recordings (id, mbid, title, length_ms) VALUES (2, 'rec-2', 'Stop!', 170000);
+      UPDATE Tracks SET recording_id = 2, recording_mbid = 'rec-2' WHERE id = 3;
+      UPDATE ProviderTrackMatches SET recording_id = 2 WHERE track_id = 3;
+      INSERT INTO TrackArtistCredits (track_id, ordinal, artist_id, credited_name, join_phrase) VALUES (1, 1, 2, 'Guest', '');
+      INSERT INTO ReleaseArtistCredits (edition_id, ordinal, artist_id, credited_name, join_phrase) VALUES (201, 1, 2, 'Guest', '');
+      UPDATE LibraryArtists SET artist_metadata_id = 2;
+    `);
+    curate(db);
+    assert.deepEqual(monitored(db), [101, 201]);
+    db.prepare(`INSERT INTO TrackFiles (library_id, library_root, album_edition_id, release_group_id, recording_id, file_path, relative_path, filename, extension, file_class, file_type, file_size)
+      VALUES (1, '/library/stereo', 101, 1, 1, '/library/stereo/a.flac', 'a.flac', 'a.flac', 'flac', 'audio', 'track', 1000)`).run();
+    assert.deepEqual(creditedAlbums(db), {
+      shared: { albums: 1, files: 0, bytes: 0 }, appearsOn: { albums: 1, files: 1, bytes: 1000 },
+    });
+
+    applyCreditedScope(db, "release_credit");
+    curate(db);
+    assert.deepEqual(monitored(db), [201], "an album with only a guest appearance leaves");
+
+    applyCreditedScope(db, "primary_only");
+    curate(db);
+    assert.deepEqual(monitored(db), [], "a shared album of another first artist leaves");
+    assert.deepEqual(creditedAlbums(db).appearsOn, { albums: 0, files: 0, bytes: 0 });
   });
 });
