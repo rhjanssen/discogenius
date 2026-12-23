@@ -17,6 +17,7 @@ import path from "path";
 import { REPO_ROOT, CONFIG_DIR, APP_DATA_DIR } from "./bootstrap.js";
 export { REPO_ROOT, CONFIG_DIR, APP_DATA_DIR };
 import { normalizeMbHost } from "../catalog/mb-connection.js";
+import { toRemoteFolder } from "../media-servers/folder-mapping.js";
 import { resolveAlbumArtistMode, type AlbumArtistMode } from "../mediafiles/album-artist-mode.js";
 
 export interface AppConfig {
@@ -607,12 +608,12 @@ function normalizeMediaServersConfig(
   // 2.33 stored one pair of folder names per server. It becomes the three folders and is not saved again.
   const stored = (raw ?? {}) as Record<string, unknown>;
   const folder = (server: "plex" | "jellyfin", key: "music" | "spatial" | "video") => {
-    const from = text(stored[`${server}_path_from`]).replace(/\/+$/, "");
-    const to = text(stored[`${server}_path_to`]).replace(/[\\/]+$/, "");
+    const from = text(stored[`${server}_path_from`]);
+    const to = text(stored[`${server}_path_to`]);
     const chosen = text(stored[`${server}_${key}_path`]);
     if (chosen || !from || !to) return chosen;
     const local = { music: Config.getMusicPath, spatial: Config.getSpatialPath, video: Config.getVideoPath }[key](pathConfig);
-    return local === from || local.startsWith(`${from}/`) ? `${to}${local.slice(from.length)}` : "";
+    return toRemoteFolder(local, [{ key, local: from, remote: to }]) ?? "";
   };
   return {
     plex_enabled: typeof raw?.plex_enabled === "boolean" ? raw.plex_enabled : defaults.plex_enabled,

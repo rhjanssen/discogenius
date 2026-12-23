@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { toRemoteFolder } from "./folder-mapping.js";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-media-servers-"));
 const configDir = path.join(tempRoot, "config");
@@ -305,6 +307,28 @@ test("deleting an album's files makes the servers look at what is left of the ar
   changes.libraryFoldersChanged(gone);
   await changes.tellMediaServers();
   assert.deepEqual(scannedByPlex(), [["1", "/music/AFROJACK"], ["1", "/music/Gone"]]);
+});
+
+test("a video converted into the library is reported too", {
+  skip: spawnSync("ffmpeg", ["-version"]).status !== 0,
+}, async () => {
+  const roots = await libraryRoots();
+  const { OrganizerService } = await import("../mediafiles/organizer.js");
+  const source = path.join(tempRoot, "clip.mkv");
+  assert.equal(spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=10", "-t", "1", source]).status, 0);
+  const clip = path.join(roots.video, "AFROJACK", "Album", "clip.mp4");
+  const { withAlbumFolders } = await import("../commands/disk-admission.js");
+  await withAlbumFolders([path.dirname(clip)], { role: "import", commandId: 0 }, () =>
+    (OrganizerService as unknown as { placeVideo(from: string, to: string): Promise<void> }).placeVideo(source, clip));
+  assert.equal(fs.existsSync(clip), true);
+  await changes.tellMediaServers();
+  assert.deepEqual(scannedByPlex(), [["7", "/clips/AFROJACK/Album"]]);
+});
+
+test("Windows folders are the same with either slash and in any case", () => {
+  const folders = [{ key: "music" as const, local: "C:\\Library\\", remote: "/data" }];
+  assert.equal(toRemoteFolder("c:/library/stereo-music", folders), "/data/stereo-music");
+  assert.equal(toRemoteFolder("C:\\Library-old", folders), null);
 });
 
 test("the check tells in which library of the server each folder is", async () => {

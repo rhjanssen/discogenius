@@ -8,10 +8,10 @@ import { CreditedAlbumsSetting } from "./CreditedAlbumsSetting";
 
 describe("CreditedAlbumsSetting", () => {
     const onChange = vi.fn();
-    const show = (value: CreditedScope, duplicatesRemoved = true) => render(
+    const show = (value: CreditedScope) => render(
         <FluentProvider theme={webLightTheme}>
             <QueryClientProvider client={new QueryClient()}>
-                <CreditedAlbumsSetting value={value} duplicatesRemoved={duplicatesRemoved} onChange={onChange} />
+                <CreditedAlbumsSetting value={value} onChange={onChange} />
             </QueryClientProvider>
         </FluentProvider>,
     );
@@ -42,15 +42,19 @@ describe("CreditedAlbumsSetting", () => {
         expect(onChange).toHaveBeenCalledWith("release_credit");
     });
 
-    it("asks nothing when no album leaves", async () => {
-        const { unmount } = show("primary_only");
+    it("asks nothing when more albums come along", () => {
+        show("primary_only");
         fireEvent.click(screen.getByRole("radio", { name: /Also albums by others/ }));
-        expect(onChange).toHaveBeenLastCalledWith("release_and_track_credit");
-        unmount();
+        expect(onChange).toHaveBeenCalledWith("release_and_track_credit");
+    });
 
-        show("release_and_track_credit", false);
-        fireEvent.click(screen.getByRole("radio", { name: /Only their own albums/ }));
-        await waitFor(() => expect(onChange).toHaveBeenLastCalledWith("primary_only"));
-        expect(screen.queryByRole("dialog")).toBeNull();
+    it("counts again for each question, because curation goes on while the page is open", async () => {
+        const none = { albums: 0, files: 0, bytes: 0 };
+        vi.spyOn(api, "getCreditedAlbums").mockResolvedValueOnce({ shared: none, appearsOn: none });
+        show("release_and_track_credit");
+        await waitFor(() => expect(api.getCreditedAlbums).toHaveBeenCalledTimes(1));
+        fireEvent.click(screen.getByRole("radio", { name: /Also albums they share/ }));
+        expect(await screen.findByText(/1,200 albums with 9,000 files/)).toBeInTheDocument();
+        expect(onChange).not.toHaveBeenCalled();
     });
 });
