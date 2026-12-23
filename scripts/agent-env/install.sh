@@ -63,6 +63,7 @@ if [ "${SKIP_REFS:-0}" != "1" ]; then
   clone_ref .ref_musicbrainz-docker https://github.com/metabrainz/musicbrainz-docker.git
   clone_ref .ref_picard https://github.com/metabrainz/picard.git
   clone_ref .ref_qbittorrent https://github.com/qbittorrent/qBittorrent.git
+  clone_ref .ref_sonarr https://github.com/Sonarr/Sonarr.git
   clone_ref .ref_tidarr https://github.com/cstaelen/tidarr.git
   clone_ref .ref_tiddl https://github.com/oskvr37/tiddl.git
   clone_ref .ref_yt-dlp https://github.com/yt-dlp/yt-dlp.git
