@@ -6,6 +6,7 @@ import {CommandNames} from "./command-names.js";
 import {CommandQueueManager, type CommandModel} from "./command-queue-manager.js";
 import { getManagedArtists, getManagedArtistsDueForRefresh } from "../music/managed-artists.js";
 import { readIntEnv } from "../../utils/env.js";
+import { findScheduledSystemTaskDefinitionById } from "./command-registry.js";
 import { getPendingAcquisitionPlanningRevision } from "../music/acquisition-planning-control.js";
 import {
     getArtistsWithPendingJobs,
@@ -209,8 +210,9 @@ function hasPendingMonitoringTerminalPass(): boolean {
 
 function getScheduledTaskInsertStmt() {
     return db.prepare(`
-      INSERT OR IGNORE INTO scheduled_tasks (task_key, name, interval_minutes, enabled, updated_at)
+      INSERT INTO scheduled_tasks (task_key, name, interval_minutes, enabled, updated_at)
       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(task_key) DO UPDATE SET name = excluded.name WHERE name <> excluded.name
     `);
 }
 
@@ -576,86 +578,80 @@ export function queueHousekeepingPass(options: { trigger?: number } = {}) {
 function getScheduledTaskDefinitions(): ScheduledTaskDefinition[] {
     const { config } = getMonitoringStatus();
 
-    return [
+    const definitions: Array<Omit<ScheduledTaskDefinition, "name">> = [
         {
             key: "monitoring-cycle",
-            name: "Refresh Artists",
             taskName: CommandNames.RefreshMetadata,
             intervalMinutes: MONITORING_DUE_CHECK_INTERVAL_MINUTES,
             enabled: Boolean(config.enable_active_monitoring),
         },
         {
             key: "root-scan",
-            name: "Rescan Folders",
             taskName: CommandNames.RescanFolders,
             intervalMinutes: 24 * 60,
             enabled: true,
         },
         {
             key: "housekeeping",
-            name: "Housekeeping",
             taskName: CommandNames.Housekeeping,
             intervalMinutes: Math.max(1, Math.round(HOUSEKEEPING_INTERVAL_MS / 60_000)),
             enabled: true,
         },
         {
             key: "health-check",
-            name: "Check Health",
             taskName: CommandNames.CheckHealth,
             intervalMinutes: HEALTH_CHECK_INTERVAL_MINUTES,
             enabled: true,
         },
         {
             key: "backup-database",
-            name: "Backup Database",
             taskName: CommandNames.BackupDatabase,
             intervalMinutes: DATABASE_BACKUP_INTERVAL_MINUTES,
             enabled: true,
         },
         {
             key: "compact-database",
-            name: "Compact Database",
             taskName: CommandNames.CompactDatabase,
             intervalMinutes: COMPACT_DATABASE_INTERVAL_MINUTES,
             enabled: true,
         },
         {
             key: "weekly-summary",
-            name: "Send Weekly Summary",
             taskName: CommandNames.SendWeeklySummary,
             intervalMinutes: WEEKLY_SUMMARY_INTERVAL_MINUTES,
             enabled: true,
         },
         {
             key: "check-upgrades",
-            name: "Check Upgrades",
             taskName: CommandNames.CheckUpgrades,
             intervalMinutes: CHECK_UPGRADES_INTERVAL_MINUTES,
             enabled: true,
         },
         {
             key: "convert-lossless",
-            name: "Store Lossless as FLAC",
             taskName: CommandNames.ConvertLossless,
             intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
             enabled: true,
         },
         {
             key: "reconcile-lyrics",
-            name: "Reconcile Lyrics",
             taskName: CommandNames.ReconcileLyrics,
             intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
             enabled: true,
         },
         {
             key: "replaygain-backfill",
-            name: "Measure ReplayGain",
             taskName: CommandNames.BackfillReplayGain,
             intervalMinutes: AUDIO_FILE_MAINTENANCE_INTERVAL_MINUTES,
             enabled: true,
         },
     ];
+    return definitions.map((definition) => ({
+        ...definition,
+        name: findScheduledSystemTaskDefinitionById(definition.key)!.name,
+    }));
 }
+
 function syncScheduledTasks() {
     const definitions = getScheduledTaskDefinitions();
 
@@ -715,7 +711,6 @@ function getEffectiveScheduledTaskDefinition(definition: ScheduledTaskDefinition
     const task = getScheduledTask(definition.key);
     return {
         ...definition,
-        name: task?.name ?? definition.name,
         intervalMinutes: task?.interval_minutes ?? definition.intervalMinutes,
         enabled: task ? Boolean(task.enabled) : definition.enabled,
         lastQueuedAt: task?.last_queued_at ?? null,

@@ -35,7 +35,6 @@ import CachedRefreshNotice from "./CachedRefreshNotice";
 import { useActivityStyles } from "./activityStyles";
 import {
     formatJobDescription,
-    formatJobType,
     formatRelativeTime,
     getActivityTypeIcon,
     matchesActivityFilter,
@@ -122,7 +121,7 @@ function formatActivityDescription(job: ActivityJob, source: ActivitySource): st
     const parts: string[] = [];
 
     const description = formatJobDescription(job);
-    if (description && description.toLowerCase() !== formatJobType(job).toLowerCase()) {
+    if (description && description.toLowerCase() !== job.name.toLowerCase()) {
         parts.push(description);
     }
 
@@ -318,7 +317,7 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                     <div className={styles.activitySummaryRow}>
                         <div className={styles.activityTitleStack}>
                             <Text weight="semibold" size={300} className={styles.activityTitleText}>
-                                {formatJobType(job)}
+                                {job.name}
                             </Text>
                             {description ? (
                                 <Text size={200} className={styles.activityInlineDescription}>
@@ -326,7 +325,7 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                 </Text>
                             ) : null}
                             {source === "running" && Number(job.progress) > 0 ? (
-                                <ProgressBar value={Number(job.progress) / 100} aria-label={`Progress of ${formatJobType(job)}`} />
+                                <ProgressBar value={Number(job.progress) / 100} aria-label={`Progress of ${job.name}`} />
                             ) : null}
                             {currentError ? (
                                 <FailureNotice failure={job.failure} fallbackText={currentError} className={styles.activityErrorText} />

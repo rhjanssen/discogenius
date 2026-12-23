@@ -177,6 +177,8 @@ export interface DownloadProgressContract {
 export interface ActivityJobContract {
   id: number | string;
   type: string;
+  /** What the command is called on screen. */
+  name: string;
   description: string;
   queuePosition?: number;
   progress?: number;
@@ -380,6 +382,7 @@ function parseActivityJobContract(value: unknown, index: number, label: string):
   return {
     id: typeof record.id === "number" ? record.id : expectIdentifierString(record.id, `${itemLabel}.id`),
     type: expectString(record.type, `${itemLabel}.type`),
+    name: expectString(record.name, `${itemLabel}.name`),
     description: expectString(record.description, `${itemLabel}.description`),
     queuePosition: expectOptionalNumber(record.queuePosition, `${itemLabel}.queuePosition`),
     progress: expectOptionalNumber(record.progress, `${itemLabel}.progress`),
