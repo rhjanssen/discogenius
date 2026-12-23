@@ -1262,7 +1262,7 @@ const QueueList = () => {
                                                             : (group.quality
                                                                 ? <QualityBadge quality={group.quality} size="small" />
                                                                 : null)}
-                                                        <MediaTypeBadge kind={group.type === 'video' ? 'video' : group.type === 'album' ? 'album' : 'track'} size="small" />
+                                                        {group.type === 'album' ? null : <MediaTypeBadge kind={group.type === 'video' ? 'video' : 'track'} size="small" />}
                                                     </div>
                                                 </div>
                                             </div>
