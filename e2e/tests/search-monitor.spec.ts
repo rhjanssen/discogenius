@@ -252,13 +252,13 @@ test.describe('Search → monitor → navigate flow', () => {
     await expect(page.locator(`[id="${resultsId}"]`)).toHaveAttribute('role', 'dialog');
 
     const topResult = page.getByRole('button', { name: `Select artist ${artistName}` });
-    const firstTrack = page.getByRole('button', { name: 'Select track Deterministic Track' });
+    const firstAlbum = page.getByRole('button', { name: 'Select album Deterministic Album' });
     await expect(topResult).toBeVisible();
 
     await searchBox.press('ArrowDown');
     await expect(topResult).toBeFocused();
     await page.keyboard.press('ArrowDown');
-    await expect(firstTrack).toBeFocused();
+    await expect(firstAlbum).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(topResult).toBeFocused();
     await page.keyboard.press('ArrowUp');
