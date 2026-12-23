@@ -11,6 +11,8 @@ const SETTINGS_SECTIONS = [
   'Filters',
   'Monitoring',
   'Providers',
+  'Media Servers',
+  'Notifications',
   'Appearance',
   'About',
 ] as const;

@@ -6,6 +6,8 @@ import {
   type LibraryPathKey,
   type LosslessStorageValue,
   type PathSettingsContract,
+  PUSH_SERVICES,
+  type PushService,
 } from "../../contracts/config.js";
 const DEFAULT_COMPILATION_POLICY: CompilationPolicy = "original_discography";
 import { db } from "../../database.js";
@@ -234,6 +236,13 @@ export interface MediaServersConfig {
   jellyfin_path_to: string;
 }
 
+export interface NotificationsConfig {
+  enabled: boolean;
+  service: PushService;
+  url: string;
+  token: string;
+}
+
 export interface DiscoGeniusConfig {
   app: AppConfig;
   monitoring: MonitoringConfig;
@@ -245,6 +254,7 @@ export interface DiscoGeniusConfig {
   streaming: StreamingConfig;
   catalog: CatalogConfig;
   media_servers?: MediaServersConfig;
+  notifications: NotificationsConfig;
   account?: AccountConfig;
 }
 
@@ -390,6 +400,12 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     jellyfin_api_key: "",
     jellyfin_path_from: "",
     jellyfin_path_to: "",
+  },
+  notifications: {
+    enabled: false,
+    service: "ntfy",
+    url: "",
+    token: "",
   },
   account: {}
 };
@@ -593,6 +609,16 @@ function normalizeMediaServersConfig(raw?: Partial<MediaServersConfig> | null): 
   };
 }
 
+function normalizeNotificationsConfig(raw?: Partial<NotificationsConfig> | null): NotificationsConfig {
+  const config = { ...DEFAULT_CONFIG.notifications, ...(raw || {}) };
+  return {
+    ...config,
+    service: PUSH_SERVICES.includes(config.service) ? config.service : DEFAULT_CONFIG.notifications.service,
+    url: config.url.trim().replace(/\/+$/, ""),
+    token: config.token.trim(),
+  };
+}
+
 function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig {
   return {
     app: { ...DEFAULT_CONFIG.app, ...(config.app || {}) },
@@ -605,6 +631,7 @@ function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig 
     streaming: { ...DEFAULT_CONFIG.streaming, ...(config.streaming || {}) },
     catalog: normalizeCatalogConfig(config.catalog),
     media_servers: normalizeMediaServersConfig(config.media_servers),
+    notifications: normalizeNotificationsConfig(config.notifications),
     account: { ...DEFAULT_CONFIG.account, ...(config.account || {}) },
   };
 }
@@ -625,6 +652,7 @@ function readConfigFromDb(): DiscoGeniusConfig {
         else if (row.key === "settings.quality") Object.assign(config.quality, parsed);
         else if (row.key === "settings.streaming") Object.assign(config.streaming, parsed);
         else if (row.key === "settings.catalog") Object.assign(config.catalog, parsed);
+        else if (row.key === "settings.notifications") Object.assign(config.notifications, parsed);
         else if (row.key === "settings.media_servers") {
           config.media_servers = normalizeMediaServersConfig(parsed);
         }
@@ -676,6 +704,7 @@ export function writeConfig(config: DiscoGeniusConfig): void {
       stmt.run("settings.streaming", JSON.stringify(normalized.streaming));
       stmt.run("settings.catalog", JSON.stringify(normalized.catalog));
       stmt.run("settings.media_servers", JSON.stringify(normalized.media_servers));
+      stmt.run("settings.notifications", JSON.stringify(normalized.notifications));
       stmt.run("settings.account", JSON.stringify(normalized.account));
     });
     run();

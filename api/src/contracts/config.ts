@@ -213,6 +213,30 @@ export interface MonitoringConfigUpdateResponseContract {
   config: MonitoringConfigContract;
 }
 
+export const PUSH_SERVICES = ["ntfy", "gotify", "apprise"] as const;
+export type PushService = typeof PUSH_SERVICES[number];
+
+/** The token is write-only; reading tells whether one is saved. */
+export interface NotificationsConfigContract {
+  enabled: boolean;
+  service: PushService;
+  url: string;
+  token_configured: boolean;
+}
+
+export type NotificationsConfigUpdateContract = Partial<Omit<NotificationsConfigContract, "token_configured"> & { token: string }>;
+
+export function parseNotificationsConfigContract(value: unknown): NotificationsConfigContract {
+  const record = expectRecord(value, "Notifications");
+  const flag = (key: string) => expectBoolean(record[key], `notifications.${key}`);
+  return {
+    enabled: flag("enabled"),
+    service: expectOneOf(record.service, PUSH_SERVICES, "notifications.service"),
+    url: expectString(record.url, "notifications.url"),
+    token_configured: flag("token_configured"),
+  };
+}
+
 /** The token and the API key are write-only; reading tells whether one is saved. */
 export interface MediaServersConfigContract {
   plex_enabled: boolean;

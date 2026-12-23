@@ -50,6 +50,7 @@ import {
 } from "./services/commands/runtime-diagnostics.js";
 import { runRuntimeMaintenance } from "./services/commands/runtime-maintenance.js";
 import { getRecentHealthDiagnosticsSnapshot } from "./services/commands/health.js";
+import { startPushMessages } from "./services/notifications/push-messages.js";
 import { listProviderAuthPublic } from "./services/providers/provider-auth-state.js";
 import { CommandExecutor } from "./services/commands/command-executor.js";
 import { CommandWorkerPool } from "./services/commands/worker/command-worker-pool.js";
@@ -367,6 +368,7 @@ const server = app.listen(port, () => {
     console.error("Failed to sync provider credentials at boot:", error);
   });
 
+  startPushMessages();
   scheduleStartupMaintenance();
 
   // Local matcher replay. Stored automatic matches stay candidates until this

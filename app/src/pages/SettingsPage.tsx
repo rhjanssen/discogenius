@@ -34,6 +34,7 @@ import { AudioQualitySettingsSection } from "@/pages/settings/AudioQualitySettin
 import { AboutSettingsSection } from "@/pages/settings/AboutSettingsSection";
 import { CurationSettingsSection } from "@/pages/settings/CurationSettingsSection";
 import { MediaServersSettingsSection } from "@/pages/settings/MediaServersSettingsSection";
+import { NotificationsSettingsSection } from "@/pages/settings/NotificationsSettingsSection";
 import { MetadataFilesSettingsSection } from "@/pages/settings/MetadataFilesSettingsSection";
 import { MetadataSourceSettingsSection } from "@/pages/settings/MetadataSourceSettingsSection";
 import { MonitoringSettingsSection } from "@/pages/settings/MonitoringSettingsSection";
@@ -78,6 +79,7 @@ const SECTIONS: Array<{ id: string; label: string }> = [
     { id: "monitoring", label: "Monitoring" },
     { id: "streaming-providers", label: "Providers" },
     { id: "media-servers", label: "Media Servers" },
+    { id: "notifications", label: "Notifications" },
     { id: "appearance", label: "Appearance" },
     { id: "about", label: "About" },
 ];
@@ -612,6 +614,7 @@ const SettingsPage = () => {
                         onRefetch={refetchStreamingProviders}
                     />
                     <MediaServersSettingsSection />
+                    <NotificationsSettingsSection />
                     <AppearanceSettingsSection
                         theme={theme}
                         onThemeChange={setTheme}
