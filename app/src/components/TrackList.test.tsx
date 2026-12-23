@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import TrackList from "./TrackList";
 
-vi.mock("@/hooks/usePlayer", () => ({ usePlayer: () => ({ playingTrackId: null, toggle: vi.fn() }) }));
+vi.mock("@/providers/PlayerContext", () => ({ usePlayer: () => ({ playingTrackId: null, toggle: vi.fn() }) }));
 
 beforeEach(() => Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 }));
 
