@@ -25,6 +25,7 @@ import {
     parseVideoVariant,
     preferredVideoVariant,
     VIDEO_AUDIO_STUDIO_DURATION_MATCH_MS,
+    VIDEO_CATALOG_DURATION_MATCH_MS,
     VIDEO_DURATION_MATCH_MS,
     type VideoVariant,
 } from "./video-variant.js";
@@ -34,6 +35,7 @@ import { ProviderMatchRepository } from "./provider-match-repository.js";
 import {
     claimYouTubeWatchId,
     coalesceVideoRecordings,
+    loadVideoRecording,
     findVideoRecordingByMbid,
     findVideoRecordingByYouTubeWatchId,
     mintVideoRecording,
@@ -908,7 +910,19 @@ function ensureProviderVideoRecording(input: {
 
     if (youtubeWatchId) {
         const byYouTube = findVideoRecordingByYouTubeWatchId(youtubeWatchId);
-        if (byYouTube != null) return finish(byYouTube);
+        if (byYouTube != null) {
+            // MusicBrainz may have answered after YouTube did.
+            const twinId = artistMbid && sameProviderExclude && !loadVideoRecording(byYouTube)?.mbid
+                ? findVideoRecordingIdByTitle(artistMbid, rawTitle, lengthMs, releaseDate, {
+                    ...sameProviderExclude,
+                    recordingId: byYouTube,
+                })
+                : null;
+            const twin = twinId ? loadVideoRecording(twinId) : null;
+            return finish(twin?.mbid && !twin.youtube_video_id
+                ? coalesceVideoRecordings(twin.id, byYouTube)
+                : byYouTube);
+        }
     }
 
     if (recordingMbid) {
@@ -1343,6 +1357,7 @@ function findVideoRecordingIdByTitle(
           r.length_ms,
           r.video_variant,
           CAST(r.release_date AS TEXT) AS release_date,
+          r.disambiguation,
           r.mbid,
           r.youtube_video_id
         FROM Recordings r
@@ -1353,6 +1368,7 @@ function findVideoRecordingIdByTitle(
         length_ms: number | null;
         video_variant: string | null;
         release_date: string | null;
+        disambiguation: string | null;
         mbid: string | null;
         youtube_video_id: string | null;
     }>).filter((row) => row.id !== exclude?.recordingId);
@@ -1486,12 +1502,15 @@ function findVideoRecordingIdByTitle(
         return nearest.length === 1 ? Number(nearest[0].row.id) : null;
     };
 
-    // YouTube/MusicBrainz catalog identity: ytmusicapi can report the same
-    // official cut several seconds short of Apple/TIDAL. A unique exact-title,
+    // YouTube/MusicBrainz catalog identity: sources time the same official cut
+    // several seconds apart (Bastille "Pompeii": MusicBrainz 3:47, YouTube 3:53). A unique exact-title,
     // same-variant catalog row outranks provider-only rows even when those rows
     // match the provider duration more closely. Otherwise legacy provider rows
     // keep matching themselves forever and repair can never converge.
     const comparable = videoComparableTitle(title);
+    // MusicBrainz says "live" in the comment, not in the title.
+    const isOtherLiveCut = (row: (typeof rows)[number]): boolean =>
+        wantedClass !== "live" && parseVideoVariant(row.disambiguation) === "live";
     const catalogHits = rows
         .filter(isEligibleCandidate)
         .filter((row) => {
@@ -1500,13 +1519,16 @@ function findVideoRecordingIdByTitle(
                 return false;
             }
             if (lengthMs == null) return true;
+            const maxDifferenceMs = isOtherLiveCut(row)
+                ? VIDEO_DURATION_MATCH_MS
+                : VIDEO_CATALOG_DURATION_MATCH_MS;
             const durations = [
                 row.length_ms,
                 ...canonicalOffers(row).map((offer) => offer.duration_ms),
             ]
                 .filter((value): value is number => value != null);
             if (durations.length === 0) return true;
-            return durations.some((value) => Math.abs(Number(lengthMs) - Number(value)) <= 4_000);
+            return durations.some((value) => Math.abs(Number(lengthMs) - Number(value)) <= maxDifferenceMs);
         })
         .map((row) => {
             const rowTitle = String(row.title || "");
@@ -1555,7 +1577,8 @@ function findVideoRecordingIdByTitle(
         })
         .filter((entry): entry is { row: typeof rows[number]; match: ReturnType<typeof scoreVideoIdentityMatch> } => entry != null);
     if (catalogHits.length > 0) {
-        return pickPreferred(catalogHits);
+        const plainHits = catalogHits.filter((entry) => !isOtherLiveCut(entry.row));
+        return pickPreferred(plainHits.length > 0 ? plainHits : catalogHits);
     }
     if (scored.length === 0) return null;
     scored.sort((left, right) =>

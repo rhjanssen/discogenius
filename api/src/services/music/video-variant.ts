@@ -14,6 +14,9 @@ export type VideoVariant = (typeof VIDEO_VARIANTS)[number];
 /** Soft duration gate for same-class and cross-class video merges (2s). */
 export const VIDEO_DURATION_MATCH_MS = 2_000;
 
+/** One catalog video with exactly this title and class is the same clip up to this difference. */
+export const VIDEO_CATALOG_DURATION_MATCH_MS = 8_000;
+
 /**
  * Wider gate when linking a main/official music video to studio album audio.
  * OMVs routinely run several seconds longer than the stereo cut; the tight
