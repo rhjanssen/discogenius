@@ -1137,7 +1137,7 @@ export function collectHealthDiagnosticsSnapshot(
     videoPath,
   ]);
   const lastDeepResult = options.deepResult ?? readLastDeepHealthResult();
-  const deepCheck = deepHealthCheckResult(lastDeepResult, schemaCheck);
+  const deepCheck = deepHealthCheckResult(lastDeepResult);
   const commandQueueCheck = collectCommandQueueCheck(runtime);
   const scheduledTaskCheck = collectScheduledTaskCheck(runtime);
   const importCheck = collectImportCheck();
