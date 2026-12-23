@@ -63,8 +63,8 @@ export const useDataGridCellStyles = makeStyles({
     },
     /* Secondary subtitle text under name */
     subtitleText: {
-        fontSize: tokens.fontSizeBase200,
-        color: tokens.colorNeutralForeground3,
+        fontSize: tokens.fontSizeBase300,
+        color: tokens.colorNeutralForeground2,
         overflow: "hidden",
         textOverflow: "ellipsis",
         whiteSpace: "nowrap",
@@ -78,11 +78,6 @@ export const useDataGridCellStyles = makeStyles({
         gap: "1px",
     },
     /* Stat cell — center-aligned, subtle text */
-    statCell: {
-        fontSize: tokens.fontSizeBase200,
-        color: tokens.colorNeutralForeground2,
-        textAlign: "center",
-    },
     /* Primary count in stat cell */
     statPrimary: {
         color: tokens.colorNeutralForeground1,

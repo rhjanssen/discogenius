@@ -113,10 +113,6 @@ const useStyles = makeStyles({
         width: "100%",
         alignSelf: "stretch",
     },
-    backButton: {
-        alignSelf: "flex-start",
-        marginBottom: tokens.spacingVerticalS,
-    },
     playerWrapper: {
         position: "relative",
         width: "100%",

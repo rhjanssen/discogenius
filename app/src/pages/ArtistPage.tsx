@@ -153,12 +153,6 @@ const useStyles = makeStyles({
       textAlign: "left",
     },
   },
-  metaAttribution: {
-    marginTop: tokens.spacingVerticalXS,
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    lineHeight: tokens.lineHeightBase200,
-  },
   section: {
     display: "flex",
     flexDirection: "column",
@@ -180,26 +174,11 @@ const useStyles = makeStyles({
   // Shared card surface (card / preview / image / content / title / subtitle /
   // monitor indicator) now comes from useCardStyles in
   // components/cards/cardStyles.ts. Only page-specific keys remain below.
-  lockedBadge: {
-    position: "absolute",
-    bottom: tokens.spacingVerticalS,
-    left: tokens.spacingHorizontalS,
-    zIndex: 2,
-  },
   slotBadgeStack: {
     display: "flex",
     flexDirection: "column",
     alignItems: "flex-start",
     gap: tokens.spacingVerticalXXS,
-  },
-  avatarPlaceholder: {
-    backgroundColor: tokens.colorNeutralBackground3,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: tokens.fontSizeHero800,
-    fontWeight: tokens.fontWeightBold,
-    color: tokens.colorNeutralForeground3,
   },
 });
 
@@ -1111,7 +1090,7 @@ const ArtistPage = () => {
       key: "monitor",
       label: "Monitor",
       icon: <Eye24 />,
-      primary: true,
+      primary: !isMonitored,
       tooltip: isVariousArtists ? "Monitor its albums one by one" : "Add to library and monitor",
       disabled: artistLibraryActionBusy || isVariousArtists,
       onClick: () => void applyArtistLibraryChange("monitor", "all"),

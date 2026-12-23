@@ -204,18 +204,6 @@ export const useCardStyles = makeStyles({
     },
 
     // Center-aligned title (for artist cards in related sections)
-    cardTitleCenter: {
-        flex: 1,
-        minWidth: 0,
-        fontSize: tokens.fontSizeBase300,
-        fontWeight: tokens.fontWeightSemibold,
-        color: tokens.colorNeutralForeground1,
-        lineHeight: tokens.lineHeightBase300,
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-        textAlign: "center",
-    },
 
     // Subtitle text
     cardSubtitle: {
@@ -324,11 +312,6 @@ export const useCardStyles = makeStyles({
         width: "16px",
         height: "16px",
         color: tokens.colorNeutralForeground2,
-    },
-    monitorIconMuted: {
-        width: "16px",
-        height: "16px",
-        color: tokens.colorNeutralForegroundDisabled,
     },
 
     // Placeholder background and initial

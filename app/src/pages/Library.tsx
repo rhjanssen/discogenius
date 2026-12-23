@@ -199,9 +199,6 @@ const useStyles = makeStyles({
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
-  dimmedIcon: {
-    opacity: 0.6,
-  },
 });
 
 const LIBRARY_SETTINGS_STORAGE_KEY = "discogenius_library_settings";

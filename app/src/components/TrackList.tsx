@@ -277,7 +277,7 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground4,
   },
   linkText: {
-    color: tokens.colorNeutralForeground3,
+    color: tokens.colorNeutralForeground2,
     cursor: "pointer",
     ":hover": {
       color: tokens.colorNeutralForeground1,
@@ -296,7 +296,7 @@ const useStyles = makeStyles({
   },
 
   durationText: {
-    color: tokens.colorNeutralForeground3,
+    color: tokens.colorNeutralForeground2,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
@@ -515,7 +515,6 @@ const TrackList = <T extends TrackListItem>({
 }: TrackListProps<T>) => {
   const styles = useStyles();
   const dgCell = useDataGridCellStyles();
-  const shouldShowLocalQuality = showLocalQuality;
   const navigate = useNavigate();
   const { playingTrackId, toggle: togglePlayback } = usePlayer();
   const [infoTrack, setInfoTrack] = useState<T | null>(null);
@@ -534,6 +533,10 @@ const TrackList = <T extends TrackListItem>({
 
     return trackFilesById[track.id] ?? [];
   }, [trackFilesById]);
+
+  // An empty column only takes room from the titles.
+  const showProviderColumn = showQuality && tracks.some((track) => getRemoteProviderQualityOffers(track).length > 0);
+  const showFilesColumn = showLocalQuality && tracks.some((track) => getFileQualityTags(getTrackFiles(track)).length > 0);
 
   const ensureTrackFiles = useCallback(async (track: T): Promise<TrackFiles> => {
     const existingFiles = getTrackFiles(track);
@@ -870,9 +873,7 @@ const TrackList = <T extends TrackListItem>({
     trackColumns.push({
       key: "title",
       header: "Title",
-      // Title and Artist each take an equal share of the space left after the
-      // content-sized columns (Available/Library/Duration).
-      width: "minmax(0, 1fr)",
+      width: "minmax(0, 3fr)",
       wrap: true,
       render: (track) => renderTitle(track),
     });
@@ -881,7 +882,7 @@ const TrackList = <T extends TrackListItem>({
       trackColumns.push({
         key: "artist",
         header: "Artist",
-        width: "minmax(0, 1fr)",
+        width: "minmax(0, 2fr)",
         minWidth: 768,
         render: (track) => (
           <span className={mergeClasses(dgCell.subtitleText, styles.linkText)}>
@@ -895,7 +896,7 @@ const TrackList = <T extends TrackListItem>({
       trackColumns.push({
         key: "album",
         header: "Album",
-        width: "minmax(0, 1fr)",
+        width: "minmax(0, 2fr)",
         minWidth: 768,
         render: (track) => {
           const displayAlbum = shouldShowAlbum(track, showAlbum, contextAlbumTitle)
@@ -917,7 +918,7 @@ const TrackList = <T extends TrackListItem>({
       });
     }
 
-    if (showQuality) {
+    if (showProviderColumn) {
       trackColumns.push({
         key: "availableQuality",
         // Remote provider offers (what can be downloaded / previewed).
@@ -941,11 +942,11 @@ const TrackList = <T extends TrackListItem>({
       });
     }
 
-    if (shouldShowLocalQuality) {
+    if (showFilesColumn) {
       trackColumns.push({
         key: "localQuality",
         // On-disk library file quality (what is already imported).
-        header: "Local Files",
+        header: "Local files",
         width: "max-content",
         minWidth: 768,
         render: (track) => {
@@ -996,7 +997,7 @@ const TrackList = <T extends TrackListItem>({
       width: "max-content",
       align: "right",
       render: (track) => (
-        <Text size={200} className={styles.durationText}>
+        <Text className={styles.durationText}>
           {formatDurationSeconds(track.duration)}
         </Text>
       ),
@@ -1079,8 +1080,8 @@ const TrackList = <T extends TrackListItem>({
     showArtist,
     showCover,
     showDownloadedColumn,
-    shouldShowLocalQuality,
-    showQuality,
+    showFilesColumn,
+    showProviderColumn,
     showVolumeHeaders,
     styles.actionCellContent,
     styles.checkIcon,

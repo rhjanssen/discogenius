@@ -409,11 +409,6 @@ const useStyles = makeStyles({
         minHeight: 0,
         overflow: "hidden",
     },
-    helpHeader: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalS,
-    },
     selectorsRow: {
         display: "flex",
         gap: tokens.spacingHorizontalM,

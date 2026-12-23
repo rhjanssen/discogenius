@@ -169,8 +169,6 @@ const useStyles = makeStyles({
         backgroundColor: tokens.colorNeutralBackgroundAlpha2,
     },
     statusCell: { display: "flex", alignItems: "center", justifyContent: "center", width: "24px", minWidth: "24px" },
-    success: { color: tokens.colorPaletteGreenForeground2 },
-    warning: { color: tokens.colorPaletteYellowForeground1 },
     error: { color: tokens.colorPaletteRedForeground2 },
     pending: { color: tokens.colorNeutralForeground3 },
     groupHeading: {

@@ -75,12 +75,6 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
   },
-  titleRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: tokens.spacingHorizontalM,
-  },
   content: {
     display: "flex",
     flexDirection: "column",
@@ -167,12 +161,6 @@ const useStyles = makeStyles({
   },
   editionMeta: {
     color: tokens.colorNeutralForeground2,
-  },
-  mbidLink: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground3,
-    wordBreak: "break-all",
   },
   editionActions: {
     display: "flex",

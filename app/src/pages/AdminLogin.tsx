@@ -9,18 +9,15 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import {
-  LockClosed24Regular,
-  LockClosed24Filled,
-  bundleIcon
-} from "@fluentui/react-icons";
 import { useToast } from "@/hooks/useToast";
+import { useTheme } from "@/providers/themeContext";
+import { restingUltraBlurColors } from "@/ultrablur/colors";
+import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
+import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
 import {
   LOCALSTORAGE_APP_AUTH_REDIRECT_KEY,
   useAppAuth,
 } from "@/providers/appAuthContext";
-
-const LockClosed24 = bundleIcon(LockClosed24Filled, LockClosed24Regular);
 
 const useStyles = makeStyles({
   container: {
@@ -31,6 +28,7 @@ const useStyles = makeStyles({
     padding: tokens.spacingVerticalL,
   },
   card: {
+    position: "relative",
     width: "100%",
     maxWidth: "420px",
     padding: tokens.spacingVerticalXXL,
@@ -39,9 +37,11 @@ const useStyles = makeStyles({
     flexDirection: "column",
     gap: tokens.spacingVerticalL,
   },
+  logo: { height: "72px" },
   header: {
     display: "flex",
     flexDirection: "column",
+    alignItems: "center",
     gap: tokens.spacingVerticalXS,
     textAlign: "center",
   },
@@ -54,13 +54,6 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground2,
     textAlign: "center",
   },
-  loading: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: tokens.spacingVerticalL,
-  },
 });
 
 export default function AdminLogin() {
@@ -68,6 +61,8 @@ export default function AdminLogin() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { isAuthActive, isAccessGranted, login } = useAppAuth();
+  const { isDarkMode } = useTheme();
+  const backdrop = useUltraBlurLayers(restingUltraBlurColors, isDarkMode);
 
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -124,21 +119,18 @@ export default function AdminLogin() {
 
   return (
     <div className={styles.container}>
+      <UltraBlurBackground layers={backdrop} />
       <Card className={styles.card}>
         <div className={styles.header}>
-          <Title2 as="h1">
-            <span style={{ display: "inline-flex", gap: tokens.spacingHorizontalS, alignItems: "center" }}>
-              <LockClosed24 /> Password Required
-            </span>
-          </Title2>
-          <Text className={styles.hint}>
-            This Discogenius instance is protected by an admin password.
-          </Text>
+          <img src="/assets/images/logo.png" alt="" className={styles.logo} />
+          <Title2 as="h1">Discogenius</Title2>
+          <Text className={styles.hint}>Enter the admin password to continue.</Text>
         </div>
 
         <div className={styles.inputRow}>
           <Input
             type="password"
+            aria-label="Admin password"
             placeholder="Admin password"
             value={password}
             onChange={(_, data) => setPassword(data.value)}

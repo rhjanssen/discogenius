@@ -336,12 +336,17 @@ export function buildMaterialCss(mode: "light" | "dark"): string {
 // the bright logo color drops white button labels below readable contrast.
 // Light brand text sits on the neutral base (#F3F3F3) and translucent cards,
 // not only on white, so it takes one step darker than Fluent's brand[80].
+// Secondary text sits on UltraBlur rather than on flat grey, so it takes
+// WinUI's TextFillColorSecondary, which is stronger than Fluent web's step 3.
 export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "dark"): Theme {
-    if (mode === "light") return { ...createLightTheme(brand), colorBrandForeground1: brand[70] };
+    if (mode === "light") {
+        return { ...createLightTheme(brand), colorBrandForeground1: brand[70], colorNeutralForeground3: "#5C5C5C" };
+    }
     return {
         ...createDarkTheme(brand),
         colorBrandForeground1: brand[120],
         colorBrandForeground2: brand[130],
+        colorNeutralForeground3: "#C5C5C5",
     };
 }
 
