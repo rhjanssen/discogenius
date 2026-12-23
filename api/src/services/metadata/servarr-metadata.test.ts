@@ -682,37 +682,25 @@ test("syncArtist populates curated artist columns from the payload", async () =>
   assert.deepEqual(JSON.parse(am.old_foreign_ids), ["old-1"]);
 });
 
-test("searchAll ranks the substantial exact-name artist ahead of same-name collisions", async () => {
+test("artist search ranks the substantial exact-name artist ahead of same-name collisions", async () => {
   globalThis.fetch = (async () => ({
     ok: true,
     status: 200,
     statusText: "OK",
     json: async () => ([
+      { id: "metal-band", artistname: "Bastille", type: "Group", Albums: [{ Id: "one" }] },
       {
-        artist: {
-          id: "metal-band",
-          artistname: "Bastille",
-          disambiguation: "metal band",
-          type: "Group",
-          Albums: [{ Id: "one" }],
-        },
-      },
-      {
-        artist: {
-          id: "indie-pop-band",
-          artistname: "Bastille",
-          disambiguation: "British indie pop band",
-          type: "Group",
-          Albums: Array.from({ length: 20 }, (_, index) => ({ Id: `album-${index}` })),
-        },
+        id: "indie-pop-band",
+        artistname: "Bastille",
+        type: "Group",
+        Albums: Array.from({ length: 20 }, (_, index) => ({ Id: `album-${index}` })),
       },
     ]),
   })) as unknown as typeof fetch;
 
-  const results = await servarrMetadataModule.servarrMetadata.searchAll("Bastille", 10);
+  const results = await servarrMetadataModule.servarrMetadata.searchForNewArtist("Bastille", 10);
 
-  assert.equal(results[0].artist.id, "indie-pop-band");
-  assert.equal(results[1].artist.id, "metal-band");
+  assert.deepEqual(results.map((artist) => artist.id), ["indie-pop-band", "metal-band"]);
 });
 
 test("syncArtist keeps an existing biography when the catalog payload has no overview", async () => {

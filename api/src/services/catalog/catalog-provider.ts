@@ -138,7 +138,7 @@ export interface CatalogReleaseGroupSearchResult {
 export interface CatalogSearchResults {
   artists: LidarrArtist[];
   releaseGroups?: CatalogReleaseGroupSearchResult[];
-  /** Raw Servarr Metadata Server `searchAll` rows (artist/album mixed) — opaque to callers that only need artists. */
+  /** The hosted catalogue's album rows with their editions and tracks: evidence for matching a provider artist. */
   raw?: unknown[];
 }
 

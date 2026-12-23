@@ -33,17 +33,19 @@ const describeFile = (file) => ({
   duration: file.duration,
 });
 
-async function waitForFiles(tracks, minutes) {
+async function waitForFiles(listTracks, minutes) {
   const deadline = Date.now() + minutes * 60_000;
-  while (Date.now() < deadline) {
-    const files = await Promise.all(tracks.map(async (track) =>
+  for (;;) {
+    const files = await Promise.all((await listTracks()).map(async (track) =>
       (await request(`/track/${track.id}/files`)).items));
-    const history = await request("/queue/history?limit=20");
-    const failed = history.items.filter((item) => item.status === "failed");
-    if (files.every((items) => items.length > 0) || failed.length > 0) return { files, history: history.items };
+    const history = (await request("/queue/history?limit=20")).items;
+    if (
+      files.every((items) => items.length > 0)
+      || history.some((item) => item.status === "failed")
+      || Date.now() > deadline
+    ) return { files, history };
     await sleep(5_000);
   }
-  return { files: [], history: (await request("/queue/history?limit=20")).items };
 }
 
 const { providers } = await request("/provider");
@@ -53,15 +55,16 @@ await request("/provider/priority", { method: "PUT", body: { order: [provider] }
 
 const albumId = mode === "album" ? SHORT_RELEASE : ALBUM;
 await request(`/album/${albumId}/page`);
-const allTracks = await request(`/album/${albumId}/tracks`);
-const tracks = mode === "album" ? allTracks : allTracks.filter((track) => track.title === TRACK_TITLE).slice(0, 1);
-console.log(`${provider}: catalogue lists ${allTracks.length} tracks, asking for ${tracks.length}`);
+// Once an edition is chosen the album lists the tracks of that edition only.
+const albumTracks = () => request(`/album/${albumId}/tracks`);
+const allTracks = await albumTracks();
+const [track] = allTracks.filter(({ title }) => title === TRACK_TITLE);
+console.log(`${provider}: catalogue lists ${allTracks.length} tracks, asking for ${mode === "album" ? "the album" : track.title}`);
 
 const startedAt = Date.now();
 if (mode === "album") {
   await request(`/album/${albumId}/monitor`, { method: "POST", body: { monitored: true, allLibraries: true } });
 } else {
-  const [track] = tracks;
   const queued = await request("/queue", {
     method: "POST",
     body: {
@@ -77,11 +80,11 @@ if (mode === "album") {
   console.log(`${provider}: ${queued.message}`);
 }
 
-const { files, history } = await waitForFiles(tracks, 8);
+const { files, history } = await waitForFiles(mode === "album" ? albumTracks : () => [track], 8);
 for (const item of history) {
   console.log(`${provider}: job ${item.type} ${item.provider}:${item.providerId} ${item.status} ${String(item.error || "").slice(0, 500)}`);
 }
 for (const file of files.flat()) console.log(`${provider}: file ${JSON.stringify(describeFile(file))}`);
 const arrived = files.filter((items) => items.length > 0).length;
-console.log(`${provider}: ${arrived} of ${tracks.length} tracks in the library after ${Math.round((Date.now() - startedAt) / 1000)} s`);
-process.exitCode = arrived === tracks.length ? 0 : 1;
+console.log(`${provider}: ${arrived} of ${files.length} tracks in the library after ${Math.round((Date.now() - startedAt) / 1000)} s`);
+process.exitCode = arrived === files.length ? 0 : 1;

@@ -47,7 +47,7 @@ export class ServarrMetadataCatalogProvider implements CatalogProvider {
   constructor(
     private readonly service: Pick<
       ServarrMetadataService,
-      "getArtistInfo" | "getAlbumInfo" | "searchForNewArtist" | "searchAll"
+      "getArtistInfo" | "getAlbumInfo" | "searchForNewArtist" | "searchForNewAlbum"
     > = servarrMetadata,
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
@@ -190,23 +190,23 @@ export class ServarrMetadataCatalogProvider implements CatalogProvider {
 
   async search(query: string, options: CatalogSearchOptions = {}): Promise<CatalogSearchResults> {
     const limit = options.limit ?? 20;
-    const [artists, raw] = await Promise.all([
+    const [artists, albums] = await Promise.all([
       this.service.searchForNewArtist(query, limit),
-      options.artistsOnly ? [] : this.service.searchAll(query, limit).catch(() => []),
+      options.artistsOnly ? [] : this.service.searchForNewAlbum(query, limit).catch(() => []),
     ]);
-    const releaseGroups = raw
-      .map((item: any) => item?.album)
-      .filter((album: any) => album?.id && album?.title)
-      .map((album: any) => ({
-        mbid: String(album.id),
-        title: String(album.title),
-        artistName: album.artistname || album.artistName || album.ArtistName || album.artist?.artistname || null,
-        artistMbid: album.artistid || album.artistId || album.ArtistId || album.artist?.id || null,
-        releaseDate: album.releasedate || album.releaseDate || null,
-        disambiguation: album.disambiguation || album.Disambiguation || null,
-        images: album.Images || album.images || [],
-      }));
-    return { artists, releaseGroups, raw };
+    const releaseGroups = albums.map((album) => {
+      const artistMbid = album.artistid || album.artistId || null;
+      return {
+        mbid: album.id,
+        title: album.title,
+        artistName: album.artists?.find((artist) => artist.id === artistMbid)?.artistname || null,
+        artistMbid,
+        releaseDate: album.releasedate || null,
+        disambiguation: album.disambiguation || null,
+        images: album.images || [],
+      };
+    });
+    return { artists, releaseGroups, raw: albums.map((album) => ({ album })) };
   }
 }
 

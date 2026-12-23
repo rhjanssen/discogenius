@@ -483,31 +483,16 @@ export class ServarrMetadataService {
   }
 
 
-  async searchAll(query: string, limit = 40): Promise<any[]> {
+  async searchForNewAlbum(query: string, limit = 20): Promise<LidarrReleaseGroupDetail[]> {
     const trimmed = query.trim();
     if (!trimmed) {
       return [];
     }
-    try {
-      const results = await this.fetchJson<any[]>(
-        `/search?type=all&query=${encodeURIComponent(trimmed)}`
-      );
-      if (Array.isArray(results)) {
-        return results
-          .sort((left, right) => {
-            if (left?.artist && right?.artist) {
-              return this.rankSearchArtist(trimmed, right.artist) - this.rankSearchArtist(trimmed, left.artist);
-            }
-            if (left?.artist) return -1;
-            if (right?.artist) return 1;
-            return 0;
-          })
-          .slice(0, limit);
-      }
-    } catch (e) {
-      console.error("Servarr Metadata Server searchAll failed:", e);
-    }
-    return [];
+
+    const results = await this.fetchJson<LidarrReleaseGroupDetail[]>(
+      `/search?type=album&query=${encodeURIComponent(trimmed)}`,
+    );
+    return results.filter((album) => album?.id && album?.title).slice(0, limit);
   }
 
   async getAlbumInfo(releaseGroupMbid: string): Promise<LidarrReleaseGroupDetail> {

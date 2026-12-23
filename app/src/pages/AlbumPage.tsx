@@ -59,13 +59,14 @@ import {
   type AlbumTrack,
 } from "@/hooks/useAlbumPage";
 import { useMonitoring } from "@/hooks/useMonitoring";
+import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import { useToast } from "@/hooks/useToast";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
 import { parseWimpLinks } from "@/utils/wimpLinks";
 import { formatMetadataAttribution } from "@/utils/date";
-import { dispatchActivityRefresh, dispatchLibraryUpdated } from "@/utils/appEvents";
+import { dispatchLibraryUpdated } from "@/utils/appEvents";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumRouteTrackTarget } from "@/utils/albumNavigation";
@@ -292,7 +293,8 @@ const AlbumPage = () => {
   const { downloadingTracks, handleDownloadTrack } = useTrackQueueActions();
   const { playingTrackId, toggle: togglePlayback } = usePlayer();
 
-  const [downloadingAlbum, setDownloadingAlbum] = useState(false);
+  const { downloadingAlbums, downloadAlbum } = useAlbumDownload();
+  const downloadingAlbum = albumId !== undefined && downloadingAlbums.has(albumId);
   const [reviewExpanded, setReviewExpanded] = useState(false);
   const [coverInfoOpen, setCoverInfoOpen] = useState(false);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
@@ -999,38 +1001,14 @@ const AlbumPage = () => {
   }, [albumId, representativeMutation]);
 
   const handleDownloadAlbum = async (slot?: 'stereo' | 'spatial') => {
-    if (!album || !hasAnyProviderOffer) return;
-    setDownloadingAlbum(true);
-    try {
-      await api.addAlbum(album.id, slot ? { slot } : undefined);
-      const slotLabel = slot === 'spatial' ? 'spatial audio' : slot === 'stereo' ? 'stereo' : hasStereoOffer && hasSpatialOffer ? 'stereo and spatial audio' : 'selected';
-      // Name the editions rather than only the album: the queue covers every
-      // monitored edition, which is not obvious from a header that describes one.
-      const editionLabel = queuedEditions.length > 1
-        ? ` — ${queuedEditions.length} editions: ${queuedEditions.join(', ')}`
-        : '';
-      toast({
-        title: "Album added to queue",
-        description: `${album.title} (${slotLabel})${editionLabel} will be downloaded shortly`,
-      });
-      await Promise.allSettled([
-        queryClient.invalidateQueries({ queryKey: ["queue"] }),
-        queryClient.invalidateQueries({ queryKey: ["queueDetails"] }),
-        queryClient.refetchQueries({ queryKey: ["queue"] }),
-        queryClient.refetchQueries({ queryKey: ["queueDetails"] }),
-      ]);
-      dispatchLibraryUpdated();
-      dispatchActivityRefresh();
-    } catch (error) {
-      console.error("Error adding album to queue:", error);
-      toast({
-        title: "Failed to add to queue",
-        description: error instanceof Error ? error.message : "Please try again",
-        variant: "destructive",
-      });
-    } finally {
-      setDownloadingAlbum(false);
-    }
+    if (!album) return;
+    const slotLabel = slot === 'spatial' ? 'spatial audio' : slot === 'stereo' ? 'stereo' : hasStereoOffer && hasSpatialOffer ? 'stereo and spatial audio' : 'selected';
+    // Name the editions rather than only the album: the queue covers every
+    // monitored edition, which is not obvious from a header that describes one.
+    const editionLabel = queuedEditions.length > 1
+      ? ` — ${queuedEditions.length} editions: ${queuedEditions.join(', ')}`
+      : '';
+    await downloadAlbum(album.id, album.title, { slot, scope: ` (${slotLabel})${editionLabel}` });
   };
 
   const handleDownloadPrimary = () => {
@@ -1042,7 +1020,7 @@ const AlbumPage = () => {
       void handleDownloadAlbum('spatial');
       return;
     }
-    void handleDownloadAlbum('stereo');
+    void handleDownloadAlbum(hasStereoOffer ? 'stereo' : undefined);
   };
 
   const fileActions = useFileActions(
@@ -1077,8 +1055,10 @@ const AlbumPage = () => {
       key: "download",
       label: downloadButtonLabel,
       icon: <ArrowDownload24 />,
-      tooltip: hasAnyProviderOffer ? downloadScopeDescription : missingOfferDescription,
-      disabled: downloadingAlbum || !hasAnyProviderOffer,
+      tooltip: hasAnyProviderOffer
+        ? downloadScopeDescription
+        : isMonitored ? missingOfferDescription : "Monitor this album and download it",
+      disabled: downloadingAlbum || (isMonitored && !hasAnyProviderOffer),
       onClick: handleDownloadPrimary,
     },
     ...((releaseAvailability?.releases.length ?? 0) > 0 ? [{

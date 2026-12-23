@@ -46,7 +46,7 @@ function spyService(overrides: Partial<Record<string, (...args: any[]) => any>> 
     getArtistInfo: overrides.getArtistInfo ?? record("getArtistInfo", makeArtist()),
     getAlbumInfo: overrides.getAlbumInfo ?? record("getAlbumInfo", makeGroupDetail()),
     searchForNewArtist: overrides.searchForNewArtist ?? record("searchForNewArtist", [makeArtist()]),
-    searchAll: overrides.searchAll ?? record("searchAll", Promise.resolve([{ artist: makeArtist() }])),
+    searchForNewAlbum: overrides.searchForNewAlbum ?? record("searchForNewAlbum", Promise.resolve([{ ...makeGroupDetail(), artistid: "artist-mbid", artists: [{ id: "artist-mbid", artistname: "Test Artist" }] }])),
   };
   return { service, calls };
 }
@@ -98,14 +98,14 @@ test("getReleaseWithTracksInGroup projects a release out of its group", async ()
   assert.equal(missing, null);
 });
 
-test("search delegates to both searchForNewArtist and searchAll", async () => {
+test("search names the artist of each album it finds", async () => {
   const { service, calls } = spyService();
   const provider = new ServarrMetadataCatalogProvider(service as any);
   const results = await provider.search("test", { limit: 7 });
   assert.equal(results.artists.length, 1);
-  assert.ok(Array.isArray(results.raw));
+  assert.deepEqual(results.releaseGroups?.map((album) => album.artistName), ["Test Artist"]);
   const methods = calls.map((c) => c.method).sort();
-  assert.deepEqual(methods, ["searchAll", "searchForNewArtist"]);
+  assert.deepEqual(methods, ["searchForNewAlbum", "searchForNewArtist"]);
   // limit threaded through to both
   assert.deepEqual(calls.find((c) => c.method === "searchForNewArtist")?.args, ["test", 7]);
 });
@@ -116,9 +116,9 @@ test("naming an artist does not fetch the album answer", async () => {
   assert.deepEqual(calls.map((call) => call.method), ["searchForNewArtist"]);
 });
 
-test("search tolerates a failing searchAll (degrades to artists only)", async () => {
+test("search tolerates a failing album search (degrades to artists only)", async () => {
   const { service } = spyService({
-    searchAll: async () => {
+    searchForNewAlbum: async () => {
       throw new Error("boom");
     },
   });

@@ -170,6 +170,7 @@ export class LibraryCurationService {
     libraryArtists: LibraryArtistRow[];
     candidateScopes: Map<number, LibraryReleaseScopeInput[]>;
     evaluatedEditions: ReleaseRow[];
+    chosenReleaseGroupIds: Set<number>;
   } | null {
     const scopedArtistIds = input.scope
       ? [...new Set(input.scope.libraryArtistIds)].sort((a, b) => a - b)
@@ -297,29 +298,30 @@ export class LibraryCurationService {
             release.media,
             release.title,
             release.disambiguation,
-            release_group.title AS album_title
+            release_group.title AS album_title,
+            chosen.decision IS 'user' AS chosen
           FROM AlbumEditions release
           JOIN Albums release_group ON release_group.id = release.release_group_id
+          LEFT JOIN LibraryAlbums chosen
+            ON chosen.library_id = ? AND chosen.release_group_id = release_group.id
           WHERE release.id IN (${chunk.map(() => "?").join(",")})
-        `).all(...chunk) as ReleaseRow[]))
+        `).all(input.libraryId, ...chunk) as Array<ReleaseRow & { chosen: 0 | 1 }>))
         .sort((left, right) =>
           left.release_group_id - right.release_group_id || left.edition_id - right.edition_id);
 
     // An album the user chose counts whatever its release type.
-    const unfollowedIds = new Set(libraryArtists
-      .filter((artist) => artist.policy === "none")
-      .map((artist) => artist.library_artist_id));
+    const chosenReleaseGroupIds = new Set(releases
+      .filter((release) => release.chosen)
+      .map((release) => release.release_group_id));
     const evaluatedEditions = releases.filter((release) => {
+      if (chosenReleaseGroupIds.has(release.release_group_id)) return true;
       const { include } = getMusicBrainzReleaseGroupIncludeDecision(
         { primary_type: release.primary_type, secondary_types: release.secondary_types },
         filtering,
       );
-      const scopes = candidateScopes.get(release.edition_id)!.filter((scope) =>
-        include || unfollowedIds.has(scope.libraryArtistId));
-      candidateScopes.set(release.edition_id, scopes);
-      return scopes.length > 0;
+      return include;
     });
-    return { scopedArtistIds, libraryArtists, candidateScopes, evaluatedEditions };
+    return { scopedArtistIds, libraryArtists, candidateScopes, evaluatedEditions, chosenReleaseGroupIds };
   }
 
   /**
@@ -518,7 +520,7 @@ export class LibraryCurationService {
     if (!selection) {
       return null;
     }
-    const { scopedArtistIds, libraryArtists, candidateScopes, evaluatedEditions } = selection;
+    const { scopedArtistIds, libraryArtists, candidateScopes, evaluatedEditions, chosenReleaseGroupIds } = selection;
     const evaluatedEditionIds = evaluatedEditions.map((release) => release.edition_id);
     const evaluatedReleaseGroupIds = [...new Set(evaluatedEditions.map((release) => release.release_group_id))];
 
@@ -760,8 +762,19 @@ export class LibraryCurationService {
           ? curateLibraryReleases(plannerCandidates, true, compilationPolicy, suppressedUnitIds)
           : selectPlainLidarrEditions(plannerCandidates, monitoredEditionIdSet)
       ));
+      // An album the user chose is never redundant: it keeps an edition even
+      // when other albums hold the same recordings.
+      const selectedIds = new Set(scopedResult.decisions.map((decision) => decision.releaseGroupId));
+      const chosenResult = selectPlainLidarrEditions(
+        plannerCandidates.filter(({ releaseGroupId }) =>
+          chosenReleaseGroupIds.has(releaseGroupId) && !selectedIds.has(releaseGroupId)),
+        monitoredEditionIdSet,
+      );
 
-      for (const [rgId, repEditionId] of scopedResult.representativeEditionIdByReleaseGroup) {
+      for (const [rgId, repEditionId] of [
+        ...scopedResult.representativeEditionIdByReleaseGroup,
+        ...chosenResult.representativeEditionIdByReleaseGroup,
+      ]) {
         const repCand = scopedCandidates.find((c) => c.editionId === repEditionId);
         if (repCand) {
           const mapForRg = proposedRepresentativesByReleaseGroup.get(rgId) || new Map<number, CurationEditionCandidate>();
@@ -770,7 +783,7 @@ export class LibraryCurationService {
         }
       }
 
-      for (const decision of scopedResult.decisions) {
+      for (const decision of [...scopedResult.decisions, ...chosenResult.decisions]) {
         const artistScopes = (candidateScopes.get(decision.editionId) || [])
           .filter((scope) => scope.libraryArtistId === libraryArtist.library_artist_id)
           .map((scope) => scope.scopeType);

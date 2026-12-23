@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import type { LidarrArtist } from "./servarr-metadata.js";
+import type { LidarrArtist, LidarrReleaseGroupDetail } from "./servarr-metadata.js";
 import type { CatalogSearchResults } from "../catalog/catalog-provider.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-provider-artist-identity-"));
@@ -330,7 +330,7 @@ test("resolve expands candidates from provider release evidence when artist sear
   const { ProviderArtistIdentityService } = serviceModule;
   const { servarrMetadata } = await import("./servarr-metadata.js");
   const originalSearchArtist = servarrMetadata.searchForNewArtist;
-  const originalSearchAll = servarrMetadata.searchAll;
+  const originalSearchAlbum = servarrMetadata.searchForNewAlbum;
   servarrMetadata.searchForNewArtist = async () => [
     artist({
       id: "7c88f831-947b-48ce-b6c4-4376cf83a979",
@@ -348,7 +348,7 @@ test("resolve expands candidates from provider release evidence when artist sear
       Albums: [],
     }),
   ];
-  servarrMetadata.searchAll = async (query: string) => {
+  servarrMetadata.searchForNewAlbum = async (query: string) => {
     if (query.includes("Set Me Free")) {
       return [albumSearchRow({
         rgId: "b1201e96-6ae0-4922-a5dd-89e161cc15f3",
@@ -356,7 +356,7 @@ test("resolve expands candidates from provider release evidence when artist sear
         artistId: "1be7cde4-8c97-4a83-8a85-5fd251da4be8",
         artistName: "Eden Alene",
         artistDisambiguation: "Israeli singer",
-      })];
+      }).album as unknown as LidarrReleaseGroupDetail];
     }
     if (query.includes("Feker Libi")) {
       return [albumSearchRow({
@@ -365,7 +365,7 @@ test("resolve expands candidates from provider release evidence when artist sear
         artistId: "1be7cde4-8c97-4a83-8a85-5fd251da4be8",
         artistName: "Eden Alene",
         artistDisambiguation: "Israeli singer",
-      })];
+      }).album as unknown as LidarrReleaseGroupDetail];
     }
     return [];
   };
@@ -386,7 +386,7 @@ test("resolve expands candidates from provider release evidence when artist sear
     assert.equal(resolution.status, "probable");
   } finally {
     servarrMetadata.searchForNewArtist = originalSearchArtist;
-    servarrMetadata.searchAll = originalSearchAll;
+    servarrMetadata.searchForNewAlbum = originalSearchAlbum;
   }
 });
 
