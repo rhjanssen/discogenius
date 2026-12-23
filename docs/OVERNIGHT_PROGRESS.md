@@ -1,54 +1,62 @@
-# Overnight progress (toward 2.34.0)
+# Overnight progress (toward 2.35.0)
 
-Work after the live check of 2.33.0 on 23 December 2026 (#357, #358, #359). The list for 2.33.0 is in
-the git history of this file.
+Work of 23 December 2026 after 2.34.0. Earlier lists are in the git history of this file.
 
 | Unit | PR |
 |---|---|
-| Artist and album pages only read; unknown albums are stored first | #360 |
-| Files follow curation: replaced editions leave, better copies move | #361 |
-| Library clean-up works after a normal scan and says what is missing | #362 |
-| A cover is fetched the first time something shows it | #363 |
-| A source for one track without reading them all; Missing without the queue | #364 |
-| UltraBlur on every page, sign-in trouble in the app bar | #365 |
-| Album, artist and list pages say what matters once | #366 |
-| Settings: one subject per page, the same rows everywhere | #367 |
-| Preview of "Remove unmonitored files" | #368 |
-| Media servers: a folder per library, every file change reported from one place | #369 |
-| Which albums with other artists come along; Queue, History and Discover tidied | #371 |
-| Design decisions of this round, Sonarr as reference | #372 |
-| Only the acquisition plan that runs is stored | #373 |
-| System status: what needs you first | #374 |
-| Curation on a real catalog: one album once, wanted before the first login | #375 |
-| Large artists: a page of 9 MB becomes 0.4 MB | #376 |
-| Artist page opens with the photo; notice when no service is connected | #377 |
-| The app says "service"; loose ends in lists and settings | #378 |
-| One name per task, from one list | #379 |
+| MP3s that carry an ID3v2.3 tag can be tagged | #381 |
+| A cancelled cover download no longer kills the worker | #382 |
+| Music you add yourself is recognised, filed and tagged by one scan | #383 |
+| Lyrics from LRCLIB when the streaming service has none | #384 |
+| Pages use the whole window; the round portrait is back | #385 |
+| One calm theme colour, and a choice of five | #386 |
+| A shorter single version is no reason to keep the single | #387 |
+| NFO files name every artist and album by MusicBrainz ID | #388 |
+| One track without following its artist | #389 |
+| Compare with Plex and Jellyfin, and repair by release ID | #390 |
+| Turning on videos or Dolby Atmos looks them up at once | #391 |
+| Music videos: search them first, NFO from the catalogue | #392 |
+| Covers no longer hold up refreshing artists | #393 |
+| One slow album no longer fails the refresh of an artist | #394 |
+| Neutral background, orange accent, colours from the artwork; the bars are one surface | #395 |
+| No fallback to a service that is not signed in | #396 |
+| A single track goes to the album it was asked for | #397 |
+| All videos of the artist's YouTube channel; the Videos page loads with year-only dates | #398 |
+| Artist name instead of an ID in the tags of artists outside the library | #399 |
+| A real download check through GitHub Actions | #400 |
+| Search finds albums, and one click downloads one, also when curation had left it out | #401 |
 
 ## Findings
 
-- **Real catalog data shows what synthetic data hides.** Bastille, Bakermat, Afrojack, Dire Straits and
-  Beethoven were imported from the online catalog (metadata only). Every pressing of an album has its own
-  recordings, a few seconds longer or shorter, so one album was wanted two or three times. Dire Straits
-  went from 51 to 39 wanted editions, Bastille from 67 to 66.
-- **The acquisition-plan model stays** (ADR-16 in `PRODUCT_VISION.md`): what you want follows from
-  MusicBrainz and the settings, where to get it from what a service offers. Storing every alternative
-  was the part that was too much.
-- Curation and the clean-up each had their own idea of "the same music". There is one now, so a file is
-  only deleted when curation would also not want it.
-- With no service connected, "skips releases that none of your services has" skipped everything. It now
-  waits until a service has been asked.
-- "Connected" counted YouTube Music, which needs no login, so the notice never appeared.
-- A page of an artist the database does not know takes 0.5 s, an album 0.2 s, the second time 0.02 s
-  (real catalog, this machine).
-- Refreshing Beethoven (5,819 albums) took 6.5 minutes. The event loop never stalled longer than 35 ms.
-  The write-ahead log grew to 472 MB during it and was emptied after.
-- An upgrade was tried with a database that 2.33.0 itself filled from the catalog: same schema as a new
-  installation, healthy, no errors.
+- **Real files show what tests do not.** Two real mixtapes (18 MP3s with untidy names) went in through a scan.
+  Four faults came out that no test had: a worker that crashed on every blocked cover, tags that could not be
+  written, a correct match refused because MusicBrainz was busy, and a whole second discovery pipeline that
+  scanned but never imported. That pipeline is gone (900 lines).
+- **Running a fix on real data showed that the fix did not work.** Turning on videos queued a refresh, and the
+  refresh skipped every artist as recently checked. The same run showed that the covers of one artist with
+  4,265 wanted albums held every other artist for more than ten minutes.
+- **When is a song its own version?** MusicBrainz gives every pressing its own recording. Same title, version
+  and artist, and a length within the allowance, is one song. "Skateaway" of 6:40 and 6:19 is one; the 4:50
+  single version is one too, if you turn that option on. See `CURATION_DEDUPLICATION.md`.
+- The repair for Plex sent the ID of the release group, where Plex wants the release, and merged a standard and
+  a deluxe edition into one album. It was reachable by API only; nobody seems to have used it.
+- **Two real downloads found what a whole simulated library did not:** a track filed in the wrong edition, and an
+  ID as the artist name. After that, using the app as a new user (search one album, press Download) found that
+  the button never worked for an album the library did not know, and that choosing an album of a followed artist
+  could do nothing at all.
+- MusicBrainz often answers 503. Nothing may take that for "no".
+
+## Not tested
+
+Really done, with Robert's permission and through GitHub Actions: looking up in TIDAL, Deezer, Apple Music and
+YouTube Music, and downloading one track and one short single from TIDAL and from Deezer, up to tags, lyrics,
+cover and NFO. The public catalogues of Deezer and YouTube Music were used for a whole library.
+
+Not done: downloading from YouTube or Apple Music, music video or Dolby Atmos files, sign-in, and a real Plex,
+Jellyfin or Kodi.
 
 ## Next steps
 
-1. Tag 2.34.0 (Robert). Before updating a server, turn "Remove unmonitored files" off; see `HANDOFF.md`.
-2. After it is live: the list in `HANDOFF.md`.
-3. Music videos in Plex: refresh the artist after a new video (ADR-6). Needs a real server.
-4. The write-ahead log during one very large refresh; curating Beethoven takes 17 seconds in a worker.
+1. The live server: `HANDOFF.md` is the prompt for the agent on Robert's machine.
+2. `docs/TASKS.md`.
+3. 3.x (player, one file per recording, apps): ADR-22 in `PRODUCT_VISION.md`. After 2.x is solid.

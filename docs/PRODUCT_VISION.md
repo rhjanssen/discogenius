@@ -72,7 +72,7 @@ Elke ontwerpbeslissing moet hieruit te herleiden zijn.
 | Voorluisteren | ▶ per track, voor een lokaal bestand of de stream van een dienst. |
 
 ### 3.2 Buiten scope
-Afspeellijsten, radio, een volledige speler, sociale functies, aanbevelingen van nieuwe artiesten buiten MB-relaties (tenzij voorgesteld in §8), en torrent- of usenet-indexers.
+In 2.x: afspeellijsten, radio, een volledige speler (zie ADR-22 voor 3.x), sociale functies, aanbevelingen van nieuwe artiesten buiten MB-relaties (tenzij voorgesteld in §8), en torrent- of usenet-indexers.
 
 ---
 
@@ -423,6 +423,24 @@ Elke beslissing heeft de vorm: context → beslissing → gevolgen.
   - **Minder kiezen toont eerst het gevolg:** hoeveel albums en bestanden verdwijnen. Wat de gebruiker zelf koos, blijft altijd staan.
 - **Gevolgen.** Een artiest die alleen meekomt, is een gewone artiest in de catalogus: de naam is overal aan te klikken en de pagina opent met wat al bekend is, terwijl de rest wordt opgehaald. Openen volgt of downloadt niets.
 
+### ADR-22: De 3.x-lijn: zelf afspelen, één bestand per opname
+- **Context.** De 2.x-versies maken het beheer af: vinden, cureren, downloaden, importeren, taggen en doorgeven aan Plex en Jellyfin. Pas als dat solide is, komt de speler. Deze beslissing legt de richting vast, zodat 2.x niets bouwt dat haar in de weg zit. Er is nog niets van gebouwd.
+- **Het fundament ligt er al.** Een bestand hoort bij een MusicBrainz-opname, en een track is een plek van die opname op een editie. Afspelen gaat dus via opname → bestand, nooit via een pad. Dat geldt ook voor voorluisteren nu.
+- **Eén bestand per opname (serverstand).**
+  - Per bibliotheek te kiezen, naast de gewone albummappen. Op schijf: `{Artiest} {mbid}/{opname-mbid}.{ext}`, met daarnaast `{opname-mbid}.atmos.{ext}` als er ruimtelijk geluid van is. Stereo en ruimtelijk zijn dan twee vormen van één opname, zoals op een streamingdienst, en geen twee bibliotheken.
+  - Een album is dan alleen nog een lijst opnames. Dubbele nummers kosten geen ruimte meer, dus kan de hele discografie zichtbaar zijn zonder keuze tussen edities. Wat per album verschilt (tracknummer, hoes, albumvolume) komt uit de database en niet uit tags.
+  - **Plex en Jellyfin kunnen hier niets mee:** die lezen albums uit mappen en tags. Harde links lossen dat niet op, want twee links naar één bestand delen ook de tags. Wie een mediaserver gebruikt, houdt dus albummappen (ADR-11); een bibliotheek is het een of het ander. Uit te zoeken: kopieën die op btrfs, XFS of ZFS de audio delen en alleen eigen tags opslaan.
+  - Omzetten gaat met proefrun en journaal, en moet terug te draaien zijn (ADR-7).
+- **Speler.**
+  - Eerst een wachtrij en "speel album" in de webapp, met Media Session voor de knoppen van het toestel.
+  - **Golfvorm in de voortgangsbalk:** ongeveer 800 pieken per opname, één byte per piek, berekend met ffmpeg als een nummer voor het eerst klinkt, en bewaard als los bestandje in de cache. Niet in de database: 179.000 bestanden zouden daar 140 MB aan toevoegen voor iets dat opnieuw te berekenen is.
+  - **Wisselen tussen nummer en muziekvideo:** de koppeling komt uit MusicBrainz (`music video for`). De tijden lopen niet gelijk door een intro of een langer einde. Het verschil is te bepalen met de vingerafdruk van beide geluidssporen, die we al kunnen maken. Is er geen duidelijke overlap, dan begint de video vooraan.
+- **Apps, in deze volgorde.**
+  1. De webapp installeerbaar maken (PWA): Windows, macOS en Android zonder tweede codebase.
+  2. Een **OpenSubsonic-API**. Daarmee werken bestaande spelers voor telefoon, auto en desktop meteen, met offline luisteren.
+  3. Pas daarna een eigen app, als die iets toevoegt wat 1 en 2 niet kunnen (UltraBlur, golfvorm, wisselen met video).
+- **Gevolg voor 2.x.** Geen nieuwe functie mag een bestand alleen via zijn pad of albummap kennen.
+
 ---
 
 ## 7. UI/UX-richtlijnen (de vijf vlakken van Garrett, van onder naar boven)
@@ -543,7 +561,8 @@ De roadmap heeft drie lagen: waarde, product en techniek.
 | **4. Eigen import en bibliotheken** | Minder werk | Vertrouwde herkomst (ADR-18); bibliotheekinstellingen kort (ADR-3); Unmapped-opruimen (ADR-14); voorluisteren | importengine met verwachte identiteit |
 | **5. Slim** | Bibliotheek groeit mee | V1, V2/ADR-20, V3, V4, V8, V11 | integriteitslus; ffmpeg-omzetting; back-up |
 | **6. Koppelingen** | Werkt overal | Mediaservers volgens Lidarr (ADR-15), Plex en Jellyfin gebouwd; daarna V13 playlists | notificatiekoppelingen per gebeurtenis |
-| **7. Breedte** | Meer bronnen | extra bron (bijvoorbeeld Qobuz); bibliotheken zoals Lidarr (ADR-3 lang); V14 | adaptercontracten gestabiliseerd |
+| **7. Speler (3.x)** | Zelf luisteren, geen dubbele opslag | ADR-22: wachtrij en golfvorm, OpenSubsonic, serverstand, video bij het nummer | opname → bestand als enige weg naar audio |
+| **8. Breedte** | Meer bronnen | extra bron (bijvoorbeeld Qobuz); bibliotheken zoals Lidarr (ADR-3 lang); V14 | adaptercontracten gestabiliseerd |
 
 ---
 

@@ -27,6 +27,20 @@ Status: pending | in progress | decided | revisit
 
 ## Features and architecture, still open
 
+- pending: after the live check of "Compare" in Media servers, run it by itself after a large import, and offer
+  "Repair" from the notification.
+- pending: turning on videos or Dolby Atmos refreshes every followed artist completely. Looking up only the new
+  kind would take a fraction of the time.
+- pending: MusicBrainz sometimes has the same song twice (Lorde, "Bravado": two recordings of 3:41). Curation counts
+  them as one, the download plan does not, so a track can stay missing while a service has it on another album.
+- pending: a music video can be listed twice, once from MusicBrainz and once from YouTube, when the two give a
+  length more than 3 seconds apart. Measured on four artists: "Pompeii" 3:47 and 3:53, "Things We Lost in the
+  Fire" 4:15 and 4:21, "Bad Blood" 3:47 and 3:34, "Walk of Life" 3:51 and 3:57. The MusicBrainz one has no picture
+  and no offer, so it stays missing. Joining them is safe only when each side has exactly one plain (not live, not
+  lyric) video of that title.
+- pending: `fanart.jpg` in the artist folder, for Kodi and Jellyfin.
+- pending: store videos next to the album track (ADR-6, "Inline") again, once separate storage works end to end.
+- later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
 - pending: refresh the artist in Plex after a new music video (ADR-6 in `PRODUCT_VISION.md`). Needs a real server.
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: `COALESCE(canonical, provider)` sweep in read services, tag builder, organizer. Provider values are match-time only.
