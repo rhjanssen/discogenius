@@ -22,7 +22,7 @@ export const YOUTUBE_MUSIC_ALBUM_FIXTURE = {
   browseId: YOUTUBE_MUSIC_ALBUM_ID,
   title: "Bad Blood",
   type: "Album",
-  year: 2013,
+  year: "2013",
   trackCount: 2,
   artists: [{ id: YOUTUBE_MUSIC_ARTIST_ID, name: "Bastille" }],
   thumbnails: [{ url: "https://img.test/bad-blood.jpg", width: 544, height: 544 }],
