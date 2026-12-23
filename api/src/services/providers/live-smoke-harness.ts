@@ -54,17 +54,14 @@ export const ALL_LIVE_SMOKE_PROVIDERS: readonly LiveSmokeProviderId[] = [
 
 export const MAX_LIVE_SMOKE_REQUESTS_PER_PROVIDER = 5;
 
-/**
- * Globally distributed Bastille release whose UPC and lead-track ISRC already
- * anchor the recorded unit-test fixtures (apple-music-fixtures.ts, spotify-fixtures.ts).
- */
+/** The two-disc edition is the one every service still sells. */
 export const KNOWN_LIVE_ALBUM = {
   artist: "Bastille",
-  title: "Bad Blood",
-  upc: "00602537312733",
-  upc12: "602537312733",
+  title: "All This Bad Blood",
+  upc: "00602537612406",
+  upc12: "602537612406",
   trackTitle: "Pompeii",
-  isrc: "GBUM71300776",
+  isrc: "GBAAA1200795",
 } as const;
 
 const PROVIDER_ALIASES: Record<string, LiveSmokeProviderId> = {
