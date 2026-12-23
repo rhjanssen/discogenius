@@ -94,8 +94,9 @@ test("popular music marks what you have, survives a failing list and adds nothin
   assert.deepEqual(popular.artists?.map(({ mbid, followed }) => [mbid, followed]), [["followed", true], ["paused", false]]);
   assert.equal(popular.albums, null);
 
-  await getPopularMusic();
-  assert.equal(requested.length, 3, "a list is asked for once, also when it failed");
+  answers["/1/stats/sitewide/release-groups"] = { release_groups: [{ release_group_mbid: "hit", release_group_name: "Hit", artist_name: "D" }] };
+  assert.deepEqual((await getPopularMusic()).albums?.map(({ mbid }) => mbid), ["hit"]);
+  assert.equal(requested.length, 4, "only the list that is missing is asked for again");
   assert.deepEqual([count("ArtistMetadata"), count("LibraryArtists"), count("Albums"), count("LibraryAlbums")], before);
 
   updateConfig("metadata", { enable_discovery: false });
