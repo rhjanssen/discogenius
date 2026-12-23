@@ -1723,7 +1723,7 @@ export class DiskScanService {
                            OR (LOWER(file_path) = LOWER(?) AND ? = 1)
                     `).run(resolved, resolved, isInsensitive ? 1 : 0), "scan:clear-unmapped");
                 } else if (options?.trackUnmappedFiles !== false && parsedForUnmapped && unmappedReason
-                    && !linkedLibraryPathExists(resolved)) {
+                    && parsedForUnmapped.stats.size > 0 && !linkedLibraryPathExists(resolved)) {
                     try {
                         const {
                             detectedArtist,

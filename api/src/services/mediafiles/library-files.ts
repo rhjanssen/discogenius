@@ -159,6 +159,15 @@ export function hasMeaningfulLibraryFileChange(
   );
 }
 
+function artistHasLibraryPresence(artistMbid: string): boolean {
+  return Boolean(db.prepare(`
+    SELECT 1 FROM LibraryArtists JOIN ArtistMetadata artist ON artist.id = artist_metadata_id WHERE artist.mbid = @artistMbid
+    UNION ALL SELECT 1 FROM TrackFiles JOIN ArtistMetadata artist ON artist.id = artist_metadata_id WHERE artist.mbid = @artistMbid
+    UNION ALL SELECT 1 FROM TrackFiles WHERE canonical_artist_mbid = @artistMbid
+    LIMIT 1
+  `).get({ artistMbid }));
+}
+
 export function removeEmptyParents(startDir: string, stopDir: string): number {
   const stop = path.resolve(stopDir);
   const stopKey = normalizeResolvedPath(stop);
@@ -3911,7 +3920,8 @@ export class LibraryFilesService {
   }
 
   /**
-   * Remove library files whose type is disabled in the current metadata settings.
+   * Remove library files whose type is disabled in the current metadata settings,
+   * and the picture and NFO of an artist nobody follows once their last file is gone.
    * For example, if save_album_cover is false, delete all 'cover' files for albums.
    * If save_lyrics is false, delete all 'lyrics' files. Etc.
    *
@@ -3939,20 +3949,18 @@ export class LibraryFilesService {
     if (!metadataConfig.save_album_cover) {
       metaSelectors.push("(file_type = 'cover' AND (canonical_release_group_mbid IS NOT NULL OR canonical_release_mbid IS NOT NULL OR provider_entity_type = 'album')) OR file_type = 'video_cover'");
     }
+    const artistFileSql = `
+      canonical_release_group_mbid IS NULL
+      AND canonical_release_mbid IS NULL
+      AND canonical_track_mbid IS NULL
+      AND canonical_recording_mbid IS NULL
+      AND track_file_id IS NULL
+      AND (provider_entity_type IS NULL OR provider_entity_type = 'artist')
+    `;
     if (!metadataConfig.save_artist_picture) {
-      metaSelectors.push(`
-        file_type = 'cover'
-        AND canonical_release_group_mbid IS NULL
-        AND canonical_release_mbid IS NULL
-        AND canonical_track_mbid IS NULL
-        AND canonical_recording_mbid IS NULL
-        AND track_file_id IS NULL
-        AND (
-          provider_entity_type IS NULL
-          OR provider_entity_type = 'artist'
-        )
-      `);
+      metaSelectors.push(`file_type = 'cover' AND ${artistFileSql}`);
     }
+    if (!artistHasLibraryPresence(sidecarArtistKey)) metaSelectors.push(artistFileSql);
     if (!metadataConfig.save_video_thumbnail) {
       metaSelectors.push("file_type = 'video_thumbnail'");
     }
@@ -3971,7 +3979,7 @@ export class LibraryFilesService {
           file_path AS file_path,
           library_root AS library_root
         FROM MetadataFiles
-        WHERE artist_id = ? AND (${metaSelectors.join(" OR ")})
+        WHERE artist_id = ? AND (${metaSelectors.map((selector) => `(${selector})`).join(" OR ")})
       `).all(sidecarArtistKey) as any[];
 
       for (const row of metaRows) {
