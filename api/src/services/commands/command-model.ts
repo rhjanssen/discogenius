@@ -41,6 +41,7 @@ import type {
     RetagArtistCommand,
     RetagFilesCommand,
     SeedVideoCommand,
+    FindTrackCommand,
     UpdateLibraryMetadataCommand,
     ConvertLosslessCommand,
     ReconcileLyricsCommand,
@@ -92,6 +93,7 @@ export interface CommandBodyMap {
     [CommandNames.ImportUnmappedFiles]: ImportUnmappedFilesCommand;
     [CommandNames.LibraryBulkAction]: LibraryBulkActionCommand;
     [CommandNames.SeedVideo]: SeedVideoCommand;
+    [CommandNames.FindTrack]: FindTrackCommand;
 }
 
 export type AnyCommandBody = CommandBodyMap[CommandName];

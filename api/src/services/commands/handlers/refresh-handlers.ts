@@ -1,6 +1,7 @@
 import { RefreshArtistService } from "../../music/refresh-artist-service.js";
 import { RefreshAlbumService } from "../../music/refresh-album-service.js";
 import { MediaSeedService } from "../../music/media-seed-service.js";
+import { lookUpTrackOffer, queueTrackDownload } from "../../music/track-download-service.js";
 import { getManagedArtists } from "../../music/managed-artists.js";
 import { db, withSqliteWriteGate } from "../../../database.js";
 import { ArtistStatisticsService } from "../../music/artist-statistics-service.js";
@@ -224,6 +225,18 @@ export const handleRefreshMetadata: CommandHandler<"RefreshMetadata"> = async (j
         progress: 100,
         description: `Queued ${queued} artist refresh job(s), skipped ${skipped} (${allArtists.length} total)`,
     });
+};
+
+export const handleFindTrack: CommandHandler<"FindTrack"> = async (job, ctx) => {
+    const { download, ...track } = job.payload;
+    const title = String(download.title || "this track");
+    ctx.updateCommandDescription(job, { progress: 5, description: `Looking for ${title}` });
+    const offer = await lookUpTrackOffer(track, (message) => {
+        ctx.updateCommandDescription(job, { progress: 25, description: `Looking for ${title} - ${message}` });
+    });
+    if (!offer) throw new Error(`None of your streaming services has ${title}.`);
+    await withSqliteWriteGate(() => queueTrackDownload(offer, download), "find-track:queue");
+    ctx.updateCommandDescription(job, { progress: 100, description: `Found ${title}, download queued` });
 };
 
 export const handleSeedVideo: CommandHandler<"SeedVideo"> = async (job, ctx) => {

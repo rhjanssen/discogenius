@@ -158,7 +158,7 @@ export function addArtistOfChosenAlbum(db: Database.Database, libraryId: number,
 
 /**
  * The reverse: an artist who was only here for chosen albums leaves with the
- * last one. Call it after pruning files, which skips artists outside the library.
+ * last one, unless files of theirs are still there. Call it after pruning files, which skips artists outside the library.
  */
 export function removeArtistWithoutChosenAlbum(
   db: Database.Database,
@@ -176,6 +176,11 @@ export function removeArtistWithoutChosenAlbum(
         JOIN Albums album ON album.id = chosen.release_group_id
         WHERE chosen.library_id = LibraryArtists.library_id
           AND album.artist_metadata_id = LibraryArtists.artist_metadata_id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM TrackFiles file
+        WHERE file.artist_metadata_id = LibraryArtists.artist_metadata_id
+          AND file.library_id = LibraryArtists.library_id
       )
   `);
   for (const libraryId of libraryIds) remove.run(libraryId, releaseGroupId);

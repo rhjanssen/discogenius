@@ -14,6 +14,7 @@ export function resolveCommandNoProgressTimeoutMs(name: CommandName): number {
         case CommandNames.RefreshAlbum:
         case CommandNames.ImportProviderArtists:
         case CommandNames.SeedVideo:
+        case CommandNames.FindTrack:
             return 30 * minute;
 
         case CommandNames.RescanFolders:

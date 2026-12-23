@@ -493,6 +493,15 @@ export interface SeedVideoCommand extends CommandBodyCommon {
   monitorVideo?: boolean;
 }
 
+/** Ask the services for one track of an artist nobody looked up yet, then download it. */
+export interface FindTrackCommand extends CommandBodyCommon {
+  releaseGroupMbid: string;
+  canonicalTrackMbid: string | null;
+  canonicalRecordingMbid: string | null;
+  /** What the person asked for, handed to the download unchanged. */
+  download: Record<string, unknown>;
+}
+
 export interface RetagFilesCommand extends CommandBodyCommon {
   ids?: number[];
   artistId?: string;

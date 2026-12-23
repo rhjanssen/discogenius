@@ -34,6 +34,7 @@ import {
 } from "../music/quality-profile-policy.js";
 import { classifyNeutralAudio } from "../providers/provider-quality.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
+import { addArtistOfChosenAlbum } from "../music/library-album-monitoring.js";
 import { evaluateAcquisitionDownload } from "../music/acquisition-download-command.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
@@ -1305,6 +1306,7 @@ function resolveExpectedRecoveredTracks(
 type ImportReconcileContext = {
     releaseGroupMbid?: string | null;
     releaseMbid?: string | null;
+    libraryId?: number | null;
 };
 
 /**
@@ -1432,6 +1434,8 @@ export function reconcileImportedDownload(
         ?? agreedReleaseGroupMbidForProviderTrack(providerId, normalizedProvider);
     if (releaseGroupMbid) {
         updateAlbumDownloadStatus(releaseGroupMbid);
+        const album = db.prepare("SELECT id FROM Albums WHERE mbid = ?").get(releaseGroupMbid) as { id: number } | undefined;
+        if (album && context.libraryId != null) addArtistOfChosenAlbum(db, context.libraryId, album.id);
     } else {
         updateArtistDownloadStatusFromMedia(String(providerId), normalizedProvider);
     }
@@ -1660,6 +1664,7 @@ export class DownloadedTracksImportService {
         await withSqliteWriteGate(() => reconcileImportedDownload(type, providerId, organizeResult, provider, {
             releaseGroupMbid: job.payload.releaseGroupMbid || null,
             releaseMbid: job.payload.releaseMbid || null,
+            libraryId: job.payload.libraryId ?? null,
         }), "import:reconcile");
         cancellationCheckpoint("after reconciling library state");
 

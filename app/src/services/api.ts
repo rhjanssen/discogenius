@@ -1598,7 +1598,7 @@ class ApiClient {
   }
 
   async addToQueue(url: string | null | undefined, type: string, providerId?: string | null, payload?: Partial<QueueDownloadRequest> | Record<string, unknown>) {
-    return this.request<{ id: number; message: string }>('/v1/queue', {
+    return this.request<{ id: number | null; message: string }>('/v1/queue', {
       method: 'POST',
       body: JSON.stringify({ ...payload, url, type, providerId }),
     });
