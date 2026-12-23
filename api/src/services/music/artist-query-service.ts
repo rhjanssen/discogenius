@@ -652,7 +652,7 @@ export class ArtistQueryService {
         ON rg.mbid = jq.ref_id
         OR rg.mbid = json_extract(jq.payload, '$.releaseGroupMbid')
       WHERE rg.artist_mbid = ?
-        AND jq.name IN ('RefreshAlbum', 'ScanAlbum', 'DownloadAlbum', 'ImportDownload')
+        AND jq.name IN ('RefreshAlbum', 'DownloadAlbum', 'ImportDownload')
         AND jq.status IN ('queued', 'started')
     `).all(artistMbid) as any[];
 
@@ -718,7 +718,6 @@ export class ArtistQueryService {
                 || job.name === "MatchArtistProviders"
                 || job.name === "RescanFolders"
                 || job.name === "RefreshAlbum"
-                || job.name === "ScanAlbum"
             ),
             curating: jobs.some((job) => job.name === "CurateArtist"),
             downloading: jobs.some((job) => job.name.startsWith("Download") || job.name === "ImportDownload"),

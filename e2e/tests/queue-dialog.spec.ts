@@ -112,6 +112,7 @@ function createActivityFixture() {
       {
         id: 1,
         type: 'ImportDownload',
+        name: 'Import album',
         status: 'started',
         description: 'Album: Around the World by Daft Punk',
         startTime: now - 60_000,
@@ -120,6 +121,7 @@ function createActivityFixture() {
       {
         id: 2,
         type: 'RefreshArtist',
+        name: 'Refresh artist',
         status: 'started',
         description: 'Daft Punk',
         startTime: now - 5_000,
@@ -127,6 +129,7 @@ function createActivityFixture() {
       {
         id: 3,
         type: 'MissingAlbumSearch',
+        name: 'Missing album search',
         status: 'started',
         description: 'Daft Punk',
         startTime: now - 30_000,
@@ -134,6 +137,7 @@ function createActivityFixture() {
       {
         id: 6,
         type: 'DownloadAlbum',
+        name: 'Download album',
         status: 'queued',
         description: 'Queued album: Discovery by Daft Punk',
         queuePosition: 1,
@@ -143,6 +147,7 @@ function createActivityFixture() {
       {
         id: 4,
         type: 'DownloadAlbum',
+        name: 'Download album',
         status: 'completed',
         description: 'Downloading album: Around the World by Daft Punk',
         startTime: now - 30_000,
@@ -152,6 +157,7 @@ function createActivityFixture() {
       {
         id: 5,
         type: 'ImportDownload',
+        name: 'Import album',
         status: 'completed',
         description: 'Album: Around the World by Daft Punk',
         startTime: now - 20_000,
@@ -221,6 +227,7 @@ function createFailedImportFixture() {
       {
         id: 77,
         type: 'ImportDownload',
+        name: 'Import album',
         status: 'failed',
         description: 'Album: Around the World by Daft Punk',
         startTime: now - 40_000,
@@ -259,6 +266,7 @@ function createFailedImportSuppressedFixture() {
       {
         id: 177,
         type: 'ImportDownload',
+        name: 'Import album',
         status: 'failed',
         description: 'Album: Around the World by Daft Punk',
         startTime: now - 90_000,
@@ -276,6 +284,7 @@ function createFailedImportSuppressedFixture() {
       {
         id: 178,
         type: 'DownloadAlbum',
+        name: 'Download album',
         status: 'queued',
         description: 'Queued album: Around the World by Daft Punk',
         startTime: now - 5_000,
@@ -839,13 +848,13 @@ test.describe('Queue, history and tasks pages', () => {
     await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await expect(page.getByText('Import Album').first()).toBeVisible();
-    await expect(page.getByText('Download Album').first()).toBeVisible();
+    await expect(page.getByText('Import album').first()).toBeVisible();
+    await expect(page.getByText('Download album').first()).toBeVisible();
     await expect(page.getByText('Around the World by Daft Punk').first()).toBeVisible();
 
     const runningSectionText = await page.locator('section[aria-label="Running"]').innerText();
-    expect(runningSectionText.indexOf('Import Album')).toBeLessThan(runningSectionText.indexOf('Refresh Artist'));
-    expect(runningSectionText.indexOf('Refresh Artist')).toBeLessThan(runningSectionText.indexOf('Missing Album Search'));
+    expect(runningSectionText.indexOf('Import album')).toBeLessThan(runningSectionText.indexOf('Refresh artist'));
+    expect(runningSectionText.indexOf('Refresh artist')).toBeLessThan(runningSectionText.indexOf('Missing album search'));
   });
 
   test('tasks page uses the current running, queued, and recent sections', async ({ page }) => {
@@ -853,9 +862,9 @@ test.describe('Queue, history and tasks pages', () => {
     await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await expect(page.locator('section[aria-label="Running"]')).toContainText('Import Album');
-    await expect(page.locator('section[aria-label="Waiting"]')).toContainText('Download Album');
-    await expect(page.locator('#recent-commands')).toContainText('Download Album');
+    await expect(page.locator('section[aria-label="Running"]')).toContainText('Import album');
+    await expect(page.locator('section[aria-label="Waiting"]')).toContainText('Download album');
+    await expect(page.locator('#recent-commands')).toContainText('Download album');
   });
 
   test('failed import activity shows context, error, and retry action', async ({ page }) => {
@@ -863,7 +872,7 @@ test.describe('Queue, history and tasks pages', () => {
     await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await expect(page.getByText('Import Album').first()).toBeVisible();
+    await expect(page.getByText('Import album').first()).toBeVisible();
     await expect(page.getByText('Around the World by Daft Punk')).toBeVisible();
     await expect(page.getByText('Failed to move files into the library')).toBeVisible();
     await expect(page.getByRole('button', { name: /Retry Job/i })).toBeVisible();
@@ -901,7 +910,7 @@ test.describe('Queue, history and tasks pages', () => {
     await page.goto(`${baseURL}/system/tasks`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
 
-    await expect(page.getByText('Import Album').first()).toBeVisible();
+    await expect(page.getByText('Import album').first()).toBeVisible();
     await expect(page.getByText('Failed to move files into the library')).toBeVisible();
     await expect(page.getByRole('button', { name: /Retry Job/i })).toHaveCount(0);
   });

@@ -371,7 +371,7 @@ test("status contract parsers validate queue and status overview payloads", () =
       {
         id: 1,
         type: "RefreshArtist",
-        name: "Refresh Artist",
+        name: "Refresh artist",
         isExclusive: false,
         isTypeExclusive: false,
         requiresDiskAccess: false,
@@ -386,7 +386,7 @@ test("status contract parsers validate queue and status overview payloads", () =
   });
   assert.equal(overview.activity.history, 9);
   assert.equal(overview.commandStats.downloads?.started, 1);
-  assert.equal(overview.runningCommands?.[0].name, "Refresh Artist");
+  assert.equal(overview.runningCommands?.[0].name, "Refresh artist");
 
   const queueStatus = parseQueueStatusContract({
     isPaused: false,
@@ -403,7 +403,8 @@ test("status contract parsers validate queue and status overview payloads", () =
       {
         id: 3,
         type: "RefreshArtist",
-        description: "Refresh Artist: Bastille",
+        name: "Refresh artist",
+        description: "Bastille",
         queuePosition: 1,
         startTime: Date.now(),
         status: "completed",
