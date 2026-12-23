@@ -40,8 +40,11 @@ let jellyfinUrl = "";
 let plexRequests: RecordedRequest[] = [];
 let jellyfinRequests: RecordedRequest[] = [];
 
-const AFROJACK_MBID = "11111111-1111-4111-8111-111111111111";
-const PRIVATE_INV_MBID = "22222222-2222-4222-8222-222222222222";
+let plexArtists: object[] = [];
+let plexAlbums: object[] = [];
+let plexTracks: object[] = [];
+let failingPlexRequest: string | null = null;
+let jellyfinAlbums: object[] = [];
 
 function startServer(
   handler: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void,
@@ -94,53 +97,17 @@ before(async () => {
       return;
     }
 
-    if (req.url === "/library/sections/1/all?type=8&includeGuids=1") {
+    const listed = /^\/library\/sections\/1\/all\?type=(8|9|10)/.exec(req.url ?? "");
+    if (listed) {
+      const start = Number(new URL(req.url!, "http://plex").searchParams.get("X-Plex-Container-Start") ?? 0);
+      const Metadata = listed[1] === "8" ? plexArtists : listed[1] === "9" ? plexAlbums : plexTracks.slice(start, start + 2_000);
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({
-        MediaContainer: {
-          Metadata: [
-            {
-              ratingKey: "101",
-              title: "AFROJACK",
-              guid: `mbid://${AFROJACK_MBID}`,
-              Guid: [{ id: `mbid://${AFROJACK_MBID}` }],
-              Location: [{ path: "/music/AFROJACK" }],
-            },
-            {
-              ratingKey: "102",
-              title: "AFROJACK",
-              guid: "local://999",
-              Guid: [],
-              Location: [{ path: "/music/AFROJACK" }],
-            },
-          ],
-        },
-      }));
+      res.end(JSON.stringify({ MediaContainer: { Metadata } }));
       return;
     }
-
-    if (req.url === "/library/sections/1/all?type=9&includeGuids=1") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({
-        MediaContainer: {
-          Metadata: [
-            {
-              ratingKey: "201",
-              title: "Private Investigations",
-              guid: "local://album-1",
-              Guid: [],
-              Location: [{ path: "/music/Dire Straits/Private Investigations" }],
-            },
-            {
-              ratingKey: "202",
-              title: "Private Investigations",
-              guid: `mbid://${PRIVATE_INV_MBID}`,
-              Guid: [{ id: `mbid://${PRIVATE_INV_MBID}` }],
-              Location: [{ path: "/music/Dire Straits/Private Investigations" }],
-            },
-          ],
-        },
-      }));
+    if (failingPlexRequest && req.url?.startsWith(failingPlexRequest)) {
+      res.writeHead(500);
+      res.end();
       return;
     }
 
@@ -161,33 +128,8 @@ before(async () => {
     assert.equal((req.url ?? "").includes(JELLYFIN_KEY), false, "Jellyfin API key must never appear in URL");
 
     if (req.url?.startsWith("/Items?")) {
-      const includeType = new URL(`http://localhost${req.url}`).searchParams.get("IncludeItemTypes");
       res.writeHead(200, { "Content-Type": "application/json" });
-      if (includeType === "MusicArtist") {
-        res.end(JSON.stringify({
-          Items: [
-            {
-              Id: "jf-artist-1",
-              Name: "AFROJACK",
-              Type: "MusicArtist",
-              Path: "/music/AFROJACK",
-              ProviderIds: { MusicBrainzArtist: AFROJACK_MBID },
-            },
-          ],
-        }));
-      } else {
-        res.end(JSON.stringify({
-          Items: [
-            {
-              Id: "jf-album-1",
-              Name: "Private Investigations",
-              Type: "MusicAlbum",
-              Path: "/music/Dire Straits/Private Investigations",
-              ProviderIds: { MusicBrainzAlbum: PRIVATE_INV_MBID },
-            },
-          ],
-        }));
-      }
+      res.end(JSON.stringify({ Items: jellyfinAlbums }));
       return;
     }
 
@@ -220,10 +162,9 @@ before(async () => {
 beforeEach(() => {
   plexRequests = [];
   jellyfinRequests = [];
-  database.db.prepare("DELETE FROM TrackFiles").run();
-  database.db.prepare("DELETE FROM AlbumEditions").run();
-  database.db.prepare("DELETE FROM Albums").run();
-  database.db.prepare("DELETE FROM ArtistMetadata").run();
+  plexArtists = plexAlbums = plexTracks = jellyfinAlbums = [];
+  failingPlexRequest = null;
+  for (const table of ["TrackFiles", "AlbumEditions", "Albums", "ArtistMetadata"]) database.db.prepare(`DELETE FROM ${table}`).run();
 });
 
 after(async () => {
@@ -235,27 +176,42 @@ after(async () => {
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
-async function seedMediaServerCatalog() {
+const id = (digit: string) => `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
+const VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377";
+const DIRE = id("1");
+const ALBUM = id("2");
+const STANDARD = id("3");
+const DELUXE = id("4");
+const COMPILATION = id("5");
+
+/** One album in two editions, and a compilation, each in a folder of its own. */
+async function seedLibrary() {
   const { music } = await libraryRoots();
-  database.db.prepare(`
-    INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, ?, 'AFROJACK')
-  `).run(AFROJACK_MBID);
-  database.db.prepare(`
-    INSERT INTO ArtistMetadata (id, mbid, name) VALUES (2, '33333333-3333-4333-8333-333333333333', 'Dire Straits')
-  `).run();
-  database.db.prepare(`
-    INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title)
-    VALUES (10, ?, 2, '33333333-3333-4333-8333-333333333333', 'Private Investigations')
-  `).run(PRIVATE_INV_MBID);
-  database.db.prepare(`
-    INSERT INTO TrackFiles (
-      artist_metadata_id, release_group_id, file_path, relative_path, library_root,
-      filename, extension, file_type, quality
-    ) VALUES
-      (1, NULL, @music || '/AFROJACK/Singles/01 - Track.flac', 'AFROJACK/Singles/01 - Track.flac', 'music', '01 - Track.flac', 'flac', 'track', 'LOSSLESS'),
-      (2, 10, @music || '/Dire Straits/Private Investigations/01 - Sultans.flac', 'Dire Straits/Private Investigations/01 - Sultans.flac', 'music', '01 - Sultans.flac', 'flac', 'track', 'LOSSLESS')
-  `).run({ music });
+  const { db } = database;
+  db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, ?, 'Dire Straits'), (2, ?, 'Various Artists')").run(DIRE, VARIOUS_ARTISTS);
+  const album = db.prepare("INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, ?, ?)");
+  album.run(10, ALBUM, 1, DIRE, "Making Movies");
+  album.run(11, id("6"), 2, VARIOUS_ARTISTS, "Hits");
+  const edition = db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (?, ?, ?, ?, ?, ?)");
+  edition.run(20, STANDARD, 10, ALBUM, DIRE, "Making Movies");
+  edition.run(21, DELUXE, 10, ALBUM, DIRE, "Making Movies");
+  edition.run(22, COMPILATION, 11, id("6"), VARIOUS_ARTISTS, "Hits");
+  const file = db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, file_path, relative_path, library_root, filename, extension, file_type, quality)
+    VALUES (1, 10, ?, ?, ?, 'music', ?, 'flac', 'track', 'LOSSLESS')
+  `);
+  for (const [editionId, folder] of [[20, "Dire/Standard"], [21, "Dire/Deluxe"], [22, "Various/Hits"]] as const) {
+    for (const name of ["1.flac", "2.flac", "3.flac"]) file.run(editionId, path.join(music, folder, name), `${folder}/${name}`, name);
+  }
 }
+
+const plexTrack = (artist: string, album: string, file: string) => ({
+  ratingKey: file, parentRatingKey: album, grandparentRatingKey: artist, Media: [{ Part: [{ file: `/music/${file}` }] }],
+});
+const plexItem = (ratingKey: string, title: string, guid: string, mbid?: string) => ({
+  ratingKey, title, guid, Guid: mbid ? [{ id: `mbid://${mbid}` }] : [],
+});
+const changesInPlex = () => plexRequests.filter(({ method }) => method !== "GET").map(({ url }) => decodeURIComponent(url));
 
 const scannedByPlex = () => plexRequests.filter((request) => request.url.includes("/refresh?path="))
   .map((request) => [request.url.split("/")[3], new URL(request.url, plexUrl).searchParams.get("path")]);
@@ -407,50 +363,114 @@ test("the settings never return the secrets, and saving another field keeps them
   }
 });
 
-test("reconcileMediaServers dry-run reports Plex duplicates and local:// mismatches without mutating servers", async () => {
-  await seedMediaServerCatalog();
+test("an artist and an edition that Plex shows twice become one, with the release's MusicBrainz ID", async () => {
+  await seedLibrary();
+  plexArtists = [plexItem("101", "Dire Straits", "local://1"), plexItem("102", "Dire Straits", "plex://artist/a", DIRE)];
+  plexAlbums = [plexItem("201", "Making Movies", "local://2"), plexItem("202", "Making Movies", "local://3")];
+  plexTracks = [
+    plexTrack("101", "201", "Dire/Standard/1.flac"),
+    plexTrack("102", "202", "Dire/Standard/2.flac"),
+    plexTrack("102", "202", "Dire/Standard/3.flac"),
+  ];
 
-  const report = await reconcile.reconcileMediaServers({ dryRun: true });
-  assert.equal(report.dryRun, true);
-  assert.equal(report.plex.duplicateArtists.length, 1);
-  assert.equal(report.plex.duplicateArtists[0].targetRatingKey, "101");
-  assert.deepEqual(report.plex.duplicateArtists[0].sourceRatingKeys, ["102"]);
-  assert.equal(report.plex.mismatchedArtists.length, 1);
-  assert.equal(report.plex.mismatchedArtists[0].ratingKey, "102");
-  assert.equal(report.plex.mismatchedArtists[0].targetMbid, AFROJACK_MBID);
+  const found = await reconcile.compareWithServer("plex", false);
+  assert.deepEqual(found.split, [{ kind: "artist", title: "Dire Straits" }, { kind: "album", title: "Making Movies" }]);
+  assert.deepEqual(found.misidentified, [{ kind: "album", title: "Making Movies" }]);
+  assert.deepEqual(changesInPlex(), []);
 
-  assert.equal(report.plex.duplicateAlbums.length, 1);
-  assert.equal(report.plex.duplicateAlbums[0].targetRatingKey, "202");
-  assert.deepEqual(report.plex.duplicateAlbums[0].sourceRatingKeys, ["201"]);
-  assert.equal(report.plex.mismatchedAlbums.length, 1);
-  assert.equal(report.plex.mismatchedAlbums[0].ratingKey, "201");
-  assert.equal(report.plex.mismatchedAlbums[0].targetMbid, PRIVATE_INV_MBID);
-
-  assert.equal(report.plex.mergesApplied, 0);
-  assert.equal(report.plex.matchesFixed, 0);
-  assert.equal(report.jellyfin.matchedItems, 2);
-  assert.equal(report.jellyfin.itemsRefreshed, 0);
-
-  // Zero mutating requests on dry-run
-  assert.equal(plexRequests.some((r) => r.method !== "GET"), false);
-  assert.equal(jellyfinRequests.some((r) => r.method !== "GET"), false);
+  await reconcile.compareWithServer("plex", true);
+  assert.deepEqual(changesInPlex(), [
+    "/library/sections/1/merge?ids=102,101",
+    "/library/sections/1/merge?ids=202,201",
+    `/library/metadata/202/match?guid=mbid://${STANDARD}&name=Making+Movies`,
+    "/library/metadata/202/refresh",
+  ]);
 });
 
-test("reconcileMediaServers apply merges duplicates, fixes matches on Plex, and refreshes Jellyfin items", async () => {
-  await seedMediaServerCatalog();
+test("two editions of one album stay two albums, whichever edition Plex took for them", async () => {
+  await seedLibrary();
+  plexArtists = [plexItem("101", "Dire Straits", "plex://artist/a", DIRE)];
+  plexAlbums = [plexItem("201", "Making Movies", "plex://album/a", STANDARD), plexItem("202", "Making Movies", "plex://album/a", STANDARD)];
+  plexTracks = [plexTrack("101", "201", "Dire/Standard/1.flac"), plexTrack("101", "202", "Dire/Deluxe/1.flac")];
 
-  const report = await reconcile.reconcileMediaServers({ dryRun: false });
-  assert.equal(report.dryRun, false);
-  assert.equal(report.plex.mergesApplied, 2);
-  assert.equal(report.plex.matchesFixed, 2);
-  assert.equal(report.plex.itemsRefreshed, 4);
-  assert.equal(report.jellyfin.itemsRefreshed, 2);
+  const report = await reconcile.compareWithServer("plex", true);
+  assert.equal(report.albums, 2);
+  assert.deepEqual([report.split, report.misidentified, report.mixed], [[], [], []]);
+  assert.deepEqual(changesInPlex(), []);
+});
 
-  assert.ok(plexRequests.some((r) => r.method === "PUT" && r.url === "/library/sections/1/merge?ids=101,102"));
-  assert.ok(plexRequests.some((r) => r.method === "PUT" && r.url === "/library/sections/1/merge?ids=202,201"));
-  assert.ok(plexRequests.some((r) => r.method === "PUT" && r.url.startsWith("/library/metadata/102/match?")));
-  assert.ok(plexRequests.some((r) => r.method === "PUT" && r.url.startsWith("/library/metadata/201/match?")));
+test("editions that Plex put together are reported and left alone", async () => {
+  await seedLibrary();
+  plexArtists = [plexItem("101", "Dire Straits", "plex://artist/a")];
+  plexAlbums = [plexItem("201", "Making Movies", "local://1")];
+  plexTracks = [plexTrack("101", "201", "Dire/Standard/1.flac"), plexTrack("101", "201", "Dire/Deluxe/1.flac")];
 
-  assert.ok(jellyfinRequests.some((r) => r.method === "POST" && r.url.startsWith("/Items/jf-artist-1/Refresh")));
-  assert.ok(jellyfinRequests.some((r) => r.method === "POST" && r.url.startsWith("/Items/jf-album-1/Refresh")));
+  const report = await reconcile.compareWithServer("plex", true);
+  assert.deepEqual(report.mixed, ["Making Movies"]);
+  assert.deepEqual(changesInPlex(), []);
+});
+
+test("the performers Plex shows for a compilation are not made into Various Artists", async () => {
+  await seedLibrary();
+  plexArtists = [plexItem("101", "Dire Straits", "plex://artist/a", DIRE), plexItem("102", "Queen", "local://1")];
+  plexAlbums = [plexItem("201", "Hits", "plex://album/a", COMPILATION)];
+  plexTracks = [plexTrack("101", "201", "Various/Hits/1.flac"), plexTrack("102", "201", "Various/Hits/2.flac")];
+
+  const report = await reconcile.compareWithServer("plex", true);
+  assert.deepEqual([report.split, report.misidentified], [[], []]);
+  assert.deepEqual(changesInPlex(), []);
+});
+
+test("every page of a large Plex library is read, and one failing repair does not stop the next", async () => {
+  await seedLibrary();
+  plexArtists = [plexItem("101", "Dire Straits", "plex://artist/a", DIRE)];
+  plexAlbums = [plexItem("201", "Making Movies", "local://1"), plexItem("202", "Making Movies (Deluxe)", "local://2")];
+  plexTracks = [
+    plexTrack("101", "201", "Dire/Standard/1.flac"),
+    ...Array.from({ length: 2_000 }, (_, index) => plexTrack("9", "9", `elsewhere/${index}.flac`)),
+    plexTrack("101", "202", "Dire/Deluxe/1.flac"),
+  ];
+  failingPlexRequest = "/library/metadata/201/match";
+
+  const report = await reconcile.compareWithServer("plex", true);
+  assert.equal(report.albums, 2);
+  assert.equal(report.fixed, 1);
+  assert.equal(report.errors.length, 1);
+  assert.ok(changesInPlex().includes(`/library/metadata/202/match?guid=mbid://${DELUXE}&name=Making+Movies+(Deluxe)`));
+});
+
+test("only albums that Jellyfin takes for another release are read again", async () => {
+  await seedLibrary();
+  jellyfinAlbums = [
+    { Id: "right", Name: "Making Movies", Path: "D:\\Media\\albums\\Dire\\Standard", ProviderIds: { MusicBrainzAlbum: STANDARD.toUpperCase() } },
+    { Id: "wrong", Name: "Making Movies (Deluxe)", Path: "D:\\Media\\albums\\Dire\\Deluxe", ProviderIds: { MusicBrainzAlbum: STANDARD } },
+    { Id: "other", Name: "Not ours", Path: "D:\\Other\\Album", ProviderIds: {} },
+  ];
+
+  const report = await reconcile.compareWithServer("jellyfin", true);
+  assert.equal(report.albums, 2);
+  assert.deepEqual(report.misidentified, [{ kind: "album", title: "Making Movies (Deluxe)" }]);
+  assert.deepEqual(jellyfinRequests.filter(({ method }) => method === "POST").map(({ url }) => url), [
+    "/Items/wrong/Refresh?Recursive=true&MetadataRefreshMode=FullRefresh&ReplaceAllMetadata=true",
+  ]);
+});
+
+test("the comparison is a command, and the settings show how it went", async () => {
+  const { lastComparison } = await import("./media-server-check.js");
+  const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+  const { handleReconcileMediaServers } = await import("../commands/handlers/maintenance-handlers.js");
+  assert.equal(lastComparison("plex").status, "never");
+  const commandId = CommandQueueManager.push("ReconcileMediaServers", { server: "plex", fix: false }, "plex");
+  assert.equal(lastComparison("plex").status, "running");
+  assert.equal(lastComparison("jellyfin").status, "never");
+
+  await handleReconcileMediaServers(CommandQueueManager.get(commandId) as any, {
+    updateCommandDescription: (job: { id: number }, { description }: { description?: string }) =>
+      CommandQueueManager.updateState(job.id, { payloadPatch: { description } }),
+  } as any);
+  CommandQueueManager.complete(commandId);
+  assert.deepEqual(lastComparison("plex"), {
+    status: "done",
+    message: "Compared 0 albums.",
+  });
 });

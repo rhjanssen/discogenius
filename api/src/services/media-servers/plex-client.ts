@@ -8,14 +8,19 @@ export interface PlexSection {
 export interface PlexLibraryItem {
   ratingKey: string;
   title: string;
-  parentRatingKey?: string;
-  parentTitle?: string;
   guid: string;
   guids: string[];
-  locations: string[];
+}
+
+export interface PlexTrack {
+  albumKey: string;
+  artistKey: string;
+  files: string[];
 }
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const LIST_TIMEOUT_MS = 120_000;
+const TRACK_PAGE = 2_000;
 
 export function extractMusicBrainzIdFromPlexGuids(guid: string | undefined, guids: string[]): string | null {
   const candidates = [guid, ...guids].filter((v): v is string => typeof v === "string" && v.length > 0);
@@ -64,6 +69,7 @@ export class PlexClient {
   private async request<T = unknown>(
     method: "GET" | "PUT" | "POST",
     endpointPath: string,
+    timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<T | null> {
     if (!this.baseUrl || !this.token) {
       throw new Error("Plex URL and token are required");
@@ -75,7 +81,7 @@ export class PlexClient {
         "X-Plex-Token": this.token,
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       throw new Error(`Plex ${method} ${endpointPath} failed with HTTP ${response.status}`);
@@ -133,14 +139,11 @@ export class PlexClient {
         Metadata?: Array<{
           ratingKey?: string | number;
           title?: string;
-          parentRatingKey?: string | number;
-          parentTitle?: string;
           guid?: string;
           Guid?: Array<{ id?: string }>;
-          Location?: Array<{ path?: string }>;
         }>;
       };
-    }>("GET", `/library/sections/${encodedSection}/all?type=${type}&includeGuids=1`);
+    }>("GET", `/library/sections/${encodedSection}/all?type=${type}&includeGuids=1`, LIST_TIMEOUT_MS);
 
     const metadata = data?.MediaContainer?.Metadata ?? [];
     return metadata
@@ -148,12 +151,38 @@ export class PlexClient {
       .map((item) => ({
         ratingKey: String(item.ratingKey),
         title: String(item.title ?? ""),
-        parentRatingKey: item.parentRatingKey != null ? String(item.parentRatingKey) : undefined,
-        parentTitle: item.parentTitle,
         guid: String(item.guid ?? ""),
         guids: normalizeGuids(item.Guid),
-        locations: normalizeLocations(item.Location),
       }));
+  }
+
+  /** Every track with the files behind it, page by page: a library can have hundreds of thousands. */
+  async *tracks(sectionId: string): AsyncGenerator<PlexTrack> {
+    for (let start = 0; ; start += TRACK_PAGE) {
+      const data = await this.request<{
+        MediaContainer?: {
+          Metadata?: Array<{
+            parentRatingKey?: string | number;
+            grandparentRatingKey?: string | number;
+            Media?: Array<{ Part?: Array<{ file?: string }> }>;
+          }>;
+        };
+      }>(
+        "GET",
+        `/library/sections/${encodeURIComponent(sectionId)}/all?type=10&X-Plex-Container-Start=${start}&X-Plex-Container-Size=${TRACK_PAGE}`,
+        LIST_TIMEOUT_MS,
+      );
+      const page = data?.MediaContainer?.Metadata ?? [];
+      for (const track of page) {
+        if (track.parentRatingKey == null || track.grandparentRatingKey == null) continue;
+        yield {
+          albumKey: String(track.parentRatingKey),
+          artistKey: String(track.grandparentRatingKey),
+          files: (track.Media ?? []).flatMap((media) => media.Part ?? []).flatMap((part) => part.file ?? []),
+        };
+      }
+      if (page.length < TRACK_PAGE) return;
+    }
   }
 
   async mergeItems(sectionId: string, targetRatingKey: string, sourceRatingKeys: string[]): Promise<void> {
@@ -163,6 +192,7 @@ export class PlexClient {
     await this.request("PUT", `/library/sections/${encodedSection}/merge?ids=${ids}`);
   }
 
+  /** The ID of an album is that of the release, not of the release group (support.plex.tv, "Correcting your music content matches"). */
   async fixMatch(ratingKey: string, mbid: string, name?: string): Promise<void> {
     const encodedKey = encodeURIComponent(ratingKey);
     const params = new URLSearchParams({ guid: `mbid://${mbid}` });

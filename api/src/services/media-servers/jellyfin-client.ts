@@ -1,12 +1,12 @@
-export interface JellyfinLibraryItem {
+export interface JellyfinAlbum {
   id: string;
   name: string;
-  type: string;
   path?: string;
-  musicBrainzId: string | null;
+  releaseMbid: string | null;
 }
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const LIST_TIMEOUT_MS = 120_000;
 
 export class JellyfinClient {
   private readonly baseUrl: string;
@@ -21,6 +21,7 @@ export class JellyfinClient {
     method: "GET" | "POST",
     endpointPath: string,
     body?: unknown,
+    timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<T | null> {
     if (!this.baseUrl || !this.apiKey) {
       throw new Error("Jellyfin URL and API key are required");
@@ -34,7 +35,7 @@ export class JellyfinClient {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       throw new Error(`Jellyfin ${method} ${endpointPath} failed with HTTP ${response.status}`);
@@ -60,38 +61,23 @@ export class JellyfinClient {
     });
   }
 
-  async listMusicItems(itemType: "MusicArtist" | "MusicAlbum"): Promise<JellyfinLibraryItem[]> {
+  async listAlbums(): Promise<JellyfinAlbum[]> {
     const data = await this.request<{
-      Items?: Array<{
-        Id?: string;
-        Name?: string;
-        Type?: string;
-        Path?: string;
-        ProviderIds?: Record<string, string | undefined>;
-      }>;
-    }>("GET", `/Items?Recursive=true&IncludeItemTypes=${itemType}&Fields=ProviderIds,Path`);
-
-    const items = data?.Items ?? [];
-    return items
-      .filter((item) => typeof item.Id === "string" && item.Id.length > 0)
-      .map((item) => {
-        const providerIds = item.ProviderIds ?? {};
-        const mbid = providerIds.MusicBrainzAlbum ?? providerIds.MusicBrainzArtist ?? providerIds.MusicBrainzReleaseGroup ?? null;
-        return {
-          id: item.Id!,
-          name: String(item.Name ?? ""),
-          type: String(item.Type ?? itemType),
-          path: item.Path,
-          musicBrainzId: mbid ? mbid.toLowerCase() : null,
-        };
-      });
+      Items?: Array<{ Id?: string; Name?: string; Path?: string; ProviderIds?: Record<string, string | undefined> }>;
+    }>("GET", "/Items?Recursive=true&IncludeItemTypes=MusicAlbum&Fields=ProviderIds,Path", undefined, LIST_TIMEOUT_MS);
+    return (data?.Items ?? []).flatMap((item) => item.Id ? [{
+      id: item.Id,
+      name: String(item.Name ?? ""),
+      path: item.Path,
+      releaseMbid: item.ProviderIds?.MusicBrainzAlbum ?? null,
+    }] : []);
   }
 
-  async refreshItem(itemId: string): Promise<void> {
-    const encodedId = encodeURIComponent(itemId);
+  /** Forget what it knows of the album and read the tags and NFO files again. */
+  async readAgain(itemId: string): Promise<void> {
     await this.request(
       "POST",
-      `/Items/${encodedId}/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default`,
+      `/Items/${encodeURIComponent(itemId)}/Refresh?Recursive=true&MetadataRefreshMode=FullRefresh&ReplaceAllMetadata=true`,
     );
   }
 }

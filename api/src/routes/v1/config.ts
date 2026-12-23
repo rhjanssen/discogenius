@@ -1,4 +1,4 @@
-import { CommandTrigger } from "../../services/commands/command-trigger.js";
+import { CommandPriority, CommandTrigger } from "../../services/commands/command-trigger.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { CommandNames } from "../../services/commands/command-names.js";
 import { Router, type Request, type Response } from "express";
@@ -28,7 +28,7 @@ import { applyLibrarySettingsFromConfig } from "../../services/music/library-set
 
 const { Client: PgClient } = pg;
 import { sendPushMessage } from "../../services/notifications/push-messages.js";
-import { checkMediaServer } from "../../services/media-servers/media-server-check.js";
+import { checkMediaServer, lastComparison } from "../../services/media-servers/media-server-check.js";
 import { MEDIA_SERVERS } from "../../contracts/config.js";
 import type { LibraryPathKey, MediaServersConfigContract, NotificationsConfigContract, PathSettingsContract, PublicAppConfigContract } from "../../contracts/config.js";
 import { previewNamingConfig, validateNamingConfig } from "../../services/config/naming.js";
@@ -494,6 +494,26 @@ router.post("/media-servers/:server/test", async (req, res) => {
   const server = MEDIA_SERVERS.find((name) => name === req.params.server);
   if (!server) return res.status(404).json({ detail: "Unknown media server" });
   res.json(await checkMediaServer(server));
+});
+
+router.get("/media-servers/:server/comparison", (req, res) => {
+  const server = MEDIA_SERVERS.find((name) => name === req.params.server);
+  if (!server) return res.status(404).json({ detail: "Unknown media server" });
+  res.json(lastComparison(server));
+});
+
+router.post("/media-servers/:server/comparison", async (req, res) => {
+  const server = MEDIA_SERVERS.find((name) => name === req.params.server);
+  if (!server) return res.status(404).json({ detail: "Unknown media server" });
+  try {
+    const fix = getObjectBody(req.body).fix === true;
+    await runConfigUserWrite(() => CommandQueueManager.push(
+      CommandNames.ReconcileMediaServers, { server, fix }, server, CommandPriority.Interactive, CommandTrigger.Manual,
+    ));
+    res.status(202).json(lastComparison(server));
+  } catch (error: any) {
+    res.status(configMutationHttpStatus(error)).json({ detail: error.message });
+  }
 });
 
 router.get("/notifications", (_, res) => {

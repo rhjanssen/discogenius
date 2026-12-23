@@ -412,7 +412,7 @@ export const COMMAND_DEFINITIONS = {
   },
   [CommandNames.ReconcileMediaServers]: {
     type: CommandNames.ReconcileMediaServers,
-    name: "Reconcile media servers",
+    name: "Compare with media server",
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,

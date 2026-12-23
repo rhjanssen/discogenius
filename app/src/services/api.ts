@@ -17,6 +17,7 @@ import type {
   FilteringConfigContract,
   MediaServer,
   MediaServerCheckContract,
+  MediaServerComparisonContract,
   MediaServersConfigContract,
   MediaServersConfigUpdateContract,
   NotificationsConfigContract,
@@ -36,6 +37,7 @@ import {
   parseCatalogConfigContract,
   parseFilteringConfigContract,
   parseMediaServerCheckContract,
+  parseMediaServerComparisonContract,
   parseMediaServersConfigContract,
   parseNotificationsConfigContract,
   parseMetadataConfigContract,
@@ -667,6 +669,14 @@ class ApiClient {
   /** Checks the saved settings. */
   testMediaServer(server: MediaServer): Promise<MediaServerCheckContract> {
     return this.request(`/v1/config/media-servers/${server}/test`, { method: 'POST' }, parseMediaServerCheckContract);
+  }
+
+  getMediaServerComparison(server: MediaServer): Promise<MediaServerComparisonContract> {
+    return this.request(`/v1/config/media-servers/${server}/comparison`, {}, parseMediaServerComparisonContract);
+  }
+
+  compareMediaServer(server: MediaServer, fix: boolean): Promise<MediaServerComparisonContract> {
+    return this.request(`/v1/config/media-servers/${server}/comparison`, { method: 'POST', body: JSON.stringify({ fix }) }, parseMediaServerComparisonContract);
   }
 
   getNotificationsConfig(): Promise<NotificationsConfigContract> {

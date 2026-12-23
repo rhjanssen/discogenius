@@ -1,12 +1,12 @@
 import { db } from "../../database.js";
-import type { MediaServer, MediaServerCheckContract } from "../../contracts/config.js";
+import { MEDIA_SERVER_NAMES, type MediaServer, type MediaServerCheckContract, type MediaServerComparisonContract } from "../../contracts/config.js";
+import { CommandNames } from "../commands/command-names.js";
 import { Config, getConfigSection } from "../config/config.js";
 import { JellyfinClient } from "./jellyfin-client.js";
 import { isInside } from "./folder-mapping.js";
 import { mediaServerFolders } from "./media-server-paths.js";
 import { PlexClient } from "./plex-client.js";
 
-const NAMES: Record<MediaServer, string> = { plex: "Plex", jellyfin: "Jellyfin" };
 const LIBRARY_NAMES = { music: "Stereo", spatial: "Spatial", video: "Video" } as const;
 
 async function loadSections(server: MediaServer): Promise<Array<{ title: string; locations: string[] }>> {
@@ -25,7 +25,7 @@ function usedFolders(server: MediaServer) {
 
 /** Whether the server answers, and in which of its libraries each Discogenius library is. */
 export async function checkMediaServer(server: MediaServer): Promise<MediaServerCheckContract> {
-  const name = NAMES[server];
+  const name = MEDIA_SERVER_NAMES[server];
   let sections: Awaited<ReturnType<typeof loadSections>>;
   try {
     sections = await loadSections(server);
@@ -47,4 +47,16 @@ export async function checkMediaServer(server: MediaServer): Promise<MediaServer
     folders,
     server_folders: sections.flatMap(({ title, locations }) => locations.map((path) => ({ library: title, path }))),
   };
+}
+
+export function lastComparison(server: MediaServer): MediaServerComparisonContract {
+  const last = db.prepare(`
+    SELECT status, error, json_extract(payload, '$.description') AS description
+    FROM Commands WHERE name = ? AND ref_id = ? ORDER BY id DESC LIMIT 1
+  `).get(CommandNames.ReconcileMediaServers, server) as { status: string; error: string | null; description: string | null } | undefined;
+  if (!last) return { status: "never", message: "" };
+  if (last.status === "queued" || last.status === "started") return { status: "running", message: last.description ?? "Waiting to start" };
+  return last.status === "completed"
+    ? { status: "done", message: last.description ?? "" }
+    : { status: "failed", message: last.error ?? "The comparison was stopped." };
 }

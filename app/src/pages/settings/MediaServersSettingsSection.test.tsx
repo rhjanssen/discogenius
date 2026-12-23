@@ -15,6 +15,7 @@ describe("MediaServersSettingsSection", () => {
       plex_enabled: false, plex_url: "", plex_token_configured: false, plex_music_path: "", plex_spatial_path: "", plex_video_path: "",
       jellyfin_enabled: false, jellyfin_url: "", jellyfin_api_key_configured: false, jellyfin_music_path: "", jellyfin_spatial_path: "", jellyfin_video_path: "",
     };
+    vi.spyOn(api, "getMediaServerComparison").mockResolvedValue({ status: "never", message: "" });
     vi.spyOn(api, "getMediaServersConfig").mockImplementation(async () => ({ ...config }));
     update = vi.spyOn(api, "updateMediaServersConfig").mockImplementation(async ({ plex_token, ...updates }) => {
       Object.assign(config, updates, plex_token ? { plex_token_configured: true } : {});
@@ -100,5 +101,19 @@ describe("MediaServersSettingsSection", () => {
     fireEvent.blur(screen.getByLabelText("Address"));
     type("Address", "http://jellyfin:8096");
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("compares the albums first, and offers to repair only after that", async () => {
+    Object.assign(config, { jellyfin_url: "http://jellyfin:8096", jellyfin_api_key_configured: true });
+    const compare = vi.spyOn(api, "compareMediaServer")
+      .mockResolvedValue({ status: "done", message: "Compared 3 albums. Shown more than once: Making Movies." });
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Jellyfin/ }));
+    const button = await screen.findByRole("button", { name: "Compare" });
+    expect(screen.queryByRole("button", { name: "Repair in Jellyfin" })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(await screen.findByText(/Shown more than once: Making Movies/)).toBeInTheDocument();
+    expect(compare).toHaveBeenLastCalledWith("jellyfin", false);
+    fireEvent.click(screen.getByRole("button", { name: "Repair in Jellyfin" }));
+    await waitFor(() => expect(compare).toHaveBeenLastCalledWith("jellyfin", true));
   });
 });
