@@ -379,15 +379,12 @@ const ArtistPage = () => {
       }) || null)
     : undefined;
   const [artistPictureFailed, setArtistPictureFailed] = useState(false);
-  const artistPhotoUrl = artistInfo?.cover_image_url || null;
-  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
-  const hasArtistPhoto = Boolean(artistPhotoUrl) && failedPhotoUrl !== artistPhotoUrl;
   useArtworkBrandColor({
     artworkUrl: artistPictureFailed ? null : artistPictureUrl,
     deriveBrandFromArtwork: true,
   });
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(
-    hasArtistPhoto ? artistPhotoUrl : artistPictureFailed ? null : artistPictureUrl,
+    artistPictureFailed ? null : artistPictureUrl,
   );
   const isMonitored = monitorOverride ?? Boolean(artistInfo?.is_monitored);
   const artistPolicy = policyOverride
@@ -1113,7 +1110,7 @@ const ArtistPage = () => {
     },
   ];
 
-  const menuActions = hasArtistPhoto && hasLocalArtistPicture
+  const menuActions = hasLocalArtistPicture
     ? [
       ...fileActions.actions,
       { key: "artwork-info", label: "Artwork info", icon: <Info24 />, onClick: () => setArtistInfoOpen(true) },
@@ -1128,9 +1125,6 @@ const ArtistPage = () => {
     <div className={styles.container}>
         {fileActions.dialogs}
         <DetailHeader
-          photo={hasArtistPhoto
-            ? { ...ultraBlurHeroProps, src: artistPhotoUrl!, onError: () => setFailedPhotoUrl(artistPhotoUrl) }
-            : null}
           artwork={
             <DetailArtwork
               circle
@@ -1138,8 +1132,6 @@ const ArtistPage = () => {
                 ? { ...ultraBlurHeroProps, src: artistPictureUrl, onError: () => setArtistPictureFailed(true) }
                 : null}
               fallback={<Avatar name={artistName} size={128} className={styles.artistInitials} />}
-              onInfo={hasLocalArtistPicture ? () => setArtistInfoOpen(true) : undefined}
-              infoLabel={`Artwork information for ${artistName}`}
             />
           }
         >

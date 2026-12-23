@@ -96,7 +96,7 @@ export function MetadataFilesSettingsSection() {
                         </SettingsGroup>
                         <SettingsGroup title="Extra files">
                             <SettingsCard>
-                                <SettingsToggle title="Lyrics" description="A lyrics file next to each song, synced when available." {...toggle("save_lyrics")} />
+                                <SettingsToggle title="Lyrics" description="A lyrics file next to each song, synced when available. From the streaming service, or else from LRCLIB." {...toggle("save_lyrics")} />
                                 <SettingsToggle title="NFO files" description="Details of artists, albums and videos for Kodi and Jellyfin." {...toggle("save_nfo")} />
                             </SettingsCard>
                         </SettingsGroup>

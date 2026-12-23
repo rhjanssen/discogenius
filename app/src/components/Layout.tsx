@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Button,
   Hamburger,
@@ -35,12 +35,6 @@ import {
   pageInsetTopDesktop,
   visuallyHiddenStyle,
 } from "@/components/ui/sharedLayoutStyles";
-
-/** React Router's BrowserRouter keeps the history index in `history.state.idx`. */
-function hasInAppHistory(): boolean {
-  const state = window.history.state as { idx?: number } | null;
-  return typeof state?.idx === "number" && state.idx > 0;
-}
 
 function isStandaloneDisplayMode(): boolean {
   const nav = navigator as Navigator & { standalone?: boolean };
@@ -240,7 +234,8 @@ const useStyles = makeStyles({
   main: {
     flex: "1 1 auto",
     minWidth: 0,
-    maxWidth: "1320px",
+    // Pages lay out by this width, not the window's: the navigation pane takes a part of it.
+    containerType: "inline-size",
     marginTop: tokens.spacingVerticalNone,
     marginBottom: tokens.spacingVerticalNone,
     marginLeft: "auto",
@@ -264,7 +259,6 @@ const useStyles = makeStyles({
     },
   },
   authMain: {
-    maxWidth: "none",
     height: "100dvh",
     paddingTop: "env(safe-area-inset-top)",
     paddingRight: "env(safe-area-inset-right)",
@@ -324,14 +318,12 @@ const Layout = () => {
   const mainRef = useRef<HTMLElement | null>(null);
   const previousPathRef = useRef<string | null>(null);
   const [routeAnnouncement, setRouteAnnouncement] = useState("");
-  const navigate = useNavigate();
   const breakpoint = useBreakpoint();
   // Expanded width: the inline pane collapses to the rail. Narrower: the
   // pane opens as an overlay over the rail (medium) or the content (compact).
   const [paneExpanded, setPaneExpanded] = useState(true);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [canGoBack, setCanGoBack] = useState(false);
   const restoreFocusTargetAttributes = useRestoreFocusTarget();
   const { colors: pageColors } = useUltraBlurContext();
   const colors = pageColors ?? restingUltraBlurColors;
@@ -356,7 +348,6 @@ const Layout = () => {
   }, [breakpoint]);
 
   useEffect(() => {
-    setCanGoBack(hasInAppHistory());
     setSearchOpen(false);
   }, [location.key]);
 
@@ -467,9 +458,6 @@ const Layout = () => {
                         aria-expanded={navExpanded}
                         {...restoreFocusTargetAttributes}
                       />
-                    </Tooltip>
-                    <Tooltip content="Back" relationship="label">
-                      <Button appearance="subtle" icon={<ArrowLeft20Regular />} disabled={!canGoBack} onClick={() => navigate(-1)} />
                     </Tooltip>
                     <NavLink
                       to="/"

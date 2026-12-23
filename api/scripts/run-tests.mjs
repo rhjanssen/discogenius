@@ -45,6 +45,7 @@ function runFile(root, file, runnerArgs) {
         // Never the developer's ./config, and never the database of another file.
         env: {
           ...process.env,
+          DISCOGENIUS_LRCLIB_URL: "",
           DISCOGENIUS_CONFIG_DIR: process.env.DISCOGENIUS_CONFIG_DIR?.trim() || mkdtempSync(join(tmpdir(), "discogenius-test-config-")),
         },
       },

@@ -7,6 +7,7 @@ import {
   getLyricsForProviderMedia,
   type ResolvedLyrics,
 } from "../extras/lyrics/lyric-service.js";
+import { fetchLrclibLyrics, lrclibEnabled } from "../extras/lyrics/lrclib.js";
 import { applyLyricSidecar, resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
 import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
@@ -24,7 +25,7 @@ export const LYRICS_LOOKUP_TIMEOUT_MS = readIntEnv("DISCOGENIUS_LYRICS_LOOKUP_TI
 export const LYRICS_ALBUM_BUDGET_MS = readIntEnv("DISCOGENIUS_LYRICS_ALBUM_BUDGET_MS", 5 * 60_000, 1);
 
 export type LyricsLookupLimits = {
-  /** Ask the provider when the file has no synchronized lyrics. Default true. */
+  /** Look further when the file has no synchronized lyrics: the provider, then LRCLIB. Default true. */
   fetch?: boolean;
   /** Ask the provider's lyrics endpoint when the database has none. Default true. */
   network?: boolean;
@@ -76,23 +77,22 @@ type TrackLyricsRow = {
   canonical_release_mbid: string | null;
   canonical_track_mbid: string | null;
   canonical_recording_mbid: string | null;
+  title: string | null;
+  artist: string | null;
+  duration_seconds: number | null;
 };
 
 export type TrackLyricsMaterializeResult = {
-  lyricsByProviderMedia: Map<string, ResolvedLyrics | null>;
+  /** By TrackFiles.id; null: no source has lyrics for this file. */
+  lyricsByFileId: Map<number, ResolvedLyrics | null>;
+  /** Files without lyrics because a source did not answer; asking again later can still find them. */
+  unanswered: Set<number>;
   discovered: number;
   saved: number;
   missing: number;
   /** Sidecars deleted because save-lyrics is off. */
   removed: number;
 };
-
-export function providerMediaLyricsKey(
-  provider: string | null | undefined,
-  providerMediaId: string | number | null | undefined,
-): string {
-  return `${String(provider || "").trim()}\u0000${String(providerMediaId ?? "").trim()}`;
-}
 
 function fallbackLibraryRoot(row: TrackLyricsRow, resolvedFilePath: string): string {
   return resolveLibraryRootPath(row.library_root, resolvedFilePath)
@@ -104,38 +104,41 @@ function trackRowsForFileIds(fileIds: number[]): TrackLyricsRow[] {
   if (uniqueIds.length === 0) return [];
   return db.prepare(`
     SELECT
-      id,
-      library_id,
-      artist_metadata_id AS artist_id,
+      file.id,
+      file.library_id,
+      file.artist_metadata_id AS artist_id,
       NULL AS album_id,
-      file_path,
-      relative_path,
-      library_root,
-      library_slot,
-      quality,
-      provider,
-      CAST(provider_id AS TEXT) AS provider_id,
-      canonical_artist_mbid,
-      canonical_release_group_mbid,
-      canonical_release_mbid,
-      canonical_track_mbid,
-      canonical_recording_mbid
-    FROM TrackFiles
-    WHERE file_type = 'track'
-      AND id IN ${SQL_JSON_LIST}
-    ORDER BY id ASC
+      file.file_path,
+      file.relative_path,
+      file.library_root,
+      file.library_slot,
+      file.quality,
+      file.provider,
+      CAST(file.provider_id AS TEXT) AS provider_id,
+      file.canonical_artist_mbid,
+      file.canonical_release_group_mbid,
+      file.canonical_release_mbid,
+      file.canonical_track_mbid,
+      file.canonical_recording_mbid,
+      recording.title,
+      COALESCE(credited.name, artist.name) AS artist,
+      COALESCE(file.duration, recording.length_ms / 1000.0) AS duration_seconds
+    FROM TrackFiles file
+    LEFT JOIN Recordings recording ON recording.mbid = file.canonical_recording_mbid
+    LEFT JOIN ArtistMetadata credited ON credited.mbid = recording.artist_mbid
+    LEFT JOIN ArtistMetadata artist ON artist.id = file.artist_metadata_id
+    WHERE file.file_type = 'track'
+      AND file.id IN ${SQL_JSON_LIST}
+    ORDER BY file.id ASC
   `).all(jsonList(uniqueIds)) as TrackLyricsRow[];
 }
 
 export class TrackLyricsMaterializer {
   /**
    * Resolve lyrics for files already in the library (sidecar, the file's own
-   * tag, then the provider), make the adjacent `.lrc` / `.txt` sidecar match
+   * tag, the provider, then LRCLIB), make the adjacent `.lrc` / `.txt` sidecar match
    * the save-lyrics setting, and return the same resolved values for the tag
-   * writer. A null entry is deliberate:
-   * the following retag pass does not repeat a failed provider request.
-   * Keyed by exact TrackFiles.id: a provider_id is unique only within (provider, entity_type),
-   * and a fallback stamps a different provider than the command that queued the job.
+   * writer.
    */
   static async materializeForFileIds(
     fileIds: number[],
@@ -153,7 +156,8 @@ export class TrackLyricsMaterializer {
     limits?: LyricsLookupLimits,
   ): Promise<TrackLyricsMaterializeResult> {
     const result: TrackLyricsMaterializeResult = {
-      lyricsByProviderMedia: new Map(),
+      lyricsByFileId: new Map(),
+      unanswered: new Set(),
       discovered: 0,
       saved: 0,
       missing: 0,
@@ -162,16 +166,16 @@ export class TrackLyricsMaterializer {
     if (rows.length === 0) return result;
 
     const metadata = getConfigSection("metadata");
-    const resolutionPromises = new Map<string, Promise<ResolvedLyrics | null>>();
     const { lookupTimeoutMs, deadline } = lookupLimits(limits);
     let timedOutLookups = 0;
-    const boundedLookup = async (providerId: string, provider: string): Promise<ResolvedLyrics | null> => {
-      const found = await lyricsWithin(
-        () => getLyricsForProviderMedia(providerId, provider, { network: limits?.network }),
-        Math.min(lookupTimeoutMs, deadline - Date.now()),
-      );
+    const bounded = async <T>(fileId: number, lookup: () => Promise<T | null>): Promise<T | null> => {
+      const found = await lyricsWithin(lookup, Math.min(lookupTimeoutMs, deadline - Date.now())).catch(() => {
+        result.unanswered.add(fileId);
+        return null;
+      });
       if (found === LOOKUP_TIMED_OUT) {
         timedOutLookups += 1;
+        result.unanswered.add(fileId);
         return null;
       }
       return found;
@@ -180,24 +184,21 @@ export class TrackLyricsMaterializer {
     const resolveRow = async (row: TrackLyricsRow): Promise<void> => {
       const provider = String(row.provider || "").trim();
       const providerId = String(row.provider_id || "").trim();
-      const key = provider && providerId ? providerMediaLyricsKey(provider, providerId) : null;
       const resolvedFilePath = resolveStoredLibraryPath({
         filePath: row.file_path,
         libraryRoot: row.library_root,
         relativePath: row.relative_path,
       });
       if (!fs.existsSync(resolvedFilePath)) return;
-      let lookup: (() => Promise<ResolvedLyrics | null>) | undefined;
-      if (key && limits?.fetch !== false) {
-        lookup = () => {
-          let resolution = resolutionPromises.get(key);
-          if (!resolution) {
-            resolution = boundedLookup(providerId, provider);
-            resolutionPromises.set(key, resolution);
-          }
-          return resolution;
-        };
-      }
+      const lookup = limits?.fetch === false ? undefined : async () => {
+        const offered = provider && providerId
+          ? await bounded(row.id, () => getLyricsForProviderMedia(providerId, provider, { network: limits?.network }))
+          : null;
+        const { artist, title, duration_seconds: durationSeconds } = row;
+        if (offered?.subtitles || !lrclibEnabled() || !artist || !title || !durationSeconds) return offered;
+        const open = await bounded(row.id, () => fetchLrclibLyrics({ artist, title, durationSeconds }));
+        return open?.subtitles || !offered ? open : offered;
+      };
       const resolved = await resolveFileLyrics(resolvedFilePath, lookup);
       const sidecar = applyLyricSidecar(resolvedFilePath, resolved, metadata.save_lyrics === true);
       if (sidecar.written) result.saved++;
@@ -210,19 +211,18 @@ export class TrackLyricsMaterializer {
 
       const classified = resolved.lyrics;
       if (!classified) {
-        if (key) result.lyricsByProviderMedia.set(key, null);
+        result.lyricsByFileId.set(row.id, null);
         result.missing++;
         return;
       }
-      if (key) {
-        result.lyricsByProviderMedia.set(key, {
-          text: classified.text,
-          subtitles: classified.subtitles,
-          provider,
-          matchType: "exact",
-          sourceProviderId: providerId,
-        });
-      }
+      result.unanswered.delete(row.id);
+      result.lyricsByFileId.set(row.id, {
+        text: classified.text,
+        subtitles: classified.subtitles,
+        provider,
+        matchType: "exact",
+        sourceProviderId: providerId,
+      });
       result.discovered++;
       if (!sidecar.path) return;
       const lyricPath = sidecar.path;

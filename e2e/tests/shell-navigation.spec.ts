@@ -38,13 +38,12 @@ test.describe("Adaptive shell navigation", () => {
       await expect(nav.getByText(label, { exact: true })).toHaveCount(0);
     }
     await expect(page.getByRole("combobox", { name: /search/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
 
     await nav.getByRole("link", { name: "History" }).click();
     await expect(page).toHaveURL(/\/activity\/history$/);
     await expect(nav.getByRole("link", { name: "History" })).toHaveAttribute("aria-current", "page");
 
-    await page.getByRole("button", { name: "Back" }).click();
+    await page.goBack();
     await expect(page).toHaveURL(`${baseURL}/`);
 
     await page.getByRole("button", { name: "Toggle navigation" }).click();

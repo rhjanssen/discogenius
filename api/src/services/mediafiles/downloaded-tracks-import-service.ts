@@ -2035,12 +2035,8 @@ export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): 
     const metadataConfig = Config.getMetadataConfig();
     const qualityConfig = Config.getQualityConfig();
     if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)) {
-        const hasNewLyricsToEmbed = qualityConfig.embed_lyrics === true
-            && lyricResult !== null
-            && lyricResult.lyricsByProviderMedia.size > 0;
         const retagResult = await AudioTagService.apply(fileIds, {
-            includeExternalLyrics: hasNewLyricsToEmbed,
-            lyricsByProviderMedia: lyricResult?.lyricsByProviderMedia,
+            lyricsByFileId: lyricResult?.lyricsByFileId,
         });
         assertImportedAudioTagsApplied(retagResult, `${fileIds.length} imported file(s)`);
     }
