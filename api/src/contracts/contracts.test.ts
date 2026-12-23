@@ -65,6 +65,7 @@ test("config contract parsers normalize expected public settings shapes", () => 
   assert.equal(monitoringStatus.running, true);
 
   const curation = parseFilteringConfigContract({
+    credited_scope: "release_credit",
     include_album: true,
     include_single: true,
     include_ep: true,
@@ -100,6 +101,7 @@ test("config contract parsers normalize expected public settings shapes", () => 
     enable_redundancy_filter: true,
     require_provider_availability: true,
   });
+  assert.equal(curation.credited_scope, "release_credit");
   assert.equal(curation.include_videos, true);
   assert.equal(curation.include_video_official, true);
   assert.equal(curation.include_video_official_audio, true);
