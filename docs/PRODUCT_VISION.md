@@ -456,7 +456,7 @@ Status na beoordeling door de eigenaar. "Akkoord" wordt een eis zodra het op de 
 | V1 | **Nieuwe releases volgen**: automatisch gewenst bij een nieuwe release van een gevolgde artiest | **Akkoord** | Lidarr monitor-new-albums |
 | V2 | **Doelformaat, omhoog en omlaag** (ADR-20) | **Akkoord** | ffmpeg; Lidarr `UpgradableSpecification` |
 | V3 | **Integriteitsrapport**: checksums, kapotte bestanden (decodeertest), ontbrekende en onbekende bestanden | **Akkoord** | Immich `IntegrityService`, Navidrome `missing`-vlag, `flac -t` |
-| V4 | **Wekelijkse samenvatting** als pushbericht | **Akkoord** | Lidarr notificaties (ntfy, Gotify, Apprise) |
+| V4 | **Wekelijkse samenvatting** als pushbericht | **Gebouwd** (2.33.0) | Lidarr notificaties (ntfy, Gotify, Apprise) |
 | V5 | Beoordelingen en afspeeltellingen uit de mediaserver | **Uitgesteld**: helpt alleen voor wat je al hebt, voegt geen nieuwe artiesten toe | – |
 | V6 | Gesynchroniseerde songteksten | **Bestaat al** (`services/extras/lyrics`, `save_lyrics`, `embed_lyrics`) | – |
 | V7 | Lokale MusicBrainz | **Bestaat al** (Lidarr-proxy of musicbrainz-docker). Later: een bijcontainer die zichzelf instelt, met voortgang in de app | musicbrainz-docker |
