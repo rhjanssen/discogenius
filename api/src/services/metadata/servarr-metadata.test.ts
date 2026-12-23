@@ -274,6 +274,41 @@ test("a hosted catalogue detail failure fails the refresh instead of silently om
   } finally { catalogProviderRegistry.getActive = original; }
 });
 
+test("one album that gets no answer is asked again, and does not cost the artist its refresh", async () => {
+  resetCatalog();
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const original = catalogProviderRegistry.getActive;
+  const down = new Set<string>();
+  const service = new servarrMetadataModule.ServarrMetadataService({
+    maxAttempts: 1,
+    fetch: async (url) => {
+      const id = String(url).split("/").pop()!;
+      if (down.has(id)) return new Response("busy", { status: 503 });
+      return new Response(JSON.stringify({ id, title: id, artistid: "artist-mbid", type: "Album", images: [], Releases: [] }));
+    },
+  });
+  let afterFirst: (id: string) => void = () => undefined;
+  catalogProviderRegistry.getActive = () => ({
+    getReleaseGroup: (id: string) => service.getAlbumInfo(id).finally(() => afterFirst(id)),
+  }) as any;
+  const refresh = () => servarrMetadataModule.servarrMetadata.syncArtistReleaseGroups("artist-mbid", ["fast", "slow"]);
+  const stored = () => dbModule.db.prepare("SELECT mbid FROM Albums ORDER BY mbid").pluck().all();
+  try {
+    down.add("slow");
+    await assert.rejects(refresh, /503/, "an album that was never stored may not be missing in silence");
+    assert.deepEqual(stored(), ["fast"]);
+
+    afterFirst = (id) => { down.delete(id); };
+    await refresh();
+    assert.deepEqual(stored(), ["fast", "slow"]);
+
+    afterFirst = () => undefined;
+    down.add("slow");
+    await refresh();
+    assert.deepEqual(stored(), ["fast", "slow"]);
+  } finally { catalogProviderRegistry.getActive = original; }
+});
+
 test("interrupted catalogue track chunks remain incomplete and the same payload repairs them on retry", async () => {
   resetCatalog();
   const { db } = dbModule;
