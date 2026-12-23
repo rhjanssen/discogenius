@@ -278,3 +278,65 @@ test("Servarr-minimal facts stay conservative; MB-rich facts may prove more", ()
   ]);
   assert.equal(mbRichConflicting(1, 2), false);
 });
+
+/* ── Editions of one album ──────────────────────────────────────────── */
+
+const onAlbum = (editionIds: number[], extra: Partial<CoverageRecording> = {}): Partial<CoverageRecording> =>
+  ({ artistId: 1, albumIds: [10], editionIds, ...extra });
+
+test("one song on two editions of an album is one song, some seconds longer or not", () => {
+  // Dire Straits, Making Movies and Communiqué, as the online catalog has them.
+  const same = merged([
+    rec(1, "Skateaway", 379000, onAlbum([101])),
+    rec(2, "Skateaway", 400000, onAlbum([102])),
+    rec(3, "Single\u2010Handed Sailor", 252000, onAlbum([201])),
+    rec(4, "Single Handed Sailor", 283000, onAlbum([202])),
+    rec(5, "Why Worry", null, onAlbum([101])),
+    rec(6, "Why Worry?", 511000, onAlbum([102])),
+  ]);
+  assert.equal(same(1, 2), true);
+  assert.equal(same(3, 4), true);
+  assert.equal(same(5, 6), true, "a length MusicBrainz does not know is no difference");
+});
+
+test("an album that has both versions itself says they differ", () => {
+  // Brothers in Arms (40th anniversary): the studio album and a live disc, same titles.
+  const same = merged([
+    rec(1, "Walk of Life", 252000, onAlbum([101, 102])),
+    rec(2, "Walk of Life", 263000, onAlbum([102])),
+    rec(3, "Walk of Life", 262000, onAlbum([103])),
+  ]);
+  assert.equal(same(1, 2), false);
+  assert.equal(same(2, 3), true);
+});
+
+test("a live album is one album, whether or not it writes (live) after every title", () => {
+  const same = merged([
+    rec(1, "Solid Rock", 286000, onAlbum([101])),
+    rec(2, "Solid Rock (live)", 286000, onAlbum([102])),
+    rec(3, "Solid Rock (live)", 310000, onAlbum([103])),
+    rec(4, "Solid Rock (remix)", 286000, onAlbum([104])),
+  ]);
+  assert.equal(same(1, 2), true);
+  assert.equal(same(1, 4), false);
+});
+
+test("the same title by another artist, or on another album, stays apart", () => {
+  const same = merged([
+    rec(1, "Hallelujah", 240000, onAlbum([101])),
+    rec(2, "Hallelujah", 255000, onAlbum([102], { artistId: 2 })),
+    rec(3, "Hallelujah", 255000, onAlbum([301], { albumIds: [30] })),
+  ]);
+  assert.equal(same(1, 2), false);
+  assert.equal(same(1, 3), false);
+});
+
+test("the closest length is matched first, so an exact twin is never left over", () => {
+  // Bastille's survivin': the Atmos take of 4:07 lost to a 3:10 single with a lower id.
+  const same = merged([
+    rec(1, "survivin", 247259),
+    rec(2, "survivin", 190000, { observedLengthsMs: [245000] }),
+    rec(3, "survivin", 247259),
+  ]);
+  assert.equal(same(1, 3), true);
+});

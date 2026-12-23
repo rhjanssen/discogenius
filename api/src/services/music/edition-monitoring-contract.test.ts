@@ -858,10 +858,18 @@ test("require_provider_availability decides eligibility without inventing a plan
     writeConfig(full);
   };
 
-  // With availability required and no provider data at all, curation monitors
-  // nothing rather than monitoring something it cannot acquire.
   setRequireAvailability(true);
   seedCatalog({ requireProviderAvailability: true });
+  curate();
+  assert.equal(monitoredEditionIds().length, 1, "without a service, following an artist still means wanting the albums");
+
+  // A service was looked up and has only two of the four deluxe tracks: the
+  // edition it cannot complete is no longer wanted by itself.
+  ingestProviderEdition({
+    provider: "tidal", providerId: "tidal-half", canonicalReleaseId: DELUXE_EDITION_ID,
+    quality: "lossless", recordings: STANDARD_TRACKS,
+  });
+  db.prepare("UPDATE ProviderItems SET availability = 'unavailable'").run();
   curate();
   assert.deepEqual(monitoredEditionIds(), [],
     "no viable plan means no automatic monitoring");
