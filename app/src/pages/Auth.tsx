@@ -7,6 +7,9 @@ import {
   Button,
   Field,
   Input,
+  MessageBar,
+  MessageBarBody,
+  MessageBarTitle,
   Spinner,
   Text,
   Textarea,
@@ -33,6 +36,7 @@ import {
 } from "@fluentui/react-icons";
 import { useToast } from "@/hooks/useToast";
 import { useTheme } from "@/providers/themeContext";
+import { cardSecondarySurfaceStyles, cardSurfaceStyles } from "@/theme/materials";
 import { darkTheme, lightTheme } from "@/theme/theme";
 import type { AuthStatusContract } from "@contracts/auth";
 import { ProviderMark } from "@/components/ui/ProviderMark";
@@ -121,17 +125,6 @@ const useStyles = makeStyles({
     zIndex: 1,
     filter: `drop-shadow(0 0 2px color-mix(in srgb, ${tokens.colorNeutralForeground1} 20%, transparent))`,
   },
-  header: {
-    textAlign: 'center',
-    marginBottom: tokens.spacingVerticalM,
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: tokens.spacingVerticalS,
-    '@media (max-width: 640px)': {
-      marginBottom: tokens.spacingVerticalM,
-    },
-  },
   content: {
     display: 'grid',
     gridTemplateColumns: 'minmax(0, 1fr) minmax(360px, 520px)',
@@ -160,47 +153,31 @@ const useStyles = makeStyles({
     textAlign: 'center',
   },
   brandTitle: {
-    display: 'block',
-    // Keep "Welcome to Discogenius" on a single line at every width. The clamp is
-    // tuned so even the narrower two-column left column (~480px near the 980px
-    // breakpoint) fits the ~22-char title without wrapping.
-    whiteSpace: 'nowrap',
-    fontSize: 'clamp(21px, 3.7vw, 46px)',
+    margin: `0 0 ${tokens.spacingVerticalM}`,
+    fontSize: `clamp(${tokens.fontSizeHero800}, 4.4vw, 56px)`,
     lineHeight: 1.1,
-    letterSpacing: 0,
     fontWeight: tokens.fontWeightBold,
-    marginBottom: tokens.spacingVerticalS,
-    textAlign: 'center',
+  },
+  welcome: {
+    display: 'block',
+    marginBottom: tokens.spacingVerticalXS,
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase500,
+    lineHeight: tokens.lineHeightBase500,
+    fontWeight: tokens.fontWeightRegular,
   },
   leftBody: {
     display: 'block',
     color: tokens.colorNeutralForeground2,
-    lineHeight: 1.7,
-    maxWidth: '520px',
+    maxWidth: '400px',
     textAlign: 'center',
+    textWrap: 'balance',
   },
   rightColumn: {
     width: '100%',
     display: 'flex',
     justifyContent: 'center',
     padding: `${tokens.spacingVerticalL} 0`,
-  },
-  infoBox: {
-    width: '100%',
-    maxWidth: '520px',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: tokens.spacingVerticalL,
-    padding: `clamp(${tokens.spacingVerticalXL}, 4vw, 48px)`,
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
-    boxShadow: tokens.shadow16,
-    textAlign: 'center',
-    '@media (max-width: 900px)': {
-      padding: tokens.spacingVerticalL,
-    },
   },
   stateHeader: {
     marginBottom: tokens.spacingVerticalL,
@@ -209,11 +186,6 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalS,
   },
   stateBody: {
-    color: tokens.colorNeutralForeground2,
-  },
-  centeredBody: {
-    textAlign: 'center',
-    marginTop: tokens.spacingVerticalM,
     color: tokens.colorNeutralForeground2,
   },
   fullWidthButton: {
@@ -248,9 +220,7 @@ const useStyles = makeStyles({
     alignItems: 'stretch',
     gap: tokens.spacingVerticalM,
     padding: `clamp(${tokens.spacingVerticalXL}, 4vw, 48px)`,
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 50%, transparent)`,
+    ...cardSurfaceStyles,
     boxShadow: tokens.shadow16,
     '@media (max-width: 900px)': {
       padding: tokens.spacingVerticalL,
@@ -292,11 +262,6 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground2,
     fontSize: tokens.fontSizeBase200,
     fontWeight: tokens.fontWeightSemibold,
-  },
-  providerIcon: {
-    width: '28px',
-    height: '28px',
-    objectFit: 'contain',
   },
   providerIconPanel: {
     // No framed square behind the logo — the icon sits directly on the list item.
@@ -349,9 +314,7 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: tokens.spacingVerticalS,
     padding: tokens.spacingVerticalM,
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 52%, transparent)',
-    border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 42%, transparent)`,
+    ...cardSecondarySurfaceStyles,
     color: tokens.colorNeutralForeground2,
   },
   manualTokenList: {
@@ -382,9 +345,7 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: tokens.spacingVerticalXS,
     padding: tokens.spacingVerticalM,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 52%, transparent)',
-    border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 42%, transparent)`,
+    ...cardSecondarySurfaceStyles,
     color: tokens.colorNeutralForeground2,
     textAlign: 'left',
   },
@@ -393,36 +354,6 @@ const useStyles = makeStyles({
     paddingLeft: tokens.spacingHorizontalXL,
     display: 'grid',
     gap: tokens.spacingVerticalXS,
-  },
-  inlineError: {
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorPaletteRedBackground1,
-    color: tokens.colorPaletteRedForeground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorPaletteRedBorder1}`,
-    textAlign: 'left',
-  },
-  inlineSuccess: {
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorPaletteGreenBackground1,
-    color: tokens.colorPaletteGreenForeground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorPaletteGreenBorder1}`,
-    textAlign: 'left',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-  },
-  inlineInfo: {
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: 'color-mix(in srgb, var(--colorNeutralBackground1) 52%, transparent)',
-    color: tokens.colorNeutralForeground2,
-    border: `${tokens.strokeWidthThin} solid color-mix(in srgb, var(--colorNeutralStroke1) 42%, transparent)`,
-    textAlign: 'left',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
   },
   twoFactorForm: {
     display: 'flex',
@@ -1227,21 +1158,13 @@ const Auth = () => {
     )),
   )];
 
-  const authNoticeClassName = authNotice?.tone === "success"
-    ? styles.inlineSuccess
-    : authNotice?.tone === "error"
-      ? styles.inlineError
-      : styles.inlineInfo;
-
   const authNoticeBanner = authNotice ? (
-    <div
-      className={authNoticeClassName}
-      role={authNotice.tone === "error" ? "alert" : "status"}
-      data-testid="provider-auth-notice"
-    >
-      <Text weight="semibold" size={200}>{authNotice.title}</Text>
-      {authNotice.description ? <Text size={200}>{authNotice.description}</Text> : null}
-    </div>
+    <MessageBar intent={authNotice.tone} layout="multiline" data-testid="provider-auth-notice">
+      <MessageBarBody>
+        <MessageBarTitle>{authNotice.title}</MessageBarTitle>
+        {authNotice.description}
+      </MessageBarBody>
+    </MessageBar>
   ) : null;
 
   return (
@@ -1285,9 +1208,11 @@ const Auth = () => {
                 <img src={logo} alt="Discogenius" className={styles.logo} />
               </div>
               <div className={styles.leftCopy}>
-                <Text as="h1" className={styles.brandTitle}>
-                  {isAddingProvider ? "Add a streaming provider" : "Welcome to Discogenius"}
-                </Text>
+                <h1 className={styles.brandTitle}>
+                  {isAddingProvider
+                    ? "Add a streaming service"
+                    : <><span className={styles.welcome}>Welcome to</span>{" "}Discogenius</>}
+                </h1>
                 <Body1 className={styles.leftBody}>
                   {isAddingProvider
                     ? "Connect another service, then return to Settings to set its download priority."
@@ -1298,7 +1223,7 @@ const Auth = () => {
 
             <div className={styles.rightColumn}>
               {!connecting && !userCode && refreshing && (
-                <div className={styles.infoBox}>
+                <div className={styles.providerCard}>
                   <div className={styles.stateHeader}>
                     <Title3 as="h1">Refreshing TIDAL session</Title3>
                     <Body1 className={styles.stateBody}>
@@ -1429,9 +1354,7 @@ const Auth = () => {
                         />
                       </Field>
                       {credentialError ? (
-                        <div className={styles.inlineError} role="alert">
-                          <Text size={200}>{credentialError}</Text>
-                        </div>
+                        <MessageBar intent="error" layout="multiline"><MessageBarBody>{credentialError}</MessageBarBody></MessageBar>
                       ) : null}
                       <div className={styles.credentialActions}>
                         <Button appearance="subtle" onClick={() => {
@@ -1527,9 +1450,7 @@ const Auth = () => {
                       ))}
 
                       {credentialError ? (
-                        <div className={styles.inlineError} role="alert">
-                          <Text size={200}>{credentialError}</Text>
-                        </div>
+                        <MessageBar intent="error" layout="multiline"><MessageBarBody>{credentialError}</MessageBarBody></MessageBar>
                       ) : null}
 
                       <div className={styles.credentialActions}>
@@ -1572,9 +1493,7 @@ const Auth = () => {
                           </div>
                         ) : providersError ? (
                           <div className={styles.credentialForm}>
-                            <div className={styles.inlineError} role="alert">
-                              <Text size={200}>{providersError}</Text>
-                            </div>
+                            <MessageBar intent="error" layout="multiline"><MessageBarBody>{providersError}</MessageBarBody></MessageBar>
                             <Button appearance="outline" onClick={() => void loadStreamingProviders()}>
                               Retry
                             </Button>
@@ -1628,7 +1547,7 @@ const Auth = () => {
               )}
 
               {connecting && !userCode && (
-                <div className={styles.infoBox}>
+                <div className={styles.providerCard}>
                   <div className={styles.stateHeader}>
                     <Title3 as="h1">Starting TIDAL authorization</Title3>
                     <Body1 className={styles.stateBody}>
@@ -1643,7 +1562,7 @@ const Auth = () => {
               )}
 
               {connecting && userCode && (
-                <div className={styles.infoBox}>
+                <div className={styles.providerCard}>
                   <div className={styles.stateHeader}>
                     <Title3 as="h1">Authorize Discogenius</Title3>
                     <Body1 className={styles.stateBody}>

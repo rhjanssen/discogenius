@@ -101,3 +101,9 @@ function slotOffer(
     selectedReleaseMbid: fields.releaseMbid,
   };
 }
+
+/** The qualities to show on an album's cover: those of the selected offers, else the album's own. */
+export function albumQualities(album: Parameters<typeof albumSelectedQualityOffers>[0]): string[] {
+  const offers = albumSelectedQualityOffers(album).map((offer) => offer.quality);
+  return [...new Set((offers.length > 0 ? offers : [album?.quality]).filter((quality): quality is string => Boolean(quality)))];
+}

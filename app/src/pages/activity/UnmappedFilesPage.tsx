@@ -280,15 +280,6 @@ const useStyles = makeStyles({
         minWidth: 0,
         whiteSpace: 'nowrap',
     },
-    reasonText: {
-        color: tokens.colorNeutralForeground2,
-        fontSize: tokens.fontSizeBase200,
-        lineHeight: tokens.lineHeightBase300,
-        display: '-webkit-box',
-        WebkitBoxOrient: 'vertical',
-        WebkitLineClamp: '3',
-        overflow: 'hidden',
-    },
     reasonTextMuted: {
         color: tokens.colorNeutralForeground3,
     },

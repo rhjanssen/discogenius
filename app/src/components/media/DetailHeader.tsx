@@ -2,6 +2,7 @@ import type { ImgHTMLAttributes, ReactNode } from "react";
 import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Info24Regular } from "@fluentui/react-icons";
 import { AppTooltip } from "@/components/ui/AppTooltip";
+import { onArtworkControlStyles } from "@/theme/materials";
 
 /** Artwork size of a detail page, shared with its loading skeleton. */
 export const detailArtSizeStyles = {
@@ -66,12 +67,9 @@ const useArtworkStyles = makeStyles({
     alignItems: "center",
     justifyContent: "center",
     padding: 0,
-    color: "white",
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
     border: `1px solid ${tokens.colorNeutralStrokeOnBrand2}`,
     borderRadius: tokens.borderRadiusCircular,
-    cursor: "pointer",
-    "&:hover": { backgroundColor: "rgba(0, 0, 0, 0.6)" },
+    ...onArtworkControlStyles,
     "&:focus-visible": {
       outline: `2px solid ${tokens.colorStrokeFocus2}`,
       outlineOffset: "2px",

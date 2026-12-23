@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { describe, expect, it, vi } from "vitest";
 import type { ReleaseGroupAvailability } from "@/hooks/useAlbumPage";
-import { EditionsSummaryBar } from "./EditionsSummaryBar";
 import { ManageEditionsDialog } from "./ManageEditionsDialog";
 
 function makePlan(overrides: Partial<ReleaseGroupAvailability["libraries"][number]["selections"][number]["plans"][number]> = {}): ReleaseGroupAvailability["libraries"][number]["selections"][number]["plans"][number] {
@@ -220,26 +219,7 @@ function makeAvailability(): ReleaseGroupAvailability {
   };
 }
 
-describe("EditionsSummaryBar & ManageEditionsDialog", () => {
-  it("renders summary bar and opens the manage dialog", () => {
-    const onOpenDialog = vi.fn();
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <EditionsSummaryBar
-          availability={makeAvailability()}
-          onOpenDialog={onOpenDialog}
-        />
-      </FluentProvider>,
-    );
-
-    expect(screen.getByText(/Stereo: Standard Edition/)).toBeTruthy();
-    expect(screen.getByText(/Spatial: Standard Edition/)).toBeTruthy();
-    expect(screen.queryByText(/TIDAL · Hi-Res · Explicit · Auto/)).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(onOpenDialog).toHaveBeenCalledTimes(1);
-  });
-
+describe("ManageEditionsDialog", () => {
   it("supports exclusive vs additive monitoring, plan selection, and revert to automatic", () => {
     const onSelectPlan = vi.fn();
     const onRevertPlan = vi.fn();

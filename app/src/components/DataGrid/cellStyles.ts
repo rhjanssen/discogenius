@@ -7,18 +7,6 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
 
 export const useDataGridCellStyles = makeStyles({
-    /* Thumbnail images — circular (artists) */
-    thumbnailCircle: {
-        width: "36px",
-        height: "36px",
-        borderRadius: tokens.borderRadiusCircular,
-        objectFit: "cover",
-        backgroundColor: tokens.colorNeutralBackground3,
-        "@media (min-width: 768px)": {
-            width: "40px",
-            height: "40px",
-        },
-    },
     /* Thumbnail images — square/rounded (albums, videos) */
     thumbnailSquare: {
         width: "36px",
@@ -63,8 +51,8 @@ export const useDataGridCellStyles = makeStyles({
     },
     /* Secondary subtitle text under name */
     subtitleText: {
-        fontSize: tokens.fontSizeBase200,
-        color: tokens.colorNeutralForeground3,
+        fontSize: tokens.fontSizeBase300,
+        color: tokens.colorNeutralForeground2,
         overflow: "hidden",
         textOverflow: "ellipsis",
         whiteSpace: "nowrap",
@@ -78,11 +66,6 @@ export const useDataGridCellStyles = makeStyles({
         gap: "1px",
     },
     /* Stat cell — center-aligned, subtle text */
-    statCell: {
-        fontSize: tokens.fontSizeBase200,
-        color: tokens.colorNeutralForeground2,
-        textAlign: "center",
-    },
     /* Primary count in stat cell */
     statPrimary: {
         color: tokens.colorNeutralForeground1,

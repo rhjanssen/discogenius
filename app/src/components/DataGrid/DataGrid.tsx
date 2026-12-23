@@ -104,6 +104,7 @@ const useStyles = makeStyles({
         display: "grid",
         boxSizing: "border-box",
         columnGap: tokens.spacingHorizontalS,
+        "@media (min-width: 768px)": { columnGap: tokens.spacingHorizontalL },
     },
     sharedGridRow: {
         gridColumn: "1 / -1",
@@ -133,7 +134,7 @@ const useStyles = makeStyles({
         top: 0,
         zIndex: 10,
         "@media (min-width: 768px)": {
-            gap: tokens.spacingHorizontalS,
+            gap: tokens.spacingHorizontalL,
             padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
         },
     },
@@ -154,7 +155,7 @@ const useStyles = makeStyles({
             backgroundColor: tokens.colorNeutralBackgroundAlpha,
         },
         "@media (min-width: 768px)": {
-            gap: tokens.spacingHorizontalS,
+            gap: tokens.spacingHorizontalL,
             padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
         },
     },
@@ -216,12 +217,6 @@ const useStyles = makeStyles({
         display: "flex",
         justifyContent: "center",
         alignItems: "center",
-    },
-    loading: {
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-        padding: tokens.spacingVerticalXXXL,
     },
     empty: {
         display: "flex",

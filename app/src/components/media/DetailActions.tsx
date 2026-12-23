@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { Button, makeStyles, Overflow, OverflowItem, tokens } from "@fluentui/react-components";
+import { Button, makeStyles, mergeClasses, Overflow, OverflowItem, tokens, useRestoreFocusTarget } from "@fluentui/react-components";
 import { ActionOverflowMenu, type OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 
@@ -47,6 +47,10 @@ const useStyles = makeStyles({
       "& > [aria-label='More actions']": { minWidth: "auto", maxWidth: "none" },
     },
   },
+  // A subtle button has no edge of its own: its icon lines up with the title.
+  flush: {
+    "@media (min-width: 768px)": { marginLeft: `calc(-1 * ${tokens.spacingHorizontalM})` },
+  },
   control: { display: "flex", "& > *": { flex: 1 } },
   button: {
     borderRadius: tokens.borderRadiusXLarge,
@@ -81,9 +85,11 @@ export const useDetailActionButtonClass = () => useStyles().button;
  */
 export function DetailActions({ actions, menuActions = [] }: { actions: DetailAction[]; menuActions?: OverflowAction[] }) {
   const styles = useStyles();
+  // An action may open a dialog; closing it returns focus here.
+  const restoreFocusTarget = useRestoreFocusTarget();
   return (
     <Overflow minimumVisible={3} hasHiddenItems={menuActions.length > 0}>
-      <div className={styles.row}>
+      <div className={mergeClasses(styles.row, !actions[0]?.primary && styles.flush)}>
         {actions.map((action, index) => (
           <OverflowItem key={action.key} id={action.key} priority={actions.length - index}>
             {action.control ? <div className={styles.control}>{action.control}</div> : (
@@ -94,6 +100,7 @@ export function DetailActions({ actions, menuActions = [] }: { actions: DetailAc
                   disabledFocusable={action.disabled}
                   onClick={action.onClick}
                   className={styles.button}
+                  {...restoreFocusTarget}
                 >
                   {action.label}
                 </Button>

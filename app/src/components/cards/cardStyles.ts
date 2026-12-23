@@ -3,6 +3,7 @@
  * Single source of truth for card visual design.
  */
 import { makeStyles, tokens } from "@fluentui/react-components";
+import { onArtworkControlStyles } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 
 export const useCardStyles = makeStyles({
@@ -204,18 +205,6 @@ export const useCardStyles = makeStyles({
     },
 
     // Center-aligned title (for artist cards in related sections)
-    cardTitleCenter: {
-        flex: 1,
-        minWidth: 0,
-        fontSize: tokens.fontSizeBase300,
-        fontWeight: tokens.fontWeightSemibold,
-        color: tokens.colorNeutralForeground1,
-        lineHeight: tokens.lineHeightBase300,
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-        textAlign: "center",
-    },
 
     // Subtitle text
     cardSubtitle: {
@@ -269,19 +258,12 @@ export const useCardStyles = makeStyles({
         padding: 0,
         border: "none",
         borderRadius: tokens.borderRadiusCircular,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 82%, transparent)`,
-        color: tokens.colorNeutralForegroundInverted,
-        cursor: "pointer",
-        "&:hover": {
-            color: tokens.colorBrandForeground1,
-            backgroundColor: tokens.colorNeutralBackground1Hover,
-        },
+        ...onArtworkControlStyles,
     },
     selectionIndicatorSelected: {
         color: tokens.colorBrandForeground1,
-        "&:hover": {
-            color: tokens.colorNeutralForegroundInverted,
-        },
+        backgroundColor: tokens.colorNeutralBackground1,
+        "&:hover": { backgroundColor: tokens.colorNeutralBackground1Hover },
     },
 
     // Monitor indicator overlay (bottom-right of preview)
@@ -296,10 +278,9 @@ export const useCardStyles = makeStyles({
         alignItems: "center",
         justifyContent: "center",
         borderRadius: tokens.borderRadiusCircular,
-        backgroundColor: tokens.colorNeutralBackgroundAlpha,
+        ...onArtworkControlStyles,
         border: "none",
         padding: 0,
-        cursor: "pointer",
     },
 
     // Status badge overlay (top-right of preview)
@@ -323,15 +304,7 @@ export const useCardStyles = makeStyles({
     monitorIcon: {
         width: "16px",
         height: "16px",
-        color: tokens.colorNeutralForeground2,
     },
-    monitorIconMuted: {
-        width: "16px",
-        height: "16px",
-        color: tokens.colorNeutralForegroundDisabled,
-    },
-
-    // Placeholder background and initial
 });
 
 /** Shared responsive grid layout for card lists */

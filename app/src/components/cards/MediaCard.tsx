@@ -56,10 +56,8 @@ export interface MediaCardProps {
     subtitle?: string;
     /** Is this item explicit? */
     explicit?: boolean | number | string | null;
-    /** Audio quality for badge overlay */
-    quality?: string | null;
-    /** Custom quality badge content, used when multiple provider slots should share the overlay. */
-    qualityBadges?: React.ReactNode;
+    /** Qualities shown on the artwork. Which service they come from is on the item's own page. */
+    qualities?: string[];
     /** Is this item monitored? */
     monitored?: boolean;
     /** User-locked monitor state cannot be toggled by this control. */
@@ -107,8 +105,7 @@ export const MediaCard: React.FC<MediaCardProps> = memo(function MediaCard({
     title,
     subtitle,
     explicit,
-    quality,
-    qualityBadges,
+    qualities,
     monitored,
     monitoringLocked,
 
@@ -289,9 +286,9 @@ export const MediaCard: React.FC<MediaCardProps> = memo(function MediaCard({
                     </button>
                 ) : null}
 
-                {(quality || qualityBadges) && (
+                {qualities && qualities.length > 0 && (
                     <div className={mergeClasses(styles.qualityBadge, selection && styles.qualityBadgeWithSelection)}>
-                        {qualityBadges ?? <QualityBadge quality={quality as string} size="small" />}
+                        {qualities.map((quality) => <QualityBadge key={quality} quality={quality} size="small" />)}
                     </div>
                 )}
 

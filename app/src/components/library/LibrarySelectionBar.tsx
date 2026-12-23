@@ -52,16 +52,6 @@ const useStyles = makeStyles({
   metaButton: {
     whiteSpace: "nowrap",
   },
-  summary: {
-    color: tokens.colorNeutralForeground3,
-  },
-  controls: {
-    display: "flex",
-    alignItems: "center",
-    gap: tokens.spacingHorizontalXS,
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-  },
   actionRow: {
     display: "flex",
     alignItems: "center",

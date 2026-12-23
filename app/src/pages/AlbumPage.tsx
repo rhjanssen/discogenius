@@ -18,6 +18,8 @@ import {
 } from "@fluentui/react-components";
 import { MediaCard } from "@/components/cards/MediaCard";
 import {
+  Album24Filled,
+  Album24Regular,
   ArrowDownload24Regular,
   Eye24Regular,
   MusicNote224Regular,
@@ -79,8 +81,8 @@ import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { getAlbumMonitorActionPresentation } from "@/pages/album/albumMonitorAction";
 import { useFileActions } from "@/components/mediafiles/useFileActions";
 import {
-  EditionsSummaryBar,
-} from "@/pages/album/EditionsSummaryBar";
+  EditionSummary,
+} from "@/pages/album/EditionSummary";
 import {
   ManageEditionsDialog,
 } from "@/pages/album/ManageEditionsDialog";
@@ -89,6 +91,7 @@ import {
   resolveTrackListTabPresentation,
 } from "@/pages/album/trackListTabPresentation";
 
+const Album24 = bundleIcon(Album24Filled, Album24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
@@ -230,12 +233,6 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusCircular,
     backgroundColor: tokens.colorNeutralForeground2,
   },
-  metaAttribution: {
-    marginTop: tokens.spacingVerticalXS,
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    lineHeight: tokens.lineHeightBase200,
-  },
   sectionHeader: {
     marginBottom: tokens.spacingVerticalM,
   },
@@ -278,36 +275,6 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "center",
   },
-  trackArtistText: {
-    color: tokens.colorNeutralForeground2,
-  },
-  mobileTrackMeta: {
-    color: tokens.colorNeutralForeground2,
-  },
-  trackSubInfo: {
-    display: "flex",
-    alignItems: "center",
-    gap: tokens.spacingHorizontalS,
-  },
-  trackArtistSeparator: {
-    color: tokens.colorNeutralForeground2,
-  },
-  trackDurationText: {
-    color: tokens.colorNeutralForeground2,
-  },
-  albumFilesCard: {
-    padding: tokens.spacingHorizontalM,
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
-  },
-  albumFilesHeader: {
-    display: "flex",
-    alignItems: "center",
-    gap: tokens.spacingHorizontalS,
-  },
-  lockColorRed: {
-    color: tokens.colorPaletteRedForeground1,
-  },
 });
 
 /* ── Album overflow helpers ─────────────────────────────────── */
@@ -340,7 +307,7 @@ const AlbumPage = () => {
     `album:${albumId || "unknown"}:associated-videos`,
   );
 
-  const { data: pageData, isLoading: loading, isAvailabilityLoading, error, refetch } = useAlbumPage(albumId);
+  const { data: pageData, isLoading: loading, error, refetch } = useAlbumPage(albumId);
   const album = pageData?.album ?? null;
   const tracks = pageData?.tracks ?? EMPTY_ALBUM_TRACKS;
   const associatedVideos = pageData?.associatedVideos ?? EMPTY_ASSOCIATED_VIDEOS;
@@ -462,6 +429,11 @@ const AlbumPage = () => {
           picture: artistImage,
         }]
       : [];
+  // A column that repeats the album's own artist on every row says nothing.
+  const albumArtistIds = albumArtists.map((artist) => artist.id).join();
+  const showTrackArtists = visibleTracks.some((track) => (track.artist_credits
+    ? track.artist_credits.map((credit) => credit.id).join() !== albumArtistIds
+    : Boolean(track.artist_name) && track.artist_name !== album?.artist_name));
   const albumCanonicalArtworkUrl = album ? mediaCoverSrc(album) : null;
   const albumArtworkUrl = album
     ? (albumCanonicalArtworkUrl && !coverImageFailed ? albumCanonicalArtworkUrl : null)
@@ -1111,6 +1083,13 @@ const AlbumPage = () => {
       disabled: downloadingAlbum || !hasAnyProviderOffer,
       onClick: handleDownloadPrimary,
     },
+    ...((releaseAvailability?.releases.length ?? 0) > 0 ? [{
+      key: "editions",
+      label: "Editions",
+      icon: <Album24 />,
+      tooltip: "Choose which editions to keep and where they come from",
+      onClick: () => setEditionsDialogOpen(true),
+    }] : []),
   ];
 
   const menuActions: OverflowAction[] = [
@@ -1240,6 +1219,14 @@ const AlbumPage = () => {
             </div>
           </div>
 
+          <EditionSummary
+            availability={releaseAvailability}
+            albumTitle={album.title}
+            decisionLabel={album.decision_label}
+            decisionAction={album.decision_action}
+            onBackToAutomatic={() => void handleBackToAutomatic()}
+          />
+
           {/* Album Review Section */}
           {(() => {
             const reviewText = (album as any).review ?? (album as any).review_text ?? null;
@@ -1263,17 +1250,6 @@ const AlbumPage = () => {
           <DetailActions actions={actions} menuActions={menuActions} />
         </DetailHeader>
 
-        {/* Editions Summary Bar */}
-        <EditionsSummaryBar
-          availability={releaseAvailability}
-          isLoading={isAvailabilityLoading}
-          decisionLabel={album.decision_label}
-          decisionAction={album.decision_action}
-          onBackToAutomatic={() => void handleBackToAutomatic()}
-          onOpenDialog={() => setEditionsDialogOpen(true)}
-        />
-
-        {/* Track List Section */}
         {/* One tab per monitored edition, and only when the API says one list
             cannot show them all. The strip reuses the Queue page's
             TabList so the two read as the same control. */}
@@ -1325,7 +1301,7 @@ const AlbumPage = () => {
         ) : (
           <TrackList
             tracks={tracksWithAssociatedVideos}
-            showArtist
+            showArtist={showTrackArtists}
             showQuality={true}
             showLocalQuality
             showVolumeHeaders
@@ -1357,18 +1333,6 @@ const AlbumPage = () => {
                     ? "Video library"
                     : null;
                 const subtitle = [trackLabel, year || null, placementLabel].filter(Boolean).join(" · ");
-                const videoProvider = String(video.provider || "").trim() || null;
-                const videoProviderId = String(video.provider_id || "").trim() || null;
-                const videoQuality = String(video.quality || "").trim() || null;
-                const videoOffers: ProviderQualityOffer[] = (videoProvider || videoQuality)
-                  ? [{
-                      slot: "video",
-                      quality: videoQuality,
-                      provider: videoProvider,
-                      providerAlbumId: videoProviderId,
-                      providerUrl: video.provider_url,
-                    }]
-                  : [];
                 return (
                   <div
                     key={videoId}
@@ -1381,9 +1345,7 @@ const AlbumPage = () => {
                       title={video.title}
                       subtitle={subtitle || undefined}
                       explicit={video.explicit}
-                      qualityBadges={videoOffers.length > 0 ? (
-                        <ProviderQualityRow size="small" offers={videoOffers} />
-                      ) : undefined}
+                      qualities={video.quality ? [video.quality] : undefined}
                       monitored={Boolean(video.is_monitored)}
                       monitoringLocked={Boolean(video.monitored_lock)}
                       videoAspect

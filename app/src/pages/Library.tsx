@@ -1,4 +1,5 @@
 import {
+  Avatar,
   Button,
   Text,
   makeStyles,
@@ -12,7 +13,6 @@ import {
   EyeOff24Regular,
   Speaker224Regular,
   MusicNote224Regular,
-  Person24Regular,
   LockClosed24Regular,
   LockOpen24Regular,
   bundleIcon,
@@ -34,7 +34,7 @@ import {
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
-import { albumSelectedQualityOffers } from "@/utils/albumSelectedQualityOffers";
+import { albumQualities } from "@/utils/albumSelectedQualityOffers";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
@@ -198,9 +198,6 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
-  },
-  dimmedIcon: {
-    opacity: 0.6,
   },
 });
 
@@ -853,7 +850,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
           [artist],
           "all",
         )}
-        placeholder={<Person24Regular />}
+        placeholder={<Avatar name={artist.name} size={96} />}
         statusBadge={
           !artist.last_scanned ? renderNotScannedBadge() : undefined
         }
@@ -957,7 +954,6 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     const imageUrl = mediaCoverSrc(album);
     const itemProgress = getProgressByProviderId(String(album.stereo_provider_id || ""))
       || getProgressByProviderId(String(album.spatial_provider_id || ""));
-    const qualityOffers = albumSelectedQualityOffers(album);
     return (
       <MediaCard
         key={album.id}
@@ -967,11 +963,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         title={album.title}
         subtitle={subtitle}
         explicit={album.explicit}
-        qualityBadges={qualityOffers.length > 0 ? (
-          <ProviderQualityRow size="small" offers={qualityOffers} />
-        ) : album.quality ? (
-          <QualityBadge quality={album.quality} size="small" />
-        ) : undefined}
+        qualities={albumQualities(album)}
         monitored={album.is_monitored}
         monitoringLocked={isLocked}
         onMonitorToggle={(e) => handleToggleAlbumMonitored(e, album)}
