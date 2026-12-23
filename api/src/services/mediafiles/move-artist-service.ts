@@ -14,6 +14,7 @@ import {CommandNames} from "../commands/command-names.js";
 import {CommandQueueManager} from "../commands/command-queue-manager.js";
 import { RenameTrackFileService } from "./rename-track-file-service.js";
 import { pathsDifferOnlyByCase, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 
 type ArtistPathRow = {
   id: number;
@@ -253,6 +254,7 @@ export class MoveArtistService {
         }
 
         moveDirectoryCrossDevice(sourceDir, destinationDir);
+        libraryFoldersChanged(sourceDir, destinationDir);
         movedRoots.push({ sourceDir, destinationDir, rootPath: libraryRoot.path });
 
         const cleanupStart = path.dirname(sourceDir);

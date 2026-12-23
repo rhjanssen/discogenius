@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import type { ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
@@ -208,6 +209,7 @@ export async function convertLibraryLosslessFile(
           fs.closeSync(fd);
         }
         fs.renameSync(encoded.temporaryPath, target);
+        libraryFoldersChanged(folder);
         return fs.statSync(target);
       });
       const bitrate = row.duration && row.duration > 0 ? Math.round((stat.size * 8) / row.duration) : null;

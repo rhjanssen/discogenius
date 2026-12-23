@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { randomUUID } from "node:crypto";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { Config } from "../config/config.js";
@@ -139,6 +140,7 @@ export class LibraryCleanupJournal {
             || fs.existsSync(intent.staged_path)) throw new Error("Cleanup file changed before staging");
         // Same directory/device; publish without ever replacing an external file.
         moveFileNoOverwrite(intent.source_path, intent.staged_path);
+        libraryFoldersChanged(path.dirname(intent.source_path));
         return intent.staged_path;
     }
     static async commit(id: string, onCommitted?:()=>void): Promise<void> {

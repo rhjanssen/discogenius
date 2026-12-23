@@ -68,6 +68,7 @@ import {
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
 import { removeLibraryFile } from "./recycle-bin.js";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 
 export {
   loadBundledVideoTrackCandidates,
@@ -854,15 +855,7 @@ export class OrganizerService {
     let albumIdForFile = params.releaseGroupMbid || row.release_group_mbid || null;
     let libraryFileId: number | null = null;
     await this.holdImportFolders([params.src, dest], async () => {
-    if (path.extname(params.src).toLowerCase() !== ".mp4") {
-      const success = await withHddIoPermit(this.importDiskMeta(), () => convertToMp4(params.src, dest));
-      if (!success) {
-        throw new Error(`[Organizer] MP4 conversion failed for bundled video ${params.src}`);
-      }
-      try { fs.rmSync(params.src, { force: true }); } catch { /* stale source is harmless */ }
-    } else {
-      await this.moveFileCrossDevice(params.src, dest);
-    }
+    await this.placeVideo(params.src, dest);
 
     const metrics = await withHddIoPermit(this.importDiskMeta(), () => parseAudioFile(dest));
     derivedVideoQuality = deriveVideoQuality(metrics) ?? row.quality ?? null;
@@ -1836,6 +1829,7 @@ export class OrganizerService {
 
   private static moveFileBytes(sourcePath: string, destPath: string): void {
     this.ensureDir(path.dirname(destPath));
+    libraryFoldersChanged(path.dirname(sourcePath), path.dirname(destPath));
     try {
       fs.renameSync(sourcePath, destPath);
       return;
@@ -1847,6 +1841,16 @@ export class OrganizerService {
 
     copyFileAtomicVerified(sourcePath, destPath);
     fs.rmSync(sourcePath, { force: true });
+  }
+
+  /** Puts a downloaded video in the library as an MP4. */
+  private static async placeVideo(sourcePath: string, destPath: string): Promise<void> {
+    if (path.extname(sourcePath).toLowerCase() === ".mp4") return this.moveFileCrossDevice(sourcePath, destPath);
+    if (!await withHddIoPermit(this.importDiskMeta(), () => convertToMp4(sourcePath, destPath))) {
+      throw new Error(`[Organizer] MP4 conversion failed for ${sourcePath}`);
+    }
+    libraryFoldersChanged(path.dirname(destPath));
+    try { fs.rmSync(sourcePath, { force: true }); } catch (error) { console.warn(`[Organizer] Could not delete ${sourcePath}:`, error); }
   }
 
   private static async moveFileCrossDevice(sourcePath: string, destPath: string): Promise<void> {
@@ -3913,7 +3917,6 @@ export class OrganizerService {
       }, videoRoot || Config.getMusicPath());
       const videoNamingTemplate = path.join(artistFolder, naming.video_file);
 
-      const ext = path.extname(src);
       const sourceMetrics = await parseAudioFile(src);
       const sourceVideoQuality = deriveVideoQuality(sourceMetrics) ?? video.quality ?? null;
       const separatedDestName = joinCappedFileName(renderFileStem(naming.video_file, {
@@ -3982,23 +3985,12 @@ export class OrganizerService {
 
       let derivedVideoQuality = sourceVideoQuality;
       let libraryFileId: number | null = null;
-      // Convert to MP4 directly from source into destination if not already MP4
       await this.holdImportFolders([
         src,
         dest,
         ...previousVideos.map((row) => row.resolvedPath),
       ], async () => {
-      if (ext !== '.mp4') {
-        console.log(`[Organizer] Converting video ${src} to ${dest}...`);
-        const success = await withHddIoPermit(this.importDiskMeta(), () => convertToMp4(src, dest));
-        if (!success) {
-          throw new Error(`[Organizer] MP4 conversion failed for ${src}`);
-        }
-        // Cleanup the parsed source TS/MKV file if successful
-        try { fs.rmSync(src, { force: true }); } catch (e) { console.warn('Failed to delete source video', e); }
-      } else {
-        await this.moveFileCrossDevice(src, dest);
-      }
+      await this.placeVideo(src, dest);
 
       // Analyze file quality/resolution from the actual downloaded file.
       const metrics = await withHddIoPermit(this.importDiskMeta(), () => parseAudioFile(dest));

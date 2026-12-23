@@ -23,8 +23,6 @@ import { fileCheckpointResumePrefix } from "../command-file-checkpoint.js";
 import { runScanWorkUnit } from "../scan-work.js";
 import { listLibraryArtistIds, runLibraryFileMaintenance, type LibraryMaintenanceStep } from "../library-maintenance-work.js";
 import { runRootInventoryWorkUnit } from "../root-inventory-work.js";
-import { notifyMediaServersForPaths } from "../../media-servers/media-server-notifier.js";
-import { jsonList, SQL_JSON_LIST } from "../../../utils/sql-id-list.js";
 
 /**
  * Report what the scan actually reconciled in the file table, so "Completed"
@@ -234,9 +232,6 @@ export const handleRenameArtist: CommandHandler<"RenameArtist"> = async (job, ct
         progress: 100,
         description: `Renamed ${result.renamed} file(s), ${result.conflicts} conflict(s), ${result.missing} missing, ${result.errors.length} error(s), ${result.cleanedDirectories} empty folder(s) cleaned`,
     });
-    if (result.renamed > 0) {
-        notifyMediaServersForArtists(artistIds, "rename");
-    }
     throwOnFileErrors("Rename", result.errors, result.renamed + result.skipped + result.missing);
 };
 
@@ -278,7 +273,6 @@ export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx)
             step: async (artistId) => {
                 if (preview) return previewRenameArtist(artistId, () => ctx.yieldToEventLoop());
                 const result = await RenameTrackFileService.executeRenameFilesByQuery({ artistId });
-                if (result.renamed > 0) notifyMediaServersForArtists([artistId], "rename");
                 return {
                     checked: result.renamed + result.skipped + result.conflicts + result.missing,
                     actionable: result.renamed,
@@ -317,9 +311,6 @@ export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx)
         progress: 100,
         description: `Renamed ${result.renamed} file(s), ${result.conflicts} conflict(s), ${result.missing} missing, ${result.errors.length} error(s), ${result.cleanedDirectories} empty folder(s) cleaned`,
     });
-    if (result.renamed > 0) {
-        notifyMediaServersForFileIds(resolvedIds, "rename");
-    }
     throwOnFileErrors("Rename", result.errors, result.renamed + result.skipped + result.missing);
 };
 
@@ -363,7 +354,6 @@ export const handleRetagArtist: CommandHandler<"RetagArtist"> = async (job, ctx)
     });
     if (result.retagged > 0) {
         await ArtistStatisticsService.refreshAsync(artistIds);
-        notifyMediaServersForArtists(artistIds, "retag");
     }
     ctx.updateCommandDescription(job, {
         progress: 100,
@@ -397,7 +387,6 @@ export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) =
                         });
                     },
                 });
-                if (result.retagged > 0) notifyMediaServersForArtists([artistId], "retag");
                 return {
                     checked: result.retagged + result.skipped + result.missing,
                     actionable: result.retagged,
@@ -434,8 +423,6 @@ export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) =
             }, true);
         if (result.retagged > 0 && affectedArtists.length > 0) {
             await ArtistStatisticsService.refreshAsync(affectedArtists);
-            if (ids) notifyMediaServersForFileIds(ids, "retag");
-            else notifyMediaServersForArtists(affectedArtists, "retag");
         }
         ctx.updateCommandDescription(job, {
             progress: 100,
@@ -467,8 +454,6 @@ export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) =
     );
     if (result.retagged > 0 && affectedArtists.length > 0) {
         await ArtistStatisticsService.refreshAsync(affectedArtists);
-        if (ids) notifyMediaServersForFileIds(ids, "retag");
-        else notifyMediaServersForArtists(affectedArtists, "retag");
     }
     ctx.updateCommandDescription(job, {
         progress: 100,
@@ -476,24 +461,3 @@ export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) =
     });
     throwOnFileErrors("Retag", result.errors, result.retagged + result.skipped + result.missing);
 };
-
-function notifyMediaServersForArtists(artistIds: string[], reason: "rename" | "retag"): void {
-    const numericIds = artistIds.map(Number).filter((n) => Number.isFinite(n));
-    if (numericIds.length === 0) return;
-    const rows = db.prepare(`
-        SELECT file_path FROM TrackFiles
-        WHERE artist_metadata_id IN ${SQL_JSON_LIST}
-          AND file_path IS NOT NULL
-    `).all(jsonList(numericIds)) as Array<{ file_path: string }>;
-    void notifyMediaServersForPaths(rows.map((r) => r.file_path), reason);
-}
-
-function notifyMediaServersForFileIds(fileIds: number[], reason: "rename" | "retag"): void {
-    if (fileIds.length === 0) return;
-    const rows = db.prepare(`
-        SELECT file_path FROM TrackFiles
-        WHERE id IN ${SQL_JSON_LIST}
-          AND file_path IS NOT NULL
-    `).all(jsonList(fileIds)) as Array<{ file_path: string }>;
-    void notifyMediaServersForPaths(rows.map((r) => r.file_path), reason);
-}
