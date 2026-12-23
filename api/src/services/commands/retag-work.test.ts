@@ -26,11 +26,10 @@ before(async () => {
         VALUES (?, ?, ?, ?, ?, ?, 'flac', 'track', 'stereo')
     `).run(artist, recording, path.join(tempDir, `missing-${i}.flac`), `missing-${i}.flac`, `missing-${i}.flac`, tempDir).lastInsertRowid));
 });
-// A retag of more than five seconds saves its progress in the background, and a direct write fails while that waits its turn.
-beforeEach(() => database.dbModule.withSqliteWriteGate(() => {
+beforeEach(() => {
     database.db.prepare("DELETE FROM commands").run();
     config.updateConfig("metadata", { write_audio_tags_policy: "all_files" });
-}));
+});
 after(() => closeActiveSchemaDb(database.dbModule, tempDir));
 
 function claim(workerId: string) {
@@ -38,9 +37,20 @@ function claim(workerId: string) {
     return queue.CommandQueueManager.claimForExecution(id, workerId, 60_000)!;
 }
 
+// A run of more than five seconds leaves a background progress save behind, and a direct write fails while one waits its turn.
+async function retag(...[job, ...rest]: Parameters<typeof work.runRetagWorkUnit>) {
+    try {
+        return await work.runRetagWorkUnit(job, ...rest);
+    } finally {
+        await database.dbModule.withSqliteWriteGate(() => queue.CommandQueueManager.updateState(job.id, { workerId: job.worker_id! }));
+        // Lets a save pass that joined the queue while the line above waited.
+        await database.dbModule.withSqliteWriteGate(() => {});
+    }
+}
+
 test("retag resumes its exact settled file plan after a database reopen", async (t) => {
     const job = claim("unit-one");
-    const finished = await work.runRetagWorkUnit(job, context.buildHandlerContext(), () => ids);
+    const finished = await retag(job, context.buildHandlerContext(), () => ids);
     assert.equal(finished.missing, 251);
     assert.equal(records.CommandFileWorkRepository.get(job.id)?.cursor, 251);
     const last = database.db.prepare("SELECT ordinal, track_file_id FROM CommandFileWork WHERE command_id = ? ORDER BY ordinal DESC LIMIT 1").get(job.id) as { ordinal: number; track_file_id: number };
@@ -63,7 +73,7 @@ test("retag resumes its exact settled file plan after a database reopen", async 
         },
         close: () => {},
     }));
-    const result = await work.runRetagWorkUnit(next, context.buildHandlerContext(), () => { throw new Error("Scope must not be reselected"); });
+    const result = await retag(next, context.buildHandlerContext(), () => { throw new Error("Scope must not be reselected"); });
     assert.deepEqual(opened, [last.track_file_id]);
     assert.equal(result.missing, 251);
     assert.equal(result.errors.length, 0);
@@ -73,30 +83,30 @@ test("retag resumes its exact settled file plan after a database reopen", async 
 
 test("tag stripping settles one album without reselecting a complete plan", async () => {
     const job = claim("strip-one");
-    const result = await work.runRetagWorkUnit(job, context.buildHandlerContext(), () => ids, true);
+    const result = await retag(job, context.buildHandlerContext(), () => ids, true);
     assert.equal(result.missing, 251);
     assert.equal(records.CommandFileWorkRepository.get(job.id)?.cursor, 251);
     assert.equal((database.db.prepare("SELECT operation, plan_complete FROM CommandFileWorkPlans WHERE command_id = ?").get(job.id) as { operation: string; plan_complete: number }).operation, "strip");
     assert.equal((database.db.prepare("SELECT plan_complete FROM CommandFileWorkPlans WHERE command_id = ?").get(job.id) as { plan_complete: number }).plan_complete, 1);
     database.db.prepare("UPDATE CommandFileWorkPlans SET cursor = 250, missing = 250 WHERE command_id = ?").run(job.id);
     database.db.prepare("UPDATE CommandFileWork SET status = 'pending', missing = 0 WHERE command_id = ? AND ordinal = 250").run(job.id);
-    const resumed = await work.runRetagWorkUnit(job, context.buildHandlerContext(), () => { throw new Error("Must not reselect"); }, true);
+    const resumed = await retag(job, context.buildHandlerContext(), () => { throw new Error("Must not reselect"); }, true);
     assert.equal(resumed.missing, 251);
 });
 
 test("a settings change cannot silently mix tag policies across a stored plan", async () => {
     const job = claim("policy-one");
-    await work.runRetagWorkUnit(job, context.buildHandlerContext(), () => ids);
+    await retag(job, context.buildHandlerContext(), () => ids);
     config.updateConfig("metadata", { write_audio_tags_policy: "no" });
-    await assert.rejects(work.runRetagWorkUnit(job, context.buildHandlerContext(), () => { throw new Error("must not reselect"); }), /settings changed/);
+    await assert.rejects(retag(job, context.buildHandlerContext(), () => { throw new Error("must not reselect"); }), /settings changed/);
     assert.equal(records.CommandFileWorkRepository.get(job.id)?.cursor, 251);
 });
 
 test("retired ownership stops before the album is opened", async () => {
     const job = claim("retired-owner");
     const ctx = context.buildHandlerContext();
-    ctx.yieldToEventLoop = async () => { queue.CommandQueueManager.fail(job.id, "Ownership retired", job.worker_id!); };
-    await assert.rejects(work.runRetagWorkUnit(job, ctx, () => ids), /ownership changed/);
+    ctx.yieldToEventLoop = () => database.dbModule.withSqliteWriteGate(() => { queue.CommandQueueManager.fail(job.id, "Ownership retired", job.worker_id!); });
+    await assert.rejects(retag(job, ctx, () => ids), /ownership changed/);
     const plan = records.CommandFileWorkRepository.get(job.id);
     assert.equal(plan?.cursor, 0);
     assert.equal(plan?.missing, 0);
@@ -183,10 +193,12 @@ test("one file changing identity mid-plan is re-planned alone and never fails th
     let yields = 0;
     // Simulate a concurrent import re-identifying file #4 after the plan exists.
     ctx.yieldToEventLoop = async () => {
-        if (++yields === 1) database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = 're-identified-by-import' WHERE id = ?").run(ids[3]);
+        if (++yields === 1) await database.dbModule.withSqliteWriteGate(() => {
+            database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = 're-identified-by-import' WHERE id = ?").run(ids[3]);
+        });
     };
     try {
-        const result = await work.runRetagWorkUnit(job, ctx, () => ids);
+        const result = await retag(job, ctx, () => ids);
         const plan = records.CommandFileWorkRepository.get(job.id)!;
         assert.equal(plan.cursor, plan.total, JSON.stringify({ plan, result }));
         assert.equal(result.missing + result.skipped + result.retagged, 251, JSON.stringify({ plan, result }));
@@ -194,9 +206,7 @@ test("one file changing identity mid-plan is re-planned alone and never fails th
         assert.deepEqual(result.identityChanged, [ids[3]]);
         assert.equal(result.identityChangedCount, 1);
     } finally {
-        await database.dbModule.withSqliteWriteGate(() => {
-            database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = ? WHERE id = ?").run(previous.canonical_recording_mbid, ids[3]);
-        });
+        database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = ? WHERE id = ?").run(previous.canonical_recording_mbid, ids[3]);
     }
 });
 
@@ -246,16 +256,14 @@ test("unchanged fingerprints are skipped without opening the file", async (t) =>
             close: () => {},
         }));
         const job = claim("fingerprint-skip");
-        const result = await work.runRetagWorkUnit(job, context.buildHandlerContext(), () => ids);
+        const result = await retag(job, context.buildHandlerContext(), () => ids);
         assert.equal(result.skipped, ids.length);
         assert.equal(result.missing, 0);
         assert.equal(result.retagged, 0);
         assert.deepEqual(result.errors, []);
         assert.equal(records.CommandFileWorkRepository.get(job.id)?.cursor, ids.length);
     } finally {
-        await database.dbModule.withSqliteWriteGate(() => {
-            database.db.prepare("UPDATE TrackFiles SET managed_tag_fingerprint = NULL").run();
-        });
+        database.db.prepare("UPDATE TrackFiles SET managed_tag_fingerprint = NULL").run();
     }
 });
 
@@ -295,7 +303,7 @@ test("the first album starts before the rest of the library is planned", async (
         },
         close: () => {},
     }));
-    const result = await work.runRetagWorkUnit(job, context.buildHandlerContext(), () => selected);
+    const result = await retag(job, context.buildHandlerContext(), () => selected);
     assert.equal(observed, true);
     const plan = records.CommandFileWorkRepository.get(job.id)!;
     assert.equal(plan.plan_complete, 1);
