@@ -89,7 +89,6 @@ export function CurationSettingsSection() {
                         </SettingsGroup>
                         <CreditedAlbumsSetting
                             value={config?.credited_scope ?? "release_and_track_credit"}
-                            duplicatesRemoved={config?.enable_redundancy_filter !== false}
                             onChange={(credited_scope) => void curation.update({ credited_scope })}
                         />
                         <SettingsGroup title="Release types">

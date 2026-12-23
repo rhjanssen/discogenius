@@ -7,6 +7,7 @@ import {
     DialogContent,
     DialogSurface,
     DialogTitle,
+    Spinner,
     Text,
 } from "@fluentui/react-components";
 import { useQuery } from "@tanstack/react-query";
@@ -26,25 +27,23 @@ function leaving(albums: CreditedAlbumsContract, scope: CreditedScope) {
 }
 
 /** Which albums by others come along with an artist you follow. Fewer asks first, and says how many leave. */
-export function CreditedAlbumsSetting({ value, duplicatesRemoved, onChange }: {
+export function CreditedAlbumsSetting({ value, onChange }: {
     value: CreditedScope;
-    /** Without automatic removal nothing that is already monitored leaves. */
-    duplicatesRemoved: boolean;
     onChange: (value: CreditedScope) => void;
 }) {
     const [asked, setAsked] = useState<CreditedScope>(value);
     const [open, setOpen] = useState(false);
-    const { data: albums } = useQuery({ queryKey: ["creditedAlbums"], queryFn: () => api.getCreditedAlbums() });
+    const { data: albums, isFetching, isError, refetch } = useQuery({ queryKey: ["creditedAlbums"], queryFn: () => api.getCreditedAlbums() });
     const monitoring = useQuery({ queryKey: ["monitoringConfig"], queryFn: async () => (await api.getMonitoringStatus()).config });
     const now = (part: { albums: number } | undefined) => (part?.albums ? ` You have ${count(part.albums, "album")} because of this.` : "");
-    const effect = albums ? leaving(albums, asked) : null;
+    const effect = albums && !isFetching ? leaving(albums, asked) : null;
 
     const choose = (next: CreditedScope) => {
-        const fewer = CREDITED_SCOPE_VALUES.indexOf(next) < CREDITED_SCOPE_VALUES.indexOf(value);
-        if (fewer && duplicatesRemoved && (!albums || leaving(albums, next).albums > 0)) {
-            setAsked(next);
-            setOpen(true);
-        } else onChange(next);
+        if (CREDITED_SCOPE_VALUES.indexOf(next) > CREDITED_SCOPE_VALUES.indexOf(value)) return onChange(next);
+        setAsked(next);
+        setOpen(true);
+        // Curation may have added albums since this page opened.
+        void refetch();
     };
 
     return (
@@ -74,21 +73,21 @@ export function CreditedAlbumsSetting({ value, duplicatesRemoved, onChange }: {
                     <DialogBody>
                         <DialogTitle>Keep fewer albums by others?</DialogTitle>
                         <DialogContent>
-                            <Text>
-                                {effect
-                                    ? `${count(effect.albums, "album")} with ${count(effect.files, "file")} (${formatFileSize(effect.bytes)}) will no longer be monitored. `
-                                    : "Albums by others will no longer be monitored. "}
-                                {monitoring.data?.removeUnmonitoredFiles === false
-                                    ? "The files stay, because Remove unmonitored files is off."
-                                    : "Their files are removed, because Remove unmonitored files is on."}
-                                {" Albums you chose yourself stay."}
-                            </Text>
+                            {isError && !isFetching ? <Text>Couldn't count the albums. Try again in a moment.</Text> : !effect || !monitoring.data ? <Spinner label="Counting albums…" /> : (
+                                <Text>
+                                    {effect.albums === 0 ? "No album leaves now." : (
+                                        `${count(effect.albums, "album")} with ${count(effect.files, "file")} (${formatFileSize(effect.bytes)}) will no longer be monitored. ${monitoring.data.removeUnmonitoredFiles
+                                            ? "Their files are removed, because Remove unmonitored files is on."
+                                            : "The files stay, because Remove unmonitored files is off."} Albums you chose yourself stay.`
+                                    )}
+                                </Text>
+                            )}
                         </DialogContent>
                         <DialogActions>
                             <Button onClick={() => setOpen(false)}>Cancel</Button>
                             <Button
                                 appearance="primary"
-                                disabledFocusable={!albums || !monitoring.data}
+                                disabledFocusable={!effect || !monitoring.data}
                                 onClick={() => {
                                     onChange(asked);
                                     setOpen(false);
