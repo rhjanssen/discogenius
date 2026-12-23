@@ -554,6 +554,45 @@ test("repair splits a later-dated same-provider alternate from its canonical vid
   assert.equal(countRows("SELECT COUNT(*) AS count FROM Recordings WHERE is_video = 1"), 2);
 });
 
+test("a YouTube clip a few seconds longer joins the plain MusicBrainz video, never the live one", () => {
+  const live = insertCanonicalVideo({ mbid: "mb-pompeii-live", title: "Pompeii", lengthMs: 231_000 });
+  const plain = insertCanonicalVideo({ mbid: "mb-pompeii", title: "Pompeii", lengthMs: 227_000 });
+  dbModule.db.prepare("UPDATE Recordings SET disambiguation = 'live, 2013-09-08: iTunes Festival, London, UK' WHERE id = ?")
+    .run(live);
+
+  refreshVideoModule.RefreshVideoService.upsertArtistVideos("artist-mbid", [{
+    provider: "youtube-music",
+    provider_id: "F90Cw4l-8NY",
+    artist_mbid: "artist-mbid",
+    title: "Pompeii (Official Music Video)",
+    duration: 233,
+    url: "https://music.youtube.com/watch?v=F90Cw4l-8NY",
+  }]);
+
+  assert.equal(acceptedVideoMatch("youtube-music", "F90Cw4l-8NY")?.recordingId, plain);
+  assert.equal(countRows("SELECT COUNT(*) AS count FROM Recordings WHERE is_video = 1"), 2);
+});
+
+test("a MusicBrainz video that arrives after the YouTube clip joins it at the next refresh", () => {
+  const clip = {
+    provider: "youtube-music",
+    provider_id: "F90Cw4l-8NY",
+    artist_mbid: "artist-mbid",
+    title: "Pompeii",
+    duration: 233,
+    url: "https://music.youtube.com/watch?v=F90Cw4l-8NY",
+  };
+  refreshVideoModule.RefreshVideoService.upsertArtistVideos("artist-mbid", [clip]);
+  insertCanonicalVideo({ mbid: "mb-pompeii", title: "Pompeii", lengthMs: 227_000 });
+
+  refreshVideoModule.RefreshVideoService.upsertArtistVideos("artist-mbid", [clip]);
+
+  assert.deepEqual(
+    dbModule.db.prepare("SELECT mbid, youtube_video_id FROM Recordings WHERE is_video = 1").all(),
+    [{ mbid: "mb-pompeii", youtube_video_id: "F90Cw4l-8NY" }],
+  );
+});
+
 test("same-title 181s and 182s provider cuts do not mint a third recording for a 182s offer", () => {
   const first = dbModule.db.prepare(`
     INSERT INTO Recordings (
