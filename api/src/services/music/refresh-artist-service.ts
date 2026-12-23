@@ -303,9 +303,14 @@ export class RefreshArtistService {
             );
         }
         if (this.isVideoLibraryEnabled() && artistMbid !== VARIOUS_ARTISTS_MBID) {
-            const syncedVideos = await syncMusicBrainzVideosForArtist(artistMbid, { force: true });
-            if (syncedVideos > 0) {
-                console.log(`[RefreshArtistService] Synced ${syncedVideos} MusicBrainz video recording(s) for artist ${artistMbid}`);
+            try {
+                const syncedVideos = await syncMusicBrainzVideosForArtist(artistMbid);
+                if (syncedVideos > 0) {
+                    console.log(`[RefreshArtistService] Synced ${syncedVideos} MusicBrainz video recording(s) for artist ${artistMbid}`);
+                }
+            } catch (error) {
+                // The albums do not depend on it, and the next refresh asks again for the videos that are missing.
+                console.warn(`[RefreshArtistService] MusicBrainz video sync failed for ${artistMbid}:`, error);
             }
             try {
                 const youtubeVideos = await syncYouTubeVideoCatalogForArtist(artistId, artistMbid);

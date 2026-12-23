@@ -4,7 +4,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import { db } from '../../database.js';
 import { streamingProviderManager } from "../providers/index.js";
-import { buildStreamingMediaUrl } from "../download/download-routing.js";
+import { VIDEO_ALBUM_ASSOCIATION_KIND_SQL } from "../music/video-album-association.js";
 import { getLyricsForProviderMedia } from "../extras/lyrics/lyric-service.js";
 import { resolveFfmpegBinary } from "./audioUtils.js";
 import { mediaRewritePath } from "./media-file-rewrite.js";
@@ -16,68 +16,16 @@ import {
 } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
 
-type AlbumProviderItemRow = {
-    provider: string | null;
-    provider_id: string;
-    artist_mbid: string | null;
-    release_group_mbid: string | null;
-    release_mbid: string | null;
-    provider_title: string | null;
-    provider_version: string | null;
-    provider_quality: string | null;
-    provider_explicit: number | null;
-    provider_duration: number | null;
-    provider_release_date: string | null;
-    provider_upc: string | null;
-    provider_asset_id: string | null;
-
-    release_group_title: string | null;
-    primary_type: string | null;
-    first_release_date: string | null;
-    release_group_cover_image_id: string | null;
-    release_group_vibrant_color: string | null;
-    release_group_video_cover: string | null;
-    release_group_popularity: number | null;
-    release_group_review_text: string | null;
-    release_group_review_source: string | null;
-    release_group_review_last_updated: string | null;
-    release_group_overview: string | null;
-    release_group_images: string | null;
-    release_title: string | null;
+type VideoNfoRow = {
+    title: string;
     release_date: string | null;
-    barcode: string | null;
-    release_copyright: string | null;
-    media_count: number | null;
-    track_count: number | null;
-    artist_id: string | null;
-    artist_name: string | null;
-};
-
-type VideoProviderItemRow = {
-    provider: string | null;
-    provider_id: string;
-    artist_mbid: string | null;
-    release_group_mbid: string | null;
-    release_mbid: string | null;
+    credits: string | null;
     recording_mbid: string | null;
-    album_id: string | null;
-    provider_title: string | null;
-    provider_quality: string | null;
-    provider_explicit: number | null;
-    provider_duration: number | null;
-    provider_release_date: string | null;
-    provider_asset_id: string | null;
-
-    recording_title: string | null;
-    recording_release_date: string | null;
-    recording_cover_image_id: string | null;
-    recording_artist_credit: string | null;
-    recording_credits: string | null;
-    recording_length_ms: number | null;
-    artist_id: string | null;
     artist_name: string | null;
+    artist_mbid: string | null;
     album_title: string | null;
-    album_mbid: string | null;
+    release_mbid: string | null;
+    release_group_mbid: string | null;
 };
 
 /**
@@ -159,11 +107,6 @@ function writeXmlFile(outputPath: string, xml: string): boolean {
     return true;
 }
 
-function warnNfoFallback(entity: string, id: string, error: unknown): void {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(`⚠️ [METADATA] Falling back to local ${entity} metadata for ${id}: ${message}`);
-}
-
 function textOrNull(...values: unknown[]): string | null {
     for (const value of values) {
         const text = String(value ?? "").trim();
@@ -172,117 +115,35 @@ function textOrNull(...values: unknown[]): string | null {
     return null;
 }
 
-function loadAlbumProviderItem(albumId: string, provider: string): AlbumProviderItemRow | null {
-    return (db.prepare(`
+/** The video as the catalogue knows it, with the album its song belongs to: a studio release before a compilation or live album, then the first. */
+function loadVideoForNfo(provider: string, providerId: string): VideoNfoRow | undefined {
+    return db.prepare(`
         SELECT
-            pi.provider,
-            pi.provider_id,
-            artist_metadata.mbid AS artist_mbid,
-            rg.mbid AS release_group_mbid,
-            release.mbid AS release_mbid,
-            pi.title AS provider_title,
-            pi.version AS provider_version,
-            COALESCE(variant.provider_quality_label, variant.quality_class) AS provider_quality,
-            pi.explicit AS provider_explicit,
-            pi.duration_ms / 1000.0 AS provider_duration,
-            pi.release_date AS provider_release_date,
-            pi.upc AS provider_upc,
-            pi.cover_id AS provider_asset_id,
-
-            rg.title AS release_group_title,
-            rg.primary_type AS primary_type,
-            rg.first_release_date AS first_release_date,
-            rg.cover_image_id AS release_group_cover_image_id,
-            rg.vibrant_color AS release_group_vibrant_color,
-            rg.video_cover AS release_group_video_cover,
-            rg.popularity AS release_group_popularity,
-            rg.review_text AS release_group_review_text,
-            rg.review_source AS release_group_review_source,
-            rg.review_last_updated AS release_group_review_last_updated,
-            rg.overview AS release_group_overview,
-            rg.images AS release_group_images,
-            release.title AS release_title,
-            release.date AS release_date,
-            release.barcode AS barcode,
-            release.copyright AS release_copyright,
-            release.media_count AS media_count,
-            release.track_count AS track_count,
-            artist.id AS artist_id,
-            COALESCE(artist.name, artist_metadata.name) AS artist_name
-        FROM ProviderItems pi
-        JOIN ProviderEditionMatches release_match
-          ON release_match.provider_edition_item_id = pi.id
-         AND release_match.match_state = 'accepted'
-        JOIN AlbumEditions release ON release.id = release_match.edition_id
-        JOIN Albums rg ON rg.id = release.release_group_id
-        LEFT JOIN ArtistMetadata artist_metadata ON artist_metadata.id = rg.artist_metadata_id
-        LEFT JOIN ArtistMetadata artist ON artist.mbid = artist_metadata.mbid
-        LEFT JOIN ProviderItemAudioVariants variant
-          ON variant.id = (
-            SELECT candidate.id
-            FROM ProviderItemAudioVariants candidate
-            WHERE candidate.provider_item_id = pi.id
-            ORDER BY
-              CASE candidate.availability WHEN 'available' THEN 0 ELSE 1 END,
-              candidate.id
-            LIMIT 1
-          )
-        WHERE pi.entity_type = 'release'
-          AND pi.provider_id = CAST(? AS TEXT)
-          AND pi.provider = ?
-        ORDER BY pi.updated_at DESC
-        LIMIT 1
-    `).get(albumId, provider) as AlbumProviderItemRow | undefined) ?? null;
-}
-
-function loadVideoProviderItem(videoId: string, provider: string): VideoProviderItemRow | null {
-    return (db.prepare(`
-        SELECT
-            pi.provider,
-            pi.provider_id,
-            artist_metadata.mbid AS artist_mbid,
-            album.mbid AS release_group_mbid,
-            release.mbid AS release_mbid,
+            COALESCE(recording.title, item.title) AS title,
+            COALESCE(recording.release_date, item.release_date) AS release_date,
+            recording.credits,
             recording.mbid AS recording_mbid,
-            CAST(album.id AS TEXT) AS album_id,
-            pi.title AS provider_title,
-            pi.video_quality AS provider_quality,
-            pi.explicit AS provider_explicit,
-            pi.duration_ms / 1000.0 AS provider_duration,
-            pi.release_date AS provider_release_date,
-            pi.cover_id AS provider_asset_id,
-
-            recording.title AS recording_title,
-            recording.release_date AS recording_release_date,
-            recording.cover_image_id AS recording_cover_image_id,
-            recording.artist_credit AS recording_artist_credit,
-            recording.credits AS recording_credits,
-            recording.length_ms AS recording_length_ms,
-            artist.id AS artist_id,
-            COALESCE(artist.name, artist_metadata.name) AS artist_name,
-            album.title AS album_title,
-            release.mbid AS album_mbid
-        FROM ProviderItems pi
+            artist.name AS artist_name,
+            artist.mbid AS artist_mbid,
+            a.title AS album_title,
+            release.mbid AS release_mbid,
+            a.mbid AS release_group_mbid
+        FROM ProviderItems item
         JOIN ProviderVideoMatches video_match
-          ON video_match.provider_video_item_id = pi.id
-         AND video_match.match_state = 'accepted'
+          ON video_match.provider_video_item_id = item.id AND video_match.match_state = 'accepted'
         JOIN Recordings recording ON recording.id = video_match.recording_id
-        LEFT JOIN ArtistMetadata artist_metadata
-          ON artist_metadata.id = recording.artist_metadata_id
-          OR (recording.artist_metadata_id IS NULL AND artist_metadata.mbid = recording.artist_mbid)
-        LEFT JOIN ArtistMetadata artist ON artist.mbid = artist_metadata.mbid
+        LEFT JOIN ArtistMetadata artist
+          ON artist.id = COALESCE(recording.artist_metadata_id, (SELECT id FROM ArtistMetadata WHERE mbid = recording.artist_mbid))
         LEFT JOIN RecordingRelations relation
           ON relation.source_recording_id = recording.id
          AND relation.relation_type IN ('provider_video_for', 'music_video_for')
-        LEFT JOIN Tracks related_track ON related_track.recording_id = relation.target_recording_id
-        LEFT JOIN AlbumEditions release ON release.id = related_track.album_edition_id
-        LEFT JOIN Albums album ON album.id = release.release_group_id
-        WHERE pi.entity_type = 'video'
-          AND pi.provider = ?
-          AND pi.provider_id = CAST(? AS TEXT)
-        ORDER BY pi.updated_at DESC
+        LEFT JOIN Tracks track ON track.recording_id = relation.target_recording_id
+        LEFT JOIN AlbumEditions release ON release.id = track.album_edition_id
+        LEFT JOIN Albums a ON a.id = release.release_group_id
+        WHERE item.entity_type = 'video' AND item.provider = ? AND item.provider_id = ?
+        ORDER BY a.id IS NULL, ${VIDEO_ALBUM_ASSOCIATION_KIND_SQL}, release.date IS NULL, release.date, release.id
         LIMIT 1
-    `).get(provider, videoId) as VideoProviderItemRow | undefined) ?? null;
+    `).get(provider, providerId) as VideoNfoRow | undefined;
 }
 
 function parseRecordingCredits(value: unknown): Array<{ id?: string; name?: string; join_phrase?: string }> {
@@ -305,48 +166,6 @@ function parseRecordingCredits(value: unknown): Array<{ id?: string; name?: stri
             join_phrase: textOrNull(credit.join_phrase, credit.joinPhrase, credit.joinphrase) || "",
         }))
         .filter((credit) => Boolean(credit.name));
-}
-
-async function getVideoForNfo(videoId: string, providerId: string) {
-    const provider = streamingProviderManager.getStreamingProvider(providerId);
-    try {
-        const video = await provider.getVideo?.(videoId);
-        if (!video) {
-            throw new Error(`provider video ${videoId} not found`);
-        }
-        return video;
-    } catch (error) {
-        warnNfoFallback("video", videoId, error);
-        const row = loadVideoProviderItem(videoId, provider.id);
-
-        if (!row) throw error;
-        const artistId = row.artist_id ? String(row.artist_id) : null;
-        const artistName = row.artist_name || row.recording_artist_credit || null;
-        const artists = parseRecordingCredits(row.recording_credits);
-        return {
-            id: String(row.provider_id),
-            title: row.recording_title || row.provider_title || "Unknown Video",
-            artist_id: artistId,
-            artist_name: artistName,
-            artists: artists.length > 0 ? artists : (artistId && artistName ? [{ id: artistId, name: artistName }] : []),
-            album_id: row.album_id ? String(row.album_id) : null,
-            duration: row.provider_duration || (row.recording_length_ms ? Math.round(row.recording_length_ms / 1000) : 0),
-            release_date: row.recording_release_date || row.provider_release_date || null,
-            image_id: row.recording_cover_image_id || row.provider_asset_id || null,
-            vibrant_color: null,
-            quality: row.provider_quality || null,
-            explicit: Boolean(row.provider_explicit ),
-            popularity: 0,
-            url: (() => {
-                try {
-                    return buildStreamingMediaUrl("video", String(row.provider_id));
-                } catch {
-                    return null;
-                }
-            })(),
-            type: "Music Video",
-        };
-    }
 }
 
 type VideoThumbnailResolution =
@@ -1041,65 +860,29 @@ export async function saveAlbumNfoFile(
 /**
  * Save a music-video NFO sidecar. Jellyfin's music-video NFO root is musicvideo.
  */
-export async function saveVideoNfoFile(
-    videoId: string,
-    outputPath: string,
-    providerId?: string | null,
-): Promise<void> {
-    const provider = providerId
-        ? streamingProviderManager.getStreamingProvider(providerId)
-        : streamingProviderManager.getDefaultStreamingProvider();
-    const video = await getVideoForNfo(videoId, provider.id);
-    const videoRecord = video as any;
-    const localVideo = loadVideoProviderItem(videoId, provider.id);
-    const videoArtistId = videoRecord.artist_id || videoRecord.artist?.providerId || localVideo?.artist_id || null;
-    const videoArtistName = videoRecord.artist_name || videoRecord.artist?.name || localVideo?.artist_name || null;
-    const videoAlbumId = videoRecord.album_id || null;
-    const videoReleaseDate = videoRecord.release_date || videoRecord.releaseDate || null;
-    const artistRow = videoArtistId
-        ? db.prepare("SELECT mbid FROM ArtistMetadata WHERE id = ?").get(videoArtistId) as { mbid?: string | null } | undefined
-        : undefined;
-    const albumItem = videoAlbumId
-        ? loadAlbumProviderItem(String(videoAlbumId), localVideo?.provider || provider.id)
-        : null;
-    const albumRow = albumItem ? {
-        title: albumItem.release_group_title || albumItem.release_title || albumItem.provider_title,
-        mbid: albumItem.release_mbid,
-        mb_release_group_id: albumItem.release_group_mbid,
-    } : localVideo ? {
-        title: localVideo.album_title,
-        mbid: localVideo.album_mbid || localVideo.release_mbid,
-        mb_release_group_id: localVideo.release_group_mbid,
-    } : undefined;
-    const year = String(videoReleaseDate || "").match(/^\d{4}/)?.[0] || "";
-    const videoArtists = Array.isArray(videoRecord.artists) && videoRecord.artists.length > 0
-        ? videoRecord.artists
-        : Array.isArray(videoRecord.raw?.artists) ? videoRecord.raw.artists : [];
-    const artistMbid = artistRow?.mbid || localVideo?.artist_mbid || null;
-    const catalogArtistName = artistMbid
-        ? (db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = ?").get(artistMbid) as { name?: string } | undefined)?.name
-        : null;
-    const artistNames = videoArtists.length > 0
-        ? videoArtists.map((artist: { name?: unknown }) => artist?.name).filter((name: unknown) => String(name ?? "").trim().length > 0)
-        : [videoArtistName || catalogArtistName || "Unknown Artist"];
+export function saveVideoNfoFile(provider: string, providerId: string, outputPath: string): void {
+    const video = loadVideoForNfo(provider, providerId);
+    if (!video) throw new Error(`Video ${provider}:${providerId} is not in the catalogue`);
+    const credits = parseRecordingCredits(video.credits).filter((credit) => credit.name?.trim());
+    const artists = credits.length > 0 ? credits : [{ id: video.artist_mbid ?? undefined, name: video.artist_name ?? "Unknown Artist" }];
 
     const elements = [
         xmlElement("title", video.title),
-        xmlElement("year", year),
-        xmlElement("releasedate", videoReleaseDate),
-        ...artistNames.map((artistName: unknown) => xmlElement("artist", artistName)),
-        xmlElement("album", albumRow?.title),
-        xmlElement("musicbrainzartistid", artistRow?.mbid || localVideo?.artist_mbid),
-        xmlElement("musicbrainzalbumid", albumRow?.mbid),
-        xmlElement("musicbrainzreleasegroupid", albumRow?.mb_release_group_id),
-        xmlUniqueId("MusicBrainzArtist", artistRow?.mbid || localVideo?.artist_mbid),
-        xmlUniqueId("MusicBrainzAlbum", albumRow?.mbid),
-        xmlUniqueId("MusicBrainzReleaseGroup", albumRow?.mb_release_group_id),
-        xmlUniqueId(`${provider.id}Video`, videoId, true),
+        xmlElement("year", video.release_date?.match(/^\d{4}/)?.[0]),
+        xmlElement("premiered", video.release_date?.match(/^\d{4}-\d{2}-\d{2}/)?.[0]),
+        ...artists.map((artist) => xmlElement("artist", artist.name)),
+        xmlElement("album", video.album_title),
+        xmlElement("musicbrainzartistid", video.artist_mbid),
+        xmlElement("musicbrainzalbumid", video.release_mbid),
+        xmlElement("musicbrainzreleasegroupid", video.release_group_mbid),
+        xmlUniqueId("MusicBrainzRecording", video.recording_mbid, true),
+        xmlUniqueId("MusicBrainzArtist", video.artist_mbid),
+        xmlUniqueId("MusicBrainzAlbum", video.release_mbid),
+        xmlUniqueId("MusicBrainzReleaseGroup", video.release_group_mbid),
+        xmlUniqueId(`${provider}Video`, providerId, !video.recording_mbid),
     ].filter((element): element is string => element !== null);
 
-    const xml = `<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n<musicvideo>\n${elements.join("\n")}\n</musicvideo>\n`;
-    writeXmlFile(outputPath, xml);
+    writeXmlFile(outputPath, `<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n<musicvideo>\n${elements.join("\n")}\n</musicvideo>\n`);
     console.log(`✅ [METADATA] Video NFO saved: ${outputPath}`);
 }
 

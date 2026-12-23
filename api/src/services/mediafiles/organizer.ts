@@ -4086,7 +4086,7 @@ export class OrganizerService {
       if (metadataConfig.save_nfo) {
         const videoNfoPath = path.join(path.dirname(dest), `${path.parse(dest).name}.nfo`);
         try {
-          await saveVideoNfoFile(providerId, videoNfoPath, videoProvider);
+          saveVideoNfoFile(videoProvider, providerId, videoNfoPath);
           await this.upsertLibraryFile({
             artistId,
             libraryId: raw.libraryId,
