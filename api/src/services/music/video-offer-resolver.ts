@@ -56,48 +56,42 @@ export function isKnownProviderVideoOffer(provider: string | null | undefined, p
     return findDirectProviderVideoOffer(provider, providerId) !== null;
 }
 
+/**
+ * Provider videos of one canonical video, given by Recordings row id or MBID, best first:
+ * highest resolution, then codec, then provider priority.
+ */
+export function listVideoOffers(recordingRef: string | null | undefined): Array<ResolvedVideoOffer & { providerItemId: number }> {
+    const key = String(recordingRef ?? "").trim();
+    if (!key) return [];
+    const offers = db.prepare(`
+        SELECT item.id AS providerItemId,
+               item.provider,
+               CAST(item.provider_id AS TEXT) AS providerId,
+               item.video_quality AS quality,
+               CAST(match.recording_id AS TEXT) AS recordingId,
+               recording.mbid AS recordingMbid
+        FROM Recordings recording
+        CROSS JOIN ProviderVideoMatches match
+          ON match.recording_id = recording.id
+         AND match.match_state = 'accepted'
+        JOIN ProviderItems item
+          ON item.id = match.provider_video_item_id
+         AND item.entity_type = 'video'
+        WHERE recording.id IN (SELECT id FROM Recordings WHERE id = ? UNION SELECT id FROM Recordings WHERE mbid = ?)
+          AND ${providerItemAvailableSql("item.availability", "item.provider")}
+    `).all(key, key) as Array<ResolvedVideoOffer & { providerItemId: number }>;
+    return offers.sort(compareVideoOffersByQualityThenProvider);
+}
+
+function resolvedOffer(offer: (ResolvedVideoOffer & { providerItemId: number }) | undefined): ResolvedVideoOffer | null {
+    if (!offer) return null;
+    const { providerItemId: _providerItemId, ...resolved } = offer;
+    return resolved;
+}
+
 /** Resolve a canonical recording reference to a SPECIFIC provider's VIDEO offer, if it has one. */
 export function resolveVideoOfferForProvider(provider: string, recordingRef: string | null | undefined): ResolvedVideoOffer | null {
-    const key = String(recordingRef ?? "").trim();
-    if (!provider || !key) {
-        return null;
-    }
-    const row = db.prepare(`
-        SELECT item.provider,
-               CAST(item.provider_id AS TEXT) AS provider_id,
-               item.video_quality AS quality,
-               CAST(match.recording_id AS TEXT) AS recording_id,
-               recording.mbid AS recording_mbid
-        FROM ProviderItems item
-        JOIN ProviderVideoMatches match
-          ON match.provider_video_item_id = item.id
-         AND match.match_state = 'accepted'
-        JOIN Recordings recording ON recording.id = match.recording_id
-        WHERE item.entity_type = 'video'
-          AND item.provider = ?
-          AND (match.recording_id = ? OR recording.mbid = ?)
-          AND ${providerItemAvailableSql("item.availability", "item.provider")}
-    `).all(String(provider), key, key) as Array<{
-        provider: string;
-        provider_id: string;
-        quality: string | null;
-        recording_id: string | null;
-        recording_mbid: string | null;
-    }>;
-    if (row.length === 0) {
-        return null;
-    }
-    row.sort((a, b) => compareVideoOffersByQualityThenProvider(
-        { provider: a.provider, quality: a.quality, provider_id: a.provider_id },
-        { provider: b.provider, quality: b.quality, provider_id: b.provider_id },
-    ));
-    return {
-        provider: row[0].provider,
-        providerId: row[0].provider_id,
-        quality: row[0].quality ?? null,
-        recordingId: row[0].recording_id ?? null,
-        recordingMbid: row[0].recording_mbid ?? null,
-    };
+    return resolvedOffer(listVideoOffers(recordingRef).find((offer) => offer.provider === provider));
 }
 
 /**
@@ -205,49 +199,10 @@ export function compareVideoOffersByQualityThenProvider(
 
 /**
  * Videos dedupe across providers, so UI references are canonical Recordings
- * ids (row id or MBID) rather than provider catalog ids. Resolve one to the
- * preferred VIDEO offer: best resolution first, then provider priority.
+ * ids (row id or MBID) rather than provider catalog ids.
  */
 export function resolvePreferredVideoOffer(recordingRef: string | null | undefined): ResolvedVideoOffer | null {
-    const key = String(recordingRef ?? "").trim();
-    if (!key) {
-        return null;
-    }
-    const offers = db.prepare(`
-        SELECT item.provider,
-               CAST(item.provider_id AS TEXT) AS provider_id,
-               item.video_quality AS quality,
-               CAST(match.recording_id AS TEXT) AS recording_id,
-               recording.mbid AS recording_mbid
-        FROM ProviderItems item
-        JOIN ProviderVideoMatches match
-          ON match.provider_video_item_id = item.id
-         AND match.match_state = 'accepted'
-        JOIN Recordings recording ON recording.id = match.recording_id
-        WHERE item.entity_type = 'video'
-          AND (match.recording_id = ? OR recording.mbid = ?)
-          AND ${providerItemAvailableSql("item.availability", "item.provider")}
-    `).all(key, key) as Array<{
-        provider: string;
-        provider_id: string;
-        quality: string | null;
-        recording_id: string | null;
-        recording_mbid: string | null;
-    }>;
-    if (offers.length === 0) {
-        return null;
-    }
-    offers.sort((a, b) => compareVideoOffersByQualityThenProvider(
-        { provider: a.provider, quality: a.quality, provider_id: a.provider_id },
-        { provider: b.provider, quality: b.quality, provider_id: b.provider_id },
-    ));
-    return {
-        provider: offers[0].provider,
-        providerId: offers[0].provider_id,
-        quality: offers[0].quality ?? null,
-        recordingId: offers[0].recording_id ?? null,
-        recordingMbid: offers[0].recording_mbid ?? null,
-    };
+    return resolvedOffer(listVideoOffers(recordingRef)[0]);
 }
 
 /**

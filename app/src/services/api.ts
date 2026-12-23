@@ -1507,9 +1507,9 @@ class ApiClient {
     return parsePopularMusicContract(await this.request('/v1/discover/popular'));
   }
 
-  async getMissingEditions(params: { limit: number; offset: number; timeoutMs?: number }): Promise<MissingEditionsResponseContract> {
+  async getMissingEditions(params: { limit: number; offset: number; includeQueued: boolean; timeoutMs?: number }): Promise<MissingEditionsResponseContract> {
     return parseMissingEditionsResponseContract(await this.request(
-      `/v1/wanted/missing?limit=${params.limit}&offset=${params.offset}`,
+      `/v1/wanted/missing?limit=${params.limit}&offset=${params.offset}&includeQueued=${params.includeQueued}`,
       { timeoutMs: params.timeoutMs },
     ));
   }

@@ -297,8 +297,6 @@ export async function resolveProviderPreviewTrackForCanonicalTrack(input: {
           ON release.id = release_match.edition_id
         JOIN Albums release_group
           ON release_group.id = release.release_group_id
-        JOIN Recordings recording
-          ON recording.id = track_match.recording_id
         WHERE track_match.match_state = 'accepted'
           AND release_group.mbid = ?
           AND LOWER(provider_track.provider) = ?
@@ -310,9 +308,10 @@ export async function resolveProviderPreviewTrackForCanonicalTrack(input: {
             provider_release.availability IS NULL
             OR LOWER(CAST(provider_release.availability AS TEXT)) NOT IN ('0', 'false', 'unavailable', 'no', '')
           )
-          AND (
-            (? IS NOT NULL AND track_match.track_id = ?)
-            OR (? IS NOT NULL AND recording.mbid = ?)
+          AND track_match.id IN (
+            SELECT id FROM ProviderTrackMatches WHERE track_id = ?
+            UNION
+            SELECT id FROM ProviderTrackMatches WHERE recording_id = (SELECT id FROM Recordings WHERE mbid = ?)
           )
         ORDER BY
           CASE WHEN track_match.decision_source = 'manual' THEN 0 ELSE 1 END,
@@ -325,8 +324,6 @@ export async function resolveProviderPreviewTrackForCanonicalTrack(input: {
         releaseGroupMbid,
         provider,
         canonicalTrack.id ?? null,
-        canonicalTrack.id ?? null,
-        canonicalTrack.recording_mbid,
         canonicalTrack.recording_mbid,
     ) as Array<{
         provider_track_item_id: number;

@@ -30,6 +30,10 @@ const edition = (id: number, values: Partial<MissingEditionContract>): MissingEd
 
 function renderPage(items: MissingEditionContract[]) {
   vi.spyOn(api, "getMissingEditions").mockResolvedValue({ items, hasMore: false, nextOffset: items.length });
+  mount();
+}
+
+function mount() {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <FluentProvider theme={webLightTheme}>
@@ -71,5 +75,43 @@ it("says why each album is missing and offers a download only where that helps",
 
 it("tells you when the library is complete", async () => {
   renderPage([]);
-  expect(await screen.findByText("Nothing is missing")).toBeInTheDocument();
+  expect(await screen.findByText("Nothing needs your attention")).toBeInTheDocument();
+});
+
+it("leaves out what is in the queue until you ask for it", async () => {
+  renderPage([]);
+  await screen.findByText("Nothing needs your attention");
+  const list = vi.mocked(api.getMissingEditions);
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ includeQueued: false }));
+  list.mockResolvedValue({ items: [edition(5, { reason: "queued" })], hasMore: false, nextOffset: 1 });
+  fireEvent.click(screen.getByRole("button", { name: /filter/i }));
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Albums in the queue" }));
+  expect(await screen.findByText("Album 5")).toBeInTheDocument();
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ includeQueued: true }));
+});
+
+it("walks past pages that hold nothing", async () => {
+  vi.spyOn(api, "getMissingEditions")
+    .mockResolvedValueOnce({ items: [], hasMore: true, nextOffset: 3000 })
+    .mockResolvedValueOnce({ items: [edition(7, {})], hasMore: false, nextOffset: 3001 });
+  mount();
+  expect(await screen.findByText("Album 7")).toBeInTheDocument();
+  expect(api.getMissingEditions).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 3000 }));
+});
+
+it("says so when the page after an empty one cannot be loaded", async () => {
+  vi.spyOn(api, "getMissingEditions")
+    .mockResolvedValueOnce({ items: [], hasMore: true, nextOffset: 3000 })
+    .mockRejectedValue(new Error("Server unreachable"));
+  mount();
+  expect(await screen.findByText("Missing albums unavailable", undefined, { timeout: 5000 })).toBeInTheDocument();
+});
+
+it("does not pass the albums of one filter off as those of the other", async () => {
+  renderPage([edition(1, {})]);
+  await screen.findByText("Album 1");
+  vi.mocked(api.getMissingEditions).mockReturnValue(new Promise(() => undefined));
+  fireEvent.click(screen.getByRole("button", { name: /filter/i }));
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Albums in the queue" }));
+  await waitFor(() => expect(screen.queryByText("Album 1")).toBeNull());
 });
