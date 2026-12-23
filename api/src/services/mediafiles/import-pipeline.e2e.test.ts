@@ -524,3 +524,38 @@ test("an import files audio without lyric or supplement lookups and queues them 
     configModule.writeConfig(config);
   }
 });
+
+test("one track of an album is filed there when the service delivers it from a single", async () => {
+  const WANTED = album("wanted", "Wanted Album");
+  const SINGLE = album("single", "The Single");
+  seed(WANTED);
+  seed(SINGLE);
+  const db = dbModule.db;
+  db.prepare("DELETE FROM ProviderEditionMembers WHERE provider_edition_item_id = (SELECT id FROM ProviderItems WHERE provider_id = ? AND entity_type = 'release')").run(WANTED.providerId);
+  db.prepare("DELETE FROM ProviderItems WHERE provider_id IN (?, ?)").run(WANTED.providerId, WANTED.tracks[0].providerTrackId);
+  const [wanted] = WANTED.tracks;
+  const [delivered, other] = SINGLE.tracks;
+  const staging = stage(SINGLE);
+  fs.rmSync(path.join(staging, `${other.providerTrackId}.flac`));
+  const job = importJob(WANTED, staging);
+  Object.assign(job.payload, {
+    type: "track", providerId: delivered.providerTrackId, releaseMbid: undefined,
+    canonicalTrackMbid: wanted.trackMbid, canonicalRecordingMbid: wanted.recordingMbid,
+  });
+  const organizer = (await import("./organizer.js")).OrganizerService as any;
+  const originalFetch = organizer.fetchProviderTrack;
+  organizer.fetchProviderTrack = async () => ({ title: delivered.title, album_id: SINGLE.providerId, track_number: 1, volume_number: 1 });
+  try {
+    await importModule.DownloadedTracksImportService.process(job, { updateState: () => undefined });
+  } finally {
+    organizer.fetchProviderTrack = originalFetch;
+  }
+
+  assert.deepEqual(trackFiles(SINGLE), []);
+  const files = trackFiles(WANTED);
+  assert.deepEqual(files.map((file) => file.canonical_track_mbid), [wanted.trackMbid]);
+  assert.match(files[0].file_path, /Wanted Album/);
+  const { common } = await mm.parseFile(files[0].file_path);
+  assert.equal(common.album, "Wanted Album");
+  assert.equal(common.title, wanted.title);
+});
