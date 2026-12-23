@@ -535,8 +535,15 @@ export async function findArtistCandidatesByProviderReleaseEvidence(
         `${providerArtist.name} ${releaseEvidenceSearchTitle(album.title)}`,
         { limit: 25 },
       );
-      searchRows = [
-        ...(searchResults.releaseGroups || []).map((releaseGroup) => ({
+      // The full rows of the hosted catalogue repeat its short ones.
+      searchRows = searchResults.raw
+        ? searchResults.raw
+          .map((row) => {
+            const releaseGroup = searchRowReleaseGroup(row);
+            return releaseGroup ? { releaseGroup, artists: searchRowArtists(row) } : null;
+          })
+          .filter((row): row is { releaseGroup: MusicBrainzReleaseGroupForMatching; artists: LidarrArtist[] } => Boolean(row))
+        : (searchResults.releaseGroups || []).map((releaseGroup) => ({
           releaseGroup: {
             mbid: releaseGroup.mbid,
             title: releaseGroup.title,
@@ -555,14 +562,7 @@ export async function findArtistCandidatesByProviderReleaseEvidence(
                 Albums: [],
               }]
             : searchResults.artists,
-        })),
-        ...(searchResults.raw || [])
-          .map((row) => {
-            const releaseGroup = searchRowReleaseGroup(row);
-            return releaseGroup ? { releaseGroup, artists: searchRowArtists(row) } : null;
-          })
-          .filter((row): row is { releaseGroup: MusicBrainzReleaseGroupForMatching; artists: LidarrArtist[] } => Boolean(row)),
-      ];
+        }));
     } catch (error) {
       console.warn(`[ProviderArtistIdentityService] Release-evidence search failed for ${providerArtist.name} / ${album.title}:`, error);
       continue;
