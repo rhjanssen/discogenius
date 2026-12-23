@@ -10,22 +10,23 @@ import {
     Field,
     Input,
     Select,
-    Switch,
     Text,
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
 import {
     Dismiss24Regular,
-    QuestionCircle24Regular,
+    BracesVariable20Regular,
     Dismiss24Filled,
-    QuestionCircle24Filled,
     bundleIcon,
 } from "@fluentui/react-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
+import { SettingsFields, SettingsGroup, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { AppTooltip } from "@/components/ui/AppTooltip";
+import { useUserSettings } from "@/hooks/useUserSettings";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import type {
@@ -36,16 +37,15 @@ import type {
     PathSettingsContract,
 } from "@contracts/config";
 
-const QuestionCircle24 = bundleIcon(QuestionCircle24Filled, QuestionCircle24Regular);
 const Dismiss24 = bundleIcon(Dismiss24Filled, Dismiss24Regular);
 
-const NAMING_FIELD_KEYS = [
-    "artist_folder",
-    "album_track_path_single",
-    "album_track_path_multi",
-    "video_file",
+const NAMING_FIELDS = [
+    { key: "artist_folder", label: "Artist folder", preview: "artistFolder" },
+    { key: "album_track_path_single", label: "Album and track", preview: "standardTrack" },
+    { key: "album_track_path_multi", label: "Album and track, several discs", preview: "multiDiscTrack" },
+    { key: "video_file", label: "Music video", preview: "video" },
 ] as const;
-type NamingFieldKey = typeof NAMING_FIELD_KEYS[number];
+type NamingFieldKey = typeof NAMING_FIELDS[number]["key"];
 
 type NamingToken = {
     token: string;
@@ -186,7 +186,7 @@ const NAMING_HELP: Record<
     { title: string; description: string; tokens: NamingToken[] }
 > = {
     artist_folder: {
-        title: "Artist Folder Tokens",
+        title: "Artist folder",
         description: "Name of the artist folder under each library root.",
         tokens: [
             { section: "File Names", token: "{Artist Name}", example: "Bastille", mode: "replace" },
@@ -198,7 +198,7 @@ const NAMING_HELP: Record<
         ],
     },
     album_track_path_single: {
-        title: "Single-volume Track Format Tokens",
+        title: "Album and track",
         description: "Path under the artist folder for tracks on single-disc albums (album folder + filename, without extension).",
         tokens: [
             { section: "File Names", token: "{Edition Title} ({Release Year})/{track:00} - {Track Title}", example: "Bad Blood (2013)/01 - Pompeii", mode: "replace" },
@@ -220,7 +220,7 @@ const NAMING_HELP: Record<
         ],
     },
     album_track_path_multi: {
-        title: "Multi-volume Track Format Tokens",
+        title: "Album and track, several discs",
         description: "Path under the artist folder for multi-disc albums (album folder, optional disc folder, and track filename).",
         tokens: [
             { section: "File Names", token: "{Edition Title} ({Release Year})/{medium:0}{track:00} - {Track Title}", example: "Bad Blood (2013)/201 - Pompeii", mode: "replace" },
@@ -241,7 +241,7 @@ const NAMING_HELP: Record<
         ],
     },
     video_file: {
-        title: "Music Video File Tokens",
+        title: "Music video",
         description: "Filename for music videos (without extension). Include {Video Type} (e.g. -video, -live, -lyrics) so media servers can classify extras.",
         tokens: [
             { section: "File Names", token: "{Video Title}{Video Type} {{Provider Name}-{Provider VideoId}}", example: "Pompeii-video {TIDAL-12345}", mode: "replace" },
@@ -273,114 +273,7 @@ const MEDIA = {
     mobile: "@media (max-width: 640px)",
 };
 
-const MODAL_LAYOUT = {
-    rowPadding: {
-        base: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-        mobile: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-    },
-};
-
 const useStyles = makeStyles({
-    section: {
-        display: "flex",
-        width: "100%",
-        minWidth: 0,
-        marginBottom: tokens.spacingVerticalNone,
-        flexDirection: "column",
-        gap: tokens.spacingVerticalS,
-    },
-    fieldRow: {
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "stretch",
-        gap: tokens.spacingVerticalS,
-        padding: MODAL_LAYOUT.rowPadding.base,
-        borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        minWidth: 0,
-        "&:last-child": {
-            borderBottom: "none",
-        },
-        [MEDIA.mobile]: {
-            padding: MODAL_LAYOUT.rowPadding.mobile,
-        },
-    },
-    rowInline: {
-        display: "flex",
-        alignItems: "flex-start",
-        justifyContent: "space-between",
-        gap: tokens.spacingHorizontalM,
-        padding: MODAL_LAYOUT.rowPadding.base,
-        borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        minWidth: 0,
-        "&:last-child": {
-            borderBottom: "none",
-        },
-        [MEDIA.mobile]: {
-            padding: MODAL_LAYOUT.rowPadding.mobile,
-            columnGap: tokens.spacingHorizontalS,
-        },
-    },
-    rowContent: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalXXS,
-        flex: "1 1 auto",
-        minWidth: 0,
-    },
-    labelWithHelp: {
-        display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalXXS,
-        minHeight: "32px",
-        minWidth: 0,
-    },
-    templateControl: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalXXS,
-        width: "100%",
-        minWidth: 0,
-    },
-    templateHelpButton: {
-        flexShrink: 0,
-        minWidth: "32px",
-        minHeight: "32px",
-        [MEDIA.mobile]: {
-            minWidth: "36px",
-            minHeight: "36px",
-        },
-    },
-    templatePreview: {
-        color: tokens.colorNeutralForeground2,
-        overflowWrap: "anywhere",
-    },
-    templateError: {
-        color: tokens.colorPaletteRedForeground1,
-    },
-    namingRow: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalS,
-        padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
-        borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        minWidth: 0,
-        "&:last-child": {
-            borderBottom: "none",
-        },
-        [MEDIA.mobile]: {
-            padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-        },
-    },
-    pathInput: {
-        width: "100%",
-        minWidth: 0,
-        maxWidth: "100%",
-    },
-    templateInput: {
-        width: "100%",
-        minWidth: 0,
-        maxWidth: "100%",
-    },
     mutedText: {
         color: tokens.colorNeutralForeground2,
     },
@@ -504,28 +397,25 @@ const useStyles = makeStyles({
     },
 });
 
-const LIBRARY_PATH_FIELDS: Array<{ key: LibraryPathKey; label: string; description: string }> = [
-    { key: "music_path", label: "Music Library Path", description: "Standard stereo music library" },
-    { key: "spatial_path", label: "Spatial Library Path", description: "Spatial and surround music library" },
-    { key: "video_path", label: "Video Library Path", description: "Music videos library" },
+const LIBRARY_PATH_FIELDS: Array<{ key: LibraryPathKey; label: string }> = [
+    { key: "music_path", label: "Music" },
+    { key: "spatial_path", label: "Spatial audio (Dolby Atmos)" },
+    { key: "video_path", label: "Music videos" },
 ];
 
-const LibraryPathRow = ({
+const LibraryPathField = ({
     label,
-    description,
     savedValue,
     envOverride,
     error,
     onCommit,
 }: {
     label: string;
-    description: string;
     savedValue: string;
     envOverride: LibraryPathEnvOverrideContract | undefined;
     error: string | undefined;
     onCommit: (value: string) => void | Promise<void>;
 }) => {
-    const styles = useStyles();
     const [draft, setDraft] = useState(savedValue);
     useEffect(() => setDraft(savedValue), [savedValue]);
     const commit = () => {
@@ -533,27 +423,20 @@ const LibraryPathRow = ({
     };
 
     return (
-        <div className={styles.fieldRow}>
-            <div className={styles.rowContent}>
-                <Text weight="semibold">{label}</Text>
-                <Text size={200} className={styles.mutedText}>{description}</Text>
-            </div>
-            <Field
-                validationMessage={error}
-                validationState={error ? "error" : "none"}
-                hint={envOverride ? `Set by the ${envOverride.variable} environment variable.` : undefined}
-            >
-                <Input
-                    aria-label={label}
-                    value={envOverride ? envOverride.effective_path : draft}
-                    readOnly={Boolean(envOverride)}
-                    onChange={(_, data) => setDraft(data.value)}
-                    onBlur={commit}
-                    onKeyDown={(event) => { if (event.key === "Enter") commit(); }}
-                    className={styles.pathInput}
-                />
-            </Field>
-        </div>
+        <Field
+            label={label}
+            validationMessage={error}
+            validationState={error ? "error" : "none"}
+            hint={envOverride ? `Set by the ${envOverride.variable} environment variable.` : undefined}
+        >
+            <Input
+                value={envOverride ? envOverride.effective_path : draft}
+                readOnly={Boolean(envOverride)}
+                onChange={(_, data) => setDraft(data.value)}
+                onBlur={commit}
+                onKeyDown={(event) => { if (event.key === "Enter") commit(); }}
+            />
+        </Field>
     );
 };
 
@@ -626,7 +509,7 @@ export const NamingSettingsSection = ({
     useEffect(() => () => {
         const { localNaming: local, namingSettings: saved, updateNamingSettings: save } = uncommittedRef.current;
         if (!saved) return;
-        const dirty = NAMING_FIELD_KEYS.filter((key) => local[key] !== undefined && local[key] !== saved[key]);
+        const dirty = NAMING_FIELDS.map(({ key }) => key).filter((key) => local[key] !== undefined && local[key] !== saved[key]);
         if (dirty.length > 0) {
             void save(Object.fromEntries(dirty.map((key) => [key, local[key]])));
         }
@@ -758,19 +641,6 @@ export const NamingSettingsSection = ({
         return groups;
     })();
 
-    const namingExamples = namingPreviewResponse?.preview ? (() => {
-        const artistFolder = namingPreviewResponse.preview.artistFolder;
-        const trackPathSingle = namingPreviewResponse.preview.standardTrack;
-        const trackPathMulti = namingPreviewResponse.preview.multiDiscTrack;
-        const videoFile = namingPreviewResponse.preview.video;
-        return {
-            artistFolder,
-            videoFile,
-            trackPathSingle,
-            trackPathMulti,
-        };
-    })() : null;
-
     const getNamingFieldErrors = (field: NamingFieldKey): string[] => {
         const result = namingPreviewResponse?.validation?.[field];
         return Array.isArray(result?.errors) ? result.errors : [];
@@ -787,198 +657,69 @@ export const NamingSettingsSection = ({
         <SettingsSection
             id="media-management"
             title="Media Management"
-            description="Library roots, folder layout, and naming templates for organized files."
-            className={styles.section}
+            description="Where your music lives, and how folders and files are named."
         >
-            <SettingsCard>
-                {LIBRARY_PATH_FIELDS.map(({ key, label, description }) => (
-                    <LibraryPathRow
-                        key={key}
-                        label={label}
-                        description={description}
-                        savedValue={pathSettings?.[key] ?? ""}
-                        envOverride={pathSettings?.env_overrides[key]}
-                        error={pathErrors[key]}
-                        onCommit={(value) => updatePathSettings({ [key]: value })}
+            <SettingsGroup title="Folders">
+                <SettingsCard>
+                    <SettingsFields>
+                        {LIBRARY_PATH_FIELDS.map(({ key, label }) => (
+                            <LibraryPathField
+                                key={key}
+                                label={label}
+                                savedValue={pathSettings?.[key] ?? ""}
+                                envOverride={pathSettings?.env_overrides[key]}
+                                error={pathErrors[key]}
+                                onCommit={(value) => updatePathSettings({ [key]: value })}
+                            />
+                        ))}
+                    </SettingsFields>
+                    <SettingsToggle
+                        title="Create empty artist folders"
+                        description="Make a folder for every artist you follow, also before anything is downloaded."
+                        checked={pathSettings?.create_empty_artist_folders === true}
+                        onChange={(create_empty_artist_folders) => void updatePathSettings({ create_empty_artist_folders })}
                     />
-                ))}
-                <div className={styles.rowInline}>
-                    <div className={styles.rowContent}>
-                        <Text weight="semibold">Create Empty Artist Folders</Text>
-                        <Text size={200} className={styles.mutedText}>
-                            Create a folder for every monitored artist, even before anything is downloaded.
-                        </Text>
-                    </div>
-                    <Switch
-                        aria-label="Create Empty Artist Folders"
-                        checked={Boolean(pathSettings?.create_empty_artist_folders)}
-                        onChange={(_, data) => updatePathSettings({ create_empty_artist_folders: data.checked })}
-                    />
-                </div>
-            </SettingsCard>
+                </SettingsCard>
+            </SettingsGroup>
 
-            <SettingsCard>
-                <div className={styles.namingRow}>
-                    <div className={styles.rowContent}>
-                        <div className={styles.labelWithHelp}>
-                            <Text weight="semibold">Artist Folder</Text>
-                            <AppTooltip content="Show tokens" relationship="label">
-                                <Button
-                                    appearance="subtle"
-                                    icon={<QuestionCircle24 />}
-                                    className={styles.templateHelpButton}
-                                    onClick={() => setNamingHelpField("artist_folder")}
-                                    aria-label="Artist folder naming tokens"
+            <SettingsGroup title="Names" description="How Discogenius names folders and files. File extensions are added by themselves.">
+                <SettingsCard>
+                    {NAMING_FIELDS.map(({ key, label, preview }) => (
+                        <SettingsFields key={key}>
+                            <Field
+                                label={label}
+                                hint={<>Example: <span className={styles.tokenCode}>{namingPreviewResponse?.preview?.[preview] ?? "—"}</span></>}
+                                validationState={getNamingFieldErrors(key).length > 0 ? "error" : "none"}
+                                validationMessage={getNamingFieldErrors(key).join(" ") || undefined}
+                            >
+                                <Input
+                                    aria-label={label}
+                                    ref={setNamingInputRef(key)}
+                                    value={localNaming?.[key] ?? ""}
+                                    onChange={(_, data) => handleNamingChange(key, data.value)}
+                                    onFocus={() => captureNamingSelection(key)}
+                                    onSelect={() => captureNamingSelection(key)}
+                                    onKeyUp={() => captureNamingSelection(key)}
+                                    onBlur={() => handleNamingCommit(key)}
+                                    onKeyDown={(e) => { if (e.key === "Enter") handleNamingCommit(key); }}
+                                    disabled={!namingSettings}
+                                    contentAfter={(
+                                        <AppTooltip content="Insert a part of the name" relationship="label">
+                                            <Button
+                                                appearance="transparent"
+                                                size="small"
+                                                icon={<BracesVariable20Regular />}
+                                                onClick={() => setNamingHelpField(key)}
+                                                aria-label={`Insert a part of the ${label.toLowerCase()} name`}
+                                            />
+                                        </AppTooltip>
+                                    )}
                                 />
-                            </AppTooltip>
-                        </div>
-                        <Text size={200} className={styles.mutedText}>
-                            Template for artist folder name
-                        </Text>
-                    </div>
-                    <div className={styles.templateControl}>
-                        <Input
-                            aria-label="Artist Folder"
-                            ref={setNamingInputRef("artist_folder")}
-                            value={localNaming?.artist_folder ?? ""}
-                            onChange={(_, data) => handleNamingChange("artist_folder", data.value)}
-                            onFocus={() => captureNamingSelection("artist_folder")}
-                            onSelect={() => captureNamingSelection("artist_folder")}
-                            onKeyUp={() => captureNamingSelection("artist_folder")}
-                            onBlur={() => handleNamingCommit("artist_folder")}
-                            onKeyDown={(e) => { if (e.key === "Enter") handleNamingCommit("artist_folder"); }}
-                            className={styles.templateInput}
-                            disabled={!namingSettings}
-                        />
-                        <Caption1 className={styles.templatePreview}>
-                            Example: <span className={styles.tokenCode}>{namingExamples?.artistFolder ?? "—"}</span>
-                        </Caption1>
-                        {getNamingFieldErrors("artist_folder").map((error) => (
-                            <Caption1 key={error} className={styles.templateError}>{error}</Caption1>
-                        ))}
-                    </div>
-                </div>
-                <div className={styles.namingRow}>
-                    <div className={styles.rowContent}>
-                        <div className={styles.labelWithHelp}>
-                            <Text weight="semibold">Single-volume Album Track Path</Text>
-                            <AppTooltip content="Show tokens" relationship="label">
-                                <Button
-                                    appearance="subtle"
-                                    icon={<QuestionCircle24 />}
-                                    className={styles.templateHelpButton}
-                                    onClick={() => setNamingHelpField("album_track_path_single")}
-                                    aria-label="Single-volume album track path naming tokens"
-                                />
-                            </AppTooltip>
-                        </div>
-                        <Text size={200} className={styles.mutedText}>
-                            Album folder + track filename (without extension)
-                        </Text>
-                    </div>
-                    <div className={styles.templateControl}>
-                        <Input
-                            aria-label="Single-volume Album Track Path"
-                            ref={setNamingInputRef("album_track_path_single")}
-                            value={localNaming?.album_track_path_single ?? ""}
-                            onChange={(_, data) => handleNamingChange("album_track_path_single", data.value)}
-                            onFocus={() => captureNamingSelection("album_track_path_single")}
-                            onSelect={() => captureNamingSelection("album_track_path_single")}
-                            onKeyUp={() => captureNamingSelection("album_track_path_single")}
-                            onBlur={() => handleNamingCommit("album_track_path_single")}
-                            onKeyDown={(e) => { if (e.key === "Enter") handleNamingCommit("album_track_path_single"); }}
-                            className={styles.templateInput}
-                            disabled={!namingSettings}
-                        />
-                        <Caption1 className={styles.templatePreview}>
-                            Single Track: <span className={styles.tokenCode}>{namingExamples?.trackPathSingle ?? "—"}</span>
-                        </Caption1>
-                        {getNamingFieldErrors("album_track_path_single").map((error) => (
-                            <Caption1 key={error} className={styles.templateError}>{error}</Caption1>
-                        ))}
-                    </div>
-                </div>
-                <div className={styles.namingRow}>
-                    <div className={styles.rowContent}>
-                        <div className={styles.labelWithHelp}>
-                            <Text weight="semibold">Multi-volume Album Track Path</Text>
-                            <AppTooltip content="Show tokens" relationship="label">
-                                <Button
-                                    appearance="subtle"
-                                    icon={<QuestionCircle24 />}
-                                    className={styles.templateHelpButton}
-                                    onClick={() => setNamingHelpField("album_track_path_multi")}
-                                    aria-label="Multi-volume album track path naming tokens"
-                                />
-                            </AppTooltip>
-                        </div>
-                        <Text size={200} className={styles.mutedText}>
-                            Album folder + optional disc folder + track filename (without extension)
-                        </Text>
-                    </div>
-                    <div className={styles.templateControl}>
-                        <Input
-                            aria-label="Multi-volume Album Track Path"
-                            ref={setNamingInputRef("album_track_path_multi")}
-                            value={localNaming?.album_track_path_multi ?? ""}
-                            onChange={(_, data) => handleNamingChange("album_track_path_multi", data.value)}
-                            onFocus={() => captureNamingSelection("album_track_path_multi")}
-                            onSelect={() => captureNamingSelection("album_track_path_multi")}
-                            onKeyUp={() => captureNamingSelection("album_track_path_multi")}
-                            onBlur={() => handleNamingCommit("album_track_path_multi")}
-                            onKeyDown={(e) => { if (e.key === "Enter") handleNamingCommit("album_track_path_multi"); }}
-                            className={styles.templateInput}
-                            disabled={!namingSettings}
-                        />
-                        <Caption1 className={styles.templatePreview}>
-                            Multi Disc Track: <span className={styles.tokenCode}>{namingExamples?.trackPathMulti ?? "—"}</span>
-                        </Caption1>
-                        {getNamingFieldErrors("album_track_path_multi").map((error) => (
-                            <Caption1 key={error} className={styles.templateError}>{error}</Caption1>
-                        ))}
-                    </div>
-                </div>
-                <div className={styles.namingRow}>
-                    <div className={styles.rowContent}>
-                        <div className={styles.labelWithHelp}>
-                            <Text weight="semibold">Video File</Text>
-                            <AppTooltip content="Show tokens" relationship="label">
-                                <Button
-                                    appearance="subtle"
-                                    icon={<QuestionCircle24 />}
-                                    className={styles.templateHelpButton}
-                                    onClick={() => setNamingHelpField("video_file")}
-                                    aria-label="Video file naming tokens"
-                                />
-                            </AppTooltip>
-                        </div>
-                        <Text size={200} className={styles.mutedText}>
-                            Video filename (without extension)
-                        </Text>
-                    </div>
-                    <div className={styles.templateControl}>
-                        <Input
-                            aria-label="Video File"
-                            ref={setNamingInputRef("video_file")}
-                            value={localNaming?.video_file ?? ""}
-                            onChange={(_, data) => handleNamingChange("video_file", data.value)}
-                            onFocus={() => captureNamingSelection("video_file")}
-                            onSelect={() => captureNamingSelection("video_file")}
-                            onKeyUp={() => captureNamingSelection("video_file")}
-                            onBlur={() => handleNamingCommit("video_file")}
-                            onKeyDown={(e) => { if (e.key === "Enter") handleNamingCommit("video_file"); }}
-                            className={styles.templateInput}
-                            disabled={!namingSettings}
-                        />
-                        <Caption1 className={styles.templatePreview}>
-                            Example: <span className={styles.tokenCode}>{namingExamples?.videoFile ?? "—"}</span>
-                        </Caption1>
-                        {getNamingFieldErrors("video_file").map((error) => (
-                            <Caption1 key={error} className={styles.templateError}>{error}</Caption1>
-                        ))}
-                    </div>
-                </div>
-            </SettingsCard>
+                            </Field>
+                        </SettingsFields>
+                    ))}
+                </SettingsCard>
+            </SettingsGroup>
 
             <Dialog
                 open={Boolean(namingHelpMeta)}
@@ -1079,4 +820,19 @@ export const NamingSettingsSection = ({
     );
 };
 
-export default NamingSettingsSection;
+export function MediaManagementSettingsSection() {
+    const { query, pathSettings, pathErrors, updatePathSettings, namingSettings, updateNamingSettings } = useUserSettings();
+    return (
+        <SettingsLoaded queries={[query]}>
+            {() => (
+                <NamingSettingsSection
+                    pathSettings={pathSettings}
+                    pathErrors={pathErrors}
+                    updatePathSettings={updatePathSettings}
+                    namingSettings={namingSettings}
+                    updateNamingSettings={updateNamingSettings}
+                />
+            )}
+        </SettingsLoaded>
+    );
+}

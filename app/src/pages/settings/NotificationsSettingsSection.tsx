@@ -1,9 +1,10 @@
 import { useRef } from "react";
-import { Button, Field, Select, Spinner, Switch, Text, makeStyles, tokens } from "@fluentui/react-components";
+import { Button, Field, Select, Spinner, makeStyles } from "@fluentui/react-components";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NotificationsConfigContract, NotificationsConfigUpdateContract, PushService } from "@contracts/config";
 import { SavedField } from "@/components/settings/SavedField";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
@@ -23,15 +24,6 @@ const SERVICES: Record<PushService, { name: string; address: string; hint: strin
 };
 
 const useStyles = makeStyles({
-    enable: { width: "100%", justifyContent: "space-between" },
-    description: { display: "block", color: tokens.colorNeutralForeground2 },
-    fields: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalM,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM}`,
-        borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    },
     test: { justifyItems: "start" },
 });
 
@@ -80,20 +72,14 @@ export function NotificationsSettingsSection() {
                 <ErrorState title="Notification settings unavailable" actions={<Button onClick={() => void refetch()}>Retry</Button>} />
             ) : config ? (
                 <SettingsCard>
-                    <Switch
-                        className={styles.enable}
-                        labelPosition="before"
+                    <SettingsToggle
+                        title="Send messages"
+                        description="When a streaming service needs you to sign in again, and every week what was added. The weekly summary has its own schedule under Tasks."
                         checked={config.enabled}
-                        onChange={(_, data) => save({ enabled: data.checked })}
-                        label={(
-                            <>
-                                <Text weight="semibold">Send messages</Text>
-                                <Text size={200} className={styles.description}>When a streaming service needs you to sign in again, and every week what was added. The weekly summary has its own schedule under Tasks.</Text>
-                            </>
-                        )}
+                        onChange={(enabled) => save({ enabled })}
                     />
                     {config.enabled ? (
-                        <div className={styles.fields}>
+                        <SettingsFields>
                             <Field label="Service">
                                 {/* An address and token belong to one service. */}
                                 <Select value={config.service} onChange={(_, data) => save({ service: data.value as PushService, url: "", token: "" })}>
@@ -129,7 +115,7 @@ export function NotificationsSettingsSection() {
                                     Send a test message
                                 </Button>
                             </Field>
-                        </div>
+                        </SettingsFields>
                     ) : null}
                 </SettingsCard>
             ) : null}

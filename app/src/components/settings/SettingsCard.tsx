@@ -1,10 +1,9 @@
-import { Card, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { Card, makeStyles, tokens } from "@fluentui/react-components";
 import type { ReactNode } from "react";
 import { cardSurfaceStyles } from "@/theme/materials";
 
 interface SettingsCardProps {
     children: ReactNode;
-    className?: string;
 }
 
 const useStyles = makeStyles({
@@ -22,10 +21,10 @@ const useStyles = makeStyles({
 /**
  * Fluent Card shell for settings groups: a translucent WinUI card.
  */
-export const SettingsCard = ({ children, className }: SettingsCardProps) => {
+export const SettingsCard = ({ children }: SettingsCardProps) => {
     const styles = useStyles();
     return (
-        <Card appearance="filled-alternative" className={mergeClasses(styles.card, className)}>
+        <Card appearance="filled-alternative" className={styles.card}>
             {children}
         </Card>
     );

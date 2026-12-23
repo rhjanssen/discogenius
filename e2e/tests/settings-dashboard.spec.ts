@@ -3,124 +3,55 @@ import { expect, test } from '@playwright/test';
 const baseURL = process.env.BASE_URL || `http://127.0.0.1:${process.env.E2E_PORT || '3737'}`;
 
 const SETTINGS_SECTIONS = [
-  'Media Management',
-  'Metadata',
-  'Metadata Source',
-  'Audio',
-  'Music Videos',
-  'Filters',
-  'Monitoring',
-  'Providers',
-  'Media Servers',
-  'Notifications',
-  'Appearance',
-  'About',
+  ['media-management', 'Media Management'],
+  ['metadata', 'Metadata'],
+  ['metadata-source', 'Metadata Source'],
+  ['audio-quality', 'Audio'],
+  ['music-videos', 'Music Videos'],
+  ['curation', 'Filters'],
+  ['monitoring', 'Monitoring'],
+  ['streaming-providers', 'Providers'],
+  ['media-servers', 'Media Servers'],
+  ['notifications', 'Notifications'],
+  ['appearance', 'Appearance'],
+  ['about', 'About'],
 ] as const;
 
-// Single-scroll (VS Code-style) settings: every section is always rendered; the
-// nav scroll-spies. Clicking a navigation item or mobile menu item scrolls to it.
-async function selectSettingsCategory(page: import('@playwright/test').Page, label: string) {
-  // Settings renders a loading state before either responsive navigation is
-  // usable. Wait for the layout instead of treating "not visible yet" as the
-  // mobile breakpoint and clicking its permanently hidden desktop counterpart.
-  await expect(page.getByTestId('settings-layout')).toBeVisible();
-  const desktopNav = page.getByTestId('settings-category-nav');
-  if (await desktopNav.isVisible().catch(() => false)) {
-    const desktopItem = desktopNav.getByRole('button', { name: label, exact: true });
-    await desktopItem.scrollIntoViewIfNeeded();
-    await desktopItem.click();
-    return;
-  }
-
-  const menuButton = page.getByTestId('settings-category-menu');
-  await menuButton.click();
-  await page.getByRole('menuitem', { name: label, exact: true }).click();
-}
-
 test.describe('Settings page', () => {
-  test.beforeEach(async ({ page }) => {
+  test('desktop: every category opens beside the list, without moving the page', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${baseURL}/settings`, { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-  });
+    const nav = page.getByRole('navigation', { name: 'Settings sections' });
+    await expect(page.getByRole('heading', { name: 'Media Management', level: 2 })).toBeVisible();
+    const top = (await nav.boundingBox())!.y;
 
-  test('renders settings category navigation', async ({ page }) => {
-    await expect(page.locator('main')).toBeVisible();
-    await expect(page.getByRole('main').getByText('Settings', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('settings-layout')).toBeVisible();
-    await expect(page.getByTestId('settings-sections')).toBeVisible();
-
-    // Default focus: Media Management (first section).
-    await expect(page.locator('#media-management')).toBeVisible();
-
-    // Desktop navigation or mobile category menu must expose all categories.
-    const desktopNav = page.getByTestId('settings-category-nav');
-    if (await desktopNav.isVisible().catch(() => false)) {
-      for (const label of SETTINGS_SECTIONS) {
-        await expect(desktopNav.getByRole('button', { name: label, exact: true })).toBeVisible();
-      }
-    } else {
-      await expect(page.getByTestId('settings-category-menu')).toBeVisible();
+    for (const [id, label] of SETTINGS_SECTIONS) {
+      await nav.getByRole('link', { name: label, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/settings/${id}$`));
+      await expect(page.locator('main section')).toHaveCount(1);
+      await expect(page.locator(`#${id}`).getByRole('heading', { name: label, level: 2 })).toBeVisible();
+      expect((await nav.boundingBox())!.y, label).toBe(top);
+      expect(await page.evaluate(() => window.scrollY), label).toBe(0);
     }
   });
 
-  test('category navigation scrolls to settings sections', async ({ page }) => {
-    await expect(page.locator('main')).toBeVisible();
-
-    await selectSettingsCategory(page, 'Providers');
-    await expect(page.locator('#streaming-providers').getByText('Providers', { exact: true })).toBeVisible();
-
-    await selectSettingsCategory(page, 'Metadata Source');
-    await expect(page.locator('#metadata-source')).toBeVisible();
-
-    await selectSettingsCategory(page, 'Metadata');
-    await expect(page.locator('#metadata')).toBeVisible();
-
-    await selectSettingsCategory(page, 'Audio');
-    await expect(page.locator('#audio-quality')).toBeVisible();
-
-    await selectSettingsCategory(page, 'Music Videos');
-    await expect(page.locator('#music-videos')).toBeVisible();
-
-    await selectSettingsCategory(page, 'Filters');
-    await expect(page.locator('#curation').getByText('Filters', { exact: true })).toBeVisible();
-
-    await selectSettingsCategory(page, 'Monitoring');
-    await expect(page.locator('#monitoring').getByText('Monitoring', { exact: true })).toBeVisible();
-
-    await selectSettingsCategory(page, 'Appearance');
-    await expect(page.locator('#appearance').getByText('Appearance', { exact: true })).toBeVisible();
-
-    await selectSettingsCategory(page, 'About');
-    await expect(page.locator('#about').getByText('About', { exact: true })).toBeVisible();
-  });
-
-  test('uses section navigation beside settings on desktop', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(page.locator('main')).toBeVisible();
-
-    const layout = await page.getByTestId('settings-layout').evaluate((element) => {
-      const styles = window.getComputedStyle(element);
-      return {
-        display: styles.display,
-        flexDirection: styles.flexDirection,
-      };
-    });
-
-    expect(layout.display).toBe('flex');
-    expect(layout.flexDirection).toBe('row');
-    await expect(page.getByTestId('settings-category-nav')).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
+  test('phone: a list of categories, and one page per category with a way back', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${baseURL}/settings`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main section')).toHaveCount(0);
+    await page.getByRole('link', { name: 'Media Servers', exact: true }).click();
+    await expect(page.locator('#media-servers')).toBeVisible();
+    await page.getByRole('main').getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByRole('link', { name: 'Audio', exact: true })).toBeVisible();
   });
 
   test('theme selector works', async ({ page }) => {
-    await expect(page.locator('main')).toBeVisible();
-
-    await selectSettingsCategory(page, 'Appearance');
-    const appearanceHeading = page.locator('#appearance').getByText('Appearance', { exact: true });
-    await expect(appearanceHeading).toBeVisible();
+    await page.goto(`${baseURL}/settings/appearance`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('radio', { name: /light/i })).toBeVisible();
-    await expect(page.getByRole('radio', { name: /dark/i })).toBeVisible();
     await expect(page.getByRole('radio', { name: /system/i })).toBeVisible();
+    await page.getByRole('radio', { name: /dark/i }).click();
+    await expect(page.locator('html')).toHaveClass(/dark/);
   });
 });
 
@@ -144,18 +75,11 @@ test('settings about section shows current and latest version status', async ({ 
     });
   });
 
-  await page.goto(`${baseURL}/settings`, { waitUntil: 'domcontentloaded' });
-  await expect(page).not.toHaveURL(/\/auth(?:$|\?)/);
-
-  await selectSettingsCategory(page, 'About');
-  const aboutHeading = page.locator('#about').getByText('About', { exact: true });
-  await expect(aboutHeading).toBeVisible();
-
-  await expect(page.locator('#about').getByText(/Current Version/i)).toBeVisible();
-  await expect(page.locator('#about').getByText(/Latest Version/i)).toBeVisible();
-  await expect(page.locator('#about').getByText(/Update Status/i)).toBeVisible();
-  await expect(page.locator('#about').getByText('v1.0.4', { exact: true })).toBeVisible();
-  await expect(page.locator('#about').getByText('v1.0.5', { exact: true })).toBeVisible();
-  await expect(page.locator('#about').getByText('Update available', { exact: true })).toBeVisible();
-  await expect(page.locator('#about').getByRole('link', { name: /open latest release notes/i })).toBeVisible();
+  await page.goto(`${baseURL}/settings/about`, { waitUntil: 'domcontentloaded' });
+  const about = page.locator('#about');
+  await expect(about.getByRole('heading', { name: 'About' })).toBeVisible();
+  await expect(about.getByText('v1.0.4', { exact: true })).toBeVisible();
+  await expect(about.getByText('v1.0.5', { exact: true })).toBeVisible();
+  await expect(about.getByText('Update available', { exact: true })).toBeVisible();
+  await expect(about.getByRole('link', { name: "What's new" })).toHaveAttribute('href', /v1\.0\.5$/);
 });

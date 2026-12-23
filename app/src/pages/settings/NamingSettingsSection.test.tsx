@@ -35,7 +35,7 @@ function renderSection(updateNamingSettings = vi.fn()) {
 describe("NamingSettingsSection uncommitted edits", () => {
   it("saves a blurred edit even while the preview is still pending", () => {
     const { updateNamingSettings } = renderSection();
-    const input = screen.getByRole("textbox", { name: "Artist Folder" });
+    const input = screen.getByRole("textbox", { name: "Artist folder" });
     fireEvent.change(input, { target: { value: "{Artist Name}" } });
     fireEvent.blur(input);
     expect(updateNamingSettings).toHaveBeenCalledWith({ artist_folder: "{Artist Name}" });
@@ -43,7 +43,7 @@ describe("NamingSettingsSection uncommitted edits", () => {
 
   it("sends an edit that was never blurred when Settings unmounts", () => {
     const { updateNamingSettings, unmount } = renderSection();
-    fireEvent.change(screen.getByRole("textbox", { name: "Artist Folder" }), { target: { value: "{Artist Name}" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Artist folder" }), { target: { value: "{Artist Name}" } });
     expect(updateNamingSettings).not.toHaveBeenCalled();
     unmount();
     expect(updateNamingSettings).toHaveBeenCalledWith({ artist_folder: "{Artist Name}" });
@@ -84,16 +84,16 @@ describe("NamingSettingsSection library paths", () => {
 
   it("shows an environment override as the read-only effective path and names the variable", () => {
     renderPaths();
-    const video = screen.getByRole("textbox", { name: "Video Library Path" });
+    const video = screen.getByRole("textbox", { name: "Music videos" });
     expect(video).toHaveValue("/mnt/videos");
     expect(video).toHaveAttribute("readonly");
     expect(screen.getByText("Set by the VIDEO_PATH environment variable.")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Music Library Path" })).not.toHaveAttribute("readonly");
+    expect(screen.getByRole("textbox", { name: "Music" })).not.toHaveAttribute("readonly");
   });
 
   it("saves a path on blur, not on every keystroke, and shows a refused path on its field", () => {
     const updatePathSettings = renderPaths({ music_path: "music_path must be an absolute path" });
-    const music = screen.getByRole("textbox", { name: "Music Library Path" });
+    const music = screen.getByRole("textbox", { name: "Music" });
     fireEvent.change(music, { target: { value: "/data/music" } });
     expect(updatePathSettings).not.toHaveBeenCalled();
     fireEvent.blur(music);

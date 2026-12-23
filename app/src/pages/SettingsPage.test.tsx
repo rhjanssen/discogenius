@@ -1,0 +1,97 @@
+import axe from "axe-core";
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import { api } from "@/services/api";
+import SettingsPage from "./SettingsPage";
+
+vi.mock("@/providers/themeContext", () => ({ useTheme: () => ({ theme: "system", setTheme: vi.fn() }) }));
+vi.mock("@/hooks/useGlobalEvents", () => ({ useGlobalEvents: () => null }));
+vi.mock("@/providers/appAuthContext", () => ({ useAppAuth: () => ({ isAuthActive: false, signOut: vi.fn() }) }));
+
+const monitoring = { enabled: true, monitorNewArtists: false, removeUnmonitoredFiles: false, recycleBinDays: 7, removeStrayFiles: false };
+
+function renderSettings(path: string) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <FluentProvider theme={webLightTheme}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes><Route path="/settings/:section?" element={<SettingsPage />} /></Routes>
+        </MemoryRouter>
+      </FluentProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(api, "getQualityConfig").mockResolvedValue({ audio_quality: "max" } as never);
+  vi.spyOn(api, "getMetadataConfig").mockResolvedValue({} as never);
+  vi.spyOn(api, "getPathConfig").mockResolvedValue({ env_overrides: {} } as never);
+  vi.spyOn(api, "getNamingConfig").mockResolvedValue({} as never);
+});
+
+it("asks the server only for what the open category edits", async () => {
+  const providers = vi.spyOn(api, "getStreamingProviders").mockReturnValue(new Promise(() => undefined));
+  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: monitoring });
+  renderSettings("/settings/monitoring");
+  expect(await screen.findByRole("heading", { name: "Monitoring" })).toBeInTheDocument();
+  expect(providers).not.toHaveBeenCalled();
+});
+
+it("shows an error with Retry instead of made-up values when settings cannot be read", async () => {
+  const load = vi.spyOn(api, "getMonitoringStatus").mockRejectedValue(new Error("Server unreachable"));
+  renderSettings("/settings/monitoring");
+  expect(await screen.findByText("Settings unavailable")).toBeInTheDocument();
+  expect(screen.queryByRole("switch")).toBeNull();
+  load.mockResolvedValue({ running: true, checking: false, config: monitoring });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect((await screen.findAllByRole("switch")).length).toBeGreaterThan(0);
+});
+
+it("puts a switch back when the server refuses the change", async () => {
+  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: monitoring });
+  const save = vi.spyOn(api, "updateMonitoringConfig").mockRejectedValue(new Error("Read-only"));
+  renderSettings("/settings/monitoring");
+  const newArtists = await screen.findByRole("switch", { name: /newly found artists/i });
+  expect(newArtists).not.toBeChecked();
+  fireEvent.click(newArtists);
+  expect(save).toHaveBeenCalledWith({ monitorNewArtists: true });
+  await waitFor(() => expect(newArtists).not.toBeChecked());
+});
+
+it("goes to the list for a category that does not exist", async () => {
+  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: monitoring });
+  renderSettings("/settings/nope");
+  expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeInTheDocument();
+});
+
+it.each([
+  ["media-management", "textbox", "Music"],
+  ["metadata", "combobox", "Write tags"],
+  ["metadata-source", "radio", /Online catalog/],
+  ["audio-quality", "radiogroup", "Audio quality"],
+  ["music-videos", "checkbox", "Lyric"],
+  ["curation", "switch", "Remove duplicates"],
+  ["monitoring", "switch", "Remove unmonitored files"],
+  ["streaming-providers", "button", "Add provider"],
+  ["media-servers", "switch", "Update Plex"],
+  ["notifications", "switch", "Send messages"],
+  ["appearance", "radio", "Light"],
+  ["about", "heading", "About"],
+])("%s: every control has a name", async (section, role, name) => {
+  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: monitoring });
+  vi.spyOn(api, "getCurationConfig").mockResolvedValue({ include_videos: true } as never);
+  vi.spyOn(api, "getCatalogConfig").mockResolvedValue({ source: "musicbrainz", musicbrainz_host: "" } as never);
+  vi.spyOn(api, "getStreamingProviders").mockResolvedValue({ providers: [] } as never);
+  vi.spyOn(api, "getProviderAuthHealth").mockResolvedValue({ providers: [] } as never);
+  vi.spyOn(api, "getMediaServersConfig").mockResolvedValue({ plex_enabled: false, jellyfin_enabled: false } as never);
+  vi.spyOn(api, "getNotificationsConfig").mockResolvedValue({ enabled: false, service: "ntfy", url: "", token_configured: false });
+  vi.spyOn(api, "getAppReleaseInfo").mockResolvedValue({ version: "2.33.0" } as never);
+  vi.spyOn(api, "previewNamingConfig").mockReturnValue(new Promise(() => undefined));
+  renderSettings(`/settings/${section}`);
+  expect(await screen.findByRole(role, { name })).toBeInTheDocument();
+  expect((await axe.run(screen.getByTestId("settings-layout"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+}, 30_000);
