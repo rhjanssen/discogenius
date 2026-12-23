@@ -76,14 +76,10 @@ test('settings about section shows current and latest version status', async ({ 
   });
 
   await page.goto(`${baseURL}/settings/about`, { waitUntil: 'domcontentloaded' });
-  const aboutHeading = page.locator('#about').getByText('About', { exact: true });
-  await expect(aboutHeading).toBeVisible();
-
-  await expect(page.locator('#about').getByText(/Current Version/i)).toBeVisible();
-  await expect(page.locator('#about').getByText(/Latest Version/i)).toBeVisible();
-  await expect(page.locator('#about').getByText(/Update Status/i)).toBeVisible();
-  await expect(page.locator('#about').getByText('v1.0.4', { exact: true })).toBeVisible();
-  await expect(page.locator('#about').getByText('v1.0.5', { exact: true })).toBeVisible();
-  await expect(page.locator('#about').getByText('Update available', { exact: true })).toBeVisible();
-  await expect(page.locator('#about').getByRole('link', { name: /open latest release notes/i })).toBeVisible();
+  const about = page.locator('#about');
+  await expect(about.getByRole('heading', { name: 'About' })).toBeVisible();
+  await expect(about.getByText('v1.0.4', { exact: true })).toBeVisible();
+  await expect(about.getByText('v1.0.5', { exact: true })).toBeVisible();
+  await expect(about.getByText('Update available', { exact: true })).toBeVisible();
+  await expect(about.getByRole('link', { name: "What's new" })).toHaveAttribute('href', /v1\.0\.5$/);
 });
