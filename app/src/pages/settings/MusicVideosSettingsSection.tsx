@@ -1,15 +1,15 @@
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
-import { SettingsChecks, SettingsChoices, SettingsGroup, SettingsToggle } from "@/components/settings/SettingsRow";
+import { SettingsChecks, SettingsChoices, SettingsSegments, SettingsGroup, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { useCurationConfig } from "@/hooks/useCurationConfig";
 import { useUserSettings } from "@/hooks/useUserSettings";
 
 const QUALITIES = [
-    { value: "uhd", label: "Ultra HD (2160p)" },
-    { value: "fhd", label: "Full HD (1080p)" },
-    { value: "hd", label: "HD (720p)" },
-    { value: "sd", label: "SD (480p)" },
+    { value: "sd", label: "480p" },
+    { value: "hd", label: "720p" },
+    { value: "fhd", label: "1080p" },
+    { value: "uhd", label: "2160p" },
 ] as const;
 
 const TYPES = [
@@ -52,16 +52,15 @@ export function MusicVideosSettingsSection() {
                                 />
                             </SettingsCard>
                         </SettingsGroup>
-                        <SettingsGroup title="Highest quality">
-                            <SettingsCard>
-                                <SettingsChoices
-                                    label="Highest quality"
-                                    value={qualitySettings?.video_quality ?? "uhd"}
-                                    options={QUALITIES}
-                                    onChange={(video_quality) => void updateQualitySettings({ video_quality })}
-                                />
-                            </SettingsCard>
-                        </SettingsGroup>
+                        <SettingsCard>
+                            <SettingsSegments
+                                title="Highest quality"
+                                description="Downloads this resolution, or the best one below it."
+                                value={qualitySettings?.video_quality ?? "uhd"}
+                                options={QUALITIES}
+                                onChange={(video_quality) => void updateQualitySettings({ video_quality })}
+                            />
+                        </SettingsCard>
                         <SettingsGroup title="Folder">
                             <SettingsCard>
                                 <SettingsChoices

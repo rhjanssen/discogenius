@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Checkbox, Radio, RadioGroup, Subtitle2, Switch, Text, makeStyles, tokens } from "@fluentui/react-components";
+import { Checkbox, Radio, RadioGroup, Subtitle2, Switch, Text, Toolbar, ToolbarRadioButton, ToolbarRadioGroup, makeStyles, tokens, type ToggleButtonProps } from "@fluentui/react-components";
 import { breakpointMedia } from "@/hooks/useBreakpoint";
 
 const divider = `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`;
@@ -43,6 +43,7 @@ const useStyles = makeStyles({
         borderBottom: divider,
         ":last-child": { borderBottom: "none" },
     },
+    segments: { padding: tokens.spacingVerticalNone },
     choiceLabel: { display: "flex", alignItems: "center", gap: tokens.spacingHorizontalS },
     choiceText: { display: "flex", flexDirection: "column" },
     checks: {
@@ -99,6 +100,33 @@ export function SettingsToggle({ title, description, checked, onChange }: {
             <RowText title={title} description={description} />
             <Switch aria-label={title} checked={checked} onChange={(_, data) => onChange(data.checked)} />
         </div>
+    );
+}
+
+/** A few short choices that need no explanation, side by side as buttons. */
+export function SettingsSegments<T extends string>({ title, description, value, options, onChange }: {
+    title: string;
+    description?: ReactNode;
+    value: T;
+    options: ReadonlyArray<{ value: T; label: string; icon?: ToggleButtonProps["icon"] }>;
+    onChange: (value: T) => void;
+}) {
+    const styles = useStyles();
+    return (
+        <SettingsRow title={title} description={description}>
+            <Toolbar
+                className={styles.segments}
+                aria-label={title}
+                checkedValues={{ [title]: [value] }}
+                onCheckedValueChange={(_, data) => onChange(data.checkedItems[0] as T)}
+            >
+                <ToolbarRadioGroup>
+                    {options.map((option) => (
+                        <ToolbarRadioButton key={option.value} name={title} value={option.value} icon={option.icon}>{option.label}</ToolbarRadioButton>
+                    ))}
+                </ToolbarRadioGroup>
+            </Toolbar>
+        </SettingsRow>
     );
 }
 

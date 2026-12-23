@@ -2,15 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FluentProvider, createCSSRuleFromTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
 import {
-    buildDiscogeniusSearchUnderlineGradient,
     buildMaterialCss,
     createDiscogeniusTheme,
-    darkTheme,
+    defaultThemeColor,
     discogeniusAccentKeys,
-    discogeniusSearchUnderlineGradientCssVariable,
     getDiscogeniusAccentCssVariable,
     getDiscogeniusAccentTokens,
-    lightTheme,
+    themeColors,
+    type ThemeColor,
 } from "@/theme/theme";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { ThemeProviderContext, type ThemeMode, type ThemeProviderState } from "@/providers/themeContext";
@@ -39,6 +38,13 @@ function getOrCreateBrandThemes(keyColor: string): { light: Theme; dark: Theme }
     return themes;
 }
 
+const THEME_COLOR_STORAGE_KEY = "discogenius-theme-color";
+
+function storedThemeColor(): ThemeColor {
+    const stored = localStorage.getItem(THEME_COLOR_STORAGE_KEY);
+    return stored && Object.keys(themeColors).includes(stored) ? stored as ThemeColor : defaultThemeColor;
+}
+
 type ThemeProviderProps = {
     children: React.ReactNode;
     defaultTheme?: ThemeMode;
@@ -54,6 +60,7 @@ export function FluentThemeProvider({
     const [theme, setTheme] = useState<ThemeMode>(
         () => (localStorage.getItem(storageKey) as ThemeMode) || defaultTheme
     );
+    const [themeColor, setThemeColor] = useState(storedThemeColor);
     const [brandKeyColor, setBrandKeyColorRaw] = useState<string | null>(null);
     const setBrandKeyColor = useCallback((c: string | null) => setBrandKeyColorRaw(c), []);
 
@@ -72,14 +79,14 @@ export function FluentThemeProvider({
     );
 
     const fluentTheme = useMemo(() => {
-        const baseTheme = isDarkMode ? darkTheme : lightTheme;
+        const baseTheme = createDiscogeniusTheme(themeColors[themeColor].brand, isDarkMode ? "dark" : "light");
         if (!brandKeyColor) return baseTheme;
         const brandThemes = getOrCreateBrandThemes(brandKeyColor);
         if (!brandThemes) return baseTheme;
         const dynamicTheme = isDarkMode ? brandThemes.dark : brandThemes.light;
         // Merge: use dynamic brand tokens on top of the base neutral tokens
         return { ...baseTheme, ...dynamicTheme };
-    }, [isDarkMode, brandKeyColor]);
+    }, [isDarkMode, themeColor, brandKeyColor]);
 
     const value: ThemeProviderState = {
         theme,
@@ -88,6 +95,12 @@ export function FluentThemeProvider({
             setTheme(theme);
         },
         isDarkMode,
+        themeColor,
+        setThemeColor: (color: ThemeColor) => {
+            localStorage.setItem(THEME_COLOR_STORAGE_KEY, color);
+            setThemeColor(color);
+        },
+        restingColors: themeColors[themeColor].resting,
         brandKeyColor,
         setBrandKeyColor,
     };
@@ -112,11 +125,7 @@ export function FluentThemeProvider({
             root.style.setProperty(getDiscogeniusAccentCssVariable(accent, "badgeForeground"), accentTokens[accent].badgeForeground);
             root.style.setProperty(getDiscogeniusAccentCssVariable(accent, "badgeBackground"), accentTokens[accent].badgeBackground);
         }
-        root.style.setProperty(
-            discogeniusSearchUnderlineGradientCssVariable,
-            buildDiscogeniusSearchUnderlineGradient(isDarkMode ? "dark" : "light")
-        );
-    }, [accentTokens, isDarkMode]);
+    }, [accentTokens]);
 
     return (
         <ThemeProviderContext.Provider {...props} value={value}>

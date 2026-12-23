@@ -1,6 +1,7 @@
 import { createLightTheme, createDarkTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
 import { hexToRgb, rgba } from "@/ultrablur/color";
+import type { UltraBlurColors } from "@/ultrablur/colors";
 
 export const discogeniusLogoColor = {
     Orange: "#fc7134",
@@ -107,8 +108,6 @@ export type DiscogeniusAccentTokens = Record<DiscogeniusAccentKey, Record<Discog
 
 export const discogeniusAccentKeys = ["artists", "albums", "tracks", "videos"] as const;
 
-export const discogeniusSearchUnderlineGradientCssVariable = "--dg-search-underline-gradient";
-
 export function getDiscogeniusAccentTokens(mode: "light" | "dark"): DiscogeniusAccentTokens {
     return discogeniusAccentKeys.reduce((map, accent) => {
         const brand = discogeniusAuxiliaryThemes[accent];
@@ -134,11 +133,6 @@ export function getDiscogeniusAccentCssVariable(
     if (tone === "background") return `--dg-accent-${accent}-background`;
     if (tone === "badgeForeground") return `--dg-accent-${accent}-badge-foreground`;
     return `--dg-accent-${accent}-badge-background`;
-}
-
-export function buildDiscogeniusSearchUnderlineGradient(mode: "light" | "dark"): string {
-    const accents = getDiscogeniusAccentTokens(mode);
-    return `linear-gradient(90deg, ${accents.videos.foreground} 0%, ${accents.tracks.foreground} 33%, ${accents.albums.foreground} 66%, ${accents.artists.foreground} 100%)`;
 }
 
 /**
@@ -354,8 +348,8 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
     }
     return {
         ...createDarkTheme(brand),
-        colorBrandForeground1: brand[120],
-        colorBrandForeground2: brand[130],
+        colorBrandForeground1: brand[130],
+        colorBrandForeground2: brand[140],
         colorNeutralForeground3: "#C5C5C5",
         // Fluent web makes nested surfaces darker, which reads as black holes on
         // UltraBlur. WinUI makes them lighter: its card and subtle fills.
@@ -366,6 +360,39 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
     };
 }
 
-export const lightTheme: Theme = createDiscogeniusTheme(discogeniusOrangeTheme, "light");
+/** The colours a user can choose from: an accent, and the UltraBlur a page without artwork of its own rests on. */
+export const themeColors = {
+    teal: {
+        label: "Teal",
+        swatch: discogeniusLogoColor.Teal,
+        brand: discogeniusTealTheme,
+        resting: { topLeft: "#24406B", topRight: "#1F5C84", bottomLeft: "#1C3558", bottomRight: "#17788C" },
+    },
+    blue: {
+        label: "Blue",
+        swatch: discogeniusLogoColor.Blue,
+        brand: discogeniusBlueTheme,
+        resting: { topLeft: "#2C3F86", topRight: "#2353CA", bottomLeft: "#28386B", bottomRight: "#3E4CA8" },
+    },
+    purple: {
+        label: "Purple",
+        swatch: discogeniusLogoColor.Purple,
+        brand: discogeniusPurpleTheme,
+        resting: { topLeft: "#4B3480", topRight: "#6B35A8", bottomLeft: "#3A2F66", bottomRight: "#7E3C8C" },
+    },
+    orange: {
+        label: "Orange",
+        swatch: discogeniusLogoColor.Orange,
+        brand: discogeniusOrangeTheme,
+        resting: { topLeft: "#6B3B2E", topRight: "#8F4A2A", bottomLeft: "#57342F", bottomRight: "#A8502E" },
+    },
+    grey: {
+        label: "Grey",
+        swatch: "#7A7A7A",
+        brand: discogeniusTealTheme,
+        resting: { topLeft: "#5E6063", topRight: "#6A6D70", bottomLeft: "#55575A", bottomRight: "#626567" },
+    },
+} as const satisfies Record<string, { label: string; swatch: string; brand: BrandVariants; resting: UltraBlurColors }>;
 
-export const darkTheme: Theme = createDiscogeniusTheme(discogeniusOrangeTheme, "dark");
+export type ThemeColor = keyof typeof themeColors;
+export const defaultThemeColor: ThemeColor = "teal";
