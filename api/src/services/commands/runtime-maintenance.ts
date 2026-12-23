@@ -15,6 +15,7 @@ import { resolvedPathIsInsideRoot } from "../mediafiles/path-utils.js";
 import { deriveVideoQuality } from "../mediafiles/audioUtils.js";
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
 import { buildLibraryArtistMonitoredExistsSql } from "../music/managed-artists.js";
+import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-credit-service.js";
 import { pruneUnreferencedCatalog } from "../catalog/catalog-pruning-service.js";
 
 export interface RuntimeMaintenanceSummary {
@@ -496,6 +497,15 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   summary.catalogEditionsPruned = catalogPruned.editionsPruned;
   summary.catalogRecordingsPruned = catalogPruned.recordingsPruned;
   summary.catalogArtistsPruned = catalogPruned.artistsPruned;
+
+  if (isTimedOut()) { summary.timedOut = true; return summary; }
+  checkCancelled();
+  reportProgress(72, "Naming artist credits");
+  const namedArtists = await MusicBrainzArtistCreditService.nameStoredArtistCredits({
+    isStopped: () => isTimedOut() || Boolean(options?.isCancelled?.()),
+    yieldToEventLoop: yieldFn,
+  });
+  if (namedArtists > 0) console.log(`[Maintenance] Named the credits of ${namedArtists} artist(s) that held a MusicBrainz ID.`);
 
   // Step 7: Unconfirmed unavailable offers
   if (isTimedOut()) { summary.timedOut = true; return summary; }
