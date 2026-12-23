@@ -31,6 +31,7 @@ All notable changes to this project are documented in this file.
 - A single track is filed in the album you asked it for, not in another edition with the same song.
 - A download no longer falls back to a service you are not signed in to.
 - The Videos page did not load when one video had only a year as its date.
+- A music video that MusicBrainz and YouTube time a few seconds apart was listed twice. A studio clip could also end up under a live recording.
 - The album page shows the chosen edition as soon as curation has picked it.
 - Turning on music videos or Dolby Atmos looks them up for every artist at once. Before, the pages stayed empty until the next monthly refresh.
 - MP3 files with an ID3v2.3 tag could not be tagged at all.

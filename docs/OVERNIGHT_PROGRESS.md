@@ -25,6 +25,7 @@ Work of 23 December 2026 after 2.34.0. Earlier lists are in the git history of t
 | Artist name instead of an ID in the tags of artists outside the library | #399 |
 | A real download check through GitHub Actions | #400 |
 | Search finds albums, and one click downloads one, also when curation had left it out | #401 |
+| A music video is listed once when MusicBrainz and YouTube time it differently | #403 |
 
 ## Findings
 

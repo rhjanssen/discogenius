@@ -33,11 +33,8 @@ Status: pending | in progress | decided | revisit
   kind would take a fraction of the time.
 - pending: MusicBrainz sometimes has the same song twice (Lorde, "Bravado": two recordings of 3:41). Curation counts
   them as one, the download plan does not, so a track can stay missing while a service has it on another album.
-- pending: a music video can be listed twice, once from MusicBrainz and once from YouTube, when the two give a
-  length more than 3 seconds apart. Measured on four artists: "Pompeii" 3:47 and 3:53, "Things We Lost in the
-  Fire" 4:15 and 4:21, "Bad Blood" 3:47 and 3:34, "Walk of Life" 3:51 and 3:57. The MusicBrainz one has no picture
-  and no offer, so it stays missing. Joining them is safe only when each side has exactly one plain (not live, not
-  lyric) video of that title.
+- pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
+  (Bastille, "Bad Blood": 3:47 and 3:34).
 - pending: `fanart.jpg` in the artist folder, for Kodi and Jellyfin.
 - pending: store videos next to the album track (ADR-6, "Inline") again, once separate storage works end to end.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
