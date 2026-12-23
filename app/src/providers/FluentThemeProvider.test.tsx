@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { FluentThemeProvider } from "./FluentThemeProvider";
 import { useTheme } from "./themeContext";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); });
 
 const Mode = () => <p>{useTheme().isDarkMode ? "dark" : "light"}</p>;
 
