@@ -64,7 +64,7 @@ export function UnmonitoredFilesDialog({ open, keepDays, onClose, onTurnOn }: {
                                 <Text>
                                     {data.files === 0
                                         ? "Nothing would be removed now."
-                                        : `${count(data.files, "file")} in ${count(data.folderCount, "folder")} would be removed, ${formatFileSize(data.bytes)} in total. ${keepDays > 0
+                                        : `${count(data.files, "file")} in ${count(data.folderCount, "folder")} would be removed with their covers and lyrics, ${formatFileSize(data.bytes)} in total. ${keepDays > 0
                                             ? `They stay in the recycle folder for ${count(keepDays, "day")}.`
                                             : "They are deleted at once and can't be brought back."}`}
                                     {data.movedFiles > 0 ? ` ${count(data.movedFiles, "file")} would move to an album that misses that song.` : null}

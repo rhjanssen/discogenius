@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { UnmonitoredFilesPreviewContract } from "../../contracts/config.js";
 import { db, withSqliteWriteGate } from "../../database.js";
@@ -156,24 +157,28 @@ export async function settleFollowedArtists(options: {
   return total;
 }
 
-/** Read-only: what "Remove unmonitored files" would do right now, by folder. */
+/** Read-only: the music "Remove unmonitored files" would remove right now, by folder. Covers and lyrics go with it. */
 export async function previewUnmonitoredFiles(folderLimit = 500): Promise<UnmonitoredFilesPreviewContract> {
   const sizeOf = db.prepare("SELECT file_size FROM TrackFiles WHERE id = ?").pluck();
   const folders = new Map<string, { path: string; files: number; bytes: number }>();
   const total = { files: 0, bytes: 0, movedFiles: 0 };
+  const count = (filePath: string, bytes: number) => {
+    const folder = folders.get(path.dirname(filePath)) ?? { path: path.dirname(filePath), files: 0, bytes: 0 };
+    folders.set(folder.path, folder);
+    for (const sum of [total, folder]) {
+      sum.files += 1;
+      sum.bytes += bytes;
+    }
+  };
   for (const artistId of followedArtistIds()) {
     await new Promise<void>((resolve) => setImmediate(resolve));
     const decisions = decide(artistId);
     total.movedFiles += movesIn(decisions).length;
     for (const { id, filePath, action } of decisions) {
-      if (action !== "delete") continue;
-      const bytes = Number(sizeOf.get(id) ?? 0);
-      const folder = folders.get(path.dirname(filePath)) ?? { path: path.dirname(filePath), files: 0, bytes: 0 };
-      folders.set(folder.path, folder);
-      for (const count of [total, folder]) {
-        count.files += 1;
-        count.bytes += bytes;
-      }
+      if (action === "delete") count(filePath, Number(sizeOf.get(id) ?? 0));
+    }
+    for (const filePath of LibraryFilesService.leftoverMedia(artistId)) {
+      count(filePath, fs.statSync(filePath, { throwIfNoEntry: false })?.size ?? 0);
     }
   }
   const byPath = [...folders.values()].sort((left, right) => left.path.localeCompare(right.path));

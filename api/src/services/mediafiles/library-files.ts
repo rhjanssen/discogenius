@@ -3468,13 +3468,7 @@ export class LibraryFilesService {
 
     if (rows.length === 0) {
       if (options?.filesOnly) return { deleted: 0, missing: 0, errors: 0 };
-      const untracked = this.pruneUntrackedMediaInUnmonitoredEditionFolders(artistId);
-      const renamed = this.pruneLeftoverRenamedAlbumFolders(artistId);
-      return {
-        deleted: untracked.deleted + renamed.deleted,
-        missing: untracked.missing + renamed.missing,
-        errors: untracked.errors + renamed.errors,
-      };
+      return this.pruneArtistLeftovers(artistId);
     }
 
     const linkedExtras = captureLinkedExtras(rows.map((row) => row.id));
@@ -3567,14 +3561,10 @@ export class LibraryFilesService {
     missing += leftovers.missing;
     errors += leftovers.errors;
     if (!options?.filesOnly) {
-      const untracked = this.pruneUntrackedMediaInUnmonitoredEditionFolders(artistId);
-      deleted += untracked.deleted;
-      missing += untracked.missing;
-      errors += untracked.errors;
-      const renamed = this.pruneLeftoverRenamedAlbumFolders(artistId);
-      deleted += renamed.deleted;
-      missing += renamed.missing;
-      errors += renamed.errors;
+      const rest = this.pruneArtistLeftovers(artistId);
+      deleted += rest.deleted;
+      missing += rest.missing;
+      errors += rest.errors;
     }
 
     return { deleted, missing, errors };
@@ -3704,11 +3694,9 @@ export class LibraryFilesService {
    * folder stays on disk, often only as UnmappedFiles. Remove-unmonitored
    * never saw those files because they have no TrackFiles row.
    */
-  private static pruneLeftoverRenamedAlbumFolders(
-    artistId: string,
-  ): { deleted: number; missing: number; errors: number } {
+  private static leftoverRenamedAlbumFolders(artistId: string): Array<{ directory: string; libraryRoot: string }> {
     const artist = loadArtistMetadataIdentity(artistId);
-    if (!artist) return { deleted: 0, missing: 0, errors: 0 };
+    if (!artist) return [];
     const artistFolder = resolveArtistFolderFromRecord({
       name: artist.name,
       mbid: artist.mbid || null,
@@ -3720,10 +3708,7 @@ export class LibraryFilesService {
       Config.getVideoPath(),
     ].filter((root): root is string => Boolean(root));
 
-    let deleted = 0;
-    let missing = 0;
-    let errors = 0;
-
+    const leftovers: Array<{ directory: string; libraryRoot: string }> = [];
     for (const root of roots) {
       const artistDir = path.join(root, artistFolder);
       if (!fs.existsSync(artistDir)) continue;
@@ -3756,15 +3741,12 @@ export class LibraryFilesService {
         for (const leftoverName of withoutMbid) {
           const leftoverDir = path.join(artistDir, leftoverName);
           if (this.directoryHasTrackedMedia(leftoverDir, true)) continue;
-          const result = this.wipeDirectoryContents(leftoverDir, root);
-          deleted += result.deleted;
-          missing += result.missing;
-          errors += result.errors;
+          leftovers.push({ directory: leftoverDir, libraryRoot: root });
         }
       }
     }
 
-    return { deleted, missing, errors };
+    return leftovers;
   }
 
   private static wipeDirectoryContents(
@@ -3803,16 +3785,12 @@ export class LibraryFilesService {
     return { deleted, missing, errors };
   }
 
-  /**
-   * After tracked unmonitored files are gone, wipe leftover extras (duplicate
-   * mp3s, unmapped media) in those edition folders when no monitored-edition
-   * audio remains there.
-   */
-  private static pruneUntrackedMediaInUnmonitoredEditionFolders(
+  /** Media without a row (duplicate mp3s, unmapped files) in folders of unmonitored editions only. */
+  private static untrackedMediaInUnmonitoredEditionFolders(
     artistId: string,
-  ): { deleted: number; missing: number; errors: number } {
+  ): Array<{ filePath: string; libraryRoot: string }> {
     const artistMetadataId = resolveArtistMetadataId(artistId);
-    if (artistMetadataId == null) return { deleted: 0, missing: 0, errors: 0 };
+    if (artistMetadataId == null) return [];
     const rows = db.prepare(`
       SELECT lf.file_path, lf.library_root, lf.library_id, lf.album_edition_id
       FROM TrackFiles lf
@@ -3843,9 +3821,7 @@ export class LibraryFilesService {
       directories.set(normalizeResolvedPath(directory), { directory, libraryRoot: row.library_root });
     }
 
-    let deleted = 0;
-    let missing = 0;
-    let errors = 0;
+    const untracked: Array<{ filePath: string; libraryRoot: string }> = [];
     for (const { directory, libraryRoot } of directories.values()) {
       if (!fs.existsSync(directory)) continue;
       const caseInsensitive = process.platform === "win32" || isCaseInsensitivePath(directory);
@@ -3868,22 +3844,50 @@ export class LibraryFilesService {
           if (!entry.isFile()) continue;
           const fullPath = path.join(directory, entry.name);
           if (tracked.has(normalizeResolvedPath(fullPath, caseInsensitive))) continue;
-          const ext = path.extname(entry.name).toLowerCase();
-          if (!this.LEFTOVER_MEDIA_EXTENSIONS.has(ext)) continue;
-          try {
-            if (this.deleteLeftoverPath(fullPath, libraryRoot)) deleted += 1;
-            else missing += 1;
-          } catch (error) {
-            console.warn(`[TrackFiles] Failed untracked extra delete ${fullPath}:`, error);
-            errors += 1;
-          }
+          if (this.isMediaFile(entry.name)) untracked.push({ filePath: fullPath, libraryRoot });
         }
       } catch (error) {
-        console.warn(`[TrackFiles] Failed untracked extra sweep of ${directory}:`, error);
-        errors += 1;
+        console.warn(`[TrackFiles] Could not read ${directory}:`, error);
       }
     }
-    return { deleted, missing, errors };
+    return untracked;
+  }
+
+  private static isMediaFile(name: string): boolean {
+    return this.LEFTOVER_MEDIA_EXTENSIONS.has(path.extname(name).toLowerCase());
+  }
+
+  /** Media without a row that {@link pruneArtistLeftovers} would delete. */
+  static leftoverMedia(artistId: string): string[] {
+    const inRenamedFolders = this.leftoverRenamedAlbumFolders(artistId).flatMap(({ directory }) =>
+      fs.readdirSync(directory, { withFileTypes: true, recursive: true })
+        .filter((entry) => entry.isFile() && this.isMediaFile(entry.name))
+        .map((entry) => path.join(entry.parentPath, entry.name)));
+    return [...new Set([
+      ...this.untrackedMediaInUnmonitoredEditionFolders(artistId).map((file) => file.filePath),
+      ...inRenamedFolders,
+    ])];
+  }
+
+  /** What unmonitored editions and renamed folders left in the artist's folder. */
+  private static pruneArtistLeftovers(artistId: string): { deleted: number; missing: number; errors: number } {
+    const total = { deleted: 0, missing: 0, errors: 0 };
+    for (const { filePath, libraryRoot } of this.untrackedMediaInUnmonitoredEditionFolders(artistId)) {
+      try {
+        if (this.deleteLeftoverPath(filePath, libraryRoot)) total.deleted += 1;
+        else total.missing += 1;
+      } catch (error) {
+        console.warn(`[TrackFiles] Failed untracked extra delete ${filePath}:`, error);
+        total.errors += 1;
+      }
+    }
+    for (const { directory, libraryRoot } of this.leftoverRenamedAlbumFolders(artistId)) {
+      const wiped = this.wipeDirectoryContents(directory, libraryRoot);
+      total.deleted += wiped.deleted;
+      total.missing += wiped.missing;
+      total.errors += wiped.errors;
+    }
+    return total;
   }
 
   /**
