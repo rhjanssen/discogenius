@@ -654,7 +654,7 @@ router.get("/", async (req, res) => {
                     const disambiguation = String(artist.disambiguation || "").trim();
                     const details = [
                         disambiguation || String(artist.type || "").trim(),
-                        releaseGroupCount > 0 ? `${releaseGroupCount} release groups` : null,
+                        releaseGroupCount > 0 ? `${releaseGroupCount} ${releaseGroupCount === 1 ? "album" : "albums"}` : null,
                     ].filter(Boolean).join(" · ");
 
                     results.artists.push(formatSearchResult({

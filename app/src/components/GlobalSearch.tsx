@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
+import React, { Fragment, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
     useId,
@@ -859,11 +859,16 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
             );
         }
 
-        // Top Results Logic: Pick 1 best match
-        let topItem: SearchResultItem | undefined;
-        if (activeTab === 'top') {
-            topItem = searchResults.artists[0] || searchResults.albums[0] || searchResults.tracks[0] || searchResults.videos[0];
-        }
+        const { topResult } = searchResults;
+        const topSections = [
+            { title: "Albums", items: searchResults.albums },
+            { title: "Tracks", items: searchResults.tracks },
+            { title: "Artists", items: searchResults.artists },
+            { title: "Videos", items: searchResults.videos },
+        ].map(({ title, items }) => ({
+            title,
+            items: items.filter((item) => item !== topResult).slice(0, 3),
+        })).filter(({ items }) => items.length > 0);
 
         return (
             <div className={styles.scrollableContent}>
@@ -879,18 +884,17 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                     </div>
                 )}
 
-                {activeTab === 'top' && topItem && (
+                {activeTab === 'top' && topResult && (
                     <div className={styles.listContainer}>
                         <Subtitle2 className={styles.sectionTitle}>Top result</Subtitle2>
-                        {renderDetailedRow(topItem)}
-                        <div className={styles.sectionSpacer} />
-
-                        {searchResults.tracks.length > 0 && (
-                            <>
-                                <Subtitle2 className={styles.sectionTitle}>Tracks</Subtitle2>
-                                {searchResults.tracks.slice(0, 3).map(renderDetailedRow)}
-                            </>
-                        )}
+                        {renderDetailedRow(topResult)}
+                        {topSections.map(({ title, items }) => (
+                            <Fragment key={title}>
+                                <div className={styles.sectionSpacer} />
+                                <Subtitle2 className={styles.sectionTitle}>{title}</Subtitle2>
+                                {items.map(renderDetailedRow)}
+                            </Fragment>
+                        ))}
                     </div>
                 )}
 
@@ -963,13 +967,6 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
         }
     };
 
-    const getTopResult = () => (
-        searchResults.artists[0]
-        || searchResults.albums[0]
-        || searchResults.tracks[0]
-        || searchResults.videos[0]
-    );
-
     return (
         <div ref={searchRef} className={styles.container}>
             <SearchBox
@@ -994,9 +991,8 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                     }
                     if (e.key === 'Enter') {
                         if (!searchQuery.trim()) return;
-                        const topResult = getTopResult();
-                        if (topResult) {
-                            void handleItemClick(topResult);
+                        if (searchResults.topResult) {
+                            void handleItemClick(searchResults.topResult);
                             return;
                         }
                         search(searchQuery.trim());

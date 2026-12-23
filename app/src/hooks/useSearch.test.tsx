@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/services/api";
-import { useSearch } from "@/hooks/useSearch";
+import { bestMatch, useSearch, type SearchResultItem } from "@/hooks/useSearch";
 import type { SearchResponseContract } from "@contracts/catalog";
 
 vi.mock("@/hooks/useToast", () => ({
@@ -84,5 +84,26 @@ describe("useSearch", () => {
 
     expect(hook!.searchResults.artists.map((artist) => artist.name)).toEqual(["Bastille (local)", "Bastille"]);
     expect(hook!.isSearching).toBe(false);
+  });
+});
+
+describe("bestMatch", () => {
+  const item = (type: SearchResultItem["type"], name: string, subtitle: string): SearchResultItem =>
+    ({ id: name, providerId: name, name, type, subtitle, imageUrl: null });
+  const results = [
+    item("artist", "Bastille", "Artist · British indie pop band"),
+    item("album", "Bad Blood", "Album · Bastille · 2012"),
+    item("album", "No Bad Days", "Album · Bastille · 2022"),
+    item("track", "Pompeii", "Track · Bastille · 3:35"),
+  ];
+
+  it.each([
+    ["bastille", "Bastille"],
+    ["bastille bad blood", "Bad Blood"],
+    ["Bad Blood Bastille", "Bad Blood"],
+    ["pompeii bastille", "Pompeii"],
+    ["bad blood", "Bad Blood"],
+  ])("answers %s with %s", (query, expected) => {
+    expect(bestMatch(results, query)?.name).toBe(expected);
   });
 });
