@@ -75,7 +75,9 @@ export default function MissingPage() {
     isLoading: feed.isFetchingNextPage,
     onLoadMore: async () => { await feed.fetchNextPage(); },
   });
-  const showSkeleton = useDelayedVisible(feed.isInitialLoading);
+  // After a filter change the feed still holds the albums of the other filter.
+  const isLoading = feed.isInitialLoading || feed.isPlaceholderData;
+  const showSkeleton = useDelayedVisible(isLoading);
 
   const start = async (key: number | "all", title: string, run: () => Promise<unknown>) => {
     setBusy((current) => new Set(current).add(key));
@@ -208,7 +210,7 @@ export default function MissingPage() {
           </>
         )}
       />
-      {feed.isInitialLoading ? (
+      {isLoading ? (
         showSkeleton ? <DataGridSkeleton /> : null
       ) : feed.hasRefreshError && feed.items.length === 0 ? (
         <ErrorState

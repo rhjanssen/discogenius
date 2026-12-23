@@ -106,3 +106,12 @@ it("says so when the page after an empty one cannot be loaded", async () => {
   mount();
   expect(await screen.findByText("Missing albums unavailable", undefined, { timeout: 5000 })).toBeInTheDocument();
 });
+
+it("does not pass the albums of one filter off as those of the other", async () => {
+  renderPage([edition(1, {})]);
+  await screen.findByText("Album 1");
+  vi.mocked(api.getMissingEditions).mockReturnValue(new Promise(() => undefined));
+  fireEvent.click(screen.getByRole("button", { name: /filter/i }));
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Albums in the queue" }));
+  await waitFor(() => expect(screen.queryByText("Album 1")).toBeNull());
+});
