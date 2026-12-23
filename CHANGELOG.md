@@ -2,6 +2,43 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.33.0] - 2026-12-23
+
+A database of 2.30.x, 2.31.0 or 2.32.0 opens as it is. The first start after the update builds a few indexes; on a large database on a hard disk that takes several minutes. Later starts are fast. Make a backup first, as with every update.
+
+### Added
+
+- **Backups page.** System > Backups lists the backups, makes one, deletes them and restores one. A restore happens at the next restart, and the database it replaces is kept as a backup. When Discogenius no longer starts, put `{"name":"<backup file>"}` in `Backups/restore.json`.
+- **Lyrics and Up next in the player.** Synchronized lyrics follow the song and you can click a line to go there. Up next shows the rest of the list.
+- **Plex and Jellyfin.** Settings > Media Servers lets them scan an album folder right after an import, rename or retag. It translates folder names when the media server knows them under another path, and tests the connection and the folders.
+- **Push messages.** Settings > Notifications sends a message through ntfy, Gotify or Apprise when a streaming service needs a new login, and once a week what was added.
+- **Albums by "Various Artists".** A compilation you choose is matched and downloaded, without the rest of the catalogue of Various Artists.
+
+### Changed
+
+- **A much smaller database.** Compact Database (weekly, or start it under System > Tasks) also removes the catalogue of artists nobody follows. A test database of 10 GB became 1.1 GB. Everything of followed artists, and all that a file, choice or download refers to, stays. The first time takes long on a hard disk, and changes wait while it runs. It needs free space for the new, smaller database twice.
+- Tasks say why they wait and how far a running one is.
+- The queue has one menu per row for moving an album, next to dragging, instead of four buttons.
+- Missing leaves out albums that are not out yet.
+- "Back to automatic" on an album works in the background and keeps an album you chose of an artist you do not follow.
+
+### Fixed
+
+- **Slow start** (#299). The server answers before the heavy upkeep, and upkeep that finished is not repeated at every start. Containers that wait for a healthy Discogenius start by themselves again.
+- **Slow pages** (#299). Statistics, queue, history, Missing and Status find their rows through an index and are read outside the thread that answers requests. Short reads also let the write-ahead log be emptied.
+- **Long write locks** (#299). Refreshing credits, curation and housekeeping compare first and write only what changed.
+- Completed downloads no longer wait for a database backup, are tried again every minute, and Status says what they wait for (#299).
+- The page to connect a streaming service was empty on a phone, and in pieces on a wide screen, while another service asked to reconnect.
+- The page of an artist with thousands of albums opens and scrolls without freezing.
+- Discover handles an answer of ListenBrainz that is not data.
+- Unlocking several albums at once is no longer undone at the next restart.
+
+### Removed
+
+- About 3,900 lines of code nothing used.
+- `quality.file_pass_temp_dir`, `metadata.mark_explicit` and `metadata.upc_target` in `config.toml`. Nothing read them; a file that still has them loads as before.
+- `GET /mediaFile`, and `startup` in `GET /api/health`.
+
 ## [2.32.0] - 2026-12-22
 
 A database of 2.30.x or 2.31.0 opens as it is; the first start rebuilds the track index once and takes longer. Make a backup first, as with every update.

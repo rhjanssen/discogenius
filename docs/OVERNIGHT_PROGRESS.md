@@ -20,6 +20,12 @@ this file.
 | Missing leaves out albums that are not out yet | #347 |
 | Backups page, and restoring a backup | #348 |
 | Chosen albums by "Various Artists" are fetched | #349 |
+| Each API test file in one process, so no more random runner faults | #350 |
+| 3,400 lines that nothing used removed; the typecheck refuses unused code | #351 |
+| Repository tests run on the schema the app runs, a repository that could not work removed | #352 |
+| Sign-in page repaired; queue, history and tasks tidied | #353 |
+| Build of `main` repaired: #351 removed a function that #348 used | #354 |
+| Push messages through ntfy, Gotify or Apprise, with a weekly summary | #355 |
 
 ## Findings
 
@@ -51,8 +57,12 @@ empty. Not proven on the live server.
   table to about 3%, and dropping one reads all of it at the start, so they stay.
 - Completed downloads waited for hours behind a database backup, because the backup counted as disk work that nothing may run beside. It only reads the database.
 
+- Two green PRs can break `main` together (#348 and #351). Before a merge, typecheck the branch merged
+  with `main` as it is at that moment, not as it was when its CI ran.
+- Weekly backups keep seven copies: about 84 GB for a 12 GB database, about 8 GB after compacting.
+
 ## Next steps
 
-1. Release PR for 2.33.0.
+1. Tag 2.33.0 (Robert).
 2. After it is live: run Compact Database once at a quiet moment, then check the timings of #299.
-3. The rest of `docs/TASKS.md`; from `docs/PRODUCT_VISION.md` V3, V4, V8, V12 and V13 are open.
+3. The rest of `docs/TASKS.md`; from `docs/PRODUCT_VISION.md` V2, V3, V8, V12 and V13 are open.
