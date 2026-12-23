@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FluentThemeProvider } from "./FluentThemeProvider";
 import { useTheme } from "./themeContext";
-import { themeColors } from "@/theme/theme";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
@@ -25,19 +24,19 @@ it("follows the system theme while the app is open", () => {
   expect(document.documentElement).toHaveClass("dark");
 });
 
-it("remembers the chosen colour, and falls back to teal for one it does not know", () => {
-  const Colour = () => {
-    const { restingColors, setThemeColor } = useTheme();
-    return <button onClick={() => setThemeColor("purple")}>{restingColors.topLeft}</button>;
+it("remembers the choices of this device, and uses the default for one it does not know", () => {
+  const Choices = () => {
+    const { accentColor, setAccentColor, artworkColors, setArtworkColors } = useTheme();
+    return <button onClick={() => { setAccentColor("purple"); setArtworkColors("off"); }}>{`${accentColor} ${artworkColors}`}</button>;
   };
-  const show = () => render(<FluentThemeProvider><Colour /></FluentThemeProvider>);
+  const show = () => render(<FluentThemeProvider><Choices /></FluentThemeProvider>);
 
-  localStorage.setItem("discogenius-theme-color", "constructor");
+  localStorage.setItem("discogenius-accent-color", "constructor");
   const first = show();
-  fireEvent.click(screen.getByText(themeColors.teal.resting.topLeft));
-  expect(screen.getByText(themeColors.purple.resting.topLeft)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("orange pages"));
+  expect(screen.getByText("purple off")).toBeInTheDocument();
   first.unmount();
 
   show();
-  expect(screen.getByText(themeColors.purple.resting.topLeft)).toBeInTheDocument();
+  expect(screen.getByText("purple off")).toBeInTheDocument();
 });

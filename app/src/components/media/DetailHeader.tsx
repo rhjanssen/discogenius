@@ -3,6 +3,7 @@ import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Info24Regular } from "@fluentui/react-icons";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { onArtworkControlStyles } from "@/theme/materials";
+import { materialTokens } from "@/theme/theme";
 
 /** Artwork size of a detail page, shared with its loading skeleton. */
 export const detailArtSizeStyles = {
@@ -50,7 +51,7 @@ const useArtworkStyles = makeStyles({
     overflow: "hidden",
     borderRadius: tokens.borderRadiusLarge,
     boxShadow: tokens.shadow28,
-    backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+    backgroundColor: materialTokens.fillCard,
     color: tokens.colorNeutralForeground3,
     fontSize: tokens.fontSizeHero900,
     ...detailArtSizeStyles,

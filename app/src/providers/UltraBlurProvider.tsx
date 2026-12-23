@@ -3,6 +3,7 @@ import type { UltraBlurColors } from '@/ultrablur/colors';
 import { useUltraBlur, seedUltraBlurColorCache } from '@/ultrablur/useUltraBlur';
 import { extractUltraBlurColorsFromImage, ultrablurSourceUrl } from '@/ultrablur/extractColorsFromImage';
 import { useTheme } from '@/providers/themeContext';
+import { useUltraBlurLayers } from '@/ultrablur/useUltraBlurLayers';
 import { UltraBlurContext, type UltraBlurContextValue } from '@/providers/UltraBlurContext';
 
 interface UltraBlurProviderProps {
@@ -11,24 +12,27 @@ interface UltraBlurProviderProps {
 
 /**
  * The artwork palette. Artwork pages claim the ambience while mounted
- * (`claimAmbience`); with no claim it is `null` and the shell shows the
- * resting palette.
+ * (`claimAmbience`). Without one it is that of what is playing, or `null`: then
+ * the shell shows its plain base. Which of these apply is a setting.
  */
 export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
-  const { setBrandKeyColor } = useTheme();
+  const { artworkColors, isDarkMode, setBrandKeyColor } = useTheme();
   const [claims, setClaims] = useState(0);
   const [artworkUrl, setArtworkUrl] = useState<string | undefined>(undefined);
+  const [playingUrl, setPlayingArtwork] = useState<string | undefined>(undefined);
+  const shownUrl = artworkColors === "off" ? undefined
+    : (claims > 0 && artworkUrl) || (artworkColors === "player" ? playingUrl : undefined);
   // Hero onLoad can seed a palette for the same URL while useUltraBlur is still
   // loading cover-250 (or holding the previous page). Prefer the hero sample so
   // video thumbnails don't keep an artist/album blue ambience.
   const [heroOverride, setHeroOverride] = useState<{ url: string; colors: UltraBlurColors } | null>(null);
 
-  const { colors: extractedColors, isLoading } = useUltraBlur({ imageUrl: artworkUrl });
+  const { colors: extractedColors, isLoading } = useUltraBlur({ imageUrl: shownUrl });
 
   // Artist → album unmounts one claimant and mounts the next in the same
   // commit, so `claims` never renders as 0 there and the artist palette holds
   // until the album's is ready. Leaving for another page drops the artwork,
-  // so the next artwork page starts from the resting palette, not a stale one,
+  // so the next artwork page starts from the plain base, not a stale palette,
   // and gives the accent back to the logo colour.
   // Only on a drop to 0: on mount this effect runs after the page's own claim.
   const previousClaimsRef = useRef(claims);
@@ -44,13 +48,13 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
   const heldColorsRef = useRef<UltraBlurColors | null>(null);
   const colors = useMemo(() => {
     let next: UltraBlurColors | null;
-    if (claims === 0 || !artworkUrl) next = null;
-    else if (heroOverride && heroOverride.url === artworkUrl) next = heroOverride.colors;
+    if (!shownUrl) next = null;
+    else if (heroOverride && heroOverride.url === shownUrl) next = heroOverride.colors;
     else if (isLoading) next = heldColorsRef.current;
     else next = extractedColors;
     heldColorsRef.current = next;
     return next;
-  }, [claims, artworkUrl, extractedColors, heroOverride, isLoading]);
+  }, [shownUrl, extractedColors, heroOverride, isLoading]);
 
   const claimAmbience = useCallback(() => {
     setClaims((count) => count + 1);
@@ -89,12 +93,16 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
     setArtworkUrl(normalized);
   }, []);
 
+  const layers = useUltraBlurLayers(colors, isDarkMode);
+
   const value: UltraBlurContextValue = {
     colors,
+    layers,
     artworkUrl,
     claimAmbience,
     setArtwork,
     setArtworkFromImage,
+    setPlayingArtwork,
     isLoading,
   };
 

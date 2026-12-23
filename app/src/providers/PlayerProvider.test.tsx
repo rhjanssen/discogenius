@@ -9,6 +9,8 @@ import { api } from "@/services/api";
 import { PlayerBarContext, usePlayer } from "./PlayerContext";
 import { PlayerProvider } from "./PlayerProvider";
 
+vi.mock("@/providers/UltraBlurContext", () => ({ useUltraBlurContext: () => ({ layers: [], setPlayingArtwork: () => undefined }) }));
+
 const track = (id: number): TrackListItem => ({
   id: `track-${id}`,
   title: `Song ${id}`,

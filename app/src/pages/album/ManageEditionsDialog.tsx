@@ -45,6 +45,7 @@ import {
   type AvailabilityRelease,
   type AvailabilitySelection,
 } from "@/pages/album/editionAvailability";
+import { materialTokens } from "@/theme/theme";
 
 export interface ManageEditionsDialogProps {
   open: boolean;
@@ -127,11 +128,11 @@ const useStyles = makeStyles({
     padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
     borderRadius: tokens.borderRadiusLarge,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground2,
+    backgroundColor: materialTokens.fillCard,
   },
   editionCardMonitored: {
     border: `${tokens.strokeWidthThin} solid ${tokens.colorBrandStroke1}`,
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: materialTokens.fillCardTertiary,
   },
   editionHeader: {
     display: "flex",
@@ -192,14 +193,14 @@ const useStyles = makeStyles({
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
     borderRadius: tokens.borderRadiusMedium,
     border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: materialTokens.fillControl,
     color: tokens.colorNeutralForeground1,
     cursor: "pointer",
     textAlign: "left",
     fontFamily: "inherit",
     ":hover": {
       border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke1Hover}`,
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      backgroundColor: materialTokens.fillControlHover,
     },
     ":focus-visible": {
       outline: `2px solid ${tokens.colorStrokeFocus2}`,

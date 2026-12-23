@@ -13,6 +13,7 @@ import {
 import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWindowListVirtualizer } from "@/hooks/useWindowListVirtualizer";
+import { materialTokens } from "@/theme/theme";
 
 export interface DataGridColumn<T = any> {
     key: string;
@@ -152,7 +153,7 @@ const useStyles = makeStyles({
         borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         transition: `background-color ${tokens.durationFast} ${tokens.curveEasyEase}`,
         "&:hover": {
-            backgroundColor: tokens.colorNeutralBackgroundAlpha,
+            backgroundColor: materialTokens.fillSubtleHover,
         },
         "@media (min-width: 768px)": {
             gap: tokens.spacingHorizontalL,

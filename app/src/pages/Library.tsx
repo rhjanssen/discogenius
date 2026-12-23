@@ -838,9 +838,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
           "all",
         )}
         placeholder={<Avatar name={artist.name} size={96} />}
-        statusBadge={
-          !artist.last_scanned ? renderNotScannedBadge() : undefined
-        }
+        statusBadge={!artist.last_scanned && !albumCount ? <NotScannedBadge /> : undefined}
         downloadStatus={itemProgress?.state}
         downloadProgress={itemProgress?.progress}
         downloadError={itemProgress?.statusMessage}
@@ -853,8 +851,6 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       />
     );
   };
-
-  const renderNotScannedBadge = useCallback(() => <NotScannedBadge />, []);
 
   const handleArtistScan = useCallback(async (e: React.MouseEvent, artist: any) => {
     e.stopPropagation();
@@ -1110,7 +1106,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       align: "right",
       render: (video: any) => (
         <Text size={200} className={styles.durationText}>
-          {formatDurationSeconds(video.duration)}
+          {video.duration ? formatDurationSeconds(video.duration) : "—"}
         </Text>
       ),
     },

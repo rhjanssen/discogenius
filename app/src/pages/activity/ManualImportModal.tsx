@@ -37,6 +37,7 @@ import { api } from '@/services/api';
 import { mediaCoverProxySrc, mediaCoverSrc, renderableArtworkUrl } from '@/utils/artwork';
 import { formatTrackPositionPrefix, isMultiVolumeTrackList } from '@/utils/trackPosition';
 import { type UnmappedFile } from './UnmappedFilesPage';
+import { materialTokens } from '@/theme/theme';
 
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
 
@@ -113,7 +114,7 @@ const useStyles = makeStyles({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground2} 78%, transparent)`,
+        backgroundColor: materialTokens.fillCardSecondary,
         padding: tokens.spacingHorizontalL,
         borderRadius: tokens.borderRadiusMedium,
         marginBottom: tokens.spacingVerticalM,
@@ -146,8 +147,7 @@ const useStyles = makeStyles({
         overflowX: 'auto',
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: tokens.colorNeutralBackground1,
-        boxShadow: tokens.shadow4,
+        backgroundColor: materialTokens.fillCard,
     },
     mappingTable: {
         minWidth: '600px',
@@ -177,7 +177,7 @@ const useStyles = makeStyles({
         gap: tokens.spacingVerticalS,
         padding: tokens.spacingHorizontalL,
         borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 72%, transparent)`,
+        backgroundColor: materialTokens.fillCard,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     },
     localFileMeta: {
@@ -196,7 +196,7 @@ const useStyles = makeStyles({
         marginTop: tokens.spacingVerticalS,
         marginBottom: tokens.spacingVerticalS,
         borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: tokens.colorNeutralBackground2,
+        backgroundColor: materialTokens.fillCardSecondary,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         '@media (max-width: 639px)': {
             gridTemplateColumns: 'minmax(0, 1fr)',

@@ -47,6 +47,7 @@ import {
     type ImportStreamHandle,
     type StreamingProviderStatus,
 } from "@/services/api";
+import { materialTokens } from "@/theme/theme";
 
 const AppsList24 = bundleIcon(AppsList24Filled, AppsList24Regular);
 const ArrowLeft24 = bundleIcon(ArrowLeft24Filled, ArrowLeft24Regular);
@@ -126,10 +127,10 @@ const useStyles = makeStyles({
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
         cursor: "pointer",
         textAlign: "left",
-        background: tokens.colorNeutralBackground1,
+        background: materialTokens.fillControl,
         color: tokens.colorNeutralForeground1,
         width: "100%",
-        "&:hover": { background: tokens.colorNeutralBackground1Hover },
+        "&:hover": { background: materialTokens.fillControlHover },
         "&:disabled": { cursor: "not-allowed", opacity: 0.6 },
     },
     rowText: { display: "flex", flexDirection: "column", flex: 1, minWidth: 0, gap: tokens.spacingVerticalXXS },
@@ -167,7 +168,7 @@ const useStyles = makeStyles({
         gap: tokens.spacingHorizontalS,
         padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
         borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+        backgroundColor: materialTokens.fillCard,
     },
     statusCell: { display: "flex", alignItems: "center", justifyContent: "center", width: "24px", minWidth: "24px" },
     error: { color: tokens.colorPaletteRedForeground2 },

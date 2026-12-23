@@ -10,9 +10,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { useToast } from "@/hooks/useToast";
-import { useTheme } from "@/providers/themeContext";
-import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
-import { useUltraBlurLayers } from "@/ultrablur/useUltraBlurLayers";
+import { materialTokens } from "@/theme/theme";
 import {
   LOCALSTORAGE_APP_AUTH_REDIRECT_KEY,
   useAppAuth,
@@ -25,9 +23,9 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "center",
     padding: tokens.spacingVerticalL,
+    backgroundColor: materialTokens.fillBase,
   },
   card: {
-    position: "relative",
     width: "100%",
     maxWidth: "420px",
     padding: tokens.spacingVerticalXXL,
@@ -60,8 +58,6 @@ export default function AdminLogin() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { isAuthActive, isAccessGranted, login } = useAppAuth();
-  const { isDarkMode, restingColors } = useTheme();
-  const backdrop = useUltraBlurLayers(restingColors, isDarkMode);
 
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -118,7 +114,6 @@ export default function AdminLogin() {
 
   return (
     <div className={styles.container}>
-      <UltraBlurBackground layers={backdrop} />
       <Card className={styles.card}>
         <div className={styles.header}>
           <img src="/assets/images/logo.png" alt="" className={styles.logo} />

@@ -18,14 +18,15 @@ function prefersReducedMotion(): boolean {
 /**
  * Crossfade state for the UltraBlur base. A new palette fades in over the
  * current one, which stays opaque beneath it, so nothing else is ever shown in
- * between. The first one is there from the first paint, and under reduced
- * motion every swap is instant.
+ * between. Without a palette the last one fades out and leaves the plain base.
+ * The first one is there from the first paint, and under reduced motion every
+ * swap is instant.
  */
-export function useUltraBlurLayers(colors: UltraBlurColors, isDarkMode: boolean): UltraBlurLayer[] {
+export function useUltraBlurLayers(colors: UltraBlurColors | null, isDarkMode: boolean): UltraBlurLayer[] {
   const timersRef = useRef(new Set<number>());
 
   const imageUrl = useMemo(
-    () => renderUltraBlurDataUrl(colors, isDarkMode),
+    () => (colors ? renderUltraBlurDataUrl(colors, isDarkMode) : null),
     [colors, isDarkMode],
   );
   const [layers, setLayers] = useState<UltraBlurLayer[]>(() => (imageUrl ? [{ id: 0, url: imageUrl, visible: true }] : []));
@@ -41,7 +42,7 @@ export function useUltraBlurLayers(colors: UltraBlurColors, isDarkMode: boolean)
   }, []);
 
   useEffect(() => {
-    if (!imageUrl || shownUrlRef.current === imageUrl) return;
+    if (shownUrlRef.current === imageUrl) return;
     shownUrlRef.current = imageUrl;
     const later = (fn: () => void, ms: number) => {
       const timer = window.setTimeout(() => {
@@ -53,7 +54,13 @@ export function useUltraBlurLayers(colors: UltraBlurColors, isDarkMode: boolean)
     const id = ++nextIdRef.current;
 
     if (prefersReducedMotion()) {
-      setLayers([{ id, url: imageUrl, visible: true }]);
+      setLayers(imageUrl ? [{ id, url: imageUrl, visible: true }] : []);
+      return;
+    }
+
+    if (!imageUrl) {
+      setLayers((prev) => prev.map((layer) => ({ ...layer, visible: false })));
+      later(() => setLayers((prev) => prev.filter((layer) => layer.id >= id)), ULTRABLUR_FADE_MS + 50);
       return;
     }
 

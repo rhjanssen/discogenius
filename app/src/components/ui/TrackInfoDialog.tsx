@@ -35,6 +35,7 @@ import {
     dispatchActivityRefresh,
     dispatchLibraryUpdated,
 } from "@/utils/appEvents";
+import { materialTokens } from "@/theme/theme";
 
 const Dismiss24 = bundleIcon(Dismiss24Filled, Dismiss24Regular);
 
@@ -139,7 +140,7 @@ const useStyles = makeStyles({
         maxHeight: "300px",
         overflowY: "auto",
         padding: tokens.spacingHorizontalM,
-        backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+        backgroundColor: materialTokens.fillCard,
         borderRadius: tokens.borderRadiusMedium,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAlpha2}`,
     },
@@ -160,14 +161,14 @@ const useStyles = makeStyles({
         maxHeight: "280px",
         objectFit: "contain",
         borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: tokens.colorNeutralBackground2,
+        backgroundColor: materialTokens.fillCardSecondary,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     },
     videoPreview: {
         width: "100%",
         maxHeight: "320px",
         borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: tokens.colorNeutralBackground2,
+        backgroundColor: materialTokens.fillCardSecondary,
     },
     previewFrame: {
         marginTop: tokens.spacingVerticalS,

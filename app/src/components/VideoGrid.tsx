@@ -16,6 +16,7 @@ import { MediaCard } from "@/components/cards/MediaCard";
 import { mediaCoverProxySrc } from "@/utils/artwork";
 import { CardGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { DownloadedBadge } from "@/components/ui/StatusBadges";
+import { formatDurationSeconds } from "@/utils/format";
 
 const ArrowDownload16 = bundleIcon(ArrowDownload16Filled, ArrowDownload16Regular);
 
@@ -101,13 +102,6 @@ interface VideoGridProps {
   onSelectionIntent?: (video: Video) => void;
 }
 
-const formatDuration = (seconds: number): string => {
-  const totalSeconds = Math.max(0, Math.round(Number(seconds) || 0));
-  const minutes = Math.floor(totalSeconds / 60);
-  const remainder = totalSeconds % 60;
-  return `${minutes}:${remainder.toString().padStart(2, "0")}`;
-};
-
 const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, selection, onSelectionIntent }: VideoGridProps) => {
   const styles = useStyles();
   const handleVideoClick = (video: Video) => {
@@ -177,11 +171,11 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
                   }}
                 />
               ) : null}
-              bottomLeftBadge={(
+              bottomLeftBadge={video.duration ? (
                 <Badge appearance="outline" className={styles.durationBadge}>
-                  {formatDuration(video.duration)}
+                  {formatDurationSeconds(video.duration)}
                 </Badge>
-              )}
+              ) : undefined}
               selection={selection ? {
                 selected: selection.selectedIds.has(String(video.id)),
                 label: `Select ${video.title}`,

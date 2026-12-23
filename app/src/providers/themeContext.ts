@@ -1,18 +1,21 @@
 import { createContext, useContext } from "react";
-import type { ThemeColor } from "@/theme/theme";
-import type { UltraBlurColors } from "@/ultrablur/colors";
+import type { AccentColor } from "@/theme/theme";
 
 export type ThemeMode = "light" | "dark" | "system";
+
+/** When the app takes the colours of artwork: never, on the page that shows it, or also of what is playing. */
+export const artworkColorChoices = ["off", "pages", "player"] as const;
+export type ArtworkColors = typeof artworkColorChoices[number];
 
 export type ThemeProviderState = {
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
   isDarkMode: boolean;
-  themeColor: ThemeColor;
-  setThemeColor: (color: ThemeColor) => void;
-  /** What UltraBlur shows on a page without artwork of its own. */
-  restingColors: UltraBlurColors;
-  /** Dynamic brand accent color (hex). When set, overrides the chosen theme colour. */
+  accentColor: AccentColor;
+  setAccentColor: (color: AccentColor) => void;
+  artworkColors: ArtworkColors;
+  setArtworkColors: (value: ArtworkColors) => void;
+  /** Dynamic brand accent color (hex). When set, overrides the chosen accent. */
   brandKeyColor: string | null;
   /** Set a dynamic brand color for the current page. Pass null to revert to default. */
   setBrandKeyColor: (color: string | null) => void;

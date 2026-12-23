@@ -11,7 +11,6 @@
  * slow or fails — the page then silently shows one Edition and claims that is
  * all the Library holds.
  */
-import { themeColors } from "@/theme/theme";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -207,6 +206,8 @@ const INERT_ULTRA_BLUR = {
   claimAmbience: () => () => undefined,
   setArtwork: () => undefined,
   setArtworkFromImage: () => undefined,
+  setPlayingArtwork: () => undefined,
+  layers: [],
   isLoading: false,
 } satisfies UltraBlurContextValue;
 
@@ -214,9 +215,10 @@ const INERT_THEME = {
   theme: "light",
   setTheme: () => undefined,
   isDarkMode: false,
-  themeColor: "teal",
-  setThemeColor: () => undefined,
-  restingColors: themeColors.teal.resting,
+  accentColor: "orange",
+  setAccentColor: () => undefined,
+  artworkColors: "pages",
+  setArtworkColors: () => undefined,
   brandKeyColor: null,
   setBrandKeyColor: () => undefined,
 } satisfies ThemeProviderState;
