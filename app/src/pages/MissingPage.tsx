@@ -57,7 +57,14 @@ export default function MissingPage() {
     queryKey: ["missingEditions", includeQueued],
     pageSize: 50,
     refreshErrorFallbackMessage: "The missing albums could not be loaded.",
-    fetchPage: async ({ limit, offset, timeoutMs }) => ({ ...await api.getMissingEditions({ limit, offset, includeQueued, timeoutMs }), offset }),
+    fetchPage: async ({ limit, offset, timeoutMs }) => {
+      let page = await api.getMissingEditions({ limit, offset, includeQueued, timeoutMs });
+      // A page without results can still be followed by one with results.
+      while (page.items.length === 0 && page.hasMore) {
+        page = await api.getMissingEditions({ limit, offset: page.nextOffset, includeQueued, timeoutMs });
+      }
+      return { ...page, offset };
+    },
     getItemId: (item) => item.id,
     // An import reports every file, and then itself.
     globalEventFilter: (event) => event.type !== "file.added" && ignoreProgressTickEvents(event),
@@ -68,9 +75,7 @@ export default function MissingPage() {
     isLoading: feed.isFetchingNextPage,
     onLoadMore: async () => { await feed.fetchNextPage(); },
   });
-  // A page without results can still be followed by one with results.
-  const isLoading = feed.isInitialLoading || (feed.items.length === 0 && Boolean(feed.hasNextPage));
-  const showSkeleton = useDelayedVisible(isLoading);
+  const showSkeleton = useDelayedVisible(feed.isInitialLoading);
 
   const start = async (key: number | "all", title: string, run: () => Promise<unknown>) => {
     setBusy((current) => new Set(current).add(key));
@@ -203,7 +208,7 @@ export default function MissingPage() {
           </>
         )}
       />
-      {isLoading ? (
+      {feed.isInitialLoading ? (
         showSkeleton ? <DataGridSkeleton /> : null
       ) : feed.hasRefreshError && feed.items.length === 0 ? (
         <ErrorState
