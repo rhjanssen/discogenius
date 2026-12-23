@@ -322,7 +322,7 @@ test("unmonitored-edition files are pruned even when they could fill a hole on t
   assert.deepEqual(ids, [keepFiller, pruneDuplicate, pruneBonus].sort((a, b) => a - b));
 });
 
-test("unmonitored edition folders lose untracked extra media when cleanup is on", () => {
+test("unmonitored edition folders lose untracked extra media when cleanup is on, and the preview says so", async () => {
   seedArtist();
   seedLibraryGroup("rg-bad-blood", 1);
   const albumId = (db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-bad-blood'").get() as { id: number }).id;
@@ -426,6 +426,10 @@ test("unmonitored edition folders lose untracked extra media when cleanup is on"
     "stereo",
   );
 
+  const preview = await settlement.previewUnmonitoredFiles();
+  assert.deepEqual(preview.folders.map(({ path: folder, files }) => [folder, files]), [[leftoverDir, 3]]);
+  assert.ok([holeFillPath, extraPath, extraMp3Path].every((file) => fs.existsSync(file)));
+
   const result = LibraryFilesService.pruneUnmonitoredFiles("artist-mbid");
   assert.equal(fs.existsSync(holeFillPath), false, "unmonitored-edition audio is removed with the folder");
   assert.equal(fs.existsSync(extraPath), false, "untracked extra in the unmonitored folder is removed");
@@ -443,7 +447,7 @@ test("unmonitored edition folders lose untracked extra media when cleanup is on"
   assert.ok(result.deleted >= 1);
 });
 
-test("prune preview counts what cleanup would delete, by folder, compilations apart, and deletes nothing", () => {
+test("the preview counts what cleanup would delete, by folder, and deletes nothing", async () => {
   seedArtist();
   seedLibraryGroup("rg-keep", 1);
   seedLibraryGroup("rg-studio-old", 0);
@@ -482,17 +486,15 @@ test("prune preview counts what cleanup would delete, by folder, compilations ap
   });
   const before = (db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n;
 
-  const preview = settlement.previewUnmonitoredFiles();
+  db.prepare("UPDATE TrackFiles SET file_size = 100").run();
 
-  assert.deepEqual(
-    { files: preview.files, folders: preview.folders, compilation: preview.compilationFolders, other: preview.otherFolders },
-    { files: 3, folders: 2, compilation: 1, other: 1 },
-  );
-  assert.deepEqual(preview.samples, { compilation: ["C:/lib/Hits"], other: ["C:/lib/Studio"], keptAlbum: [] });
-  assert.equal(preview.keptAlbumFolders, 0, "no folder belongs to an album curation still keeps");
+  assert.deepEqual(await settlement.previewUnmonitoredFiles(), {
+    files: 3, bytes: 300, movedFiles: 0, folderCount: 2,
+    folders: [{ path: "C:/lib/Hits", files: 2, bytes: 200 }, { path: "C:/lib/Studio", files: 1, bytes: 100 }],
+  });
 
   db.prepare("UPDATE TrackFiles SET missing_since = CURRENT_TIMESTAMP WHERE album_edition_id = ?").run(keepEdition.id);
-  assert.equal(settlement.previewUnmonitoredFiles().files, 0, "a copy the last scan could not find covers nothing");
+  assert.equal((await settlement.previewUnmonitoredFiles()).files, 0, "a copy the last scan could not find covers nothing");
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, before);
 });
 

@@ -54,47 +54,23 @@ const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const History24 = bundleIcon(History24Filled, History24Regular);
 
-type QueueHistoryMediaBadge = {
-    kind: "album" | "track" | "video";
-    label?: string;
-};
-
 type QueueHistoryRowModel = {
     title: string;
     subtitle: string | null;
     coverUrl: string | null;
     isVideo: boolean;
-    mediaBadge: QueueHistoryMediaBadge | null;
     navPath: string | null;
     quality: string | null;
     timeLabel: string;
     error: string | null;
 };
 
-function getQueueHistoryNavPath(item: QueueItem): string | null {
-    return getQueueItemNavPath(item);
-}
-
-function getQueueHistoryMediaBadge(item: QueueItem): QueueHistoryMediaBadge | null {
-    switch (item.type) {
-        case "album":
-            return { kind: "album" };
-        case "video":
-            return { kind: "video" };
-        case "track":
-            return { kind: "track" };
-        default:
-            return null;
-    }
-}
-
 function mapQueueHistoryItemToRow(item: QueueItem): QueueHistoryRowModel {
-    const mediaBadge = getQueueHistoryMediaBadge(item);
     const title = item.title || item.album_title || "Unknown item";
     const subtitle = item.artist || null;
-    const isVideo = mediaBadge?.kind === "video";
+    const isVideo = item.type === "video";
     const coverUrl = isVideo ? mediaCoverProxySrc(item) : mediaCoverSrc(item);
-    const navPath = getQueueHistoryNavPath(item);
+    const navPath = getQueueItemNavPath(item);
     const timeSource = item.completed_at || item.updated_at || item.started_at || item.created_at;
 
     return {
@@ -102,7 +78,6 @@ function mapQueueHistoryItemToRow(item: QueueItem): QueueHistoryRowModel {
         subtitle,
         coverUrl,
         isVideo,
-        mediaBadge,
         navPath,
         quality: item.quality ?? null,
         timeLabel: formatRelativeTime(timeSource),
@@ -282,9 +257,7 @@ function DownloadHistoryList({ filters }: { filters: QueueHistoryFilters }) {
                                                     : (row.quality
                                                         ? <QualityBadge quality={row.quality} size="small" />
                                                         : null)}
-                                                {row.mediaBadge ? (
-                                                    <MediaTypeBadge kind={row.mediaBadge.kind} label={row.mediaBadge.label} size="small" />
-                                                ) : null}
+                                                {item.type === "track" || item.type === "video" ? <MediaTypeBadge kind={item.type} size="small" /> : null}
                                             </div>
                                         </div>
                                     </div>

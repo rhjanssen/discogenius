@@ -16,12 +16,12 @@ import {
 } from "./library-curation-planner.js";
 import {
   LibraryCurationRepository,
-  type CreditedScope,
   type LibraryReleaseScopeInput,
   type LibraryScopeType,
 } from "./library-curation-repository.js";
 import { AcquisitionPlanningService } from "./acquisition-planning-service.js";
 import { loadCoverageUnitsForRecordings, loadDeliveredRecordings } from "./coverage-identity-repository.js";
+import type { CreditedScope } from "../../contracts/config.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import {
   excludedEditionIds,

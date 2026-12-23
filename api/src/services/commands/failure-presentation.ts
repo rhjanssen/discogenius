@@ -14,7 +14,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 const SUMMARY_MAX = 120;
 
-function providerLabel(provider: string | null | undefined): string | null {
+export function providerLabel(provider: string | null | undefined): string | null {
   const id = String(provider ?? "").trim().toLowerCase();
   if (!id) return null;
   return PROVIDER_LABELS[id] ?? id;

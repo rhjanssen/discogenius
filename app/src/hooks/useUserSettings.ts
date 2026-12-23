@@ -134,13 +134,10 @@ export const useUserSettings = () => {
     pathSettings: settings?.path ?? null,
     pathErrors,
     namingSettings: settings?.naming ?? null,
-    loading: settingsQuery.isLoading,
-    offline: settingsQuery.isPending && settingsQuery.fetchStatus === "paused",
-    loadError: settingsQuery.error,
+    query: settingsQuery,
     updateQualitySettings,
     updateMetadataSettings,
     updatePathSettings,
     updateNamingSettings,
-    reload: () => settingsQuery.refetch(),
   };
 };

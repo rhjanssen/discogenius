@@ -44,7 +44,7 @@ function fixture(run: () => void): void {
 }
 
 const operations = {
-  replan: () => new AcquisitionPlanRepository(db).replacePlans({ libraryId: library, editionId: 1, targetTrackCount: 1,
+  replan: () => new AcquisitionPlanRepository(db).storeChosenPlan({ libraryId: library, editionId: 1, targetTrackCount: 1,
     plannerVersion: 2, policyHash: "changed", plans: [{ provider: "tidal", composition: "single_source", downloadMode: "album",
       sourceIds: [1], preferredSourceId: 1, coverage: 1, qualityTier: "lossless", explicitContent: "unknown",
       explicitnessCounts: { explicitTrackCount: 0, cleanTrackCount: 0, unknownExplicitnessCount: 1 }, planKey: "changed",

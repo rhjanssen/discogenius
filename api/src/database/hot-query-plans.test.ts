@@ -115,8 +115,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "The album ids of the library, read once from an index." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
-  { path: "system status", table: "ArtistStatistics", sql: /EXISTS \(SELECT 1 FROM ArtistStatistics\)/,
-    why: "Existence probe stops at the first row of ArtistStatistics covering index." },
   ...(["FileMutationJournal", "LibraryCleanupJournal", "ArtworkMutationJournal"] as const).map((table) => ({
     path: "system status",
     table,

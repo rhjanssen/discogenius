@@ -108,7 +108,7 @@ test("external replacement with identical bytes is preserved and leaves actionab
   const {collectHealthDiagnosticsSnapshot}=await import("../commands/health.js");
   const health=collectHealthDiagnosticsSnapshot();
   const check=health.issues.find(check => check.scope === "files.recovery");
-  assert.equal(check?.status,"error");assert.match(check!.message,/1 file mutation.*blocked/);
+  assert.equal(check?.status,"error");assert.match(check!.message,/One file change was cut short.*wait/);
 });
 
 test("a set-aside entry that fails again is retired: replacement artwork is queued for our image, an external image is kept",async () => {

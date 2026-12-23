@@ -56,9 +56,9 @@ router.get("/status", (_, res) => {
 });
 
 // Read-only: what "Remove unmonitored files" would delete now.
-router.get("/prune-preview", (_, res) => {
+router.get("/prune-preview", async (_, res) => {
   try {
-    res.json(previewUnmonitoredFiles());
+    res.json(await previewUnmonitoredFiles());
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

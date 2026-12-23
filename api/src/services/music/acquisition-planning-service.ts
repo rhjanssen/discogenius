@@ -780,8 +780,8 @@ export class AcquisitionPlanningService {
     if (plans.length === 0) return [];
 
     // A specifically clean or explicit Edition takes only its own rendition.
-    // Curation and the download path read rank 0 straight from
-    // AcquisitionPlans, so this has to happen before ranking is persisted.
+    // Curation and the download path take rank 0, so this has to happen before
+    // a plan is chosen.
     // Some entirely-spatial Editions carry the marker only on their Recordings
     // (155 in the corpus); the comments settle it when unanimous.
     const recordingComments = (this.db.prepare(`
@@ -804,8 +804,8 @@ export class AcquisitionPlanningService {
    * Edition in one Library. Never writes to SQLite and needs no write gate.
    *
    * Used by curation (to score candidate editions without persisting plans for
-   * unselected pressings) and by the Album availability page (to display
-   * alternative plans on demand for unmonitored editions).
+   * unselected pressings) and by the Album availability page (to display the
+   * alternatives of an edition).
    */
   evaluate(input: {
     libraryId: number;
@@ -884,8 +884,8 @@ export class AcquisitionPlanningService {
   }
 
   /**
-   * Build and persist every viable acquisition plan for one canonical Edition
-   * in one Library.
+   * Work out the acquisition plans for one canonical Edition in one Library and
+   * store the one that runs.
    *
    * Returns the id of the plan the monitored Edition ended up executing, or
    * null when there is no viable plan (or nothing monitored to record a choice
@@ -899,6 +899,8 @@ export class AcquisitionPlanningService {
     preferredProviderEditionMatchId?: number;
     /** Explicit single-source lock. Never implied by a preference. */
     exclusiveSource?: boolean;
+    /** The plan somebody picked just now. */
+    chosenPlanKey?: string;
   }): number | null {
     const context = this.loadPlanningContext(input.libraryId, input.editionId);
     const {
@@ -920,10 +922,10 @@ export class AcquisitionPlanningService {
     // letting curation read a stale plan: an input that *did* change lands in
     // the digest and the plan is rebuilt on the spot.
     //
-    // A caller steering the outcome (an explicit provider preference, an
-    // exclusive-source lock) is asking for a decision rather than for the
+    // A caller steering the outcome (a picked plan, an explicit provider
+    // preference, an exclusive-source lock) is asking for a decision rather than for the
     // cached one, so those always recompute.
-    if (input.preferredProviderEditionMatchId == null && input.exclusiveSource !== true) {
+    if (input.chosenPlanKey == null && input.preferredProviderEditionMatchId == null && input.exclusiveSource !== true) {
       const unchanged = this.repository.plansMatchFingerprint({
         libraryId: input.libraryId,
         editionId: input.editionId,
@@ -955,17 +957,17 @@ export class AcquisitionPlanningService {
     }
     // The library's standing plan choice outranks the planner's own ordering,
     // and survives replanning because it is keyed by plan shape, not row id.
-    const result = planTimer.phase("plan:persist", () => this.repository.replacePlans({
+    const result = planTimer.phase("plan:persist", () => this.repository.storeChosenPlan({
       libraryId: input.libraryId,
       editionId: input.editionId,
       plans: rankedPlans,
       targetTrackCount: orderedTrackIds.length,
-      preferredPlanKey: context.plan_selection_mode === "manual" || context.locked
+      preferredPlanKey: input.chosenPlanKey ?? (context.plan_selection_mode === "manual" || context.locked
         ? context.preferred_plan_key
-        : null,
+        : null),
       // The album lock covers the monitored state, the edition choice and the
       // provider/plan choice alike.
-      lockPreference: Boolean(context.locked),
+      lockPreference: input.chosenPlanKey != null || Boolean(context.locked),
       plannerVersion: input.plannerVersion,
       policyHash,
     }));

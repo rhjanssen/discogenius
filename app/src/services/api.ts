@@ -25,6 +25,8 @@ import type {
   MonitoringConfigContract,
   MonitoringConfigUpdateResponseContract,
   MonitoringStatusResponseContract,
+  UnmonitoredFilesPreviewContract,
+  CreditedAlbumsContract,
   NamingConfigContract,
   PathConfigContract,
   PathSettingsContract,
@@ -1651,12 +1653,18 @@ class ApiClient {
     });
   }
 
+  async getCreditedAlbums(): Promise<CreditedAlbumsContract> {
+    return this.request('/v1/config/curation/credited-albums');
+  }
+
   // Monitoring endpoints
   async getMonitoringStatus(): Promise<MonitoringStatusResponseContract> {
     return this.request('/monitoring/status', {}, parseMonitoringStatusResponseContract);
   }
 
-
+  async getUnmonitoredFilesPreview(): Promise<UnmonitoredFilesPreviewContract> {
+    return this.request('/monitoring/prune-preview');
+  }
 
   async triggerAllMonitoring() {
     return this.request('/monitoring/trigger-all', { method: 'POST' });

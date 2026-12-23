@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { toRemoteFolder } from "./folder-mapping.js";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-media-servers-"));
 const configDir = path.join(tempRoot, "config");
@@ -15,11 +17,14 @@ process.env.DISCOGENIUS_DISABLE_DOWNLOADS = "1";
 
 let database: typeof import("../../database.js");
 let configModule: typeof import("../config/config.js");
-let notifier: typeof import("./media-server-notifier.js");
+let changes: typeof import("./library-changes.js");
 let reconcile: typeof import("./media-server-reconcile.js");
 
 const PLEX_TOKEN = "super-secret-plex-token-123";
 const JELLYFIN_KEY = "super-secret-jellyfin-key-456";
+
+const PLEX_FOLDERS = { plex_music_path: "/music", plex_spatial_path: "/atmos", plex_video_path: "/clips" };
+const JELLYFIN_FOLDERS = { jellyfin_music_path: "D:\\Media\\albums", jellyfin_spatial_path: "D:\\Media\\atmos", jellyfin_video_path: "" };
 
 interface RecordedRequest {
   method: string;
@@ -62,7 +67,7 @@ before(async () => {
   database = await import("../../database.js");
   database.initDatabase();
   configModule = await import("../config/config.js");
-  notifier = await import("./media-server-notifier.js");
+  changes = await import("./library-changes.js");
   reconcile = await import("./media-server-reconcile.js");
 
   const plex = await startServer((req, body, res) => {
@@ -82,6 +87,7 @@ before(async () => {
           Directory: [
             { key: "1", title: "Music", type: "artist", Location: [{ path: "/music" }] },
             { key: "5", title: "Atmos", type: "artist", Location: [{ path: "/atmos" }] },
+            { key: "7", title: "Clips", type: "movie", Location: [{ path: "/clips" }] },
           ],
         },
       }));
@@ -203,10 +209,11 @@ before(async () => {
     plex_enabled: true,
     plex_url: plexUrl,
     plex_token: PLEX_TOKEN,
-    plex_music_section_id: "1",
+    ...PLEX_FOLDERS,
     jellyfin_enabled: true,
     jellyfin_url: jellyfinUrl,
     jellyfin_api_key: JELLYFIN_KEY,
+    ...JELLYFIN_FOLDERS,
   });
 });
 
@@ -228,7 +235,8 @@ after(async () => {
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
-function seedMediaServerCatalog() {
+async function seedMediaServerCatalog() {
+  const { music } = await libraryRoots();
   database.db.prepare(`
     INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, ?, 'AFROJACK')
   `).run(AFROJACK_MBID);
@@ -244,78 +252,132 @@ function seedMediaServerCatalog() {
       artist_metadata_id, release_group_id, file_path, relative_path, library_root,
       filename, extension, file_type, quality
     ) VALUES
-      (1, NULL, '/music/AFROJACK/Singles/01 - Track.flac', 'AFROJACK/Singles/01 - Track.flac', 'music', '01 - Track.flac', 'flac', 'track', 'LOSSLESS'),
-      (2, 10, '/music/Dire Straits/Private Investigations/01 - Sultans.flac', 'Dire Straits/Private Investigations/01 - Sultans.flac', 'music', '01 - Sultans.flac', 'flac', 'track', 'LOSSLESS')
-  `).run();
+      (1, NULL, @music || '/AFROJACK/Singles/01 - Track.flac', 'AFROJACK/Singles/01 - Track.flac', 'music', '01 - Track.flac', 'flac', 'track', 'LOSSLESS'),
+      (2, 10, @music || '/Dire Straits/Private Investigations/01 - Sultans.flac', 'Dire Straits/Private Investigations/01 - Sultans.flac', 'music', '01 - Sultans.flac', 'flac', 'track', 'LOSSLESS')
+  `).run({ music });
 }
 
-test("notifyMediaServersForPaths issues targeted folder scans instead of full library scans", async () => {
-  const result = await notifier.notifyMediaServersForPaths([
-    "/music/AFROJACK/Album/01 - Track.flac",
-    "/music/AFROJACK/Album/02 - Track.flac",
-  ], "import");
+const scannedByPlex = () => plexRequests.filter((request) => request.url.includes("/refresh?path="))
+  .map((request) => [request.url.split("/")[3], new URL(request.url, plexUrl).searchParams.get("path")]);
+const toldToJellyfin = () => jellyfinRequests.filter((request) => request.url === "/Library/Media/Updated")
+  .flatMap((request) => (JSON.parse(request.body).Updates as Array<{ Path: string }>).map((update) => update.Path));
 
-  assert.equal(result.plexScanned, 1);
-  assert.equal(result.jellyfinNotified, 1);
+/** The library folders on disk, each with one album folder. */
+async function libraryRoots() {
+  const roots = { music: path.join(tempRoot, "stereo"), spatial: path.join(tempRoot, "spatial"), video: path.join(tempRoot, "video") };
+  configModule.updateConfig("path", { music_path: roots.music, spatial_path: roots.spatial, video_path: roots.video });
+  for (const root of Object.values(roots)) fs.mkdirSync(path.join(root, "AFROJACK", "Album"), { recursive: true });
+  return roots;
+}
 
-  assert.equal(plexRequests.length, 1);
-  assert.equal(plexRequests[0].method, "GET");
-  assert.equal(
-    plexRequests[0].url,
-    `/library/sections/1/refresh?path=${encodeURIComponent("/music/AFROJACK/Album")}`,
-  );
+test("each changed folder is scanned once, only in the Plex library that has it", async () => {
+  const roots = await libraryRoots();
+  const album = (root: string) => path.join(root, "AFROJACK", "Album");
+  changes.libraryFoldersChanged(album(roots.music), album(roots.music), album(roots.spatial), album(roots.video), tempRoot, roots.music);
+  await changes.tellMediaServers();
 
-  assert.equal(jellyfinRequests.length, 1);
-  assert.equal(jellyfinRequests[0].method, "POST");
-  assert.equal(jellyfinRequests[0].url, "/Library/Media/Updated");
-  assert.deepEqual(JSON.parse(jellyfinRequests[0].body), {
-    Updates: [{ Path: "/music/AFROJACK/Album", UpdateType: "Modified" }],
-  });
+  assert.deepEqual(scannedByPlex(), [["1", "/music/AFROJACK/Album"], ["5", "/atmos/AFROJACK/Album"], ["7", "/clips/AFROJACK/Album"]]);
+  assert.deepEqual(toldToJellyfin(), ["D:/Media/albums/AFROJACK/Album", "D:/Media/atmos/AFROJACK/Album", album(roots.video)]);
+
+  plexRequests = [];
+  await changes.tellMediaServers();
+  assert.deepEqual(scannedByPlex(), [], "a folder is not scanned again without a new change");
 });
 
-test("folders are named as the server knows them, and the check says when it does not know them", async () => {
-  const { checkMediaServer } = await import("./media-server-check.js");
-  const { db } = database;
-  const roots = db.prepare("SELECT id, root_path FROM Libraries").all() as Array<{ id: number; root_path: string }>;
-  db.prepare("UPDATE Libraries SET root_path = '/library/albums' WHERE enabled = 1").run();
-  db.prepare("UPDATE Libraries SET root_path = '/library/clips' WHERE name = 'Video'").run();
-  configModule.updateConfig("media_servers", { plex_music_section_id: "" });
+test("stereo and spatial in one Plex library are both scanned there", async () => {
+  const roots = await libraryRoots();
+  configModule.updateConfig("media_servers", { plex_spatial_path: "/music/Atmos" });
   try {
-    const before = await checkMediaServer("plex");
-    assert.equal(before.status, "warning");
-    assert.match(before.message, /does not have \/library\/albums. Its music folders are \/music, \/atmos\./);
-    assert.deepEqual(before.libraries.map(({ id, folders }) => [id, folders]), [["1", ["/music"]], ["5", ["/atmos"]]]);
+    changes.libraryFoldersChanged(path.join(roots.music, "AFROJACK", "Album"), path.join(roots.spatial, "AFROJACK", "Album"));
+    await changes.tellMediaServers();
+    assert.deepEqual(scannedByPlex(), [["1", "/music/AFROJACK/Album"], ["1", "/music/Atmos/AFROJACK/Album"]]);
+  } finally {
+    configModule.updateConfig("media_servers", PLEX_FOLDERS);
+  }
+});
 
-    configModule.updateConfig("media_servers", {
-      plex_path_from: "/library/", plex_path_to: "/music", jellyfin_path_from: "/library", jellyfin_path_to: "D:\\Media\\",
-    });
-    assert.equal((await checkMediaServer("plex")).status, "ok");
-    configModule.updateConfig("media_servers", { plex_music_section_id: "5" });
-    assert.match((await checkMediaServer("plex")).message, /does not have \/music\/albums. Its music folders are \/atmos\./);
-    configModule.updateConfig("media_servers", { plex_music_section_id: "9", jellyfin_path_to: "d:\\media" });
-    assert.equal((await checkMediaServer("plex")).message, "Connected, but Plex has no music library 9.");
-    configModule.updateConfig("media_servers", { plex_music_section_id: "1" });
-    const jellyfin = await checkMediaServer("jellyfin");
-    assert.equal(jellyfin.status, "ok");
-    assert.deepEqual(jellyfin.libraries, [{ id: "m", title: "Muziek", folders: ["D:\\Media\\albums"] }]);
+test("deleting an album's files makes the servers look at what is left of the artist", async () => {
+  const roots = await libraryRoots();
+  const { removeLibraryFile } = await import("../mediafiles/recycle-bin.js");
+  const album = path.join(roots.music, "AFROJACK", "Album");
+  fs.writeFileSync(path.join(album, "01.flac"), "audio");
+  removeLibraryFile(path.join(album, "01.flac"));
+  fs.rmSync(album, { recursive: true });
+  const gone = path.join(roots.music, "Gone", "Album");
+  changes.libraryFoldersChanged(gone);
+  await changes.tellMediaServers();
+  assert.deepEqual(scannedByPlex(), [["1", "/music/AFROJACK"], ["1", "/music/Gone"]]);
+});
 
-    plexRequests = [];
-    jellyfinRequests = [];
-    await notifier.notifyMediaServersForPaths(["/library/albums/AFROJACK/Album/01.flac", "/library-old/x/01.flac"], "import");
-    assert.deepEqual(plexRequests.map((request) => new URL(request.url, plexUrl).searchParams.get("path")),
-      ["/music/albums/AFROJACK/Album", "/library-old/x"]);
-    assert.equal(JSON.parse(jellyfinRequests[0].body).Updates[0].Path, "d:/media/albums/AFROJACK/Album");
+test("a video converted into the library is reported too", {
+  skip: spawnSync("ffmpeg", ["-version"]).status !== 0,
+}, async () => {
+  const roots = await libraryRoots();
+  const { OrganizerService } = await import("../mediafiles/organizer.js");
+  const source = path.join(tempRoot, "clip.mkv");
+  assert.equal(spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=10", "-t", "1", source]).status, 0);
+  const clip = path.join(roots.video, "AFROJACK", "Album", "clip.mp4");
+  const { withAlbumFolders } = await import("../commands/disk-admission.js");
+  await withAlbumFolders([path.dirname(clip)], { role: "import", commandId: 0 }, () =>
+    (OrganizerService as unknown as { placeVideo(from: string, to: string): Promise<void> }).placeVideo(source, clip));
+  assert.equal(fs.existsSync(clip), true);
+  await changes.tellMediaServers();
+  assert.deepEqual(scannedByPlex(), [["7", "/clips/AFROJACK/Album"]]);
+});
 
-    configModule.updateConfig("media_servers", { plex_url: "http://127.0.0.1:1" });
+test("Windows folders are the same with either slash and in any case", () => {
+  const folders = [{ key: "music" as const, local: "C:\\Library\\", remote: "/data" }];
+  assert.equal(toRemoteFolder("c:/library/stereo-music", folders), "/data/stereo-music");
+  assert.equal(toRemoteFolder("C:\\Library-old", folders), null);
+});
+
+test("the check tells in which library of the server each folder is", async () => {
+  const { checkMediaServer } = await import("./media-server-check.js");
+  database.db.prepare("UPDATE Libraries SET enabled = 1").run();
+  const separate = await checkMediaServer("plex");
+  assert.equal(separate.status, "ok");
+  assert.deepEqual(separate.folders, [
+    { key: "music", path: "/music", libraries: ["Music"] },
+    { key: "spatial", path: "/atmos", libraries: ["Atmos"] },
+    { key: "video", path: "/clips", libraries: ["Clips"] },
+  ]);
+  assert.deepEqual(separate.server_folders[1], { library: "Atmos", path: "/atmos" });
+
+  const jellyfin = await checkMediaServer("jellyfin");
+  assert.equal(jellyfin.status, "warning");
+  assert.deepEqual(jellyfin.folders.map(({ key, libraries }) => [key, libraries]), [["music", ["Muziek"]], ["spatial", []], ["video", []]]);
+
+  database.db.prepare("UPDATE Libraries SET enabled = 0 WHERE name = 'Spatial'").run();
+  assert.equal((await checkMediaServer("jellyfin")).status, "ok", "a library that is off, and videos, are not missed");
+
+  configModule.updateConfig("media_servers", { plex_url: "http://127.0.0.1:1" });
+  try {
     const down = await checkMediaServer("plex");
     assert.equal(down.status, "error");
     assert.match(down.message, /^Plex could not be reached: /);
     assert.equal(down.message.includes(PLEX_TOKEN), false);
   } finally {
-    for (const { id, root_path } of roots) db.prepare("UPDATE Libraries SET root_path = ? WHERE id = ?").run(root_path, id);
-    configModule.updateConfig("media_servers", {
-      plex_url: plexUrl, plex_music_section_id: "1", plex_path_from: "", plex_path_to: "", jellyfin_path_from: "", jellyfin_path_to: "",
-    });
+    configModule.updateConfig("media_servers", { plex_url: plexUrl });
+  }
+});
+
+test("the one folder pair that 2.33 stored becomes a folder per library", async () => {
+  const { Config } = await import("../config/config.js");
+  const saved = configModule.getConfigSection("media_servers");
+  const from = path.dirname(Config.getMusicPath());
+  try {
+    database.db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('settings.media_servers', ?)")
+      .run(JSON.stringify({ plex_enabled: true, plex_music_section_id: "1", plex_path_from: `${from}/`, plex_path_to: "/data" }));
+    const upgraded = configModule.getConfigSection("media_servers")!;
+    assert.equal(upgraded.plex_enabled, true);
+    assert.equal(upgraded.plex_music_path, `/data/${path.basename(Config.getMusicPath())}`);
+    assert.equal(upgraded.plex_video_path, `/data/${path.basename(Config.getVideoPath())}`);
+    assert.equal(upgraded.jellyfin_music_path, "");
+
+    configModule.updateConfig("media_servers", { plex_music_path: "" });
+    assert.equal(configModule.getConfigSection("media_servers")!.plex_music_path, "", "an emptied folder stays empty");
+  } finally {
+    configModule.updateConfig("media_servers", saved!);
   }
 });
 
@@ -328,25 +390,25 @@ test("the settings never return the secrets, and saving another field keeps them
     const saved = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plex_path_from: " /a ", plex_enabled: "yes", unknown: "x" }),
+      body: JSON.stringify({ plex_video_path: " /a ", plex_enabled: "yes", unknown: "x" }),
     });
     assert.equal(saved.status, 200);
     const text = await (await fetch(url)).text();
     assert.equal(text.includes(PLEX_TOKEN) || text.includes(JELLYFIN_KEY), false);
     const config = JSON.parse(text);
     assert.equal(config.plex_token_configured, true);
-    assert.equal(config.plex_path_from, "/a");
+    assert.equal(config.plex_video_path, "/a");
     assert.equal(config.plex_enabled, true);
     assert.equal(configModule.getConfigSection("media_servers")!.plex_token, PLEX_TOKEN);
     assert.equal((await fetch(`${url}/kodi/test`, { method: "POST" })).status, 404);
   } finally {
-    configModule.updateConfig("media_servers", { plex_path_from: "" });
+    configModule.updateConfig("media_servers", PLEX_FOLDERS);
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
 test("reconcileMediaServers dry-run reports Plex duplicates and local:// mismatches without mutating servers", async () => {
-  seedMediaServerCatalog();
+  await seedMediaServerCatalog();
 
   const report = await reconcile.reconcileMediaServers({ dryRun: true });
   assert.equal(report.dryRun, true);
@@ -375,7 +437,7 @@ test("reconcileMediaServers dry-run reports Plex duplicates and local:// mismatc
 });
 
 test("reconcileMediaServers apply merges duplicates, fixes matches on Plex, and refreshes Jellyfin items", async () => {
-  seedMediaServerCatalog();
+  await seedMediaServerCatalog();
 
   const report = await reconcile.reconcileMediaServers({ dryRun: false });
   assert.equal(report.dryRun, false);

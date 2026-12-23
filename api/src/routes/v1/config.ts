@@ -23,6 +23,7 @@ import {
 } from "../../utils/request-validation.js";
 import pg from "pg";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
+import { applyCreditedScope, creditedAlbums } from "../../services/music/credited-scope.js";
 import { applyLibrarySettingsFromConfig } from "../../services/music/library-settings-sync.js";
 
 const { Client: PgClient } = pg;
@@ -285,6 +286,7 @@ const updateFilteringConfig = async (req: any, res: any) => {
       updateConfig("filtering", updates);
       // Spatial and Video library enabled flags follow their Settings toggles.
       syncLibrariesFromSettings();
+      if (updates.credited_scope) applyCreditedScope(db, updates.credited_scope);
       return queueCurationPass({ trigger: CommandTrigger.Manual });
     });
     res.json({ success: true, commandId });
@@ -296,6 +298,10 @@ const updateFilteringConfig = async (req: any, res: any) => {
 // Preferred UI term: Curation.
 router.get("/curation", getFilteringConfig);
 router.post("/curation", updateFilteringConfig);
+
+router.get("/curation/credited-albums", (_, res) => {
+  res.json(creditedAlbums(db));
+});
 
 router.get("/metadata", (_, res) => {
   try {

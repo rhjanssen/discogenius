@@ -1104,7 +1104,6 @@ test.describe('Queue, history and tasks pages', () => {
     expect(queueReads).toBeGreaterThan(1);
     await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toHaveAttribute('href', '/album/canonical-discovery');
     await expect(page.getByText('Daft Punk')).toBeVisible();
-    await expect(page.getByText('Album', { exact: true })).toBeVisible();
     await expect(page.getByText('Nothing is downloading or waiting')).toHaveCount(0);
   });
 

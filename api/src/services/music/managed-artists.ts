@@ -341,7 +341,6 @@ export function addArtistToLibraries(
     policy?: ArtistPolicy;
     path?: string | null;
     origin?: string;
-    creditedScope?: string;
     libraryIds?: number[];
   } = {},
 ): void {
@@ -369,13 +368,14 @@ export function addArtistToLibraries(
     ON CONFLICT(library_id, artist_metadata_id) DO UPDATE SET
       policy = CASE LibraryArtists.library_origin WHEN 'album' THEN excluded.policy ELSE LibraryArtists.policy END,
       library_origin = CASE LibraryArtists.library_origin WHEN 'album' THEN excluded.library_origin ELSE LibraryArtists.library_origin END,
+      credited_scope = excluded.credited_scope,
       path = COALESCE(excluded.path, LibraryArtists.path),
       metadata_status = excluded.metadata_status,
       updated_at = CURRENT_TIMESTAMP
   `).run(
     artistMetadataId,
     policy,
-    options.creditedScope ?? "release_and_track_credit",
+    getConfigSection("filtering").credited_scope,
     options.path ?? null,
     options.origin ?? "user",
     ...libraryIds,

@@ -420,8 +420,8 @@ export function createLibrarySchemaV41(db: Database.Database): void {
 
     -- The plan that actually executes.
     --
-    -- AcquisitionPlans holds every candidate, including candidates for Editions
-    -- nobody monitors. Two independent conditions narrow that to the one plan a
+    -- AcquisitionPlans can also hold a plan of an Edition nobody monitors any
+    -- more, or one a running download still uses. Two independent conditions narrow that to the one plan a
     -- reader means when it says "the plan": the Edition is monitored in this
     -- Library (a LibraryEditions row exists) and this is the plan that row
     -- selected. Both live in the join, so a reader cannot satisfy one and forget

@@ -21,7 +21,6 @@ import {
 import { countPendingLyricsFiles, listPendingLyricsFileIds, lyricsStateKey, reconcileLyricsBatch } from "../mediafiles/lyrics-reconcile.js";
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
 import { filePassWorkerCount, PassProgress, runPool } from "../mediafiles/file-pass-pool.js";
-import { notifyMediaServersForPaths } from "../media-servers/media-server-notifier.js";
 import { hasPendingImportHandoff } from "./import-admission.js";
 
 const PAGE = 100;
@@ -94,7 +93,6 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   let skipped = 0;
   let savedBytes = 0;
   const failures: string[] = [];
-  const changedPaths: string[] = [];
   const report = () => context.updateCommandDescription({
     progress: progress.percent(),
     description: `Storing lossless as FLAC level 8 with ${workers} worker(s): ${progress.summary()}`,
@@ -112,7 +110,6 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
         if (outcome.status === "converted") converted += 1;
         else recompressed += 1;
         savedBytes += outcome.savedBytes;
-        changedPaths.push(outcome.filePath);
       }
     } catch (error) {
       if (cancelled(job)) throw error;
@@ -128,7 +125,6 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   if (convert) await runPool(pendingLosslessSourceAlbums(), workers, convertAlbum);
   if (recompress) await runPool(pendingUncheckedFlacAlbums(), workers, convertAlbum);
 
-  if (changedPaths.length > 0) void notifyMediaServersForPaths(changedPaths, "convert");
   context.updateCommandDescription({
     progress: 100,
     description: `Converted ${converted} file(s) to FLAC, recompressed ${recompressed} FLAC file(s) at level 8 `

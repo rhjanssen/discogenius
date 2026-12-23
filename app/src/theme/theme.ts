@@ -186,6 +186,9 @@ export const materialVariables = {
     fillSubtleHover: "--dg-fill-subtle-hover",
     fillSubtlePressed: "--dg-fill-subtle-pressed",
     fillLayerOnAcrylic: "--dg-fill-layer-on-acrylic",
+    fillControl: "--dg-fill-control",
+    fillControlHover: "--dg-fill-control-hover",
+    fillControlPressed: "--dg-fill-control-pressed",
     fillSmoke: "--dg-fill-smoke",
     fillSolidBase: "--dg-fill-solid-base",
     acrylicLuminosity: "--dg-material-acrylic-luminosity",
@@ -276,6 +279,9 @@ export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken
             fillSubtleHover: fill("#FFFFFF", 0.06),
             fillSubtlePressed: fill("#FFFFFF", 0.04),
             fillLayerOnAcrylic: fill("#FFFFFF", 0.035),
+            fillControl: fill("#FFFFFF", 0.06),
+            fillControlHover: fill("#FFFFFF", 0.09),
+            fillControlPressed: fill("#FFFFFF", 0.04),
             strokeCard: fill("#000000", 0.1),
             strokeFlyout: fill("#000000", 0.2),
         };
@@ -292,6 +298,9 @@ export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken
         fillSubtleHover: fill("#000000", 0.037),
         fillSubtlePressed: fill("#000000", 0.024),
         fillLayerOnAcrylic: fill("#FFFFFF", 0.25),
+        fillControl: fill("#FFFFFF", 0.7),
+        fillControlHover: fill("#F9F9F9", 0.5),
+        fillControlPressed: fill("#F9F9F9", 0.3),
         strokeCard: fill("#000000", 0.06),
         strokeFlyout: fill("#000000", 0.06),
     };
@@ -310,6 +319,7 @@ const fillCss = ({ color, alpha }: MaterialFill) => (alpha === 1 ? color : rgba(
 /** Fills that let the base show through; reduced transparency flattens them onto the solid base. */
 const translucentFills: MaterialToken[] = [
     "fillLayer", "fillLayerAlt", "fillCard", "fillCardSecondary", "fillCardTertiary", "fillLayerOnAcrylic",
+    "fillControl", "fillControlHover", "fillControlPressed",
 ];
 
 /**
@@ -347,6 +357,10 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         colorBrandForeground1: brand[120],
         colorBrandForeground2: brand[130],
         colorNeutralForeground3: "#C5C5C5",
+        // Fluent web makes nested surfaces darker, which reads as black holes on
+        // UltraBlur. WinUI makes them lighter: its card and subtle fills.
+        colorNeutralBackground3: rgba("#FFFFFF", 0.07),
+        colorNeutralBackground4: rgba("#FFFFFF", 0.09),
     };
 }
 

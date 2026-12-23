@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { createHash, randomUUID } from "node:crypto";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { withAlbumFolders, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
@@ -74,7 +75,8 @@ export class FileMutationJournal {
         const meta: DiskAdmissionMeta = { role: "rename", commandId: 0, reason: "rename file" };
         // Source and destination folders, sorted by withAlbumFolders. The HDD
         // permit covers the bytes and is dropped before the hash is recorded.
-        return withAlbumFolders([path.dirname(intent.source_path), path.dirname(intent.destination_path)], meta, async () => {
+        const folders = [path.dirname(intent.source_path), path.dirname(intent.destination_path)];
+        return withAlbumFolders(folders, meta, async () => {
             let needsCopy = false;
             await withHddIoPermit(meta, async () => {
                 fs.mkdirSync(path.dirname(intent.destination_path), { recursive: true });
@@ -85,7 +87,10 @@ export class FileMutationJournal {
                     needsCopy = true;
                 }
             });
-            if (!needsCopy) return intent.destination_path;
+            if (!needsCopy) {
+                libraryFoldersChanged(...folders);
+                return intent.destination_path;
+            }
             // Cross-device copying needs byte identity, whereas an ordinary
             // rename retains the original inode and requires no full-file read.
             const digest = await withHddIoPermit(meta, () => sha256(intent.source_path));
@@ -102,6 +107,7 @@ export class FileMutationJournal {
                 if (statIdentity(intent.source_path) !== intent.source_stat) throw new Error("Source changed before move removal");
                 fs.unlinkSync(intent.source_path);
             });
+            libraryFoldersChanged(...folders);
             return intent.destination_path;
         });
     }

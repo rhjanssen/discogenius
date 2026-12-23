@@ -89,7 +89,7 @@ export class PlexClient {
     }
   }
 
-  async getMusicSections(): Promise<PlexSection[]> {
+  async getSections(): Promise<PlexSection[]> {
     const data = await this.request<{
       MediaContainer?: {
         Directory?: Array<{
@@ -102,11 +102,11 @@ export class PlexClient {
     }>("GET", "/library/sections");
     const dirs = data?.MediaContainer?.Directory ?? [];
     return dirs
-      .filter((d) => d.type === "artist" && d.key != null)
+      .filter((d) => d.key != null)
       .map((d) => ({
         key: String(d.key),
-        title: String(d.title ?? "Music"),
-        type: String(d.type ?? "artist"),
+        title: String(d.title ?? d.key),
+        type: String(d.type ?? ""),
         locations: normalizeLocations(d.Location),
       }));
   }
@@ -165,10 +165,8 @@ export class PlexClient {
 
   async fixMatch(ratingKey: string, mbid: string, name?: string): Promise<void> {
     const encodedKey = encodeURIComponent(ratingKey);
-    const guid = encodeURIComponent(`mbid://${mbid}`);
     const params = new URLSearchParams({ guid: `mbid://${mbid}` });
     if (name) params.set("name", name);
-    void guid;
     await this.request("PUT", `/library/metadata/${encodedKey}/match?${params.toString()}`);
   }
 

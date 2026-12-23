@@ -1,4 +1,4 @@
-import { Caption1, Title3, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { Body1, Title3, makeStyles, tokens } from "@fluentui/react-components";
 import type { ReactNode } from "react";
 
 interface SettingsSectionProps {
@@ -6,7 +6,6 @@ interface SettingsSectionProps {
     title: string;
     description: ReactNode;
     children: ReactNode;
-    className?: string;
     actions?: ReactNode;
 }
 
@@ -16,14 +15,7 @@ const useStyles = makeStyles({
         width: "100%",
         minWidth: 0,
         flexDirection: "column",
-        // Tight header→card gap; panel-level column supplies section spacing.
-        gap: tokens.spacingVerticalS,
-        // Narrow layouts stack the sticky section nav below the app bar. Clear
-        // both headers so a nav click does not hide the destination heading.
-        scrollMarginTop: "152px",
-        "@media (min-width: 1024px)": {
-            scrollMarginTop: "76px",
-        },
+        gap: tokens.spacingVerticalM,
     },
     header: {
         display: "flex",
@@ -54,7 +46,6 @@ const useStyles = makeStyles({
     body: {
         display: "flex",
         flexDirection: "column",
-        // Fluent size200 (20px) between stacked Cards in one section.
         gap: tokens.spacingVerticalL,
         width: "100%",
         minWidth: 0,
@@ -66,17 +57,16 @@ export const SettingsSection = ({
     title,
     description,
     children,
-    className,
     actions,
 }: SettingsSectionProps) => {
     const styles = useStyles();
 
     return (
-        <section id={id} className={mergeClasses(styles.section, className)}>
+        <section id={id} className={styles.section}>
             <div className={styles.header}>
                 <div className={styles.heading}>
                     <Title3 as="h2" className={styles.title}>{title}</Title3>
-                    <Caption1 className={styles.description}>{description}</Caption1>
+                    <Body1 className={styles.description}>{description}</Body1>
                 </div>
                 {actions ? <div className={styles.actions}>{actions}</div> : null}
             </div>

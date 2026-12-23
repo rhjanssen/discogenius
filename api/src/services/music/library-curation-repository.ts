@@ -8,7 +8,6 @@ import {
   type StereoAudioQuality,
 } from "./library-settings-sync.js";
 
-export type CreditedScope = "primary_only" | "release_credit" | "release_and_track_credit";
 export type LibraryScopeType = "primary" | "release_credit" | "track_credit";
 
 export interface LibraryBootstrapPaths {

@@ -25,20 +25,19 @@ export interface PlanSelectionOutcome {
 }
 
 /**
- * Candidate acquisition plans for a Library and a canonical Edition.
+ * The acquisition plan of a Library's Edition.
  *
- * Plans are deliberately NOT owned by a `LibraryEditions` row. Curation has to
- * be able to read the plans for an Edition it has not monitored — that is how it
- * judges provider availability — and the Album page has to be able to show the
- * offers under an Edition the user has not chosen yet, which is the entire point
- * of offering a choice. Monitoring is a later, separate decision.
+ * Only the plan that runs is stored. The alternatives follow from the provider
+ * matches at any moment (`AcquisitionPlanningService.evaluate`): curation and the
+ * Album page work them out when they need them, for monitored and unmonitored
+ * Editions alike.
  */
 export class AcquisitionPlanRepository {
   constructor(private readonly db: Database.Database) {}
 
   /**
-   * Replace every candidate plan for one (Library, canonical Edition) and
-   * reconcile the monitored edition's selection with the new plan set.
+   * Pick one of the freshly computed plans for one (Library, canonical Edition),
+   * store it in place of what was there, and point the monitored edition at it.
    *
    * Both halves run in one transaction because `LibraryEditions.preferred_plan_key`
    * is a deferred foreign key into the very rows this deletes and rebuilds.
@@ -49,7 +48,7 @@ export class AcquisitionPlanRepository {
    * the best-ranked plan is selected instead and `preferenceHonored` is false so
    * the caller can say so rather than silently substituting.
    */
-  replacePlans(input: {
+  storeChosenPlan(input: {
     libraryId: number;
     editionId: number;
     plans: readonly OptimizedAcquisitionPlan[];
@@ -123,37 +122,24 @@ export class AcquisitionPlanRepository {
           AND (? IS NULL OR plan_key != ?)
       `).run(input.libraryId, input.editionId, retainedPlanKey, retainedPlanKey);
 
-      let selectedPlanId = 0;
-      input.plans.forEach((plan, index) => {
-        const id = this.insertPlan({
-          libraryId: input.libraryId,
-          editionId: input.editionId,
-          plan,
-          targetTrackCount: input.targetTrackCount,
-          rank: index,
-          plannerVersion: input.plannerVersion,
-          policyHash: input.policyHash,
-          computedAt: input.computedAt,
-        });
-        if (index === resolvedIndex) selectedPlanId = id;
-      });
-
-      let selectedPlanKey = input.plans[resolvedIndex].planKey;
       const retained = retainedPlanKey == null ? undefined : this.db.prepare(`
         UPDATE AcquisitionPlans
-        SET state = 'unavailable', rank = ?, updated_at = CURRENT_TIMESTAMP
+        SET state = 'unavailable', updated_at = CURRENT_TIMESTAMP
         WHERE library_id = ? AND edition_id = ? AND plan_key = ?
         RETURNING id
-      `).get(
-        input.plans.length,
-        input.libraryId,
-        input.editionId,
-        retainedPlanKey,
-      ) as { id: number } | undefined;
-      if (retained) {
-        selectedPlanId = retained.id;
-        selectedPlanKey = retainedPlanKey!;
-      }
+      `).get(input.libraryId, input.editionId, retainedPlanKey) as { id: number } | undefined;
+      const chosen = input.plans[resolvedIndex];
+      const selectedPlanKey = retained ? retainedPlanKey! : chosen.planKey;
+      const selectedPlanId = retained?.id ?? this.insertPlan({
+        libraryId: input.libraryId,
+        editionId: input.editionId,
+        plan: chosen,
+        targetTrackCount: input.targetTrackCount,
+        rank: resolvedIndex,
+        plannerVersion: input.plannerVersion,
+        policyHash: input.policyHash,
+        computedAt: input.computedAt,
+      });
 
       // Only a monitored edition carries a selection; an evaluated-but-unmonitored
       // one simply has candidates and no row to record a choice on.
@@ -180,12 +166,6 @@ export class AcquisitionPlanRepository {
     })();
   }
 
-  /**
-   * Record which persisted plan a monitored Edition executes.
-   *
-   * Returns false when no such plan exists for exactly this Library and Edition —
-   * a plan key alone is not authority to select it.
-   */
   /**
    * The plans on record for this Edition, when they were built from exactly
    * these inputs by exactly this planner.
@@ -238,22 +218,6 @@ export class AcquisitionPlanRepository {
     `).get(input.libraryId, input.editionId, monitored.preferred_plan_key) as { id: number } | undefined;
     if (!selected) return null;
     return { selectedPlanId: selected.id };
-  }
-
-  selectPlan(input: { libraryId: number; editionId: number; planKey: string }): boolean {
-    return this.db.transaction(() => {
-      const exists = this.db.prepare(`
-        SELECT 1 FROM AcquisitionPlans
-        WHERE library_id = ? AND edition_id = ? AND plan_key = ?
-      `).get(input.libraryId, input.editionId, input.planKey);
-      if (!exists) return false;
-      return this.db.prepare(`
-        UPDATE LibraryEditions
-        SET preferred_plan_key = ?, plan_selection_mode = 'manual',
-            updated_at = CURRENT_TIMESTAMP
-        WHERE library_id = ? AND edition_id = ?
-      `).run(input.planKey, input.libraryId, input.editionId).changes > 0;
-    })();
   }
 
   private insertPlan(input: {

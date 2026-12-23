@@ -173,15 +173,20 @@ export default function DiscoverPage() {
       <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
       {lists ? <PopularArtists artists={lists.artists} /> : null}
       {isLoading && showSkeleton ? <CardGridSkeleton cards={6} /> : null}
-      {popularFailed ? (
+      {popularFailed && !isEmpty ? (
         <MessageBar intent="warning">
-          <MessageBarBody>
-            {isEmpty ? "ListenBrainz could not be reached." : "ListenBrainz could not be reached, so some lists are missing."} Discogenius tries again later.
-          </MessageBarBody>
+          <MessageBarBody>ListenBrainz could not be reached, so some lists are missing. Discogenius tries again later.</MessageBarBody>
         </MessageBar>
       ) : null}
-      {isEmpty && !isLoading && !followed.isError && !popularFailed ? (
-        <EmptyState title="Nothing new yet" description="Follow artists to see their new releases here." icon={<MusicNote224Regular />} />
+      {isEmpty && !isLoading && !followed.isError ? (
+        <EmptyState
+          title="Nothing new yet"
+          description={popularFailed
+            ? "Your artists have no new releases, and ListenBrainz could not be reached for what others play."
+            : "Follow artists to see their new releases here."}
+          icon={<MusicNote224Regular />}
+          actions={popularFailed ? <Button onClick={() => void popular.refetch()}>Retry</Button> : undefined}
+        />
       ) : null}
     </div>
   );

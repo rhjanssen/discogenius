@@ -1,5 +1,5 @@
-import { Fragment, type MouseEvent, type ReactElement } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Fragment, type ReactElement } from "react";
+import { useLocation } from "react-router-dom";
 import {
   Badge,
   CounterBadge,
@@ -46,6 +46,7 @@ import {
   bundleIcon,
 } from "@fluentui/react-icons";
 import type { HealthOverallStatusContract } from "@contracts/system-status";
+import { useNavigateTo } from "@/hooks/useNavigateTo";
 import { acrylicFillStyles } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 import { navSections, resolveActiveNav, type NavBadgeKey, type NavLeaf } from "./navRoutes";
@@ -167,18 +168,6 @@ const useStyles = makeStyles({
 function useActiveNav() {
   const location = useLocation();
   return resolveActiveNav(location.pathname);
-}
-
-function useNavigateTo(onNavigate?: () => void) {
-  const navigate = useNavigate();
-  return (path: string) => (event: MouseEvent<HTMLElement>) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    navigate(path);
-    onNavigate?.();
-  };
 }
 
 const countNoun: Record<"queue" | "unmapped", string> = { queue: "in queue", unmapped: "unmapped" };

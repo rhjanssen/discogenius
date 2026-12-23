@@ -3,7 +3,6 @@ import { providerItemAvailableSql } from "../download/offer-availability.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { ACQUISITION_PLANNER_VERSION, AcquisitionPlanningService, getAcquisitionProviderPriority } from "./acquisition-planning-service.js";
 import { acquisitionPlanSourceOrder } from "./acquisition-plan-identity.js";
-import { AcquisitionPlanRepository } from "./acquisition-plan-repository.js";
 import type { OptimizedAcquisitionPlan } from "./acquisition-plan-optimizer.js";
 import { parseMediaFormats } from "./media-formats.js";
 import { editionRendition, planEligibleForEdition } from "./rendition-policy.js";
@@ -448,9 +447,7 @@ export class LibraryReleaseSelectionService {
       });
     }
 
-    // Every viable plan per (Library, canonical Edition) — including Editions
-    // curation evaluated and did not monitor, which is what makes offering an
-    // alternative Edition possible at all.
+    // The stored plan of each (Library, canonical Edition): the one that runs.
     const libraries = [...libraryById.values()];
     if (libraries.length > 0) {
       const planRows = this.db.prepare(`
@@ -540,9 +537,7 @@ export class LibraryReleaseSelectionService {
       const releaseMetaById = new Map(
         releases.map((release) => [release.id, release] as const),
       );
-      // Unselected editions do not persist rows in AcquisitionPlans. When the
-      // Album page opens one release group, evaluate its unmonitored editions
-      // read-only on demand so alternative editions and plans stay selectable.
+      // The alternatives, worked out read-only when the Album page opens.
       let planner: AcquisitionPlanningService | null = null;
       let providerPriority: string[] | null = null;
       let matchedEditionIds: Set<number> | null = null;
@@ -612,24 +607,22 @@ export class LibraryReleaseSelectionService {
       for (const library of libraries) {
         for (const selection of library.selections) {
           const release = releaseMetaById.get(selection.editionId);
-          let rawPlans = plansByEdition.get(`${library.id}:${selection.editionId}`) || [];
-          if (!selection.monitored && rawPlans.length === 0) {
-            if (matchedEditionIds === null) {
-              matchedEditionIds = AcquisitionPlanningService.editionIdsWithAcceptedMatches(
-                this.db,
-                releases.map((r) => r.id),
-              );
-            }
-            if (matchedEditionIds.has(selection.editionId)) {
-              planner ??= new AcquisitionPlanningService(this.db);
-              providerPriority ??= getAcquisitionProviderPriority();
-              const evaluated = planner.evaluate({
-                libraryId: library.id,
-                editionId: selection.editionId,
-                providerPriority,
-              });
-              rawPlans = projectEvaluatedPlans(evaluated.plans, evaluated.targetTrackCount);
-            }
+          const rawPlans = plansByEdition.get(`${library.id}:${selection.editionId}`) || [];
+          matchedEditionIds ??= AcquisitionPlanningService.editionIdsWithAcceptedMatches(
+            this.db,
+            releases.map((r) => r.id),
+          );
+          if (matchedEditionIds.has(selection.editionId)) {
+            planner ??= new AcquisitionPlanningService(this.db);
+            providerPriority ??= getAcquisitionProviderPriority();
+            const evaluated = planner.evaluate({
+              libraryId: library.id,
+              editionId: selection.editionId,
+              providerPriority,
+            });
+            const stored = new Set(rawPlans.map((plan) => plan.planKey));
+            rawPlans.push(...projectEvaluatedPlans(evaluated.plans, evaluated.targetTrackCount)
+              .filter((plan) => !stored.has(plan.planKey)));
           }
           // Gate clean↔explicit against a clear MB edition label, then group by
           // provider so TIDAL clean+explicit sit together in the Editions UI.
@@ -701,30 +694,18 @@ export class LibraryReleaseSelectionService {
         releaseGroupId: target.releaseGroupId,
         exclusive,
       });
-      const planRepo = new AcquisitionPlanRepository(this.db);
-      if (!planRepo.selectPlan({
+      new AcquisitionPlanningService(this.db).compute({
         libraryId: input.libraryId,
         editionId: input.editionId,
-        planKey: input.planKey,
-      })) {
-        // Unselected editions compute plans on demand in getAvailability() and
-        // do not persist AcquisitionPlans rows until chosen. Materialize this
-        // edition's plans now and bind the requested plan key.
-        new AcquisitionPlanningService(this.db).compute({
-          libraryId: input.libraryId,
-          editionId: input.editionId,
-          providerPriority: getAcquisitionProviderPriority(),
-          plannerVersion: ACQUISITION_PLANNER_VERSION,
-        });
-        if (!planRepo.selectPlan({
-          libraryId: input.libraryId,
-          editionId: input.editionId,
-          planKey: input.planKey,
-        })) {
-          throw new Error(
-            `No acquisition plan ${input.planKey} exists for this library and edition`,
-          );
-        }
+        providerPriority: getAcquisitionProviderPriority(),
+        plannerVersion: ACQUISITION_PLANNER_VERSION,
+        chosenPlanKey: input.planKey,
+      });
+      const selected = this.db.prepare(
+        "SELECT preferred_plan_key FROM LibraryEditions WHERE library_id = ? AND edition_id = ?",
+      ).pluck().get(input.libraryId, input.editionId);
+      if (selected !== input.planKey) {
+        throw new Error(`No acquisition plan ${input.planKey} exists for this library and edition`);
       }
     })();
     this.notifyMonitoringChanged({

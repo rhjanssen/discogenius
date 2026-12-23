@@ -39,6 +39,7 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 | Dialog / modal (ContentDialog-style) | **Solid layer, not glass**: body `SolidBackground Base` `#202020` / `#F3F3F3`; content area may use LayerFill Alt (`#FFFFFF` @5% D / solid `#FFFFFF` L); command bar row `SolidBackground Base` | — | — | 1px SurfaceStroke `#757575` @40% | `shadow64` | 8px (overlay) |
 | Page behind an open dialog / modal | Smoke overlay (always with dialogs) | `#000000` @30% | `#000000` @30% | — | — | — |
 | Content on Acrylic (e.g. card inside a flyout) | LayerOnAcrylic | `#FFFFFF` @3.5% | `#FFFFFF` @25% | ControlStroke | none | 4px |
+| Button, input, search box, drop-down | Control (ControlFill Default / Secondary / Tertiary) | `#FFFFFF` @6% / 9% hover / 4% pressed | `#FFFFFF` @70% / `#F9F9F9` @50% / @30% | Fluent control stroke | none | 4px |
 | Fallback (reduced transparency, no backdrop-filter, low-end) | Solid | SolidBackground Base/Secondary/Tertiary `#202020/#1C1C1C/#282828` | `#F3F3F3/#EEEEEE/#F9F9F9` | same strokes | same | same |
 
 Implement these as CSS custom properties (`--dg-fill-layer`, `--dg-fill-card`, `--dg-fill-card-secondary`, `--dg-fill-subtle-*`, `--dg-fill-smoke`, `--dg-material-acrylic-*`, `--dg-stroke-card`, `--dg-stroke-surface`) generated per theme in `app/src/theme/theme.ts`, mapped onto Fluent v9 tokens where a v9 token exists. No raw hex/rgba in components.

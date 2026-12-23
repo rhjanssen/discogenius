@@ -1347,7 +1347,7 @@ test('imports health tells work in progress from work that needs attention', () 
     claim(cleanup, 'cleanup-owner');
     const stalled = CommandQueueManager.push(CommandNames.ImportUnmappedFiles, { items: [] } as never, 'health-stalled');
     db.prepare("UPDATE commands SET status = 'started', started_at = '2020-01-01T00:00:00Z', last_progress_at = '2020-01-01T00:00:00Z' WHERE id = ?").run(stalled);
-    assert.match(imports().message, /beyond the stale threshold/, 'an explained wait does not hide a stalled import');
+    assert.match(imports().message, /made no progress for \d+ minutes/, 'an explained wait does not hide a stalled import');
     for (const id of [row.id, cleanup, stalled]) db.prepare("DELETE FROM commands WHERE id = ?").run(id);
 });
 

@@ -12,6 +12,10 @@ import {
   expectString,
 } from "./runtime.js";
 
+/** Which albums come with an artist you follow: their own, also shared ones, also others' albums they are on one song of. */
+export const CREDITED_SCOPE_VALUES = ["primary_only", "release_credit", "release_and_track_credit"] as const;
+export type CreditedScope = (typeof CREDITED_SCOPE_VALUES)[number];
+
 export const COMPILATION_POLICY_CONTRACT_VALUES = ["original_discography", "fewest_albums"] as const;
 export type CompilationPolicyContract = (typeof COMPILATION_POLICY_CONTRACT_VALUES)[number];
 export const AUDIO_QUALITY_VALUES = ["low", "normal", "high", "max"] as const;
@@ -187,7 +191,22 @@ export interface FilteringConfigContract {
   prefer_explicit: boolean;
   enable_redundancy_filter: boolean;
   compilation_policy: CompilationPolicyContract;
+  credited_scope: CreditedScope;
   require_provider_availability: boolean;
+}
+
+interface CreditedAlbumCount {
+  albums: number;
+  files: number;
+  bytes: number;
+}
+
+/** Albums that are only in the library because of a followed artist who is not its first artist. */
+export interface CreditedAlbumsContract {
+  /** Credited on the album, after the first artist. */
+  shared: CreditedAlbumCount;
+  /** Credited on a song only. */
+  appearsOn: CreditedAlbumCount;
 }
 
 export interface MonitoringConfigContract {
@@ -206,6 +225,17 @@ export interface MonitoringStatusResponseContract {
   running: boolean;
   checking: boolean;
   config: MonitoringConfigContract;
+}
+
+/** What "Remove unmonitored files" would do right now. */
+export interface UnmonitoredFilesPreviewContract {
+  files: number;
+  bytes: number;
+  /** Files that would go to another album that misses them, instead of being deleted. */
+  movedFiles: number;
+  folderCount: number;
+  /** The first folders by name; `folderCount` counts all of them. */
+  folders: Array<{ path: string; files: number; bytes: number }>;
 }
 
 export interface MonitoringConfigUpdateResponseContract {
@@ -242,14 +272,15 @@ export interface MediaServersConfigContract {
   plex_enabled: boolean;
   plex_url: string;
   plex_token_configured: boolean;
-  plex_music_section_id: string;
-  plex_path_from: string;
-  plex_path_to: string;
+  plex_music_path: string;
+  plex_spatial_path: string;
+  plex_video_path: string;
   jellyfin_enabled: boolean;
   jellyfin_url: string;
   jellyfin_api_key_configured: boolean;
-  jellyfin_path_from: string;
-  jellyfin_path_to: string;
+  jellyfin_music_path: string;
+  jellyfin_spatial_path: string;
+  jellyfin_video_path: string;
 }
 
 export type MediaServersConfigUpdateContract = Partial<
@@ -259,12 +290,16 @@ export type MediaServersConfigUpdateContract = Partial<
 
 export const MEDIA_SERVERS = ["plex", "jellyfin"] as const;
 export type MediaServer = typeof MEDIA_SERVERS[number];
+export const MEDIA_SERVER_FOLDERS = ["music", "spatial", "video"] as const;
+export type MediaServerFolderKey = typeof MEDIA_SERVER_FOLDERS[number];
 
 export interface MediaServerCheckContract {
-  /** warning: connected, but the server does not have every music folder. */
+  /** warning: connected, but no library of the server has the stereo or the spatial folder. */
   status: "ok" | "warning" | "error";
   message: string;
-  libraries: Array<{ id: string; title: string; folders: string[] }>;
+  /** Each Discogenius library in use, and the libraries of the server its folder is in. */
+  folders: Array<{ key: MediaServerFolderKey; path: string; libraries: string[] }>;
+  server_folders: Array<{ library: string; path: string }>;
 }
 
 export function parseMediaServersConfigContract(value: unknown): MediaServersConfigContract {
@@ -275,14 +310,15 @@ export function parseMediaServersConfigContract(value: unknown): MediaServersCon
     plex_enabled: flag("plex_enabled"),
     plex_url: text("plex_url"),
     plex_token_configured: flag("plex_token_configured"),
-    plex_music_section_id: text("plex_music_section_id"),
-    plex_path_from: text("plex_path_from"),
-    plex_path_to: text("plex_path_to"),
+    plex_music_path: text("plex_music_path"),
+    plex_spatial_path: text("plex_spatial_path"),
+    plex_video_path: text("plex_video_path"),
     jellyfin_enabled: flag("jellyfin_enabled"),
     jellyfin_url: text("jellyfin_url"),
     jellyfin_api_key_configured: flag("jellyfin_api_key_configured"),
-    jellyfin_path_from: text("jellyfin_path_from"),
-    jellyfin_path_to: text("jellyfin_path_to"),
+    jellyfin_music_path: text("jellyfin_music_path"),
+    jellyfin_spatial_path: text("jellyfin_spatial_path"),
+    jellyfin_video_path: text("jellyfin_video_path"),
   };
 }
 
@@ -291,12 +327,19 @@ export function parseMediaServerCheckContract(value: unknown): MediaServerCheckC
   return {
     status: expectOneOf(record.status, ["ok", "warning", "error"], "check.status"),
     message: expectString(record.message, "check.message"),
-    libraries: expectArray(record.libraries, "check.libraries", (item, index) => {
-      const library = expectRecord(item, `check.libraries[${index}]`);
+    folders: expectArray(record.folders, "check.folders", (item, index) => {
+      const folder = expectRecord(item, `check.folders[${index}]`);
       return {
-        id: expectString(library.id, `check.libraries[${index}].id`),
-        title: expectString(library.title, `check.libraries[${index}].title`),
-        folders: expectArray(library.folders, `check.libraries[${index}].folders`, (folder) => expectString(folder, `check.libraries[${index}].folders`)),
+        key: expectOneOf(folder.key, MEDIA_SERVER_FOLDERS, `check.folders[${index}].key`),
+        path: expectString(folder.path, `check.folders[${index}].path`),
+        libraries: expectArray(folder.libraries, `check.folders[${index}].libraries`, (title) => expectString(title, `check.folders[${index}].libraries`)),
+      };
+    }),
+    server_folders: expectArray(record.server_folders, "check.server_folders", (item, index) => {
+      const folder = expectRecord(item, `check.server_folders[${index}]`);
+      return {
+        library: expectString(folder.library, `check.server_folders[${index}].library`),
+        path: expectString(folder.path, `check.server_folders[${index}].path`),
       };
     }),
   };
@@ -492,6 +535,7 @@ export function parseFilteringConfigContract(value: unknown): FilteringConfigCon
     compilation_policy: record.compilation_policy === undefined
       ? "original_discography"
       : expectOneOf(record.compilation_policy, COMPILATION_POLICY_CONTRACT_VALUES, "curation.compilation_policy"),
+    credited_scope: expectOneOf(record.credited_scope, CREDITED_SCOPE_VALUES, "curation.credited_scope"),
     require_provider_availability: expectBoolean(record.require_provider_availability, "curation.require_provider_availability"),
   };
 }

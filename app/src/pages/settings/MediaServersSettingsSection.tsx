@@ -1,18 +1,19 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
     Button,
+    Combobox,
     Field,
-    Select,
+    Option,
     Spinner,
-    Switch,
     Text,
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MediaServersConfigContract, MediaServersConfigUpdateContract } from "@contracts/config";
+import type { MediaServerCheckContract, MediaServersConfigContract, MediaServersConfigUpdateContract } from "@contracts/config";
 import { SavedField } from "@/components/settings/SavedField";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
@@ -28,6 +29,7 @@ const SERVERS = [
         secret: "plex_token",
         secretConfigured: "plex_token_configured",
         secretLabel: "Token",
+        videoHint: "No Plex library has this folder. To see the videos on the artist, choose it in Plex as the Global Music Videos folder.",
         secretHint: "In Plex Web, open a song's Get Info > View XML. The address ends with X-Plex-Token=.",
     },
     {
@@ -37,29 +39,67 @@ const SERVERS = [
         secret: "jellyfin_api_key",
         secretConfigured: "jellyfin_api_key_configured",
         secretLabel: "API key",
+        videoHint: "No Jellyfin library has this folder. Add it in Jellyfin as a Music Videos library.",
         secretHint: "In Jellyfin, open Dashboard > API Keys.",
     },
 ] as const;
 
+const FOLDERS = [
+    { key: "music", label: "Stereo" },
+    { key: "spatial", label: "Dolby Atmos" },
+    { key: "video", label: "Music videos" },
+] as const;
+
 const useStyles = makeStyles({
-    section: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalS, width: "100%", minWidth: 0 },
-    enable: { width: "100%", justifyContent: "space-between" },
-    description: { display: "block", color: tokens.colorNeutralForeground2 },
-    fields: {
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalM,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM}`,
-        borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    },
-    folders: {
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-        alignItems: "start",
-        gap: tokens.spacingHorizontalM,
-    },
+    folders: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM },
+    foldersHint: { color: tokens.colorNeutralForeground2 },
+    combobox: { minWidth: 0 },
     test: { justifyItems: "start" },
 });
+
+/** A folder of Discogenius as the server names it: chosen from the server's own folders, or typed. */
+function FolderField({ label, value, check, folder, serverName, videoHint, onSave }: {
+    label: string;
+    value: string;
+    check: MediaServerCheckContract | undefined;
+    folder: MediaServerCheckContract["folders"][number] | undefined;
+    serverName: string;
+    videoHint: string;
+    onSave: (value: string) => void;
+}) {
+    const styles = useStyles();
+    const [draft, setDraft] = useState<string | null>(null);
+    const save = (next: string) => {
+        setDraft(null);
+        if (next.trim() !== value) onSave(next.trim());
+    };
+    const isVideo = folder?.key === "video";
+    const libraries = folder?.libraries.map((title) => `“${title}”`).join(" and ");
+    return (
+        <Field
+            label={label}
+            validationState={!folder ? "none" : libraries ? "success" : isVideo ? "none" : "warning"}
+            validationMessage={!folder ? undefined
+                : libraries ? `In ${libraries}.`
+                    : isVideo ? videoHint : `No ${serverName} library has this folder, so nothing is updated for it.`}
+        >
+            <Combobox
+                freeform
+                className={styles.combobox}
+                value={draft ?? value}
+                selectedOptions={value ? [value] : []}
+                placeholder={folder && !value ? folder.path : "Same as in Discogenius"}
+                onChange={(event) => setDraft(event.target.value)}
+                onBlur={() => { if (draft !== null) save(draft); }}
+                onOptionSelect={(_, data) => { if (data.optionValue) save(data.optionValue); }}
+            >
+                {check?.server_folders.map(({ library, path }) => (
+                    <Option key={`${library}:${path}`} value={path} text={path}>{`${path} (${library})`}</Option>
+                ))}
+            </Combobox>
+        </Field>
+    );
+}
 
 function MediaServerCard({ definition, config, onSave }: {
     definition: typeof SERVERS[number];
@@ -87,27 +127,17 @@ function MediaServerCard({ definition, config, onSave }: {
         await saving.current;
         await check.refetch();
     };
-    const libraries = check.data?.libraries ?? [];
-    const sectionId = config.plex_music_section_id;
 
     return (
         <SettingsCard>
-            <Switch
-                className={styles.enable}
-                labelPosition="before"
+            <SettingsToggle
+                title={`Update ${name}`}
+                description={`${name} hears within a minute which folders changed, and scans only those.`}
                 checked={enabled}
-                onChange={(_, data) => void save({ [`${server}_enabled`]: data.checked })}
-                label={(
-                    <>
-                        <Text weight="semibold">Update {name}</Text>
-                        <Text size={200} className={styles.description}>
-                            {name} scans the folder of an album as soon as Discogenius imports, renames or retags it.
-                        </Text>
-                    </>
-                )}
+                onChange={(checked) => void save({ [`${server}_enabled`]: checked })}
             />
             {enabled ? (
-                <div className={styles.fields}>
+                <SettingsFields>
                     <SavedField
                         label="Address"
                         value={config[`${server}_url`]}
@@ -122,31 +152,6 @@ function MediaServerCard({ definition, config, onSave }: {
                         placeholder={config[definition.secretConfigured] ? "Saved. Type to replace it" : undefined}
                         onSave={(value) => void save({ [definition.secret]: value })}
                     />
-                    {server === "plex" && (libraries.length > 1 || sectionId) ? (
-                        <Field label="Music library">
-                            <Select value={sectionId} onChange={(_, data) => void save({ plex_music_section_id: data.value })}>
-                                <option value="">All music libraries</option>
-                                {libraries.map((library) => <option key={library.id} value={library.id}>{library.title}</option>)}
-                                {sectionId && !libraries.some((library) => library.id === sectionId)
-                                    ? <option value={sectionId}>Library {sectionId}</option> : null}
-                            </Select>
-                        </Field>
-                    ) : null}
-                    <div className={styles.folders}>
-                        <SavedField
-                            label="Folder in Discogenius"
-                            hint={`Only needed when ${name} uses another path for the same folder.`}
-                            value={config[`${server}_path_from`]}
-                            placeholder="/library"
-                            onSave={(value) => void save({ [`${server}_path_from`]: value })}
-                        />
-                        <SavedField
-                            label={`The same folder in ${name}`}
-                            value={config[`${server}_path_to`]}
-                            placeholder="/data"
-                            onSave={(value) => void save({ [`${server}_path_to`]: value })}
-                        />
-                    </div>
                     <Field
                         className={styles.test}
                         validationState={check.isError ? "error" : check.data ? (check.data.status === "ok" ? "success" : check.data.status) : "none"}
@@ -160,14 +165,31 @@ function MediaServerCard({ definition, config, onSave }: {
                             Test connection
                         </Button>
                     </Field>
-                </div>
+                    <div className={styles.folders} role="group" aria-label={`Folders in ${name}`}>
+                        <Text size={200} className={styles.foldersHint}>
+                            Your libraries can be together in one {name} library or each in their own. Only fill in a
+                            folder that {name} knows by another name.
+                        </Text>
+                        {FOLDERS.map(({ key, label }) => (
+                            <FolderField
+                                key={key}
+                                label={label}
+                                value={config[`${server}_${key}_path`]}
+                                check={check.data}
+                                folder={check.data?.folders.find((folder) => folder.key === key)}
+                                serverName={name}
+                                videoHint={definition.videoHint}
+                                onSave={(value) => void save({ [`${server}_${key}_path`]: value })}
+                            />
+                        ))}
+                    </div>
+                </SettingsFields>
             ) : null}
         </SettingsCard>
     );
 }
 
 export function MediaServersSettingsSection() {
-    const styles = useStyles();
     const { toast } = useToast();
     const queryClient = useQueryClient();
     const { data: config, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: () => api.getMediaServersConfig() });
@@ -195,7 +217,6 @@ export function MediaServersSettingsSection() {
             id="media-servers"
             title="Media Servers"
             description="Let the app you listen with know about new and changed music."
-            className={styles.section}
         >
             {isError ? (
                 <ErrorState title="Media server settings unavailable" actions={<Button onClick={() => void refetch()}>Retry</Button>} />

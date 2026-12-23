@@ -287,8 +287,8 @@ test('boot with leftover expired leases reaches clean command and import health 
     }
 
     const before = collectHealthDiagnosticsSnapshot();
-    assert.match(before.issues.find((issue) => issue.scope === 'commands.queue')?.message ?? '', /3 expired command lease/);
-    assert.match(before.issues.find((issue) => issue.scope === 'imports.health')?.message ?? '', /2 import\(s\) have remained active/);
+    assert.match(before.issues.find((issue) => issue.scope === 'commands.queue')?.message ?? '', /3 stopped without finishing/);
+    assert.match(before.issues.find((issue) => issue.scope === 'imports.health')?.message ?? '', /2 imports have made no progress/);
 
     const { CommandExecutor } = await import('../commands/command-executor.js');
     t.mock.method(CommandExecutor as any, 'loop', async () => {});

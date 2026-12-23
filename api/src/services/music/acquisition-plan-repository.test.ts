@@ -65,7 +65,7 @@ test("plan replacement is atomic and partial completion counts only imported ass
                (2, 3, 'lossless', 'lossless', 'available');
     `);
     const repository = new AcquisitionPlanRepository(db);
-    repository.replacePlans({
+    repository.storeChosenPlan({
       libraryId: 1,
       editionId: 1,
       targetTrackCount: 2,
@@ -213,7 +213,7 @@ test("a manual plan choice is compared by exact track set, not by count", () => 
     const best = { ...base, planKey: "best", tracks: [track(1), track(2)] };
     const preferred = { ...base, planKey: "preferred", tracks: [track(1), track(3)] };
 
-    const result = repository.replacePlans({
+    const result = repository.storeChosenPlan({
       libraryId: 1,
       editionId: 1,
       targetTrackCount: 3,
@@ -227,7 +227,7 @@ test("a manual plan choice is compared by exact track set, not by count", () => 
     assert.equal(result.selectedPlanKey, "best");
 
     // A lock preserves the user's intent regardless of the coverage gap.
-    const locked = repository.replacePlans({
+    const locked = repository.storeChosenPlan({
       libraryId: 1,
       editionId: 1,
       targetTrackCount: 3,
