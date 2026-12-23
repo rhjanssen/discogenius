@@ -2,6 +2,51 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.34.0] - 2026-12-23
+
+A database of 2.30.x to 2.33.0 opens as it is. Make a backup first, as with every update.
+
+**Is "Remove unmonitored files" on? Turn it off before you update.** The app now recognises more editions as the same album, and curation deletes or moves the files that are on disk twice, also in the scheduled run soon after the update. Curate first, then turn the switch on again: it shows what would go before anything happens. With "Days to keep deleted files" at 0, deleted files are gone at once.
+
+### Added
+
+- **The artist page opens with the artist's photo.** It fills the top of the page and dissolves into the background, which takes its colours from it.
+- **Preview of "Remove unmonitored files".** Turning it on first shows how many files would go, how large they are and of which albums.
+- **Albums with other artists.** Settings > Filters now asks what comes along with an artist you follow: only their own albums, also albums they share, or also albums by others they appear on. It shows how many albums each choice means.
+- **A folder per library for Plex and Jellyfin.** Stereo, Dolby Atmos and music videos can be in one library of the media server or in separate ones; the settings show in which library each folder is.
+- One track can come from another edition's better copy: with "Remove unmonitored files" on, a file moves to the edition that is kept instead of being downloaded again.
+
+### Changed
+
+- **Settings has one page per subject**, with a list of subjects on a phone. An old link such as `/settings#audio` opens the first page.
+- **System status says what needs you, in plain words**, with a button to the place to solve it.
+- **Every page has the coloured background**, the theme follows the system at once, and dark surfaces are lighter than what they lie on, never darker.
+- A service that needs a new login is a button in the app bar instead of a bar on every page.
+- The album page names the edition that is kept, and shows columns only when they contain something.
+- Missing leaves out what is already in the queue; a filter shows it again.
+- The app says "service" everywhere, where it said provider, offer or match.
+- A task has the same name on the Tasks page, in the queue and in the history.
+- Plex and Jellyfin hear about every change of a file, also deletions and moves, once per folder after 30 seconds.
+- Only the download plan that runs is stored. The alternatives are computed when you look at them.
+
+### Fixed
+
+- **One album, two or three times** (#357). Editions of the same album that differ a few seconds per track, such as *Making Movies*, are recognised as one. An exact copy is always matched before a near one.
+- A stereo library no longer asks for 5.1 and Dolby Atmos editions.
+- Replaced editions are cleaned up right after curation instead of the next day (#357).
+- The library clean-up works after a normal scan, and says exactly what is missing when it cannot (#357). Empty files and folders that only hold pictures go along.
+- Artists and albums nobody follows open without an error, and at once the second time (#357).
+- Reads of 95 to 107 seconds while looking for another source of one track (#357).
+- Covers of albums that are not monitored are fetched when they are first shown (#357, #358).
+- **Artists with thousands of albums** open in a third of the time and send 0.4 MB instead of 9 MB. The app itself loads 176 KB of JavaScript instead of 577 KB.
+- Before the first login to a service, followed artists had nothing monitored. Now everything that fits your filters is, and Queue and Missing say that a service has to be connected.
+- Small covers no longer have jagged edges.
+
+### Removed
+
+- `GET /artist/lookup`, and the checks `statistics` and `catalog` in `GET /api/v1/system/status`.
+- `music_library_id`, `path_from` and `path_to` of Plex and Jellyfin in the settings. An existing pair is taken over.
+
 ## [2.33.0] - 2026-12-23
 
 A database of 2.30.x, 2.31.0 or 2.32.0 opens as it is. The first start after the update builds a few indexes; on a large database on a hard disk that takes several minutes. Later starts are fast. Make a backup first, as with every update.
