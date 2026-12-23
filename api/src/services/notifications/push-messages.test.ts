@@ -85,7 +85,8 @@ test("a failure says what is wrong and never shows the topic or the token", asyn
   }
 });
 
-test("a lost login sends one message, and none when that is switched off", async () => {
+test("a lost login sends one message, but not while messages are off or when it repairs itself", async () => {
+  const { TIDAL_SESSION_WAIT_MESSAGE } = await import("../providers/provider-auth-error.js");
   push.startPushMessages();
   const settled = () => new Promise((resolve) => setTimeout(resolve, 100));
   await auth.recordProviderAuthFailure("deezer", "ARL expired");
@@ -99,7 +100,15 @@ test("a lost login sends one message, and none when that is switched off", async
   await auth.recordProviderAuthFailure("deezer", "ARL expired");
   await settled();
   assert.equal(received.length, 1);
+  assert.match(push.weeklySummary()!.message, new RegExp(auth.readProviderAuthPublic("deezer")!.banner!));
   await auth.recordProviderAuthOk("deezer");
+
+  config.updateConfig("notifications", { enabled: true });
+  await auth.recordProviderAuthFailure("tidal", TIDAL_SESSION_WAIT_MESSAGE);
+  await settled();
+  assert.equal(received.length, 1);
+  assert.equal(push.weeklySummary(), null);
+  await auth.recordProviderAuthOk("tidal");
 });
 
 test("the weekly summary counts what was added in seven days, and is empty without news", () => {

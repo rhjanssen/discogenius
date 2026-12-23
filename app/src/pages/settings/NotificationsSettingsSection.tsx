@@ -51,24 +51,27 @@ export function NotificationsSettingsSection() {
         },
     });
 
-    const store = async (updates: NotificationsConfigUpdateContract) => {
+    const save = (updates: NotificationsConfigUpdateContract) => {
         send.reset();
         queryClient.setQueryData<NotificationsConfigContract>(QUERY_KEY, (current) => {
             const { token, ...visible } = updates;
             return current && { ...current, ...visible, token_configured: token === undefined ? current.token_configured : token !== "" };
         });
-        try {
-            await api.updateNotificationsConfig(updates);
-        } catch (error) {
-            toast({
-                title: "Notification settings not saved",
-                description: error instanceof Error ? error.message : undefined,
-                variant: "destructive",
-            });
-        }
-        await queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+        // One after the other: the address someone just typed must not arrive after the change of service that clears it.
+        const saved = (saving.current ?? Promise.resolve()).then(async () => {
+            try {
+                await api.updateNotificationsConfig(updates);
+            } catch (error) {
+                toast({
+                    title: "Notification settings not saved",
+                    description: error instanceof Error ? error.message : undefined,
+                    variant: "destructive",
+                });
+            }
+            if (saving.current === saved) await queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+        });
+        saving.current = saved;
     };
-    const save = (updates: NotificationsConfigUpdateContract) => { saving.current = store(updates); };
     const service = SERVICES[config?.service ?? "ntfy"];
 
     return (

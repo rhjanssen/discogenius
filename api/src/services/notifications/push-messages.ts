@@ -48,13 +48,16 @@ export async function sendPushMessage(push: PushMessage): Promise<void> {
   if (!response.ok) throw new Error(`the server answered ${response.status}`);
 }
 
+/** TIDAL's wait for a session ends by itself. */
+const asksLogin = ({ status, banner }: { status: string; banner: string | null }) =>
+  status === "needs_reauth" && banner !== null && banner !== TIDAL_SESSION_WAIT_MESSAGE;
+
 /** The event comes once per lost login, and again only when something else is needed to repair it. */
 export function startPushMessages(): void {
   appEvents.on(AppEvent.PROVIDER_AUTH_CHANGED, (event: ProviderAuthChangedEventPayload) => {
-    if (event.status !== "needs_reauth" || !event.banner || event.banner === TIDAL_SESSION_WAIT_MESSAGE) return;
-    if (!getConfigSection("notifications").enabled) return;
+    if (!asksLogin(event) || !getConfigSection("notifications").enabled) return;
     const waiting = event.held > 0 ? `${count(event.held, "download")} waiting.` : "Downloads from this service are paused.";
-    sendPushMessage({ title: event.banner, message: waiting })
+    sendPushMessage({ title: event.banner!, message: waiting })
       .catch((error: Error) => console.warn(`[Notifications] Message not sent: ${error.message}`));
   });
 }
@@ -75,7 +78,7 @@ export function weeklySummary(): PushMessage | null {
     SELECT COUNT(DISTINCT ref_id) FROM commands
     WHERE status = 'failed' AND json_valid(payload) AND name IN (?, ?, ?) AND completed_at >= datetime('now', '-7 days')
   `).pluck().get(CommandNames.DownloadAlbum, CommandNames.DownloadTrack, CommandNames.DownloadVideo) as number;
-  const waiting = listProviderAuthPublic().filter((provider) => provider.status === "needs_reauth");
+  const waiting = listProviderAuthPublic().filter(asksLogin);
 
   const albums = added.filter(({ type }) => type === "album");
   const totals = [

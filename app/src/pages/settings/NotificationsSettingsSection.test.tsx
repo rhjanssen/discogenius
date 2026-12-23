@@ -12,6 +12,8 @@ it("sets up a service, tells why a test message failed, and forgets the address 
   };
   vi.spyOn(api, "getNotificationsConfig").mockImplementation(async () => ({ ...config }));
   vi.spyOn(api, "updateNotificationsConfig").mockImplementation(async ({ token, ...updates }) => {
+    // Typing an address is slow to save.
+    if (updates.url) await new Promise((resolve) => setTimeout(resolve, 50));
     Object.assign(config, updates, token === undefined ? {} : { token_configured: token !== "" });
   });
   const test = vi.spyOn(api, "testNotifications").mockResolvedValueOnce({ error: "the token was refused" }).mockResolvedValue({ error: null });
@@ -34,7 +36,10 @@ it("sets up a service, tells why a test message failed, and forgets the address 
   expect(await screen.findByText("Message sent.")).toBeInTheDocument();
   expect(test).toHaveBeenCalledTimes(2);
 
+  fireEvent.change(address, { target: { value: "https://ntfy.sh/y" } });
+  fireEvent.blur(address);
   fireEvent.change(screen.getByLabelText("Service"), { target: { value: "gotify" } });
   expect(await screen.findByLabelText("Application token")).toBeInTheDocument();
+  await new Promise((resolve) => setTimeout(resolve, 100));
   await waitFor(() => expect(config).toMatchObject({ enabled: true, service: "gotify", url: "" }));
 });
