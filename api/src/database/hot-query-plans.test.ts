@@ -33,6 +33,10 @@ const { AlbumQueryService } = await import("../services/music/album-query-servic
 const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
 const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
 const { listReleaseGroupAlbumOfferCandidates } = await import("../services/providers/provider-editorial-text.js");
+const {
+  listRankedAlbumOffers, listRankedAlbumTrackOffers, listRankedTrackOffers, listRankedVideoOffers,
+} = await import("../services/download/download-offer-fallback.js");
+const { resolveProviderPreviewTrackForCanonicalTrack } = await import("../services/metadata/provider-track-resolver.js");
 const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
 
 seedCanonicalAlbum(db, {
@@ -204,6 +208,16 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     await AlbumQueryService.getAlbumPage("plan-rg");
     await AlbumQueryService.getAlbumPage("plan-rg-unmonitored");
     listReleaseGroupAlbumOfferCandidates("plan-rg");
+  } },
+  { path: "download fallback and preview", run: async () => {
+    const track = { trackMbid: "plan-track", recordingMbid: "plan-recording" };
+    listRankedTrackOffers(track);
+    listRankedAlbumOffers("plan-rg");
+    listRankedAlbumTrackOffers({ ...track, provider: "tidal", providerAlbumId: "1" });
+    listRankedVideoOffers("plan-recording");
+    await resolveProviderPreviewTrackForCanonicalTrack({
+      releaseGroupMbid: "plan-rg", canonicalTrackMbid: "plan-track", canonicalRecordingMbid: "plan-recording", provider: "tidal",
+    });
   } },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();

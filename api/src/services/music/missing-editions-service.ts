@@ -33,6 +33,9 @@ type MissingRow = {
   queue_started: number | null;
 };
 
+/** One page looks at this many monitored editions at most, so that it stays a short read. */
+const MAX_WALK = 3000;
+
 function loadMissingRows(ids: number[]): MissingRow[] {
   const rows = db.prepare(`
     SELECT
@@ -113,11 +116,13 @@ function toContract(row: MissingRow): MissingEditionContract {
  *
  * Walks the release-date index and only looks up albums the library monitors.
  * An edition is checked when the walk reaches it and the walk stops at a full
- * page, so the first page does not depend on the size of the library.
+ * page, so the first page does not depend on the size of the library. A page
+ * can hold fewer items than asked for, or none, while there are more.
  */
-export function listMissingEditions(options: { limit: number; offset: number }): MissingEditionsResponseContract {
+export function listMissingEditions(options: { limit: number; offset: number; includeQueued?: boolean }): MissingEditionsResponseContract {
   const editions = db.prepare(`
-    SELECT monitored.id, EXISTS (SELECT 1 ${EDITION_TRACKS} AND ${HAS_NO_FILE}) AS missing
+    SELECT monitored.id, ${options.includeQueued === false ? "NOT EXISTS (SELECT 1 FROM DownloadQueue waiting WHERE waiting.library_id = monitored.library_id AND waiting.edition_id = monitored.edition_id) AND" : ""}
+      EXISTS (SELECT 1 ${EDITION_TRACKS} AND ${HAS_NO_FILE}) AS missing
     FROM Albums album INDEXED BY idx_albums_release_date
     CROSS JOIN AlbumEditions edition ON edition.release_group_id = album.id
     CROSS JOIN LibraryEditions monitored ON monitored.edition_id = edition.id
@@ -132,7 +137,7 @@ export function listMissingEditions(options: { limit: number; offset: number }):
   let position = options.offset;
   let hasMore = false;
   for (const { id, missing } of editions.iterate(options.offset) as Iterable<{ id: number; missing: number }>) {
-    if (found.length === options.limit) {
+    if (found.length === options.limit || position - options.offset === MAX_WALK) {
       hasMore = true;
       break;
     }

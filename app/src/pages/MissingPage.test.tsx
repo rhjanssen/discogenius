@@ -71,5 +71,17 @@ it("says why each album is missing and offers a download only where that helps",
 
 it("tells you when the library is complete", async () => {
   renderPage([]);
-  expect(await screen.findByText("Nothing is missing")).toBeInTheDocument();
+  expect(await screen.findByText("Nothing needs your attention")).toBeInTheDocument();
+});
+
+it("leaves out what is in the queue until you ask for it", async () => {
+  renderPage([]);
+  await screen.findByText("Nothing needs your attention");
+  const list = vi.mocked(api.getMissingEditions);
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ includeQueued: false }));
+  list.mockResolvedValue({ items: [edition(5, { reason: "queued" })], hasMore: false, nextOffset: 1 });
+  fireEvent.click(screen.getByRole("button", { name: /filter/i }));
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Albums in the queue" }));
+  expect(await screen.findByText("Album 5")).toBeInTheDocument();
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ includeQueued: true }));
 });
