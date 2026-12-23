@@ -11,7 +11,7 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 const dbModule = await import("../../database.js");
 dbModule.initDatabase();
 const { db } = dbModule;
-const { persistRootReviewCandidates } = await import("./library-scan-root-review.js");
+const { registerUnmappedMedia } = await import("./library-scan-root-review.js");
 const { resolveCatalogArtistFromFolderName } = await import("./library-scan.js");
 const { isArtistLibraryMonitored } = await import("../music/managed-artists.js");
 
@@ -111,29 +111,9 @@ test("root review persistence skips files already imported as TrackFiles", async
     "track",
   );
 
-  const added = await persistRootReviewCandidates([{
-    group: {
-      id: "group-1",
-      path: tempDir,
-      rootPath: tempDir,
-      libraryRoot: "music",
-      files: [
-        { path: importedPath, name: "01 - Pompeii.flac", size: 4, extension: ".flac" },
-        { path: reviewPath, name: "02 - Things We Lost.flac", size: 4, extension: ".flac" },
-      ],
-      sidecars: [],
-      commonTags: { artist: "Bastille", album: "Bad Blood" },
-      status: "queued",
-    },
-    matches: [{
-      item: {},
-      itemType: "album",
-      score: 1,
-      matchType: "exact",
-      rejections: ["Manual review required after root folder scan"],
-    }],
-  }]);
-  assert.equal(added, 1, "only newly registered review files count as additions");
+  const register = (file: string) => registerUnmappedMedia({ path: file, rootPath: tempDir, libraryRoot: "music" });
+  assert.equal(await register(importedPath), false);
+  assert.equal(await register(reviewPath), true);
 
   const rows = db.prepare("SELECT file_path FROM UnmappedFiles ORDER BY file_path").all() as Array<{
     file_path: string;
@@ -146,12 +126,8 @@ test("root review refresh preserves the user's ignore decision", async () => {
   fs.writeFileSync(file, "unreadable media remains reviewable");
   db.prepare(`INSERT INTO UnmappedFiles (file_path,relative_path,library_root,filename,extension,file_size,ignored)
     VALUES (?, 'ignored.wav', 'music', 'ignored.wav', 'wav', 1, 1)`).run(file);
-  const added = await persistRootReviewCandidates([{ group: {
-    id: "ignored-group", path: tempDir, rootPath: tempDir, libraryRoot: "music", status: "manual_required",
-    files: [{ path: file, name: "ignored.wav", size: fs.statSync(file).size, extension: ".wav" }],
-    sidecars: [], commonTags: {},
-  }, matches: [] }]);
-  assert.equal(added, 0, "refreshing an ignored review row is not an addition");
+  const added = await registerUnmappedMedia({ path: file, rootPath: tempDir, libraryRoot: "music" });
+  assert.equal(added, false, "refreshing an ignored review row is not an addition");
   assert.equal((db.prepare("SELECT ignored FROM UnmappedFiles WHERE file_path=?").get(file) as { ignored: number }).ignored, 1);
 });
 
@@ -173,11 +149,7 @@ test("root review waits for a competing importer and rechecks ownership before i
     }, 30);
   }), "test:review-import-race");
   await ready;
-  await persistRootReviewCandidates([{ group: {
-    id: "race-group", path: tempDir, rootPath: tempDir, libraryRoot: "music", status: "manual_required",
-    files: [{ path: file, name: "imported-during-review.flac", size: fs.statSync(file).size, extension: ".flac" }],
-    sidecars: [], commonTags: {},
-  }, matches: [] }]);
+  await registerUnmappedMedia({ path: file, rootPath: tempDir, libraryRoot: "music" });
   await importer;
   assert.equal(timerFired, true);
   assert.equal(db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path=?").get(file), undefined);

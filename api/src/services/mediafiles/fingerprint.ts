@@ -1,3 +1,4 @@
+import { db } from "../../database.js";
 import axios from 'axios';
 import fs from 'fs';
 import os from 'os';
@@ -584,6 +585,25 @@ async function activeCatalogSource(): Promise<import("../catalog/catalog-provide
 export async function lookupMusicBrainzRecording(recordingId: string): Promise<MusicBrainzRecording | null> {
     if (!recordingId) {
         return null;
+    }
+
+    const known = db.prepare(`
+        SELECT recording.mbid, recording.title, recording.length_ms, artist.name AS artist
+        FROM Recordings recording LEFT JOIN ArtistMetadata artist ON artist.mbid = recording.artist_mbid
+        WHERE recording.mbid = ? AND recording.length_ms > 0
+    `).get(recordingId) as { mbid: string; title: string; length_ms: number; artist: string | null } | undefined;
+    if (known) {
+        const credits = known.artist ? [{ id: "", name: known.artist, joinPhrase: "" }] : [];
+        return {
+            id: known.mbid,
+            title: known.title,
+            artists: credits.map((credit) => credit.name),
+            artistCredits: credits,
+            isrcs: [],
+            releaseTitles: [],
+            firstReleaseDate: null,
+            durationSeconds: Math.round(known.length_ms / 1000),
+        };
     }
 
     const source = await activeCatalogSource();

@@ -224,3 +224,17 @@ test("verifyAudioFileRecording handles match, MusicBrainz merge, confident misma
   assert.equal(unverified.status, "unverified");
   assert.equal(unverified.verified, false);
 });
+
+test("an unreachable MusicBrainz does not turn a matching fingerprint into a mismatch", async () => {
+  const verification = await verifyAudioFileRecording({
+    filePath: "track.flac",
+    expectedRecordingMbid: "rec-expected",
+    isConfigured: () => true,
+    identify: (filePath) => identifyAudioFileByAcoustId(filePath, { dependencies: {
+      generateFingerprint: async () => ({ duration: 180, fingerprint: "fp" }),
+      lookup: async () => ({ status: "matched", cached: false, matches: [{ id: "aid", score: 0.99, recordingIds: ["rec-expected", "rec-other"] }] }),
+      lookupRecording: async (id) => (id === "rec-other" ? recording("rec-other", 180) : null),
+    } }),
+  });
+  assert.equal(verification.status, "verified");
+});

@@ -83,7 +83,7 @@ export class LibraryCleanupJournal {
             throw refuse("Cleanup needs a scan of the whole library.");
         }
         if (command.status !== "completed" || !work?.cleanupDone || work.cursor !== work.artistIds.length
-            || (body?.addNewArtists && !work.discovery) || !inventory?.complete || inventory.pending.length || inventory.current) {
+            || !inventory?.complete || inventory.pending.length || inventory.current) {
             throw refuse("The library scan did not finish.");
         }
         if (work.configRevision !== scanConfigRevision() || JSON.stringify(inventory.roots) !== JSON.stringify(roots) || index < 0) {
