@@ -165,8 +165,6 @@ export interface SystemStatusContract {
     commandQueue: HealthCheckResultContract;
     scheduledTasks: HealthCheckResultContract;
     imports: HealthCheckResultContract;
-    statistics: HealthCheckResultContract;
-    catalog: HealthCheckResultContract;
     providerAuth: HealthCheckResultContract;
   };
   /** Login state per download provider. Empty before the table exists. */

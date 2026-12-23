@@ -410,32 +410,25 @@ const Layout = () => {
     const main = mainRef.current;
     if (!main) return;
 
-    let focused = false;
-    const focusPage = () => {
+    const focusedOnLeaving = document.activeElement;
+    /** Done once the heading has focus, or the user has put it somewhere else, such as the open pane. */
+    const focusHeading = () => {
+      const active = document.activeElement;
+      if (active !== focusedOnLeaving && active !== document.body) return true;
       const heading = main.querySelector<HTMLElement>("h1");
       if (!heading) return false;
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
-      focused = true;
-      return true;
+      // While the new page loads, the old one is still there but hidden, and cannot take focus.
+      return document.activeElement === heading;
     };
+    if (focusHeading()) return;
 
     const observer = new MutationObserver(() => {
-      if (focusPage()) observer.disconnect();
+      if (focusHeading()) observer.disconnect();
     });
     observer.observe(main, { childList: true, subtree: true });
-    const headingTimer = window.setTimeout(focusPage, 100);
-    const fallbackTimer = window.setTimeout(() => {
-      if (!focused) main.focus({ preventScroll: true });
-    }, 1200);
-    const observerTimer = window.setTimeout(() => observer.disconnect(), 10_000);
-
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(headingTimer);
-      window.clearTimeout(fallbackTimer);
-      window.clearTimeout(observerTimer);
-    };
+    return () => observer.disconnect();
   }, [location.pathname]);
 
   return (

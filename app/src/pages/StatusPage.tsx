@@ -1,6 +1,11 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+    Accordion,
+    AccordionHeader,
+    AccordionItem,
+    AccordionPanel,
     Badge,
     Button,
     Caption1,
@@ -12,42 +17,29 @@ import {
     tokens,
 } from "@fluentui/react-components";
 import {
+    CheckmarkCircle20Filled,
+    ErrorCircle20Filled,
+    Info20Filled,
+    Warning20Filled,
+} from "@fluentui/react-icons";
+import type { HealthCheckResultContract, SystemStatusContract } from "@contracts/system-status";
+import {
     UnmatchedArtistMatchDialog,
     type UnmatchedArtistTarget,
 } from "@/components/settings/UnmatchedArtistMatchDialog";
-import {
-  CheckmarkCircle16Regular,
-  ChevronDown16Regular,
-  ChevronUp16Regular,
-  ErrorCircle16Regular,
-  Warning16Regular,
-  CheckmarkCircle16Filled,
-  ErrorCircle16Filled,
-  Warning16Filled,
-  bundleIcon
-} from "@fluentui/react-icons";
+import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { cardSurfaceStyles } from "@/theme/materials";
 import { ErrorState } from "@/components/ui/ContentState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useLibraryStats } from "@/hooks/useLibrary";
-import { formatCompactNumber } from "@/utils/format";
 import { useToast } from "@/hooks/useToast";
-import { api } from "@/services/api";
-import { backendBadge, downloadsBadge } from "@/pages/statusBadges";
-import type {
-    HealthCheckResultContract,
-    HealthCheckStatusContract,
-    HealthOverallStatusContract,
-} from "@contracts/system-status";
-import type { ProviderDiagnosticResult, ProviderDiagnosticsResponse, StreamingProviderStatus } from "@/services/api";
-
-const CheckmarkCircle16 = bundleIcon(CheckmarkCircle16Filled, CheckmarkCircle16Regular);
-const ErrorCircle16 = bundleIcon(ErrorCircle16Filled, ErrorCircle16Regular);
-const Warning16 = bundleIcon(Warning16Filled, Warning16Regular);
+import { api, type ProviderDiagnosticsResponse, type StreamingProviderStatus } from "@/services/api";
+import { cardSurfaceStyles } from "@/theme/materials";
+import { formatCompactNumber } from "@/utils/format";
+import { formatSourceProviderLabel } from "@/utils/sourceProvider";
 
 const useStyles = makeStyles({
-    container: {
+    page: {
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalXXL,
@@ -66,86 +58,42 @@ const useStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
     },
-    mutedText: {
-        color: tokens.colorNeutralForeground3,
-    },
-    card: {
-        ...cardSurfaceStyles,
-        overflow: "hidden",
-    },
+    muted: { color: tokens.colorNeutralForeground3 },
     row: {
         display: "flex",
         alignItems: "center",
-        justifyContent: "space-between",
-        gap: tokens.spacingHorizontalM,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+        columnGap: tokens.spacingHorizontalM,
+        rowGap: tokens.spacingVerticalS,
+        padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
         borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+        ":last-child": { borderBottom: "none" },
+        "@media (max-width: 640px)": { flexWrap: "wrap" },
     },
-    providerRow: {
-        flexDirection: "column",
-        alignItems: "stretch",
-        gap: tokens.spacingVerticalXS,
-    },
-    rowLast: {
-        borderBottom: "none",
-    },
-    rowMain: {
-        display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalS,
-        minWidth: 0,
-    },
-    rowContent: {
+    rowText: {
         display: "flex",
         flexDirection: "column",
-        gap: tokens.spacingVerticalXXS,
+        flex: "1 1 0",
         minWidth: 0,
-    },
-    statusIconOk: {
-        color: tokens.colorPaletteGreenForeground1,
-        flexShrink: 0,
-    },
-    statusIconWarning: {
-        color: tokens.colorPaletteYellowForeground1,
-        flexShrink: 0,
-    },
-    statusIconError: {
-        color: tokens.colorPaletteRedForeground1,
-        flexShrink: 0,
-    },
-    capabilityRow: {
-        display: "flex",
-        flexWrap: "wrap",
-        gap: tokens.spacingHorizontalXS,
-        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    },
-    diagnosticList: {
-        display: "grid",
-        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-        gap: tokens.spacingHorizontalS,
-        padding: `0 ${tokens.spacingHorizontalM} ${tokens.spacingVerticalS}`,
-        "@media (max-width: 700px)": {
-            gridTemplateColumns: "1fr",
-        },
-    },
-    diagnosticItem: {
-        display: "flex",
-        alignItems: "flex-start",
-        gap: tokens.spacingHorizontalXS,
-        minWidth: 0,
-        padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
-        borderRadius: tokens.borderRadiusMedium,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground2} 70%, transparent)`,
+        overflowWrap: "anywhere",
     },
     rowActions: {
         display: "flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalXS,
-        flexShrink: 0,
+        gap: tokens.spacingHorizontalS,
+        marginLeft: "auto",
     },
-    emptyState: {
-        padding: tokens.spacingVerticalXL,
-        textAlign: "center",
+    icon: { flexShrink: 0 },
+    ok: { color: tokens.colorPaletteGreenForeground1 },
+    info: { color: tokens.colorNeutralForeground3 },
+    warning: { color: tokens.colorPaletteYellowForeground1 },
+    error: { color: tokens.colorPaletteRedForeground1 },
+    plainList: {
+        display: "flex",
+        flexDirection: "column",
+        gap: tokens.spacingVerticalXS,
+        margin: 0,
+        padding: `0 ${tokens.spacingHorizontalS} ${tokens.spacingVerticalM}`,
+        listStyleType: "none",
+        overflowWrap: "anywhere",
     },
     loading: {
         display: "flex",
@@ -168,9 +116,9 @@ function LibraryStatCards() {
         <section className={styles.statsGrid} aria-label="Library totals">
             {STAT_CARDS.map(({ key, label }) => (
                 <div key={key} className={styles.statCard}>
-                    <Caption1 className={styles.mutedText}>{label}</Caption1>
+                    <Caption1 className={styles.muted}>{label}</Caption1>
                     <Title3>{formatCompactNumber(data?.[key]?.downloaded)}</Title3>
-                    <Caption1 className={styles.mutedText}>
+                    <Caption1 className={styles.muted}>
                         {`of ${formatCompactNumber(data?.[key]?.monitored)} monitored`}
                     </Caption1>
                 </div>
@@ -179,179 +127,124 @@ function LibraryStatCards() {
     );
 }
 
-function statusIcon(status: HealthCheckStatusContract, styles: ReturnType<typeof useStyles>) {
-    if (status === "ok") {
-        return <CheckmarkCircle16 className={styles.statusIconOk} aria-label="Passed" role="img" />;
-    }
-    if (status === "warning") {
-        return <Warning16 className={styles.statusIconWarning} aria-label="Warning" role="img" />;
-    }
-    return <ErrorCircle16 className={styles.statusIconError} aria-label="Error" role="img" />;
-}
+const MARKS = {
+    ok: { Icon: CheckmarkCircle20Filled, label: "OK" },
+    info: { Icon: Info20Filled, label: "Note" },
+    warning: { Icon: Warning20Filled, label: "Warning" },
+    error: { Icon: ErrorCircle20Filled, label: "Error" },
+} as const;
 
-function diagnosticIcon(status: ProviderDiagnosticResult["status"], styles: ReturnType<typeof useStyles>) {
-    if (status === "ok") {
-        return <CheckmarkCircle16 className={styles.statusIconOk} />;
-    }
-    if (status === "warning" || status === "disabled" || status === "unknown") {
-        return <Warning16 className={styles.statusIconWarning} />;
-    }
-    return <ErrorCircle16 className={styles.statusIconError} />;
-}
-
-function overallBadgeColor(status: HealthOverallStatusContract): "success" | "warning" | "danger" {
-    if (status === "healthy") return "success";
-    if (status === "degraded") return "warning";
-    return "danger";
-}
-
-function CheckRow({
-    check,
-    styles,
-    last,
-}: {
-    check: HealthCheckResultContract;
-    styles: ReturnType<typeof useStyles>;
-    last?: boolean;
+function StatusRow({ status, title, details, children }: {
+    status: keyof typeof MARKS;
+    title: string;
+    details?: ReactNode;
+    children?: ReactNode;
 }) {
-    return (
-        <div className={mergeClasses(styles.row, last ? styles.rowLast : undefined)}>
-            <div className={styles.rowMain}>
-                {statusIcon(check.status, styles)}
-                <div className={styles.rowContent}>
-                    <Text size={300}>{check.message}</Text>
-                    <Caption1 className={styles.mutedText}>{check.scope}</Caption1>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-/** Problems first; passing checks stay one click away instead of burying them. */
-export function CheckList({ checks }: { checks: HealthCheckResultContract[] }) {
     const styles = useStyles();
-    const [showPassing, setShowPassing] = useState(false);
-    const problems = checks.filter((check) => check.status !== "ok");
-    const passing = checks.filter((check) => check.status === "ok");
-    const visible = showPassing ? [...problems, ...passing] : problems;
+    const { Icon, label } = MARKS[status];
     return (
-        <div className={styles.card}>
-            {visible.map((check, index) => (
-                <CheckRow
-                    key={check.scope}
-                    check={check}
-                    styles={styles}
-                    last={index === visible.length - 1 && passing.length === 0}
-                />
-            ))}
-            {passing.length > 0 ? (
-                <div className={mergeClasses(styles.row, styles.rowLast)}>
-                    <Button
-                        appearance="subtle"
-                        size="small"
-                        icon={showPassing ? <ChevronUp16Regular /> : <ChevronDown16Regular />}
-                        aria-expanded={showPassing}
-                        onClick={() => setShowPassing((current) => !current)}
-                    >
-                        {showPassing
-                            ? "Hide passing checks"
-                            : `${passing.length} ${passing.length === 1 ? "check" : "checks"} passed`}
-                    </Button>
-                </div>
-            ) : null}
-        </div>
-    );
-}
-
-function overallStatusLabel(status: HealthOverallStatusContract): string {
-    if (status === "healthy") return "All checks passed";
-    if (status === "degraded") return "Needs attention";
-    return "Problems found";
-}
-
-function ProviderRow({
-    provider,
-    diagnostics,
-    diagnosticsLoading,
-    diagnosticsError,
-    onRetryDiagnostics,
-    styles,
-    last,
-}: {
-    provider: StreamingProviderStatus;
-    diagnostics?: ProviderDiagnosticsResponse;
-    diagnosticsLoading?: boolean;
-    diagnosticsError?: Error;
-    onRetryDiagnostics?: () => void;
-    styles: ReturnType<typeof useStyles>;
-    last?: boolean;
-}) {
-    const caps = provider.capabilities;
-    const chips = [
-        { label: "Downloads", value: caps.audioDownloads },
-        { label: "Spatial audio", value: caps.spatialAudio },
-        { label: "Music videos", value: caps.videoDownloads || caps.musicVideos },
-        { label: "Previews", value: caps.audioPreviews },
-    ].filter((chip) => chip.value);
-
-    const diagnosticRows = diagnostics?.diagnostics ?? [];
-    const hasDiagnosticError = Boolean(diagnosticsError)
-        || diagnosticRows.some((diagnostic) => diagnostic.status === "error");
-    const hasDiagnosticWarning = diagnosticRows.some((diagnostic) =>
-        diagnostic.status === "warning" || diagnostic.status === "disabled" || diagnostic.status === "unknown",
-    );
-
-    return (
-        <div className={mergeClasses(styles.row, styles.providerRow, last ? styles.rowLast : undefined)}>
-            <div className={styles.rowMain}>
-                {hasDiagnosticError
-                    ? <ErrorCircle16 className={styles.statusIconError} aria-label="Error" role="img" />
-                    : provider.authenticated && !hasDiagnosticWarning
-                    ? <CheckmarkCircle16 className={styles.statusIconOk} aria-label="Connected" role="img" />
-                    : <Warning16 className={styles.statusIconWarning} aria-label="Warning" role="img" />}
-                <div className={styles.rowContent}>
-                    <Text size={300} weight="semibold">{provider.name}</Text>
-                    <Caption1 className={styles.mutedText}>
-                        {provider.authenticated ? "Connected" : "Not connected"}
-                        {provider.isDefault ? " · Default provider" : ""}
-                    </Caption1>
-                </div>
+        <div className={styles.row}>
+            <Icon className={mergeClasses(styles.icon, styles[status])} aria-label={label} role="img" />
+            <div className={styles.rowText}>
+                <Text>{title}</Text>
+                {details ? <Caption1 className={styles.muted}>{details}</Caption1> : null}
             </div>
-            {chips.length > 0 ? (
-                <div className={styles.capabilityRow}>
-                    {chips.map((chip) => (
-                        <Badge key={chip.label} appearance="tint" color="informative">{chip.label}</Badge>
-                    ))}
-                </div>
-            ) : null}
-            {diagnosticsLoading ? (
-                <div className={styles.capabilityRow}>
-                    <Spinner size="tiny" label={`Checking ${provider.name}`} />
-                </div>
-            ) : diagnosticsError ? (
-                <div className={styles.capabilityRow} role="alert">
-                    <ErrorCircle16 className={styles.statusIconError} aria-label="Error" role="img" />
-                    <Text size={200}>{`Diagnostics unavailable: ${diagnosticsError.message}`}</Text>
-                    {onRetryDiagnostics ? (
-                        <Button size="small" appearance="secondary" onClick={onRetryDiagnostics}>
-                            Retry
-                        </Button>
-                    ) : null}
-                </div>
-            ) : diagnosticRows.length > 0 ? (
-                <div className={styles.diagnosticList}>
-                    {diagnosticRows.map((diagnostic) => (
-                        <div key={diagnostic.kind} className={styles.diagnosticItem}>
-                            {diagnosticIcon(diagnostic.status, styles)}
-                            <div className={styles.rowContent}>
-                                <Text size={200}>{diagnostic.message}</Text>
-                                <Caption1 className={styles.mutedText}>{diagnostic.kind}</Caption1>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            ) : null}
+            {children ? <div className={styles.rowActions}>{children}</div> : null}
         </div>
+    );
+}
+
+/** Where a problem is solved, by the check that found it. */
+const NEXT_STEP: Partial<Record<string, { label: string; path: string }>> = {
+    "providers.auth": { label: "Open providers", path: "/settings/streaming-providers" },
+    "scheduler.tasks": { label: "Open tasks", path: "/system/tasks" },
+    "commands.queue": { label: "Open tasks", path: "/system/tasks" },
+    "files.recovery": { label: "Open tasks", path: "/system/tasks" },
+    "database.deep": { label: "Open backups", path: "/system/backups" },
+    "imports.health": { label: "Open queue", path: "/activity/queue" },
+    "downloads.offerBugs": { label: "Open history", path: "/activity/history" },
+};
+
+function HealthSection({ status }: { status: SystemStatusContract }) {
+    const styles = useStyles();
+    const navigate = useNavigate();
+    const { paths, tools, subsystems, backends, controls, runtime, issues } = status;
+    const passed = [
+        paths.config, paths.database, paths.download, paths.library.music, paths.library.spatial, paths.library.video,
+        paths.runtime.tiddl, tools.ffmpeg, tools.tiddl, ...backends.tiddl.checks,
+        subsystems.database.schema, subsystems.database.wal, subsystems.database.storage, subsystems.database.deep,
+        subsystems.commandQueue, subsystems.scheduledTasks, subsystems.imports, subsystems.providerAuth,
+    ].filter((check: HealthCheckResultContract) => check.status === "ok");
+    const writeLock = runtime?.commands?.sqliteWriteLock ?? null;
+    const downloads = controls.downloadQueue.disabled
+        ? "Downloads are turned off on this server"
+        : controls.downloadQueue.isPaused ? "Downloads are paused" : null;
+    const problems = [...issues].sort((left, right) => Number(right.status === "error") - Number(left.status === "error"));
+    const open = (path: string) => () => { navigate(path); };
+
+    return (
+        <SettingsSection id="health" title="Health" description="What needs you, and what works.">
+            <SettingsCard>
+                {problems.length === 0 ? <StatusRow status="ok" title="Everything works" /> : problems.map((issue) => {
+                    const next = NEXT_STEP[issue.scope];
+                    return (
+                        <StatusRow key={issue.scope} status={issue.status} title={issue.message}>
+                            {next ? <Button onClick={open(next.path)}>{next.label}</Button> : null}
+                        </StatusRow>
+                    );
+                })}
+                {downloads ? (
+                    <StatusRow status="info" title={downloads}>
+                        <Button onClick={open("/activity/queue")}>Open queue</Button>
+                    </StatusRow>
+                ) : null}
+                <Accordion collapsible multiple>
+                    <AccordionItem value="passed">
+                        <AccordionHeader>{`${passed.length} checks passed`}</AccordionHeader>
+                        <AccordionPanel>
+                            <ul className={styles.plainList}>
+                                {passed.map((check) => <li key={check.scope}><Text size={200}>{check.message}</Text></li>)}
+                            </ul>
+                        </AccordionPanel>
+                    </AccordionItem>
+                    {writeLock ? (
+                        <AccordionItem value="technical">
+                            <AccordionHeader>Technical details</AccordionHeader>
+                            <AccordionPanel>
+                                <ul className={styles.plainList}>
+                                    <li><Text size={200}>
+                                        {`Longest database write: ${formatDurationMs(writeLock.longestHoldMs)}${writeLock.longestHoldLabel ? ` (${writeLock.longestHoldLabel})` : ""}`}
+                                    </Text></li>
+                                    <li><Text size={200}>{`Longest wait for the database: ${formatDurationMs(writeLock.maxWaitMs)}`}</Text></li>
+                                    {writeLock.held ? (
+                                        <li><Text size={200}>
+                                            {`Writing now: ${writeLock.heldByLabel ?? "unknown"}, for ${formatDurationMs(writeLock.heldForMs)}, ${writeLock.queueDepth} waiting`}
+                                        </Text></li>
+                                    ) : null}
+                                </ul>
+                            </AccordionPanel>
+                        </AccordionItem>
+                    ) : null}
+                </Accordion>
+            </SettingsCard>
+        </SettingsSection>
+    );
+}
+
+function ProviderRow({ provider, diagnostics }: { provider: StreamingProviderStatus; diagnostics?: ProviderDiagnosticsResponse }) {
+    // A service you do not use has nothing to repair.
+    const problems = provider.authenticated
+        ? (diagnostics?.diagnostics ?? []).filter((diagnostic) => diagnostic.status !== "ok" && diagnostic.status !== "unknown")
+        : [];
+    const status = problems.some((problem) => problem.status === "error") ? "error"
+        : problems.length > 0 ? "warning"
+            : provider.authenticated ? "ok" : "info";
+    return (
+        <StatusRow
+            status={status}
+            title={provider.name}
+            details={problems.length > 0 ? problems.map((problem) => problem.message).join(" · ") : provider.authenticated ? "Connected" : "Not connected"}
+        />
     );
 }
 
@@ -361,12 +254,6 @@ function formatDurationMs(ms: number): string {
     const minutes = Math.floor(ms / 60_000);
     const seconds = Math.round((ms % 60_000) / 1_000);
     return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
-}
-
-function sectionStatus(checks: HealthCheckResultContract[]): HealthOverallStatusContract {
-    if (checks.some((check) => check.status === "error")) return "unhealthy";
-    if (checks.some((check) => check.status === "warning")) return "degraded";
-    return "healthy";
 }
 
 const StatusPage = () => {
@@ -423,120 +310,26 @@ const StatusPage = () => {
         })),
     });
 
-    const {
-        data: overview,
-        error: overviewError,
-        refetch: refetchOverview,
-    } = useQuery({
-        queryKey: ["status-overview", "status-page"],
-        queryFn: () => api.getStatusOverview(),
-        refetchInterval: 60_000,
-        refetchIntervalInBackground: false,
-    });
-
-    const isLoading = statusLoading && !status;
-    const primaryError = statusError instanceof Error
-        ? statusError
-        : statusError
-            ? new Error("Failed to load system status.")
-            : null;
     const providers = providersResponse?.providers ?? [];
-    const diagnosticsByProvider = new Map<string, {
-        data?: ProviderDiagnosticsResponse;
-        isLoading: boolean;
-        error?: Error;
-        retry?: () => void;
-    }>();
-    providers.forEach((provider, index) => {
-        const query = providerDiagnosticsQueries[index];
-        diagnosticsByProvider.set(provider.id, {
-            data: query?.data,
-            isLoading: Boolean(query?.isLoading),
-            error: query?.error instanceof Error
-                ? query.error
-                : query?.error
-                    ? new Error("Provider diagnostics request failed.")
-                    : undefined,
-            retry: query ? () => void query.refetch() : undefined,
-        });
-    });
-
-    const pathChecks = status
-        ? [
-            status.paths.config,
-            status.paths.database,
-            status.paths.download,
-            status.paths.library.music,
-            status.paths.library.spatial,
-            status.paths.library.video,
-            status.paths.runtime.tiddl,
-            status.tools.ffmpeg,
-            status.tools.tiddl,
-        ]
-        : [];
-    const baseRuntimeChecks = status
-        ? [
-            status.subsystems.database.schema,
-            status.subsystems.database.wal,
-            status.subsystems.database.storage,
-            status.subsystems.database.deep,
-            status.subsystems.commandQueue,
-            status.subsystems.scheduledTasks,
-            status.subsystems.imports,
-            status.subsystems.statistics,
-            status.subsystems.catalog,
-            ...(status.subsystems.providerAuth ? [status.subsystems.providerAuth] : []),
-        ]
-        : [];
-    const renderedScopes = new Set([
-        ...pathChecks.map((check) => check.scope),
-        ...baseRuntimeChecks.map((check) => check.scope),
-        ...(status?.backends.tiddl.checks.map((check) => check.scope) ?? []),
-    ]);
-    const extraIssues = (status?.issues ?? []).filter((issue) => !renderedScopes.has(issue.scope));
-    const runtimeChecks = [...baseRuntimeChecks, ...extraIssues];
-    const writeLock = status?.runtime?.commands?.sqliteWriteLock ?? null;
+    const unmatched = status?.imports.unmatchedArtists ?? [];
+    const unmatchedTotal = status?.imports.unmatchedArtistTotal ?? unmatched.length;
 
     return (
-        <div className={styles.container}>
-            <PageHeader
-                title="System status"
-                actions={(
-                    <>
-                        {status?.version ? (
-                            <Badge appearance="tint" color="informative">
-                                {`v${status.version}`}
-                            </Badge>
-                        ) : null}
-                        {status ? (
-                            <Badge appearance="filled" color={overallBadgeColor(status.status)}>
-                                {overallStatusLabel(status.status)}
-                            </Badge>
-                        ) : null}
-                    </>
-                )}
-            />
-            <LibraryStatCards />
-
-            {isLoading ? (
+        <div className={styles.page}>
+            <PageHeader title="System status" description={status?.version ? `Discogenius ${status.version}` : undefined} />
+            {!status && statusLoading ? (
                 <div className={styles.loading}>
                     <Spinner label="Loading status…" />
                 </div>
-            ) : primaryError ? (
+            ) : !status ? (
                 <ErrorState
                     title="Couldn’t load system status"
-                    error={primaryError}
+                    error={statusError}
                     minHeight="320px"
                     actions={(
                         <Button
                             appearance="primary"
-                            onClick={() => {
-                                void Promise.all([
-                                    refetchStatus(),
-                                    refetchProviders(),
-                                    refetchOverview(),
-                                ]);
-                            }}
+                            onClick={() => void refetchStatus()}
                         >
                             Try again
                         </Button>
@@ -544,220 +337,54 @@ const StatusPage = () => {
                 />
             ) : (
                 <>
-                    <SettingsSection
-                        id="health"
-                        title="Paths & Tools"
-                        description="Paths, tools, and runtime requirements Discogenius depends on."
-                        actions={status ? (
-                            <Badge appearance="filled" color={overallBadgeColor(sectionStatus(pathChecks))}>
-                                {overallStatusLabel(sectionStatus(pathChecks))}
-                            </Badge>
-                        ) : undefined}
-                    >
-                        <CheckList checks={pathChecks} />
-                    </SettingsSection>
-
-                    <SettingsSection
-                        id="runtime"
-                        title="Runtime & Recovery"
-                        description="Database integrity, queue liveness, scheduled work, imports, provider logins, and recovery."
-                        actions={status ? (
-                            <Badge
-                                appearance="filled"
-                                color={downloadsBadge(status.controls.downloadQueue).color}
-                            >
-                                {downloadsBadge(status.controls.downloadQueue).label}
-                            </Badge>
-                        ) : undefined}
-                    >
-                        <CheckList checks={runtimeChecks} />
-                        {writeLock ? (
-                            <div className={styles.card}>
-                                <div className={mergeClasses(styles.row, styles.rowLast)}>
-                                    <div className={styles.rowContent}>
-                                        <Text size={300}>SQLite write lock</Text>
-                                        <Caption1 className={styles.mutedText}>
-                                            {`Longest hold: ${formatDurationMs(writeLock.longestHoldMs)}`}
-                                            {writeLock.longestHoldLabel ? ` (${writeLock.longestHoldLabel})` : ""}
-                                            {` · Max wait: ${formatDurationMs(writeLock.maxWaitMs)}`}
-                                            {writeLock.held
-                                                ? ` · Currently held ${formatDurationMs(writeLock.heldForMs)}${writeLock.heldByLabel ? ` by ${writeLock.heldByLabel}` : ""}`
-                                                : ""}
-                                            {writeLock.queueDepth > 0 ? ` · ${writeLock.queueDepth} waiting` : ""}
-                                        </Caption1>
-                                    </div>
-                                </div>
-                            </div>
-                        ) : null}
-                    </SettingsSection>
-
-                    <SettingsSection
-                        id="download-backend"
-                        title="Download Backend"
-                        description="tiddl: the TIDAL download and tagging backend."
-                        actions={status ? (
-                            <Badge appearance="filled" color={backendBadge(status.backends.tiddl).color}>
-                                {backendBadge(status.backends.tiddl).label}
-                            </Badge>
-                        ) : undefined}
-                    >
-                        <div className={styles.card}>
-                            {status?.backends.tiddl.checks.length ? (
-                                status.backends.tiddl.checks.map((check, index) => (
-                                    <CheckRow
-                                        key={check.scope}
-                                        check={check}
-                                        styles={styles}
-                                        last={index === status.backends.tiddl.checks.length - 1 && status.backends.tiddl.notes.length === 0}
-                                    />
-                                ))
-                            ) : (
-                                <div className={styles.emptyState}>
-                                    <Caption1 className={styles.mutedText}>No backend checks reported.</Caption1>
-                                </div>
-                            )}
-                            {status?.backends.tiddl.notes.map((note, index) => (
-                                <div
-                                    key={note}
-                                    className={mergeClasses(
-                                        styles.row,
-                                        index === (status.backends.tiddl.notes.length - 1) ? styles.rowLast : undefined,
-                                    )}
-                                >
-                                    <Caption1 className={styles.mutedText}>{note}</Caption1>
-                                </div>
-                            ))}
-                        </div>
-                    </SettingsSection>
-
-                    <SettingsSection
-                        id="providers"
-                        title="Providers"
-                        description="Connectivity and capabilities for each streaming provider."
-                    >
-                        <div className={styles.card}>
+                    <HealthSection status={status} />
+                    <LibraryStatCards />
+                    <SettingsSection id="providers" title="Providers" description="The services Discogenius downloads from.">
+                        <SettingsCard>
                             {providersError ? (
-                                <div className={styles.row} role="alert">
-                                    <div className={styles.rowMain}>
-                                        <ErrorCircle16 className={styles.statusIconError} aria-label="Error" role="img" />
-                                        <Text size={200}>
-                                            {`Provider status unavailable: ${providersError instanceof Error ? providersError.message : "Request failed."}`}
-                                        </Text>
-                                    </div>
-                                    <Button size="small" appearance="secondary" onClick={() => void refetchProviders()}>
-                                        Retry
-                                    </Button>
-                                </div>
-                            ) : providersLoading && providers.length === 0 ? (
-                                <div className={styles.row}>
-                                    <Spinner size="tiny" label="Loading providers…" />
-                                </div>
-                            ) : providers.length > 0 ? (
-                                providers.map((provider, index) => (
-                                    <ProviderRow
-                                        key={provider.id}
-                                        provider={provider}
-                                        diagnostics={diagnosticsByProvider.get(provider.id)?.data}
-                                        diagnosticsLoading={diagnosticsByProvider.get(provider.id)?.isLoading}
-                                        diagnosticsError={diagnosticsByProvider.get(provider.id)?.error}
-                                        onRetryDiagnostics={diagnosticsByProvider.get(provider.id)?.retry}
-                                        styles={styles}
-                                        last={index === providers.length - 1 && !overview?.rateLimitMetrics && !overviewError}
-                                    />
-                                ))
-                            ) : (
-                                <div className={styles.emptyState}>
-                                    <Caption1 className={styles.mutedText}>No provider connected.</Caption1>
-                                </div>
-                            )}
-                            {overview?.rateLimitMetrics ? (
-                                <div className={mergeClasses(styles.row, styles.rowLast)}>
-                                    <div className={styles.rowContent}>
-                                        <Text size={300}>Request pacing</Text>
-                                        <Caption1 className={styles.mutedText}>
-                                            {`One request every ${Math.round(overview.rateLimitMetrics.currentIntervalMs)} ms`}
-                                            {` · recent rate-limit responses: ${overview.rateLimitMetrics.recent429Rate}`}
-                                            {overview.rateLimitMetrics.rateLimitUntil
-                                                ? ` · throttled until ${new Date(overview.rateLimitMetrics.rateLimitUntil).toLocaleTimeString()}`
-                                                : ""}
-                                        </Caption1>
-                                    </div>
-                                </div>
-                            ) : null}
-                        </div>
+                                <StatusRow status="error" title="Couldn’t load the providers" details={providersError.message}>
+                                    <Button onClick={() => void refetchProviders()}>Retry</Button>
+                                </StatusRow>
+                            ) : providersLoading ? (
+                                <div className={styles.row}><Spinner size="tiny" label="Loading providers…" /></div>
+                            ) : providers.map((provider, index) => (
+                                <ProviderRow key={provider.id} provider={provider} diagnostics={providerDiagnosticsQueries[index]?.data} />
+                            ))}
+                        </SettingsCard>
                     </SettingsSection>
 
-                    <SettingsSection
-                        id="import-unmatched"
-                        title="Import"
-                        description="Provider artists that were not linked automatically. Pick the right MusicBrainz artist with Find match, or use Ignore for entries that have nothing to match (karaoke channels, misspelled duplicates)."
-                        actions={status && (status.imports.unmatchedArtistTotal ?? status.imports.unmatchedArtists.length) > 0 ? (
-                            <Badge appearance="filled" color="warning">
-                                {`${status.imports.unmatchedArtistTotal ?? status.imports.unmatchedArtists.length} not monitored`}
-                            </Badge>
-                        ) : undefined}
-                    >
-                        <div className={styles.card}>
-                            {status && (status.imports.unmatchedArtistTotal ?? 0) > status.imports.unmatchedArtists.length ? (
-                                <div className={styles.row}>
-                                    <Caption1 className={styles.mutedText}>
-                                        {`Showing ${status.imports.unmatchedArtists.length} of ${status.imports.unmatchedArtistTotal}. Use Find match on these first; the rest stay queued until matched or ignored.`}
-                                    </Caption1>
-                                </div>
-                            ) : null}
-                            {status && status.imports.unmatchedArtists.length > 0 ? (
-                                status.imports.unmatchedArtists.map((artist, index) => (
-                                    <div
+                    {unmatchedTotal > 0 ? (
+                        <SettingsSection
+                            id="import-unmatched"
+                            title="Artists without a match"
+                            description="These artists you follow on a service were not found in MusicBrainz with certainty, so they are not followed yet. Pick the right artist, or ignore what isn't one, such as a karaoke channel."
+                            actions={unmatchedTotal > unmatched.length ? <Badge appearance="tint" color="informative">{`${unmatched.length} of ${unmatchedTotal}`}</Badge> : undefined}
+                        >
+                            <SettingsCard>
+                                {unmatched.map((artist) => (
+                                    <StatusRow
                                         key={`${artist.provider}:${artist.providerId}`}
-                                        className={mergeClasses(
-                                            styles.row,
-                                            index === status.imports.unmatchedArtists.length - 1 ? styles.rowLast : undefined,
-                                        )}
+                                        status="warning"
+                                        title={artist.name}
+                                        details={`${formatSourceProviderLabel(artist.provider)} · ${artist.status === "ambiguous" ? "Several artists have this name" : "No artist found that is certain"}`}
                                     >
-                                        <div className={styles.rowMain}>
-                                            <Warning16 className={styles.statusIconWarning} />
-                                            <div className={styles.rowContent}>
-                                                <Text size={300}>{artist.name}</Text>
-                                                <Caption1 className={styles.mutedText}>
-                                                    {artist.status === "ambiguous"
-                                                        ? "Several MusicBrainz artists match this name"
-                                                        : "No safe automatic match"}
-                                                    {` · ${artist.provider}`}
-                                                </Caption1>
-                                            </div>
-                                        </div>
-                                        <div className={styles.rowActions}>
-                                            <Button
-                                                size="small"
-                                                appearance="secondary"
-                                                onClick={() => setMatchTarget({
-                                                    provider: artist.provider,
-                                                    providerId: artist.providerId,
-                                                    name: artist.name,
-                                                })}
-                                            >
-                                                Find match
-                                            </Button>
-                                            <Button
-                                                size="small"
-                                                appearance="subtle"
-                                                disabled={ignoreMutation.isPending}
-                                                onClick={() => ignoreMutation.mutate({ provider: artist.provider, providerId: artist.providerId })}
-                                            >
-                                                Ignore
-                                            </Button>
-                                        </div>
-                                    </div>
-                                ))
-                            ) : (
-                                <div className={styles.emptyState}>
-                                    <Caption1 className={styles.mutedText}>
-                                        Every imported provider artist has a MusicBrainz identity.
-                                    </Caption1>
-                                </div>
-                            )}
-                        </div>
-                    </SettingsSection>
+                                        <Button
+                                            onClick={() => setMatchTarget({ provider: artist.provider, providerId: artist.providerId, name: artist.name })}
+                                        >
+                                            Find match
+                                        </Button>
+                                        <Button
+                                            appearance="subtle"
+                                            disabled={ignoreMutation.isPending}
+                                            onClick={() => ignoreMutation.mutate({ provider: artist.provider, providerId: artist.providerId })}
+                                        >
+                                            Ignore
+                                        </Button>
+                                    </StatusRow>
+                                ))}
+                            </SettingsCard>
+                        </SettingsSection>
+                    ) : null}
 
                     <UnmatchedArtistMatchDialog
                         target={matchTarget}

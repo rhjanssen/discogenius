@@ -99,7 +99,8 @@ type StyleTree = { readonly [key: string]: unknown };
 
 const declarations = (style: StyleTree) => Object.entries(style)
   .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-  .map(([property, value]) => `${property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}:${value};`)
+  .map(([property, value]) =>
+    `${property.startsWith("--") ? property : property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}:${value};`)
   .join("");
 
 /** One rule with its nested `@media` / `@supports` blocks; Griffel's object form drops those for static styles. */
@@ -150,4 +151,11 @@ export const useMaterialStaticStyles = makeStaticStyles([
     [forcedColorsMedia]: { backgroundColor: "Canvas", borderColor: "CanvasText" },
   }),
   staticRule(`:root .fui-DialogSurface__backdrop`, { backgroundColor: materialTokens.fillSmoke }),
+  // Controls take WinUI's ControlFill: they lie on the surface below them. Fluent
+  // web fills them with the page colour, a black slab on a tinted base.
+  staticRule(`:is(.fui-Button, .fui-Input, .fui-SearchBox, .fui-Textarea, .fui-Combobox, .fui-Dropdown, .fui-SpinButton)`, {
+    "--colorNeutralBackground1": materialTokens.fillControl,
+    "--colorNeutralBackground1Hover": materialTokens.fillControlHover,
+    "--colorNeutralBackground1Pressed": materialTokens.fillControlPressed,
+  }),
 ]);

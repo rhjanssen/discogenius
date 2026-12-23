@@ -144,15 +144,12 @@ test.describe('App shell & navigation', () => {
     const diagnosticsResponse = await request.get(`${baseURL}/api/health`);
     expect(diagnosticsResponse.status()).toBe(200);
     const diagnostics = await diagnosticsResponse.json();
-    expect(['ok', 'degraded']).toContain(diagnostics.status);
+    expect(['healthy', 'degraded']).toContain(diagnostics.status);
     expect(diagnostics.preflight).toBeTruthy();
     expect(diagnostics.preflight.subsystems.database.schema.status).toBe('ok');
     expect(diagnostics.preflight.subsystems.database.deep).toMatchObject({
-      status: 'warning',
-      message: 'No completed deep database integrity check has been recorded',
+      status: 'ok',
+      message: 'The database is checked for damage with each backup',
     });
-    expect(diagnostics.preflight.issues).toEqual(expect.arrayContaining([
-      expect.objectContaining({ scope: 'database.deep', status: 'warning' }),
-    ]));
   });
 });
