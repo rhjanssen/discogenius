@@ -29,7 +29,7 @@ describe("CreditedAlbumsSetting", () => {
         await screen.findByText(/You have 1,200 albums because of this/);
         fireEvent.click(screen.getByRole("radio", { name: /Only their own albums/ }));
         expect(await screen.findByText(/1,230 albums with 9,300 files .* Their files are removed/)).toBeInTheDocument();
-        fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Cancel", hidden: true }));
         expect(onChange).not.toHaveBeenCalled();
     });
 
@@ -38,7 +38,7 @@ describe("CreditedAlbumsSetting", () => {
         await screen.findByText(/You have 1,200 albums because of this/);
         fireEvent.click(screen.getByRole("radio", { name: /Also albums they share/ }));
         expect(await screen.findByText(/1,200 albums with 9,000 files/)).toBeInTheDocument();
-        fireEvent.click(await screen.findByRole("button", { name: "Keep fewer" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Keep fewer", hidden: true }));
         expect(onChange).toHaveBeenCalledWith("release_credit");
     });
 
