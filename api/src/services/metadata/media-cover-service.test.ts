@@ -2318,6 +2318,30 @@ test("cover precache lists edition covers only when two monitored editions share
   );
 });
 
+test("cover precache takes the newest hundred albums of an artist with many", () => {
+  const { db } = dbModule;
+  const artistMbid = "precache-large-artist";
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Large')").run(artistMbid);
+  const library = db.prepare("SELECT id FROM Libraries ORDER BY id LIMIT 1").get() as { id: number };
+  const title = (index: number) => `precache-large-${String(index).padStart(3, "0")}`;
+  for (let index = 0; index < 120; index += 1) {
+    const album = db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, first_release_date) VALUES (?, ?, ?, ?)")
+      .run(title(index), artistMbid, title(index), `${1900 + index}-01-01`).lastInsertRowid;
+    const edition = db.prepare(`
+      INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (?, ?, ?, ?, ?)
+    `).run(`${title(index)}-edition`, album, title(index), artistMbid, title(index)).lastInsertRowid;
+    db.prepare(`
+      INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, reason, curation_version)
+      VALUES (?, ?, 'auto', 1, 'test', 1)
+    `).run(library.id, edition);
+  }
+
+  assert.deepEqual(
+    mediaCoverServiceModule.listArtistCoverPrecacheTargets(artistMbid).albumMbids,
+    Array.from({ length: 100 }, (_, index) => title(119 - index)),
+  );
+});
+
 test("a smaller cover blends the pixels it leaves out", async () => {
   const { prepareResizedMediaCovers } = await import("./media-cover-service.js");
   const width = 1000, height = 1000, data = Buffer.alloc(width * height * 4, 255);
