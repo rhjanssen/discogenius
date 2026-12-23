@@ -12,21 +12,19 @@ export function useConfigQuery<T extends object>({ queryKey, load, save, errorTi
   const { toast } = useToast();
   const query = useQuery({ queryKey, queryFn: load });
 
-  /** Shows a value without saving it, such as text that is still being typed. */
-  const edit = (updates: Partial<T>) => {
-    queryClient.setQueryData<T>(queryKey, (current) => (current ? { ...current, ...updates } : current));
-  };
-
   const update = async (updates: Partial<T>): Promise<boolean> => {
     // A read that started before this save would bring the old value back.
     void queryClient.cancelQueries({ queryKey });
     const before = queryClient.getQueryData<T>(queryKey);
-    edit(updates);
+    queryClient.setQueryData<T>(queryKey, (current) => (current ? { ...current, ...updates } : current));
     try {
       await save(updates);
       return true;
     } catch (error) {
-      if (before) edit(Object.fromEntries(Object.keys(updates).map((key) => [key, before[key as keyof T]])) as Partial<T>);
+      // Put back what this save changed, except where a later one already changed it again.
+      queryClient.setQueryData<T>(queryKey, (current) => (current && before ? Object.fromEntries(
+        Object.entries(current).map(([key, value]) => [key, value === updates[key as keyof T] ? before[key as keyof T] : value]),
+      ) as T : current));
       void queryClient.invalidateQueries({ queryKey });
       toast({
         title: errorTitle,
@@ -37,5 +35,5 @@ export function useConfigQuery<T extends object>({ queryKey, load, save, errorTi
     }
   };
 
-  return { ...query, edit, update };
+  return { ...query, update };
 }

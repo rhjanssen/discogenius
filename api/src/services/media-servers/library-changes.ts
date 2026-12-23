@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { getConfigSection } from "../config/config.js";
 import { JellyfinClient } from "./jellyfin-client.js";
-import { isInside, mediaServerFolders, toRemoteFolder } from "./media-server-paths.js";
+import { isInside, toRemoteFolder } from "./folder-mapping.js";
+import { mediaServerFolders } from "./media-server-paths.js";
 import { PlexClient } from "./plex-client.js";
 
 /** An album is many file changes; the media servers hear of its folder once. */
