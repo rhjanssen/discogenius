@@ -298,18 +298,21 @@ export class LibraryCurationService {
             release.media,
             release.title,
             release.disambiguation,
-            release_group.title AS album_title
+            release_group.title AS album_title,
+            chosen.decision IS 'user' AS chosen
           FROM AlbumEditions release
           JOIN Albums release_group ON release_group.id = release.release_group_id
+          LEFT JOIN LibraryAlbums chosen
+            ON chosen.library_id = ? AND chosen.release_group_id = release_group.id
           WHERE release.id IN (${chunk.map(() => "?").join(",")})
-        `).all(...chunk) as ReleaseRow[]))
+        `).all(input.libraryId, ...chunk) as Array<ReleaseRow & { chosen: 0 | 1 }>))
         .sort((left, right) =>
           left.release_group_id - right.release_group_id || left.edition_id - right.edition_id);
 
     // An album the user chose counts whatever its release type.
-    const chosenReleaseGroupIds = new Set(this.db.prepare(
-      "SELECT release_group_id FROM LibraryAlbums WHERE library_id = ? AND decision = 'user'",
-    ).pluck().all(input.libraryId) as number[]);
+    const chosenReleaseGroupIds = new Set(releases
+      .filter((release) => release.chosen)
+      .map((release) => release.release_group_id));
     const evaluatedEditions = releases.filter((release) => {
       if (chosenReleaseGroupIds.has(release.release_group_id)) return true;
       const { include } = getMusicBrainzReleaseGroupIncludeDecision(
