@@ -38,7 +38,7 @@ export const albumReleaseAvailabilityQueryKey = (albumId: string | undefined) =>
 
 export function useAlbumPage(albumId: string | undefined) {
     useDebouncedQueryInvalidation({
-        queryKeys: [albumPageQueryKey(albumId), albumReleaseAvailabilityQueryKey(albumId)],
+        queryKeys: [albumPageQueryKey(albumId)],
         globalEvents: [
             "file.added",
             "file.deleted",
