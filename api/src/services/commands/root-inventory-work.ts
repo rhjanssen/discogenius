@@ -7,7 +7,7 @@ import { Config } from "../config/config.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "../mediafiles/import-discovery.js";
 import { isReservedLibraryDirectory } from "../mediafiles/library-paths.js";
 import { isMediaRewriteTemporaryName } from "../mediafiles/media-file-rewrite.js";
-import { persistRootReviewCandidates } from "../mediafiles/library-scan-root-review.js";
+import { registerUnmappedMedia } from "../mediafiles/library-scan-root-review.js";
 import { reconcileInventorySidecar } from "../mediafiles/inventory-sidecars.js";
 import { recordCleanupCandidate } from "../mediafiles/library-cleanup-plan.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
@@ -178,12 +178,7 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
             if (!after.isFile() || after.isSymbolicLink() || after.ino !== before.ino || after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
                 throw new Error(`Inventory file changed during inspection: ${file}`);
             }
-            await persistRootReviewCandidates([{ group: {
-                id: Buffer.from(current.directory).toString("base64"), path: current.directory, rootPath: root.path,
-                libraryRoot: root.key, files: [{ path: file, name, size: after.size, extension: ext, metadata }],
-                sidecars: [], commonTags: {}, status: "manual_required",
-            }, matches: [] }]);
-            if (reviewed.get(file)) state.reviewFiles++;
+            if (await registerUnmappedMedia({ path: file, rootPath: root.path, libraryRoot: root.key, metadata })) state.reviewFiles++;
         } else if (!SUPPORTED_IMPORT_EXTENSIONS.has(ext) && !isMediaRewriteTemporaryName(name)
             && !reviewed.get(file)) {
             if (await reconcileInventorySidecar(file,root.path,current.files.map(sibling => path.join(current.directory,sibling)))) {

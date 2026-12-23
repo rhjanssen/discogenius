@@ -43,6 +43,7 @@ type Dependencies = {
 };
 
 const DEFAULT_MIN_ACOUSTID_SCORE = 0.5;
+const RECORDING_UNAVAILABLE = "MusicBrainz Recording unavailable";
 
 export type AcoustIdIdentificationOptions = {
   embeddedRecordingMbid?: string | null;
@@ -131,7 +132,7 @@ export async function identifyAudioFileByAcoustId(
   for (const [recordingId, match] of evidence) {
     const recording = await dependencies.lookupRecording(recordingId);
     if (!recording) {
-      rejected.push({ recordingId, reason: "MusicBrainz Recording unavailable" });
+      rejected.push({ recordingId, reason: RECORDING_UNAVAILABLE });
       continue;
     }
     const durationDeltaSeconds = recording.durationSeconds == null
@@ -295,7 +296,9 @@ export async function verifyAudioFileRecording(
   );
   mergedSet.add(expectedLower);
 
-  const directMatch = detectedIds.find((id) => mergedSet.has(id.toLowerCase()));
+  // AcoustID names the recording either way; an unreachable MusicBrainz only leaves its length unchecked.
+  const directMatch = [...detectedIds, ...result.rejected.filter((entry) => entry.reason === RECORDING_UNAVAILABLE).map((entry) => entry.recordingId)]
+    .find((id) => mergedSet.has(id.toLowerCase()));
   if (directMatch) {
     return {
       status: "verified",

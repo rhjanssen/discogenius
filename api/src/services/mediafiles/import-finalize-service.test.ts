@@ -86,6 +86,22 @@ function seedImportedTrack(fileName = "track-one.flac") {
   };
 }
 
+function finalizeFolder(incomingPath: string, libraryFileId: number) {
+  const { artist_metadata_id: artistMetadataId } = dbModule.db.prepare("SELECT artist_metadata_id FROM TrackFiles WHERE id = ?")
+    .get(libraryFileId) as { artist_metadata_id: number };
+  return importFinalizeModule.finalizeImportedDirectories({
+    importedFileIds: [libraryFileId],
+    dirMappings: new Map([[path.dirname(incomingPath), {
+      files: new Map([[incomingPath, libraryFileId]]),
+      artistMetadataId,
+      artistMbid: "artist-one-mbid",
+      albumId: "10",
+      libraryRootPath: configModule.Config.getMusicPath(),
+    }]]),
+    imageFileType: "cover",
+  });
+}
+
 before(async () => {
   fs.mkdirSync(path.join(tempDir, "library", "music"), { recursive: true });
   fs.mkdirSync(path.join(tempDir, "library", "spatial"), { recursive: true });
@@ -159,28 +175,11 @@ test("sidecar finalization joins TrackFiles by numeric artist metadata identity"
   const targetLyrics = path.join(path.dirname(expectedPath), "01 - Track One.lrc");
   fs.writeFileSync(sourceLyrics, "[00:00.00]Lyrics");
 
-  const trackFile = dbModule.db.prepare(`
-    SELECT artist_metadata_id FROM TrackFiles WHERE id = ?
-  `).get(libraryFileId) as { artist_metadata_id: number };
   const trackArtist = dbModule.db.prepare(`
-    SELECT mbid FROM ArtistMetadata WHERE id = ?
-  `).get(trackFile.artist_metadata_id) as { mbid: string };
+    SELECT mbid FROM ArtistMetadata WHERE id = (SELECT artist_metadata_id FROM TrackFiles WHERE id = ?)
+  `).get(libraryFileId) as { mbid: string };
 
-  await importFinalizeModule.finalizeImportedDirectories({
-    importedFileIds: [libraryFileId],
-    dirMappings: new Map([[
-      path.dirname(incomingPath),
-      {
-        destDir: path.dirname(expectedPath),
-        artistMetadataId: trackFile.artist_metadata_id,
-        artistMbid: "artist-one-mbid",
-        albumId: "10",
-        libraryRootPath: configModule.Config.getMusicPath(),
-      },
-    ]]),
-    imageFileType: "cover",
-    explicitSidecarTargets: new Map([[sourceLyrics, targetLyrics]]),
-  });
+  await finalizeFolder(incomingPath, libraryFileId);
 
   assert.equal(fs.existsSync(targetLyrics), true);
   const lyric = dbModule.db.prepare(`
@@ -196,40 +195,26 @@ test("sidecar finalization joins TrackFiles by numeric artist metadata identity"
   assert.equal(lyric.track_file_id, libraryFileId);
 });
 
-test("finalizeImportedDirectories refuses an explicit sidecar target outside its Library root", async () => {
-  const musicRoot = configModule.Config.getMusicPath();
-  const incomingDir = path.join(musicRoot, "Artist One", "Incoming");
-  const destinationDir = path.join(musicRoot, "Artist One", "Album One");
-  const outsideDir = path.join(tempDir, "outside-sidecar-target");
-  const sourceCover = path.join(incomingDir, "cover.jpg");
-  const outsideCover = path.join(outsideDir, "cover.jpg");
-  fs.mkdirSync(incomingDir, { recursive: true });
-  fs.mkdirSync(outsideDir, { recursive: true });
-  fs.writeFileSync(sourceCover, "cover");
+test("an imported folder leaves nothing behind", async () => {
+  const { incomingPath, libraryFileId, expectedPath } = seedImportedTrack();
+  const incomingDir = path.dirname(incomingPath);
+  for (const name of ["folder.jpg", "Thumbs.db", ".DS_Store", "playlist.m3u", "booklet.pdf"]) {
+    fs.writeFileSync(path.join(incomingDir, name), name);
+  }
+  await finalizeFolder(incomingPath, libraryFileId);
 
-  await importFinalizeModule.finalizeImportedDirectories({
-    importedFileIds: [],
-    dirMappings: new Map([[
-      incomingDir,
-      {
-        destDir: destinationDir,
-        artistMetadataId: 1,
-        artistMbid: "missing-artist",
-        albumId: null,
-        libraryRootPath: musicRoot,
-      },
-    ]]),
-    imageFileType: "cover",
-    explicitSidecarTargets: new Map([[sourceCover, outsideCover]]),
-  });
+  assert.equal(fs.existsSync(incomingDir), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(expectedPath)).sort(), ["01 - Track One.flac", "booklet.pdf", "folder.jpg"]);
+});
 
-  assert.equal(fs.existsSync(sourceCover), true);
-  assert.equal(fs.existsSync(outsideCover), false);
-  assert.equal(
-    (dbModule.db.prepare("SELECT COUNT(*) AS count FROM MetadataFiles")
-      .get() as { count: number }).count,
-    0,
-  );
+test("a file next to music that stays for review stays too, but the lyrics of an imported track follow it", async () => {
+  const { incomingPath, libraryFileId, expectedPath } = seedImportedTrack();
+  const incomingDir = path.dirname(incomingPath);
+  for (const name of ["unknown.flac", "folder.jpg", "track-one.lrc", "unknown.lrc"]) fs.writeFileSync(path.join(incomingDir, name), name);
+  await finalizeFolder(incomingPath, libraryFileId);
+
+  assert.deepEqual(fs.readdirSync(incomingDir).sort(), ["folder.jpg", "unknown.flac", "unknown.lrc"]);
+  assert.deepEqual(fs.readdirSync(path.dirname(expectedPath)).sort(), ["01 - Track One.flac", "01 - Track One.lrc"]);
 });
 
 test("finalizeImportedDirectories relocates linked separated videos inline after stereo audio import", async () => {

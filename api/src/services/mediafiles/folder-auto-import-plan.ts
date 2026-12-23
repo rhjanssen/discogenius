@@ -14,6 +14,7 @@
  * Anything else is "review" with a reason; nothing is imported partially.
  */
 
+import { readFileNames, type FolderIdentity } from "./loose-file-labels.js";
 import { getBestRelease, shouldFingerprint, type LocalTrackInfo, type MbRelease } from "./lidarr-distance.js";
 
 export interface AutoImportFile {
@@ -68,6 +69,10 @@ export interface CandidateQuery {
     artistMbid: string | null;
     artistName: string | null;
     album: string | null;
+}
+
+export interface FolderDescription extends Omit<CandidateQuery, "libraryId"> {
+    releaseGroupMbid: string | null;
 }
 
 /** Lidarr CloseAlbumMatchSpecification / CloseTrackMatchSpecification. */
@@ -151,11 +156,25 @@ export function stripFolderMbidSuffix(value: string | null | undefined): string 
     return cleaned || null;
 }
 
-export function parseFolderAlbumTitle(albumFolder: string | null | undefined): string | null {
-    const withoutMbid = stripFolderMbidSuffix(albumFolder);
-    if (!withoutMbid) return null;
-    const withoutYear = withoutMbid.replace(/\s*\(\d{4}\)\s*$/, "").trim();
-    return withoutYear || withoutMbid;
+/** Folder and file names fill in what the tags do not say (Lidarr AggregateFilenameInfo). */
+export function fillMissingTags(
+    files: Array<{ fileName: string; tags: Record<string, string> }>,
+    folder: FolderIdentity,
+): Array<Record<string, string>> {
+    const names = readFileNames(files.map((file) => file.fileName));
+    return files.map(({ tags }, index) => {
+        const filled = { ...tags };
+        const put = (value: string | number | null, name: string, ...others: string[]) => {
+            if (value !== null && value !== "" && readTag(tags, name, ...others) === null) filled[name] = String(value);
+        };
+        put(names[index].title, "title");
+        put(names[index].track, "track", "tracknumber");
+        put(folder.disc ?? names[index].disc, "disc", "discnumber", "disk");
+        put(folder.album, "album");
+        put(folder.year, "date", "year", "originalyear");
+        put(folder.artist, "albumartist", "album artist", "artist");
+        return filled;
+    });
 }
 
 export function releaseMbidOf(file: AutoImportFile): string | null {
@@ -231,12 +250,8 @@ export function planFolderAutoImport(input: {
     findCandidates?: (query: CandidateQuery) => AutoImportCandidateRelease[];
     /** Artist MBID from the folder name ("{mbid-…}") when tags lack one. */
     folderArtistMbid?: string | null;
-    /** Artist name from the folder name (with "{mbid-…}" stripped) when tags lack one. */
-    folderArtistName?: string | null;
     /** Release MBID from the album folder name ("{mbid-…}") when tags lack one. */
     folderReleaseMbid?: string | null;
-    /** Album title from the album folder name (with "{mbid-…}" stripped) when tags lack one. */
-    folderAlbumTitle?: string | null;
     /** ADR-13 step 3: AcoustID evidence for tie-breaks and verification. */
     fingerprints?: FingerprintEvidence;
 }): FolderAutoImportPlan {
@@ -262,17 +277,7 @@ export function planFolderAutoImport(input: {
             }
         }
         if (input.findCandidates) {
-            return planByDistance(
-                files,
-                library.id,
-                input.findCandidates,
-                input.folderArtistMbid ?? null,
-                input.fingerprints,
-                {
-                    artistName: input.folderArtistName ?? null,
-                    albumTitle: input.folderAlbumTitle ?? null,
-                },
-            );
+            return planByDistance(files, library.id, input.findCandidates, input.folderArtistMbid ?? null, input.fingerprints);
         }
     }
     if (releaseMbids.has(null)) {
@@ -288,6 +293,7 @@ export function planFolderAutoImport(input: {
     if (!release) {
         return {
             decision: "review",
+            needsEvidence: "online",
             reason: `MusicBrainz release ${releaseMbid} is not in the catalog; add or refresh the artist first`,
         };
     }
@@ -342,18 +348,31 @@ export function titleDistance(left: string | null, right: string | null): number
     return full === 0 ? 0 : Math.min(full, Math.min(1, stripped + QUALIFIER_MISMATCH_PENALTY));
 }
 
-function toLocal(
-    file: AutoImportFile,
-    fingerprints?: FingerprintEvidence,
-    folderFallback?: { artistName?: string | null; albumTitle?: string | null },
-): LocalTrackInfo {
+/** Album artist, or the track artist without its guests ("Bastille feat. Kianja" is by Bastille). */
+function albumArtistOf(tags: Record<string, string>): string | null {
+    const artist = readTag(tags, "albumartist", "album artist", "artist");
+    return artist?.replace(/\s+[([]?(?:feat|ft|featuring)\b.*$/i, "").trim() || artist;
+}
+
+/** What a folder of files says about its release, to look it up by. */
+export function describeFolder(files: readonly AutoImportFile[], folderArtistMbid?: string | null): FolderDescription {
+    const common = (...names: string[]) => mostCommon(files.map((file) => readTag(file.tags, ...names)));
+    return {
+        artistMbid: (common("musicbrainz_albumartistid", "MusicBrainz Album Artist Id") ?? folderArtistMbid)?.toLowerCase() ?? null,
+        artistName: mostCommon(files.map((file) => albumArtistOf(file.tags))),
+        album: common("album"),
+        releaseGroupMbid: common("musicbrainz_releasegroupid", "MusicBrainz Release Group Id")?.toLowerCase() ?? null,
+    };
+}
+
+function toLocal(file: AutoImportFile, fingerprints?: FingerprintEvidence): LocalTrackInfo {
     const t = file.tags;
     const fp = fingerprints?.get(file.id);
     return {
         id: file.id,
         title: readTag(t, "title"),
-        artist: readTag(t, "albumartist", "album artist", "artist") ?? folderFallback?.artistName ?? null,
-        album: readTag(t, "album") ?? folderFallback?.albumTitle ?? null,
+        artist: albumArtistOf(t),
+        album: readTag(t, "album"),
         trackNumber: leadingInt(readTag(t, "track", "tracknumber")),
         discNumber: leadingInt(readTag(t, "disc", "discnumber", "disk")),
         discCount: leadingInt(readTag(t, "disctotal", "totaldiscs")) ?? leadingInt(readTag(t, "disc", "discnumber")?.split("/")[1] ?? null),
@@ -393,14 +412,8 @@ function planByDistance(
     findCandidates: (query: CandidateQuery) => AutoImportCandidateRelease[],
     folderArtistMbid: string | null,
     fingerprints?: FingerprintEvidence,
-    folderFallback?: { artistName?: string | null; albumTitle?: string | null },
 ): FolderAutoImportPlan {
-    const cleanFolderAlbum = stripFolderMbidSuffix(folderFallback?.albumTitle);
-    const cleanFolderArtist = stripFolderMbidSuffix(folderFallback?.artistName);
-    const album = mostCommon(files.map((file) => readTag(file.tags, "album"))) ?? cleanFolderAlbum;
-    const artistName = mostCommon(files.map((file) => readTag(file.tags, "albumartist", "album artist", "artist"))) ?? cleanFolderArtist;
-    const artistMbid = (mostCommon(files.map((file) => readTag(file.tags, "musicbrainz_albumartistid", "MusicBrainz Album Artist Id")))
-        ?? folderArtistMbid)?.toLowerCase() ?? null;
+    const { album, artistName, artistMbid } = describeFolder(files, folderArtistMbid);
     if (!album) return { decision: "review", reason: "Files have no MusicBrainz release id and no album tag" };
     const candidates = findCandidates({ libraryId, artistMbid, artistName, album })
         .map((c, index) => ({ c, index }))
@@ -409,7 +422,7 @@ function planByDistance(
     if (candidates.length === 0) {
         return { decision: "review", needsEvidence: "online", reason: `No catalog release matches album "${album}"${artistName ? ` by ${artistName}` : ""}` };
     }
-    const locals = files.map((file) => toLocal(file, fingerprints, { artistName: cleanFolderArtist, albumTitle: cleanFolderAlbum }));
+    const locals = files.map((file) => toLocal(file, fingerprints));
     const best = getBestRelease(locals, candidates.map(toMbRelease));
     if (!best) return { decision: "review", needsEvidence: "online", reason: "No candidate release is closer than distance 1" };
     if (fingerprints === undefined && shouldFingerprint(best)) {

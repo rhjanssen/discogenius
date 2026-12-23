@@ -919,17 +919,18 @@ export class ManualImportService {
                 // this requested item produced. Callers must not rediscover it.
                 importedFileIds[String(c.id)] = libraryFileId;
                 const oldDir = path.dirname(c.file.file_path);
-                const destDir = path.dirname(c.expectedPath);
                 const targetIds = c.isVideo ? videoInsertedIds : audioInsertedIds;
                 const targetMappings = c.isVideo ? videoDirMappings : audioDirMappings;
                 targetIds.push(libraryFileId);
-                targetMappings.set(oldDir, {
-                    destDir,
+                const mapping = targetMappings.get(oldDir) ?? {
+                    files: new Map(),
                     artistMetadataId,
                     artistMbid,
                     albumId: c.albumId ? String(c.albumId) : null,
                     libraryRootPath: c.rootPath,
-                });
+                };
+                mapping.files.set(c.file.file_path, libraryFileId);
+                targetMappings.set(oldDir, mapping);
 
                 statusUpdates.push({
                     albumId: c.albumId,

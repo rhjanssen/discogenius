@@ -32,7 +32,7 @@ import { runRootInventoryWorkUnit } from "../root-inventory-work.js";
  */
 function formatReconcileSummary(prefix: string, result: ScanResult, reviewFiles = 0, sidecarFiles = 0): string {
     const changed = result.orphansRemoved + result.filesIndexed + result.filesUpdated + sidecarFiles;
-    if (changed === 0 && reviewFiles === 0 && !result.discovery?.artistsAdded.length) {
+    if (changed === 0 && reviewFiles === 0) {
         return `${prefix} - up to date, no file changes`;
     }
     return (
@@ -117,19 +117,10 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
             }
             const pruned = await timer.time("pruneUnmappedMs", () => DiskScanService.pruneUnmappedFiles());
             if (job.payload.trackUnmappedFiles !== false) {
-                await timer.time("recheckUnmappedMs", () => new UnmappedFilesService().recheckExistingUnmappedFiles());
+                await timer.time("recheckUnmappedMs", () => new UnmappedFilesService().recheckExistingUnmappedFiles({ addNewArtists }));
             }
             return pruned;
         },
-        addNewArtists ? () => DiskScanService.discoverNewArtists(
-            event => ctx.updateCommandDescription(job, {
-                progress: 90, description: `${baseLabel} - ${event.message}`,
-            }), {
-                monitorArtist: job.payload.monitorArtist ?? getConfigSection("monitoring").monitor_new_artists,
-                fullProcessing: job.payload.fullProcessing ?? false,
-                trigger: job.trigger ?? CommandTrigger.Unspecified,
-            },
-        ) : undefined,
     );
 
     const tailTimer = new PhaseTimer();
@@ -141,15 +132,13 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
         payloadPatch: { phaseTimings: addPhaseTimings({ ...scanResult.phaseTimings }, tailTimer.finish()) },
     }), "scan:phase-timings");
 
-    const reviewFiles = (CommandQueueManager.get(job.id)?.payload.rootInventory?.reviewFiles ?? 0)
-        + (scanResult.discovery?.reviewFilesAdded ?? 0);
+    const reviewFiles = CommandQueueManager.get(job.id)?.payload.rootInventory?.reviewFiles ?? 0;
     const sidecarFiles = CommandQueueManager.get(job.id)?.payload.rootInventory?.sidecarFiles ?? 0;
     ctx.updateCommandDescription(job, {
         progress: 100,
         description: formatReconcileSummary(baseLabel, scanResult, reviewFiles, sidecarFiles)
             + (reviewFiles ? `; ${reviewFiles} file${reviewFiles === 1 ? "" : "s"} added for review` : "")
-            + (sidecarFiles ? `; ${sidecarFiles} sidecar${sidecarFiles === 1 ? "" : "s"} linked` : "")
-            + (scanResult.discovery?.artistsAdded.length ? `; ${scanResult.discovery.artistsAdded.length} new artists identified` : ""),
+            + (sidecarFiles ? `; ${sidecarFiles} sidecar${sidecarFiles === 1 ? "" : "s"} linked` : ""),
     });
 
     if (job.worker_id && (!CommandQueueManager.isExecutionOwner(job.id, job.worker_id)

@@ -14,6 +14,8 @@ const { tempDir } = prepareActiveSchemaEnv("unmapped-recheck");
 const { db, dbModule } = await openActiveSchemaDb();
 const { UnmappedFileRepository } = await import("../../repositories/mediafiles/UnmappedFileRepository.js");
 const { UnmappedFilesService } = await import("./unmapped-files.js");
+const { registerUnmappedMedia } = await import("./library-scan-root-review.js");
+const { catalogProviderRegistry } = await import("../catalog/index.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -39,7 +41,7 @@ beforeEach(() => {
   fs.writeFileSync(incomingFile, "flac-bytes");
   tags.clear();
 
-  resetActiveSchemaRows(db, ["commands", "UnmappedFiles", "Libraries", "MetadataProfiles", "quality_profiles"]);
+  resetActiveSchemaRows(db, ["commands", "TrackFiles", "Tracks", "Recordings", "AlbumEditions", "Albums", "ArtistMetadata", "UnmappedFiles", "Libraries", "MetadataProfiles", "quality_profiles"]);
 
   db.prepare(`INSERT INTO MetadataProfiles (id, name, release_type_policy) VALUES (1, 'Default', '{}')`).run();
   db.prepare(`
@@ -68,7 +70,7 @@ test("recheckExistingUnmappedFiles skips unchanged unmapped files when artist ca
     ) VALUES (
       1, ?, ?, 'music', ?, 'flac',
       ?, ?, 'The Who', 'Maximum As & Bs', 'My Generation (mono version)',
-      'No matching release found in catalog', 0, '2026-01-02 00:00:00', '2026-01-02 00:00:00'
+      'Auto-import: no match', 0, '2026-01-02 00:00:00', '2026-01-02 00:00:00'
     )
   `).run(
     incomingFile,
@@ -99,7 +101,7 @@ test("recheckExistingUnmappedFiles skips unchanged unmapped files when artist ca
     reason: string;
     updated_at: string;
   };
-  assert.equal(row.reason, "No matching release found in catalog");
+  assert.equal(row.reason, "Auto-import: no match");
   assert.equal(row.updated_at, "2026-01-02 00:00:00");
 });
 
@@ -172,4 +174,96 @@ test("recheckExistingUnmappedFiles re-evaluates and queues ImportUnmappedFiles a
   assert.equal(payload.applyStandardTags, true);
   assert.equal(payload.canonical?.editionId, 10);
   assert.deepEqual(payload.canonical?.mappings, [{ unmappedFileId: 1, trackId: 1000 }]);
+});
+
+/** A folder with nothing but names, as a scan finds it. */
+async function dropFolder(folder: string, files: string[]): Promise<void> {
+  fs.rmSync(incomingDir, { recursive: true });
+  fs.mkdirSync(path.join(ROOT, folder), { recursive: true });
+  for (const file of files) {
+    const filePath = path.join(ROOT, folder, file);
+    fs.writeFileSync(filePath, "audio");
+    assert.equal(await registerUnmappedMedia({ path: filePath, rootPath: ROOT, libraryRoot: "music" }), true);
+  }
+}
+
+const MIXTAPE = ["Adagio for Strings", "Of the Night", "Love Don't Live Here"];
+
+async function withOnlineCatalog(run: (searches: string[]) => Promise<void>): Promise<void> {
+  const original = catalogProviderRegistry.getActive;
+  const searches: string[] = [];
+  const album = { Id: "rg-mixtape", Title: "Other People’s Heartache", Type: "Album", SecondaryTypes: ["Mixtape/Street"], ReleaseDate: "2012-02-13" };
+  catalogProviderRegistry.getActive = () => ({
+    search: async (query: string) => {
+      searches.push(query);
+      return { artists: [{ id: "tribute-mbid", artistname: "Bastille Tribute Band" }, { id: "bastille-mbid", artistname: "Bastille" }] };
+    },
+    getArtist: async (id: string) => ({ id, artistname: "Bastille", sortname: "Bastille", type: "Group", images: [], Albums: [album] }),
+    getArtistReleaseGroups: async () => [{ mbid: album.Id, title: album.Title }],
+    getReleaseGroup: async (id: string) => ({
+      id, title: album.Title, artistid: "bastille-mbid", type: "Album", secondarytypes: album.SecondaryTypes, releasedate: album.ReleaseDate, images: [],
+      Releases: [{ Id: "mixtape-release", Title: album.Title, Status: "Official", Country: ["XW"], ReleaseDate: album.ReleaseDate, TrackCount: 3,
+        Media: [{ Position: 1, Format: "Digital Media", Name: "" }],
+        Tracks: MIXTAPE.map((title, index) => ({ Id: `t${index}`, RecordingId: `r${index}`, TrackName: title, TrackNumber: String(index + 1),
+          TrackPosition: index + 1, MediumNumber: 1, DurationMs: 0 })) }],
+    }),
+  }) as unknown as ReturnType<typeof original>;
+  try {
+    await run(searches);
+  } finally {
+    catalogProviderRegistry.getActive = original;
+  }
+}
+
+test("a scan imports a new folder that only has names, and looks its artist up when asked", async () => {
+  await dropFolder("Bastille - Other Peoples Heartache (2012) [MP3]", MIXTAPE.map((title, index) => `${index + 1}. ${title.replace("'", "")}.mp3`));
+  await withOnlineCatalog(async (searches) => {
+    assert.equal((await makeService().recheckExistingUnmappedFiles()).queuedFiles, 0);
+    assert.deepEqual(searches, [], "a scheduled scan does not add artists");
+
+    assert.equal((await makeService().recheckExistingUnmappedFiles({ addNewArtists: true })).queuedFiles, 3);
+    assert.deepEqual(searches, ["Bastille"]);
+  });
+  const { canonical } = JSON.parse((db.prepare("SELECT payload FROM commands WHERE name = 'ImportUnmappedFiles'").get() as { payload: string }).payload) as
+    { canonical: { editionId: number; mappings: Array<{ unmappedFileId: number; trackId: number }> } };
+  const placed = canonical.mappings.map(({ unmappedFileId, trackId }) => [
+    (db.prepare("SELECT filename FROM UnmappedFiles WHERE id = ?").get(unmappedFileId) as { filename: string }).filename,
+    (db.prepare("SELECT title FROM Tracks WHERE id = ?").get(trackId) as { title: string }).title,
+  ]);
+  assert.deepEqual(placed.sort(), [["1. Adagio for Strings.mp3", MIXTAPE[0]], ["2. Of the Night.mp3", MIXTAPE[1]], ["3. Love Dont Live Here.mp3", MIXTAPE[2]]]);
+  assert.equal((db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = 'bastille-mbid'").get() as { name: string }).name, "Bastille");
+});
+
+test("a scan does not replace a track the library already has", async () => {
+  await dropFolder("Bastille/Other People's Heartache", MIXTAPE.map((title, index) => `0${index + 1} ${title}.mp3`));
+  await withOnlineCatalog(() => makeService().recheckExistingUnmappedFiles({ addNewArtists: true }).then(() => undefined));
+  db.prepare("DELETE FROM commands").run();
+  const own = db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, library_root, file_type, library_id, release_group_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, filename, extension)
+    SELECT album.artist_metadata_id, ?, 'track', 1, album.id, track.album_edition_id, track.id, track.recording_id,
+      ? || track.position, 'x' || track.position, 'x', 'flac'
+    FROM Tracks track JOIN AlbumEditions edition ON edition.id = track.album_edition_id JOIN Albums album ON album.id = edition.release_group_id
+    WHERE track.position <= ?
+  `);
+  const rescan = async () => {
+    db.prepare("UPDATE UnmappedFiles SET file_mtime_ms = NULL").run();
+    return (await makeService().recheckExistingUnmappedFiles()).queuedFiles;
+  };
+  own.run(ROOT, path.join(ROOT, "owned-"), 2);
+  assert.equal(await rescan(), 1);
+  db.prepare("DELETE FROM TrackFiles").run();
+  own.run(ROOT, path.join(ROOT, "owned-"), 3);
+  assert.equal(await rescan(), 0);
+  assert.equal((db.prepare("SELECT reason FROM UnmappedFiles LIMIT 1").get() as { reason: string }).reason, "Auto-import: The library already has these tracks");
+});
+
+test("a folder whose name says nothing is recognised by its track titles", async () => {
+  await dropFolder("Bastille/OPH pt1", ["Bastille - Of the night.mp3", "Bastille - Love dont live here (ft. Rory).mp3", "Bastille - Adagio for strings.mp3"]);
+  await withOnlineCatalog(async () => {
+    const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
+    await servarrMetadata.syncReleaseGroup("rg-mixtape", "bastille-mbid");
+    await servarrMetadata.syncArtist("bastille-mbid");
+    assert.equal((await makeService().recheckExistingUnmappedFiles()).queuedFiles, 3);
+  });
 });

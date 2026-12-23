@@ -1,4 +1,3 @@
-import { CommandTrigger } from "../commands/command-trigger.js";
 import { withAlbumFolder } from "../commands/disk-admission.js";
 import { CLEAR_BYTE_FACTS_SQL } from "../../database/schema/track-file-byte-facts.js";
 import fs from "fs";
@@ -7,11 +6,10 @@ import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import { Config, getConfigSection } from "../config/config.js";
 import { resolveArtistFolderFromRecord } from "../config/naming.js";
 import { ensureEmptyArtistFoldersIfEnabled } from "../music/artist-paths.js";
-import { ImportService } from "./import-service.js";
 import { recordDeliveredQuality } from "./downloaded-tracks-import-service.js";
 import { clearUnmappedFilesForKnownPaths, isUnmappedFileCheckCurrent, UNMAPPED_CLEAR_BATCH_SIZE, type KnownLibraryPath } from "./unmapped-files.js";
 import { getUnmappedMediaMetrics } from "../music/library-media-metrics.js";
-import { persistRootReviewCandidates } from "./library-scan-root-review.js";
+import { NO_CATALOG_RELEASE_REASON } from "./library-scan-root-review.js";
 import { relinkUnresolvedLibraryFiles } from "./library-scan-relink.js";
 import { stripFolderMbidSuffix } from "./folder-auto-import-plan.js";
 import { matchAudioFileByMetadata, matchVideoFileByMetadata, resolveCatalogTrackFromEmbeddedMbids, videoStemComparableTitle } from "./library-scan-metadata-match.js";
@@ -40,9 +38,6 @@ import {
     updateArtistDownloadStatusFromMedia,
 } from "../download/download-state.js";
 import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity, resolveArtistMetadataId, resolveArtistMbid, syncLibraryArtistMonitoring } from "../music/managed-artists.js";
-import {
-    queueArtistWorkflow,
-} from "../music/artist-workflow.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { libraryMetadataBackfillService, type MetadataFillResult } from "./library-metadata-backfill.js";
 import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurrent.js";
@@ -250,27 +245,6 @@ export interface DiskScanResult {
 }
 export type { MetadataFillResult } from "./library-metadata-backfill.js";
 
-export interface DiscoveryResult {
-    /** New review rows persisted during discovery, excluding existing entries. */
-    reviewFilesAdded?: number;
-    /** Folder names that matched existing DB artists (already managed) */
-    knownFolders: number;
-    /** New artists discovered from scanned files or TIDAL search */
-    artistsAdded: Array<{ id: string; name: string; folderName: string }>;
-    /** Folder names that couldn't be matched to a TIDAL artist */
-    unmatchedFolders: string[];
-    /** Total top-level folders scanned */
-    totalFolders: number;
-}
-
-export interface DiscoveryProgress {
-    phase: "discovery" | "evaluation" | "import" | "review" | "complete";
-    message: string;
-    progress?: number;
-    currentFileNum?: number;
-    totalFiles?: number;
-}
-
 export interface ScanOptions {
     /** Scope scan to specific artist IDs. When omitted, all managed artists are scanned. */
     artistIds?: string[];
@@ -279,14 +253,6 @@ export interface ScanOptions {
      * Default `matched` keeps the historical scanArtist behaviour.
      */
     filter?: ScanFileFilter;
-    /** Discover and import unknown artist folders found in library roots. */
-    addNewArtists?: boolean;
-    /** Monitor newly discovered artists. Only relevant when addNewArtists is true. */
-    monitorNewArtists?: boolean;
-    /** Queue full processing workflow for discovered artists. */
-    fullProcessing?: boolean;
-    /** Trigger context for any queued workflows. */
-    trigger?: number;
     /** Progress callback. */
     onProgress?: (event: ScanProgress) => void;
     /** Persist unmatched media candidates discovered during the scan. */
@@ -294,7 +260,7 @@ export interface ScanOptions {
 }
 
 export type ScanProgress = {
-    phase: "reconcile" | "discovery" | "evaluation" | "import" | "review" | "complete";
+    phase: "reconcile" | "complete";
     message: string;
     progress: number;
     artistIndex?: number;
@@ -308,8 +274,6 @@ export interface ScanResult extends DiskScanResult {
     artists: number;
     /** Stale unmapped file records removed */
     unmappedOrphans: number;
-    /** Discovery results (only populated when addNewArtists is true) */
-    discovery?: DiscoveryResult;
 }
 
 type ArtistScanProgress = {
@@ -334,6 +298,14 @@ type LibraryRootKey = "music" | "spatial" | "videos";
 
 /** Pre-built file index from a single-pass root walk, keyed by lowercased folder name. */
 type RootFileIndex = Map<string, Map<string, string[]>>; // rootPath → (folderKey → files)
+
+/** Whether the library already owns a track in this file's own folder. */
+function hasTrackedSibling(filePath: string): boolean {
+    const folder = path.dirname(filePath) + path.sep;
+    return (db.prepare("SELECT file_path FROM TrackFiles WHERE file_type = 'track' AND file_path > ? AND file_path < ?")
+        .all(folder, `${folder}\u{10FFFF}`) as Array<{ file_path: string }>)
+        .some((row) => path.dirname(row.file_path) + path.sep === folder);
+}
 
 function usesNestedArtistFolders(): boolean {
     const row = db.prepare(`
@@ -387,7 +359,7 @@ export class DiskScanService {
         return artists;
     }
     // ==========================================================================
-    // Public API — Scan(folders, filter, addNewArtists, artistIds)
+    // Public API — Scan(folders, filter, artistIds)
     // ==========================================================================
 
     /**
@@ -395,13 +367,12 @@ export class DiskScanService {
      *
      * - No options or empty options → scan all managed artists (reconcile track_files with disk)
      * - artistIds provided → scan only those artists' directories
-     * - addNewArtists: true → also discover unknown folders and import new artists
      *
      * When scanning all artists, library roots are walked once and a file index is
      * built so that individual artist scans avoid redundant filesystem walks.
      */
     static async scan(options: ScanOptions = {}): Promise<ScanResult> {
-        const { artistIds, addNewArtists = false, onProgress } = options;
+        const { artistIds, onProgress } = options;
         const timer = new PhaseTimer();
 
         const result: ScanResult = {
@@ -450,13 +421,10 @@ export class DiskScanService {
         } else {
             // Batch scan: reconcile all managed artists with single-pass file index
             const reconcileResult = await this.reconcileAllArtists((event) => {
-                const progress = addNewArtists
-                    ? Math.min(65, event.progress ?? 35)
-                    : Math.min(95, event.progress ?? 50);
                 onProgress?.({
                     phase: "reconcile",
                     message: event.message,
-                    progress,
+                    progress: Math.min(95, event.progress ?? 50),
                     artistIndex: event.artistIndex,
                     artistsTotal: event.artistsTotal,
                     currentFileNum: event.currentFileNum,
@@ -472,31 +440,6 @@ export class DiskScanService {
             result.filesUpdated = reconcileResult.filesUpdated;
             result.downloadFlagsReset = reconcileResult.totalFlagsReset;
             result.unmappedOrphans = reconcileResult.unmappedOrphans;
-        }
-
-        // Discovery phase: find unknown folders and import new artists
-        if (addNewArtists) {
-            onProgress?.({
-                phase: "discovery",
-                message: "Discovering new artist folders",
-                progress: 70,
-            });
-            result.discovery = await this.discoverNewArtists(
-                (event) => {
-                    onProgress?.({
-                        phase: event.phase as ScanProgress["phase"],
-                        message: event.message,
-                        progress: event.progress ?? 85,
-                        currentFileNum: event.currentFileNum,
-                        totalFiles: event.totalFiles,
-                    });
-                },
-                {
-                    monitorArtist: options.monitorNewArtists ?? getConfigSection("monitoring").monitor_new_artists,
-                    fullProcessing: options.fullProcessing ?? false,
-                    trigger: options.trigger ?? CommandTrigger.Manual,
-                },
-            );
         }
 
         onProgress?.({
@@ -1561,7 +1504,10 @@ export class DiskScanService {
                                         if (!wasRegistered) indexed++;
                                         existingPaths.add(normalizeResolvedPath(resolved));
                                     }
-                                } else if (metadataMatch) {
+                                } else if (metadataMatch && (parsedTags.musicbrainzRecordingId || parsedTags.musicbrainzTrackId
+                                    || parsedTags.musicbrainzAlbumId || hasTrackedSibling(resolved))) {
+                                    // Adopted where it is. A folder without a MusicBrainz id is somebody's
+                                    // loose music: the folder import gives it its name, place and tags.
                                     match = {
                                         albumId: metadataMatch.albumId,
                                         mediaId: metadataMatch.mediaId,
@@ -1588,7 +1534,7 @@ export class DiskScanService {
                                         librarySlot: metadataMatch.librarySlot ?? null,
                                     };
                                 } else {
-                                    unmappedReason = "No matching release found in catalog";
+                                    unmappedReason = NO_CATALOG_RELEASE_REASON;
                                 }
                             } else if (videoExtensions.has(ext)) {
                                 const videoMatch = matchVideoFileByMetadata(resolved, artistId, key, parsedTags);
@@ -1925,267 +1871,6 @@ export class DiskScanService {
             fetchMissingLyrics: false,
             repairMissingOnly: true,
         });
-    }
-
-    // ==========================================================================
-    // Step 5: Discover new artists in library roots
-    // ==========================================================================
-
-    /**
-     * Walk the top-level directories of each library root and discover artist
-     * folders that aren't yet in the Discogenius database. The shared import
-     * decision pipeline then tries to identify and import those files directly,
-     * adding artists/albums/tracks as managed items without forcing an
-     * immediate full-artist refresh.
-     *
-     * Runs as part of scan({ addNewArtists: true }).
-     *
-     * @param onProgress Optional callback for progress reporting (SSE etc.)
-     */
-    static async discoverNewArtists(
-        onProgress?: (event: DiscoveryProgress) => void,
-        options?: { monitorArtist?: boolean; fullProcessing?: boolean; trigger?: number },
-    ): Promise<DiscoveryResult> {
-        const shouldMonitor = options?.monitorArtist ?? getConfigSection("monitoring").monitor_new_artists;
-        const trigger = options?.trigger ?? CommandTrigger.Manual;
-        const result: DiscoveryResult = {
-            knownFolders: 0,
-            artistsAdded: [],
-            unmatchedFolders: [],
-            totalFolders: 0,
-        };
-
-        // Build a lookup of expected folder names for all known DB artists
-        const allArtists = db.prepare(`
-            SELECT
-              metadata.id,
-              metadata.name,
-              metadata.mbid,
-              (
-                SELECT membership.path
-                FROM LibraryArtists membership
-                JOIN Libraries library
-                  ON library.id = membership.library_id
-                 AND library.enabled = 1
-                WHERE membership.artist_metadata_id = metadata.id
-                ORDER BY library.id
-                LIMIT 1
-              ) AS path
-            FROM ArtistMetadata metadata
-        `).all() as Array<{
-            id: number;
-            name: string;
-            mbid?: string | null;
-            path?: string | null;
-        }>;
-        const managedArtistIds = new Set(
-            getManagedArtists({ includeLibraryFiles: true }).flatMap((artist) => [
-                String(artist.artist_metadata_id),
-                String(artist.id),
-            ]),
-        );
-        const knownFolderToArtistId = new Map<string, number>();
-        for (const a of allArtists) {
-            const folder = resolveArtistFolderFromRecord(a);
-            knownFolderToArtistId.set(folder.toLowerCase(), a.id);
-        }
-
-        // Gather all unique library roots to scan
-        const filtering = Config.getFilteringConfig();
-        const roots = new Set<string>();
-        roots.add(Config.getMusicPath());
-        if (filtering.include_videos === true) {
-            roots.add(Config.getVideoPath());
-        }
-        const spatialPath = Config.getSpatialPath();
-        if (filtering.include_spatial === true && spatialPath) roots.add(spatialPath);
-
-        // Collect all unique top-level folder names across all roots
-        const seenFolders = new Map<string, string>(); // lowercase → original name
-        for (const root of roots) {
-            if (!fs.existsSync(root)) continue;
-            try {
-                const entries = fs.readdirSync(root, { withFileTypes: true });
-                for (const entry of entries) {
-                    if (!entry.isDirectory()) continue;
-                    const lower = entry.name.toLowerCase();
-                    if (!seenFolders.has(lower)) {
-                        seenFolders.set(lower, entry.name);
-                    }
-                }
-            } catch {
-                // Permission errors, etc.
-            }
-        }
-
-        result.totalFolders = seenFolders.size;
-        onProgress?.({
-            phase: "discovery",
-            message: `Found ${seenFolders.size} top-level folders across ${roots.size} library roots`,
-            progress: 70,
-        });
-
-        // Check each folder against known artists
-        const unknownFolders: string[] = [];
-        for (const [lower, originalName] of seenFolders) {
-            const childNames: string[] = [];
-            for (const root of roots) {
-                childNames.push(...listChildDirectoryNames(path.join(root, originalName)));
-            }
-            if (knownFolderToArtistId.has(lower) || resolveCatalogArtistFromFolderName(originalName, childNames)) {
-                result.knownFolders++;
-            } else {
-                unknownFolders.push(originalName);
-            }
-        }
-
-        if (unknownFolders.length === 0) {
-            onProgress?.({
-                phase: "complete",
-                message: "All folders match known artists. Nothing to do.",
-                progress: 90,
-            });
-            return result;
-        }
-
-        const getTopLevelFolder = (rootPath: string, groupPath: string) => {
-            const relativeGroupPath = path.relative(rootPath, groupPath);
-            const segments = relativeGroupPath.split(path.sep).filter(Boolean);
-            return segments[0] || path.basename(groupPath);
-        };
-
-        onProgress?.({
-            phase: "evaluation",
-            message: "Reading file 0/0",
-            progress: 72,
-            currentFileNum: 0,
-            totalFiles: 0,
-        });
-
-        const importer = new ImportService();
-        const reviewCandidates = await importer.scanRootFolders({
-            monitorImported: shouldMonitor,
-            targetFolders: new Set(unknownFolders.map((folderName) => folderName.toLowerCase())),
-            onProgress: (event) => {
-                onProgress?.({
-                    phase: "evaluation",
-                    message: event.message,
-                    progress: event.totalFiles > 0
-                        ? Math.min(84, 72 + Math.round((event.currentFileNum / event.totalFiles) * 12))
-                        : 72,
-                    currentFileNum: event.currentFileNum,
-                    totalFiles: event.totalFiles,
-                });
-            },
-        });
-        result.reviewFilesAdded = await persistRootReviewCandidates(reviewCandidates);
-        const autoImported = importer.getAutoImported();
-        onProgress?.({
-            phase: "import",
-            message: `Import decision pipeline finished: ${autoImported.length} auto-imported, ${reviewCandidates.length} queued for manual review.`,
-            progress: 86,
-        });
-        const reviewFolders = new Set(
-            reviewCandidates.map((candidate) =>
-                getTopLevelFolder(candidate.group.rootPath, candidate.group.path).toLowerCase()
-            )
-        );
-        const fullyImportedFolders = new Set<string>();
-        const addedArtistIds = new Set<string>();
-        const artistsNeedingMetadataBackfill = new Set<string>();
-        const artistNamesById = new Map<string, string>();
-
-        for (let index = 0; index < autoImported.length; index += 1) {
-            const summary = autoImported[index];
-            const folderKey = summary.folderName.toLowerCase();
-            if (!reviewFolders.has(folderKey)) {
-                fullyImportedFolders.add(folderKey);
-            }
-
-            artistsNeedingMetadataBackfill.add(summary.artistId);
-            artistNamesById.set(summary.artistId, summary.artistName);
-
-            const isNewArtist = !managedArtistIds.has(summary.artistId) && !addedArtistIds.has(summary.artistId);
-            if (isNewArtist) {
-                managedArtistIds.add(summary.artistId);
-                addedArtistIds.add(summary.artistId);
-
-                result.artistsAdded.push({
-                    id: summary.artistId,
-                    name: summary.artistName,
-                    folderName: summary.folderName,
-                });
-
-                onProgress?.({
-                    phase: "import",
-                    message: `Importing release ${index + 1}/${autoImported.length}`,
-                    progress: autoImported.length > 0
-                        ? Math.min(92, 86 + Math.round(((index + 1) / autoImported.length) * 6))
-                        : 88,
-                });
-            } else {
-                onProgress?.({
-                    phase: "import",
-                    message: `Importing release ${index + 1}/${autoImported.length}`,
-                    progress: autoImported.length > 0
-                        ? Math.min(92, 86 + Math.round(((index + 1) / autoImported.length) * 6))
-                        : 88,
-                });
-            }
-        }
-
-        const unresolvedFolders = unknownFolders.filter((folderName) => {
-            const folderKey = folderName.toLowerCase();
-            return reviewFolders.has(folderKey) || !fullyImportedFolders.has(folderKey);
-        });
-
-        for (let index = 0; index < unresolvedFolders.length; index += 1) {
-            const folderName = unresolvedFolders[index];
-            if (!result.unmatchedFolders.includes(folderName)) {
-                result.unmatchedFolders.push(folderName);
-            }
-
-            onProgress?.({
-                phase: "review",
-                message: `Manual review ${index + 1}/${unresolvedFolders.length}`,
-                progress: unresolvedFolders.length > 0
-                    ? Math.min(94, 92 + Math.round(((index + 1) / unresolvedFolders.length) * 2))
-                    : 93,
-            });
-        }
-
-        for (const artistId of artistsNeedingMetadataBackfill) {
-            const artistName = artistNamesById.get(artistId);
-            if (!artistName) {
-                throw new Error(`Missing artist name for queued workflow artist ${artistId}`);
-            }
-            if (options?.fullProcessing && shouldMonitor) {
-                queueArtistWorkflow({
-                    artistId,
-                    artistName,
-                    workflow: "full-monitoring",
-                    trigger,
-                });
-            } else {
-                // Ensure first-pass module assignment by refreshing metadata and reconciling files in this intake flow.
-                queueArtistWorkflow({
-                    artistId,
-                    artistName,
-                    workflow: "refresh-scan",
-                    trigger,
-                });
-            }
-        }
-
-        console.log(
-            `[DiskScan] Root folder scan complete: ` +
-            `${result.totalFolders} folders, ` +
-            `${result.knownFolders} known, ` +
-            `${result.artistsAdded.length} added, ` +
-            `${result.unmatchedFolders.length} unmatched`,
-        );
-
-        return result;
     }
 
     // ==========================================================================

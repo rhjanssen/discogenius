@@ -6,11 +6,12 @@ import { embedVideoThumbnail } from "./audioUtils.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
 import { resolveLibraryFileIdentity } from "./library-file-identity.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
-import { resolvedPathIsInsideRoot } from "./path-utils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 
 export type ImportedDirectoryMapping = {
-    destDir: string;
+    /** Path before the import -> TrackFiles.id, for every file imported from this directory. */
+    files: Map<string, number>;
     /** Exact FK used by TrackFiles and sidecar queries. */
     artistMetadataId: number;
     /** Canonical identity used for MusicBrainz-aware resolution and tags. */
@@ -18,6 +19,13 @@ export type ImportedDirectoryMapping = {
     albumId: string | null;
     libraryRootPath: string;
 };
+
+/** Written by a file manager, or about files whose names the import changes: worth nothing afterwards. */
+const LEFTOVER_FILE = /^(?:\._.*|\.ds_store|thumbs\.db|desktop\.ini|.*\.(?:m3u8?|pls|sfv|md5|url|lnk|torrent))$/i;
+
+function isMediaFile(name: string): boolean {
+    return SUPPORTED_IMPORT_EXTENSIONS.has(path.extname(name).toLowerCase());
+}
 
 export function resolveImportedLibraryFileId(filePath: string): number | null {
     const row = db.prepare("SELECT id FROM TrackFiles WHERE file_path = ?").get(filePath) as { id: number } | undefined;
@@ -28,9 +36,8 @@ export async function finalizeImportedDirectories(params: {
     importedFileIds: number[];
     dirMappings: Map<string, ImportedDirectoryMapping>;
     imageFileType: "cover" | "video_thumbnail";
-    explicitSidecarTargets?: Map<string, string>;
 }): Promise<void> {
-    const { importedFileIds, dirMappings, imageFileType, explicitSidecarTargets } = params;
+    const { importedFileIds, dirMappings, imageFileType } = params;
     const [{ LibraryFilesService, removeEmptyParents }, { RenameTrackFileService }] = await Promise.all([
         import("./library-files.js"),
         import("./rename-track-file-service.js"),
@@ -64,8 +71,15 @@ export async function finalizeImportedDirectories(params: {
             continue;
         }
 
+        const pathOf = db.prepare("SELECT file_path FROM TrackFiles WHERE id = ?").pluck();
+        const importedByStem = new Map([...mapping.files].map(([source, id]) => [path.parse(source).name, pathOf.get(id) as string]));
+        const destDir = path.dirname([...importedByStem.values()][0]);
+
         try {
             const filesInDir = fs.readdirSync(oldDir);
+            // Music that stays behind for review keeps the files that go with it.
+            const imported = new Set([...importedByStem.values()].map(normalizePath));
+            const musicStays = filesInDir.some((entry) => isMediaFile(entry) && !imported.has(normalizePath(path.join(oldDir, entry))));
             for (const entry of filesInDir) {
                 const fullPath = path.join(oldDir, entry);
                 if (!fs.statSync(fullPath).isFile()) {
@@ -73,23 +87,22 @@ export async function finalizeImportedDirectories(params: {
                 }
 
                 const ext = path.extname(entry).toLowerCase();
-                const isMedia = SUPPORTED_IMPORT_EXTENSIONS.has(ext) || [".mp4", ".mkv", ".webm", ".ts", ".mov"].includes(ext);
-                if (isMedia) {
+                if (isMediaFile(entry)) continue;
+                const ownTrack = isLyricSidecarExtension(ext) ? importedByStem.get(path.parse(entry).name) : undefined;
+                if (musicStays && !ownTrack) continue;
+                if (LEFTOVER_FILE.test(entry)) {
+                    removeLibraryFile(fullPath);
                     continue;
                 }
 
-                if (!fs.existsSync(mapping.destDir)) {
-                    fs.mkdirSync(mapping.destDir, { recursive: true });
-                }
-
-                const destFile = explicitSidecarTargets?.get(fullPath) || path.join(mapping.destDir, entry);
-                if (!resolvedPathIsInsideRoot(destFile, mapping.libraryRootPath)) {
-                    throw new Error(
-                        `Refusing to move sidecar ${fullPath} outside library root `
-                        + `${mapping.libraryRootPath}: ${destFile}`,
-                    );
-                }
+                const destFile = ownTrack
+                    ? path.join(path.dirname(ownTrack), `${path.parse(ownTrack).name}${ext}`)
+                    : path.join(destDir, entry);
                 const samePath = normalizePath(fullPath) === normalizePath(destFile);
+                if (!samePath && fs.existsSync(destFile)) {
+                    removeLibraryFile(fullPath);
+                    continue;
+                }
                 const targetPath = samePath ? fullPath : destFile;
 
                 if (!samePath) {
@@ -128,7 +141,7 @@ export async function finalizeImportedDirectories(params: {
                     WHERE artist_metadata_id = ?
                       AND file_type IN ('track', 'video')
                       AND file_path LIKE ?
-                `).all(mapping.artistMetadataId, `${mapping.destDir}${path.sep}%`) as Array<{
+                `).all(mapping.artistMetadataId, `${destDir}${path.sep}%`) as Array<{
                     track_file_id: number;
                     library_id: number | null;
                     media_id: string | null;
@@ -207,7 +220,7 @@ export async function finalizeImportedDirectories(params: {
             console.error(`[Import] Failed processing sidecars from ${oldDir}:`, error);
         }
 
-        if (normalizePath(oldDir) !== normalizePath(mapping.destDir)) {
+        if (normalizePath(oldDir) !== normalizePath(destDir)) {
             removeEmptyParents(oldDir, mapping.libraryRootPath);
         }
     }

@@ -392,7 +392,6 @@ test("scheduled cycle defers its terminal DownloadMissing while artist intake is
     // The scheduled cycle's library rescan (full-cycle) completes.
     const rootScanId = taskSchedulerModule.queueRescanFoldersPass({
         trigger: 2,
-        fullProcessing: true,
         trackUnmappedFiles: false,
         monitoringCycle: "full-cycle",
         addNewArtists: false,
