@@ -89,6 +89,7 @@ export interface FilteringConfig {
    */
   include_video_official_audio: boolean;
   prefer_explicit: boolean;            // Prefer explicit versions over clean
+  skip_single_versions: boolean;       // A shorter version on a single is no reason to keep the single
   enable_redundancy_filter: boolean;   // Automatic curation. Key kept; the setting is labelled Automatic curation.
   compilation_policy: CompilationPolicy; // Compilations only fill gaps, or compete for fewest albums
   credited_scope: CreditedScope;       // Albums by others that come with a followed artist
@@ -300,6 +301,7 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     compilation_policy: DEFAULT_COMPILATION_POLICY,
     credited_scope: "release_and_track_credit",
     prefer_explicit: true,
+    skip_single_versions: false,
     include_album: true,
     include_ep: true,
     include_single: true,
@@ -451,6 +453,7 @@ function normalizeFilteringConfig(raw?: Partial<FilteringConfig>): FilteringConf
       : DEFAULT_CONFIG.filtering.compilation_policy,
     credited_scope: CREDITED_SCOPE_VALUES.find((scope) => scope === raw?.credited_scope) ?? DEFAULT_CONFIG.filtering.credited_scope,
     prefer_explicit: raw?.prefer_explicit ?? DEFAULT_CONFIG.filtering.prefer_explicit,
+    skip_single_versions: raw?.skip_single_versions ?? DEFAULT_CONFIG.filtering.skip_single_versions,
     include_album: raw?.include_album ?? DEFAULT_CONFIG.filtering.include_album,
     include_ep: raw?.include_ep ?? DEFAULT_CONFIG.filtering.include_ep,
     include_single: raw?.include_single ?? DEFAULT_CONFIG.filtering.include_single,

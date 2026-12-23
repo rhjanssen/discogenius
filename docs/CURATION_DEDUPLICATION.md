@@ -16,6 +16,8 @@ Stereo, spatial, and video are library roots. Spatial never fills stereo. A vide
 
 Wanted work is `LibraryAlbums` (the release group). Coverage is `LibraryEditions` (the releases you actually hold). Curation picks a representative edition and adds a supplemental only when it contributes recordings the representative cannot deliver. Unmonitored catalog editions never become folders.
 
+Two recordings are the same music (one coverage unit, `coverage-identity.ts`) when MusicBrainz says so by id or ISRC, or when the title, artist and version agree and the lengths do too. On two editions of one album the length may differ up to 12%, for fades and pressings ("Skateaway" 6:40 and 6:19). A recording without a length joins the only other one of that name. Live, acoustic, remix, demo, instrumental and similar versions are always their own music; Atmos and 5.1 mixes are not. With `skip_single_versions` on, a shorter version that is only on a single counts as the song on the album. That option decides what is monitored only: file cleanup never uses it, so no file is removed because of it.
+
 ## Runtime
 
 1. Add/search resolves a MusicBrainz artist. Catalog facts land on `ArtistMetadata`. Membership is `LibraryArtists` only after add (schema 46).

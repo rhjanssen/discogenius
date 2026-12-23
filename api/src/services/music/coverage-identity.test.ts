@@ -340,3 +340,50 @@ test("the closest length is matched first, so an exact twin is never left over",
   ]);
   assert.equal(same(1, 3), true);
 });
+
+test("a recording without a length is the only other one of that name", () => {
+  const same = merged([
+    rec(1, "Water of Love", 325000, { albumIds: [1], artistId: 1 }),
+    rec(2, "Water of Love", null, { artistId: 1 }),
+    rec(3, "Sultans of Swing", 350000, { albumIds: [1], artistId: 1 }),
+    rec(4, "Sultans of Swing", 797000, { albumIds: [2], artistId: 1 }),
+    rec(5, "Sultans of Swing", null, { artistId: 1 }),
+    rec(6, "Water of Love (live)", null, { artistId: 1 }),
+    rec(7, "Water of Love", null, { artistId: 2 }),
+  ]);
+  assert.ok(same(1, 2));
+  assert.ok(!same(5, 3) && !same(5, 4), "two candidates: nobody knows which");
+  assert.ok(!same(6, 1), "another version");
+  assert.ok(!same(7, 1), "another artist");
+});
+
+test("a shorter version on a single is a duplicate only when asked for", () => {
+  const recordings = [
+    rec(1, "Skateaway", 400000, { albumIds: [1] }),
+    rec(2, "Skateaway", 290000),
+    rec(3, "Pompeii MMXXIII", 336000, { albumIds: [2] }),
+    rec(4, "Pompeii MMXXIII (Edit)", 187000),
+    rec(5, "Brothers in Arms", 413000, { albumIds: [3] }),
+    rec(6, "Brothers in Arms", 516000, { albumIds: [4] }),
+    rec(7, "Brothers in Arms (short version)", 366000),
+    rec(8, "Overjoyed", 206000, { albumIds: [5] }),
+    rec(9, "Overjoyed (Yeasayer remix)", 150000),
+    rec(10, "Glory", 200000, { albumIds: [6] }),
+    rec(11, "Glory", 260000),
+    rec(12, "Solid Rock", 199000, { albumIds: [1] }),
+    rec(13, "Solid Rock", 150000, { albumIds: [7] }),
+  ];
+  const unitsWith = (options: { singleVersionsAreDuplicates?: boolean }) => {
+    const { unitByRecording } = resolveCoverageUnits(recordings, options);
+    return (a: number, b: number) => unitByRecording.get(a) === unitByRecording.get(b);
+  };
+  assert.ok(!unitsWith({})(1, 2));
+
+  const same = unitsWith({ singleVersionsAreDuplicates: true });
+  assert.ok(same(1, 2));
+  assert.ok(same(3, 4));
+  assert.ok(same(7, 5) && !same(7, 6), "the closest longer version");
+  assert.ok(!same(8, 9), "a remix");
+  assert.ok(!same(10, 11), "longer than the album version");
+  assert.ok(!same(12, 13), "on another album, not only on a single");
+});

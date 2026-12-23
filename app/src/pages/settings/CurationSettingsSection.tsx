@@ -74,6 +74,12 @@ export function CurationSettingsSection() {
                                     onChange={(checked) => void curation.update({ compilation_policy: checked ? "fewest_albums" : "original_discography" })}
                                 />
                                 <SettingsToggle
+                                    title="Skip shorter single versions"
+                                    description="A radio edit counts as the song on the album, so it is no reason to keep the single. Files you already have stay."
+                                    checked={config?.skip_single_versions === true}
+                                    onChange={(skip_single_versions) => void curation.update({ skip_single_versions })}
+                                />
+                                <SettingsToggle
                                     title="Prefer explicit"
                                     description="When there is a clean and an explicit version, keep the explicit one."
                                     checked={config?.prefer_explicit !== false}

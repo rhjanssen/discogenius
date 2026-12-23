@@ -38,7 +38,7 @@ function reset() {
   for (const table of ["TrackFiles", "LibraryUserExclusions", "LibraryCurationOutcomes", "ProviderTrackMatches"]) {
     try { db.prepare(`DELETE FROM ${table}`).run(); } catch { /* optional */ }
   }
-  updateConfig("filtering", { enable_redundancy_filter: true });
+  updateConfig("filtering", { enable_redundancy_filter: true, skip_single_versions: false });
   updateConfig("monitoring", { remove_unmonitored_files: false });
 }
 
@@ -326,6 +326,22 @@ test("an edit that is much shorter is other music", () => {
   db.prepare("UPDATE Tracks SET length_ms = 240000 WHERE id = 512").run();
   curate();
   assert.deepEqual(monitoredEditions(), [51, 52]);
+});
+
+test("a single with only a shorter version is kept, unless those are skipped", () => {
+  seedMakingMovies({ editItemId: 100512 });
+  db.prepare("UPDATE Recordings SET length_ms = 290000 WHERE id = 802").run();
+  db.prepare("UPDATE Tracks SET length_ms = 290000 WHERE id = 512").run();
+  const artistId = db.prepare("SELECT artist_metadata_id FROM Albums WHERE id = 5").pluck().get() as number;
+  seedAlbum({ id: 7, mbid: "rg-skate", artistId, artistMbid: "artist-mm", title: "Skateaway" });
+  db.prepare("UPDATE Albums SET primary_type = 'Single' WHERE id = 7").run();
+  db.prepare("UPDATE AlbumEditions SET release_group_id = 7, release_group_mbid = 'rg-skate' WHERE id = 52").run();
+  curate();
+  assert.deepEqual(monitoredEditions(), [51, 52]);
+
+  updateConfig("filtering", { skip_single_versions: true });
+  curate();
+  assert.deepEqual(monitoredEditions(), [51]);
 });
 
 test("without a service to ask, a stereo library does not want an Atmos edition", () => {

@@ -135,6 +135,7 @@ const FILTERING_UPDATE_KEYS = [
   "include_video_visualizer",
   "include_video_official_audio",
   "prefer_explicit",
+  "skip_single_versions",
   "enable_redundancy_filter",
   "compilation_policy",
   "credited_scope",
