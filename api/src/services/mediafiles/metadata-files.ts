@@ -15,6 +15,7 @@ import {
     type MediaCoverSidecarSyncResult,
 } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
+import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 
 type AlbumProviderItemRow = {
     provider: string | null;
@@ -657,6 +658,12 @@ export async function getTrackLyrics(trackId: string, provider?: string | null):
     return getLyricsForProviderMedia(trackId, provider);
 }
 
+/** The catalogue writes an unknown date as year 1. */
+function releaseYear(date: string | null | undefined): string {
+    const year = String(date || "").match(/^\d{4}/)?.[0] ?? "";
+    return Number(year) > 1 ? year : "";
+}
+
 /**
  * Save artist.nfo in the Jellyfin/Kodi music artist shape.
  */
@@ -670,7 +677,10 @@ export async function saveArtistNfoFile(
             artist.mbid,
             artist.name,
             COALESCE(NULLIF(TRIM(artist.sort_name), ''), artist.name) AS sort_name,
-            NULLIF(TRIM(artist.overview), '') AS biography
+            NULLIF(TRIM(artist.overview), '') AS biography,
+            artist.type,
+            artist.disambiguation,
+            artist.genres
         FROM ArtistMetadata artist
         WHERE artist.id = ?
            OR artist.mbid = ?
@@ -682,6 +692,9 @@ export async function saveArtistNfoFile(
         name: string;
         sort_name: string | null;
         biography: string | null;
+        type: string | null;
+        disambiguation: string | null;
+        genres: string | null;
     } | undefined;
     if (!localArtist) {
         throw new Error(`Cannot write artist NFO without local canonical artist ${artistId}`);
@@ -690,15 +703,12 @@ export async function saveArtistNfoFile(
 
     const albums = localArtist?.mbid
         ? db.prepare(`
-        SELECT title, release_date
-        FROM (
-            SELECT title, first_release_date AS release_date
-            FROM Albums
-            WHERE artist_mbid = ?
-        )
+        SELECT mbid, title, first_release_date AS release_date
+        FROM Albums
+        WHERE artist_mbid = ?
         ORDER BY release_date, title
         LIMIT 250
-    `).all(localArtist.mbid) as Array<{ title: string; release_date: string | null }>
+    `).all(localArtist.mbid) as Array<{ mbid: string; title: string; release_date: string | null }>
         : [];
     const providerIds = localArtist.mbid
         ? db.prepare(`
@@ -723,14 +733,17 @@ export async function saveArtistNfoFile(
         xmlElement("sortname", localArtist.sort_name || localArtist.name),
         xmlElement("biography", bioText),
         xmlElement("outline", bioText),
+        xmlElement("type", localArtist.type),
+        xmlElement("disambiguation", localArtist.disambiguation),
+        ...parseJsonStringList(localArtist.genres).map((genre) => xmlElement("genre", genre)),
         xmlElement("musicBrainzArtistID", localArtist?.mbid),
         xmlUniqueId("MusicBrainzArtist", localArtist?.mbid, true),
         ...providerIds.map((entry) => xmlUniqueId(`${entry.provider}Artist`, entry.provider_id)),
         ...albums.map((album) => {
-            const year = String(album.release_date || "").match(/^\d{4}/)?.[0] || "";
             return `  <album>\n${[
                 xmlElement("title", album.title),
-                xmlElement("year", year),
+                xmlElement("year", releaseYear(album.release_date)),
+                xmlElement("musicbrainzreleasegroupid", album.mbid),
             ].filter((element): element is string => Boolean(element)).map((element) => `  ${element}`).join("\n")}\n  </album>`;
         }),
     ].filter((element): element is string => element !== null);
@@ -893,6 +906,8 @@ export async function saveAlbumNfoFile(
             release_group.review_text,
             release_group.overview,
             release_group.genres,
+            release_group.primary_type,
+            release_group.secondary_types,
             release.mbid AS release_mbid,
             release.date,
             release.barcode,
@@ -914,6 +929,8 @@ export async function saveAlbumNfoFile(
         review_text: string | null;
         overview: string | null;
         genres: string | null;
+        primary_type: string | null;
+        secondary_types: string | null;
         release_mbid: string | null;
         date: string | null;
         barcode: string | null;
@@ -925,23 +942,24 @@ export async function saveAlbumNfoFile(
     }
 
     const artistCredits = db.prepare(`
-        SELECT credit.credited_name
+        SELECT credit.credited_name AS name, artist.mbid
         FROM ReleaseGroupArtistCredits credit
         JOIN Albums release_group ON release_group.id = credit.release_group_id
+        JOIN ArtistMetadata artist ON artist.id = credit.artist_id
         WHERE release_group.mbid = ?
         ORDER BY credit.ordinal ASC
-    `).all(releaseGroupMbid) as Array<{ credited_name: string }>;
+    `).all(releaseGroupMbid) as Array<{ name: string; mbid: string | null }>;
     const listingCredits = artistCredits.length > 0
         ? artistCredits
         : db.prepare(`
-            SELECT credited_name
+            SELECT credited_name AS name, artist_mbid AS mbid
             FROM AlbumArtists
             WHERE release_group_mbid = ?
             ORDER BY ord ASC
-        `).all(releaseGroupMbid) as Array<{ credited_name: string }>;
+        `).all(releaseGroupMbid) as Array<{ name: string; mbid: string | null }>;
     const artists = listingCredits.length > 0
-        ? listingCredits.map((entry) => entry.credited_name)
-        : [canonicalAlbum.artist_name || "Unknown Artist"];
+        ? listingCredits
+        : [{ name: canonicalAlbum.artist_name || "Unknown Artist", mbid: canonicalAlbum.artist_mbid }];
 
     const tracks = canonicalAlbum.release_mbid
         ? db.prepare(`
@@ -969,7 +987,7 @@ export async function saveAlbumNfoFile(
         recording_isrcs: string | null;
     }>;
     const releaseDate = canonicalAlbum.date || canonicalAlbum.first_release_date;
-    const year = releaseDate ? releaseDate.substring(0, 4) : "";
+    const year = releaseYear(releaseDate);
     const reviewText = cleanProviderText(textOrNull(
         canonicalAlbum.review_text,
         canonicalAlbum.overview,
@@ -999,9 +1017,18 @@ export async function saveAlbumNfoFile(
         xmlElement("title", canonicalAlbum.title),
         xmlElement("review", reviewText),
         xmlElement("year", year),
-        xmlElement("releasedate", releaseDate),
-        ...artists.map((artistName: unknown) => xmlElement("artist", artistName)),
-        ...artists.map((artistName: unknown) => xmlElement("albumartist", artistName)),
+        xmlElement("releasedate", year && releaseDate),
+        xmlElement("originalreleasedate", releaseYear(canonicalAlbum.first_release_date) && canonicalAlbum.first_release_date),
+        xmlElement("type", [canonicalAlbum.primary_type, ...parseJsonStringList(canonicalAlbum.secondary_types)]
+            .filter(Boolean).join(" / ").toLowerCase()),
+        xmlElement("compilation", canonicalAlbum.artist_mbid === VARIOUS_ARTISTS_MBID ? "true" : null),
+        ...artists.map((artist) => xmlElement("artist", artist.name)),
+        ...artists.map((artist) => xmlElement("albumartist", artist.name)),
+        // Kodi takes the artists from here, so two of the same name stay apart.
+        ...artists.map((artist) => `  <albumArtistCredits>\n${[
+            xmlElement("artist", artist.name),
+            xmlElement("musicBrainzArtistID", artist.mbid),
+        ].filter((element): element is string => element !== null).map((element) => `  ${element}`).join("\n")}\n  </albumArtistCredits>`),
         ...albumGenres.map((genre) => xmlElement("genre", genre)),
         ...albumLabels.map((labelName) => xmlElement("label", labelName)),
         xmlElement("musicbrainzalbumid", canonicalAlbum.release_mbid),
