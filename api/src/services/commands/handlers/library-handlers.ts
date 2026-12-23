@@ -69,8 +69,7 @@ async function fillSidecarMetadata(
 /** With "Remove stray files" on, a full scan is followed by the same cleanup the preview shows. */
 async function queueStrayFileCleanup(inventoryCommandId: number): Promise<void> {
     if (!getConfigSection("monitoring").remove_stray_files) return;
-    const inventory = CommandQueueManager.get(inventoryCommandId)?.payload.rootInventory;
-    if (!inventory?.complete || inventory.missingRoots.length > 0) return;
+    if (!CommandQueueManager.get(inventoryCommandId)?.payload.rootInventory?.complete) return;
     const hasStrays = db.prepare(`SELECT 1 FROM LibraryCleanupCandidates
         WHERE inventory_command_id = ? AND reason <> 'review_sidecar' LIMIT 1`).get(inventoryCommandId);
     if (!hasStrays) return;
