@@ -92,9 +92,10 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   default on) is optional. Off monitors one edition per release group and
   never auto-unmonitors. A user unmonitor writes `LibraryUserExclusions` and
   curation does not put that album or edition back. With Remove unmonitored
-  files on, a user unmonitor deletes that album's files immediately; a
-  curation unmonitor deletes a file only when the same recording is already
-  on a monitored edition. A stale automatic match never unmonitors a
+  files on, a user unmonitor deletes that album's files immediately; after a
+  curation unmonitor a file moves to the monitored edition that lacks it or
+  has a lesser copy, and is deleted only when that edition already has the
+  same music (one coverage unit, as curation counts it). A stale automatic match never unmonitors a
   file-owning edition and never deletes its files.
 - **Provider tooling** stays inside the provider adapter/backend. TIDAL's `tiddl`
   lives in `api/src/services/providers/tidal/`; its auth/config live under

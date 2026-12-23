@@ -11,6 +11,7 @@ import {
   type NormalizedAudioQuality,
   type OptimizedAcquisitionPlan,
   type PlanExplicitContent,
+  planQualityRank,
 } from "./acquisition-plan-optimizer.js";
 import { AcquisitionPlanRepository } from "./acquisition-plan-repository.js";
 import { resourceAcquisitionPlanKey, persistedResourceAcquisitionPlanKey } from "./acquisition-plan-identity.js";
@@ -493,8 +494,7 @@ export interface EvaluatedAcquisitionPlans {
   /** Best-ranked (rank 0) eligible plan summary, if any. */
   bestPlan: {
     explicit_content: PlanExplicitContent;
-    coverage: number;
-    quality_tier: string;
+    quality_rank: number;
   } | null;
   /** Whether any eligible plan satisfies curation viability (coverage * 2 > targetTrackCount). */
   viable: boolean;
@@ -876,8 +876,7 @@ export class AcquisitionPlanningService {
       bestPlan: top
         ? {
             explicit_content: top.explicitContent,
-            coverage: top.coverage,
-            quality_tier: top.qualityTier,
+            quality_rank: planQualityRank(profile, top),
           }
         : null,
       viable,

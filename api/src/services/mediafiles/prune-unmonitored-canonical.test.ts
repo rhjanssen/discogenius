@@ -18,6 +18,7 @@ dbModule.initDatabase();
 const { db } = dbModule;
 enableVideoLibraryForTests(db);
 const { LibraryFilesService } = await import("./library-files.js");
+const settlement = await import("./unmonitored-file-settlement.js");
 
 function reset() {
   for (const t of [
@@ -481,7 +482,7 @@ test("prune preview counts what cleanup would delete, by folder, compilations ap
   });
   const before = (db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n;
 
-  const preview = LibraryFilesService.previewUnmonitoredFiles();
+  const preview = settlement.previewUnmonitoredFiles();
 
   assert.deepEqual(
     { files: preview.files, folders: preview.folders, compilation: preview.compilationFolders, other: preview.otherFolders },
@@ -491,7 +492,7 @@ test("prune preview counts what cleanup would delete, by folder, compilations ap
   assert.equal(preview.keptAlbumFolders, 0, "no folder belongs to an album curation still keeps");
 
   db.prepare("UPDATE TrackFiles SET missing_since = CURRENT_TIMESTAMP WHERE album_edition_id = ?").run(keepEdition.id);
-  assert.equal(LibraryFilesService.previewUnmonitoredFiles().files, 0, "a copy the last scan could not find covers nothing");
+  assert.equal(settlement.previewUnmonitoredFiles().files, 0, "a copy the last scan could not find covers nothing");
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, before);
 });
 
@@ -540,7 +541,7 @@ test("import settlement waits for a competing writer instead of failing on SQLIT
   }, "test:competing-writer");
   try {
     await started;
-    const settled = LibraryFilesService.settleImportedRecordings([recording.id]);
+    const settled = settlement.settleImportedRecordings([recording.id]);
     setTimeout(releaseWorker, 50);
     await settled;
     await workerWrite;
@@ -587,11 +588,11 @@ test("housekeeping leaves the files of an artist who is not followed alone", asy
     const files = () => db.prepare("SELECT id FROM TrackFiles WHERE id = ?").get(owned);
 
     db.prepare("UPDATE LibraryArtists SET policy = 'none'").run();
-    await LibraryFilesService.pruneUnmonitoredFilesForMonitoredArtists();
+    await settlement.settleFollowedArtists();
     assert.ok(files());
 
     db.prepare("UPDATE LibraryArtists SET policy = 'all'").run();
-    await LibraryFilesService.pruneUnmonitoredFilesForMonitoredArtists();
+    await settlement.settleFollowedArtists();
     assert.equal(files(), undefined, "a followed artist is still cleaned up");
   } finally {
     updateConfig("monitoring", { remove_unmonitored_files: false });
