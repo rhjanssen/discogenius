@@ -3,6 +3,7 @@ import { CanonicalManualImportService } from "../../mediafiles/canonical-manual-
 import { CanonicalManualVideoImportService } from "../../mediafiles/canonical-manual-video-import-service.js";
 import { ManualImportService } from "../../mediafiles/manual-import-service.js";
 import { DiskScanService } from "../../mediafiles/library-scan.js";
+import { reconcileLyricsBatch } from "../../mediafiles/lyrics-reconcile.js";
 import { losslessStorageEnabled } from "../../mediafiles/lossless-flac-encoder.js";
 import { storeImportedFilesAsFlac } from "../../mediafiles/lossless-library-conversion.js";
 import { db, withSqliteWriteGate } from "../../../database.js";
@@ -119,18 +120,18 @@ export const handleImportUnmappedFiles: CommandHandler<"ImportUnmappedFiles"> = 
         }, "manual-import:new-artist");
     }
 
-    let storedAsFlac = 0;
-    if (canonical && losslessStorageEnabled()) {
-        const reported = summary.importedFileIds;
-        const fileIds = reported instanceof Map ? [...reported.values()] : Object.values(reported ?? {});
-        storedAsFlac = await storeImportedFilesAsFlac(
-            fileIds.filter((id): id is number => Number.isInteger(id)),
-            { role: "import", commandId: job.id, reason: "store manual import as FLAC" },
-        );
-    }
+    const reported = summary.importedFileIds;
+    const fileIds = (reported instanceof Map ? [...reported.values()] : Object.values(reported ?? {}))
+        .filter((id): id is number => Number.isInteger(id));
+    const storedAsFlac = canonical && losslessStorageEnabled()
+        ? await storeImportedFilesAsFlac(fileIds, { role: "import", commandId: job.id, reason: "store manual import as FLAC" })
+        : 0;
 
-    // The folder also gets the covers and NFO files a download gets.
-    if (artist && summary.imported > 0) await DiskScanService.fillMissingMetadataFiles(artist.mbid);
+    // The folder also gets the covers, NFO files and lyrics a download gets.
+    if (artist && fileIds.length > 0) {
+        await DiskScanService.fillMissingMetadataFiles(artist.mbid);
+        await reconcileLyricsBatch(fileIds, { role: "import", commandId: job.id, reason: "lyrics of a manual import" });
+    }
 
     // Report what actually happened, not a blanket success — a silent no-op
     // (nothing resolved, all duplicates) must be visible in the activity log.

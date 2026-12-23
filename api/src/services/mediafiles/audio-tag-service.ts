@@ -23,9 +23,8 @@ import { embedAudioCover, compareEmbeddedAudioCover, type CoverImageInfo, type E
 import { resolveUsableAlbumCover } from "./album-cover-repair.js";
 import { metadataWriteFailureKind } from "./tag-write-failure.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
-import { getLyricsForProviderMedia, type ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
+import type { ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { cleanProviderText } from "./metadata-files.js";
-import { providerMediaLyricsKey } from "./track-lyrics-materializer.js";
 import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
 import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
@@ -303,14 +302,8 @@ export type RetagApplyResult = {
 type RetagApplyOptions = {
   /** Owned by a bounded retag session; the session disposes its temporary art. */
   embeddedCoverContext?: EmbeddedCoverContext;
-  /**
-   * Permit provider lyric discovery while writing tags. Off by default:
-   * Write Tags is a local command (Lidarr AudioTagService). Lyrics belong
-   * on LyricFiles from import/backfill; this flag is only for an explicit
-   * interactive repair that already has a lyrics map or wants a fetch.
-   */
-  includeExternalLyrics?: boolean;
-  lyricsByProviderMedia?: Map<string, ResolvedLyrics | null>;
+  /** Lyrics the import already resolved. Without them the sidecar and the file's own tag count; writing tags asks no service. */
+  lyricsByFileId?: Map<number, ResolvedLyrics | null>;
   /** Reports per-file progress (completed, total) so a command can show "x/y files". */
   onProgress?: (completed: number, total: number) => void;
   /** The caller already synced the MusicBrainz track credits of these files (retag does it per album). */
@@ -345,8 +338,6 @@ type RetagEvaluationOptions = {
    * counts while native I/O is awaiting completion. */
   desiredTags?: ManagedTag[];
   removals?: ManagedTag[];
-  includeExternalMetadata?: boolean;
-  lyricsByProviderMedia?: Map<string, ResolvedLyrics | null>;
   /** Shared across a batch so an album's cover is resolved/rendered only once. */
   embeddedCoverContext?: EmbeddedCoverContext;
   /** Leave the embedded cover out of the comparison. */
@@ -436,19 +427,9 @@ async function resolvePreferredEmbeddedCover(
 async function resolveLyricsForRetagRow(
   row: RetagTrackRow,
   mediaPath: string,
-  allowProviderFetch: boolean,
-  cache?: Map<string, ResolvedLyrics | null>,
+  resolved?: Map<number, ResolvedLyrics | null>,
 ): Promise<{ text?: string | null; subtitles?: string | null } | null> {
-  const key = row.file_provider_id ? providerMediaLyricsKey(row.file_provider, row.file_provider_id) : null;
-  if (key && cache?.has(key)) return cache.get(key) ?? null;
-  const fetch = key && allowProviderFetch
-    ? async () => {
-      const lyrics = await getLyricsForProviderMedia(row.file_provider_id!, row.file_provider);
-      cache?.set(key, lyrics);
-      return lyrics;
-    }
-    : undefined;
-  return (await resolveFileLyrics(mediaPath, fetch)).lyrics;
+  return resolved?.has(row.id) ? resolved.get(row.id)! : (await resolveFileLyrics(mediaPath)).lyrics;
 }
 
 function shouldSkipEmbeddedAudioTagWrite(row: RetagTrackRow): boolean {
@@ -2227,7 +2208,6 @@ export class AudioTagService {
       warnings: [],
       repair: true,
     };
-    const emptyLyricsMap = new Map<string, ResolvedLyrics | null>();
 
     try {
       for (let index = 0; index < items.length; index += 1) {
@@ -2241,7 +2221,7 @@ export class AudioTagService {
         const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
 
         if (quality.embed_lyrics) {
-          const lyrics = await resolveLyricsForRetagRow(row, item.stagedPath, false, emptyLyricsMap);
+          const lyrics = await resolveLyricsForRetagRow(row, item.stagedPath);
           const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
           if (lyricTag) desiredTagsArr.push(lyricTag);
         }
@@ -3726,7 +3706,7 @@ export class AudioTagService {
 
     const quality = getConfigSection("quality");
     if (!options.desiredTags && quality.embed_lyrics) {
-      const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.includeExternalMetadata === true, options.lyricsByProviderMedia);
+      const lyrics = await resolveLyricsForRetagRow(row, resolvedPath);
       const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
       if (lyricTag) desiredTags.push(lyricTag);
     }
@@ -3844,7 +3824,7 @@ export class AudioTagService {
     await syncTrackArtistCredits(rows.map((row) => row.id));
     // Preview must not network-fetch lyrics (status already disables this).
     // Disk tag reads alone decide what would change on Apply.
-    const items = await this.evaluateRows(rows, config, { includeExternalMetadata: false });
+    const items = await this.evaluateRows(rows, config);
     return items.filter((item) => item.missing || item.changes.length > 0);
   }
 
@@ -3867,7 +3847,7 @@ export class AudioTagService {
     const scanLimit = Math.max(1, Math.min(1000, options.limit ?? 25));
     const rows = this.getTrackRows({ ...options, limit: scanLimit, offset: 0 }, true);
     await syncTrackArtistCredits(rows.map((row) => row.id));
-    const items = await this.evaluateRows(rows, config, { includeExternalMetadata: false });
+    const items = await this.evaluateRows(rows, config);
     const actionable = items.filter((item) => item.missing || item.changes.length > 0);
 
     return {
@@ -3991,13 +3971,10 @@ export class AudioTagService {
     close: () => void;
   } {
     const embeddedCoverContext: EmbeddedCoverContext = { byAlbum: new Map(), temporaryDirectories: [], warnings: [], repair: true };
-    const lyricsByProviderMedia = new Map<string, ResolvedLyrics | null>();
     return {
       apply: (ids, options) => this.apply(ids, {
         trackCreditsSynced: true,
-        includeExternalLyrics: false,
         embeddedCoverContext,
-        lyricsByProviderMedia,
         deferPersistence: options?.deferPersistence,
       }),
       warmAlbumCovers: async (ids: number[]) => {
@@ -4056,7 +4033,6 @@ export class AudioTagService {
       pendingUpdates.push([size, modifiedAt, fingerprint, fileId]);
     };
     const quality = getConfigSection("quality");
-    const lyricsByProviderMedia = options.lyricsByProviderMedia ?? new Map<string, ResolvedLyrics | null>();
     const embeddedCoverContext: EmbeddedCoverContext = options.embeddedCoverContext ?? {
       byAlbum: new Map(),
       temporaryDirectories: [],
@@ -4108,7 +4084,7 @@ export class AudioTagService {
       const fingerprint = onlyTagKeys
         ? row.managed_tag_fingerprint
         : this.retagFingerprint(config, quality, desiredTagsArr);
-      if (!onlyTagKeys && options.includeExternalLyrics !== true && fingerprint && this.managedStampEquals(row, fingerprint)) {
+      if (!onlyTagKeys && !(quality.embed_lyrics && options.lyricsByFileId?.size) && fingerprint && this.managedStampEquals(row, fingerprint)) {
         result.skipped++;
         options.onProgress?.(processedCount, ids.length);
         continue;
@@ -4130,7 +4106,7 @@ export class AudioTagService {
 
 
           if (quality.embed_lyrics && (!onlyTagKeys || onlyTagKeys.has("lyrics"))) {
-            const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.includeExternalLyrics === true, lyricsByProviderMedia);
+            const lyrics = await resolveLyricsForRetagRow(row, resolvedPath, options.lyricsByFileId);
             const lyricTag = buildEmbeddedLyricsManagedTag(lyrics);
             if (lyricTag) desiredTagsArr.push(lyricTag);
           }
@@ -4252,7 +4228,6 @@ export class AudioTagService {
     for (let offset = 0; offset < ids.length; offset += RETAG_APPLY_QUERY_BATCH_SIZE) {
       const batch = ids.slice(offset, offset + RETAG_APPLY_QUERY_BATCH_SIZE);
       const batchResult = await this.apply(batch, {
-        includeExternalLyrics: false,
         onProgress: (batchCompleted) => options.onProgress?.(completed + batchCompleted, ids.length),
       });
       await yieldRetagToEventLoop();

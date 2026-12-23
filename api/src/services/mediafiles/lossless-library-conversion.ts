@@ -106,7 +106,7 @@ export async function retagUnderDiskAdmission(
   folder: string,
   ids: number[],
   meta: DiskAdmissionMeta,
-  options: { onlyTagKeys?: ReadonlySet<string>; lyricsByProviderMedia?: Map<string, ResolvedLyrics | null> } = {},
+  options: { onlyTagKeys?: ReadonlySet<string>; lyricsByFileId?: Map<number, ResolvedLyrics | null> } = {},
 ): Promise<RetagApplyResult> {
   // Refresh published MusicBrainz credits before taking folder lock or HDD
   // permit: TrackArtistCreditSync acquires the SQLite write gate, which must
@@ -117,7 +117,7 @@ export async function retagUnderDiskAdmission(
       deferPersistence: true,
       trackCreditsSynced: true,
       onlyTagKeys: options.onlyTagKeys,
-      lyricsByProviderMedia: options.lyricsByProviderMedia,
+      lyricsByFileId: options.lyricsByFileId,
     }));
     const facts = result.fileFacts ?? [];
     if (facts.length > 0) {

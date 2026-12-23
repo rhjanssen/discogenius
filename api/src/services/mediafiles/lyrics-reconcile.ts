@@ -3,6 +3,7 @@ import path from "node:path";
 import { db } from "../../database.js";
 import { queueBatchedWrite } from "../../database/write-batcher.js";
 import { getConfigSection } from "../config/config.js";
+import { lrclibEnabled } from "../extras/lyrics/lrclib.js";
 import type { DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 import { retagUnderDiskAdmission } from "./lossless-library-conversion.js";
@@ -11,11 +12,11 @@ import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 
 const LYRICS_TAG_KEYS: ReadonlySet<string> = new Set(["lyrics"]);
 
-/** The settings a reconciled file matches. A change makes every file pending again. */
+/** The settings and sources a reconciled file matches. A change makes every file pending again. */
 export function lyricsStateKey(): string {
   const save = getConfigSection("metadata").save_lyrics === true;
   const embed = getConfigSection("quality").embed_lyrics === true;
-  return `save=${Number(save)};embed=${Number(embed)}`;
+  return `save=${Number(save)};embed=${Number(embed)}${lrclibEnabled() ? ";lrclib" : ""}`;
 }
 
 /** Track files not yet reconciled under `state`, in id order. Reads idx_track_files_lyrics_state. */
@@ -36,7 +37,7 @@ export type LyricsReconcileCounts = { files: number; written: number; removed: n
 
 /**
  * Bring one batch of track files in line with the lyrics settings: sidecars
- * written from the file's tag or database-indexed lyrics (save on) or deleted (save off),
+ * written from the file's tag, database-indexed lyrics or LRCLIB (save on) or deleted (save off),
  * lyrics embedded per album folder (embed on), then the batch is stamped so a
  * restart continues after it. Re-running a stamped batch changes nothing.
  */
@@ -45,12 +46,12 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
   const counts: LyricsReconcileCounts = { files: ids.length, written: 0, removed: 0, embedded: 0, failed: 0 };
   if (ids.length === 0) return counts;
   // A library-wide pass must not walk provider lyric endpoints: the file's tag,
-  // its sidecar and lyrics already indexed in the database are the sources.
+  // its sidecar, lyrics already indexed in the database and LRCLIB are the sources.
   const materialized = await TrackLyricsMaterializer.materializeForFileIds(ids, { network: false });
   counts.written = materialized.saved;
   counts.removed = materialized.removed;
 
-  const done = new Set(ids);
+  const done = new Set(ids.filter((id) => !materialized.unanswered.has(id)));
   if (getConfigSection("quality").embed_lyrics) {
     const rows = db.prepare(`SELECT id, file_path, library_root, relative_path FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`)
       .all(jsonList(ids)) as Array<{ id: number; file_path: string; library_root: string | null; relative_path: string | null }>;
@@ -64,7 +65,7 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
     for (const [folder, folderIds] of byFolder) {
       const result = await retagUnderDiskAdmission(folder, folderIds, meta, {
         onlyTagKeys: LYRICS_TAG_KEYS,
-        lyricsByProviderMedia: materialized.lyricsByProviderMedia,
+        lyricsByFileId: materialized.lyricsByFileId,
       });
       counts.embedded += result.retagged;
       for (const error of result.errors) {
