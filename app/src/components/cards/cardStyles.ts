@@ -307,48 +307,38 @@ export const useCardStyles = makeStyles({
     },
 });
 
+/**
+ * The narrowest a card gets, by the width the page has beside the navigation
+ * pane: three on a phone, six on Full HD, and more of the same size beyond.
+ */
+const cardSizeStyles = {
+    "--dg-card-min": "clamp(104px, 60px + 12cqi, 236px)",
+    gap: "clamp(8px, 1cqi, 12px)",
+};
+
 /** Shared responsive grid layout for card lists */
 export const useGridStyles = makeStyles({
     grid: {
+        ...cardSizeStyles,
         display: "grid",
-        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-        gap: tokens.spacingHorizontalS,
+        // Cards grow until one more fits, so a row is always full.
+        gridTemplateColumns: "repeat(auto-fill, minmax(var(--dg-card-min), 1fr))",
         width: "100%",
-        "@media (min-width: 640px)": {
-            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-            gap: tokens.spacingHorizontalM,
-        },
-        "@media (min-width: 900px)": {
-            gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-        },
     },
     carousel: {
+        ...cardSizeStyles,
         display: "flex",
-        gap: tokens.spacingHorizontalS,
         overflowX: "auto",
         scrollBehavior: "smooth",
         "@media (prefers-reduced-motion: reduce)": { scrollBehavior: "auto" },
         paddingBottom: tokens.spacingVerticalS,
         // Mandatory snapping would pull a long jump back to the nearest mounted card.
         scrollSnapType: "x proximity",
-        // Mirror the grid's column sizing so a card is the exact same width in both
-        // views — 3-up on mobile, 4-up ≥640px, 6-up ≥900px — with matching gaps.
-        // Cards beyond the visible count overflow into the horizontal scroll.
+        // Not stretched to fit: a card cut off at the edge shows that the row scrolls.
         "& > *": {
             scrollSnapAlign: "start",
-            width: `calc((100% - 2 * ${tokens.spacingHorizontalS}) / 3)`,
+            width: "var(--dg-card-min)",
             flexShrink: 0,
-        },
-        "@media (min-width: 640px)": {
-            gap: tokens.spacingHorizontalM,
-            "& > *": {
-                width: `calc((100% - 3 * ${tokens.spacingHorizontalM}) / 4)`,
-            },
-        },
-        "@media (min-width: 900px)": {
-            "& > *": {
-                width: `calc((100% - 5 * ${tokens.spacingHorizontalM}) / 6)`,
-            },
         },
         // Hide scrollbar
         scrollbarWidth: "none",
