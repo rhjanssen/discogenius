@@ -87,6 +87,37 @@ describe("useSearch", () => {
   });
 });
 
+describe("useSearch results of both halves", () => {
+  it("shows an artist nobody follows once, with the picture the catalog has", async () => {
+    const artist = (imageId: string, subtitle: string | null) => ({
+      ...response([]),
+      results: {
+        artists: [{ id: "bastille-mbid", name: "Bastille", type: "artist", monitored: false, in_library: false, imageId, subtitle }],
+        albums: [], tracks: [], videos: [],
+      },
+    }) as unknown as SearchResponseContract;
+    vi.spyOn(api, "search").mockImplementation((_query, _types, _limit, _signal, options) => Promise.resolve(
+      options?.remote ? artist("/catalog.jpg", "British indie pop band") : artist("/not-stored.jpg", null),
+    ));
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    let hook: ReturnType<typeof useSearch> | null = null;
+    function Probe() {
+      hook = useSearch();
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<QueryClientProvider client={new QueryClient()}><Probe /></QueryClientProvider>));
+
+    await act(() => hook!.search("Bastille"));
+
+    expect(hook!.searchResults.artists).toMatchObject([
+      { id: "bastille-mbid", imageId: "/catalog.jpg", subtitle: "Artist · British indie pop band" },
+    ]);
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+  });
+});
+
 describe("bestMatch", () => {
   const item = (type: SearchResultItem["type"], name: string, subtitle: string): SearchResultItem =>
     ({ id: name, providerId: name, name, type, subtitle, imageUrl: null });

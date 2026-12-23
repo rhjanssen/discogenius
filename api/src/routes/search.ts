@@ -104,7 +104,6 @@ router.get("/", async (req, res) => {
         };
 
         const addedArtistMbids = new Set<string>();
-        const addedArtistIds = new Set<string>();
         const addedAlbumMbids = new Set<string>();
         // Start the remote catalog request before synchronous SQLite work. The
         // network round trip then overlaps local matching instead of making
@@ -172,7 +171,6 @@ router.get("/", async (req, res) => {
 
                 for (const row of localArtists) {
                     if (row.mbid) addedArtistMbids.add(row.mbid);
-                    addedArtistIds.add(row.id.toString());
                     results.artists.push(formatSearchResult({
                         id: row.mbid || String(row.id),
                         name: row.name,
@@ -623,49 +621,32 @@ router.get("/", async (req, res) => {
                 const mbid = artist.id;
                 if (!mbid || addedArtistMbids.has(mbid)) continue;
                 const localArtist = localArtistsByMbid.get(mbid);
-                if (localArtist) {
-                    if (addedArtistIds.has(localArtist.id.toString())) {
-                        continue;
-                    }
-                    const inLibrary = isArtistLibraryMonitored(String(localArtist.id));
-                    const imageId = [
-                        localArtist.picture,
-                        localArtist.cover_image_url,
-                        servarrMetadata.getArtistImageUrl(artist),
-                    ].map((val) => {
-                        const text = val == null ? "" : String(val).trim();
-                        if (!text) return null;
-                        const resolved = resolveMediaCoverProxyUrl(text);
-                        if (resolved) return resolved;
-                        return /^\/media-cover-proxy\//i.test(text) ? null : text;
-                    }).find(Boolean);
+                const inLibrary = localArtist ? isArtistLibraryMonitored(String(localArtist.id)) : false;
+                const imageId = [
+                    localArtist?.picture,
+                    localArtist?.cover_image_url,
+                    servarrMetadata.getArtistImageUrl(artist),
+                ].map((val) => {
+                    const text = val == null ? "" : String(val).trim();
+                    if (!text) return null;
+                    const resolved = resolveMediaCoverProxyUrl(text);
+                    if (resolved) return resolved;
+                    return /^\/media-cover-proxy\//i.test(text) ? null : text;
+                }).find(Boolean);
+                const releaseGroupCount = Array.isArray(artist.Albums) ? artist.Albums.length : 0;
+                const details = [
+                    String(artist.disambiguation || "").trim() || String(artist.type || "").trim(),
+                    releaseGroupCount > 0 ? `${releaseGroupCount} ${releaseGroupCount === 1 ? "album" : "albums"}` : null,
+                ].filter(Boolean).join(" · ");
 
-                    results.artists.push(formatSearchResult({
-                        id: localArtist.id,
-                        name: artist.artistname,
-                        picture: mediaCoverProxyUrl(imageId) || imageId || null,
-                        monitored: inLibrary,
-                        in_library: inLibrary,
-                    }, 'artist'));
-                    addedArtistIds.add(localArtist.id.toString());
-                } else {
-                    const imageId = servarrMetadata.getArtistImageUrl(artist);
-                    const releaseGroupCount = Array.isArray(artist.Albums) ? artist.Albums.length : 0;
-                    const disambiguation = String(artist.disambiguation || "").trim();
-                    const details = [
-                        disambiguation || String(artist.type || "").trim(),
-                        releaseGroupCount > 0 ? `${releaseGroupCount} ${releaseGroupCount === 1 ? "album" : "albums"}` : null,
-                    ].filter(Boolean).join(" · ");
-
-                    results.artists.push(formatSearchResult({
-                        id: mbid,
-                        name: artist.artistname,
-                        picture: mediaCoverProxyUrl(imageId) || imageId || null,
-                        monitored: false,
-                        in_library: false,
-                        subtitle: details || null,
-                    }, 'artist'));
-                }
+                results.artists.push(formatSearchResult({
+                    id: mbid,
+                    name: artist.artistname,
+                    picture: mediaCoverProxyUrl(imageId) || imageId || null,
+                    monitored: inLibrary,
+                    in_library: inLibrary,
+                    subtitle: details || null,
+                }, 'artist'));
                 addedArtistMbids.add(mbid);
             }
             for (const releaseGroup of remoteReleaseGroups) {

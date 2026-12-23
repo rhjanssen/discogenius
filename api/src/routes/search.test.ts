@@ -502,10 +502,7 @@ test("remote results mark artists and albums already in the library from one bat
   const { catalogProviderRegistry } = await import("../services/catalog/index.js");
   const provider = catalogProviderRegistry.getActive();
   const originalSearch = provider.search;
-  const artist = dbModule.db.prepare(`
-    INSERT INTO ArtistMetadata (mbid, name) VALUES ('33333333-3333-4333-8333-333333333333', 'Bastille')
-    RETURNING id
-  `).get() as { id: number };
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('33333333-3333-4333-8333-333333333333', 'Bastille')").run();
   seedLibraryArtistMonitoring(dbModule.db, "33333333-3333-4333-8333-333333333333");
   dbModule.db.prepare(`
     INSERT INTO Albums (mbid, artist_mbid, title) VALUES ('44444444-4444-4444-8444-444444444444', '33333333-3333-4333-8333-333333333333', 'Bad Blood')
@@ -528,7 +525,7 @@ test("remote results mark artists and albums already in the library from one bat
     assert.equal(res.statusCode, 200);
     assert.deepEqual(
       res.body.results.artists.map((row: any) => [row.id, row.in_library, row.monitored]),
-      [[String(artist.id), true, true], ["55555555-5555-4555-8555-555555555555", false, false]],
+      [["33333333-3333-4333-8333-333333333333", true, true], ["55555555-5555-4555-8555-555555555555", false, false]],
     );
     assert.deepEqual(
       res.body.results.albums.map((row: any) => [row.id, row.in_library]),

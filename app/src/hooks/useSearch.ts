@@ -174,8 +174,18 @@ export const useSearch = () => {
                 if (searchId !== latestSearchIdRef.current) return;
                 const base = local ?? { artists: [], albums: [], tracks: [], videos: [] };
                 const mergeById = (items: SearchResultItem[], extra: SearchResultItem[]) => {
+                    const extraById = new Map(extra.map((item) => [item.id, item]));
                     const seen = new Set(items.map((item) => item.id));
-                    return [...items, ...extra.filter((item) => !seen.has(item.id))];
+                    return [
+                        // Of an artist nobody follows, the picture and description are only in the catalog.
+                        ...items.map((item) => {
+                            const found = extraById.get(item.id);
+                            return !found || item.inLibrary
+                                ? item
+                                : { ...item, imageId: found.imageId ?? item.imageId, subtitle: found.subtitle };
+                        }),
+                        ...extra.filter((item) => !seen.has(item.id)),
+                    ];
                 };
                 const artists = mergeById(base.artists, remoteArtists);
                 const albums = mergeById(base.albums, remoteAlbums);
