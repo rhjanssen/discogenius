@@ -1,6 +1,7 @@
 # Handoff
 
-2.35.0 is the version to put on the live server. It contains 2.34.0, which was never published. What was
+2.35.0 is the version to put on the live server. It contains 2.34.0, which was never published. It is merged and
+tested, but **not published yet**: the cloud environment refuses to push tags. Step 1 does that. What was
 built and found: `docs/OVERNIGHT_PROGRESS.md`. Design decisions: `docs/PRODUCT_VISION.md`.
 
 Everything below is the prompt for an agent on Robert's own machine: it can reach the live server over SSH.
@@ -24,7 +25,14 @@ your own; do not stop to ask, except for the three things under "Robert decides"
   still carries Robert's name on GitHub. The Claude GitHub App avoids that; use it if it is connected, and say so
   in the first line of the pull request if it is not.
 
-## 1. Before the update
+## 1. Publish 2.35.0
+
+Robert allowed this release. If `git ls-remote --tags origin v2.35.0` prints nothing:
+`git tag v2.35.0 c4e2ad589f3cd88576ed140956fb93d093fb7b5d && git push origin v2.35.0`. The workflow
+"Release Docker Image" then runs all tests and publishes the image; earlier releases did this without trouble.
+Go on when it is green and `docker pull rhjanssen/discogenius:2.35.0` works.
+
+## 2. Before the update
 
 1. Note how it is now: version, `/api/v1/system/status`, size of the database and its `-wal` file, number of
    tracked files, queue length. Save it outside the repository.
@@ -37,12 +45,12 @@ your own; do not stop to ask, except for the three things under "Robert decides"
    LibraryEditions kept JOIN AlbumEditions edition ON edition.id = kept.edition_id WHERE kept.library_id =
    chosen.library_id AND edition.release_group_id = chosen.release_group_id)`
 
-## 2. Update
+## 3. Update
 
 Pin the tag `2.35.0` in the compose file, pull, `up -d`. Never `down -v`. Expect a healthy status within a
 minute. Going back is the previous tag with the backup.
 
-## 3. Check, in this order
+## 4. Check, in this order
 
 Use Bastille and Bakermat. Write down what you saw, with numbers.
 
@@ -69,7 +77,7 @@ Use Bastille and Bakermat. Write down what you saw, with numbers.
 9. **Interface.** Every page on a phone, on Full HD and on 4K, dark and light. The neutral background with
    the orange accent is new, and so are the bars as one surface: do the layers stay apart on a real screen?
 
-## 4. Then keep going
+## 5. Then keep going
 
 For each fault: reproduce it, find where it starts, fix that, add a test that fails without the fix, open a
 small pull request, merge when CI is green. Collect a few, write the changelog, release (see `AGENTS.md`),
@@ -80,7 +88,7 @@ plans for 3.x (ADR-22) wait until that is solid.
 Overwrite this file when you stop, and keep `docs/OVERNIGHT_PROGRESS.md` up to date, so that the next session
 can continue. Out of quota: schedule yourself just after the limit resets.
 
-## 5. Rules
+## 6. Rules
 
 - Never open the live database while the container runs, also not to read; use the app or its API, or a copy.
 - Never print, log or commit a password, token or cookie. `config/` stays out of git.
