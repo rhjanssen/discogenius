@@ -417,7 +417,7 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
   account: {}
 };
 
-let configCache: DiscoGeniusConfig | null = null;
+let lastRead: { stored: string; config: DiscoGeniusConfig } | null = null;
 
 function cloneConfig<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -658,52 +658,36 @@ function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig 
   };
 }
 
-function readConfigFromDb(): DiscoGeniusConfig {
-  const config = cloneConfig(DEFAULT_CONFIG);
-  try {
-    const rows = db.prepare("SELECT key, value FROM config WHERE key LIKE 'settings.%'").all() as Array<{key: string, value: string}>;
-    for (const row of rows) {
-      try {
-        const parsed = JSON.parse(row.value);
-        if (row.key === "settings.app") Object.assign(config.app, parsed);
-        else if (row.key === "settings.monitoring") Object.assign(config.monitoring, parsed);
-        else if (row.key === "settings.filtering") Object.assign(config.filtering, parsed);
-        else if (row.key === "settings.path") Object.assign(config.path, parsed);
-        else if (row.key === "settings.naming") Object.assign(config.naming, parsed);
-        else if (row.key === "settings.metadata") Object.assign(config.metadata, parsed);
-        else if (row.key === "settings.quality") Object.assign(config.quality, parsed);
-        else if (row.key === "settings.streaming") Object.assign(config.streaming, parsed);
-        else if (row.key === "settings.catalog") Object.assign(config.catalog, parsed);
-        else if (row.key === "settings.notifications") Object.assign(config.notifications, parsed);
-        else if (row.key === "settings.media_servers") Object.assign(config.media_servers!, parsed);
-        else if (row.key === "settings.account") {
-          config.account = config.account || {};
-          Object.assign(config.account, parsed);
-        }
-      } catch {
-        // ignore parse errors
-      }
-    }
-  } catch {
-    // If DB isn't ready or table doesn't exist yet, return defaults
-  }
-  return normalizeConfig(config);
-}
-
-export function clearConfigCache(): void {
-  configCache = null;
-}
-
 /**
- * Read and parse config
+ * The settings as SQLite has them now. Workers are separate threads and another
+ * thread may have saved, so the rows are read every time; parsing them again is
+ * only needed when they differ from the last read.
  */
+function readStoredConfig(): DiscoGeniusConfig {
+  let rows: Array<{ key: string; value: string }> = [];
+  try {
+    rows = db.prepare("SELECT key, value FROM config WHERE key LIKE 'settings.%'").all() as typeof rows;
+  } catch {
+    // The table does not exist before the first boot has made it.
+  }
+  const stored = JSON.stringify(rows);
+  if (lastRead?.stored === stored) return lastRead.config;
+
+  const config: Record<string, any> = cloneConfig(DEFAULT_CONFIG);
+  for (const row of rows) {
+    const section = row.key.slice("settings.".length);
+    try {
+      if (section in DEFAULT_CONFIG) config[section] = { ...config[section], ...JSON.parse(row.value) };
+    } catch {
+      // An unreadable section falls back to its defaults.
+    }
+  }
+  lastRead = { stored, config: normalizeConfig(config as DiscoGeniusConfig) };
+  return lastRead.config;
+}
+
 export function readConfig(): DiscoGeniusConfig {
-  // Always re-read from SQLite. Command workers are separate threads with their
-  // own module cache; a long-lived in-memory snapshot would keep boot-time
-  // defaults (include_videos=false, naming templates, etc.) after Settings
-  // changes on the main thread.
-  configCache = readConfigFromDb();
-  return cloneConfig(configCache);
+  return cloneConfig(readStoredConfig());
 }
 
 /**
@@ -728,7 +712,6 @@ export function writeConfig(config: DiscoGeniusConfig): void {
       stmt.run("settings.account", JSON.stringify(normalized.account));
     });
     run();
-    configCache = normalized;
     console.log("✅ Config saved to database");
   } catch (error) {
     console.error("❌ Error writing config to database:", error);
@@ -742,8 +725,8 @@ export function writeConfig(config: DiscoGeniusConfig): void {
 export function getConfigSection<K extends keyof DiscoGeniusConfig>(
   section: K
 ): DiscoGeniusConfig[K] {
-  const config = readConfig();
-  return config[section];
+  const value = readStoredConfig()[section];
+  return value === undefined ? value : cloneConfig(value);
 }
 
 /**

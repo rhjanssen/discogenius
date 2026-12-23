@@ -7,7 +7,6 @@ import {
     DownloadedTracksImportService,
     isImportDownloadCancellationRequested,
 } from "../../mediafiles/downloaded-tracks-import-service.js";
-import { clearConfigCache } from "../../config/config.js";
 import { catalogProviderRegistry } from "../../catalog/index.js";
 import { withSqliteWriteGate } from "../../../database.js";
 import { initCurationListeners } from "../../music/curation.listener.js";
@@ -71,13 +70,9 @@ async function runJob(message: Extract<MainToWorkerMessage, { kind: "run" }>): P
         onError: (error) => console.warn(`[CommandWorker] Lease renewal for #${job.id} failed:`, error),
     });
 
-    // Settings are written on the main thread. Workers keep a process-local
-    // config cache *and* a catalog-provider registry, so without a refresh they
-    // keep boot-time defaults (Servarr catalog, include_videos=false, old
-    // naming templates) forever. Catalog source lives on the registry, not in
-    // the config cache — clearing the cache alone is not enough.
+    // The registry holds the catalog provider this thread chose at its last job;
+    // the setting may have changed on the main thread since.
     try {
-        clearConfigCache();
         catalogProviderRegistry.refreshFromConfig();
         if (job.name === CommandNames.ImportDownload) {
             // Imports are owned by the download processor (it persists

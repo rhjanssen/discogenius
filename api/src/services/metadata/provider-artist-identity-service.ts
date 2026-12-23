@@ -717,10 +717,10 @@ export class ProviderArtistIdentityService {
 
     try {
       const normalizedQuery = normalizeSearchText(artist.name);
-      let candidates = (await catalogProviderRegistry.getActive().search(artist.name, { limit: 10 })).artists;
+      let candidates = (await catalogProviderRegistry.getActive().search(artist.name, { limit: 10, artistsOnly: true })).artists;
       let match = bestCanonicalArtistMatch(artist, candidates, provider);
       if (!match && normalizedQuery && normalizedQuery !== artist.name.trim().toLowerCase()) {
-        const retryCandidates = (await catalogProviderRegistry.getActive().search(normalizedQuery, { limit: 10 })).artists;
+        const retryCandidates = (await catalogProviderRegistry.getActive().search(normalizedQuery, { limit: 10, artistsOnly: true })).artists;
         candidates = uniqueByArtistId([...candidates, ...retryCandidates]);
         match = bestCanonicalArtistMatch(artist, candidates, provider);
       }

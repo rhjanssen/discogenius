@@ -42,8 +42,6 @@ test("editable settings are persisted to database and read through the cache", (
   assert.notEqual(rowAfter, undefined);
   assert.match(rowAfter!.value, /"audio_quality":"normal"/);
   assert.equal(configModule.getConfigSection("quality").audio_quality, "normal");
-
-  configModule.clearConfigCache();
   assert.equal(configModule.readConfig().quality.audio_quality, "normal");
 });
 
@@ -76,22 +74,25 @@ test("fresh installs use the production monitoring and library defaults", () => 
 
 test("DISCOGENIUS_CATALOG_SOURCE env overrides stored catalog source", () => {
   const previous = process.env.DISCOGENIUS_CATALOG_SOURCE;
+  const store = (source: string) => dbModule.db
+    .prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('settings.catalog', ?)")
+    .run(JSON.stringify({ source }));
   try {
     process.env.DISCOGENIUS_CATALOG_SOURCE = "musicbrainz-local";
-    configModule.clearConfigCache();
+    store("servarr");
     assert.equal(configModule.readConfig().catalog.source, "musicbrainz");
 
     process.env.DISCOGENIUS_CATALOG_SOURCE = "servarr-metadata";
-    configModule.clearConfigCache();
+    store("musicbrainz");
     assert.equal(configModule.readConfig().catalog.source, "servarr");
 
     delete process.env.DISCOGENIUS_CATALOG_SOURCE;
-    configModule.clearConfigCache();
+    store("servarr-metadata");
     assert.equal(configModule.readConfig().catalog.source, "servarr");
   } finally {
+    dbModule.db.prepare("DELETE FROM config WHERE key = 'settings.catalog'").run();
     if (previous === undefined) delete process.env.DISCOGENIUS_CATALOG_SOURCE;
     else process.env.DISCOGENIUS_CATALOG_SOURCE = previous;
-    configModule.clearConfigCache();
   }
 });
 
@@ -99,8 +100,6 @@ test("config writes strip retired quality settings", () => {
   const config = configModule.readConfig() as any;
   config.quality.embed_synced_lyrics = false;
   configModule.writeConfig(config);
-
-  configModule.clearConfigCache();
   const rowAfter = dbModule.db
     .prepare("SELECT value FROM config WHERE key = 'settings.quality'")
     .get() as { value: string } | undefined;
@@ -113,8 +112,6 @@ test("config writes keep the sync metadata tag policy", () => {
   const config = configModule.readConfig() as any;
   config.metadata.write_audio_tags_policy = "sync";
   configModule.writeConfig(config);
-
-  configModule.clearConfigCache();
   assert.equal(configModule.readConfig().metadata.write_audio_tags_policy, "sync");
 });
 
@@ -122,8 +119,6 @@ test("config writes normalize unsupported metadata tag policy values", () => {
   const config = configModule.readConfig() as any;
   config.metadata.write_audio_tags_policy = "whenever";
   configModule.writeConfig(config);
-
-  configModule.clearConfigCache();
   assert.equal(configModule.readConfig().metadata.write_audio_tags_policy, "new_files");
 });
 
@@ -136,8 +131,6 @@ test("app settings update database and retain configured keys", () => {
     admin_password: "from-db",
     acoustid_api_key: "acoustid-test-key",
   });
-
-  configModule.clearConfigCache();
   const appConfig = configModule.getConfigSection("app");
   assert.equal(appConfig.admin_password, "from-db");
   assert.equal(appConfig.acoustid_api_key, "acoustid-test-key");
@@ -147,4 +140,14 @@ test("app settings update database and retain configured keys", () => {
     .get() as { value: string } | undefined;
   assert.notEqual(row, undefined);
   assert.match(row!.value, /"acoustid_api_key":"acoustid-test-key"/);
+});
+
+test("a setting another thread saved is seen by the next read, and a caller cannot change it for others", () => {
+  const metadata = configModule.getConfigSection("metadata");
+  metadata.artwork_preference = "provider";
+  assert.equal(configModule.getConfigSection("metadata").artwork_preference, "canonical");
+
+  dbModule.db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('settings.metadata', ?)")
+    .run(JSON.stringify({ artwork_preference: "provider" }));
+  assert.equal(configModule.getConfigSection("metadata").artwork_preference, "provider");
 });

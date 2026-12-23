@@ -152,7 +152,7 @@ export async function listManualMatchCandidates(provider: string, providerId: st
 
   const [providerAlbums, candidates] = await Promise.all([
     fetchProviderAlbums(provider, providerId),
-    catalogProviderRegistry.getActive().search(artistName, { limit: 10 }).then((result) => result.artists),
+    catalogProviderRegistry.getActive().search(artistName, { limit: 10, artistsOnly: true }).then((result) => result.artists),
   ]);
   const providerAlbumTitles = providerAlbums.map((album) => album.title);
   const releaseEvidenceCandidates = await findArtistCandidatesByProviderReleaseEvidence(

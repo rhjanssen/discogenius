@@ -239,17 +239,12 @@ export function mapReleaseGroupCard(row: Record<string, any>, options: {
     return {
         id: String(row.mbid),
         title: row.title,
-        cover: coverUrl,
-        cover_id: coverUrl,
         cover_art_url: coverUrl,
         provider_cover_id: providerCover,
         artist_id: options.artistId,
         artist_name: options.artistName,
-        mb_release_group_id: String(row.mbid),
         release_date: row.first_release_date || null,
         type: primaryType,
-        album_type: primaryType,
-        group_type: primaryType === "EP" || primaryType === "SINGLE" ? "EPSANDSINGLES" : "ALBUMS",
         explicit: Boolean(row.explicit),
         quality: row.selected_quality || null,
         selected_provider: row.selected_provider || row.stereo_provider || null,
@@ -260,7 +255,6 @@ export function mapReleaseGroupCard(row: Record<string, any>, options: {
         stereo_release_mbid: row.stereo_release_mbid || null,
         stereo_quality: row.stereo_quality || null,
         stereo_match_status: row.stereo_match_status || null,
-        stereo_match_method: row.stereo_match_method || null,
         stereo_plan_relation: row.stereo_plan_relation || null,
         stereo_plan_composition: row.stereo_plan_composition || null,
         stereo_plan_coverage: row.stereo_plan_coverage == null ? null : Number(row.stereo_plan_coverage),
@@ -273,7 +267,6 @@ export function mapReleaseGroupCard(row: Record<string, any>, options: {
         spatial_release_mbid: options.includeSpatial ? row.spatial_release_mbid || null : null,
         spatial_quality: options.includeSpatial ? row.spatial_quality || null : null,
         spatial_match_status: options.includeSpatial ? row.spatial_match_status || null : null,
-        spatial_match_method: options.includeSpatial ? row.spatial_match_method || null : null,
         spatial_plan_relation: options.includeSpatial ? row.spatial_plan_relation || null : null,
         spatial_plan_composition: options.includeSpatial ? row.spatial_plan_composition || null : null,
         spatial_plan_coverage: !options.includeSpatial || row.spatial_plan_coverage == null
@@ -634,9 +627,10 @@ export class ArtistQueryService {
         const downloadStats = getReleaseGroupDownloadStatsMap(rows.map((row) => row.mbid));
 
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
+        const artistName = resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist"));
         return rows.map((row) => mapReleaseGroupCard(row, {
             artistId: String(artist.id),
-            artistName: resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist")),
+            artistName,
             includeSpatial,
             downloadStats: downloadStats.get(String(row.mbid)),
         }));
@@ -1180,9 +1174,10 @@ export class ArtistQueryService {
         // Exclude raw provider albums from modules to restrict discography entirely to MusicBrainz release groups.
 
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
+        const artistName = resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist"));
         const releaseGroupCards = musicBrainzReleaseGroups.map((row) => mapReleaseGroupCard(row, {
             artistId: String(artist.id),
-            artistName: resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist")),
+            artistName,
             includeSpatial,
             downloadStats: releaseGroupDownloadStats.get(String(row.mbid)),
         }));

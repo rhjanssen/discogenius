@@ -103,23 +103,18 @@ function withCatalogAlbums(localCards: any[], artist: LidarrArtist, owner: { art
     const includeSpatial = getConfigSection("filtering").include_spatial === true;
     const catalogCards = (artist.Albums ?? [])
         .filter((album) => album.Id && !known.has(album.Id))
-        .map((album) => {
-            const cover = mediaCoverProxyUrl(
+        .map((album) => ({
+            ...mapReleaseGroupCard({
+                mbid: album.Id,
+                title: album.Title,
+                primary_type: album.Type || null,
+                secondary_types: JSON.stringify(album.SecondaryTypes || []),
+                first_release_date: album.ReleaseDate || null,
+            }, { ...owner, includeSpatial }),
+            cover_art_url: mediaCoverProxyUrl(
                 servarrMetadata.getAlbumImageUrl(album) || getCoverArtArchiveReleaseGroupUrl(album.Id),
-            );
-            return {
-                ...mapReleaseGroupCard({
-                    mbid: album.Id,
-                    title: album.Title,
-                    primary_type: album.Type || null,
-                    secondary_types: JSON.stringify(album.SecondaryTypes || []),
-                    first_release_date: album.ReleaseDate || null,
-                }, { ...owner, includeSpatial }),
-                cover,
-                cover_id: cover,
-                cover_art_url: cover,
-            };
-        });
+            ),
+        }));
     return [...localCards, ...catalogCards]
         .sort((left, right) => String(right.release_date || "").localeCompare(String(left.release_date || "")));
 }

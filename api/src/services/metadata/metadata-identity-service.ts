@@ -134,7 +134,7 @@ async function searchCatalogArtists(name: string): Promise<MusicBrainzArtistCand
 
     try {
         const { catalogProviderRegistry } = await import("../catalog/index.js");
-        const results = await catalogProviderRegistry.getActive().search(normalizedName, { limit: 10 });
+        const results = await catalogProviderRegistry.getActive().search(normalizedName, { limit: 10, artistsOnly: true });
         const candidates = (results.artists || []).map((artist) => {
             const candidateName = String(artist?.artistname || "").trim();
             return {

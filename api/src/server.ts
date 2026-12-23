@@ -9,6 +9,7 @@ import { startedFromBackup } from "./services/database/database-restore.js";
 import { startReadWorkers, stopReadWorkers } from "./services/database/read-workers.js";
 import { startWalMaintenance, stopWalMaintenance } from "./services/database/wal-maintenance.js";
 import { authMiddleware } from "./middleware/auth.js";
+import { compressResponses } from "./middleware/compress-responses.js";
 import albumsRouter from "./routes/v1/album.js";
 import appAuthRouter from "./routes/app-auth.js";
 import artistsRouter from "./routes/v1/artist.js";
@@ -155,6 +156,7 @@ function scheduleStartupMaintenance() {
   timer.unref();
 }
 
+app.use(compressResponses);
 app.use(express.json());
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
