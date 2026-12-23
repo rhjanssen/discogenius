@@ -1109,10 +1109,9 @@ function buildProviderPlans(
  * a stereo MAX plan exists, and vice versa.
  *
  * A `preferredProviderEditionMatchId` is a primary preference, not a source
- * lock: planning stays inside that offer's provider, and plans containing the
- * offer outrank plans that drop it, but an accepted secondary Provider Edition
- * from the same provider may still cover canonical tracks the preferred offer
- * does not carry. Pass `exclusive` for the explicit single-source lock.
+ * lock: plans containing the offer outrank plans that drop it, but an accepted
+ * secondary Provider Edition from the same provider may still cover canonical
+ * tracks the preferred offer does not carry. Pass `exclusive` for the explicit single-source lock.
  */
 export function enumerateAcquisitionPlans(input: {
   orderedTrackIds: readonly number[];
@@ -1130,12 +1129,7 @@ export function enumerateAcquisitionPlans(input: {
     : input.sources.find((source) => source.providerEditionMatchId === preferredId) ?? null;
   const preferExplicit = input.preferExplicit !== false;
 
-  let candidateSources = input.sources;
-  if (preferredSource) {
-    candidateSources = input.exclusive === true
-      ? [preferredSource]
-      : input.sources.filter((source) => source.provider === preferredSource.provider);
-  }
+  const candidateSources = preferredSource && input.exclusive === true ? [preferredSource] : input.sources;
 
   const byProvider = new Map<string, AcquisitionSourceCandidate[]>();
   for (const source of candidateSources) {

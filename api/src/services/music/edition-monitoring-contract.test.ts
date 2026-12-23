@@ -219,38 +219,28 @@ test("planning needs no monitored row, and leaves monitoring alone", () => {
     0,
     "no Album became monitored either",
   );
-  assert.ok(planCount(STANDARD_EDITION_ID) > 0, "the standard edition has candidate plans");
-  assert.ok(planCount(DELUXE_EDITION_ID) > 0, "the deluxe edition has candidate plans");
+  assert.equal(planCount(STANDARD_EDITION_ID), 1, "one plan is stored for the standard edition");
+  assert.equal(planCount(DELUXE_EDITION_ID), 1, "and one for the deluxe edition, though two offers fit it");
 });
 
 test("a plan reports the canonical tracks it cannot deliver", () => {
   seedCatalog();
   ingestProviders();
-  planEverything();
 
   // Apple's standard release covers 2 of the deluxe Edition's 4 tracks.
-  const partial = db.prepare(`
-    SELECT id, coverage, target_track_count
-    FROM AcquisitionPlans
-    WHERE library_id = ? AND edition_id = ? AND provider = 'apple-music'
-    ORDER BY coverage DESC LIMIT 1
-  `).get(LIBRARY_ID, DELUXE_EDITION_ID) as {
-    id: number; coverage: number; target_track_count: number;
-  } | undefined;
+  const evaluated = new AcquisitionPlanningService(db).evaluate({
+    libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID, providerPriority: ["tidal", "apple-music"],
+  });
+  const partial = evaluated.plans.find((plan) => plan.provider === "apple-music");
   assert.ok(partial, "a partial plan is still a plan");
-  assert.equal(partial.target_track_count, 4, "the denominator is the canonical track count");
+  assert.equal(evaluated.targetTrackCount, 4, "the denominator is the canonical track count");
   assert.equal(partial.coverage, 2);
 
+  const covered = new Set(partial.tracks.map((track) => track.trackId));
   const missing = (db.prepare(`
-    SELECT track.position
-    FROM Tracks track
-    WHERE track.album_edition_id = ?
-      AND NOT EXISTS (
-        SELECT 1 FROM AcquisitionPlanTracks assignment
-        WHERE assignment.plan_id = ? AND assignment.track_id = track.id
-      )
-    ORDER BY track.position
-  `).all(DELUXE_EDITION_ID, partial.id) as Array<{ position: number }>).map((t) => t.position);
+    SELECT id, position FROM Tracks WHERE album_edition_id = ? ORDER BY position
+  `).all(DELUXE_EDITION_ID) as Array<{ id: number; position: number }>)
+    .filter((track) => !covered.has(track.id)).map((track) => track.position);
   assert.deepEqual(missing, [3, 4], "uncovered canonical tracks are named, not dropped");
 });
 
