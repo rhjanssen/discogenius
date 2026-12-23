@@ -4,15 +4,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { createCurrentDomainSchema } from "../../database/schema/domain-baseline.js";
+import { createActiveSchema, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 import { ProviderCatalogRepository } from "./provider-catalog-repository.js";
 
-function fixture(run: (db: Database.Database, repository: ProviderCatalogRepository) => void): void {
+prepareActiveSchemaEnv("provider-catalog");
+
+async function fixture(run: (db: Database.Database, repository: ProviderCatalogRepository) => void): Promise<void> {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-provider-catalog-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     db.pragma("foreign_keys = ON");
-    createCurrentDomainSchema(db);
+    await createActiveSchema(db);
     run(db, new ProviderCatalogRepository(db));
   } finally {
     db.close();
@@ -20,8 +22,8 @@ function fixture(run: (db: Database.Database, repository: ProviderCatalogReposit
   }
 }
 
-test("provider track identity is reused across distinct release memberships", () => {
-  fixture((db, repository) => {
+test("provider track identity is reused across distinct release memberships", async () => {
+  await fixture((db, repository) => {
     const releaseA = repository.upsertItem({ provider: "tidal", entityType: "release", providerId: "a" });
     const releaseB = repository.upsertItem({ provider: "tidal", entityType: "release", providerId: "b" });
     const track = repository.upsertItem({ provider: "tidal", entityType: "track", providerId: "t1" });
@@ -41,8 +43,8 @@ test("provider track identity is reused across distinct release memberships", ()
   });
 });
 
-test("refreshing unchanged membership preserves row identity regardless of input order", () => {
-  fixture((db, repository) => {
+test("refreshing unchanged membership preserves row identity regardless of input order", async () => {
+  await fixture((db, repository) => {
     const release = repository.upsertItem({
       provider: "tidal",
       entityType: "release",
@@ -76,8 +78,8 @@ test("refreshing unchanged membership preserves row identity regardless of input
   });
 });
 
-test("replaceReleaseMembers skips members whose ProviderItems row is missing", () => {
-  fixture((db, repository) => {
+test("replaceReleaseMembers skips members whose ProviderItems row is missing", async () => {
+  await fixture((db, repository) => {
     const release = repository.upsertItem({
       provider: "youtube-music",
       entityType: "release",
@@ -102,8 +104,8 @@ test("replaceReleaseMembers skips members whose ProviderItems row is missing", (
   });
 });
 
-test("ordered provider credits preserve supplied role and join phrase without inference", () => {
-  fixture((db, repository) => {
+test("ordered provider credits preserve supplied role and join phrase without inference", async () => {
+  await fixture((db, repository) => {
     const release = repository.upsertItem({ provider: "apple-music", entityType: "release", providerId: "r" });
     const first = repository.upsertItem({ provider: "apple-music", entityType: "artist", providerId: "a1" });
     const second = repository.upsertItem({ provider: "apple-music", entityType: "artist", providerId: "a2" });
@@ -134,8 +136,8 @@ test("ordered provider credits preserve supplied role and join phrase without in
   });
 });
 
-test("one Apple item stores several library-selectable audio variants", () => {
-  fixture((db, repository) => {
+test("one Apple item stores several library-selectable audio variants", async () => {
+  await fixture((db, repository) => {
     const track = repository.upsertItem({ provider: "apple-music", entityType: "track", providerId: "song" });
     repository.replaceAudioVariants(track, [
       { variantKey: "stereo-lossless", qualityClass: "lossless", lossless: true },
@@ -154,8 +156,8 @@ test("one Apple item stores several library-selectable audio variants", () => {
   });
 });
 
-test("refreshing an audio variant preserves the row identity held by acquisition provenance", () => {
-  fixture((db, repository) => {
+test("refreshing an audio variant preserves the row identity held by acquisition provenance", async () => {
+  await fixture((db, repository) => {
     const track = repository.upsertItem({ provider: "tidal", entityType: "track", providerId: "song" });
     const [originalId] = repository.replaceAudioVariants(track, [
       { variantKey: "lossless", qualityClass: "lossless", availability: "available", bitrate: 1_411 },
@@ -184,8 +186,8 @@ test("refreshing an audio variant preserves the row identity held by acquisition
   });
 });
 
-test("variants missing from a refresh are retired without deleting their provenance", () => {
-  fixture((db, repository) => {
+test("variants missing from a refresh are retired without deleting their provenance", async () => {
+  await fixture((db, repository) => {
     const track = repository.upsertItem({ provider: "apple-music", entityType: "track", providerId: "song" });
     const [stereoId, spatialId] = repository.replaceAudioVariants(track, [
       { variantKey: "stereo-lossless", qualityClass: "lossless", availability: "available" },

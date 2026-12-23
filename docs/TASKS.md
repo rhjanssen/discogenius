@@ -37,7 +37,6 @@ Status: pending | in progress | decided | revisit
 - pending: import-list monitor modes (EntireArtist vs SpecificAlbum) and playlist **SYNC**. Decided, not implemented.
 - pending: artist-wide coverage before edition pick (recording MBID → ISRC → shape). Per-edition set cover is already in `acquisition-plan-optimizer.ts`.
 - pending: Docker image size vs `.ref_lidarr` / `.ref_jellyfin` packaging.
-- pending: production service tests that still boot `domain-baseline.ts` move onto `active-schema-fixture.ts`.
 - revisit: new-release detection cadence vs folding it into the 24h refresh.
 - revisit: followed-artists-import vs Lidarr `ImportListSync` cadence.
 

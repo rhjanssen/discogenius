@@ -86,7 +86,6 @@ The suite has a more important problem than raw size. These production-service
 tests still create the aspirational `domain-v41` schema rather than the active
 runtime schema:
 
-- `services/catalog/canonical-catalog-repository.test.ts`
 - `services/metadata/media-cover-selection-repository.test.ts`
 - `services/music/acquisition-plan-repository.test.ts`
 - `services/music/acquisition-planning-service.test.ts`

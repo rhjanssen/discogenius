@@ -1,7 +1,6 @@
 import { db, runGatedChunkedWrite } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { getConfigSection } from "../config/config.js";
-import { CanonicalCatalogRepository } from "../catalog/canonical-catalog-repository.js";
 import type { CatalogArtistCreditReleaseGroup } from "../catalog/catalog-provider.js";
 import { getMusicBrainzReleaseGroupIncludeDecision } from "./musicbrainz-release-group-filter.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
@@ -181,13 +180,31 @@ function integerCreditsForReleaseGroup(credits: MusicBrainzArtistCredit[]) {
   });
 }
 
+const CREDIT_OWNER = { ReleaseGroupArtistCredits: "release_group_id", ReleaseArtistCredits: "edition_id" } as const;
+type CreditTable = keyof typeof CREDIT_OWNER;
+
+function replaceCredits(
+  table: CreditTable,
+  ownerId: number,
+  credits: ReturnType<typeof integerCreditsForReleaseGroup>,
+): void {
+  db.prepare(`DELETE FROM ${table} WHERE ${CREDIT_OWNER[table]} = ?`).run(ownerId);
+  const insert = db.prepare(`
+    INSERT INTO ${table} (${CREDIT_OWNER[table]}, artist_id, ordinal, credited_name, join_phrase)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const credit of credits) {
+    insert.run(ownerId, credit.artistId, credit.ordinal, credit.creditedName, credit.joinPhrase || "");
+  }
+}
+
 /** The stored credits of an album or edition, in the shape `creditKey` gives incoming ones. */
-function storedCreditKeySql(table: "ReleaseGroupArtistCredits" | "ReleaseArtistCredits", owner: string): string {
+function storedCreditKeySql(table: CreditTable, owner: string): string {
   return `(
     SELECT json_group_array(json_array(artist.mbid, credit.credited_name, credit.join_phrase) ORDER BY credit.ordinal)
     FROM ${table} credit
     JOIN ArtistMetadata artist ON artist.id = credit.artist_id
-    WHERE credit.${table === "ReleaseArtistCredits" ? "edition_id" : "release_group_id"} = ${owner}
+    WHERE credit.${CREDIT_OWNER[table]} = ${owner}
   )`;
 }
 
@@ -252,7 +269,6 @@ function replaceAlbumArtists(releaseGroupMbid: string, credits: MusicBrainzArtis
     .get(releaseGroupMbid) as { id: number } | undefined;
   const integerCredits = integerCreditsForReleaseGroup(credits);
   if (releaseGroup && integerCredits.length > 0) {
-    const catalog = new CanonicalCatalogRepository(db);
     // An edition can have credits of its own. Only those without any, or with
     // the album's previous ones, follow the album.
     const editions = db.prepare(`
@@ -261,9 +277,9 @@ function replaceAlbumArtists(releaseGroupMbid: string, credits: MusicBrainzArtis
         AND ${storedCreditKeySql("ReleaseArtistCredits", "AlbumEditions.id")}
           IN ('[]', ${storedCreditKeySql("ReleaseGroupArtistCredits", "?")})
     `).all(releaseGroup.id, releaseGroupMbid, releaseGroup.id) as Array<{ id: number }>;
-    catalog.replaceReleaseGroupCredits(releaseGroup.id, integerCredits);
+    replaceCredits("ReleaseGroupArtistCredits", releaseGroup.id, integerCredits);
     for (const edition of editions) {
-      catalog.replaceReleaseCredits(edition.id, integerCredits);
+      replaceCredits("ReleaseArtistCredits", edition.id, integerCredits);
     }
   }
 

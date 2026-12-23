@@ -4,15 +4,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { createCurrentDomainSchema } from "../../database/schema/domain-baseline.js";
+import { createActiveSchema, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 import { LibraryCurationRepository } from "./library-curation-repository.js";
 
-test("default Stereo and Spatial libraries are rows and curation preserves locks", () => {
+prepareActiveSchemaEnv("curation-repository");
+
+function followArtist(db: Database.Database, libraryId: number): number {
+  return db.prepare(`
+    INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, credited_scope)
+    VALUES (?, 1, 'all', 'release_and_track_credit') RETURNING id
+  `).pluck().get(libraryId) as number;
+}
+
+test("default Stereo and Spatial libraries are rows and curation preserves locks", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-library-curation-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     db.pragma("foreign_keys = ON");
-    createCurrentDomainSchema(db);
+    await createActiveSchema(db);
     const repository = new LibraryCurationRepository(db);
     const libraries = repository.bootstrapDefaultLibraries({
       stereoRoot: "/library/stereo-music",
@@ -24,14 +33,9 @@ test("default Stereo and Spatial libraries are rows and curation preserves locks
     assert.notEqual(libraries.videoId, libraries.spatialId);
 
     db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-a', 'Artist A')").run();
-db.prepare("INSERT INTO Albums (id, mbid, artist_metadata_id, title) VALUES (1, 'group-a', 1, 'Group A')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title) VALUES (1, 'release-a', 1, 'Release A')").run();
-    const libraryArtistId = repository.upsertLibraryArtist({
-      libraryId: libraries.stereoId,
-      managedArtistId: 1,
-      monitored: true,
-      creditedScope: "release_and_track_credit",
-    });
+    db.prepare("INSERT INTO Albums (id, mbid, artist_mbid, artist_metadata_id, title) VALUES (1, 'group-a', 'artist-a', 1, 'Group A')").run();
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (1, 'release-a', 1, 'group-a', 'artist-a', 'Release A')").run();
+    const libraryArtistId = followArtist(db, libraries.stereoId);
     repository.replaceAutomaticCuration({
       libraryId: libraries.stereoId,
       result: {
@@ -81,12 +85,12 @@ db.prepare("INSERT INTO Albums (id, mbid, artist_metadata_id, title) VALUES (1, 
   }
 });
 
-test("automatic curation unmonitors a file-owning edition the selection did not keep", () => {
+test("automatic curation unmonitors a file-owning edition the selection did not keep", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-library-curation-owned-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     db.pragma("foreign_keys = ON");
-    createCurrentDomainSchema(db);
+    await createActiveSchema(db);
     const repository = new LibraryCurationRepository(db);
     const libraries = repository.bootstrapDefaultLibraries({
       stereoRoot: "/library/stereo-music",
@@ -94,16 +98,11 @@ test("automatic curation unmonitors a file-owning edition the selection did not 
       videoRoot: "/library/music-videos",
     });
     db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-a', 'Artist A')").run();
-    db.prepare("INSERT INTO Albums (id, mbid, artist_metadata_id, title) VALUES (1, 'group-a', 1, 'Group A')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title) VALUES (1, 'release-owned', 1, 'Owned')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title) VALUES (2, 'release-next', 1, 'Next')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title) VALUES (3, 'release-empty', 1, 'Empty')").run();
-    const libraryArtistId = repository.upsertLibraryArtist({
-      libraryId: libraries.stereoId,
-      managedArtistId: 1,
-      monitored: true,
-      creditedScope: "release_and_track_credit",
-    });
+    db.prepare("INSERT INTO Albums (id, mbid, artist_mbid, artist_metadata_id, title) VALUES (1, 'group-a', 'artist-a', 1, 'Group A')").run();
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (1, 'release-owned', 1, 'group-a', 'artist-a', 'Owned')").run();
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (2, 'release-next', 1, 'group-a', 'artist-a', 'Next')").run();
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (3, 'release-empty', 1, 'group-a', 'artist-a', 'Empty')").run();
+    const libraryArtistId = followArtist(db, libraries.stereoId);
     const pass = (
       selected: number[],
       representative: number,
@@ -126,9 +125,9 @@ test("automatic curation unmonitors a file-owning edition the selection did not 
     db.prepare("INSERT INTO Recordings (id, mbid, title) VALUES (1, 'rec-1', 'Song')").run();
     db.prepare(`
       INSERT INTO TrackFiles (
-        library_id, album_edition_id, recording_id,
-        file_path, relative_path, filename, extension, file_class
-      ) VALUES (?, 1, 1, '/library/owned.flac', 'owned.flac', 'owned.flac', 'flac', 'audio')
+        library_id, library_root, artist_metadata_id, album_edition_id, recording_id,
+        file_path, relative_path, filename, extension, file_type
+      ) VALUES (?, 'stereo', 1, 1, 1, '/library/owned.flac', 'owned.flac', 'owned.flac', 'flac', 'track')
     `).run(libraries.stereoId);
     pass([2], 2);
 
@@ -146,12 +145,12 @@ test("automatic curation unmonitors a file-owning edition the selection did not 
   }
 });
 
-test("automatic curation releases a file-owning edition the selection did not keep", () => {
+test("automatic curation releases a file-owning edition the selection did not keep", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-library-curation-owned-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     db.pragma("foreign_keys = ON");
-    createCurrentDomainSchema(db);
+    await createActiveSchema(db);
     const repository = new LibraryCurationRepository(db);
     const libraries = repository.bootstrapDefaultLibraries({
       stereoRoot: "/library/stereo-music",
@@ -159,16 +158,11 @@ test("automatic curation releases a file-owning edition the selection did not ke
       videoRoot: "/library/music-videos",
     });
     db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-a', 'Artist A')").run();
-    db.prepare("INSERT INTO Albums (id, mbid, artist_metadata_id, title) VALUES (1, 'group-a', 1, 'Group A')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title) VALUES (1, 'release-owned', 1, 'Owned')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title) VALUES (2, 'release-next', 1, 'Next')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title) VALUES (3, 'release-empty', 1, 'Empty')").run();
-    const libraryArtistId = repository.upsertLibraryArtist({
-      libraryId: libraries.stereoId,
-      managedArtistId: 1,
-      monitored: true,
-      creditedScope: "release_and_track_credit",
-    });
+    db.prepare("INSERT INTO Albums (id, mbid, artist_mbid, artist_metadata_id, title) VALUES (1, 'group-a', 'artist-a', 1, 'Group A')").run();
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (1, 'release-owned', 1, 'group-a', 'artist-a', 'Owned')").run();
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (2, 'release-next', 1, 'group-a', 'artist-a', 'Next')").run();
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (3, 'release-empty', 1, 'group-a', 'artist-a', 'Empty')").run();
+    const libraryArtistId = followArtist(db, libraries.stereoId);
     const pass = (
       selected: number[],
       representative: number,
@@ -191,9 +185,9 @@ test("automatic curation releases a file-owning edition the selection did not ke
     db.prepare("INSERT INTO Recordings (id, mbid, title) VALUES (1, 'rec-1', 'Song')").run();
     db.prepare(`
       INSERT INTO TrackFiles (
-        library_id, album_edition_id, recording_id,
-        file_path, relative_path, filename, extension, file_class
-      ) VALUES (?, 1, 1, '/library/owned.flac', 'owned.flac', 'owned.flac', 'flac', 'audio')
+        library_id, library_root, artist_metadata_id, album_edition_id, recording_id,
+        file_path, relative_path, filename, extension, file_type
+      ) VALUES (?, 'stereo', 1, 1, 1, '/library/owned.flac', 'owned.flac', 'owned.flac', 'flac', 'track')
     `).run(libraries.stereoId);
     pass([2], 2);
 
