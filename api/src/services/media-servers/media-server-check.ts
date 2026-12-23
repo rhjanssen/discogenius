@@ -2,7 +2,8 @@ import { db } from "../../database.js";
 import type { MediaServer, MediaServerCheckContract } from "../../contracts/config.js";
 import { Config, getConfigSection } from "../config/config.js";
 import { JellyfinClient } from "./jellyfin-client.js";
-import { isInside, mediaServerFolders } from "./media-server-paths.js";
+import { isInside } from "./folder-mapping.js";
+import { mediaServerFolders } from "./media-server-paths.js";
 import { PlexClient } from "./plex-client.js";
 
 const NAMES: Record<MediaServer, string> = { plex: "Plex", jellyfin: "Jellyfin" };

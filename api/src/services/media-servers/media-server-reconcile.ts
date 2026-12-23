@@ -8,7 +8,8 @@ import {
   type PlexLibraryItem,
 } from "./plex-client.js";
 import { JellyfinClient } from "./jellyfin-client.js";
-import { isInside, mediaServerFolders, toLocalFolder } from "./media-server-paths.js";
+import { isInside, toLocalFolder } from "./folder-mapping.js";
+import { mediaServerFolders } from "./media-server-paths.js";
 
 export interface PlexMergeCandidate {
   sectionId: string;
