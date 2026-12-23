@@ -12,6 +12,7 @@ import {
     getDiscogeniusAccentTokens,
     lightTheme,
 } from "@/theme/theme";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { ThemeProviderContext, type ThemeMode, type ThemeProviderState } from "@/providers/themeContext";
 import { getBrandTokensFromPalette } from "@/theme/fluentThemeDesigner";
 
@@ -56,24 +57,14 @@ export function FluentThemeProvider({
     const [brandKeyColor, setBrandKeyColorRaw] = useState<string | null>(null);
     const setBrandKeyColor = useCallback((c: string | null) => setBrandKeyColorRaw(c), []);
 
+    const systemPrefersDark = useMediaQuery("(prefers-color-scheme: dark)");
+    const isDarkMode = theme === "dark" || (theme === "system" && systemPrefersDark);
+
     useEffect(() => {
         const root = window.document.documentElement;
         root.classList.remove("light", "dark");
-
-        if (theme === "system") {
-            const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
-                .matches
-                ? "dark"
-                : "light";
-            root.classList.add(systemTheme);
-            return;
-        }
-
-        root.classList.add(theme);
-    }, [theme]);
-
-    const isDarkMode = theme === "dark"
-        || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        root.classList.add(isDarkMode ? "dark" : "light");
+    }, [isDarkMode]);
 
     const accentTokens = useMemo(
         () => getDiscogeniusAccentTokens(isDarkMode ? "dark" : "light"),

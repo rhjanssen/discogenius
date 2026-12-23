@@ -499,9 +499,9 @@ const Layout = () => {
                       <div className={styles.searchContainer}>
                         <GlobalSearch />
                       </div>
-                      <ProviderAuthNotice />
                     </div>
                   )}
+                  {compactSearch ? null : <ProviderAuthNotice />}
                 </>
               )}
             </div>

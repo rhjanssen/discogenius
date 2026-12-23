@@ -11,6 +11,7 @@ import {
     tokens,
 } from "@fluentui/react-components";
 import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWindowListVirtualizer } from "@/hooks/useWindowListVirtualizer";
 
 export interface DataGridColumn<T = any> {
@@ -257,23 +258,6 @@ const useStyles = makeStyles({
         backgroundColor: tokens.colorSubtleBackground,
     },
 });
-
-function useMediaQuery(query: string) {
-    const [matches, setMatches] = React.useState(false);
-
-    React.useEffect(() => {
-        const media = window.matchMedia(query);
-        if (media.matches !== matches) {
-            setMatches(media.matches);
-        }
-
-        const listener = () => setMatches(media.matches);
-        media.addEventListener("change", listener);
-        return () => media.removeEventListener("change", listener);
-    }, [matches, query]);
-
-    return matches;
-}
 
 function useViewportWidth() {
     const [width, setWidth] = React.useState(() => (
