@@ -1,4 +1,4 @@
-import { queueDownloadMissingPass } from "../services/commands/scheduler.js";
+import { queueDownloadMissingPass, queueRescanFoldersPass } from "../services/commands/scheduler.js";
 import { CommandPriority, CommandTrigger } from "../services/commands/command-trigger.js";
 import { Router } from "express";
 import fs from "fs";
@@ -14,7 +14,6 @@ import {CommandQueueManager} from "../services/commands/command-queue-manager.js
 import { RenameTrackFileService } from "../services/mediafiles/rename-track-file-service.js";
 import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { requiresBrowserCompatibleAudioStream, spawnBrowserCompatibleAudioTranscode } from "../services/mediafiles/audioUtils.js";
-import { rootScanRouteService } from "../services/mediafiles/root-scan-route-service.js";
 import { isRequestValidationError, parseBoundedQueryInteger, RequestValidationError, getObjectBody, getRequiredInteger, getOptionalBoolean, rejectUnknownKeys } from "../utils/request-validation.js";
 import { previewLibraryCleanup } from "../services/mediafiles/library-cleanup-plan.js";
 import { readFileLyrics } from "../services/extras/lyrics/lyrics-resolver.js";
@@ -530,17 +529,12 @@ router.post("/scan/:artistId", async (req, res) => {
 
 /**
  * POST /api/v1/mediaFile/scan-roots
- * Queue a root folder scan that discovers unknown folders in all library roots,
- * runs the shared import decision pipeline, and imports anything it can identify.
+ * Queue a scan of all library roots that imports every folder it can identify.
  */
 router.post("/scan-roots", async (req, res) => {
   try {
     const commandId = await withSqliteWriteGate(() =>
-      rootScanRouteService.queueRootScan({
-        trigger: CommandTrigger.Manual,
-        fullProcessing: req.body?.fullProcessing,
-        monitorArtist: req.body?.monitorArtist,
-      }),
+      queueRescanFoldersPass({ trigger: CommandTrigger.Manual, addNewArtists: true }),
      "route:library-files:root-scan");
     res.json({ success: true, commandId, message: "Root folder scan queued" });
   } catch (error: any) {

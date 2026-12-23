@@ -8,6 +8,7 @@ import {
   type RecordingVerificationResult,
   type VerifyAudioFileRecordingParams,
 } from "./acoustid-identification-service.js";
+import { addArtistOfChosenAlbum } from "../music/library-album-monitoring.js";
 import { removeLibraryFile } from "./recycle-bin.js";
 
 export interface CanonicalManualImportMapping {
@@ -253,6 +254,7 @@ export class CanonicalManualImportService {
             reason = excluded.reason,
             updated_at = CURRENT_TIMESTAMP
         `).run(request.libraryId, release.release_group_id);
+        addArtistOfChosenAlbum(this.db, request.libraryId, release.release_group_id);
         // Importing files for an Edition monitors it. Whether it becomes the
         // Album's representative is left to whatever already holds that role:
         // an import is evidence about one Edition, not a verdict on the Album.

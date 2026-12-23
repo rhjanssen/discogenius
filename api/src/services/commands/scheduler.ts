@@ -333,10 +333,8 @@ export function queueMonitoringCyclePass(options: {
 
 export function queueRescanFoldersPass(options: {
     trigger?: number;
-    fullProcessing?: boolean;
     monitoringCycle?: Extract<MonitoringPassWorkflow, "full-cycle" | "root-scan-cycle">;
     artistIds?: string[];
-    monitorArtist?: boolean;
     addNewArtists?: boolean;
     trackUnmappedFiles?: boolean;
     filter?: "none" | "known" | "matched";
@@ -352,8 +350,6 @@ export function queueRescanFoldersPass(options: {
             addNewArtists: options.addNewArtists ?? false,
             artistIds,
             artistId: artistIds.length === 1 ? artistIds[0] : undefined,
-            monitorArtist: options.monitorArtist ?? getConfigSection("monitoring").monitor_new_artists,
-            fullProcessing: options.fullProcessing ?? false,
             trackUnmappedFiles: options.trackUnmappedFiles ?? true,
             filter: options.filter ?? (artistIds.length > 0 ? "matched" : "known"),
             monitoringCycle,
@@ -825,8 +821,6 @@ const SCHEDULED_TASK_QUEUERS: Record<Exclude<ScheduledTaskKey, "monitoring-cycle
     "housekeeping": queueHousekeepingPass,
     "root-scan": ({ trigger }) => queueRescanFoldersPass({
         trigger,
-        fullProcessing: false,
-        addNewArtists: false,
         filter: "known",
     }),
     "check-upgrades": ({ trigger }) => queueCheckUpgradesPass({ trigger, mode: "scheduled" }),

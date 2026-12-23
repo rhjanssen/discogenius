@@ -1,6 +1,6 @@
 import { withSqliteWriteGate } from "../../database.js";
 import { scanConfigRevision } from "./scan-config-revision.js";
-import type { DiscoveryResult, ScanResult } from "../mediafiles/library-scan.js";
+import type { ScanResult } from "../mediafiles/library-scan.js";
 import type { CommandModelOf } from "./command-model.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { CommandContinuation } from "./command-continuation.js";
@@ -9,14 +9,12 @@ import { addPhaseTimings, PhaseTimer } from "./phase-timer.js";
 const counters = ["artists", "orphansRemoved", "filesIndexed", "filesUpdated", "downloadFlagsReset", "unmappedOrphans"] as const;
 
 /** Reconciliation is idempotent within an artist. Settle its counts before
- * releasing admission. Optional new-artist discovery settles once before the
- * shared root inventory, rather than selecting a different scan execution path. */
+ * releasing admission. */
 export async function runScanWorkUnit(
     job: CommandModelOf<"RescanFolders">,
     resolveIds: () => string[],
     scanArtist: (id: string, cursor: number, total: number) => Promise<ScanResult>,
     cleanup: ((timer: PhaseTimer) => Promise<number>) | null,
-    discover?: () => Promise<DiscoveryResult>,
 ): Promise<ScanResult> {
     const owner = job.worker_id;
     if (!owner || !CommandQueueManager.isExecutionOwner(job.id, owner)) throw new Error("Scan execution ownership changed");
@@ -54,13 +52,6 @@ export async function runScanWorkUnit(
         await persist();
         if (plan.cursor < plan.artistIds.length || cleanup) throw new CommandContinuation({});
     }
-    if (discover && !plan.discovery) {
-        const timer = new PhaseTimer();
-        plan.discovery = await timer.time("discoveryMs", discover);
-        plan.phaseTimings = addPhaseTimings(plan.phaseTimings ?? {}, timer.finish());
-        await persist();
-        throw new CommandContinuation({});
-    }
     if (!plan.cleanupDone) {
         if (cleanup) {
             const timer = new PhaseTimer();
@@ -79,5 +70,5 @@ export async function runScanWorkUnit(
         plan.cleanupDone = true;
         await persist();
     }
-    return { ...plan.result, phaseTimings: plan.phaseTimings, ...(plan.discovery ? { discovery: plan.discovery } : {}) };
+    return { ...plan.result, phaseTimings: plan.phaseTimings };
 }

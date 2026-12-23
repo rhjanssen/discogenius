@@ -168,7 +168,7 @@ test("a folder with no album tag stays in review and a dry-run does not record t
     db.prepare(`
         INSERT INTO UnmappedFiles (id, file_path, relative_path, library_root, filename, extension)
         VALUES (2, ?, 'loose.flac', 'music', 'loose.flac', 'flac')
-    `).run(path.join(tempDir, "loose", "loose.flac"));
+    `).run(path.join(ROOT, "loose.flac"));
     const preview = await service().autoImportByIds([2], { dryRun: true });
     assert.equal(preview.folders[0]?.decision, "review");
     assert.match(preview.folders[0]?.reason ?? "", /no album tag/);
@@ -278,8 +278,8 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
     assert.equal(fallbackReport.folders[0]?.decision, "import");
 
     // 4. Streaming download import path never calls the fingerprint/AcoustID path
-    const candidateFromRoot = path.resolve("api/src/services/mediafiles/import-service.ts");
-    const candidateFromApi = path.resolve("src/services/mediafiles/import-service.ts");
+    const candidateFromRoot = path.resolve("api/src/services/mediafiles/downloaded-tracks-import-service.ts");
+    const candidateFromApi = path.resolve("src/services/mediafiles/downloaded-tracks-import-service.ts");
     const importServiceSource = fs.readFileSync(
         fs.existsSync(candidateFromRoot) ? candidateFromRoot : candidateFromApi,
         "utf8",

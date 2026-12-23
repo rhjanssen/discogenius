@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
 import { db, withSqliteWriteGate } from "../../database.js";
-import type { ImportCandidate } from "./import-service.js";
+import type * as mm from "music-metadata";
+import type { library_root } from "../config/naming.js";
 import { getUnmappedMediaMetrics } from "../music/library-media-metrics.js";
 import {
     mergeProbedAudioMetrics,
@@ -9,14 +10,19 @@ import {
     shouldProbeAudioMetrics,
 } from "./audioUtils.js";
 import { stripFolderMbidSuffix } from "./folder-auto-import-plan.js";
+import { readFolderIdentity } from "./loose-file-labels.js";
 
-export async function persistRootReviewCandidates(candidates: ImportCandidate[]) {
-    if (candidates.length === 0) {
-        return 0;
-    }
-    let added = 0;
-    const existingReview = db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path = ?");
+/** Set on a file a scan only registered; the folder import replaces it with its verdict. */
+export const ROOT_REVIEW_REASON = "Manual review required after root folder scan";
+export const NO_CATALOG_RELEASE_REASON = "No matching release found in catalog";
 
+/** Put a media file no library item owns in Unmapped. Returns whether it is new there. */
+export async function registerUnmappedMedia(file: {
+    path: string;
+    rootPath: string;
+    libraryRoot: library_root;
+    metadata?: mm.IAudioMetadata;
+}): Promise<boolean> {
     const upsertUnmappedFile = db.prepare(`
         INSERT INTO UnmappedFiles (
             file_path, relative_path, library_root, filename, extension, file_size, file_mtime_ms, duration,
@@ -58,68 +64,64 @@ export async function persistRootReviewCandidates(candidates: ImportCandidate[])
         return Boolean(alreadyOwned.get(exact, exact, exact, exact, exact, exact, exact, exact));
     };
 
-    for (const candidate of candidates) {
-        for (const file of candidate.group.files) {
-            if (owned(file.path)) {
-                continue;
-            }
-            let stats: fs.Stats | null = null;
-            try {
-                stats = fs.statSync(file.path);
-            } catch {
-                continue;
-            }
-
-            let metrics = getUnmappedMediaMetrics(file.metadata?.format, file.extension);
-            if (shouldProbeAudioMetrics(file.path, metrics)) {
-                const merged = mergeProbedAudioMetrics({
-                    duration: metrics.duration ?? undefined,
-                    bitrate: metrics.bitrate ?? undefined,
-                    sampleRate: metrics.sampleRate ?? undefined,
-                    bitDepth: metrics.bitDepth ?? undefined,
-                    channels: metrics.channels ?? undefined,
-                    codec: metrics.codec ?? undefined,
-                }, await probeAudioStreamMetrics(file.path));
-                metrics = getUnmappedMediaMetrics({
-                    duration: merged.duration,
-                    bitrate: merged.bitrate,
-                    sampleRate: merged.sampleRate,
-                    bitsPerSample: merged.bitDepth,
-                    numberOfChannels: merged.channels,
-                    codec: merged.codec,
-                    codecProfile: merged.codecProfile,
-                }, file.extension);
-            }
-
-            // Native probes and filesystem reads happen before admission. Check
-            // ownership again under the gate: an import may have finished while
-            // those reads were in flight. Preserve an existing ignore decision.
-            await withSqliteWriteGate(() => {
-            if (owned(file.path)) return;
-            const alreadyReviewed = Boolean(existingReview.get(file.path));
-            upsertUnmappedFile.run(
-                file.path,
-                path.relative(candidate.group.rootPath, file.path),
-                candidate.group.libraryRoot,
-                file.name,
-                file.extension.replace(".", ""),
-                stats.size,
-                stats.mtimeMs,
-                metrics.duration,
-                metrics.bitrate,
-                metrics.sampleRate,
-                metrics.bitDepth,
-                metrics.channels,
-                metrics.codec,
-                stripFolderMbidSuffix(candidate.group.commonTags.artist || file.metadata?.common?.artist || file.metadata?.common?.albumartist || null),
-                stripFolderMbidSuffix(candidate.group.commonTags.album || file.metadata?.common?.album || null),
-                file.metadata?.common?.title || path.parse(file.name).name,
-                metrics.audioQuality,
-                candidate.matches[0]?.rejections?.join("; ") || "Manual review required after root folder scan",
-            );
-            if (!alreadyReviewed) added++;
-            }, "scan:root-review-file");
-        }
+    if (owned(file.path)) return false;
+    let stats: fs.Stats;
+    try {
+        stats = fs.statSync(file.path);
+    } catch {
+        return false;
     }
-    return added;
+
+    const extension = path.extname(file.path).toLowerCase();
+    let metrics = getUnmappedMediaMetrics(file.metadata?.format, extension);
+    if (shouldProbeAudioMetrics(file.path, metrics)) {
+        const merged = mergeProbedAudioMetrics({
+            duration: metrics.duration ?? undefined,
+            bitrate: metrics.bitrate ?? undefined,
+            sampleRate: metrics.sampleRate ?? undefined,
+            bitDepth: metrics.bitDepth ?? undefined,
+            channels: metrics.channels ?? undefined,
+            codec: metrics.codec ?? undefined,
+        }, await probeAudioStreamMetrics(file.path));
+        metrics = getUnmappedMediaMetrics({
+            duration: merged.duration,
+            bitrate: merged.bitrate,
+            sampleRate: merged.sampleRate,
+            bitsPerSample: merged.bitDepth,
+            numberOfChannels: merged.channels,
+            codec: merged.codec,
+            codecProfile: merged.codecProfile,
+        }, extension);
+    }
+
+    const common = file.metadata?.common;
+    const folder = readFolderIdentity(path.dirname(file.path), file.rootPath);
+    // Native probes and filesystem reads happen before admission. Check
+    // ownership again under the gate: an import may have finished while
+    // those reads were in flight. Preserve an existing ignore decision.
+    return withSqliteWriteGate(() => {
+        if (owned(file.path)) return false;
+        const alreadyReviewed = db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path = ?").get(file.path) !== undefined;
+        upsertUnmappedFile.run(
+            file.path,
+            path.relative(file.rootPath, file.path),
+            file.libraryRoot,
+            path.basename(file.path),
+            extension.replace(".", ""),
+            stats.size,
+            stats.mtimeMs,
+            metrics.duration,
+            metrics.bitrate,
+            metrics.sampleRate,
+            metrics.bitDepth,
+            metrics.channels,
+            metrics.codec,
+            stripFolderMbidSuffix(common?.albumartist || common?.artist || folder.artist),
+            stripFolderMbidSuffix(common?.album || folder.album),
+            common?.title || path.parse(file.path).name,
+            metrics.audioQuality,
+            ROOT_REVIEW_REASON,
+        );
+        return !alreadyReviewed;
+    }, "scan:root-review-file");
 }
