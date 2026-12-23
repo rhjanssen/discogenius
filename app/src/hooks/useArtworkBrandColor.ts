@@ -7,7 +7,7 @@ interface UseArtworkBrandColorOptions {
   /**
    * Cover URL for ambience.
    * - string: apply this artwork
-   * - null: page resolved and has no cover — fade to the resting palette
+   * - null: page resolved and has no cover — fade to the plain base
    * - undefined: still loading — hold the previous artwork page's UltraBlur
    */
   artworkUrl?: string | null;
@@ -25,7 +25,7 @@ export function useArtworkBrandColor({
   deriveBrandFromArtwork = false,
 }: UseArtworkBrandColorOptions): string | null {
   const { claimAmbience, setArtwork, colors } = useUltraBlurContext();
-  const { setBrandKeyColor } = useTheme();
+  const { artworkColors, setBrandKeyColor } = useTheme();
 
   useEffect(() => claimAmbience(), [claimAmbience]);
 
@@ -40,6 +40,10 @@ export function useArtworkBrandColor({
   }, [artworkUrl, setArtwork]);
 
   const resolvedBrandColor = useMemo(() => {
+    if (artworkColors === "off") {
+      return null;
+    }
+
     if (brandKeyColor) {
       return brandKeyColor;
     }
@@ -49,7 +53,7 @@ export function useArtworkBrandColor({
     }
 
     return null;
-  }, [artworkUrl, brandKeyColor, colors, deriveBrandFromArtwork]);
+  }, [artworkColors, artworkUrl, brandKeyColor, colors, deriveBrandFromArtwork]);
 
   useEffect(() => {
     if (artworkUrl === undefined) {

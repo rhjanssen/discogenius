@@ -2,17 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FluentProvider, createCSSRuleFromTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
 import {
+    accentColors,
     buildMaterialCss,
     createDiscogeniusTheme,
-    defaultThemeColor,
+    defaultAccentColor,
     discogeniusAccentKeys,
     getDiscogeniusAccentCssVariable,
     getDiscogeniusAccentTokens,
-    themeColors,
-    type ThemeColor,
+    type AccentColor,
 } from "@/theme/theme";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { ThemeProviderContext, type ThemeMode, type ThemeProviderState } from "@/providers/themeContext";
+import { ThemeProviderContext, artworkColorChoices, type ArtworkColors, type ThemeMode, type ThemeProviderState } from "@/providers/themeContext";
 import { getBrandTokensFromPalette } from "@/theme/fluentThemeDesigner";
 
 /**
@@ -38,12 +38,16 @@ function getOrCreateBrandThemes(keyColor: string): { light: Theme; dark: Theme }
     return themes;
 }
 
-const THEME_COLOR_STORAGE_KEY = "discogenius-theme-color";
-
-function storedThemeColor(): ThemeColor {
-    const stored = localStorage.getItem(THEME_COLOR_STORAGE_KEY);
-    return stored && Object.keys(themeColors).includes(stored) ? stored as ThemeColor : defaultThemeColor;
+/** A choice kept on this device; one that this version does not know becomes the default. */
+function useStoredChoice<T extends string>(key: string, choices: readonly T[], fallback: T): [T, (value: T) => void] {
+    const [value, setValue] = useState<T>(() => choices.find((choice) => choice === localStorage.getItem(key)) ?? fallback);
+    return [value, (next: T) => {
+        localStorage.setItem(key, next);
+        setValue(next);
+    }];
 }
+
+const accentColorKeys = Object.keys(accentColors) as AccentColor[];
 
 type ThemeProviderProps = {
     children: React.ReactNode;
@@ -60,7 +64,8 @@ export function FluentThemeProvider({
     const [theme, setTheme] = useState<ThemeMode>(
         () => (localStorage.getItem(storageKey) as ThemeMode) || defaultTheme
     );
-    const [themeColor, setThemeColor] = useState(storedThemeColor);
+    const [accentColor, setAccentColor] = useStoredChoice("discogenius-accent-color", accentColorKeys, defaultAccentColor);
+    const [artworkColors, setArtworkColors] = useStoredChoice<ArtworkColors>("discogenius-artwork-colors", artworkColorChoices, "pages");
     const [brandKeyColor, setBrandKeyColorRaw] = useState<string | null>(null);
     const setBrandKeyColor = useCallback((c: string | null) => setBrandKeyColorRaw(c), []);
 
@@ -79,14 +84,14 @@ export function FluentThemeProvider({
     );
 
     const fluentTheme = useMemo(() => {
-        const baseTheme = createDiscogeniusTheme(themeColors[themeColor].brand, isDarkMode ? "dark" : "light");
+        const baseTheme = createDiscogeniusTheme(accentColors[accentColor].brand, isDarkMode ? "dark" : "light");
         if (!brandKeyColor) return baseTheme;
         const brandThemes = getOrCreateBrandThemes(brandKeyColor);
         if (!brandThemes) return baseTheme;
         const dynamicTheme = isDarkMode ? brandThemes.dark : brandThemes.light;
         // Merge: use dynamic brand tokens on top of the base neutral tokens
         return { ...baseTheme, ...dynamicTheme };
-    }, [isDarkMode, themeColor, brandKeyColor]);
+    }, [isDarkMode, accentColor, brandKeyColor]);
 
     const value: ThemeProviderState = {
         theme,
@@ -95,12 +100,10 @@ export function FluentThemeProvider({
             setTheme(theme);
         },
         isDarkMode,
-        themeColor,
-        setThemeColor: (color: ThemeColor) => {
-            localStorage.setItem(THEME_COLOR_STORAGE_KEY, color);
-            setThemeColor(color);
-        },
-        restingColors: themeColors[themeColor].resting,
+        accentColor,
+        setAccentColor,
+        artworkColors,
+        setArtworkColors,
         brandKeyColor,
         setBrandKeyColor,
     };

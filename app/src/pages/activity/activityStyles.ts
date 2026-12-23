@@ -54,7 +54,7 @@ export const useActivityStyles = makeStyles({
         padding: collectionRowPadding,
         borderRadius: tokens.borderRadiusMedium,
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground3} 70%, transparent)`,
+        backgroundColor: materialTokens.fillCardSecondary,
         color: tokens.colorNeutralForeground2,
     },
     syncNoticeError: {
@@ -62,7 +62,7 @@ export const useActivityStyles = makeStyles({
         borderRightColor: tokens.colorPaletteRedBorder2,
         borderBottomColor: tokens.colorPaletteRedBorder2,
         borderLeftColor: tokens.colorPaletteRedBorder2,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorPaletteRedBackground1} 24%, ${tokens.colorNeutralBackground3})`,
+        backgroundColor: `color-mix(in srgb, ${tokens.colorPaletteRedBackground1} 24%, transparent)`,
     },
     syncNoticeText: {
         color: tokens.colorNeutralForeground2,
@@ -108,9 +108,9 @@ export const useActivityStyles = makeStyles({
         userSelect: "none",
     },
     downloadItemSelected: {
-        backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground2} 32%, ${tokens.colorNeutralBackground1})`,
+        backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground2} 32%, transparent)`,
         ":hover": {
-            backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground2} 44%, ${tokens.colorNeutralBackground1Hover})`,
+            backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground2} 44%, transparent)`,
         },
     },
     downloadItemBusy: {
@@ -131,7 +131,7 @@ export const useActivityStyles = makeStyles({
         gap: tokens.spacingHorizontalS,
         padding: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalS}`,
         borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-        backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralBackground1} 20%, transparent)`,
+        backgroundColor: materialTokens.fillCardSecondary,
         cursor: "default",
         transitionProperty: "background-color",
         transitionDuration: tokens.durationFaster,
@@ -378,7 +378,7 @@ export const useActivityStyles = makeStyles({
     queueHistoryItemStatic: {
         cursor: "default",
         ":hover": {
-            backgroundColor: tokens.colorNeutralBackground1,
+            backgroundColor: tokens.colorTransparentBackground,
         },
     },
     queueHistoryTrailing: {

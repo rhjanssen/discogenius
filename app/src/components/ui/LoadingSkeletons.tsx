@@ -315,7 +315,7 @@ const useStyles = makeStyles({
     display: "grid",
     gap: tokens.spacingHorizontalXS,
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
-    backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+    backgroundColor: materialTokens.fillCardSecondary,
     borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     "@media (min-width: 768px)": {
       gap: tokens.spacingHorizontalS,

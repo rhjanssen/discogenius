@@ -31,6 +31,8 @@ type PlacementUpdate =
   | { mode: "separated" }
   | { mode: "inline"; inlineTrackId: number; placementLibraryId: number };
 
+import { materialTokens } from "@/theme/theme";
+
 const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalS, minWidth: 0, width: "100%" },
   headingRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: tokens.spacingHorizontalS, minWidth: 0 },
@@ -52,10 +54,10 @@ const useStyles = makeStyles({
     border: `${tokens.strokeWidthThin} solid transparent`,
     borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorSubtleBackground,
-    transitionProperty: "background-color, box-shadow, transform",
+    transitionProperty: "background-color",
     transitionDuration: tokens.durationFast,
     transitionTimingFunction: tokens.curveEasyEase,
-    ":hover": { backgroundColor: tokens.colorNeutralBackgroundAlpha, boxShadow: tokens.shadow4, transform: "translateY(-1px)" },
+    ":hover": { backgroundColor: materialTokens.fillSubtleHover },
   },
   navigation: {
     display: "flex",

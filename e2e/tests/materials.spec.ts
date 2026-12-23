@@ -30,8 +30,9 @@ async function stubMaterials(page: Page) {
   }));
 }
 
-const layers = (page: Page) => page.locator('[data-ultrablur-layer]');
+const layers = (page: Page) => page.getByTestId('app-base-layer').first().locator('[data-ultrablur-layer]');
 const headerBackdrop = (page: Page) => page.locator('header [data-dg-acrylic="chrome"]');
+const headerFill = (page: Page) => page.locator('header [data-dg-acrylic="chrome"] + * + *');
 const contentLayer = (page: Page) => page.locator('#main-content').locator('..');
 
 /** One rendered pixel, as [r, g, b]: a screenshot decoded in the page's canvas. */
@@ -72,20 +73,17 @@ test.describe('Material system', () => {
     await stubMaterials(page);
   });
 
-  test('pages without artwork rest on UltraBlur with Acrylic chrome; an open menu is the one blur', async ({ page }) => {
+  test('pages without artwork rest on the plain base with Acrylic chrome; an open menu is the one blur', async ({ page }) => {
     await page.goto(`${baseURL}/`);
     await expect(page.getByRole('button', { name: 'Sort library' }).first()).toBeVisible();
-    await expect(layers(page)).toHaveCount(1);
-    await expect(layers(page)).toHaveCSS('opacity', '1');
+    await expect(layers(page)).toHaveCount(0);
     expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
-    await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('background-color', 'rgba(252, 252, 252, 0.5)');
+    await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('background-color', 'rgba(243, 243, 243, 0.5)');
 
     const popover = await openSortMenu(page);
     await expect(popover).toHaveCSS('backdrop-filter', /blur\(30px\)/);
     await expect(popover).toHaveCSS('border-top-left-radius', '8px');
     expect(await blurredElements(page)).toEqual(['fui-MenuPopover']);
-    // Chrome's thin luminosity fill needs its filter, so it is solid while the menu holds the blur.
-    await expect(headerBackdrop(page)).toHaveCSS('background-color', 'rgb(249, 249, 249)');
 
     await page.keyboard.press('Escape');
     await expect(popover).toHaveCount(0);
@@ -100,13 +98,13 @@ test.describe('Material system', () => {
       await expect(contentLayer(page)).toHaveCSS(`border-${edge}-color`, 'rgba(0, 0, 0, 0.06)');
     }
     // Header and pane are one chrome surface; the layer's stroke is the edge.
-    await expect(headerBackdrop(page)).toHaveCSS('border-bottom-style', 'none');
+    await expect(headerFill(page)).toHaveCSS('border-bottom-style', 'none');
     await expect(page.locator('.fui-InlineDrawer')).toHaveCSS('border-right-color', 'rgba(0, 0, 0, 0)');
 
     // Compact: no pane, so the header keeps its own edge over the content.
     await page.setViewportSize({ width: 400, height: 900 });
     await expect(contentLayer(page)).toHaveCSS('border-top-left-radius', '0px');
-    await expect(headerBackdrop(page)).toHaveCSS('border-bottom-style', 'solid');
+    await expect(headerFill(page)).toHaveCSS('border-bottom-style', 'solid');
   });
 
   test('dark chrome over artwork carries the artwork hue', async ({ page }) => {
@@ -116,19 +114,19 @@ test.describe('Material system', () => {
       route.fulfill({ contentType: 'image/svg+xml', body: blue }));
     await page.goto(`${baseURL}/album/album-1`);
     await expect(layers(page).first()).toHaveCSS('opacity', '1');
-    await expect(headerBackdrop(page)).toHaveCSS('backdrop-filter', 'blur(30px) contrast(0.5) brightness(0.35) saturate(3)');
-    // Pane: low, past its items; header: right of the search box, over the UltraBlur.
-    for (const [x, y] of [[140, 860], [1240, 24]]) {
-      const [r, g, b] = await pixel(page, x, y);
-      expect(b - r, `rgb(${r}, ${g}, ${b}) at ${x},${y}`).toBeGreaterThanOrEqual(12);
-    }
+    // Pane: left of the logo row's end, just below the header; header: just above it, over the UltraBlur.
+    const [header, pane] = [await pixel(page, 130, 46), await pixel(page, 130, 52)];
+    for (const [r, g, b] of [header, pane]) expect(b - r, `rgb(${r}, ${g}, ${b})`).toBeGreaterThanOrEqual(12);
+    // One surface: the seam between them does not show, also not while a menu holds the blur.
+    const seam = (above: number[], below: number[]) => Math.max(...above.map((value, i) => Math.abs(value - below[i])));
+    expect(seam(header, pane), `${header} above ${pane}`).toBeLessThanOrEqual(6);
   });
 
-  test('the solid base beneath UltraBlur is SolidBackground Base', async ({ page }) => {
+  test('the base beneath UltraBlur is near white, or near black in the dark', async ({ page }) => {
     await page.goto(`${baseURL}/`);
-    await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(243, 243, 243)');
+    await expect(page.getByTestId('app-base-layer').first()).toHaveCSS('background-color', 'rgb(243, 243, 243)');
     await page.emulateMedia({ colorScheme: 'dark' });
-    await expect(page.getByTestId('app-base-layer')).toHaveCSS('background-color', 'rgb(32, 32, 32)');
+    await expect(page.getByTestId('app-base-layer').first()).toHaveCSS('background-color', 'rgb(22, 22, 22)');
   });
 
   test('the search flyout is the one blur while it is open, over the Acrylic header', async ({ page }) => {
@@ -170,20 +168,20 @@ test.describe('Material system', () => {
     expect(await blurredElements(page)).toEqual(['fui-MenuPopover']);
   });
 
-  test('artwork UltraBlur crossfades to the resting palette on a page without artwork', async ({ page }) => {
+  test('artwork UltraBlur fades to the plain base on a page without artwork', async ({ page }) => {
     await page.goto(`${baseURL}/album/album-1`);
     await expect(page.getByRole('heading', { name: 'Material Album' })).toBeVisible();
     await expect(layers(page)).toHaveCount(1);
     await expect(layers(page).first()).toHaveCSS('opacity', '1');
     expect((await blurredElements(page)).sort()).toEqual(restingChrome.sort());
 
-    // Sample the incoming layer's computed opacity every frame until the artwork is removed.
+    // Sample the layer's computed opacity every frame until it is removed.
     const samples = page.evaluate(() => new Promise<number[]>((resolve) => {
       const layer = document.querySelector('[data-testid="app-base-layer"] [data-ultrablur-layer]')!;
       const seen: number[] = [];
       const tick = () => {
         if (!layer.isConnected) return resolve(seen);
-        if (layer.nextElementSibling) seen.push(Number(getComputedStyle(layer.nextElementSibling).opacity));
+        seen.push(Number(getComputedStyle(layer).opacity));
         requestAnimationFrame(tick);
       };
       tick();
@@ -191,8 +189,7 @@ test.describe('Material system', () => {
     await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Settings' }).click();
     const opacities = await samples;
     expect(opacities.some((opacity) => opacity > 0.05 && opacity < 0.95), opacities.join(',')).toBe(true);
-    await expect(layers(page)).toHaveCount(1);
-    await expect(layers(page)).toHaveCSS('opacity', '1');
+    await expect(layers(page)).toHaveCount(0);
   });
 
   test('reduced transparency: solid fills, no blur and no UltraBlur bitmap', async ({ page }) => {

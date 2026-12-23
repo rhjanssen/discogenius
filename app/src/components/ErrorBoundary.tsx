@@ -14,6 +14,7 @@ import {
   bundleIcon
 } from "@fluentui/react-icons";
 import { isChunkLoadError, reloadForFailedChunk, clearChunkReloadGuard } from "@/utils/chunkReload";
+import { materialTokens } from "@/theme/theme";
 
 const ArrowClockwise24 = bundleIcon(ArrowClockwise24Filled, ArrowClockwise24Regular);
 
@@ -25,7 +26,7 @@ const useStyles = makeStyles({
     justifyContent: "center",
     minHeight: "100vh",
     padding: tokens.spacingHorizontalXXL,
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: materialTokens.fillBase,
   },
   card: {
     maxWidth: "500px",

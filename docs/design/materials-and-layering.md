@@ -8,7 +8,7 @@ Status: **normative** for all UI work (issue #262 and later). Implementers and r
 - Exact WinUI fill values: `microsoft-ui-xaml/controls/dev/CommonStyles/Common_themeresources_any.xaml` (checked 2026-12-17).
 
 ## Deliberate deviations from WinUI
-1. **UltraBlur replaces Mica** as the base layer of every page. On artist, album and video pages it takes the colours of the artwork (crossfade on change). Everywhere else it rests on one hue: that of the colour chosen in Settings > Appearance (`themeColors` in `theme.ts`; dark blue into teal by default, with teal as the accent). Never all four logo colours at once: that reads as an artwork nobody recognises. The solid base (SolidBackground Base) is our "Mica off" state: it shows only with reduced transparency or forced colours.
+1. **UltraBlur replaces Mica, on pages that show artwork.** Artist, album and video pages take the colours of their artwork (crossfade on change). Every other page rests on a plain neutral base: near black in dark, near white in light, as in Aurral. A coloured base everywhere was tried and dropped: it made the pages that do have artwork less special. The base is a step darker than WinUI's `#202020`, and dark cards have a light stroke, so that pane, content and card still read as three layers without a tint. Settings > Appearance has the accent colour and whether colours come from artwork: never, on its pages, or on other pages also from what is playing.
 2. **Acrylic (glass) on chrome and light-dismiss transient surfaces** (nav pane, title/app bar, flyouts, menus, tooltips, toasts) via `backdrop-filter`. **Modal dialogs are not glass**: like WinUI ContentDialog they get an (near-)solid fill of their own plus a Smoke overlay that dims the page.
 3. Fluent 2 web shadows are used instead of XAML ThemeShadow depths.
 
@@ -26,21 +26,22 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 
 | Surface | Material | Fill D | Fill L | Stroke | Shadow | Radius |
 |---|---|---|---|---|---|---|
-| Page base (library, discover, activity, settings, system) | UltraBlur, resting palette | theme colour + scrim, as below | same | none | none | 0 |
+| Page base (library, discover, activity, settings, system) | Solid base (UltraBlur of what is playing, if chosen) | `#161616` | `#F3F3F3` | none | none | 0 |
 | Page base (artist, album, now playing) | UltraBlur from artwork, crossfade 300–400 ms | artwork blur + scrim to keep ≥4.5:1 text contrast | same | none | none | 0 |
 | Content region / main panel on base | Layer | `#3A3A3A` @30% (LayerFill Default) | `#FFFFFF` @50% | 1px `CardStroke` only on the edge that meets chrome | none | 8px top-left where it meets nav (WinUI NavigationView content) |
 | Panel on base where more opacity is needed (e.g. on UltraBlur) | LayerOnMicaBaseAlt | `#3A3A3A` @45% | `#FFFFFF` @70% | CardStroke | none | 8px |
-| Content card (default) | Card | `#FFFFFF` @5% (CardBackground Default) | `#FFFFFF` @70% | 1px `#000000` @10% D / @6% L (CardStroke Default) | Fluent `shadow2` or none | 4px controls/cards (`borderRadiusMedium`); 8px large cards (`borderRadiusXLarge`) |
+| Content card (default) | Card | `#FFFFFF` @5% (CardBackground Default) | `#FFFFFF` @70% | 1px `#FFFFFF` @7% D / `#000000` @6% L (CardStroke) | Fluent `shadow2` or none | 4px controls/cards (`borderRadiusMedium`); 8px large cards (`borderRadiusXLarge`) |
 | Secondary card / nested group / list container | Card secondary | `#FFFFFF` @3% | `#F6F6F6` @50% | CardStroke | none | 4px |
 | Emphasised card / selected tile | Card tertiary | `#FFFFFF` @7% | `#FFFFFF` solid | CardStroke | `shadow4` | 4–8px |
 | List row hover / pressed, subtle buttons | Subtle | `#FFFFFF` @6% / @4% | `#000000` @3.7% / @2.4% | none | none | 4px |
-| Nav pane, app bar / title bar | Acrylic (in-app) | tint `#2C2C2C`, tint ~15%, luminosity ~96%, blur 30px, fallback `#2C2C2C` | tint `#FCFCFC`, luminosity ~85%, blur 30px, fallback `#F9F9F9` | 1px SurfaceStroke `#757575` @40% on the inner edge | none | 0 |
-| Flyout, menu, combobox popup, tooltip | Acrylic | as above | as above | 1px SurfaceStrokeFlyout `#000000` @20% D / @6% L | `shadow16` (tooltip `shadow8`) | 8px (overlay) |
+| Selected segment, toggle or option | Selected | `#FFFFFF` @14% | `#000000` @8% | as unselected | none | 4px |
+| Nav pane, app bar, player bar | Acrylic without a tint, one surface (`ChromeBackdrop`, `acrylicFillStyles`) | the base, with `#161616` @50% over it | the base, with `#F3F3F3` @50% over it | 1px CardStroke where the content layer meets it; SurfaceStroke on a bar without a pane beside it | none | 0 |
+| Flyout, menu, combobox popup, tooltip | Acrylic (in-app) | tint `#2C2C2C` @15%, luminosity `#2C2C2C`, blur 30px, fallback `#2C2C2C` | luminosity `#FCFCFC` @89%, blur 30px, fallback `#F9F9F9` | 1px SurfaceStrokeFlyout `#000000` @20% D / @6% L | `shadow16` (tooltip `shadow8`) | 8px (overlay) |
 | Dialog / modal (ContentDialog-style) | **Solid layer, not glass**: body `SolidBackground Base` `#202020` / `#F3F3F3`; content area may use LayerFill Alt (`#FFFFFF` @5% D / solid `#FFFFFF` L); command bar row `SolidBackground Base` | — | — | 1px SurfaceStroke `#757575` @40% | `shadow64` | 8px (overlay) |
 | Page behind an open dialog / modal | Smoke overlay (always with dialogs) | `#000000` @30% | `#000000` @30% | — | — | — |
 | Content on Acrylic (e.g. card inside a flyout) | LayerOnAcrylic | `#FFFFFF` @3.5% | `#FFFFFF` @25% | ControlStroke | none | 4px |
 | Button, input, search box, drop-down | Control (ControlFill Default / Secondary / Tertiary) | `#FFFFFF` @6% / 9% hover / 4% pressed | `#FFFFFF` @70% / `#F9F9F9` @50% / @30% | Fluent control stroke | none | 4px |
-| Fallback (reduced transparency, no backdrop-filter, low-end) | Solid | SolidBackground Base/Secondary/Tertiary `#202020/#1C1C1C/#282828` | `#F3F3F3/#EEEEEE/#F9F9F9` | same strokes | same | same |
+| Fallback (reduced transparency, no backdrop-filter, low-end) | Solid | the base `#161616`, with every translucent fill flattened onto it | the same on `#F3F3F3` | same strokes | same | same |
 
 Implement these as CSS custom properties (`--dg-fill-layer`, `--dg-fill-card`, `--dg-fill-card-secondary`, `--dg-fill-subtle-*`, `--dg-fill-smoke`, `--dg-material-acrylic-*`, `--dg-stroke-card`, `--dg-stroke-surface`) generated per theme in `app/src/theme/theme.ts`, mapped onto Fluent v9 tokens where a v9 token exists. No raw hex/rgba in components.
 
@@ -49,9 +50,12 @@ Implement these as CSS custom properties (`--dg-fill-layer`, `--dg-fill-card`, `
 - **The app bar does not move.** Its buttons keep their place; one that cannot be used is disabled, not removed.
 - **Accent buttons are for the one main action.** A warning is an icon and words, never an accent-coloured slab.
 - **Graded translucency, not solid cards.** Cards are translucent so the base tint unifies the page; light theme uses higher alpha than dark, as in WinUI.
+- **A state never hides the surface.** Hover, pressed and selected are translucent steps on it (theme tokens `colorNeutralBackground1*`, `colorSubtleBackground*`), not a flat grey.
 - **Card only when it helps**: grouping of related controls (settings sections), repeated items with actions, status blocks. Hero headers, artwork grids, track lists sit on the layer/base directly.
 - **An artist opens with the round portrait**, the same one as in the library, left beside the title on a desktop and centred on a phone; UltraBlur takes its colours. A wide photo behind it was tried and dropped: it repeats the same faces, crowds the portrait and pushes a row of albums off the screen.
 - **Pages use the whole window.** `main` is a size container; card grids and carousels share one card size per container width (`cardStyles.ts`: 3 on a phone, 6 on Full HD; a wider window shows more covers of about that size, which grow until one more fits, so a grid row never ends in half a gap. A carousel keeps the fixed size: a card cut off at the edge shows that it scrolls). Only running text and forms have a maximum width.
+- **Chrome is one surface.** App bar, navigation pane and player bar show the same base under the same fill, in every theme and on every artwork. A bar that content scrolls beneath shows that content blurred and faintly, never a tint of its own. What floats above the page (menus, flyouts) is a step lighter.
+- **Fluent UI React has no Mica or Acrylic**; these are Windows materials. Everything here is theme tokens and CSS around unchanged Fluent components.
 - **One blur per stack.** At most one `backdrop-filter` between the viewer and the base at any pixel (chrome *or* a flyout, never acrylic on acrylic); cards use plain alpha fills, never blur. UltraBlur is a pre-blurred image/canvas, not a live `backdrop-filter` over content.
 - **Performance budget**: measure scroll on the 168k fixture library page (Chrome performance panel or `requestAnimationFrame` frame times) with and without materials; no regression >10% in p95 frame time; document numbers in the PR.
 - **Fallbacks**: `@supports not (backdrop-filter: blur(1px))`, `prefers-reduced-transparency: reduce`, and `forced-colors: active` → Solid row of the table. `prefers-reduced-motion` → no UltraBlur crossfade (instant swap).
