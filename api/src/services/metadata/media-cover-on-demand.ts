@@ -22,7 +22,8 @@ const ARTIST_COVER_TYPES = new Set(["poster", "fanart", "banner", "logo"]);
 
 const limit = pLimit(4);
 const running = new Map<string, Promise<void>>();
-const failedAt = new Map<string, number>();
+/** Only covers that were not stored are asked for again. */
+const triedAt = new Map<string, number>();
 
 /**
  * Store a cover the first time something shows it. Refresh stores those of
@@ -32,16 +33,17 @@ const failedAt = new Map<string, number>();
 export async function fetchMissingCover(cover: OnDemandCover): Promise<void> {
   if (!(cover.entity === "Artist" ? ARTIST_COVER_TYPES.has(cover.coverType) : cover.coverType === "cover")) return;
   const key = `${cover.entity}:${cover.id}:${cover.coverType}`;
-  if (Date.now() - (failedAt.get(key) ?? -Infinity) < RETRY_AFTER_MS) return;
+  if (Date.now() - (triedAt.get(key) ?? -Infinity) < RETRY_AFTER_MS) return;
   if (!running.has(key)) {
     if (!db.prepare(KNOWN_SQL[cover.entity]).get(cover.id)) return;
-    running.set(key, limit(() => store(cover))
-      .then((stored) => { if (stored) failedAt.delete(key); else failedAt.set(key, Date.now()); })
+    running.set(key, limit(async () => { await store(cover); })
       .catch((error) => {
-        failedAt.set(key, Date.now());
         console.warn(`[MediaCover] Could not fetch the cover of ${key}:`, error instanceof Error ? error.message : error);
       })
-      .finally(() => running.delete(key)));
+      .finally(() => {
+        triedAt.set(key, Date.now());
+        running.delete(key);
+      }));
   }
   await withTimeout(running.get(key)!, REQUEST_WAIT_MS, `Cover of ${key}`).catch(() => undefined);
 }
