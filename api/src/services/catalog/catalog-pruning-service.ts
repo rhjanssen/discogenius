@@ -226,7 +226,7 @@ async function findUnused(rows: UnusedRows, limit: number, beforeRead: () => Pro
 }
 
 /**
- * Deletes plans of editions no library monitors. Must run first: a plan keeps
+ * Deletes plans that no monitored edition runs. Must run first: a plan keeps
  * its edition, and `AcquisitionPlanTracks` holds on to the tracks.
  */
 async function pruneUnselectedPlans(max: number, beforeRead: () => Promise<boolean>): Promise<number> {
@@ -234,6 +234,7 @@ async function pruneUnselectedPlans(max: number, beforeRead: () => Promise<boole
     NOT EXISTS (
       SELECT 1 FROM LibraryEditions le
       WHERE le.library_id = AcquisitionPlans.library_id AND le.edition_id = AcquisitionPlans.edition_id
+        AND le.preferred_plan_key = AcquisitionPlans.plan_key
     )
     AND NOT EXISTS (SELECT 1 FROM DownloadQueue dq WHERE dq.plan_id = AcquisitionPlans.id)
     AND NOT EXISTS (

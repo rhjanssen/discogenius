@@ -99,6 +99,13 @@ function seedCatalogue() {
     INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version)
     VALUES (?, ?, 'auto', 1)
   `).run(libId, monitored.editionId);
+  const alternative = db.prepare(`
+    INSERT INTO AcquisitionPlans (
+      library_id, edition_id, provider, composition, download_mode, state,
+      plan_key, rank, coverage, target_track_count, planner_version, policy_hash, computed_at
+    ) VALUES (?, ?, 'deezer', 'single_source', 'album', 'current', 'alternative', 1, 1, 1, 3, 'h1', CURRENT_TIMESTAMP)
+    RETURNING id
+  `).get(libId, monitored.editionId) as { id: number };
   const keptPlan = db.prepare(`
     INSERT INTO AcquisitionPlans (
       library_id, edition_id, provider, composition, download_mode, state,
@@ -107,6 +114,8 @@ function seedCatalogue() {
     RETURNING id
   `).get(libId, monitored.editionId) as { id: number };
   assert.ok(keptPlan.id > 0);
+  db.prepare("UPDATE LibraryEditions SET preferred_plan_key = 'kept-plan' WHERE library_id = ? AND edition_id = ?")
+    .run(libId, monitored.editionId);
 
   // 2. Monitored artist's filtering-excluded compilation (KEEP album stub, PRUNE unreferenced edition + reset content_hash)
   const excludedOwned = seedAlbumWithTrack({
@@ -204,14 +213,14 @@ function seedCatalogue() {
     INSERT INTO Recordings (mbid, title, is_video) VALUES ('rec-video-keep', 'Official Video', 1)
   `).run();
 
-  return { keptPlan, monitored, excludedOwned, vaComp, unmonitored, fileBacked, activeCollab, userExcluded };
+  return { keptPlan, alternative, monitored, excludedOwned, vaComp, unmonitored, fileBacked, activeCollab, userExcluded };
 }
 
 test("pruneUnreferencedCatalog removes unselected plans, VA & unmonitored catalogs, excluded editions, orphan recordings & artists while keeping library & file-backed rows", async () => {
-  const { keptPlan, monitored, excludedOwned, vaComp, unmonitored, fileBacked, activeCollab, userExcluded } = seedCatalogue();
+  const { keptPlan, alternative, monitored, excludedOwned, vaComp, unmonitored, fileBacked, activeCollab, userExcluded } = seedCatalogue();
   const summary = await pruneUnreferencedCatalog();
   assert.equal(summary.timedOut, false);
-  assert.equal(summary.acquisitionPlansPruned, 1, "unselected VA plan pruned");
+  assert.equal(summary.acquisitionPlansPruned, 2, "the unmonitored edition's plan and the alternative pruned");
   assert.equal(summary.albumsPruned, 2, "VA album + unmonitored unrelated album pruned");
   assert.equal(summary.editionsPruned, 1, "excluded compilation edition pruned");
   assert.equal(summary.recordingsPruned, 3, "orphaned audio recordings pruned");
@@ -219,6 +228,7 @@ test("pruneUnreferencedCatalog removes unselected plans, VA & unmonitored catalo
 
   // Verify kept rows
   assert.ok(db.prepare("SELECT 1 FROM AcquisitionPlans WHERE id = ?").get(keptPlan.id), "monitored plan kept");
+  assert.equal(db.prepare("SELECT 1 FROM AcquisitionPlans WHERE id = ?").get(alternative.id), undefined, "alternative plan pruned");
   assert.ok(db.prepare("SELECT 1 FROM Albums WHERE id = ?").get(monitored.albumId), "monitored album kept");
   const excludedStub = db.prepare("SELECT content_hash FROM Albums WHERE id = ?").get(excludedOwned.albumId) as { content_hash: string | null } | undefined;
   assert.ok(excludedStub, "excluded album stub kept for monitored artist");
