@@ -79,7 +79,7 @@ export function findVideoRecordingByMbid(mbid: string): number | null {
   return row?.id == null ? null : Number(row.id);
 }
 
-function loadVideoRecording(id: number): VideoRecordingRow | null {
+export function loadVideoRecording(id: number): VideoRecordingRow | null {
   const row = db.prepare(`
     SELECT
       id, mbid, foreign_recording_id, youtube_video_id, metadata_status,
