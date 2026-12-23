@@ -1,3 +1,4 @@
+import type { MediaServer } from "../../contracts/config.js";
 import type { AlbumVideoCoverRequest } from "../mediafiles/organizer.js";
 
 export type ArtistWorkflowValue =
@@ -304,7 +305,9 @@ export interface CheckUpgradesCommand extends CommandBodyCommon {
 
 export type HousekeepingCommand = CommandBodyCommon;
 export interface ReconcileMediaServersCommand extends CommandBodyCommon {
-    dryRun?: boolean;
+    server: MediaServer;
+    /** Merge and match again, instead of only telling what is wrong. */
+    fix: boolean;
 }
 
 export interface DownloadTrackCommand extends CommandBodyCommon {

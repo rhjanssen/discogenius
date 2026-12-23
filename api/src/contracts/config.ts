@@ -291,6 +291,7 @@ export type MediaServersConfigUpdateContract = Partial<
 
 export const MEDIA_SERVERS = ["plex", "jellyfin"] as const;
 export type MediaServer = typeof MEDIA_SERVERS[number];
+export const MEDIA_SERVER_NAMES: Record<MediaServer, string> = { plex: "Plex", jellyfin: "Jellyfin" };
 export const MEDIA_SERVER_FOLDERS = ["music", "spatial", "video"] as const;
 export type MediaServerFolderKey = typeof MEDIA_SERVER_FOLDERS[number];
 
@@ -320,6 +321,20 @@ export function parseMediaServersConfigContract(value: unknown): MediaServersCon
     jellyfin_music_path: text("jellyfin_music_path"),
     jellyfin_spatial_path: text("jellyfin_spatial_path"),
     jellyfin_video_path: text("jellyfin_video_path"),
+  };
+}
+
+/** The last comparison of the server's albums with the library. */
+export interface MediaServerComparisonContract {
+  status: "never" | "running" | "done" | "failed";
+  message: string;
+}
+
+export function parseMediaServerComparisonContract(value: unknown): MediaServerComparisonContract {
+  const record = expectRecord(value, "Media server comparison");
+  return {
+    status: expectOneOf(record.status, ["never", "running", "done", "failed"], "comparison.status"),
+    message: expectString(record.message, "comparison.message"),
   };
 }
 

@@ -10,6 +10,7 @@ import { getActivityEventsPage, getActivityPage } from "../commands/command-hist
 import { listFileHistory } from "../commands/history-events.js";
 import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
+import { identifiedFiles, isEditionOf } from "../media-servers/identified-files.js";
 import { db } from "../../database.js";
 
 /**
@@ -35,6 +36,8 @@ export const READ_QUERIES = {
   fileHistory: listFileHistory,
   health: collectHealthDiagnosticsSnapshot,
   staleReleases: readStaleReleases,
+  identifiedFiles,
+  isEditionOf,
   unmatchedArtists: () => ({
     unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
     unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),

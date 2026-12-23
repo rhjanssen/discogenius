@@ -9,8 +9,8 @@ import {
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MediaServerCheckContract, MediaServersConfigContract, MediaServersConfigUpdateContract } from "@contracts/config";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { MediaServer, MediaServerCheckContract, MediaServersConfigContract, MediaServersConfigUpdateContract } from "@contracts/config";
 import { SavedField } from "@/components/settings/SavedField";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
@@ -55,6 +55,7 @@ const useStyles = makeStyles({
     foldersHint: { color: tokens.colorNeutralForeground2 },
     combobox: { minWidth: 0 },
     test: { justifyItems: "start" },
+    buttons: { display: "flex", flexWrap: "wrap", gap: tokens.spacingHorizontalS },
 });
 
 /** A folder of Discogenius as the server names it: chosen from the server's own folders, or typed. */
@@ -97,6 +98,46 @@ function FolderField({ label, value, check, folder, serverName, videoHint, onSav
                     <Option key={`${library}:${path}`} value={path} text={path}>{`${path} (${library})`}</Option>
                 ))}
             </Combobox>
+        </Field>
+    );
+}
+
+/** Whether the server shows each album once and as the right one, judged by the files it shows. */
+function ComparisonField({ server, name, ready }: { server: MediaServer; name: string; ready: boolean }) {
+    const styles = useStyles();
+    const queryClient = useQueryClient();
+    const queryKey = ["mediaServerComparison", server];
+    const { data: last } = useQuery({
+        queryKey,
+        queryFn: () => api.getMediaServerComparison(server),
+        refetchInterval: (query) => query.state.data?.status === "running" ? 2_000 : false,
+    });
+    const start = useMutation({
+        mutationFn: (fix: boolean) => api.compareMediaServer(server, fix),
+        onSuccess: (comparison) => queryClient.setQueryData(queryKey, comparison),
+    });
+    const running = start.isPending || last?.status === "running";
+    return (
+        <Field
+            label={`Albums in ${name}`}
+            validationState={start.isError || last?.status === "failed" ? "error" : "none"}
+            validationMessage={start.isError ? "The comparison could not be started." : last?.message
+                || `Compares the albums in ${name} with your library, by MusicBrainz ID. Comparing changes nothing.`}
+        >
+            <div className={styles.buttons}>
+                <Button
+                    disabledFocusable={!ready || running}
+                    icon={running ? <Spinner size="tiny" /> : undefined}
+                    onClick={() => start.mutate(false)}
+                >
+                    Compare
+                </Button>
+                {last?.status === "done" ? (
+                    <Button disabledFocusable={!ready || running} onClick={() => start.mutate(true)}>
+                        {`Repair in ${name}`}
+                    </Button>
+                ) : null}
+            </div>
         </Field>
     );
 }
@@ -183,6 +224,7 @@ function MediaServerCard({ definition, config, onSave }: {
                             />
                         ))}
                     </div>
+                    <ComparisonField server={server} name={name} ready={ready} />
                 </SettingsFields>
             ) : null}
         </SettingsCard>
