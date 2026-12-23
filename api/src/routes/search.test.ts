@@ -535,3 +535,20 @@ test("remote results mark artists and albums already in the library from one bat
     provider.search = originalSearch;
   }
 });
+
+test("an artist who is here for one chosen album can still be added", async () => {
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('77777777-7777-4777-8777-777777777777', 'Lorde')").run();
+  seedLibraryArtistMonitoring(dbModule.db, "77777777-7777-4777-8777-777777777777");
+  const search = async () => {
+    const res = createMockResponse();
+    await getSearchHandler()({ query: { query: "Lorde", type: "artists", limit: "10", remote: "0" } }, res);
+    return res.body.results.artists.map((row: any) => [row.name, row.in_library, row.monitored]);
+  };
+  assert.deepEqual(await search(), [["Lorde", true, true]]);
+
+  dbModule.db.prepare(`
+    UPDATE LibraryArtists SET policy = 'none', library_origin = 'album'
+    WHERE artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE name = 'Lorde')
+  `).run();
+  assert.deepEqual(await search(), [["Lorde", true, false]]);
+});

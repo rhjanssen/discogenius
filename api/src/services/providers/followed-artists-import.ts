@@ -1,7 +1,7 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import { queueArtistMonitoringIntake } from "../music/artist-monitoring.js";
 import {
-    isArtistLibraryMonitored,
+    isArtistFollowed,
     loadArtistMetadataIdentity,
     stampArtistLibraryPath,
     syncLibraryArtistMonitoring,
@@ -67,7 +67,7 @@ function findExistingArtist(artist: FollowedArtistRow): { id: string | number; m
     return {
         id: identity.id,
         path: identity.path ?? null,
-        monitored: isArtistLibraryMonitored(String(identity.id)) ? 1 : 0,
+        monitored: isArtistFollowed(identity.id) ? 1 : 0,
     };
 }
 

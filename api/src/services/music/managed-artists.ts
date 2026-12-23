@@ -330,6 +330,18 @@ export function isArtistLibraryMonitored(artistId: string, libraryIds?: number[]
   return Boolean(row);
 }
 
+/** In a library, and not only because the user chose one of the artist's albums. */
+export function isArtistFollowed(artistMetadataId: number): boolean {
+  return db.prepare(`
+    SELECT 1
+    FROM LibraryArtists library_artist
+    JOIN Libraries library ON library.id = library_artist.library_id AND library.enabled = 1
+    WHERE library_artist.artist_metadata_id = ?
+      AND library_artist.library_origin IS NOT 'album'
+    LIMIT 1
+  `).get(artistMetadataId) !== undefined;
+}
+
 /**
  * Insert LibraryArtists for every enabled library. Default policy is all.
  * An existing row keeps its policy, so a paused artist stays paused. An artist

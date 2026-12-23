@@ -10,7 +10,12 @@ import {
     resolveMediaCoverProxyUrl,
     videoCoverLocalUrl,
 } from "../services/metadata/media-cover-service.js";
-import { buildLibraryArtistMonitoredExistsSql, isArtistLibraryMonitored, libraryArtistMonitoredSelectSql } from "../services/music/managed-artists.js";
+import {
+    buildLibraryArtistMonitoredExistsSql,
+    isArtistFollowed,
+    isArtistLibraryMonitored,
+    libraryArtistMonitoredSelectSql,
+} from "../services/music/managed-artists.js";
 import { catalogProviderRegistry } from "../services/catalog/index.js";
 import { servarrMetadata } from "../services/metadata/servarr-metadata.js";
 import { planHeadlineQualitySql } from "../utils/display-quality-sql.js";
@@ -183,7 +188,7 @@ router.get("/", async (req, res) => {
                                 { imageId: row.cover_image_url },
                             ],
                         }) || row.cover_image_url || row.picture,
-                        monitored: !!row.monitor,
+                        monitored: isArtistFollowed(row.id),
                         in_library: !!row.monitor,
                     }, 'artist'));
                 }
@@ -643,7 +648,7 @@ router.get("/", async (req, res) => {
                     id: mbid,
                     name: artist.artistname,
                     picture: mediaCoverProxyUrl(imageId) || imageId || null,
-                    monitored: inLibrary,
+                    monitored: localArtist ? isArtistFollowed(localArtist.id) : false,
                     in_library: inLibrary,
                     subtitle: details || null,
                 }, 'artist'));
