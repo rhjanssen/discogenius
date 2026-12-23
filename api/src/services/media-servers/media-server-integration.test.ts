@@ -264,8 +264,8 @@ const toldToJellyfin = () => jellyfinRequests.filter((request) => request.url ==
 
 /** The library folders on disk, each with one album folder. */
 async function libraryRoots() {
-  const { Config } = await import("../config/config.js");
-  const roots = { music: Config.getMusicPath(), spatial: Config.getSpatialPath(), video: Config.getVideoPath() };
+  const roots = { music: path.join(tempRoot, "stereo"), spatial: path.join(tempRoot, "spatial"), video: path.join(tempRoot, "video") };
+  configModule.updateConfig("path", { music_path: roots.music, spatial_path: roots.spatial, video_path: roots.video });
   for (const root of Object.values(roots)) fs.mkdirSync(path.join(root, "AFROJACK", "Album"), { recursive: true });
   return roots;
 }
