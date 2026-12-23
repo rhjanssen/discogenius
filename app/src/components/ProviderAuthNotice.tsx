@@ -85,7 +85,11 @@ export function ProviderAuthNotice() {
   const items = (data?.providers ?? []).flatMap(({ provider, status, banner, href, held }) => (
     status === "needs_reauth" && banner && href ? [{ provider, label: labelOf(provider), banner, href, held }] : []
   ));
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    // Resolved: the next sign-in problem starts as a closed notice.
+    if (open) setOpen(false);
+    return null;
+  }
 
   const retry = () => {
     if (retrying) return;
