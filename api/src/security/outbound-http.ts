@@ -2,7 +2,6 @@ import dns from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { Readable } from "node:stream";
 
 const BLOCKED_HOST_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa"];
 
@@ -161,7 +160,9 @@ export function requestPinned(
       }
       const status = upstream.statusCode || 502;
       const noBody = init.method === "HEAD" || status === 204 || status === 205 || status === 304;
-      const body = noBody ? null : Readable.toWeb(upstream) as ReadableStream<Uint8Array>;
+      // Not Readable.toWeb: it throws outside any promise when a body is cancelled
+      // with data still buffered, which takes down the whole worker.
+      const body = noBody ? null : ReadableStream.from(upstream) as ReadableStream<Uint8Array>;
       resolve(new Response(body, {
         status,
         statusText: upstream.statusMessage,
