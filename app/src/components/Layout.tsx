@@ -419,7 +419,8 @@ const Layout = () => {
       if (!heading) return false;
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
-      return true;
+      // While the new page loads, the old one is still there but hidden, and cannot take focus.
+      return document.activeElement === heading;
     };
     if (focusHeading()) return;
 
