@@ -23,6 +23,7 @@ the git history of this file.
 | Large artists: a page of 9 MB becomes 0.4 MB | #376 |
 | Artist page opens with the photo; notice when no service is connected | #377 |
 | The app says "service"; loose ends in lists and settings | #378 |
+| One name per task, from one list | #379 |
 
 ## Findings
 
@@ -47,10 +48,7 @@ the git history of this file.
 
 ## Next steps
 
-1. Tag 2.34.0 (Robert), after looking at Settings > Monitoring > Show what would be removed.
+1. Tag 2.34.0 (Robert). Before updating a server, turn "Remove unmonitored files" off; see `HANDOFF.md`.
 2. After it is live: the list in `HANDOFF.md`.
 3. Music videos in Plex: refresh the artist after a new video (ADR-6). Needs a real server.
-4. The name of a task stands in four places (`command-registry.ts`, `scheduler.ts`, `command-history.ts`,
-   `activityUtils.ts`), and they differ ("Download Missing" and "Queue Downloads"). Send the name of the
-   registry with each command and delete the other three.
-5. The write-ahead log during one very large refresh; curating Beethoven takes 17 seconds in a worker.
+4. The write-ahead log during one very large refresh; curating Beethoven takes 17 seconds in a worker.

@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file.
 
 A database of 2.30.x to 2.33.0 opens as it is. Make a backup first, as with every update.
 
-**Look at this before you update with "Remove unmonitored files" on.** The app now recognises more editions as the same album, and the first curation deletes or moves the files that are on disk twice. Settings > Monitoring > Show what would be removed lists them. Set "Days to keep deleted files" to keep them in the recycle bin.
+**Is "Remove unmonitored files" on? Turn it off before you update.** The app now recognises more editions as the same album, and curation deletes or moves the files that are on disk twice, also in the scheduled run soon after the update. Curate first, then turn the switch on again: it shows what would go before anything happens. With "Days to keep deleted files" at 0, deleted files are gone at once.
 
 ### Added
 
@@ -25,6 +25,7 @@ A database of 2.30.x to 2.33.0 opens as it is. Make a backup first, as with ever
 - The album page names the edition that is kept, and shows columns only when they contain something.
 - Missing leaves out what is already in the queue; a filter shows it again.
 - The app says "service" everywhere, where it said provider, offer or match.
+- A task has the same name on the Tasks page, in the queue and in the history.
 - Plex and Jellyfin hear about every change of a file, also deletions and moves, once per folder after 30 seconds.
 - Only the download plan that runs is stored. The alternatives are computed when you look at them.
 

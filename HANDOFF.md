@@ -6,8 +6,9 @@
 - **Half-done**: nothing.
 - **Live-verified**: nothing. Tested with real MusicBrainz metadata and artwork, without any streaming
   service, and against a fake Plex and Jellyfin. After deploying, check:
-  - before the first curation: Settings > Monitoring > Show what would be removed. More editions count as
-    the same album now, so with "Remove unmonitored files" on, the first curation deletes or moves files;
+  - "Remove unmonitored files" goes **off before the update**. More editions count as the same album now,
+    so with the switch on the first curation deletes or moves files, and the preview only exists in
+    2.34.0. Curate, turn the switch on, and look at what it would remove;
   - *Making Movies* has one edition; both are kept only when "Remove duplicates" is off;
   - a library clean-up after a normal scan; when it refuses, the message names the cause;
   - the download worker: no reads of 100 seconds and no watchdog restarts;

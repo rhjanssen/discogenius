@@ -52,9 +52,6 @@ Status: pending | in progress | decided | revisit
   completed/total counts, the current artist/album/file, and a percentage only
   when the total is known. Keep these updated through events plus reconciliation;
   show the last confirmed state when no fresh progress is available.
-- pending: give every task one name. It stands in `command-registry.ts`, `scheduler.ts`,
-  `command-history.ts` and `activityUtils.ts`, and they differ. Send the registry's name with each
-  command and delete the others.
 - pending: compare Jellyfin's scheduled-task progress and current-item display.
   Exercise rename, retag, scan, metadata refresh, download and import in both
   desktop and mobile layouts, including yielded work and restart recovery.
