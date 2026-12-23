@@ -823,7 +823,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       <Button
         appearance="secondary"
         icon={importProvider ? <ArrowImport24 /> : undefined}
-        onClick={() => (importProvider ? setImportModalOpen(true) : navigate("/settings"))}
+        onClick={() => (importProvider ? setImportModalOpen(true) : navigate("/settings/streaming-providers"))}
         title={importProvider ? "Import artists from a connected service" : "Connect a provider to import artists"}
       >
         {importProvider ? "Import artists" : "Connect a provider"}

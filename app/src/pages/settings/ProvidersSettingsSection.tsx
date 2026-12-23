@@ -2,20 +2,17 @@ import {
     Badge,
     Button,
     Caption1,
-    Spinner,
     Text,
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
 import {
     ArrowImport24Regular,
-    ArrowSync24Regular,
     ChevronDown24Regular,
     ChevronUp24Regular,
     DoorArrowLeft24Regular,
     Open24Regular,
     ArrowImport24Filled,
-    ArrowSync24Filled,
     ChevronDown24Filled,
     ChevronUp24Filled,
     DoorArrowLeft24Filled,
@@ -26,9 +23,9 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { ErrorState } from "@/components/ui/ContentState";
 import { ImportArtistsModal } from "@/components/ui/ImportArtistsModal";
 import { ProviderMark } from "@/components/ui/ProviderMark";
 import { providerMarkFor } from "@/components/ui/providerMarks";
@@ -44,7 +41,6 @@ import {
 } from "./providerPriority";
 
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
-const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 const Open24 = bundleIcon(Open24Filled, Open24Regular);
 const DoorArrowLeft24 = bundleIcon(DoorArrowLeft24Filled, DoorArrowLeft24Regular);
 const ChevronDown24 = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
@@ -213,11 +209,11 @@ const getProviderCapabilitySummary = (provider: StreamingProviderStatus): Provid
 };
 
 export const ProvidersSettingsSection = () => {
-    const { data, isError: loadFailed, error: loadError, isFetching: fetching, isLoading: loading, refetch: onRefetch } = useQuery({
+    const providersQuery = useQuery({
         queryKey: ["streamingProviders"],
         queryFn: () => api.getStreamingProviders(),
     });
-    const providers = data?.providers ?? [];
+    const providers = providersQuery.data?.providers ?? [];
     const styles = useStyles();
     const navigate = useNavigate();
     const { toast } = useToast();
@@ -243,7 +239,7 @@ export const ProvidersSettingsSection = () => {
         setDisconnectingProviderId(providerId);
         try {
             await api.logoutProvider(providerId);
-            await onRefetch();
+            await providersQuery.refetch();
             setDisconnectTarget(null);
             toast({
                 title: `${providerName} disconnected`,
@@ -273,7 +269,7 @@ export const ProvidersSettingsSection = () => {
         try {
             await api.updateProviderPriority(orderedIds);
             dispatchActivityRefresh();
-            await onRefetch();
+            await providersQuery.refetch();
         } catch (error: any) {
             toast({
                 title: "Failed to reorder providers",
@@ -428,48 +424,36 @@ export const ProvidersSettingsSection = () => {
                 title="Providers"
                 description="Drag or use the arrows to order equal-quality matches and fallbacks. Discogenius chooses complete, higher-quality audio and higher-resolution video first; the top provider is also the default for provider metadata and manual lookups."
             >
-                <SettingsCard>
-                    {loadFailed ? (
-                        <ErrorState
-                            minHeight="220px"
-                            title="Streaming providers unavailable"
-                            error={loadError instanceof Error ? loadError : "Discogenius could not load the provider registry."}
-                            actions={(
-                                <Button
-                                    appearance="outline"
-                                    icon={fetching ? <Spinner size="tiny" /> : <ArrowSync24 />}
-                                    disabled={fetching}
-                                    onClick={() => { void onRefetch(); }}
-                                >
-                                    Retry
-                                </Button>
+                <SettingsLoaded queries={[providersQuery]}>
+                    {() => (
+                        <SettingsCard>
+                            {activeProviders.length === 0 ? (
+                                <div className={styles.emptyState}>
+                                    <div>
+                                        <Text weight="semibold" size={400} block style={{ marginBottom: "4px" }}>
+                                            No provider connected
+                                        </Text>
+                                        <Caption1 className={styles.mutedTextBlock}>
+                                            Connect a streaming service to enable downloads and metadata features.
+                                        </Caption1>
+                                    </div>
+                                    <Button appearance="primary" onClick={openProviderAuth} size="large" icon={<Open24 />}>
+                                        Add provider
+                                    </Button>
+                                </div>
+                            ) : (
+                                <>
+                                    {activeProviders.map(renderProviderRow)}
+                                    <div className={styles.addRow}>
+                                        <Button appearance="outline" icon={<Open24 />} onClick={openProviderAuth}>
+                                            Add provider
+                                        </Button>
+                                    </div>
+                                </>
                             )}
-                        />
-                    ) : activeProviders.length === 0 && !loading ? (
-                        <div className={styles.emptyState}>
-                            <div>
-                                <Text weight="semibold" size={400} block style={{ marginBottom: "4px" }}>
-                                    No provider connected
-                                </Text>
-                                <Caption1 className={styles.mutedTextBlock}>
-                                    Connect a streaming service to enable downloads and metadata features.
-                                </Caption1>
-                            </div>
-                            <Button appearance="primary" onClick={openProviderAuth} size="large" icon={<Open24 />}>
-                                Add provider
-                            </Button>
-                        </div>
-                    ) : (
-                        <>
-                            {activeProviders.map(renderProviderRow)}
-                            <div className={styles.addRow}>
-                                <Button appearance="outline" icon={<Open24 />} onClick={openProviderAuth}>
-                                    Add provider
-                                </Button>
-                            </div>
-                        </>
+                        </SettingsCard>
                     )}
-                </SettingsCard>
+                </SettingsLoaded>
             </SettingsSection>
 
             <ConfirmDialog
