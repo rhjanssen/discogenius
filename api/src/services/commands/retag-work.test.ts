@@ -26,10 +26,11 @@ before(async () => {
         VALUES (?, ?, ?, ?, ?, ?, 'flac', 'track', 'stereo')
     `).run(artist, recording, path.join(tempDir, `missing-${i}.flac`), `missing-${i}.flac`, `missing-${i}.flac`, tempDir).lastInsertRowid));
 });
-beforeEach(() => {
+// A retag of more than five seconds saves its progress in the background, and a direct write fails while that waits its turn.
+beforeEach(() => database.dbModule.withSqliteWriteGate(() => {
     database.db.prepare("DELETE FROM commands").run();
     config.updateConfig("metadata", { write_audio_tags_policy: "all_files" });
-});
+}));
 after(() => closeActiveSchemaDb(database.dbModule, tempDir));
 
 function claim(workerId: string) {
@@ -193,7 +194,9 @@ test("one file changing identity mid-plan is re-planned alone and never fails th
         assert.deepEqual(result.identityChanged, [ids[3]]);
         assert.equal(result.identityChangedCount, 1);
     } finally {
-        database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = ? WHERE id = ?").run(previous.canonical_recording_mbid, ids[3]);
+        await database.dbModule.withSqliteWriteGate(() => {
+            database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = ? WHERE id = ?").run(previous.canonical_recording_mbid, ids[3]);
+        });
     }
 });
 
@@ -250,7 +253,9 @@ test("unchanged fingerprints are skipped without opening the file", async (t) =>
         assert.deepEqual(result.errors, []);
         assert.equal(records.CommandFileWorkRepository.get(job.id)?.cursor, ids.length);
     } finally {
-        database.db.prepare("UPDATE TrackFiles SET managed_tag_fingerprint = NULL").run();
+        await database.dbModule.withSqliteWriteGate(() => {
+            database.db.prepare("UPDATE TrackFiles SET managed_tag_fingerprint = NULL").run();
+        });
     }
 });
 
