@@ -5,21 +5,21 @@
  * browser headers/cookies.
  */
 
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db } from "../../database.js";
 import {
   getYouTubeMusicCapabilitySnapshot,
   parseYouTubeMusicUrl,
   type YouTubeMusicCapabilitySnapshot,
 } from "../providers/youtube-music/youtube-music-provider.js";
-import type { ProviderArtist, ProviderVideo, StreamingProvider } from "../providers/streaming-provider.js";
+import type { ProviderVideo, StreamingProvider } from "../providers/streaming-provider.js";
 import { streamingProviderManager } from "../providers/index.js";
 import { classifyRecordingVersion } from "./coverage-identity.js";
-import { storeProviderArtistMatch } from "./refresh-artist-match.js";
+import { resolveProviderArtistIds } from "./refresh-artist-bio.js";
 import { normalizeMatchText, providerVideoToOfferRow } from "./refresh-artist-support.js";
 import { RefreshVideoService } from "./refresh-video-service.js";
 import { parseVideoVariant } from "./video-variant.js";
 
-export type YouTubeVideoCatalogProvider = Pick<StreamingProvider, "id" | "name" | "search" | "getVideo"> & {
+export type YouTubeVideoCatalogProvider = Pick<StreamingProvider, "id" | "name" | "search" | "getVideo" | "getArtistAlbums"> & {
   getArtistVideos: NonNullable<StreamingProvider["getArtistVideos"]>;
 };
 
@@ -333,34 +333,6 @@ function knownYouTubeChannels(artistMbid: string): string[] {
   return [...new Set([...(matched ? [matched] : []), ...youtubeChannelsFromArtistLinks(artistMbid)])];
 }
 
-async function searchYouTubeChannel(
-  provider: YouTubeVideoCatalogProvider,
-  artistId: string,
-  artistMbid: string | null,
-): Promise<string | null> {
-  const localArtist = db.prepare("SELECT name FROM ArtistMetadata WHERE id = ? OR mbid = ? LIMIT 1")
-    .get(artistId, artistMbid) as { name?: string | null } | undefined;
-  const artistName = String(localArtist?.name || "").trim();
-  if (!artistName) return null;
-
-  const results = await provider.search(artistName, { types: ["artists"], limit: 8 });
-  const artists = Array.isArray(results.artists) ? results.artists : [];
-  const normalizedName = normalizeMatchText(artistName);
-  const selected = artists.find((artist) => normalizeMatchText(artist.name) === normalizedName)
-    || null;
-  if (!selected?.providerId) return null;
-
-  if (artistMbid) {
-    await withSqliteWriteGate(() => storeProviderArtistMatch(
-      provider as StreamingProvider,
-      artistMbid,
-      selected as ProviderArtist,
-      "probable",
-    ), "youtube-catalog:artist-identity");
-  }
-  return selected.providerId;
-}
-
 async function listChannelVideos(provider: YouTubeVideoCatalogProvider, channel: string): Promise<ProviderVideo[]> {
   try {
     return await provider.getArtistVideos(channel) || [];
@@ -411,7 +383,7 @@ export async function syncYouTubeVideoCatalogForArtist(
   }
   if (videos.length === 0) {
     try {
-      const found = await searchYouTubeChannel(provider, artistId, artistMbid);
+      const [found] = await resolveProviderArtistIds(provider, artistId, artistMbid);
       if (found && !channels.includes(found)) videos = await listChannelVideos(provider, found);
     } catch (error) {
       console.warn(`[YouTubeVideoCatalog] artist resolve failed for ${artistId}:`, error);

@@ -217,7 +217,6 @@ const RATE_LIMIT_MAX_DELAY_MS = 30_000;
 const RATE_LIMIT_MIN_WAIT_MS = 20_000; // Tidalrr: wait 20s on 429
 const RETRY_BACKOFF_FACTOR = 1.5; // old scripts: backoff factor for 5xx/429
 const RETRY_MAX_ATTEMPTS = 3;
-let rateLimitUntil = 0;
 
 // Proactive rate limiting — python-tidal uses ThreadPoolExecutor(2) with no
 // explicit throttle. We allow bounded concurrency (3 slots) and a
@@ -225,15 +224,27 @@ let rateLimitUntil = 0;
 const MIN_REQUEST_INTERVAL_MS = 100;   // Minimum 100ms between requests (per-slot)
 const BASE_REQUEST_INTERVAL_MS = 150;  // Base interval (~50ms effective with 3 slots)
 const MAX_REQUEST_INTERVAL_MS = 3000;  // Maximum backoff between requests (3s)
+const MAX_SEARCH_INTERVAL_MS = 10_000;
 const BACKOFF_MULTIPLIER = 1.5;        // Increase interval by 50% on 429
 const RECOVERY_RATE = 0.95;            // Decrease interval by 5% on success
 const REQUESTS_BEFORE_RECOVERY = 10;   // Successful requests before recovery kicks in
 const RATE_LIMIT_HISTORY_SIZE = 50;    // Track last N requests for metrics
 
-// Adaptive rate limiting state
-let currentRequestInterval = BASE_REQUEST_INTERVAL_MS;
-let lastRequestTime = 0;
-let consecutiveSuccesses = 0;
+/**
+ * TIDAL limits searching much more than the rest: a few a minute, while every
+ * other request goes on. With one limit for both, a refused search stopped all
+ * downloads and tracklists for half a minute.
+ */
+class RequestLane {
+  interval = BASE_REQUEST_INTERVAL_MS;
+  lastRequestTime = 0;
+  consecutiveSuccesses = 0;
+  constructor(readonly cooldownKey: string, readonly maxInterval: number) {}
+}
+const generalLane = new RequestLane("tidal", MAX_REQUEST_INTERVAL_MS);
+const searchLane = new RequestLane("tidal:search", MAX_SEARCH_INTERVAL_MS);
+const laneOf = (url: string) => url.startsWith(`${TIDAL_API_BASE_V2}/search?`) ? searchLane : generalLane;
+
 const recentRequests: { timestamp: number; was429: boolean }[] = [];
 
 const REQUEST_MAX_CONCURRENT = 3;      // Bounded concurrency (python-tidal: 2)
@@ -243,7 +254,7 @@ const requestQueue: Array<() => void> = [];
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // Track request timing for adaptive rate limiting
-function recordRequest(was429: boolean) {
+function recordRequest(lane: RequestLane, was429: boolean) {
   const now = Date.now();
   recentRequests.push({ timestamp: now, was429 });
 
@@ -254,27 +265,21 @@ function recordRequest(was429: boolean) {
 
   if (was429) {
     // Got rate limited - increase interval
-    consecutiveSuccesses = 0;
-    const oldInterval = currentRequestInterval;
-    currentRequestInterval = Math.min(
-      currentRequestInterval * BACKOFF_MULTIPLIER,
-      MAX_REQUEST_INTERVAL_MS
-    );
-    if (currentRequestInterval > oldInterval) {
-      console.log(`[TidalAPI] Rate limit hit - increasing request interval: ${oldInterval}ms → ${Math.round(currentRequestInterval)}ms`);
+    lane.consecutiveSuccesses = 0;
+    const oldInterval = lane.interval;
+    lane.interval = Math.min(lane.interval * BACKOFF_MULTIPLIER, lane.maxInterval);
+    if (lane.interval > oldInterval) {
+      console.log(`[TidalAPI] Rate limit hit - increasing ${lane.cooldownKey} interval: ${Math.round(oldInterval)}ms → ${Math.round(lane.interval)}ms`);
     }
   } else {
     // Success - gradually recover
-    consecutiveSuccesses++;
-    if (consecutiveSuccesses >= REQUESTS_BEFORE_RECOVERY && currentRequestInterval > MIN_REQUEST_INTERVAL_MS) {
-      const oldInterval = currentRequestInterval;
-      currentRequestInterval = Math.max(
-        currentRequestInterval * RECOVERY_RATE,
-        MIN_REQUEST_INTERVAL_MS
-      );
+    lane.consecutiveSuccesses++;
+    if (lane.consecutiveSuccesses >= REQUESTS_BEFORE_RECOVERY && lane.interval > MIN_REQUEST_INTERVAL_MS) {
+      const oldInterval = lane.interval;
+      lane.interval = Math.max(lane.interval * RECOVERY_RATE, MIN_REQUEST_INTERVAL_MS);
       // Only log when there's a meaningful change
-      if (oldInterval - currentRequestInterval > 10) {
-        console.log(`[TidalAPI] Stable requests - decreasing interval: ${Math.round(oldInterval)}ms → ${Math.round(currentRequestInterval)}ms`);
+      if (oldInterval - lane.interval > 10) {
+        console.log(`[TidalAPI] Stable requests - decreasing ${lane.cooldownKey} interval: ${Math.round(oldInterval)}ms → ${Math.round(lane.interval)}ms`);
       }
     }
   }
@@ -284,43 +289,35 @@ function recordRequest(was429: boolean) {
 export function getRateLimitMetrics() {
   const recent429s = recentRequests.filter(r => r.was429).length;
   const total = recentRequests.length;
+  const rateLimitUntil = providerRequestState().retryAt(generalLane.cooldownKey);
   return {
-    currentIntervalMs: Math.round(currentRequestInterval),
-    consecutiveSuccesses,
+    currentIntervalMs: Math.round(generalLane.interval),
+    consecutiveSuccesses: generalLane.consecutiveSuccesses,
     recent429Rate: total > 0 ? (recent429s / total * 100).toFixed(1) + '%' : '0%',
     rateLimitUntil: rateLimitUntil > Date.now() ? new Date(rateLimitUntil).toISOString() : null
   };
 }
 
 // Wait for both rate limit and minimum request interval
-async function waitForRequestSlot(context: string) {
-  const now = Date.now();
-  const sharedRetryAt = providerRequestState().retryAt("tidal");
-  const effectiveRateLimitUntil = Math.max(rateLimitUntil, sharedRetryAt);
-
-  // Wait for any active rate limit window
-  if (now < effectiveRateLimitUntil) {
-    const waitMs = effectiveRateLimitUntil - now;
+async function waitForRequestSlot(lane: RequestLane, context: string) {
+  // Another request may be refused while this one waits.
+  for (let waitMs; (waitMs = providerRequestState().retryAt(lane.cooldownKey) - Date.now()) > 0;) {
     console.warn(`[TidalAPI] Rate limit active, waiting ${Math.ceil(waitMs)}ms before ${context}`);
     await sleep(waitMs);
   }
 
-  // Enforce minimum interval between requests (proactive throttling)
-  const timeSinceLastRequest = Date.now() - lastRequestTime;
-  if (timeSinceLastRequest < currentRequestInterval) {
-    const waitMs = currentRequestInterval - timeSinceLastRequest;
-    // Only log if waiting more than 1 second
-    if (waitMs > 1000) {
-      console.log(`[TidalAPI] Pacing requests, waiting ${Math.ceil(waitMs)}ms before ${context}`);
-    }
-    await sleep(waitMs);
+  // Take the next free moment at once, so requests that wait together do not leave together.
+  const now = Date.now();
+  lane.lastRequestTime = Math.max(now, lane.lastRequestTime + lane.interval);
+  const waitMs = lane.lastRequestTime - now;
+  if (waitMs > 1000) {
+    console.log(`[TidalAPI] Pacing requests, waiting ${Math.ceil(waitMs)}ms before ${context}`);
   }
-
-  lastRequestTime = Date.now();
+  if (waitMs > 0) await sleep(waitMs);
 }
 
-async function acquireRequestSlot(context: string) {
-  await waitForRequestSlot(context);
+async function acquireRequestSlot(lane: RequestLane, context: string) {
+  await waitForRequestSlot(lane, context);
   await new Promise<void>((resolve) => {
     const tryAcquire = () => {
       if (activeRequests < REQUEST_MAX_CONCURRENT) {
@@ -375,10 +372,11 @@ async function tidalFetchWithRetry(
   context: string,
   maxRetries: number = RETRY_MAX_ATTEMPTS
 ): Promise<Response> {
+  const lane = laneOf(url);
   let lastResponse: Response | null = null;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    await acquireRequestSlot(context);
+    await acquireRequestSlot(lane, context);
     let response: Response;
     try {
       try {
@@ -417,7 +415,7 @@ async function tidalFetchWithRetry(
     const isServerError = response.status >= 500 && response.status < 600;
 
     // Track this request for adaptive rate limiting
-    recordRequest(isRateLimit);
+    recordRequest(lane, isRateLimit);
 
     if (isRateLimit) {
       const retryAfterMs = parseRetryAfterMs(response);
@@ -427,8 +425,7 @@ async function tidalFetchWithRetry(
       const willRetry = attempt < maxRetries;
       const deadline = Date.now() + waitMs;
 
-      rateLimitUntil = Math.max(rateLimitUntil, deadline);
-      providerRequestState().defer("tidal", deadline);
+      providerRequestState().defer(lane.cooldownKey, deadline);
       console.warn(`[TidalAPI] 429 Too Many Requests for ${context} - ${willRetry ? `retry ${attempt}/${maxRetries} in ${Math.ceil(waitMs)}ms` : `giving up after ${maxRetries} attempts`}`);
 
       if (willRetry) {
@@ -649,7 +646,6 @@ async function parseTidalJsonResponse(response: Response): Promise<unknown> {
     if (response.status === 429) {
       const retryAfterMs = parseRetryAfterMs(response);
       const deadline = Date.now() + (retryAfterMs ?? RATE_LIMIT_MIN_WAIT_MS);
-      providerRequestState().defer("tidal", deadline);
       const error = new ProviderRateLimitError("tidal", deadline);
       (error as any).status = 429;
       throw error;

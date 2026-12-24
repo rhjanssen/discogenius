@@ -48,38 +48,27 @@ export function buildProviderReleaseGroupMatches(
     );
 }
 
-export function getLinkedProviderArtistId(artistMbid: string, providerId: string): string | null {
-    const row = db.prepare("SELECT links FROM ArtistMetadata WHERE mbid = ? LIMIT 1")
-        .get(artistMbid) as { links?: string | null } | undefined;
-    if (!row?.links) {
-        return null;
-    }
+const ARTIST_PAGE_URLS: Record<string, RegExp> = {
+    "apple-music": /^https?:\/\/(?:music|itunes)\.apple\.com\/.*(?:\/|id)(\d+)(?:[/?#]|$)/i,
+    deezer: /^https?:\/\/(?:www\.)?deezer\.com\/(?:[a-z]{2}\/)?artist\/(\d+)/i,
+    tidal: /^https?:\/\/(?:listen\.)?tidal\.com\/(?:browse\/)?artist\/(\d+)/i,
+    "youtube-music": /^https?:\/\/music\.youtube\.com\/channel\/([\w-]+)/i,
+};
 
-    try {
-        const parsed = JSON.parse(row.links);
-        const linkType = providerId === "apple-music" ? "apple" : providerId;
-        const links = Array.isArray(parsed) ? parsed : [];
-        for (const link of links) {
-            if (String(link?.type || "").trim().toLowerCase() !== linkType) {
-                continue;
-            }
-            const target = String(link?.target || "").trim();
-            const match = providerId === "apple-music"
-                ? target.match(/(?:artist\/[^/]+\/|artist\/|id)(\d+)(?:[/?#]|$)/i)
-                : target.match(/artist\/(\d+)(?:[/?#]|$)/i);
-            if (match?.[1]) {
-                return match[1];
-            }
-        }
-    } catch {
-        // Ignore malformed cached metadata and fall back to verified search.
-    }
-
-    return null;
+/** The artist pages on a service that MusicBrainz links to. */
+export function getLinkedProviderArtistIds(artistMbid: string, providerId: string): string[] {
+    const pageUrl = ARTIST_PAGE_URLS[providerId];
+    if (!pageUrl) return [];
+    const targets = db.prepare(`
+        SELECT json_extract(link.value, '$.target')
+        FROM ArtistMetadata artist, json_each(artist.links) link
+        WHERE artist.mbid = ? AND json_valid(artist.links)
+    `).pluck().all(artistMbid) as Array<string | null>;
+    return [...new Set(targets.flatMap((target) => target?.match(pageUrl)?.[1] ?? []))];
 }
 
 export function storeProviderArtistMatch(
-    provider: StreamingProvider,
+    provider: Pick<StreamingProvider, "id">,
     artistMbid: string,
     artist: ProviderArtist,
     status: "verified" | "probable",

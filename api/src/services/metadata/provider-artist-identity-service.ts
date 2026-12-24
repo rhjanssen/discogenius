@@ -237,6 +237,8 @@ function normalizeAlbumTitleForOverlap(title: string): string {
   );
 }
 
+type CandidateAlbums = Partial<Omit<LidarrArtist, "Albums">> & { Albums?: Array<Partial<NonNullable<LidarrArtist["Albums"]>[number]>> };
+
 /**
  * The provider artist's album titles that appear in a MusicBrainz candidate's
  * release-group list, deduped by normalized title. Name evidence can't
@@ -246,7 +248,7 @@ function normalizeAlbumTitleForOverlap(title: string): string {
  * already embed each candidate's release groups. Returns the matched
  * candidate-side titles so callers can show the evidence to a human.
  */
-export function intersectDiscographyTitles(providerAlbumTitles: string[], candidate: LidarrArtist): { matched: string[]; sampled: number } {
+export function intersectDiscographyTitles(providerAlbumTitles: string[], candidate: CandidateAlbums): { matched: string[]; sampled: number } {
   const providerTitles = new Set(
     providerAlbumTitles
       .map(normalizeAlbumTitleForOverlap)
@@ -268,7 +270,7 @@ export function intersectDiscographyTitles(providerAlbumTitles: string[], candid
   return { matched, sampled: providerTitles.size };
 }
 
-export function scoreDiscographyOverlap(providerAlbumTitles: string[], candidate: LidarrArtist): { matched: number; sampled: number } {
+export function scoreDiscographyOverlap(providerAlbumTitles: string[], candidate: CandidateAlbums): { matched: number; sampled: number } {
   const { matched, sampled } = intersectDiscographyTitles(providerAlbumTitles, candidate);
   return { matched: matched.length, sampled };
 }

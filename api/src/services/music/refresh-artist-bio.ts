@@ -3,10 +3,10 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { streamingProviderManager } from "../providers/index.js";
 import { firstProviderEditorialText } from "../providers/provider-editorial-text.js";
 import type { RefreshOptions } from "./scan-types.js";
-import { getLinkedProviderArtistId, storeProviderArtistMatch } from "./refresh-artist-match.js";
+import { getLinkedProviderArtistIds, storeProviderArtistMatch } from "./refresh-artist-match.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { normalizeMatchText } from "./refresh-artist-support.js";
-import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
+import { ProviderArtistIdentityService, normalizeProviderArtist, scoreDiscographyOverlap } from "../metadata/provider-artist-identity-service.js";
 import type { StreamingProvider } from "../providers/streaming-provider.js";
 
 export function artistCatalogFingerprint(artistMbid: string | null): string | null {
@@ -22,19 +22,70 @@ export function artistCatalogFingerprint(artistMbid: string | null): string | nu
     return JSON.stringify({ artist: artist?.content_hash || null, releaseGroups });
 }
 
-export async function resolveProviderArtistId(
-    provider: StreamingProvider,
+type ArtistPageProvider = Pick<StreamingProvider, "id" | "name" | "search" | "getArtistAlbums" | "listArtistReleaseOffers">;
+
+const SETTLED_METHOD = "artist-page-comparison";
+const MAX_SAME_NAME_ARTISTS = 3;
+
+/** How many of the artist's albums these pages of a service have. */
+async function countSharedAlbums(provider: ArtistPageProvider, providerArtistIds: string[], artistMbid: string): Promise<number> {
+    const titles: string[] = [];
+    for (const id of providerArtistIds) {
+        const albums = await (provider.listArtistReleaseOffers?.(id) ?? provider.getArtistAlbums(id));
+        titles.push(...albums.map((album) => album.title));
+    }
+    const own = db.prepare("SELECT title AS Title FROM Albums WHERE artist_mbid = ?").all(artistMbid) as Array<{ Title: string }>;
+    return scoreDiscographyOverlap(titles, { Albums: own }).matched;
+}
+
+async function findArtistByName(provider: ArtistPageProvider, artistName: string, artistMbid: string): Promise<string | null> {
+    const { artists = [] } = await provider.search(artistName, { types: ["artists"], limit: 8 });
+    const normalizedName = normalizeMatchText(artistName);
+    const sameName = artists.filter((artist) => normalizeMatchText(artist.name) === normalizedName).slice(0, MAX_SAME_NAME_ARTISTS);
+    let mostShared = 0;
+    let selected = sameName[0] ?? artists[0];
+    for (const artist of sameName) {
+        const shared = await countSharedAlbums(provider, [artist.providerId], artistMbid);
+        if (shared > mostShared) {
+            mostShared = shared;
+            selected = artist;
+        }
+    }
+    if (!selected?.providerId) return null;
+
+    // The albums say more than the name, by which another artist may have this page already.
+    const resolution = mostShared > 0
+        ? { mbid: artistMbid, status: "probable" }
+        : await ProviderArtistIdentityService.resolve(provider.id, normalizeProviderArtist(selected));
+    if (resolution.mbid !== artistMbid) {
+        console.warn(
+            `[RefreshArtistService] Skipping ${provider.name} artist "${selected.name}" (${selected.providerId}) for ${artistName}: ` +
+            `provider identity resolved to ${resolution.mbid || resolution.status}, expected ${artistMbid}.`,
+        );
+        return null;
+    }
+    await withSqliteWriteGate(() => storeProviderArtistMatch(provider, artistMbid, selected, resolution.status === "verified" ? "verified" : "probable"), "refresh-artist:identity");
+    return selected.providerId;
+}
+
+/**
+ * The pages of an artist on a service, the best first. A name is no proof: Van
+ * Morrison was a namesake with two albums. Where MusicBrainz links to another
+ * page than the one found by name, the page with most of our albums stays;
+ * the links are not always right either.
+ */
+export async function resolveProviderArtistIds(
+    provider: ArtistPageProvider,
     artistId: string,
     artistMbid: string | null,
-): Promise<string | null> {
+): Promise<string[]> {
     if (!artistMbid) {
-        return artistId;
+        return [artistId];
     }
 
-    // ProviderItems carries no artist_mbid shadow column: the provider -> canonical
-    // artist link is the accepted ProviderArtistMatches edge.
-    const cached = db.prepare(`
-        SELECT CAST(item.provider_id AS TEXT) AS provider_id
+    const accepted = db.prepare(`
+        SELECT artist_match.id, CAST(item.provider_id AS TEXT) AS provider_id,
+               artist_match.decision_source, artist_match.method
         FROM ProviderItems item
         JOIN ProviderArtistMatches artist_match
           ON artist_match.provider_artist_item_id = item.id
@@ -48,80 +99,46 @@ export async function resolveProviderArtistId(
           CASE artist_match.decision_source WHEN 'manual' THEN 0 ELSE 1 END,
           artist_match.confidence DESC,
           item.updated_at DESC
-        LIMIT 1
-    `).get(provider.id, artistMbid) as { provider_id?: string | number | null } | undefined;
-    if (cached?.provider_id != null) {
-        return String(cached.provider_id);
-    }
+    `).all(provider.id, artistMbid) as Array<{ id: number; provider_id: string; decision_source: string; method: string }>;
+    const acceptedIds = accepted.map((match) => match.provider_id);
+    const linkedIds = getLinkedProviderArtistIds(artistMbid, provider.id);
 
-    const linkedProviderArtistId = getLinkedProviderArtistId(artistMbid, provider.id);
-    if (linkedProviderArtistId) {
-        return linkedProviderArtistId;
+    if (accepted.some((match) => match.method === SETTLED_METHOD)) {
+        return acceptedIds;
     }
-
-    const localArtist = db.prepare("SELECT name FROM ArtistMetadata WHERE id = ? OR mbid = ? LIMIT 1")
-        .get(artistId, artistMbid) as { name?: string | null } | undefined;
-    const artistName = String(localArtist?.name || "").trim();
-    if (!artistName) {
-        return null;
+    const chosenByUser = accepted.some((match) => match.decision_source === "manual");
+    if (acceptedIds.length === 0 || chosenByUser || acceptedIds.some((id) => linkedIds.includes(id))) {
+        const known = [...new Set([...acceptedIds, ...linkedIds])];
+        if (known.length > 0) return known;
+    } else if (linkedIds.length === 0) {
+        return acceptedIds;
     }
 
     try {
-        const results = await provider.search(artistName, { types: ["artists"], limit: 8 });
-        const artists = Array.isArray(results.artists) ? results.artists : [];
-        const normalizedName = normalizeMatchText(artistName);
-        const exact = artists.find((artist) => normalizeMatchText(artist.name) === normalizedName);
-        const selected = exact || artists[0] || null;
-        if (!selected?.providerId) {
-            return null;
+        if (acceptedIds.length > 0) {
+            const inLinked = await countSharedAlbums(provider, linkedIds, artistMbid);
+            const inAccepted = await countSharedAlbums(provider, acceptedIds, artistMbid);
+            if (inLinked === 0 && inAccepted === 0) return acceptedIds;
+            const useLinked = inLinked >= inAccepted;
+            await withSqliteWriteGate(() => db.prepare(`
+                UPDATE ProviderArtistMatches
+                SET match_state = ?, method = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id IN (SELECT value FROM json_each(?))
+            `).run(
+                useLinked ? "rejected" : "accepted",
+                useLinked ? "superseded" : SETTLED_METHOD,
+                JSON.stringify(accepted.map((match) => match.id)),
+            ), "refresh-artist:identity");
+            return useLinked ? linkedIds : acceptedIds;
         }
 
-        const resolution = await ProviderArtistIdentityService.resolve(provider.id, normalizeProviderArtist(selected));
-        if (resolution.mbid !== artistMbid) {
-            console.warn(
-                `[RefreshArtistService] Skipping ${provider.name} artist "${selected.name}" (${selected.providerId}) for ${artistName}: ` +
-                `provider identity resolved to ${resolution.mbid || resolution.status}, expected ${artistMbid}.`,
-            );
-            return null;
-        }
-
-        await withSqliteWriteGate(() => storeProviderArtistMatch(provider, artistMbid, selected, resolution.status === "verified" ? "verified" : "probable"), "refresh-artist:identity");
-        return selected.providerId;
+        const artistName = (db.prepare("SELECT name FROM ArtistMetadata WHERE mbid = ?").pluck().get(artistMbid) as string | undefined)?.trim();
+        const found = artistName ? await findArtistByName(provider, artistName, artistMbid) : null;
+        return found ? [found] : [];
     } catch (error) {
-        console.warn(`[RefreshArtistService] Failed to resolve ${provider.name} artist for ${artistName} (${artistMbid}):`, error);
-        return null;
+        console.warn(`[RefreshArtistService] Failed to resolve ${provider.name} artist for ${artistMbid}:`, error);
+        return acceptedIds;
     }
-}
-
-export async function resolveProviderArtistIds(
-    provider: StreamingProvider,
-    artistId: string,
-    artistMbid: string | null,
-): Promise<string[]> {
-    const primary = await resolveProviderArtistId(provider, artistId, artistMbid);
-    if (!artistMbid) {
-        return primary ? [primary] : [];
-    }
-
-    const linked = db.prepare(`
-        SELECT DISTINCT CAST(item.provider_id AS TEXT) AS provider_id
-        FROM ProviderItems item
-        JOIN ProviderArtistMatches artist_match
-          ON artist_match.provider_artist_item_id = item.id
-         AND artist_match.match_state = 'accepted'
-        JOIN ArtistMetadata canonical_artist
-          ON canonical_artist.id = artist_match.artist_id
-        WHERE item.provider = ?
-          AND item.entity_type = 'artist'
-          AND canonical_artist.mbid = ?
-    `).all(provider.id, artistMbid) as Array<{ provider_id: string | number }>;
-
-    const ids = new Set<string>();
-    if (primary) ids.add(String(primary));
-    for (const row of linked) {
-        if (row.provider_id != null) ids.add(String(row.provider_id));
-    }
-    return [...ids];
 }
 
 /**

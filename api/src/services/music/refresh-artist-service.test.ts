@@ -31,7 +31,6 @@ beforeEach(() => {
   dbModule.db.prepare("DELETE FROM Albums").run();
   dbModule.db.prepare("DELETE FROM ArtistMetadata").run();
   dbModule.db.prepare("UPDATE Libraries SET enabled = CASE WHEN name = 'Stereo' THEN 1 ELSE 0 END").run();
-  (refreshServiceModule.RefreshArtistService as any).collaborationNegativeMissAt?.clear();
 });
 
 after(() => {
@@ -1302,7 +1301,7 @@ test("RefreshArtist provider video lookup retries after 429 and succeeds when Vi
   } as any;
 
   await (refreshServiceModule.RefreshArtistService as any)
-    .refreshProviderVideosForMatchedArtist(provider, "test-artist-id", artistId, {});
+    .refreshProviderVideosForMatchedArtist(provider, ["test-artist-id"], artistId, {});
 
   assert.equal(videoAttempts, 4, "video fetch retried past 3 immediate 429s and succeeded");
 
@@ -1715,6 +1714,18 @@ test("RefreshArtist fetches artist's own catalog before collaboration searches, 
       true,
     );
     assert.equal(collabSearchCount, 1, "unmatched collaboration is not re-searched within negative-miss TTL");
+
+    const refreshAfterDays = async (days: number, releaseDate: string) => {
+      dbModule.db.prepare("UPDATE Albums SET first_release_date = ? WHERE mbid = ?").run(releaseDate, rgMbid);
+      dbModule.db.prepare("UPDATE ProviderSearchMisses SET searched_at = datetime('now', ?)").run(`-${days} days`);
+      await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    };
+    await refreshAfterDays(30, "2001-01-01");
+    assert.equal(collabSearchCount, 1, "an old album is not searched again after a month");
+    await refreshAfterDays(61, "2001-01-01");
+    assert.equal(collabSearchCount, 2, "but it is after two months");
+    await refreshAfterDays(8, new Date().toISOString().slice(0, 10));
+    assert.equal(collabSearchCount, 3, "a new album is searched again after a week");
   } finally {
     manager.getAllStreamingProviders = originalGetAll;
   }

@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **An artist gets the right page on every streaming service.** The first artist with the same name was used, so Van Morrison and Sam Smith were a namesake with two albums, and all their other albums had to be found one by one. The page that MusicBrainz links to now goes first, and where pages differ, the one with most of the artist's albums stays. A page that you linked yourself always counts too.
+- **Searching TIDAL no longer holds up the rest.** TIDAL allows far fewer searches than other requests. Every refused search also stopped all downloads and track lists for half a minute; now only searching waits. A search for an album that a service does not have is remembered, also after a restart: a week for a new album, two months for an old one.
 - **The queue stays quick while a lot is downloading.** Every change in the queue started a new count while the previous one was still running, so on a slow disk they piled up. There is now one running and at most one waiting.
 - **A sign-in no longer reads the whole download queue.** Every time a service accepted the login, all waiting downloads were read to see whether one was held for it. With thousands of them that took up to a minute and a half on a hard disk.
 - **Lyrics are found faster, and for more tracks.** Looking for lyrics on another edition read every track of the artist. It now looks at the same recording and at songs with the same title, also when that edition is a compilation of various artists.

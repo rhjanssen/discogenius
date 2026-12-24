@@ -228,3 +228,28 @@ test("a hanging TIDAL lyrics request is aborted by its own timeout and not retri
     assert.equal(lyricsCalls, 1, "a timed-out lyrics request is not retried");
   });
 });
+
+test("a refused search does not hold up other requests", async () => {
+  resetTidalRefreshBackoffForTests();
+  writeToken({ access_token: "valid", refresh_token: "r", expires_at: future(), refreshed_at: Date.now() });
+  let searches = 0;
+  await withFetch((url) => {
+    const session = sessionResponse(url);
+    if (session) return session;
+    if (url.includes("/v2/search")) {
+      searches += 1;
+      return searches === 1
+        ? new Response("", { status: 429, headers: { "Retry-After": "2" } })
+        : json(200, {});
+    }
+    return json(404, { status: 404 });
+  }, async () => {
+    const search = tidal.searchTidal("Bastille", "albums", 5);
+    while (searches === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const start = Date.now();
+    assert.equal(await new TidalProvider().getLyrics("42"), null);
+    assert.ok(Date.now() - start < 1_500, "another request goes on while searching waits");
+    await search;
+    assert.equal(searches, 2, "the search is asked again after its wait");
+  });
+});

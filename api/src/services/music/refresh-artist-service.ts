@@ -32,7 +32,7 @@ import {
 } from "../metadata/provider-release-group-matcher.js";
 import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "../providers/index.js";
-import type { StreamingProvider, ProviderAlbum } from "../providers/streaming-provider.js";
+import type { StreamingProvider, ProviderAlbum, ProviderVideo } from "../providers/streaming-provider.js";
 import { ProviderRateLimitError, providerRequestState } from "../providers/provider-request-state.js";
 import { ProviderOfferReleaseLinkService } from "../metadata/provider-offer-release-link-service.js";
 import { isUntrustedTidalCatalogVideoQuality } from "../providers/tidal/tidal-quality.js";
@@ -78,7 +78,6 @@ import {
 import {
     artistCatalogFingerprint,
     refreshArtistBiography,
-    resolveProviderArtistId,
     resolveProviderArtistIds,
 } from "./refresh-artist-bio.js";
 import {
@@ -102,6 +101,8 @@ import { yieldToEventLoop } from "../commands/command-context.js";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const COLLABORATION_NEGATIVE_MISS_TTL_MS = 7 * DAY_MS;
+/** A service that lacks an album of more than a year old rarely gets it. */
+export const OLD_ALBUM_NEGATIVE_MISS_TTL_MS = 60 * DAY_MS;
 export const MAX_COLLABORATION_SEARCHES_PER_REFRESH = 50;
 
 function isWidePlaylistSearchReleaseGroup(
@@ -162,8 +163,6 @@ export function createMatchingYield(): () => Promise<void> {
 }
 
 export class RefreshArtistService {
-    private static readonly collaborationNegativeMissAt = new Map<string, number>();
-
     private static getArtistMusicBrainzId(artistId: string): string | null {
         const identity = loadArtistMetadataIdentity(artistId);
         return identity?.mbid ? String(identity.mbid) : null;
@@ -573,19 +572,6 @@ export class RefreshArtistService {
         throw new Error(`Failed ${context.action} on ${providerName} after rate limit retries`);
     }
 
-    private static isCollaborationNegativeMissFresh(providerId: string, releaseGroupMbid: string): boolean {
-        const key = `${providerId}:${releaseGroupMbid}`;
-        const missedAt = this.collaborationNegativeMissAt.get(key);
-        if (missedAt === undefined) {
-            return false;
-        }
-        if (Date.now() - missedAt < COLLABORATION_NEGATIVE_MISS_TTL_MS) {
-            return true;
-        }
-        this.collaborationNegativeMissAt.delete(key);
-        return false;
-    }
-
     private static async searchCanonicalCollaborationOffers(
         provider: StreamingProvider,
         artistMbid: string | null,
@@ -610,6 +596,7 @@ export class RefreshArtistService {
 
         const rawTargets = db.prepare(`
             SELECT DISTINCT
+                rg.id,
                 rg.mbid,
                 rg.artist_mbid,
                 rg.title,
@@ -646,7 +633,11 @@ export class RefreshArtistService {
                      AND provider_item.entity_type = 'release'
                     WHERE edition.release_group_mbid = rg.mbid
                       AND provider_item.provider = ?
-                ) AS last_match_attempt_at
+                ) AS last_match_attempt_at,
+                (
+                    SELECT miss.searched_at FROM ProviderSearchMisses miss
+                    WHERE miss.release_group_id = rg.id AND miss.provider = ?
+                ) AS last_miss_at
             FROM Albums rg
             LEFT JOIN ArtistMetadata owner ON owner.mbid = rg.artist_mbid
             WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
@@ -669,6 +660,7 @@ export class RefreshArtistService {
             ORDER BY COALESCE(rg.first_release_date, '') DESC, rg.mbid ASC
         `).all(
             provider.id,
+            provider.id,
             artistMbid,
             includeCredited ? 1 : 0,
             artistMbid,
@@ -677,6 +669,7 @@ export class RefreshArtistService {
             forceUpdate ? 1 : 0,
             provider.id,
         ) as Array<{
+            id: number;
             mbid: string;
             artist_mbid: string;
             title: string;
@@ -688,6 +681,7 @@ export class RefreshArtistService {
             preferred_track_count?: number | null;
             preferred_volume_count?: number | null;
             last_match_attempt_at?: string | null;
+            last_miss_at?: string | null;
         }>;
 
         const now = Date.now();
@@ -711,7 +705,10 @@ export class RefreshArtistService {
             if (forceUpdate) {
                 return true;
             }
-            if (this.isCollaborationNegativeMissFresh(provider.id, target.mbid)) {
+            const lastMissMs = this.normalizeTimestampMs(target.last_miss_at);
+            const releasedMs = Date.parse(target.first_release_date || "");
+            const missTtlMs = now - releasedMs > 365 * DAY_MS ? OLD_ALBUM_NEGATIVE_MISS_TTL_MS : COLLABORATION_NEGATIVE_MISS_TTL_MS;
+            if (lastMissMs !== null && now - lastMissMs < missTtlMs) {
                 return false;
             }
             const lastAttemptMs = this.normalizeTimestampMs(target.last_match_attempt_at);
@@ -810,11 +807,11 @@ export class RefreshArtistService {
                     );
                 }
             }
-            const missKey = `${provider.id}:${target.mbid}`;
-            if (matchedTarget) {
-                this.collaborationNegativeMissAt.delete(missKey);
-            } else if (!hadSearchError) {
-                this.collaborationNegativeMissAt.set(missKey, Date.now());
+            if (!matchedTarget && !hadSearchError) {
+                await withSqliteWriteGate(() => db.prepare(`
+                    INSERT INTO ProviderSearchMisses (provider, release_group_id) VALUES (?, ?)
+                    ON CONFLICT (release_group_id, provider) DO UPDATE SET searched_at = CURRENT_TIMESTAMP
+                `).run(provider.id, target.id), "refresh-artist:search-miss");
             }
         }
 
@@ -1827,7 +1824,7 @@ export class RefreshArtistService {
             if (shouldRefreshArtistVideos && providerArtistIds.length > 0 && !isCoreVideoCatalogProvider(provider.id)) {
                 try {
                     reportPhase(`${provider.name}: fetching videos`);
-                    await this.refreshProviderVideosForMatchedArtist(provider, providerArtistIds[0], artistId, options);
+                    await this.refreshProviderVideosForMatchedArtist(provider, providerArtistIds, artistId, options);
                 } catch (err) {
                     console.warn(`[RefreshArtistService] Non-fatal error fetching videos on ${provider.name} for ${artistId}:`, err);
                 }
@@ -2014,12 +2011,12 @@ export class RefreshArtistService {
         }
 
         await Promise.all(providers.map(async (provider) => {
-            const providerArtistId = await resolveProviderArtistId(provider, artistId, artistMbid);
-            if (!providerArtistId) {
+            const providerArtistIds = await resolveProviderArtistIds(provider, artistId, artistMbid);
+            if (providerArtistIds.length === 0) {
                 return;
             }
             try {
-                await this.refreshProviderVideosForMatchedArtist(provider, providerArtistId, artistId, options);
+                await this.refreshProviderVideosForMatchedArtist(provider, providerArtistIds, artistId, options);
             } catch (err) {
                 console.warn(`[RefreshArtistService] Non-fatal error fetching videos on ${provider.name} for ${artistId}:`, err);
             }
@@ -2038,7 +2035,7 @@ export class RefreshArtistService {
 
     private static async refreshProviderVideosForMatchedArtist(
         provider: StreamingProvider,
-        providerArtistId: string | number,
+        providerArtistIds: string[],
         artistId: string,
         options: RefreshOptions,
     ): Promise<void> {
@@ -2047,10 +2044,15 @@ export class RefreshArtistService {
         }
 
         try {
-            const videos = (await this.retryOnRateLimit(
-                () => provider.getArtistVideos!(providerArtistId),
-                { provider, action: `fetch artist videos for ${providerArtistId}`, options },
-            ) || [])
+            const videosById = new Map<string, ProviderVideo>();
+            for (const providerArtistId of providerArtistIds) {
+                const listed = await this.retryOnRateLimit(
+                    () => provider.getArtistVideos!(providerArtistId),
+                    { provider, action: `fetch artist videos for ${providerArtistId}`, options },
+                ) || [];
+                for (const video of listed) videosById.set(String(video.providerId), video);
+            }
+            const videos = [...videosById.values()]
                 .map((video) => ({
                     ...providerVideoToOfferRow(video, artistId),
                     provider: provider.id,
