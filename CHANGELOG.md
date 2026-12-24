@@ -12,7 +12,7 @@ All notable changes to this project are documented in this file.
 
 - **YouTube videos above 1080p.** They came in at 1080p with 128 kbps audio, whatever "Highest quality" said. Now up to 2160p, with audio at 256 kbps when your account has Premium.
 - **A video asked for while music videos are off.** The app downloaded it completely and then threw it away without a word. It now says at once that music videos have to be turned on first.
-- **Adding a YouTube video by hand.** It failed with "Request contains an invalid argument", because the artist of the video got lost.
+- **Adding a video by hand.** For YouTube it failed with "Request contains an invalid argument", because the artist got lost. For every service the video was then stored without its artist, so importing the download failed; and when the artist's number at the service was also a number in your own database, the video went to that other artist.
 - **YouTube Music in the best quality your account has.** With a Premium account music now comes in at 256 kbps (Opus) instead of 128 kbps, in about half the time. The old way also failed on some songs with "Did not get any data blocks", and one such song failed the whole album.
 - **System status and the download queue read far less from disk.** Status went through every artist a streaming service ever mentioned, and the first page of the queue through the whole queue. On a busy hard disk that took up to a minute. In a test with a copy of a large library: status from 8.7 to 0.01 seconds, the queue from 2.9 to 0.2.
 - **The queue and status keep answering while Discogenius looks up what "Remove unmonitored files" would remove.** On a large library on a hard disk that takes minutes, and in 2.36.0 the queue could wait up to 40 seconds for it.
