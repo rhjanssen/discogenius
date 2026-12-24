@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.36.0] - Unreleased
+## [2.36.0] - 2026-12-24
 
 2.34.0 and 2.35.0 were not published; this version contains them. Their rules for "the same song" took some different recordings for one, so do not run them with "Remove unmonitored files" on.
 
@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file.
 - **A large library on a hard disk is usable again.** Refreshing an artist asked the database to read every album a service offers, an album page read every music video, the Wanted list read the whole download queue fifty times, and looking for missing downloads read every plan once per artist. Each now starts at the artist or album it is about. On a copy of a library with 1,100 artists an album page went from 1.3 s to 0.02 s and finding the missing albums of an artist from 15 s to 0.1 s, both from memory; from a hard disk the difference is larger.
 - **Sorting by popularity.** Nearly every artist and album had popularity 0, so the first page of the library was in a random order: Adele below The Canton Spirituals. Popularity is now the number of people who play an artist or album on ListenBrainz, updated every day. For this ListenBrainz receives the MusicBrainz ids of the artists you follow and their albums. Switch it off under Settings > Metadata Source.
 - **A service that is not signed in** holds its downloads until you sign in again. For TIDAL and Apple Music every waiting album used to fail, one after the other; those are retried after you sign in.
+- **Fresh releases on Discover** start with the best-known artists. ListenBrainz has no listen counts for albums this new, so the list was in order of date and alphabet.
 - **Unmapped files on a phone** fit the screen; the table no longer scrolls sideways.
 - The preview of "Remove unmonitored files" no longer holds up the rest of the app.
 
