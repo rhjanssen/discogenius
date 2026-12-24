@@ -199,6 +199,12 @@ function resetTracksForImport(tracks?: QueueItemContract["tracks"]): QueueItemCo
   }));
 }
 
+/** What the download brings in, as the album page shows it. The service's album can also have other formats. */
+function resolvePlanQuality(acquisitionPlanId: number | null | undefined): string | null {
+  if (!acquisitionPlanId) return null;
+  return (db.prepare(`SELECT ${planHeadlineQualitySql("?")} AS quality`).get(acquisitionPlanId) as { quality: string | null }).quality;
+}
+
 function resolveCanonicalAlbumMetadata(input: {
   releaseGroupMbid?: string | null;
   providerId?: string | null;
@@ -221,24 +227,16 @@ function resolveCanonicalAlbumMetadata(input: {
       COALESCE(canonical_credit.credited_name, artist.name) AS artist_name,
       provider_item.provider AS selected_provider,
       provider_item.provider_id AS selected_provider_id,
-      -- The queue badge is the same badge the album page shows, so it has to be
-      -- the same expression. Reading provider_quality_label raw is what put
-      -- "dolby-atmos,lossless,lossy-stereo,LOSSLESS" on a queued Atmos album:
-      -- a provider's advertised trait list is not a quality tag, and the shared
-      -- display SQL is the thing that knows to render Atmos as DOLBY_ATMOS.
-      COALESCE(
-        ${planHeadlineQualitySql("?")},
-        (
-          SELECT ${variantDisplayQualitySql("variant")}
-          FROM ProviderItemAudioVariants variant
-          WHERE variant.provider_item_id = provider_item.id
-            AND LOWER(CAST(variant.availability AS TEXT))
-                NOT IN ('0', 'false', 'unavailable', 'no', '')
-          ORDER BY
-            ${variantTierRankSql("variant")},
-            variant.id
-          LIMIT 1
-        )
+      (
+        SELECT ${variantDisplayQualitySql("variant")}
+        FROM ProviderItemAudioVariants variant
+        WHERE variant.provider_item_id = provider_item.id
+          AND LOWER(CAST(variant.availability AS TEXT))
+              NOT IN ('0', 'false', 'unavailable', 'no', '')
+        ORDER BY
+          ${variantTierRankSql("variant")},
+          variant.id
+        LIMIT 1
       ) AS selected_quality,
       provider_artist.title AS provider_artist_name,
       provider_item.title AS provider_title,
@@ -287,8 +285,7 @@ function resolveCanonicalAlbumMetadata(input: {
       release_match.id
     LIMIT 1
   `).get(
-    // The headline-quality expression, the plan_source join and the lookup.
-    acquisitionPlanId,
+    // The plan_source join and the lookup.
     acquisitionPlanId,
     acquisitionPlanId,
     provider,
@@ -1143,7 +1140,8 @@ export class DownloadQueueQueryService {
       ?? job.payload?.albumTitle
       ?? (job.payload?.resolved as Record<string, unknown> | undefined)?.albumTitle,
     );
-    let quality = getOptionalString(job.payload?.quality);
+    const acquisitionPlanId = getOptionalNumber(job.payload?.acquisitionPlanId);
+    let quality = getOptionalString(job.payload?.quality) ?? resolvePlanQuality(acquisitionPlanId);
     const slot = getOptionalString(job.payload?.slot)
       ?? getOptionalString(job.payload?.librarySlot)
       ?? null;
@@ -1160,7 +1158,7 @@ export class DownloadQueueQueryService {
       releaseGroupMbid: albumId,
       providerId,
       provider: getOptionalString(job.payload?.provider),
-      acquisitionPlanId: getOptionalNumber(job.payload?.acquisitionPlanId),
+      acquisitionPlanId,
     });
     const providerItemMetadata = (!hasDisplayBasics || !cover) ? resolveProviderItemMetadata({
       contentType,

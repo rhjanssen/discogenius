@@ -169,6 +169,26 @@ test("a spatial plan headlines as its actual spatial format", () => {
   assert.equal(headline(2), "SONY_360RA");
 });
 
+test("a queued Atmos album shows Atmos when the service has the album in stereo too", async () => {
+  const { DownloadQueueQueryService } = await import("../download/download-queue-query-service.js");
+  reset();
+  seedPlan(1, ["spatial"], "atmos");
+  db.exec(`
+    INSERT INTO ProviderItemAudioVariants (id, provider_item_id, variant_key, quality_class, provider_quality_label, availability)
+      VALUES (90, 901, 'stereo:lossless', 'lossless', 'LOSSLESS', 'available');
+    INSERT INTO DownloadQueue (
+      ref_key, media_kind, command_name, plan_id, edition_id, provider, provider_id,
+      album_id, title, artist, slot, payload, queue_order
+    ) VALUES ('album:rg-quality:spatial', 'album', 'DownloadAlbum', 1, 101, 'tidal', 'tidal-album-1',
+      'rg-quality', 'Quality Album', 'Quality Artist', 'spatial', '{"acquisitionPlanId":1}', 0);
+  `);
+
+  assert.deepEqual(
+    (await DownloadQueueQueryService.getQueueAsync({ limit: 10 })).items.map((item) => item.quality),
+    ["DOLBY_ATMOS"],
+  );
+});
+
 test("a stereo plan is unaffected by an unrelated spatial variant on the same provider item", () => {
   reset();
   seedPlan(1, Array(4).fill("lossless") as Tier[]);
