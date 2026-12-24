@@ -1166,14 +1166,12 @@ class ApiClient {
     albumId?: string;
     editionId?: number | string;
     releaseMbid?: string;
-    limit?: number;
   }) {
     const queryParams = new URLSearchParams();
     if (params?.artistId) queryParams.set('artistId', params.artistId);
     if (params?.albumId) queryParams.set('albumId', params.albumId);
     if (params?.editionId) queryParams.set('editionId', String(params.editionId));
     if (params?.releaseMbid) queryParams.set('releaseMbid', params.releaseMbid);
-    if (params?.limit) queryParams.set('limit', params.limit.toString());
     const query = queryParams.toString();
     return this.request(`/retag${query ? `?${query}` : ''}`);
   }

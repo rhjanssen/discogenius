@@ -80,7 +80,7 @@ export function useFileActions(target: FileActionTarget, onDeleted: () => unknow
   });
 
   const previewRetag = () => run("retag", "Tag preview failed", async () => {
-    const response = await api.getRetagPreview({ ...scope, limit: 1000 }) as { items: RetagPreviewItem[] };
+    const response = await api.getRetagPreview(scope) as { items: RetagPreviewItem[] };
     setRetagItems(response.items);
     setOpenDialog("retag");
   });

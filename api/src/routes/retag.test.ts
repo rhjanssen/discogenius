@@ -166,11 +166,23 @@ test("an unscoped rename preview is rejected instead of walking the whole librar
   assert.match(String(res.body.detail), /library-wide rename preview/i);
 });
 
-test("an artist-scoped retag status is rejected instead of blocking the event loop", async () => {
-  const res = createMockResponse();
-  await getGetHandler("/status", retagRouter)({ query: { artistId: "6123" } }, res);
-  assert.equal(res.statusCode, 400);
-  assert.match(String(res.body.detail), /library retag preview/i);
+test("the retag preview lists every file of the artist, and needs a scope", async () => {
+  const get = async (query: Record<string, string>) => {
+    const res = createMockResponse();
+    await getGetHandler("/", retagRouter)({ query }, res);
+    return res;
+  };
+  assert.equal((await get({})).statusCode, 400);
+
+  const { getConfigSection, updateConfig } = await import("../services/config/config.js");
+  updateConfig("metadata", { ...getConfigSection("metadata"), write_audio_tags_policy: "all_files" });
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (9001, 'preview-artist', 'Preview Artist')").run();
+  const add = dbModule.db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, file_path, relative_path, library_root, filename, extension, file_type, library_slot, canonical_recording_mbid)
+    VALUES (9001, @path, @name, @root, @name, 'flac', 'track', 'stereo', 'recording-' || @name)
+  `);
+  for (let index = 0; index < 250; index += 1) add.run({ path: path.join(tempDir, `gone-${index}.flac`), name: `gone-${index}.flac`, root: tempDir });
+  assert.equal((await get({ artistId: "preview-artist" })).body.items.length, 250);
 });
 
 test("library rename command status is returned for preview and apply", async () => {

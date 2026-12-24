@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Rename and Retag show every file that needs a change.** The preview of an artist looked at its newest 500 files and only then left out the ones that were fine, so an artist with thousands of files could seem in order. For tags in the library it stopped at 200.
 - **YouTube videos above 1080p.** They came in at 1080p with 128 kbps audio, whatever "Highest quality" said. Now up to 2160p, with audio at 256 kbps when your account has Premium.
 - **Covers load without holding up the app.** Looking for a cover on a busy hard disk takes a tenth of a second, and the whole app waited for each one. On a real server a page of 48 covers took 6 to 9 seconds in which nothing else was answered. Covers are now read side by side in the background, in 1 to 2 seconds. A cover your browser has seen before appears at once.
 - **Importing music videos.** Every downloaded music video was put in the library and then counted as failed, without tags.
