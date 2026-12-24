@@ -47,3 +47,30 @@ test("a video that is added by hand gets the artist of the service, not the arti
     [{ title: "Pompeii", artist_mbid: BASTILLE }],
   );
 });
+
+test("a single track is looked up at any service, unless its download plan already names everything", async () => {
+  const { streamingProviderManager } = await import("../providers/index.js");
+  const { RefreshArtistService } = await import("./refresh-artist-service.js");
+  const { RefreshAlbumService } = await import("./refresh-album-service.js");
+  const { ensureMetadataReady } = await import("../download/download-metadata.js");
+  const asked: string[] = [];
+  streamingProviderManager.registerStreamingProvider({
+    id: "seed-track-test", name: "Seed Track Test", capabilities: {},
+    getTrack: async (id: string) => {
+      asked.push(`track ${id}`);
+      return { providerId: id, title: "Pompeii", artist: { providerId: "27", name: "Bastille" }, album: { providerId: "55", title: "Bad Blood" }, raw: { id } };
+    },
+  } as any);
+  const original = { artist: RefreshArtistService.refreshProviderArtist, album: RefreshAlbumService.refreshMetadata };
+  RefreshArtistService.refreshProviderArtist = async (id) => { asked.push(`artist ${id}`); return "1"; };
+  (RefreshAlbumService as any).refreshMetadata = async (id: string) => { asked.push(`album ${id}`); };
+  try {
+    await ensureMetadataReady("700", "track", { provider: "seed-track-test", acquisitionPlanId: 5 } as any);
+    assert.deepEqual(asked, []);
+    await ensureMetadataReady("700", "track", { provider: "seed-track-test" } as any);
+    assert.deepEqual(asked, ["track 700", "artist 27", "album 55"]);
+  } finally {
+    RefreshArtistService.refreshProviderArtist = original.artist;
+    RefreshAlbumService.refreshMetadata = original.album;
+  }
+});
