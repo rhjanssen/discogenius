@@ -659,19 +659,15 @@ export function createCurrentDomainSchema(db: Database.Database): void {
     CREATE INDEX idx_track_credits_artist ON TrackArtistCredits(artist_id, track_id);
     CREATE INDEX idx_recording_credits_artist ON RecordingArtistCredits(artist_id, recording_id);
 
-    CREATE INDEX idx_provider_items_type ON ProviderItems(provider, entity_type, provider_id);
     CREATE INDEX idx_provider_items_upc ON ProviderItems(provider, upc) WHERE upc IS NOT NULL;
     CREATE INDEX idx_provider_items_isrc ON ProviderItems(provider, isrc) WHERE isrc IS NOT NULL;
-    CREATE INDEX idx_provider_release_members_release ON ProviderEditionMembers(provider_edition_item_id, medium_position, position);
     CREATE INDEX idx_provider_release_members_member ON ProviderEditionMembers(member_item_id, provider_edition_item_id);
     CREATE INDEX idx_provider_item_credits_artist ON ProviderItemCredits(artist_item_id, item_id);
-    CREATE INDEX idx_provider_audio_variants_item ON ProviderItemAudioVariants(provider_item_id, availability);
     CREATE INDEX idx_provider_artist_matches_provider ON ProviderArtistMatches(provider_artist_item_id, match_state);
     CREATE INDEX idx_provider_artist_matches_artist ON ProviderArtistMatches(artist_id, match_state);
     CREATE INDEX idx_provider_release_matches_provider ON ProviderEditionMatches(provider_edition_item_id, match_state, relation);
     CREATE INDEX idx_provider_release_matches_release ON ProviderEditionMatches(edition_id, match_state, relation);
     CREATE INDEX idx_provider_track_matches_member ON ProviderTrackMatches(provider_edition_member_id, match_state);
-    CREATE INDEX idx_provider_track_matches_item ON ProviderTrackMatches(provider_track_item_id, match_state);
     CREATE INDEX idx_provider_track_matches_release_match ON ProviderTrackMatches(provider_edition_match_id, match_state);
     CREATE INDEX idx_provider_track_matches_track ON ProviderTrackMatches(track_id, match_state);
     CREATE INDEX idx_provider_track_matches_recording ON ProviderTrackMatches(recording_id, match_state);
@@ -697,10 +693,8 @@ export function createCurrentDomainSchema(db: Database.Database): void {
       ON LibraryVideos(video_recording_id, library_id);
     CREATE INDEX idx_library_videos_inline_track
       ON LibraryVideos(inline_track_id) WHERE placement_mode = 'inline';
-    CREATE INDEX idx_library_releases_library ON LibraryEditions(library_id, edition_id);
     CREATE INDEX idx_library_release_scopes_artist ON LibraryEditionScopes(library_artist_id, scope_type, library_edition_id);
     CREATE INDEX idx_acquisition_sources_plan ON AcquisitionPlanSources(plan_id, sort_order);
-    CREATE INDEX idx_acquisition_tracks_plan ON AcquisitionPlanTracks(plan_id, track_id);
     CREATE INDEX idx_acquisition_tracks_source ON AcquisitionPlanTracks(source_id, track_id);
     CREATE INDEX idx_acquisition_tracks_match ON AcquisitionPlanTracks(provider_track_match_id);
     CREATE INDEX idx_track_files_library_track ON TrackFiles(library_id, track_id);

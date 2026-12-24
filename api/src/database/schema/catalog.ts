@@ -12,7 +12,6 @@ export function createCatalogForeignKeyIndexes(db: Database.Database): void {
   db.exec("CREATE INDEX idx_artist_release_group_curation_artist_metadata_id ON ArtistReleaseGroupCuration(source_artist_metadata_id, included)");
   db.exec("CREATE INDEX idx_artist_release_group_curation_release_group_id ON ArtistReleaseGroupCuration(release_group_id)");
   db.exec("CREATE INDEX idx_artist_release_group_curation_source_release_group_id ON ArtistReleaseGroupCuration(source_artist_mbid, included, release_group_id)");
-  db.exec("CREATE INDEX idx_tracks_album_release_mbid ON Tracks(album_edition_id, mbid)");
   db.exec("CREATE INDEX idx_tracks_recording_release ON Tracks(recording_id, album_edition_id)");
   db.exec("CREATE INDEX idx_tracks_album_release_position ON Tracks(album_edition_id, medium_position, position)");
   db.exec("CREATE INDEX idx_recordings_library_popularity ON Recordings(COALESCE(popularity, 0) DESC, id ASC)");
@@ -596,14 +595,10 @@ export function createCatalogSchema(db: Database.Database): void {
       END;
     END;
 
-    CREATE INDEX idx_provider_release_members_release
-      ON ProviderEditionMembers(provider_edition_item_id, medium_position, position);
     CREATE INDEX idx_provider_release_members_member
       ON ProviderEditionMembers(member_item_id, provider_edition_item_id);
     CREATE INDEX idx_provider_item_credits_artist
       ON ProviderItemCredits(artist_item_id, item_id);
-    CREATE INDEX idx_provider_audio_variants_item
-      ON ProviderItemAudioVariants(provider_item_id, availability);
     CREATE INDEX idx_provider_artist_matches_provider
       ON ProviderArtistMatches(provider_artist_item_id, match_state);
     CREATE INDEX idx_provider_artist_matches_artist
@@ -614,8 +609,6 @@ export function createCatalogSchema(db: Database.Database): void {
       ON ProviderEditionMatches(edition_id, match_state, relation);
     CREATE INDEX idx_provider_track_matches_member
       ON ProviderTrackMatches(provider_edition_member_id, match_state);
-    CREATE INDEX idx_provider_track_matches_item
-      ON ProviderTrackMatches(provider_track_item_id, match_state);
     CREATE INDEX idx_provider_track_matches_release_match
       ON ProviderTrackMatches(provider_edition_match_id, match_state);
     CREATE INDEX idx_provider_track_matches_track
@@ -725,7 +718,6 @@ export function createCatalogSchema(db: Database.Database): void {
   // Tracks already has UNIQUE(release_mbid, medium_position, position) and both
   // covering indexes below lead with album_edition_id, so no single-column
   // idx_tracks_album_release_id / idx_mb_tracks_release_position is created.
-  db.exec("CREATE INDEX idx_provider_items_type ON ProviderItems(provider, entity_type, provider_id)");
   db.exec("CREATE INDEX idx_provider_items_upc ON ProviderItems(provider, upc) WHERE upc IS NOT NULL");
   db.exec("CREATE INDEX idx_provider_items_isrc ON ProviderItems(provider, isrc) WHERE isrc IS NOT NULL");
   // The download-queue list resolves each item's metadata by provider_id (N+1

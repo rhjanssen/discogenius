@@ -425,10 +425,30 @@ test("fresh TrackFiles schema keeps covering canonical indexes without redundant
   assert.equal(indexes.includes("idx_track_files_canonical_recording"), false);
 });
 
+test("no index repeats the start of another one: every write pays for it", () => {
+  const db = dbModule.db;
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all() as string[];
+  const repeated = tables.flatMap((table) => {
+    const indexes = (db.pragma(`index_list(${table})`) as Array<{ name: string; partial: number; origin: string; unique: number }>)
+      .filter((index) => !index.partial)
+      .map((index) => ({
+        ...index,
+        columns: (db.pragma(`index_xinfo(${index.name})`) as Array<{ key: number; name: string | null; desc: number; coll: string }>)
+          .filter((column) => column.key)
+          .map((column) => column.name && `${column.name} ${column.coll}`),
+      }));
+    return indexes
+      .filter((index) => index.origin === "c" && index.columns.every(Boolean) && indexes.some((other) => other !== index
+        && (!index.unique || other.unique)
+        && index.columns.every((column, position) => other.columns[position] === column)))
+      .map((index) => `${table}: ${index.name}`);
+  });
+  assert.deepEqual(repeated, []);
+});
+
 test("fresh Tracks schema avoids indexes covered by canonical composite keys", () => {
   const indexes = tableIndexes("Tracks");
 
-  assert.ok(indexes.includes("idx_tracks_album_release_mbid"));
   assert.ok(indexes.includes("idx_tracks_album_release_position"));
   assert.ok(indexes.includes("idx_tracks_recording_release"));
   assert.equal(indexes.includes("idx_tracks_recording_id"), false);

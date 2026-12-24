@@ -534,6 +534,9 @@ const RETIRED_INDEXES = [
   "idx_commands_status_priority", "idx_commands_queue_order", "idx_commands_worker_id",
   "idx_download_queue_command_id", "idx_provider_items_entity_title",
   "idx_recordings_artist_mbid",
+  "idx_provider_items_type", "idx_provider_release_members_release", "idx_track_files_path",
+  "idx_provider_audio_variants_item", "idx_provider_track_matches_item", "idx_tracks_album_release_mbid",
+  "idx_library_releases_library", "idx_acquisition_tracks_plan", "idx_download_queue_album_id",
 ];
 
 /**
@@ -964,7 +967,6 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
 
   // Library file indexes
   schemaDb.exec(`CREATE INDEX idx_track_files_needs_rename ON TrackFiles(needs_rename)`);
-  schemaDb.exec(`CREATE UNIQUE INDEX idx_track_files_path ON TrackFiles(file_path)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_artist ON TrackFiles(canonical_artist_mbid)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_release_group ON TrackFiles(canonical_release_group_mbid, library_slot)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_release ON TrackFiles(canonical_release_mbid)`);
