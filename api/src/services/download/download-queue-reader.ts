@@ -26,6 +26,8 @@ export interface WaitQueueJoinedRow {
   command_name: string;
   plan_id: number | null;
   edition_id: number | null;
+  edition_title: string | null;
+  edition_disambiguation: string | null;
   provider: string | null;
   provider_id: string | null;
   artist_id: string | null;
@@ -79,14 +81,23 @@ export function decodeQueueCursor(raw?: string | null): QueueCursor | null {
   }
 }
 
-const WAIT_QUEUE_LIST_SQL = `
+/** The plan is the one a waiting download will use when it starts: curation may have
+ * replaced the plan it was queued with. */
+export const WAIT_QUEUE_LIST_SQL = `
   SELECT
     dq.id,
     dq.ref_key,
     dq.media_kind,
     dq.command_name,
-    dq.plan_id,
+    COALESCE((
+      SELECT selected.id FROM SelectedAcquisitionPlans selected
+      WHERE selected.library_id = dq.library_id
+        AND selected.edition_id = dq.edition_id
+        AND selected.provider = dq.provider
+    ), dq.plan_id) AS plan_id,
     dq.edition_id,
+    edition.title AS edition_title,
+    edition.disambiguation AS edition_disambiguation,
     dq.provider,
     dq.provider_id,
     dq.artist_id,
@@ -109,6 +120,7 @@ const WAIT_QUEUE_LIST_SQL = `
     c.updated_at AS command_updated_at
   FROM DownloadQueue dq
   LEFT JOIN commands c ON c.id = dq.command_id
+  LEFT JOIN AlbumEditions edition ON edition.id = dq.edition_id
 `;
 
 function normalizeStatusFilter(status?: string): "all" | "queued" | "started" | "empty" {
@@ -142,7 +154,7 @@ function buildFilterClauses(params: QueuePageQuery): { sql: string; bindParams: 
   };
 }
 
-function attachStartedCommandPayloads(database: Database.Database, rows: WaitQueueJoinedRow[]): void {
+export function attachStartedCommandPayloads(database: Database.Database, rows: WaitQueueJoinedRow[]): void {
   const commandIds = [...new Set(
     rows
       .filter((row) => row.command_status === "started" && row.command_id != null)
