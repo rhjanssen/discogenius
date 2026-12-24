@@ -140,3 +140,9 @@ test("a track that exists in spatial audio only goes to the spatial library, or 
   assert.match(refused.body.message, /No enabled library keeps spatial music/);
   assert.deepEqual(waiting(), []);
 });
+
+test("a video is not downloaded while music videos are turned off", async () => {
+  const response = await requestTrack({ type: "video", provider: "tidal", providerId: "5001" });
+  assert.equal(response.statusCode, 409);
+  assert.match(response.body.message, /Turn on music videos/);
+});

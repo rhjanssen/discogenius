@@ -1,3 +1,4 @@
+import { getEnabledDownloadLibrarySlots } from "../../services/download/download-library-slots.js";
 import { CommandTrigger } from "../../services/commands/command-trigger.js";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import express, { Request, Response, Router } from 'express';
@@ -144,6 +145,13 @@ router.post('/', async (req: Request, res: Response) => {
         resolvedSlot = offer.slot;
         resolvedQuality = resolvedQuality ?? offer.quality;
       }
+    }
+
+    if (contentType === 'video' && !getEnabledDownloadLibrarySlots().video) {
+      return res.status(409).json({
+        error: 'music videos turned off',
+        message: 'Turn on music videos in the settings first.',
+      });
     }
 
     // A selected UI offer is an explicit (provider, providerId) pair and must
