@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - **One folder for stereo, Dolby Atmos and music videos.** Give two or all three libraries the same folder under Settings, Media management. A Dolby Atmos file is then called `01 - Song [Dolby Atmos].m4a` and stands next to `01 - Song.flac`, each with its own lyrics. The libraries stay separate in the app, so you can go back to separate folders at any time: choose them, and rename the library. Covers and `.nfo` files are then copied, so that each folder has its own. Before, a scan of the library stopped when two libraries had the same folder.
+- **A wide background in the artist folder.** `fanart.jpg` is saved next to `folder.jpg`, where Jellyfin and Kodi
+  look for it. The setting "Pictures in artist folders" covers both.
 
 ### Fixed
 
