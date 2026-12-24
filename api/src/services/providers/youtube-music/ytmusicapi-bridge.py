@@ -369,8 +369,12 @@ def artist_entries(items: Iterable[Any]) -> list[dict[str, Any]]:
     return result
 
 
+# On the home page: a playlist, one by YouTube Music, and a mix made for this listener.
+HOME_PLAYLIST_PREFIXES = ("PL", "RDCLAK", "RDTMAK")
+
+
 def list_discovery_playlists(api: YTMusic) -> list[dict[str, Any]]:
-    """Personalized home-feed playlists (Mixed for you / discovery rows)."""
+    """The playlists and mixes of the home feed."""
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
     try:
@@ -394,7 +398,7 @@ def list_discovery_playlists(api: YTMusic) -> list[dict[str, Any]]:
                 playlist_id = playlist_id[2:]
             if not playlist_id or playlist_id in seen:
                 continue
-            if not playlist_id.startswith("PL"):
+            if not playlist_id.startswith(HOME_PLAYLIST_PREFIXES):
                 continue
             seen.add(playlist_id)
             results.append({
@@ -402,15 +406,29 @@ def list_discovery_playlists(api: YTMusic) -> list[dict[str, Any]]:
                 "title": item.get("title") or section_title or "Discovery playlist",
                 "author": item.get("author") or item.get("artists"),
                 "thumbnails": item.get("thumbnails"),
+                "personal": playlist_id.startswith("RDTMAK"),
             })
     return results
+
+
+def summarize_liked_songs(api: YTMusic) -> dict[str, Any] | None:
+    try:
+        liked = api.get_liked_songs(limit=1)
+    except Exception:
+        return None
+    tracks = liked.get("tracks") or []
+    count = liked.get("trackCount")
+    return {
+        "count": len(tracks) if count is None else count,
+        "thumbnails": tracks[0].get("thumbnails") if tracks else None,
+    }
 
 
 def list_import_sources(api: YTMusic) -> dict[str, Any]:
     return {
         "libraryArtists": api.get_library_artists(limit=1000),
         "playlists": api.get_library_playlists(limit=1000),
-        "favoriteTracksAvailable": True,
+        "favorites": summarize_liked_songs(api),
         "discoveryPlaylists": list_discovery_playlists(api),
     }
 

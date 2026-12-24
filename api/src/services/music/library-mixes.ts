@@ -32,7 +32,7 @@ const DAY_MS = 86_400_000;
 const weekOf = (now: number) => Math.floor((now / DAY_MS + 3) / 7);
 
 /** An order that looks random, and is the same for a whole week. */
-export function weeklyOrder<Item>(items: Item[], list: string, idOf: (item: Item) => number, now = Date.now()): Item[] {
+export function weeklyOrder<Item>(items: Item[], list: string, idOf: (item: Item) => number | string, now = Date.now()): Item[] {
   const keyed = items.map((item) => ({ item, key: createHash("sha1").update(`${weekOf(now)}:${list}:${idOf(item)}`).digest("hex") }));
   return keyed.sort((a, b) => a.key < b.key ? -1 : 1).map(({ item }) => item);
 }

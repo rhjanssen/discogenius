@@ -2,7 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.40.1] - Unreleased
+## [2.41.0] - Unreleased
+
+### Added
+
+- **Popular this week and Discover weekly.** Two new playlists that you can follow. The first holds what ListenBrainz listeners play most, at most two tracks per artist. The second has one well-known song each of fifty artists near to the ones you follow, never of an artist you follow already.
+- **Play a playlist.** A playlist has a play button, and so does each of its tracks. Your own files play from your library; tracks you do not have come from the service. The page takes its colours from the cover, as the page of an album does.
+- **Popular playlists from Deezer**, next to those of TIDAL and Apple Music. The mixes that YouTube Music makes for you are shown too, and all playlists of a row on Apple Music's start page instead of only the first.
+
+### Changed
+
+- **Discover and Playlists are one page, at the top of the menu.** Playlists are no longer grouped by what each service calls them, but by what they are: the ones you follow, mixes from your library, made for you, yours at the services, and popular ones. Every card says which service has it. Popular tracks are new on the page, and artists have a picture. Missing and Unmapped files moved to the Library section.
+- **Favorite tracks have a cover and say how many there are.** A service where you have none is left out, instead of opening on an empty list.
 
 ### Fixed
 

@@ -29,6 +29,7 @@ import { syncTiddlSettings } from "./tiddl.js";
 import { downloadBackendRegistry } from "../../download/download-backend.js";
 import { TiddlBackend } from "./tiddl-backend.js";
 import { syncStoredTidalTokenToDownloaders } from "./tidal-auth.js";
+import { summarizeFavorites } from "../favorites-summary.js";
 import { ProviderAuthError } from "../provider-auth-error.js";
 import { providerNeedsReauth } from "../provider-auth-state.js";
 
@@ -205,6 +206,7 @@ export class TidalProvider implements StreamingProvider {
         label: "Favorite tracks",
         description: "Distinct artists from your liked tracks",
         requiresListSelection: false,
+        summary: await summarizeFavorites("TIDAL", tidal.getFavoriteTracksSummary),
       },
     ];
 
@@ -244,6 +246,7 @@ export class TidalProvider implements StreamingProvider {
             title: entry.title,
             subtitle: entry.subtitle,
             image: entry.image,
+            personal: entry.id.startsWith("mix:"),
           })),
         });
       }

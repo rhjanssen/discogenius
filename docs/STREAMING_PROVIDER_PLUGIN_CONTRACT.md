@@ -27,7 +27,7 @@ Every provider adapter must expose:
 - Import sources from the shared source categories:
   `library-artists`, `followed-artists`, `favorite-tracks`, `playlist`, `mix`.
   `getArtistsForImportSource` answers the two artist categories and
-  `getTracksForImportSource` the three with tracks. The Playlists page and
+  `getTracksForImportSource` the three with tracks. The Discover page and
   importing the artists of a playlist both use the tracks. A service without
   downloads can still offer these.
 - One or more download backends registered through `DownloadBackendRegistry`.

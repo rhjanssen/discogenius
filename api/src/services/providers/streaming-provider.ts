@@ -294,6 +294,8 @@ export interface ProviderImportSourceList {
   subtitle?: string | null;
   image?: string | null;
   itemCount?: number | null;
+  /** The service made this list for the user, from what they play. */
+  personal?: boolean;
 }
 
 export interface ProviderImportSource {
@@ -303,6 +305,13 @@ export interface ProviderImportSource {
   /** When true the UI must have the user pick one of `lists`; otherwise the category is the selection. */
   requiresListSelection: boolean;
   lists?: ProviderImportSourceList[];
+  /** For the favorite tracks, which are one list: how many there are, and the cover of the newest. */
+  summary?: ProviderListSummary | null;
+}
+
+export interface ProviderListSummary {
+  itemCount: number;
+  image: string | null;
 }
 
 export interface ProviderImportSelection {

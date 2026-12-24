@@ -62,7 +62,7 @@ describe("AppNavDrawer", () => {
 
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeTruthy();
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "Artists", "Albums", "Tracks", "Videos", "Discover", "Playlists", "Missing", "Unmapped files", "Queue", "History", "Tasks", "Backups", "Status", "Settings",
+      "Discover", "Artists", "Albums", "Tracks", "Videos", "Missing", "Unmapped files", "Queue", "History", "Tasks", "Backups", "Status", "Settings",
     ]);
   });
 
@@ -107,6 +107,7 @@ describe("AppNavDrawer", () => {
     expect(resolveActiveNav("/artist/123")).toBe("/");
     expect(resolveActiveNav("/album/456")).toBe("/albums");
     expect(resolveActiveNav("/video/789")).toBe("/videos");
+    expect(resolveActiveNav("/playlists/tidal/mix/1")).toBe("/discover");
     expect(resolveActiveNav("/activity/history")).toBe("/activity/history");
     expect(resolveActiveNav("/nowhere")).toBe("");
   });
@@ -119,7 +120,7 @@ describe("AppNavRail", () => {
     expect(screen.getByRole("link", { name: "Albums" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Queue, 3 in queue" }).getAttribute("aria-current")).toBe("false");
     expect(screen.getByRole("link", { name: "Status, System health: unhealthy" })).toBeTruthy();
-    expect(screen.getAllByRole("link")).toHaveLength(14);
+    expect(screen.getAllByRole("link")).toHaveLength(13);
   });
 
   it("opens the clicked destination", () => {

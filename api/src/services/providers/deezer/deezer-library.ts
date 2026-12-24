@@ -5,6 +5,8 @@ import type {
   ProviderImportSourceList,
   ProviderTrack,
 } from "../streaming-provider.js";
+import { summarizeFavorites } from "../favorites-summary.js";
+import { deezerApiRequest, type DeezerPage } from "./deezer-api.js";
 import {
   createDeezerGwSession,
   deezerGwCall,
@@ -12,6 +14,9 @@ import {
   type DeezerGwSession,
 } from "./deezer-gw-api.js";
 
+const CHART_PLAYLISTS = 30;
+
+type DeezerChartPlaylist = { id: number; title: string; picture_big?: string; nb_tracks?: number };
 type GwTrack = Record<string, unknown>;
 type GwArtist = Record<string, unknown>;
 
@@ -129,6 +134,11 @@ async function fetchFavoriteTracks(session: DeezerGwSession, fetchImpl?: DeezerG
   return Array.isArray(tracksPage.data) ? tracksPage.data as GwTrack[] : [];
 }
 
+async function summarizeLovedTracks(session: DeezerGwSession, fetchImpl?: DeezerGwFetchLike) {
+  const tracks = await fetchFavoriteTracks(session, fetchImpl);
+  return { itemCount: tracks.length, image: deezerPictureUrl(tracks[0]?.ALB_PICTURE, "cover") };
+}
+
 async function fetchPlaylistTracks(
   session: DeezerGwSession,
   playlistId: string,
@@ -163,6 +173,7 @@ export async function getDeezerImportSources(fetchImpl?: DeezerGwFetchLike): Pro
       label: "Favorite tracks",
       description: "Distinct artists from your Deezer loved tracks",
       requiresListSelection: false,
+      summary: await summarizeFavorites("Deezer", () => summarizeLovedTracks(session, fetchImpl)),
     },
   ];
 
@@ -181,8 +192,25 @@ export async function getDeezerImportSources(fetchImpl?: DeezerGwFetchLike): Pro
     console.warn("[DeezerProvider] Failed to list user playlists for import:", error);
   }
 
-  // Deezer Flow is a continuous radio stream without a stable track list suitable
-  // for artist import, so we intentionally omit a discovery/mix import source.
+  // Deezer Flow is a radio stream without a stable track list. Their public chart
+  // of playlists is what Deezer has instead of a featured page.
+  try {
+    const { data = [] } = await deezerApiRequest<DeezerPage<DeezerChartPlaylist>>(`/chart/0/playlists?limit=${CHART_PLAYLISTS}`, fetchImpl);
+    sources.push({
+      category: "mix",
+      label: "Popular playlists",
+      description: "Artists from a playlist that is popular on Deezer",
+      requiresListSelection: true,
+      lists: data.map((playlist) => ({
+        id: String(playlist.id),
+        title: playlist.title,
+        image: playlist.picture_big ?? null,
+        itemCount: playlist.nb_tracks ?? null,
+      })),
+    });
+  } catch (error) {
+    console.warn("[DeezerProvider] Failed to list popular playlists:", error);
+  }
 
   return sources;
 }
@@ -204,7 +232,7 @@ export async function getDeezerTracksForImportSource(
   const session = await createDeezerGwSession(undefined, fetchImpl);
   const load = () => {
     if (selection.category === "favorite-tracks") return fetchFavoriteTracks(session, fetchImpl);
-    if (selection.category !== "playlist") throw new Error(`Deezer does not support import source: ${selection.category}`);
+    if (selection.category !== "playlist" && selection.category !== "mix") throw new Error(`Deezer does not support import source: ${selection.category}`);
     if (!selection.listId) throw new Error("A Deezer playlist must be selected");
     return fetchPlaylistTracks(session, selection.listId, fetchImpl);
   };

@@ -341,7 +341,7 @@ interface SearchBuckets {
 interface ImportSourcePayload {
   libraryArtists?: unknown[];
   playlists?: unknown[];
-  favoriteTracksAvailable?: boolean;
+  favorites?: unknown;
   discoveryPlaylists?: unknown[];
 }
 
@@ -508,6 +508,7 @@ export class YouTubeMusicCatalog {
         label: "Liked music",
         description: "Distinct artists from your liked YouTube Music tracks",
         requiresListSelection: false,
+        summary: payload.favorites ? { itemCount: numeric(record(payload.favorites).count) ?? 0, image: imageFrom(record(payload.favorites)) } : null,
       },
     ];
     const playlists = (payload.playlists || []).map((rawValue) => {
@@ -537,6 +538,7 @@ export class YouTubeMusicCatalog {
         subtitle: nullableText(raw.author, raw.description),
         image: imageFrom(raw),
         itemCount: numeric(raw.count ?? raw.trackCount),
+        personal: raw.personal === true,
       };
     }).filter((playlist) => playlist.id);
     if (discovery.length > 0) {

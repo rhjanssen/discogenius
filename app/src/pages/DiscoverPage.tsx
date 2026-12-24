@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
-import { Button, MessageBar, MessageBarBody, Text, Title2, makeStyles, tokens } from "@fluentui/react-components";
-import { MusicNote224Regular, PersonAdd24Filled, PersonAdd24Regular, bundleIcon } from "@fluentui/react-icons";
+import { Avatar, Button, MessageBar, MessageBarBody, Text, Title2, makeStyles, tokens } from "@fluentui/react-components";
+import { Heart24Regular, MusicNote224Regular, TextBulletListSquare24Regular } from "@fluentui/react-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import type { DiscoverAlbumContract, DiscoverArtistContract, SimilarArtistContract } from "@contracts/discover";
+import type { PlaylistContract, PlaylistKey, PlaylistShelfKind } from "@contracts/playlists";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { useGridStyles } from "@/components/cards/cardStyles";
+import { PlaylistTracks } from "@/components/PlaylistTracks";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { CardGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -16,40 +18,19 @@ import { api } from "@/services/api";
 import { getAlbumPath } from "@/utils/albumNavigation";
 import { dispatchActivityRefresh, dispatchLibraryUpdated } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
+import { getPlaylistPath } from "@/utils/playlistPath";
+import { providerArtworkThumbnailUrl } from "@/utils/providerArtworkThumbnail";
+import { formatSourceProviderLabel } from "@/utils/sourceProvider";
 
-const PersonAdd24 = bundleIcon(PersonAdd24Filled, PersonAdd24Regular);
 const DISCOVER_KEY = "discover";
+const POPULAR_TRACKS: PlaylistKey = { provider: "discogenius", category: "mix", listId: "popular-this-week" };
+const TRACKS_SHOWN = 10;
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalXXL, minWidth: 0 },
   section: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM, minWidth: 0 },
   muted: { color: tokens.colorNeutralForeground2 },
-  artists: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-    columnGap: tokens.spacingHorizontalXXL,
-    rowGap: tokens.spacingVerticalXS,
-    margin: 0,
-    padding: 0,
-    listStyleType: "none",
-  },
-  artist: {
-    display: "flex",
-    alignItems: "center",
-    gap: tokens.spacingHorizontalM,
-    minWidth: 0,
-    minHeight: "40px",
-  },
-  rank: { color: tokens.colorNeutralForeground3, width: "24px", textAlign: "right", flexShrink: 0 },
-  artistText: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column" },
-  artistName: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    color: tokens.colorNeutralForeground1,
-    textDecorationLine: "none",
-    ":hover": { textDecorationLine: "underline" },
-  },
+  heading: { display: "flex", alignItems: "end", justifyContent: "space-between", gap: tokens.spacingHorizontalM },
 });
 
 /** Refreshes the page's own marks and the rest of the app after a change. */
@@ -68,13 +49,16 @@ function useLibraryChange<Item extends { mbid: string }>(change: (item: Item) =>
   });
 }
 
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+function Section({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
   const styles = useStyles();
   return (
     <section className={styles.section} aria-label={title}>
-      <div>
-        <Title2 as="h2" block>{title}</Title2>
-        {description ? <Text className={styles.muted}>{description}</Text> : null}
+      <div className={styles.heading}>
+        <div>
+          <Title2 as="h2" block>{title}</Title2>
+          {description ? <Text className={styles.muted}>{description}</Text> : null}
+        </div>
+        {action}
       </div>
       {children}
     </section>
@@ -115,14 +99,15 @@ function AlbumRow({ title, description, albums }: AlbumRowProps) {
   );
 }
 
-type ArtistListProps = {
+type ArtistRowProps = {
   title: string;
   description: string;
   artists: Array<DiscoverArtistContract | SimilarArtistContract> | null | undefined;
 };
 
-function ArtistList({ title, description, artists }: ArtistListProps) {
-  const styles = useStyles();
+function ArtistRow({ title, description, artists }: ArtistRowProps) {
+  const gridStyles = useGridStyles();
+  const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
   const follow = useLibraryChange<DiscoverArtistContract>(
     (artist) => api.monitorArtist(artist.mbid, AUTOMATIC_ARTIST_LIBRARY_SCOPE, artist.name),
     (artist) => `${artist.name} is now monitored`,
@@ -130,27 +115,68 @@ function ArtistList({ title, description, artists }: ArtistListProps) {
   if (!artists?.length) return null;
   return (
     <Section title={title} description={description}>
-      <ol className={styles.artists}>
-        {artists.map((artist, index) => (
-          <li key={artist.mbid} className={styles.artist}>
-            {"similarTo" in artist ? null : <Text className={styles.rank}>{index + 1}</Text>}
-            <div className={styles.artistText}>
-              <Link to={`/artist/${artist.mbid}`} className={styles.artistName}>{artist.name}</Link>
-              {"similarTo" in artist ? <Text size={200} truncate wrap={false} className={styles.muted}>Like {artist.similarTo.join(" and ")}</Text> : null}
-            </div>
-            {artist.followed ? <Text size={200} className={styles.muted}>In your library</Text> : (
-              <Button
-                size="small"
-                appearance="subtle"
-                icon={<PersonAdd24 />}
-                aria-label={`Monitor ${artist.name}`}
-                disabledFocusable={follow.isPending && follow.variables.mbid === artist.mbid}
-                onClick={() => follow.mutate(artist)}
-              />
-            )}
-          </li>
+      <div ref={scrollRef} className={gridStyles.carousel}>
+        {artists.map((artist) => (
+          <MediaCard
+            key={artist.mbid}
+            to={`/artist/${artist.mbid}`}
+            imageUrl={`/media-cover/${artist.mbid}/poster-250.jpg`}
+            placeholder={<Avatar name={artist.name} size={96} />}
+            alt={artist.name}
+            title={artist.name}
+            subtitle={"similarTo" in artist ? `Like ${artist.similarTo.join(" and ")}` : artist.followed ? "In your library" : undefined}
+            monitored={artist.followed}
+            onMonitorToggle={artist.followed ? undefined : () => follow.mutate(artist)}
+          />
         ))}
-      </ol>
+      </div>
+    </Section>
+  );
+}
+
+type PlaylistRowProps = { title: string; description?: string; playlists: PlaylistContract[] | undefined };
+
+function PlaylistRow({ title, description, playlists }: PlaylistRowProps) {
+  const gridStyles = useGridStyles();
+  const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
+  if (!playlists?.length) return null;
+  return (
+    <Section title={title} description={description}>
+      <div ref={scrollRef} className={gridStyles.carousel}>
+        {playlists.map((playlist) => (
+          <MediaCard
+            key={getPlaylistPath(playlist)}
+            to={getPlaylistPath(playlist)}
+            imageUrl={providerArtworkThumbnailUrl(playlist.provider, playlist.image, 320) ?? null}
+            placeholder={playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />}
+            alt={playlist.title}
+            title={playlist.title}
+            subtitle={[
+              formatSourceProviderLabel(playlist.provider),
+              playlist.trackCount === null ? null : `${playlist.trackCount} ${playlist.trackCount === 1 ? "track" : "tracks"}`,
+            ].filter(Boolean).join(" · ")}
+          />
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+/** What everybody plays; left out when it cannot be read, as the page says so already. */
+function PopularTracks() {
+  const navigate = useNavigate();
+  const { data } = useQuery({
+    queryKey: ["playlists", POPULAR_TRACKS.provider, POPULAR_TRACKS.category, POPULAR_TRACKS.listId],
+    queryFn: () => api.getPlaylist(POPULAR_TRACKS),
+  });
+  if (!data?.tracks.length) return null;
+  return (
+    <Section
+      title="Popular tracks"
+      description="Most played this week on ListenBrainz."
+      action={<Button appearance="subtle" onClick={() => navigate(getPlaylistPath(POPULAR_TRACKS))}>Show all</Button>}
+    >
+      <PlaylistTracks playlist={data} limit={TRACKS_SHOWN} />
     </Section>
   );
 }
@@ -161,31 +187,53 @@ export default function DiscoverPage() {
   // The server keeps these lists; asking again picks up the switch in Settings at once.
   const popular = useQuery({ queryKey: [DISCOVER_KEY, "popular"], queryFn: () => api.getPopularMusic(), staleTime: 0 });
   const similar = useQuery({ queryKey: [DISCOVER_KEY, "similar-artists"], queryFn: () => api.getSimilarArtists(), staleTime: 0 });
+  const following = useQuery({ queryKey: ["playlists", "followed"], queryFn: () => api.getFollowedPlaylists() });
+  const available = useQuery({ queryKey: ["playlists", "available"], queryFn: () => api.getAvailablePlaylists() });
   const showSkeleton = useDelayedVisible(followed.isLoading || popular.isLoading);
+  const shelf = (kind: PlaylistShelfKind) => available.data?.shelves.find((candidate) => candidate.kind === kind)?.playlists;
+  const silentServices = available.data?.unavailable ?? [];
 
   const lists = popular.data;
   const popularFailed = popular.isError
     || (lists?.enabled && (lists.freshReleases === null || lists.albums === null || lists.artists === null)) || similar.isError || similar.data?.artists === null;
-  const isEmpty = [followed.data?.upcoming, followed.data?.recent, lists?.freshReleases, lists?.albums, lists?.artists, similar.data?.artists]
+  const isEmpty = [followed.data?.upcoming, followed.data?.recent, lists?.freshReleases, lists?.albums, lists?.artists, similar.data?.artists, following.data, available.data?.shelves]
     .every((list) => !list?.length);
-  const isLoading = followed.isLoading || popular.isLoading;
+  const isLoading = followed.isLoading || popular.isLoading || available.isLoading;
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Discover" description="New music from the artists you follow, and what others play." />
+      <PageHeader title="Discover" description="New music from the artists you follow, playlists, and what others play." />
       {followed.isError ? (
         <ErrorState title="New releases unavailable" error={followed.error} actions={<Button onClick={() => void followed.refetch()}>Retry</Button>} />
       ) : null}
+      {following.isError || available.isError ? (
+        <ErrorState
+          title="Playlists unavailable"
+          error={following.error ?? available.error}
+          actions={<Button onClick={() => { void following.refetch(); void available.refetch(); }}>Retry</Button>}
+        />
+      ) : null}
+      <PlaylistRow title="Playlists you follow" playlists={following.data} />
+      <PlaylistRow title="Mixes from your library" playlists={shelf("library")} />
+      <ArtistRow title="Artists you may like" description="Often played together with the artists you follow." artists={similar.data?.artists} />
       <AlbumRow title="New from your artists" albums={followed.data?.recent} />
       <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} />
+      <PlaylistRow title="Made for you" description="From what you play and follow." playlists={shelf("for-you")} />
+      {lists?.enabled ? <PopularTracks /> : null}
       <AlbumRow title="Fresh releases" description="Released in the last two weeks, best-known artists first." albums={lists?.freshReleases} />
       <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
-      <ArtistList title="Artists you may like" description="Often played together with the artists you follow." artists={similar.data?.artists} />
-      <ArtistList title="Popular artists" description="Most played this week on ListenBrainz." artists={lists?.artists} />
+      <ArtistRow title="Popular artists" description="Most played this week on ListenBrainz." artists={lists?.artists} />
+      <PlaylistRow title="Your playlists" description="From your accounts at the streaming services." playlists={shelf("own")} />
+      <PlaylistRow title="Popular playlists" description="Picked by the streaming services." playlists={shelf("featured")} />
       {isLoading && showSkeleton ? <CardGridSkeleton cards={6} /> : null}
       {popularFailed && !isEmpty ? (
         <MessageBar intent="warning">
           <MessageBarBody>ListenBrainz could not be reached, so some lists are missing. Discogenius tries again later.</MessageBarBody>
+        </MessageBar>
+      ) : null}
+      {silentServices.length ? (
+        <MessageBar intent="warning">
+          <MessageBarBody>{silentServices.join(" and ")} did not answer, so those playlists are missing.</MessageBarBody>
         </MessageBar>
       ) : null}
       {isEmpty && !isLoading && !followed.isError ? (
@@ -193,7 +241,7 @@ export default function DiscoverPage() {
           title="Nothing new yet"
           description={popularFailed
             ? "Your artists have no new releases, and ListenBrainz could not be reached for what others play."
-            : "Follow artists to see their new releases here."}
+            : "Follow artists or connect a streaming service to see new music here."}
           icon={<MusicNote224Regular />}
           actions={popularFailed ? <Button onClick={() => { void popular.refetch(); void similar.refetch(); }}>Retry</Button> : undefined}
         />

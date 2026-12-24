@@ -26,6 +26,9 @@ function gwOk(results: Record<string, unknown>) {
 }
 
 const fixtureFetch: DeezerGwFetchLike = async (url, init) => {
+  if (url.startsWith("https://api.deezer.com/chart/")) {
+    return { ok: true, status: 200, json: async () => ({ data: [{ id: 9911, title: "Hits of today", picture_big: "https://img.test/hits.jpg", nb_tracks: 60 }] }) };
+  }
   const method = new URL(url).searchParams.get("method") || "";
   const body = init?.body ? JSON.parse(init.body) as Record<string, unknown> : {};
 
@@ -94,9 +97,11 @@ const fixtureFetch: DeezerGwFetchLike = async (url, init) => {
   throw new Error(`Unexpected Deezer gw-light call: ${method}`);
 };
 
-test("Deezer import sources expose favorite artists, loved tracks and user playlists", async () => {
+test("Deezer import sources expose favorite artists, loved tracks, user playlists and what is popular", async () => {
   const sources = await getDeezerImportSources(fixtureFetch);
-  assert.deepEqual(sources.map((source) => source.category), ["followed-artists", "favorite-tracks", "playlist"]);
+  assert.deepEqual(sources.map((source) => source.category), ["followed-artists", "favorite-tracks", "playlist", "mix"]);
+  assert.equal(sources[1].summary?.itemCount, 1);
+  assert.deepEqual(sources[3].lists, [{ id: "9911", title: "Hits of today", image: "https://img.test/hits.jpg", itemCount: 60 }]);
   assert.equal(sources[2].lists?.[0]?.id, "9911");
   assert.match(String(sources[2].lists?.[0]?.image || ""), /cover-md5/);
 });
@@ -109,6 +114,7 @@ test("Deezer import reads favorite artists, loved tracks and the tracks of a pla
   const loved = await getDeezerTracksForImportSource({ category: "favorite-tracks" }, fixtureFetch);
   assert.deepEqual(loved.map((track) => [track.providerId, track.title, track.artist.name]), [["1001", "Pompeii", "Bastille"]]);
 
+  assert.equal((await getDeezerTracksForImportSource({ category: "mix", listId: "9911" }, fixtureFetch)).length, 1);
   const [track] = await getDeezerTracksForImportSource({ category: "playlist", listId: "9911" }, fixtureFetch);
   assert.deepEqual(
     [track.providerId, track.title, track.version, track.isrc, track.duration, track.album.providerId, track.album.title],

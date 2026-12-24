@@ -1,24 +1,29 @@
 import fs from "node:fs";
 import path from "node:path";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import type {
-  PlaylistCategory,
-  PlaylistContract,
-  PlaylistDetailContract,
-  PlaylistDownloadMode,
-  PlaylistKey,
-  PlaylistShelvesContract,
-  PlaylistTrackContract,
+import {
+  PLAYLIST_SHELVES,
+  type PlaylistCategory,
+  type PlaylistContract,
+  type PlaylistDetailContract,
+  type PlaylistDownloadMode,
+  type PlaylistKey,
+  type PlaylistShelfKind,
+  type PlaylistShelvesContract,
+  type PlaylistTrackContract,
 } from "../../contracts/playlists.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
+import { getConfigSection } from "../config/config.js";
 import { cleanFileName } from "../config/naming.js";
 import { runRead } from "../database/read-workers.js";
+import { mediaCoverProxyUrl } from "../metadata/media-cover-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
 import { recordingsCompatible } from "./coverage-identity.js";
+import { DISCOVER_PLAYLISTS } from "./discover-service.js";
 import { audioLibraries, findTrackOffer, queueTrackDownload } from "./track-download-service.js";
 
 const SHELVES_FRESH_FOR_MS = 10 * 60 * 1000;
@@ -72,64 +77,78 @@ function findFollowed({ provider, category, listId }: PlaylistKey): PlaylistRow 
     .get(provider, category, listId) as PlaylistRow | undefined;
 }
 
-type Shelf = { title: string; playlists: Array<Omit<PlaylistContract, "followed">> };
-const shelvesByProvider = new Map<string, { shelves: Shelf[]; staleAt: number }>();
+type OfferedPlaylist = Omit<PlaylistContract, "followed"> & { shelf: PlaylistShelfKind };
+const playlistsByProvider = new Map<string, { playlists: OfferedPlaylist[]; staleAt: number }>();
 
-async function ownShelves(): Promise<Shelf[]> {
-  const mixes = await runRead("libraryMixes");
-  if (!mixes.length) return [];
-  return [{
-    title: "Made from your library",
-    playlists: mixes.map((mix) => ({ ...mix, provider: OWN_PLAYLISTS.id, category: "mix", trackCount: null })),
-  }];
+/** A list that is still being made is left out, unless it is the one asked for. */
+async function ownPlaylists(asked?: string): Promise<OfferedPlaylist[]> {
+  const own = { provider: OWN_PLAYLISTS.id, category: "mix" } as const;
+  const mixes = (await runRead("libraryMixes")).map((mix): OfferedPlaylist => ({ ...own, ...mix, trackCount: null, shelf: "library" }));
+  if (!getConfigSection("metadata").enable_discovery) return mixes;
+  const discovered = await Promise.all(DISCOVER_PLAYLISTS.map(async ({ listId, title, shelf, read }): Promise<OfferedPlaylist[]> => {
+    const tracks = await read(listId === asked);
+    return tracks?.length
+      ? [{ ...own, listId, title, shelf, image: tracks.find(({ cover }) => cover)?.cover ?? null, trackCount: tracks.length }]
+      : [];
+  }));
+  return [...mixes, ...discovered.flat()];
 }
 
-async function providerShelves(provider: StreamingProvider): Promise<Shelf[]> {
-  const known = shelvesByProvider.get(provider.id);
-  if (known && known.staleAt > Date.now()) return known.shelves;
+/** The services serve their covers themselves; ours come from the library or from the Cover Art Archive. */
+const cardImage = ({ provider, image }: { provider: string; image: string | null }) =>
+  provider === OWN_PLAYLISTS.id ? mediaCoverProxyUrl(image) ?? image : image;
+
+async function providerPlaylists(provider: StreamingProvider): Promise<OfferedPlaylist[]> {
+  const known = playlistsByProvider.get(provider.id);
+  if (known && known.staleAt > Date.now()) return known.playlists;
   const sources = await provider.listImportSources?.() ?? [];
-  const shelves = sources.flatMap((source): Shelf[] => {
-    const { category, label } = source;
-    if (category !== "playlist" && category !== "mix" && category !== "favorite-tracks") return [];
-    const lists = category === "favorite-tracks" ? [{ id: FAVORITES_ID, title: label }] : source.lists ?? [];
-    return [{
-      title: category === "favorite-tracks" ? "Favorite tracks" : label,
-      playlists: lists.map((list) => ({
-        provider: provider.id,
-        category,
-        listId: list.id,
-        title: list.title,
-        image: list.image ?? null,
-        trackCount: list.itemCount ?? null,
-      })),
-    }];
+  const playlists = sources.flatMap(({ category, label, lists = [], summary }): OfferedPlaylist[] => {
+    if (category === "favorite-tracks") {
+      if (summary?.itemCount === 0) return [];
+      return [{
+        provider: provider.id, category, listId: FAVORITES_ID, title: label, shelf: "own",
+        image: summary?.image ?? null, trackCount: summary?.itemCount ?? null,
+      }];
+    }
+    if (category !== "playlist" && category !== "mix") return [];
+    return lists.map((list) => ({
+      provider: provider.id,
+      category,
+      listId: list.id,
+      title: list.title,
+      image: list.image ?? null,
+      trackCount: list.itemCount ?? null,
+      shelf: category === "playlist" ? "own" : list.personal ? "for-you" : "featured",
+    }));
   });
-  shelvesByProvider.set(provider.id, { shelves, staleAt: Date.now() + SHELVES_FRESH_FOR_MS });
-  return shelves;
+  playlistsByProvider.set(provider.id, { playlists, staleAt: Date.now() + SHELVES_FRESH_FOR_MS });
+  return playlists;
 }
 
-/** Every playlist the connected services offer; services that name a shelf the same share it. */
+/** Every playlist the connected services offer, sorted by what it is and not by who has it. */
 export async function getPlaylistShelves(): Promise<PlaylistShelvesContract> {
   const providers = streamingProviderManager.getAllStreamingProviders()
     .filter((provider) => provider.getTracksForImportSource && (!provider.isAuthenticated || provider.isAuthenticated()));
-  const sources = [{ ...OWN_PLAYLISTS, shelves: ownShelves }, ...providers.map((provider) => ({
-    name: provider.name, shelves: () => providerShelves(provider),
+  const sources = [{ ...OWN_PLAYLISTS, playlists: () => ownPlaylists() }, ...providers.map((provider) => ({
+    name: provider.name, playlists: () => providerPlaylists(provider),
   }))];
-  const answers = await Promise.allSettled(sources.map(({ shelves }) => shelves()));
+  const answers = await Promise.allSettled(sources.map(({ playlists }) => playlists()));
   const unavailable: string[] = [];
-  const shelves = new Map<string, PlaylistContract[]>();
+  const offered: OfferedPlaylist[] = [];
   answers.forEach((answer, index) => {
     if (answer.status === "rejected") {
       console.warn(`[Playlists] ${sources[index].name} did not list its playlists:`, answer.reason instanceof Error ? answer.reason.message : answer.reason);
       unavailable.push(sources[index].name);
       return;
     }
-    for (const { title, playlists } of answer.value) {
-      const offered = playlists.map((playlist) => ({ ...playlist, followed: Boolean(findFollowed(playlist)) }));
-      shelves.set(title, [...shelves.get(title) ?? [], ...offered]);
-    }
+    offered.push(...answer.value);
   });
-  return { unavailable, shelves: [...shelves].map(([title, playlists]) => ({ title, playlists })) };
+  const shelves = PLAYLIST_SHELVES.map((kind) => ({
+    kind,
+    playlists: offered.filter(({ shelf }) => shelf === kind)
+      .map(({ shelf: _, ...playlist }) => ({ ...playlist, image: cardImage(playlist), followed: Boolean(findFollowed(playlist)) })),
+  }));
+  return { unavailable, shelves: shelves.filter(({ playlists }) => playlists.length) };
 }
 
 export function getFollowedPlaylists(): PlaylistContract[] {
@@ -142,16 +161,15 @@ export function getFollowedPlaylists(): PlaylistContract[] {
     category: row.category,
     listId: row.list_id,
     title: row.title,
-    image: row.image,
+    image: cardImage(row),
     trackCount: row.track_count,
     followed: true,
   }));
 }
 
-async function offeredPlaylist(key: PlaylistKey): Promise<Omit<PlaylistContract, "followed">> {
-  const shelves = key.provider === OWN_PLAYLISTS.id ? await ownShelves() : await providerShelves(playlistProvider(key.provider));
-  const playlist = shelves.flatMap((shelf) => shelf.playlists)
-    .find((candidate) => candidate.category === key.category && candidate.listId === key.listId);
+async function offeredPlaylist(key: PlaylistKey): Promise<OfferedPlaylist> {
+  const playlists = key.provider === OWN_PLAYLISTS.id ? await ownPlaylists(key.listId) : await providerPlaylists(playlistProvider(key.provider));
+  const playlist = playlists.find((candidate) => candidate.category === key.category && candidate.listId === key.listId);
   if (!playlist) throw withStatus(404, "The service does not offer this playlist any more.");
   return playlist;
 }
@@ -183,7 +201,12 @@ function findRecording(track: Omit<TrackRow, "recording_id" | "position" | "requ
     JSON.stringify(streamingProviderManager.getAllStreamingProviders().map(({ id }) => id)), track.isrc,
   ) as number[];
 
-  const lengthMs = track.duration * 1000;
+  // On our own lists a track goes by the id of its recording.
+  const listed = provider === OWN_PLAYLISTS.id
+    ? db.prepare("SELECT id, length_ms FROM Recordings WHERE mbid = ?").get(track.provider_track_id) as { id: number; length_ms: number | null } | undefined
+    : undefined;
+  if (listed) matched.push(listed.id);
+  const lengthMs = track.duration * 1000 || (listed?.length_ms ?? 0);
   const wanted = { recordingId: 0, title: track.title, lengthMs };
   const sameArtist = db.prepare(`
     SELECT DISTINCT recording.id AS recordingId, recording.title, recording.disambiguation, recording.length_ms AS lengthMs
@@ -219,6 +242,21 @@ function sliceWork(): () => Promise<void> {
 }
 
 async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
+  const discovered = key.provider === OWN_PLAYLISTS.id && DISCOVER_PLAYLISTS.find(({ listId }) => listId === key.listId);
+  if (discovered) {
+    return (await discovered.read() ?? []).map((track, index) => {
+      const row = {
+        provider_track_id: track.recordingMbid,
+        title: track.title,
+        artist_name: track.artistName,
+        artist_provider_id: track.artistMbid,
+        album_title: track.albumTitle,
+        isrc: null,
+        duration: Math.round(track.durationMs / 1000),
+      };
+      return { ...row, position: index + 1, recording_id: findRecording(row, key.provider), requested: null };
+    });
+  }
   if (key.provider === OWN_PLAYLISTS.id) {
     return (await runRead("libraryMix", key.listId) ?? []).map((track, index) => ({
       position: index + 1,
@@ -260,6 +298,13 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
 
 /** The artist in your library that the service's artist was matched with. */
 function followedArtist(provider: string, providerArtistId: string): string | null {
+  if (provider === OWN_PLAYLISTS.id) {
+    return (db.prepare(`
+      SELECT artist.mbid FROM ArtistMetadata artist
+      JOIN LibraryArtists followed ON followed.artist_metadata_id = artist.id
+      WHERE artist.mbid = ? LIMIT 1
+    `).pluck().get(providerArtistId) as string | undefined) ?? null;
+  }
   return (db.prepare(`
     SELECT artist.mbid
     FROM ProviderItems item
@@ -274,7 +319,7 @@ function followedArtist(provider: string, providerArtistId: string): string | nu
 function describeTrack(provider: string, track: TrackRow): PlaylistTrackContract {
   const album = track.recording_id === null ? undefined : db.prepare(`
     SELECT album.mbid AS albumMbid, album.title AS albumTitle, track.mbid AS trackMbid,
-      COALESCE(recording.artist_mbid, album.artist_mbid) AS artistMbid,
+      COALESCE(recording.artist_mbid, album.artist_mbid) AS artistMbid, recording.length_ms AS lengthMs,
       (monitored.id IS NULL) = 0 AS monitored, ${hasFile("recording.id")} AS downloaded
     FROM Recordings recording
     JOIN Tracks track ON track.recording_id = recording.id
@@ -285,7 +330,7 @@ function describeTrack(provider: string, track: TrackRow): PlaylistTrackContract
     ORDER BY monitored DESC, album.title = ? COLLATE NOCASE DESC, album.first_release_date IS NULL, album.first_release_date
     LIMIT 1
   `).get(track.recording_id, track.album_title) as {
-    albumMbid: string; albumTitle: string; trackMbid: string; artistMbid: string | null; monitored: number; downloaded: number;
+    albumMbid: string; albumTitle: string; trackMbid: string; artistMbid: string | null; lengthMs: number | null; monitored: number; downloaded: number;
   } | undefined;
   return {
     position: track.position,
@@ -297,7 +342,7 @@ function describeTrack(provider: string, track: TrackRow): PlaylistTrackContract
     albumTitle: album?.albumTitle ?? track.album_title,
     albumMbid: album?.albumMbid ?? null,
     trackMbid: album?.trackMbid ?? null,
-    duration: track.duration,
+    duration: track.duration || Math.round((album?.lengthMs ?? 0) / 1000),
     state: !album ? "unknown" : album.downloaded ? "downloaded" : album.monitored ? "wanted" : "available",
   };
 }
@@ -320,10 +365,12 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
   const tracks = followed
     ? await recogniseNewMusic(key.provider, db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? ORDER BY position").all(followed.id) as TrackRow[])
     : await readTracks(key);
+  const image = followed ? followed.image : offered!.image;
   return {
     ...key,
     title: followed?.title ?? offered!.title,
-    image: followed ? followed.image : offered!.image,
+    // The page takes its colours from the cover, which a browser only allows for our own address.
+    image: mediaCoverProxyUrl(image) ?? image,
     trackCount: tracks.length,
     followed: Boolean(followed),
     providerName: playlistSourceName(key.provider),

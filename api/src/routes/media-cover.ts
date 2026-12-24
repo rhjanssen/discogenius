@@ -6,7 +6,8 @@ import { CONFIG_DIR } from "../services/config/config.js";
 import {
   normalizeMediaCoverEntityId,
 } from "../services/metadata/media-cover-service.js";
-import { fetchMissingCover, type OnDemandCover } from "../services/metadata/media-cover-on-demand.js";
+import { CONTENT_TYPES_BY_EXTENSION } from "../services/metadata/media-cover-image.js";
+import { fetchMissingCover, fetchUnknownArtistPoster, type OnDemandCover } from "../services/metadata/media-cover-on-demand.js";
 
 const router = Router();
 const MEDIA_COVER_ROOT = path.resolve(CONFIG_DIR, "media-cover");
@@ -139,6 +140,12 @@ function serveCovers(entity: OnDemandCover["entity"], folderName: string | null)
     if (!filePath) {
       await fetchMissingCover({ entity, id, coverType: coverTypeOf(filename) });
       filePath = await resolveUiMediaCoverProxyFilePath(folder, filename);
+    }
+    const poster = !filePath && entity === "Artist" ? await fetchUnknownArtistPoster(id) : null;
+    if (poster) {
+      res.setHeader("Content-Type", CONTENT_TYPES_BY_EXTENSION[poster.extension]);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      return res.send(poster.bytes);
     }
     if (!filePath) {
       res.setHeader("Cache-Control", "no-store");

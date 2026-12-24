@@ -235,7 +235,7 @@ export const RECOMMENDATIONS_RESPONSE = {
       },
       relationships: {
         contents: {
-          data: [{ id: "pl.made-for-you", type: "playlists" }],
+          data: [{ id: "pl.made-for-you", type: "playlists" }, { id: "1440", type: "albums" }, { id: "pl.pm-chill", type: "playlists", attributes: { name: "Chill Mix" } }],
         },
       },
     },

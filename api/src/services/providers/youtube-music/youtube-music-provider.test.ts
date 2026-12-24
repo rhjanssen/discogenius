@@ -206,8 +206,8 @@ class FixtureBridge implements YtMusicBridge {
         result = {
           libraryArtists: [artistFixture],
           playlists: [{ playlistId: "PL_bastille_test", title: "Bastille favorites", count: 12 }],
-          favoriteTracksAvailable: true,
-          discoveryPlaylists: [{ playlistId: "PL_discovery_mix", title: "Your Mix 1", count: 50 }],
+          favorites: { count: 3, thumbnails: [{ url: "https://img.test/liked.jpg", width: 60, height: 60 }] },
+          discoveryPlaylists: [{ playlistId: "PL_discovery_mix", title: "Your Mix 1", count: 50 }, { playlistId: "RDTMAK-mine", title: "My Supermix", personal: true }],
         };
         break;
       case "get_import_artists":
@@ -295,7 +295,9 @@ test("authenticated import adapter exposes library, liked music, playlists, and 
   );
   assert.equal(sources[2].lists?.[0].id, "PL_bastille_test");
   assert.equal(sources[3].label, "Mixed for you");
-  assert.equal(sources[3].lists?.[0].id, "PL_discovery_mix");
+  assert.equal(sources[1].summary?.itemCount, 3);
+  assert.match(sources[1].summary?.image ?? "", /^https:\/\/img\.test\/liked/);
+  assert.deepEqual(sources[3].lists?.map(({ id, personal }) => [id, personal]), [["PL_discovery_mix", false], ["RDTMAK-mine", true]]);
 
   const tracks = await catalog.getTracksForImportSource({ category: "playlist", listId: "PL_bastille_test" });
   assert.deepEqual(tracks.map((track) => [track.providerId, track.title, track.artist.name, track.duration]), [[TRACK_ID, "Pompeii", "Bastille", 214]]);

@@ -25,8 +25,12 @@ export interface PlaylistContract extends PlaylistKey {
   followed: boolean;
 }
 
+/** Mixes from your own library; lists a service made for you; your playlists there; lists for everybody. */
+export const PLAYLIST_SHELVES = ["library", "for-you", "own", "featured"] as const;
+export type PlaylistShelfKind = typeof PLAYLIST_SHELVES[number];
+
 export interface PlaylistShelfContract {
-  title: string;
+  kind: PlaylistShelfKind;
   playlists: PlaylistContract[];
 }
 
@@ -84,7 +88,7 @@ export function parsePlaylistShelvesContract(value: unknown): PlaylistShelvesCon
       const label = `shelves[${index}]`;
       const row = expectRecord(item, label);
       return {
-        title: expectString(row.title, `${label}.title`),
+        kind: expectOneOf(row.kind, PLAYLIST_SHELVES, `${label}.kind`),
         playlists: expectArray(row.playlists, `${label}.playlists`, (entry, at) => parsePlaylist(entry, `${label}.playlists[${at}]`)),
       };
     }),

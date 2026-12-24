@@ -4,10 +4,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { PlaylistDetailContract, PlaylistTrackContract } from "@contracts/playlists";
+import { UltraBlurContext, type UltraBlurContextValue } from "@/providers/UltraBlurContext";
+import { ThemeProviderContext, type ThemeProviderState } from "@/providers/themeContext";
+import { PlayerContext } from "@/providers/PlayerContext";
 import { api } from "@/services/api";
 import { getPlaylistPath } from "@/utils/playlistPath";
 import PlaylistPage from "./PlaylistPage";
-import PlaylistsPage from "./PlaylistsPage";
 
 const track = (position: number, title: string, extra: Partial<PlaylistTrackContract>): PlaylistTrackContract => ({
   position, providerTrackId: `at-tidal-${position}`, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
@@ -25,16 +27,25 @@ const mix: PlaylistDetailContract = {
   ],
 };
 
+const toggle = vi.fn();
+const theme: ThemeProviderState = {
+  theme: "light", setTheme: vi.fn(), isDarkMode: false, accentColor: "orange", setAccentColor: vi.fn(),
+  artworkColors: "pages", setArtworkColors: vi.fn(), brandKeyColor: null, setBrandKeyColor: vi.fn(),
+};
+const ultraBlur: UltraBlurContextValue = {
+  colors: null, artworkUrl: undefined, layers: [], isLoading: false,
+  claimAmbience: vi.fn(() => () => undefined), setArtwork: vi.fn(), setArtworkFromImage: vi.fn(), setPlayingArtwork: vi.fn(),
+};
+
 function open(path: string) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <FluentProvider theme={webLightTheme}>
-        <MemoryRouter initialEntries={[path]}>
+        <ThemeProviderContext.Provider value={theme}><UltraBlurContext.Provider value={ultraBlur}><PlayerContext.Provider value={{ playingTrackId: null, toggle }}><MemoryRouter initialEntries={[path]}>
           <Routes>
-            <Route path="/playlists" element={<PlaylistsPage />} />
             <Route path="/playlists/:provider/:category/:listId" element={<PlaylistPage />} />
           </Routes>
-        </MemoryRouter>
+        </MemoryRouter></PlayerContext.Provider></UltraBlurContext.Provider></ThemeProviderContext.Provider>
       </FluentProvider>
     </QueryClientProvider>,
   );
@@ -42,23 +53,25 @@ function open(path: string) {
 
 beforeEach(() => { vi.restoreAllMocks(); });
 
-it("opens a playlist from the overview, whatever its id looks like", async () => {
-  vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue([]);
-  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({
-    shelves: [{ title: "Mixes", playlists: [mix] }], unavailable: ["Deezer"],
-  });
-  const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
-  open("/playlists");
-  fireEvent.click(await screen.findByRole("link", { name: /My mix/ }));
-  expect(await screen.findByRole("heading", { name: "My mix" })).toBeInTheDocument();
-  expect(getPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" });
+it("colours the page after the cover, as the page of an album does", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue({ ...mix, image: "/media-cover-proxy/token/mix.jpg" });
+  open(getPlaylistPath(mix));
+  await waitFor(() => expect(ultraBlur.setArtwork).toHaveBeenCalledWith("/media-cover-proxy/token/mix.jpg"));
+  expect(ultraBlur.claimAmbience).toHaveBeenCalled();
 });
 
-it("says which service did not answer", async () => {
-  vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue([]);
-  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({ shelves: [], unavailable: ["Deezer"] });
-  open("/playlists");
-  expect(await screen.findByText(/Deezer did not answer/)).toBeInTheDocument();
+it("plays the whole list: your own files, and the rest from the service", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  open(getPlaylistPath(mix));
+  fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+  expect(toggle).toHaveBeenCalledWith("track-1", [
+    expect.objectContaining({ id: "track-1", is_downloaded: true }),
+    expect.objectContaining({ id: "track-2", is_downloaded: false, preview_provider: "tidal", preview_provider_track_id: "at-tidal-2" }),
+    expect.objectContaining({ title: "New", preview_provider_track_id: "at-tidal-3" }),
+    expect.objectContaining({ title: "Rare" }),
+  ]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Play track" })[2]);
+  expect(toggle).toHaveBeenLastCalledWith("tidal:3", expect.anything());
 });
 
 it("downloads a known track, and adds the artist of an unknown one", async () => {
