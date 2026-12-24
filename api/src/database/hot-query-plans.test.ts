@@ -369,3 +369,12 @@ for (const { path: hotPath, run } of HOT_PATHS) {
     }
   });
 }
+
+test("the status of the active commands, read on the main thread, does not open their rows", async () => {
+  const statements = await captureStatements(() => {
+    CommandQueueManager.getLeaseMetrics({ types: [CommandNames.RefreshArtist, CommandNames.CurateArtist], noProgressMs: 60_000 });
+  });
+  const reads = [...statements].filter((sql) => /FROM commands/.test(sql) && /'queued'/.test(sql));
+  assert.ok(reads.length > 0);
+  for (const sql of reads) assert.match(explain(sql).join("\n"), /USING COVERING INDEX/);
+});

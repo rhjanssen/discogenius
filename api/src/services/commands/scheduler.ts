@@ -128,8 +128,9 @@ function getActiveMonitoringDownloadPassStmt() {
         if (!activeMonitoringDownloadPassStmt) {
                 activeMonitoringDownloadPassStmt = db.prepare(`
             SELECT 1
-            FROM commands
+            FROM commands INDEXED BY idx_commands_active_monitoring
             WHERE name = ?
+                AND json_valid(payload)
                 AND json_extract(payload, '$.monitoringCycle') IS NOT NULL
                 AND status IN ('queued', 'started')
             LIMIT 1

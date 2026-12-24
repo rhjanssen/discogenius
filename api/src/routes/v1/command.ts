@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
-import { getCommandHistory, mapJob } from "../../services/commands/command-history.js";
+import { mapJob } from "../../services/commands/command-history.js";
+import { runRead } from "../../services/database/read-workers.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { DOWNLOAD_OR_IMPORT_COMMAND_NAMES } from "../../services/commands/command-names.js";
 import { runCommandByName } from "../../services/commands/system-task-service.js";
@@ -22,7 +23,7 @@ function commandMutationHttpStatus(error: unknown): number {
   return 500;
 }
 
-router.get("/", (req, res) => {
+router.get("/", async (req, res) => {
   try {
     // Query queued/started directly. `all("%","%",200)` sorted by created_at
     // DESC, so a burst of finished history hid the live backlog (321
@@ -31,7 +32,7 @@ router.get("/", (req, res) => {
       .map((job) => mapJob(job));
     const historyLimit = Math.max(0, parseInt(String(req.query.limit || "50"), 10) || 50);
     const historyOffset = Math.max(0, parseInt(String(req.query.offset || "0"), 10) || 0);
-    const history = getCommandHistory(historyLimit, historyOffset);
+    const history = await runRead("commandHistory", historyLimit, historyOffset);
 
     res.json([...active, ...history]);
   } catch (error: any) {
