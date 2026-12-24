@@ -26,18 +26,18 @@ describe("CreditedAlbumsSetting", () => {
 
     it("says how many albums leave, and changes nothing until that is confirmed", async () => {
         show("release_and_track_credit");
-        await screen.findByText(/You have 1,200 albums because of this/);
+        await screen.findByText(/You have 1[.,]200 albums because of this/);
         fireEvent.click(screen.getByRole("radio", { name: /Only their own albums/ }));
-        expect(await screen.findByText(/1,230 albums with 9,300 files .* Their files are removed/)).toBeInTheDocument();
+        expect(await screen.findByText(/1[.,]230 albums with 9[.,]300 files .* Their files are removed/)).toBeInTheDocument();
         fireEvent.click(await screen.findByRole("button", { name: "Cancel", hidden: true }));
         expect(onChange).not.toHaveBeenCalled();
     });
 
     it("counts only the albums the new choice leaves out", async () => {
         show("release_and_track_credit");
-        await screen.findByText(/You have 1,200 albums because of this/);
+        await screen.findByText(/You have 1[.,]200 albums because of this/);
         fireEvent.click(screen.getByRole("radio", { name: /Also albums they share/ }));
-        expect(await screen.findByText(/1,200 albums with 9,000 files/)).toBeInTheDocument();
+        expect(await screen.findByText(/1[.,]200 albums with 9[.,]000 files/)).toBeInTheDocument();
         fireEvent.click(await screen.findByRole("button", { name: "Keep fewer", hidden: true }));
         expect(onChange).toHaveBeenCalledWith("release_credit");
     });
@@ -54,7 +54,7 @@ describe("CreditedAlbumsSetting", () => {
         show("release_and_track_credit");
         await waitFor(() => expect(api.getCreditedAlbums).toHaveBeenCalledTimes(1));
         fireEvent.click(screen.getByRole("radio", { name: /Also albums they share/ }));
-        expect(await screen.findByText(/1,200 albums with 9,000 files/)).toBeInTheDocument();
+        expect(await screen.findByText(/1[.,]200 albums with 9[.,]000 files/)).toBeInTheDocument();
         expect(onChange).not.toHaveBeenCalled();
     });
 });
