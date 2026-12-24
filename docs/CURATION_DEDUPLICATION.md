@@ -16,7 +16,17 @@ Stereo, spatial, and video are library roots. Spatial never fills stereo. A vide
 
 Wanted work is `LibraryAlbums` (the release group). Coverage is `LibraryEditions` (the releases you actually hold). Curation picks a representative edition and adds a supplemental only when it contributes recordings the representative cannot deliver. Unmonitored catalog editions never become folders.
 
-Two recordings are the same music (one coverage unit, `coverage-identity.ts`) when MusicBrainz says so by id or ISRC, or when the title, artist and version agree and the lengths do too. On two editions of one album the length may differ up to 12%, for fades and pressings ("Skateaway" 6:40 and 6:19). A recording without a length joins the only other one of that name. Live, acoustic, remix, demo, instrumental and similar versions are always their own music; Atmos and 5.1 mixes are not. With `skip_single_versions` on, a shorter version that is only on a single counts as the song on the album. That option decides what is monitored only: file cleanup never uses it, so no file is removed because of it.
+Two recordings are the same music (one coverage unit, `coverage-identity.ts`) when MusicBrainz says so by id or ISRC, or when the title, artist and version agree and the lengths do too. On two editions of one album the length may differ up to 12%, for fades and pressings ("Skateaway" 6:40 and 6:19). A recording without a length joins the only other one of that name. Live, acoustic, remix, demo, instrumental and similar versions are always their own music; Atmos and 5.1 mixes are not. What MusicBrainz writes in the comment counts as much as the title:
+
+- **Concerts.** Another date, show or hall is another performance. A comment with only a concert's date ("1974-02-11, evening show: Oakland") is a live version.
+- **Remasters and new mixes.** A remaster and "original stereo studio mix" are the song. "2017 stereo remix" is a new mix, so another version. Of two remixes or edits, every word of the remixer's name counts.
+- **Mono and stereo** are two versions when MusicBrainz names both for that song; a recording that says neither is then the stereo one. Where it only ever says "mono" (Elvis Presley's first records), nothing is split.
+- **Named versions** ("Buddha version"), takes, vocals only, backing tracks and rehearsals are their own music.
+- **Artists.** Another artist's recording of the same title is another song. "Miles Davis" and "Miles Davis Quintet" are one here, and so is a recording of exactly the same length that a mix album credits to the DJ.
+
+Deciding about files is stricter (`unsureIsDifferent`): an unknown length, a mono recording without a stereo twin, or another credited artist is then different music, so the file stays.
+
+ With `skip_single_versions` on, a shorter version that is only on a single counts as the song on the album. That option decides what is monitored only: file cleanup never uses it, so no file is removed because of it.
 
 ## Runtime
 

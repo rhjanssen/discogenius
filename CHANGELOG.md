@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.36.0] - Unreleased
+
+2.34.0 and 2.35.0 were not published; this version contains them. Their rules for "the same song" took some different recordings for one, so do not run them with "Remove unmonitored files" on.
+
+### Fixed
+
+- **What counts as the same song.** Checked against sixteen whole discographies, from Bastille to Miles Davis. Two concerts, a take, a vocals-only track, a 2017 remix next to the original and remixes by different people are now different recordings; before, only one of them was kept. A remaster and "original stereo studio mix" are the song itself and are kept once.
+- **Mono and stereo** are two versions of a song when MusicBrainz knows both.
+- **Removing files is stricter than choosing albums.** When the catalogue leaves a doubt, the file stays.
+
 ## [2.35.0] - 2026-12-23
 
 2.34.0 was not published on its own; this version contains it. A database of 2.30.x to 2.33.0 opens as it is. Make a backup first, and read the note about "Remove unmonitored files" under 2.34.0.
