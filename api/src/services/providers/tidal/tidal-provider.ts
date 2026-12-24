@@ -284,7 +284,7 @@ export class TidalProvider implements StreamingProvider {
 
   async searchReleaseGroup(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]> {
     const searchText = `${query.artistName} ${query.releaseGroupTitle}`.trim();
-    const results = await tidal.searchTidal(searchText, ["ALBUMS"], 25);
+    const results = await tidal.searchTidal(searchText, ["ALBUMS"], 25, false);
     const items = Array.isArray(results) ? results : results.albums?.items || [];
     const albums: ProviderAlbum[] = items.map((album: any) => this.mapAlbum(album));
     if (query.slot === "spatial") {

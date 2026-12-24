@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.39.1] - Unreleased
+
+### Fixed
+
+- **Refreshing an artist no longer waits for TIDAL's search limit.** Once TIDAL refuses a search it allows about two a minute, and the refresh waited for each of them: an artist with fifty albums that TIDAL does not have took half an hour. The refresh now goes on, and the albums that were not searched for have their turn at the next refresh. Albums in your library, and albums that no service has yet, go first.
+
 ## [2.39.0] - 2026-12-24
 
 ### Added
