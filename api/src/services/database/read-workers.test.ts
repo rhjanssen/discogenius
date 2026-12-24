@@ -57,3 +57,23 @@ test("a read that fails rejects its own caller only", async () => {
   await assert.rejects(runRead("albumPage", { toString: () => "x" } as never));
   assert.equal((await runRead("libraryStats")).artists.monitored, 1);
 });
+
+test("looking through the whole library does not hold up the pages", async () => {
+  const addFiles = db.prepare(`
+    WITH RECURSIVE numbers(n) AS (SELECT @from UNION ALL SELECT n + 1 FROM numbers WHERE n < @from + 1999)
+    INSERT INTO TrackFiles (artist_metadata_id, canonical_artist_mbid, library_id, file_path, relative_path, library_root, filename, extension, file_type)
+    SELECT artist.id, artist.mbid, (SELECT MIN(id) FROM Libraries), '/music/' || n || '.flac', n || '.flac', 'music', n || '.flac', 'flac', 'track'
+    FROM numbers, ArtistMetadata artist WHERE artist.mbid = 'read-worker-artist'
+  `);
+  for (let from = 0; from < 20_000; from += 2000) addFiles.run({ from });
+
+  let done = false;
+  const preview = runRead("unmonitoredFiles").finally(() => { done = true; });
+  let answered = 0;
+  while (!done) {
+    await Promise.all([runRead("libraryStats"), runRead("libraryStats")]);
+    if (!done) answered += 1;
+  }
+  await preview;
+  assert.ok(answered >= 5, `${answered} pairs of reads answered in the meantime`);
+});
