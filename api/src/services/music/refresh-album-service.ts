@@ -1,4 +1,3 @@
-import { tidalTrackAvailability } from "../providers/tidal/tidal-availability.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { replanMonitoredEditions } from "./acquisition-planning-service.js";
 import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
@@ -101,6 +100,7 @@ export function providerTrackToTrackMetadataRow(providerTrack: ProviderTrack): a
         // computed explicitContent="clean" even for an explicit release and the
         // prefer-explicit preference had nothing to act on.
         explicit: providerTrack.explicit ?? rawRow.explicit ?? null,
+        playable: providerTrack.playable,
         quality: providerTrack.quality || "LOSSLESS",
         // Provider-native fidelity tags (e.g. Apple audioTraits: dolby-atmos,
         // lossless). storeProviderTrackOffers maps these into
@@ -1096,7 +1096,8 @@ export class RefreshAlbumService {
                             : Math.round(Number(currentTrack.duration) * 1000),
                         releaseDate: textOrNull(currentTrack.release_date),
                         explicit: currentTrack.explicit == null ? null : Boolean(currentTrack.explicit),
-                        availability: providerId === "tidal" && tidalTrackAvailability(currentTrack) === "unavailable" ? "unavailable" : "available",
+                        availability: currentTrack.playable === false ? "unavailable" : "available",
+                        playable: currentTrack.playable,
                         checkedAt: new Date().toISOString(),
                         providerUrl: textOrNull(currentTrack.url),
                         coverId: /^https?:\/\//i.test(String(currentTrack.cover || ""))

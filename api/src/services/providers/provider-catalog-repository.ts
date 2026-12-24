@@ -22,6 +22,8 @@ export interface ProviderItemFacts {
   explicit?: boolean | null;
   availability?: string | null;
   availabilityReason?: string | null;
+  /** `true` when the service itself says it plays the item: that ends an earlier refusal. */
+  playable?: boolean;
   checkedAt?: string | null;
   providerUrl?: string | null;
   coverId?: string | null;
@@ -112,6 +114,7 @@ export class ProviderCatalogRepository {
             AND ProviderItems.availability_reason IS NOT NULL
             AND excluded.availability IN ('available', 'unknown')
             AND excluded.availability_reason IS NULL
+            AND @playable = 0
           THEN ProviderItems.availability
           ELSE excluded.availability
         END,
@@ -120,6 +123,7 @@ export class ProviderCatalogRepository {
             AND ProviderItems.availability_reason IS NOT NULL
             AND excluded.availability IN ('available', 'unknown')
             AND excluded.availability_reason IS NULL
+            AND @playable = 0
           THEN ProviderItems.availability_reason
           ELSE excluded.availability_reason
         END,
@@ -128,6 +132,7 @@ export class ProviderCatalogRepository {
             AND ProviderItems.availability_reason IS NOT NULL
             AND excluded.availability IN ('available', 'unknown')
             AND excluded.availability_reason IS NULL
+            AND @playable = 0
           THEN ProviderItems.checked_at
           ELSE COALESCE(excluded.checked_at, ProviderItems.checked_at)
         END,
@@ -158,6 +163,7 @@ export class ProviderCatalogRepository {
       explicit: facts.explicit == null ? null : Number(facts.explicit),
       availability: text(facts.availability) || "unknown",
       availabilityReason: text(facts.availabilityReason),
+      playable: Number(facts.playable === true),
       checkedAt: text(facts.checkedAt),
       providerUrl: text(facts.providerUrl),
       coverId: text(facts.coverId),

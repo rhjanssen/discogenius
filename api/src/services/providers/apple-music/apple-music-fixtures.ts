@@ -88,6 +88,7 @@ export const ALBUM_TRACKS_RESPONSE = {
         contentRating: "clean",
         audioTraits: ["lossless"],
         url: "https://music.apple.com/us/song/pompeii/1440904918",
+        playParams: { id: "1440904918", kind: "song" },
       },
     },
     {

@@ -192,6 +192,7 @@ export function mapAppleTrack(resource: AppleResource): ProviderTrack {
     artwork?: AppleArtwork;
     releaseDate?: string;
     copyright?: string;
+    playParams?: object;
   };
   const traits = audioTraits(resource.attributes);
   const albumResource = resource.relationships?.albums?.data?.[0];
@@ -215,6 +216,8 @@ export function mapAppleTrack(resource: AppleResource): ProviderTrack {
     album,
     duration: attrs.durationInMillis != null ? Math.round(attrs.durationInMillis / 1000) : 0,
     explicit: attrs.contentRating ? attrs.contentRating === "explicit" : null,
+    // Apple leaves playParams out for a song that is greyed out in its own app.
+    playable: resource.attributes ? Boolean(attrs.playParams) : undefined,
     trackNumber: attrs.trackNumber ?? 0,
     volumeNumber: attrs.discNumber ?? 1,
     url: attrs.url,

@@ -20,6 +20,7 @@ import {
 import { tidalQualityMapping } from "./tidal-quality.js";
 import * as tidal from "./tidal.js";
 import { getBrowserPlaybackInfo, getVideoPlaybackInfo } from "./tidal-playback.js";
+import { tidalTrackAvailability } from "./tidal-availability.js";
 import { hasSpatialAudioQuality } from "../../../utils/spatial-audio.js";
 import fs from "fs";
 import path from "path";
@@ -772,6 +773,7 @@ export class TidalProvider implements StreamingProvider {
       quality: track.quality || track.audioQuality || qualityTags[0] || null,
       qualityTags,
       explicit: track.explicit == null ? null : Boolean(track.explicit),
+      playable: tidalTrackAvailability(track) === "unavailable" ? false : undefined,
       isVideo: track.isVideo || undefined,
       raw: track,
     };

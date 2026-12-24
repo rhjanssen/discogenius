@@ -1521,7 +1521,8 @@ export class RefreshArtistService {
                 ) AS duration,
                 member.position AS track_number,
                 member.medium_position AS volume_number,
-                track_item.updated_at AS updated_at
+                track_item.updated_at AS updated_at,
+                track_item.availability
             FROM ProviderItems release_item
             JOIN ProviderEditionMembers member
               ON member.provider_edition_item_id = release_item.id
@@ -1568,6 +1569,7 @@ export class RefreshArtistService {
                         track_number: number | null;
                         volume_number: number | null;
                         updated_at: string | null;
+                        availability: string;
                     }>;
                     if (materialized.length === 0) {
                         continue;
@@ -1576,6 +1578,8 @@ export class RefreshArtistService {
                         continue;
                     }
                     const isStale = materialized.some((row) => {
+                        // It may play by now: a new album lists its tracks before the release day.
+                        if (row.availability === "unavailable") return true;
                         const updatedMs = this.normalizeTimestampMs(row.updated_at);
                         return updatedMs !== null && nowMs - updatedMs >= tracklistTtlMs;
                     });

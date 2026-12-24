@@ -39,6 +39,7 @@ import {
   resolveAppleAlbumTrackIds,
   waitForAppleMusicDownloaderReadiness,
 } from "./apple-music-backend.js";
+import { classifyDownloadFailure } from "../../download/download-failure-policy.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
 import { ProviderAuthError } from "../provider-auth-error.js";
 import { EventEmitter } from "node:events";
@@ -226,6 +227,7 @@ test("maps Apple album tracks with ISRC, duration in seconds and track/disc numb
   assert.equal(tracks[0].duration, 214); // 214000ms -> 214s
   assert.equal(tracks[0].trackNumber, 4);
   assert.equal(tracks[0].volumeNumber, 1);
+  assert.deepEqual(tracks.map((track) => track.playable), [true, false], "a song without playParams is greyed out in Apple Music");
 });
 
 test("maps a single Apple track and video", async () => {
@@ -989,32 +991,37 @@ test("Apple downloader backend rejects single-track request with ProviderUnavail
     "Error detected, exiting...",
   ];
   const testDownloadDir = fs.mkdtempSync(path.join(os.tmpdir(), "apple-dl-test-2-"));
+  let playable = true;
 
   const backend = new AppleMusicBackend({
     preflight: async () => {},
     spawn: () => createMockChildProcess(singleTrackLines, 1),
     recordUnavailableTrack: () => {},
     countMediaFiles: () => 0,
+    getTrack: async () => ({ playable }),
   });
 
-  await assert.rejects(
-    () => backend.download(
-      {
-        provider: "apple-music",
-        entityType: "track",
-        providerId: "1440904919",
-        downloadPath: testDownloadDir,
+  for (const [listed, failure] of [[true, "transient"], [false, "permanent"]] as const) {
+    playable = listed;
+    await assert.rejects(
+      () => backend.download(
+        {
+          provider: "apple-music",
+          entityType: "track",
+          providerId: "1440904919",
+          downloadPath: testDownloadDir,
+        },
+        { onProgress: () => {} },
+      ),
+      (err: any) => {
+        assert.ok(err instanceof ProviderUnavailableError);
+        assert.equal(err.provider, "apple-music");
+        assert.equal(err.providerId, "1440904919");
+        assert.equal(classifyDownloadFailure(err), failure);
+        return true;
       },
-      { onProgress: () => {} },
-    ),
-    (err: any) => {
-      assert.ok(err instanceof ProviderUnavailableError);
-      assert.equal(err.provider, "apple-music");
-      assert.equal(err.providerId, "1440904919");
-      assert.match(err.message, /Unavailable/);
-      return true;
-    },
-  );
+    );
+  }
 });
 
 test("Apple downloader backend rejects with ProviderAuthError on decryption/session error", async () => {

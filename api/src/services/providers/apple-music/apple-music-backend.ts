@@ -38,7 +38,7 @@ import { ProviderUnavailableError } from "../../download/provider-unavailable-er
 import { db } from "../../../database.js";
 import { markAcquisitionPlanningStale } from "../../music/acquisition-planning-control.js";
 import { appleMusicQualityMapping } from "./apple-music-quality.js";
-import { getAppleAlbumTracks } from "./apple-music-catalog.js";
+import { getAppleAlbumTracks, getAppleTrack } from "./apple-music-catalog.js";
 
 export function getAppleMusicDownloaderBinary(): string {
   return process.env.APPLE_MUSIC_DL_BIN || "apple-music-dl";
@@ -560,6 +560,7 @@ export interface AppleMusicBackendDeps {
   loadToken?: () => AppleMusicAuthToken | null;
   syncToken?: (token: AppleMusicAuthToken | null, downloadPath?: string | null) => void;
   getAlbumTracks?: (providerAlbumId: string) => Promise<Array<{ id: string }>>;
+  getTrack?: (providerTrackId: string) => Promise<{ playable?: boolean }>;
   database?: import("better-sqlite3").Database;
 }
 
@@ -576,6 +577,7 @@ export class AppleMusicBackend implements DownloadBackend {
     loadToken: () => AppleMusicAuthToken | null;
     syncToken: (token: AppleMusicAuthToken | null, downloadPath?: string | null) => void;
     getAlbumTracks?: (providerAlbumId: string) => Promise<Array<{ id: string }>>;
+    getTrack: (providerTrackId: string) => Promise<{ playable?: boolean }>;
     database?: import("better-sqlite3").Database;
   };
 
@@ -596,6 +598,7 @@ export class AppleMusicBackend implements DownloadBackend {
           return [];
         }
       }),
+      getTrack: deps.getTrack ?? getAppleTrack,
       database: deps.database,
     };
   }
@@ -1148,6 +1151,14 @@ export class AppleMusicBackend implements DownloadBackend {
 
     if (request.entityType === "track") {
       if (unavailableTracks.has(providerId) || unavailableTracks.size > 0 || (result.code !== 0 && isAppleUnavailableTrackError(result.fatalOtherError || ""))) {
+        // The ripper says "Unavailable" for a passing fault too, so ask Apple itself.
+        const track = await this.deps.getTrack(providerId)
+          .catch((error) => (error?.status === 404 ? { playable: false } : null));
+        if (track?.playable === false) {
+          throw new ProviderUnavailableError(
+            "apple-music", "track", providerId, `Apple Music lists track ${providerId} but does not play it in this country`,
+          );
+        }
         const reason = unavailableTracks.get(providerId) || Array.from(unavailableTracks.values())[0] || result.fatalOtherError || "Unavailable";
         throw new ProviderUnavailableError("apple-music", "track", providerId, reason);
       }

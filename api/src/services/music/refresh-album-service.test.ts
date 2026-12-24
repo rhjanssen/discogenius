@@ -335,6 +335,28 @@ test("album track scan stores provider track offers linked to the selected canon
   );
 });
 
+test("a track that the service does not play is no source, until it plays again", async () => {
+  const { providerTrackToTrackMetadataRow, RefreshAlbumService } = refreshServiceModule;
+  const store = (playable: boolean) => RefreshAlbumService.storeProviderTrackOffers("apple-music", "greyed-album", [
+    providerTrackToTrackMetadataRow({
+      providerId: "greyed-track", title: "Shadrack", duration: 160, trackNumber: 1, playable,
+      artist: { providerId: "a", name: "Louis Armstrong" },
+      album: { providerId: "greyed-album", title: "Essential", artist: { providerId: "a", name: "Louis Armstrong" } },
+    }),
+  ], null, null);
+  const track = () => dbModule.db.prepare(`
+    SELECT availability, availability_reason FROM ProviderItems WHERE provider = 'apple-music' AND provider_id = 'greyed-track'
+  `).get();
+
+  await store(false);
+  assert.deepEqual(track(), { availability: "unavailable", availability_reason: null });
+  dbModule.db.prepare(
+    "UPDATE ProviderItems SET availability_reason = 'Confirmed unavailable: ripper' WHERE provider_id = 'greyed-track'",
+  ).run();
+  await store(true);
+  assert.deepEqual(track(), { availability: "available", availability_reason: null });
+});
+
 test("SoundCloud playlist tracks map to canonical identity by title and duration, not playlist order", async () => {
   const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
   const releaseGroupMbid = "71111111-1111-4111-8111-111111111111";
