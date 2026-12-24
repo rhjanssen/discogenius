@@ -1957,16 +1957,16 @@ test("the few searches a service allows go to the albums that no service has yet
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Searcher'), (?, 'Owner')").run(artistMbid, ownerMbid);
   const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get(artistMbid) as { id: number };
-  const addAlbum = (title: string, date: string, suffix: string) => {
+  const addAlbum = (title: string, date: string, suffix: string, albumArtist = ownerMbid) => {
     const rgMbid = `cccc3333-3333-4333-8333-33333333${suffix}`;
     const rg = db.prepare(`
       INSERT INTO Albums (mbid, artist_mbid, title, primary_type, first_release_date)
       VALUES (?, ?, ?, 'Single', ?) RETURNING id
-    `).get(rgMbid, ownerMbid, title, date) as { id: number };
+    `).get(rgMbid, albumArtist, title, date) as { id: number };
     const edition = db.prepare(`
       INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, status, date, media_count, track_count)
       VALUES (?, ?, ?, ?, ?, 'Official', ?, 1, 1) RETURNING id
-    `).get(`dddd4444-4444-4444-8444-44444444${suffix}`, rg.id, rgMbid, ownerMbid, title, date) as { id: number };
+    `).get(`dddd4444-4444-4444-8444-44444444${suffix}`, rg.id, rgMbid, albumArtist, title, date) as { id: number };
     db.prepare(`
       INSERT INTO ArtistReleaseGroups (artist_metadata_id, artist_mbid, release_group_id, release_group_mbid, relationship)
       VALUES (?, ?, ?, ?, 'credited')
@@ -1975,6 +1975,11 @@ test("the few searches a service allows go to the albums that no service has yet
   };
   const onDeezer = addAlbum("New, on Deezer", "2026-11-20", "a001");
   addAlbum("Old, nowhere", "1999-01-01", "a002");
+  const withBarcode = addAlbum("Older, found by its barcode", "1998-01-01", "a003");
+  db.prepare("UPDATE AlbumEditions SET barcode = '602445489220' WHERE id = ?").run(withBarcode);
+  db.prepare("UPDATE AlbumEditions SET barcode = '602445489221' WHERE title = 'Old, nowhere'").run();
+  const own = addAlbum("Their own, not on their page", "2001-01-01", "a004", artistMbid);
+  db.prepare("UPDATE AlbumEditions SET barcode = '886448084877' WHERE id = ?").run(own);
   const item = db.prepare(`
     INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
     VALUES ('deezer', 'release', 'search-order', 'New, on Deezer') RETURNING id
@@ -1986,17 +1991,27 @@ test("the few searches a service allows go to the albums that no service has yet
   `).run(item.id, onDeezer);
 
   const searched: string[] = [];
+  const lookedUp: string[] = [];
   const provider = {
     id: "tidal",
     name: "TIDAL",
+    getAlbumsByBarcode: async (barcodes: string[]) => {
+      lookedUp.push(...barcodes);
+      return [{
+        providerId: "by-barcode", title: "Older, found by its barcode", artist: { providerId: "1", name: "Owner" },
+        releaseDate: "1998-01-01", trackCount: 1, volumeCount: 1, type: "SINGLE", quality: "LOSSLESS", upc: "00602445489220",
+      }];
+    },
     searchReleaseGroup: async (query: { releaseGroupTitle: string }) => {
       searched.push(query.releaseGroupTitle);
       throw new ProviderRateLimitError("tidal", Date.now() + 20_000);
     },
   };
   const start = Date.now();
-  await (refreshServiceModule.RefreshArtistService as any)
+  const offers = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, artistMbid, false);
+  assert.deepEqual(lookedUp.sort(), ["602445489220", "886448084877"], "a barcode with a typing error would make TIDAL refuse them all");
+  assert.deepEqual(offers.albums.map((album: { provider_id: string }) => album.provider_id), ["by-barcode"]);
   assert.deepEqual(searched, ["Old, nowhere"], "the rest is for the next refresh");
   assert.ok(Date.now() - start < 5_000, "the refresh does not wait for the limit");
 });

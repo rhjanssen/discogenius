@@ -67,6 +67,7 @@ import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import {
     completeBulkTrackList,
     isCoreVideoCatalogProvider,
+    productBarcode,
     normalizeIsrc,
     providerAlbumToOfferRow,
     providerVideoToOfferRow,
@@ -591,7 +592,9 @@ export class RefreshArtistService {
             return { albums: [], matches: new Map() };
         }
         const includeCredited = this.artistAllowsCreditedScope(artistMbid);
-        if (!includePrimaryUnmatched && !includeCredited) {
+        // The page of the artist lists their own albums, but it can be the page of a namesake.
+        const includePrimary = includePrimaryUnmatched || provider.getAlbumsByBarcode !== undefined;
+        if (!includePrimary && !includeCredited) {
             return { albums: [], matches: new Map() };
         }
         const filtering = getConfigSection("filtering");
@@ -677,7 +680,7 @@ export class RefreshArtistService {
             artistMbid,
             includeCredited ? 1 : 0,
             artistMbid,
-            includePrimaryUnmatched ? 1 : 0,
+            includePrimary ? 1 : 0,
             artistMbid,
             forceUpdate ? 1 : 0,
             provider.id,
@@ -697,8 +700,7 @@ export class RefreshArtistService {
             last_miss_at?: string | null;
         }>;
 
-        const now = Date.now();
-        const filteredTargets = rawTargets.filter((target) => {
+        const wantedTargets = rawTargets.filter((target) => {
             if (alreadyMatchedRgMbids?.has(target.mbid)) {
                 return false;
             }
@@ -715,6 +717,13 @@ export class RefreshArtistService {
                     }
                 }
             }
+            return true;
+        });
+        const now = Date.now();
+        const mayBeSearched = (target: typeof rawTargets[number]) => {
+            if (!includePrimaryUnmatched && target.artist_mbid === artistMbid) {
+                return false;
+            }
             if (forceUpdate) {
                 return true;
             }
@@ -725,16 +734,9 @@ export class RefreshArtistService {
                 return false;
             }
             const lastAttemptMs = this.normalizeTimestampMs(target.last_match_attempt_at);
-            if (lastAttemptMs !== null && now - lastAttemptMs < COLLABORATION_NEGATIVE_MISS_TTL_MS) {
-                return false;
-            }
-            return true;
-        });
-        // The albums of Various Artists here are the ones the user chose, so none is left for a later refresh.
-        const targets = forceUpdate || artistMbid === VARIOUS_ARTISTS_MBID
-            ? filteredTargets
-            : filteredTargets.slice(0, MAX_COLLABORATION_SEARCHES_PER_REFRESH);
-        if (targets.length === 0) {
+            return lastAttemptMs === null || now - lastAttemptMs >= COLLABORATION_NEGATIVE_MISS_TTL_MS;
+        };
+        if (wantedTargets.length === 0) {
             return { albums: [], matches: new Map() };
         }
 
@@ -745,10 +747,66 @@ export class RefreshArtistService {
         const albumsByProviderId = new Map<string, any>();
         const matches = new Map<string, ProviderReleaseGroupMatch>();
         const yieldSearch = createMatchingYield();
+        /** The albums of these that the service answered with. */
+        const keepMatches = (providerAlbums: ProviderAlbum[], releaseGroups: MusicBrainzReleaseGroupForMatching[]) => {
+            const wanted = new Set(releaseGroups.map(({ mbid }) => mbid));
+            const found = new Set<string>();
+            const albums = providerAlbums.map((album) => providerAlbumToOfferRow(album, artistMbid));
+            const albumMatches = matchProviderAlbumsToReleaseGroups(
+                albums.map((album) => ({
+                    provider: String(album.provider || provider.id),
+                    providerId: String(album.provider_id),
+                    providerUrl: album.url ?? null,
+                    title: String(album.title || ""),
+                    version: album.version ?? null,
+                    releaseDate: album.release_date ?? null,
+                    type: album.type ?? null,
+                    quality: album.quality ?? null,
+                    qualityTags: Array.isArray(album.qualityTags) ? album.qualityTags : [],
+                    explicit: album.explicit ?? null,
+                    upc: album.upc ?? null,
+                    trackCount: album.num_tracks ?? null,
+                    volumeCount: album.num_volumes ?? null,
+                })),
+                releaseGroups,
+            );
+            for (const album of albums) {
+                const providerAlbumId = String(album.provider_id);
+                const match = albumMatches.get(providerAlbumId);
+                const matchedMbid = match?.releaseGroup?.mbid;
+                if (!match || match.status === "unmatched" || !matchedMbid || !wanted.has(matchedMbid)) {
+                    continue;
+                }
+                albumsByProviderId.set(providerAlbumId, album);
+                matches.set(providerAlbumId, match);
+                found.add(matchedMbid);
+            }
+            return found;
+        };
+
+        // Many barcodes go into one question, and the services limit it far less than a search by title.
+        let foundByBarcode = new Set<string>();
+        const wantedReleaseGroups = wantedTargets.flatMap((target) => cachedReleaseGroups.get(target.mbid) ?? []);
+        const barcodes = [...new Set(wantedReleaseGroups.flatMap(({ releases }) =>
+            (releases ?? []).flatMap(({ barcode }) => productBarcode(barcode) ?? [])))];
+        if (provider.getAlbumsByBarcode && barcodes.length > 0) {
+            reportPhase?.(`${provider.name}: looking up ${barcodes.length} barcodes`);
+            try {
+                foundByBarcode = keepMatches(await provider.getAlbumsByBarcode(barcodes), wantedReleaseGroups);
+            } catch (error) {
+                console.warn(`[RefreshArtistService] ${provider.name} could not look up barcodes for ${artistMbid}:`, error);
+            }
+        }
+
+        const unmatchedTargets = wantedTargets.filter((target) => !foundByBarcode.has(target.mbid) && mayBeSearched(target));
+        // The albums of Various Artists here are the ones the user chose, so none is left for a later refresh.
+        const targets = forceUpdate || artistMbid === VARIOUS_ARTISTS_MBID
+            ? unmatchedTargets
+            : unmatchedTargets.slice(0, MAX_COLLABORATION_SEARCHES_PER_REFRESH);
 
         for (const [targetIndex, target] of targets.entries()) {
             await yieldSearch();
-            const releaseGroup = cachedReleaseGroups.get(target.mbid) as MusicBrainzReleaseGroupForMatching | undefined;
+            const releaseGroup = cachedReleaseGroups.get(target.mbid);
             if (!releaseGroup) {
                 continue;
             }
@@ -777,36 +835,7 @@ export class RefreshArtistService {
                             maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
                         },
                     );
-                    const albums = providerAlbums.map((album) => providerAlbumToOfferRow(album, artistMbid));
-                    const targetMatches = matchProviderAlbumsToReleaseGroups(
-                        albums.map((album) => ({
-                            provider: String(album.provider || provider.id),
-                            providerId: String(album.provider_id),
-                            providerUrl: album.url ?? null,
-                            title: String(album.title || ""),
-                            version: album.version ?? null,
-                            releaseDate: album.release_date ?? null,
-                            type: album.type ?? null,
-                            quality: album.quality ?? null,
-                            qualityTags: Array.isArray(album.qualityTags) ? album.qualityTags : [],
-                            explicit: album.explicit ?? null,
-                            upc: album.upc ?? null,
-                            trackCount: album.num_tracks ?? null,
-                            volumeCount: album.num_volumes ?? null,
-                        })),
-                        [releaseGroup],
-                    );
-
-                    for (const album of albums) {
-                        const providerAlbumId = String(album.provider_id);
-                        const match = targetMatches.get(providerAlbumId);
-                        if (!match || match.status === "unmatched" || match.releaseGroup?.mbid !== target.mbid) {
-                            continue;
-                        }
-                        albumsByProviderId.set(providerAlbumId, album);
-                        matches.set(providerAlbumId, match);
-                        matchedTarget = true;
-                    }
+                    matchedTarget = keepMatches(providerAlbums, [releaseGroup]).size > 0 || matchedTarget;
                 } catch (error) {
                     if (error instanceof ProviderRateLimitError) {
                         console.warn(`[RefreshArtistService] Deferring ${provider.name} collaboration searches: ${error.message}`);

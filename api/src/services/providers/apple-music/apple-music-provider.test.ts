@@ -18,6 +18,7 @@ import {
 } from "./apple-music-auth.js";
 import {
   getAppleAlbum,
+  getAppleAlbumsByBarcode,
   getAppleAlbumTracks,
   getAppleArtist,
   getAppleArtistAlbums,
@@ -44,7 +45,7 @@ import { ProviderUnavailableError } from "../../download/provider-unavailable-er
 import { ProviderAuthError } from "../provider-auth-error.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { fixtureFor } from "./apple-music-fixtures.js";
+import { ARTIST_ALBUMS_RESPONSE, fixtureFor } from "./apple-music-fixtures.js";
 import {
   getAppleArtistsForImportSource,
   getAppleTracksForImportSource,
@@ -1473,4 +1474,19 @@ test("Apple downloader backend handles stderr Failed to dl aac-lc: Unavailable w
       return true;
     },
   );
+});
+
+test("albums are looked up by barcode, twenty-five in one question", async () => {
+  const asked: string[][] = [];
+  const barcodes = Array.from({ length: 26 }, (_, index) => String(600000000000 + index));
+  const albums = await getAppleAlbumsByBarcode(barcodes, {
+    token: TEST_TOKEN,
+    fetchImpl: async (url) => {
+      const codes = new URL(String(url)).searchParams.get("filter[upc]")!.split(",");
+      asked.push(codes);
+      return { ok: true, status: 200, json: async () => ({ data: codes.length === 1 ? [] : ARTIST_ALBUMS_RESPONSE.data.slice(0, 1) }) };
+    },
+  });
+  assert.deepEqual(asked.map(({ length }) => length), [25, 1]);
+  assert.deepEqual(albums.map(({ title, upc }) => [title, upc]), [["Bad Blood", "00602537312733"]]);
 });
