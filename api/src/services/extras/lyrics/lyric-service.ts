@@ -36,22 +36,6 @@ type ProviderTrackLyricsRow = {
   recording_id: number | null;
 };
 
-type CandidateRow = ProviderTrackLyricsRow & {
-  source_release_group_mbid: string | null;
-  candidate_release_group_mbid: string | null;
-};
-
-type LyricCandidateRow = CandidateRow & {
-  lyric_file_id: number;
-  lyric_file_path: string;
-  lyric_relative_path: string | null;
-  lyric_library_root: string | null;
-  lyric_extension: string | null;
-  lyric_provider: string | null;
-  lyric_provider_id: string | null;
-  lyric_recording_mbid: string | null;
-};
-
 function nullableText(value: unknown): string | null {
   const text = String(value ?? "").trim();
   return text.length > 0 ? text : null;
@@ -135,132 +119,7 @@ function lyricFileToResolved(
   };
 }
 
-function providerTrackProjectionJoins(itemAlias: string): string {
-  const matchAlias = `${itemAlias}_match`;
-  const memberAlias = `${itemAlias}_member`;
-  const releaseMatchAlias = `${itemAlias}_release_match`;
-  const trackAlias = `${itemAlias}_track`;
-  const recordingAlias = `${itemAlias}_recording`;
-  const releaseAlias = `${itemAlias}_release`;
-  const groupAlias = `${itemAlias}_group`;
-  const artistAlias = `${itemAlias}_artist`;
-  const variantAlias = `${itemAlias}_variant`;
-  return `
-    LEFT JOIN ProviderTrackMatches ${matchAlias}
-      ON ${matchAlias}.id = (
-        SELECT candidate_match.id
-        FROM ProviderTrackMatches candidate_match
-        WHERE candidate_match.provider_track_item_id = ${itemAlias}.id
-          AND candidate_match.match_state = 'accepted'
-          AND candidate_match.recording_id = (
-            SELECT CASE
-              WHEN COUNT(DISTINCT agreed_match.recording_id) = 1
-              THEN MAX(agreed_match.recording_id)
-            END
-            FROM ProviderTrackMatches agreed_match
-            WHERE agreed_match.provider_track_item_id = ${itemAlias}.id
-              AND agreed_match.match_state = 'accepted'
-          )
-        ORDER BY
-          CASE WHEN candidate_match.track_id IS NULL THEN 1 ELSE 0 END,
-          CASE candidate_match.decision_source WHEN 'manual' THEN 0 ELSE 1 END,
-          candidate_match.confidence DESC,
-          candidate_match.updated_at DESC
-        LIMIT 1
-      )
-    LEFT JOIN ProviderEditionMembers ${memberAlias}
-      ON ${memberAlias}.id = ${matchAlias}.provider_edition_member_id
-    LEFT JOIN ProviderEditionMatches ${releaseMatchAlias}
-      ON ${releaseMatchAlias}.id = ${matchAlias}.provider_edition_match_id
-     AND ${releaseMatchAlias}.match_state = 'accepted'
-     AND ${releaseMatchAlias}.edition_id = (
-       SELECT CASE
-         WHEN COUNT(DISTINCT agreed_release_match.edition_id) = 1
-         THEN MAX(agreed_release_match.edition_id)
-       END
-       FROM ProviderTrackMatches agreed_track_match
-       JOIN ProviderEditionMatches agreed_release_match
-         ON agreed_release_match.id = agreed_track_match.provider_edition_match_id
-        AND agreed_release_match.match_state = 'accepted'
-       WHERE agreed_track_match.provider_track_item_id = ${itemAlias}.id
-         AND agreed_track_match.match_state = 'accepted'
-     )
-    LEFT JOIN Tracks ${trackAlias}
-      ON ${trackAlias}.id = ${matchAlias}.track_id
-     AND ${trackAlias}.id = (
-       SELECT CASE
-         WHEN COUNT(DISTINCT agreed_track.track_id) = 1
-         THEN MAX(agreed_track.track_id)
-       END
-       FROM ProviderTrackMatches agreed_track
-       WHERE agreed_track.provider_track_item_id = ${itemAlias}.id
-         AND agreed_track.match_state = 'accepted'
-         AND agreed_track.track_id IS NOT NULL
-     )
-    LEFT JOIN Recordings ${recordingAlias} ON ${recordingAlias}.id = ${matchAlias}.recording_id
-    LEFT JOIN AlbumEditions ${releaseAlias} ON ${releaseAlias}.id = ${releaseMatchAlias}.edition_id
-    LEFT JOIN Albums ${groupAlias} ON ${groupAlias}.id = ${releaseAlias}.release_group_id
-    LEFT JOIN ArtistMetadata ${artistAlias}
-      ON ${artistAlias}.id = COALESCE(
-        ${groupAlias}.artist_metadata_id,
-        ${recordingAlias}.artist_metadata_id
-      )
-    LEFT JOIN ProviderItemAudioVariants ${variantAlias}
-      ON ${variantAlias}.id = (
-        SELECT candidate_variant.id
-        FROM ProviderItemAudioVariants candidate_variant
-        WHERE candidate_variant.provider_item_id = ${itemAlias}.id
-          AND LOWER(COALESCE(candidate_variant.availability, 'unknown')) != 'unavailable'
-        ORDER BY
-          CASE candidate_variant.quality_class
-            WHEN 'lossless' THEN 0
-            WHEN 'hires-lossless' THEN 1
-            WHEN 'lossy' THEN 2
-            WHEN 'spatial' THEN 3
-            ELSE 4
-          END,
-          candidate_variant.id
-        LIMIT 1
-      )
-  `;
-}
-
-function artistMatchedProviderItemsFilter(itemAlias: string): string {
-  return `${itemAlias}.id IN (
-    SELECT recording_match.provider_track_item_id
-    FROM Recordings scope_recording
-    JOIN ProviderTrackMatches recording_match
-      ON recording_match.recording_id = scope_recording.id
-     AND recording_match.match_state = 'accepted'
-    WHERE (
-      scope_recording.artist_mbid = ?
-      OR scope_recording.artist_metadata_id = (
-        SELECT id FROM ArtistMetadata WHERE mbid = ?
-      )
-    )
-    UNION
-    SELECT edition_match.provider_track_item_id
-    FROM Albums scope_album
-    JOIN AlbumEditions scope_edition
-      ON scope_edition.release_group_id = scope_album.id
-    JOIN ProviderEditionMatches scope_provider_edition
-      ON scope_provider_edition.edition_id = scope_edition.id
-     AND scope_provider_edition.match_state = 'accepted'
-    JOIN ProviderTrackMatches edition_match
-      ON edition_match.provider_edition_match_id = scope_provider_edition.id
-     AND edition_match.match_state = 'accepted'
-    WHERE (
-      scope_album.artist_mbid = ?
-      OR scope_album.artist_metadata_id = (
-        SELECT id FROM ArtistMetadata WHERE mbid = ?
-      )
-    )
-  )`;
-}
-
-function loadProviderTrack(provider: string, providerMediaId: string | number): ProviderTrackLyricsRow | null {
-  const row = db.prepare(`
-    SELECT
+const PROVIDER_TRACK_COLUMNS = `
       pi.provider,
       CAST(pi.provider_id AS TEXT) AS id,
       CAST(pi_artist.mbid AS TEXT) AS artist_id,
@@ -277,8 +136,92 @@ function loadProviderTrack(provider: string, providerMediaId: string | number): 
       pi_track.mbid AS track_mbid,
       pi_recording.mbid AS recording_mbid,
       pi_match.recording_id
+`;
+
+const PROVIDER_TRACK_JOINS = `
+  LEFT JOIN ProviderTrackMatches pi_match
+    ON pi_match.id = (
+      SELECT candidate_match.id
+      FROM ProviderTrackMatches candidate_match
+      WHERE candidate_match.provider_track_item_id = pi.id
+        AND candidate_match.match_state = 'accepted'
+        AND candidate_match.recording_id = (
+          SELECT CASE
+            WHEN COUNT(DISTINCT agreed_match.recording_id) = 1
+            THEN MAX(agreed_match.recording_id)
+          END
+          FROM ProviderTrackMatches agreed_match
+          WHERE agreed_match.provider_track_item_id = pi.id
+            AND agreed_match.match_state = 'accepted'
+        )
+      ORDER BY
+        CASE WHEN candidate_match.track_id IS NULL THEN 1 ELSE 0 END,
+        CASE candidate_match.decision_source WHEN 'manual' THEN 0 ELSE 1 END,
+        candidate_match.confidence DESC,
+        candidate_match.updated_at DESC
+      LIMIT 1
+    )
+  LEFT JOIN ProviderEditionMembers pi_member
+    ON pi_member.id = pi_match.provider_edition_member_id
+  LEFT JOIN ProviderEditionMatches pi_release_match
+    ON pi_release_match.id = pi_match.provider_edition_match_id
+   AND pi_release_match.match_state = 'accepted'
+   AND pi_release_match.edition_id = (
+     SELECT CASE
+       WHEN COUNT(DISTINCT agreed_release_match.edition_id) = 1
+       THEN MAX(agreed_release_match.edition_id)
+     END
+     FROM ProviderTrackMatches agreed_track_match
+     JOIN ProviderEditionMatches agreed_release_match
+       ON agreed_release_match.id = agreed_track_match.provider_edition_match_id
+      AND agreed_release_match.match_state = 'accepted'
+     WHERE agreed_track_match.provider_track_item_id = pi.id
+       AND agreed_track_match.match_state = 'accepted'
+   )
+  LEFT JOIN Tracks pi_track
+    ON pi_track.id = pi_match.track_id
+   AND pi_track.id = (
+     SELECT CASE
+       WHEN COUNT(DISTINCT agreed_track.track_id) = 1
+       THEN MAX(agreed_track.track_id)
+     END
+     FROM ProviderTrackMatches agreed_track
+     WHERE agreed_track.provider_track_item_id = pi.id
+       AND agreed_track.match_state = 'accepted'
+       AND agreed_track.track_id IS NOT NULL
+   )
+  LEFT JOIN Recordings pi_recording ON pi_recording.id = pi_match.recording_id
+  LEFT JOIN AlbumEditions pi_release ON pi_release.id = pi_release_match.edition_id
+  LEFT JOIN Albums pi_group ON pi_group.id = pi_release.release_group_id
+  LEFT JOIN ArtistMetadata pi_artist
+    ON pi_artist.id = COALESCE(
+      pi_group.artist_metadata_id,
+      pi_recording.artist_metadata_id
+    )
+  LEFT JOIN ProviderItemAudioVariants pi_variant
+    ON pi_variant.id = (
+      SELECT candidate_variant.id
+      FROM ProviderItemAudioVariants candidate_variant
+      WHERE candidate_variant.provider_item_id = pi.id
+        AND LOWER(COALESCE(candidate_variant.availability, 'unknown')) != 'unavailable'
+      ORDER BY
+        CASE candidate_variant.quality_class
+          WHEN 'lossless' THEN 0
+          WHEN 'hires-lossless' THEN 1
+          WHEN 'lossy' THEN 2
+          WHEN 'spatial' THEN 3
+          ELSE 4
+        END,
+        candidate_variant.id
+      LIMIT 1
+    )
+`;
+
+function loadProviderTrack(provider: string, providerMediaId: string | number): ProviderTrackLyricsRow | null {
+  const row = db.prepare(`
+    SELECT ${PROVIDER_TRACK_COLUMNS}
     FROM ProviderItems pi
-    ${providerTrackProjectionJoins("pi")}
+    ${PROVIDER_TRACK_JOINS}
     WHERE pi.provider = ?
       AND pi.provider_id = CAST(? AS TEXT)
       AND pi.entity_type = 'track'
@@ -340,12 +283,12 @@ function loadLyricFileForForeignRecording(foreignRecordingId: string | null): Ly
   return LyricFileService.findByForeignRecording(foreignRecordingId);
 }
 
-function candidateScore(media: ProviderTrackLyricsRow, candidate: CandidateRow): number {
+function candidateScore(media: ProviderTrackLyricsRow, candidate: ProviderTrackLyricsRow): number {
   let score = 0;
   if (nullableText(media.mbid) && nullableText(candidate.mbid) === nullableText(media.mbid)) {
     score -= 200;
   }
-  if (candidate.source_release_group_mbid && candidate.candidate_release_group_mbid === candidate.source_release_group_mbid) {
+  if (media.release_group_mbid && candidate.release_group_mbid === media.release_group_mbid) {
     score -= 40;
   }
   if (!isSpatialAudioQuality(candidate.quality) && isSpatialAudioQuality(media.quality)) {
@@ -361,7 +304,7 @@ function candidateScore(media: ProviderTrackLyricsRow, candidate: CandidateRow):
   return score;
 }
 
-function sameRecordingCandidate(media: ProviderTrackLyricsRow, candidate: CandidateRow): boolean {
+function sameRecordingCandidate(media: ProviderTrackLyricsRow, candidate: ProviderTrackLyricsRow): boolean {
   const mediaRecordingMbid = nullableText(media.mbid);
   const candidateRecordingMbid = nullableText(candidate.mbid);
   const sameTrackNumber = media.track_number == null
@@ -389,168 +332,37 @@ function sameRecordingCandidate(media: ProviderTrackLyricsRow, candidate: Candid
   return fuzzySame;
 }
 
-function findCachedCounterpart(media: ProviderTrackLyricsRow): LyricCandidateRow | null {
-  const normalized = normalizeTitle(media.title);
-  if (!normalized || !media.artist_id) {
-    return null;
+/**
+ * Provider tracks with the same words, the nearest first: every offer of this
+ * recording, and the stereo or Atmos version, which is a recording of its own
+ * with the same title.
+ */
+function findRelatedTracks(media: ProviderTrackLyricsRow): ProviderTrackLyricsRow[] {
+  const recordingIds = new Set<number>();
+  if (media.recording_id != null) recordingIds.add(media.recording_id);
+  const title = normalizeTitle(media.title);
+  if (title && media.artist_id) {
+    const recordings = db.prepare("SELECT id, title FROM Recordings WHERE artist_mbid = ? AND is_video = 0")
+      .all(media.artist_id) as Array<{ id: number; title: string }>;
+    for (const recording of recordings) if (normalizeTitle(recording.title) === title) recordingIds.add(recording.id);
   }
-  const candidateProviders = streamingProviderManager.getAllStreamingProviders().map((provider) => provider.id);
-  if (candidateProviders.length === 0) {
-    return null;
-  }
-  const providerPlaceholders = candidateProviders.map(() => "?").join(",");
 
   const rows = db.prepare(`
-    SELECT
-      candidate.provider,
-      CAST(candidate.provider_id AS TEXT) AS id,
-      CAST(candidate_artist.mbid AS TEXT) AS artist_id,
-      CAST(candidate_group.mbid AS TEXT) AS album_id,
-      COALESCE(candidate_track.title, candidate_recording.title, candidate.title) AS title,
-      candidate_track.position AS track_number,
-      candidate_track.medium_position AS volume_number,
-      COALESCE(ROUND(candidate.duration_ms / 1000.0), ROUND(candidate_recording.length_ms / 1000.0)) AS duration,
-      COALESCE(candidate_variant.provider_quality_label, candidate_variant.quality_class) AS quality,
-      candidate_recording.mbid AS mbid,
-      candidate.entity_type AS type,
-      ? AS source_release_group_mbid,
-      candidate_group.mbid AS candidate_release_group_mbid,
-      candidate_group.mbid AS release_group_mbid,
-      candidate_release.mbid AS release_mbid,
-      candidate_track.mbid AS track_mbid,
-      candidate_recording.mbid AS recording_mbid,
-      candidate_match.recording_id,
-      lf.id AS lyric_file_id,
-      lf.file_path AS lyric_file_path,
-      lf.relative_path AS lyric_relative_path,
-      lf.library_root AS lyric_library_root,
-      lf.extension AS lyric_extension,
-      lf.provider AS lyric_provider,
-      lf.provider_id AS lyric_provider_id,
-      lf.canonical_recording_mbid AS lyric_recording_mbid
-    FROM ProviderItems candidate
-    ${providerTrackProjectionJoins("candidate")}
-    JOIN LyricFiles lf
-      ON (
-        (lf.provider = candidate.provider
-          AND lf.provider_entity_type = 'track'
-          AND lf.provider_id = candidate.provider_id)
-        OR (candidate_track.mbid IS NOT NULL AND lf.canonical_track_mbid = candidate_track.mbid)
-        OR (candidate_recording.mbid IS NOT NULL AND lf.canonical_recording_mbid = candidate_recording.mbid)
+    SELECT ${PROVIDER_TRACK_COLUMNS}
+    FROM ProviderItems pi
+    ${PROVIDER_TRACK_JOINS}
+    WHERE pi.id IN (
+        SELECT provider_track_item_id FROM ProviderTrackMatches
+        WHERE recording_id IN (SELECT value FROM json_each(?)) AND match_state = 'accepted'
       )
-    WHERE candidate.provider IN (${providerPlaceholders})
-      AND ${artistMatchedProviderItemsFilter("candidate")}
-      AND CAST(candidate_artist.mbid AS TEXT) = CAST(? AS TEXT)
-      AND NOT (
-        candidate.provider = ?
-        AND candidate.provider_id = CAST(? AS TEXT)
-      )
-      AND candidate.entity_type = 'track'
-      AND COALESCE(candidate_track.title, candidate_recording.title, candidate.title) IS NOT NULL
-  `).all(
-    media.release_group_mbid,
-    ...candidateProviders,
-    media.artist_id,
-    media.artist_id,
-    media.artist_id,
-    media.artist_id,
-    media.artist_id,
-    media.provider,
-    media.id,
-  ) as LyricCandidateRow[];
+      AND pi.entity_type = 'track'
+  `).all(JSON.stringify([...recordingIds])) as ProviderTrackLyricsRow[];
 
   return rows
-    .filter((row) => sameRecordingCandidate(media, row))
-    .sort((left, right) => {
-      const scoreDelta = candidateScore(media, left) - candidateScore(media, right);
-      return scoreDelta || streamingProviderManager.getProviderPreferenceRank(left.provider)
-        - streamingProviderManager.getProviderPreferenceRank(right.provider);
-    })[0] ?? null;
-}
-
-function findSourceCandidates(media: ProviderTrackLyricsRow): CandidateRow[] {
-  const normalized = normalizeTitle(media.title);
-  if (!normalized || !media.artist_id) {
-    return [];
-  }
-
-  const lyricProviders = streamingProviderManager.getAllStreamingProviders()
-    .filter((provider) => provider.capabilities.lyrics && typeof provider.getLyrics === "function")
-    .map((provider) => provider.id);
-  if (lyricProviders.length === 0) {
-    return [];
-  }
-  const providerPlaceholders = lyricProviders.map(() => "?").join(",");
-
-  const rows = db.prepare(`
-    SELECT
-      candidate.provider,
-      CAST(candidate.provider_id AS TEXT) AS id,
-      CAST(candidate_artist.mbid AS TEXT) AS artist_id,
-      CAST(candidate_group.mbid AS TEXT) AS album_id,
-      COALESCE(candidate_track.title, candidate_recording.title, candidate.title) AS title,
-      candidate_track.position AS track_number,
-      candidate_track.medium_position AS volume_number,
-      COALESCE(ROUND(candidate.duration_ms / 1000.0), ROUND(candidate_recording.length_ms / 1000.0)) AS duration,
-      COALESCE(candidate_variant.provider_quality_label, candidate_variant.quality_class) AS quality,
-      candidate_recording.mbid AS mbid,
-      candidate.entity_type AS type,
-      ? AS source_release_group_mbid,
-      candidate_group.mbid AS candidate_release_group_mbid,
-      candidate_group.mbid AS release_group_mbid,
-      candidate_release.mbid AS release_mbid,
-      candidate_track.mbid AS track_mbid,
-      candidate_recording.mbid AS recording_mbid,
-      candidate_match.recording_id
-    FROM ProviderItems candidate
-    ${providerTrackProjectionJoins("candidate")}
-    WHERE candidate.provider IN (${providerPlaceholders})
-      AND ${artistMatchedProviderItemsFilter("candidate")}
-      AND CAST(candidate_artist.mbid AS TEXT) = CAST(? AS TEXT)
-      AND NOT (
-        candidate.provider = ?
-        AND candidate.provider_id = CAST(? AS TEXT)
-      )
-      AND candidate.entity_type = 'track'
-      AND COALESCE(candidate_track.title, candidate_recording.title, candidate.title) IS NOT NULL
-  `).all(
-    media.release_group_mbid,
-    ...lyricProviders,
-    media.artist_id,
-    media.artist_id,
-    media.artist_id,
-    media.artist_id,
-    media.artist_id,
-    media.provider,
-    media.id,
-  ) as CandidateRow[];
-
-  return rows
-    .filter((row) => sameRecordingCandidate(media, row))
-    .sort((left, right) => {
-      const scoreDelta = candidateScore(media, left) - candidateScore(media, right);
-      return scoreDelta || streamingProviderManager.getProviderPreferenceRank(left.provider)
-        - streamingProviderManager.getProviderPreferenceRank(right.provider);
-    })
-    .slice(0, 8);
-}
-
-function lyricCandidateFile(candidate: LyricCandidateRow): LyricFileRow {
-  return {
-    id: candidate.lyric_file_id,
-    artist_id: candidate.artist_id || "",
-    track_file_id: null,
-    relative_path: candidate.lyric_relative_path || candidate.lyric_file_path,
-    file_path: candidate.lyric_file_path,
-    library_root: candidate.lyric_library_root || "",
-    extension: candidate.lyric_extension || "",
-    provider: candidate.lyric_provider,
-    provider_entity_type: "track",
-    provider_id: candidate.lyric_provider_id,
-    library_slot: "stereo",
-    quality: candidate.quality,
-    canonical_recording_mbid: candidate.lyric_recording_mbid,
-  };
+    .filter((row) => !(row.provider === media.provider && row.id === media.id) && sameRecordingCandidate(media, row))
+    .sort((left, right) => candidateScore(media, left) - candidateScore(media, right)
+      || streamingProviderManager.getProviderPreferenceRank(left.provider)
+        - streamingProviderManager.getProviderPreferenceRank(right.provider));
 }
 
 /**
@@ -560,6 +372,7 @@ function lyricCandidateFile(candidate: LyricCandidateRow): LyricFileRow {
  * remembers absence. In memory: bounded, and a restart simply re-asks once.
  */
 export const PROVIDER_LYRICS_MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const RELATED_TRACKS_ASKED = 8;
 const PROVIDER_LYRICS_MISS_MAX_ENTRIES = 50_000;
 const providerLyricsMisses = new Map<string, number>();
 
@@ -659,35 +472,31 @@ export async function getLyricsForProviderMedia(
     return exactResolved;
   }
 
-  const cachedCounterpart = findCachedCounterpart(media);
-  const cachedCounterpartLyrics = cachedCounterpart
-    ? lyricFileToResolved(cachedCounterpart.provider, lyricCandidateFile(cachedCounterpart), "shared_from_related_recording", cachedCounterpart.id)
-    : null;
-  if (cachedCounterpart && cachedCounterpartLyrics) {
-    await recordSharedLyricsRelation(provider, media, cachedCounterpart);
-    return cachedCounterpartLyrics;
+  const related = findRelatedTracks(media);
+  for (const candidate of related) {
+    const file = loadLyricFileForMedia(candidate.provider, candidate)
+      ?? loadLyricFileForForeignRecording(nullableText(candidate.mbid));
+    const lyrics = file ? lyricFileToResolved(candidate.provider, file, "shared_from_related_recording", candidate.id) : null;
+    if (lyrics) {
+      await recordSharedLyricsRelation(provider, media, candidate);
+      return lyrics;
+    }
   }
+  if (!network) return null;
 
-  const exactLyrics = network ? await fetchProviderLyrics(provider, media.id) : null;
+  const exactLyrics = await fetchProviderLyrics(provider, media.id);
   if (exactLyrics) {
     return providerLyricsToResolved(provider, exactLyrics, "exact", media.id);
   }
 
-  for (const candidate of findSourceCandidates(media)) {
-    const candidateFile = loadLyricFileForMedia(candidate.provider, candidate)
-      ?? loadLyricFileForForeignRecording(nullableText(candidate.mbid));
-    const candidateFileLyrics = candidateFile
-      ? lyricFileToResolved(candidate.provider, candidateFile, "shared_from_related_recording", candidate.id)
-      : null;
-    if (candidateFileLyrics) {
+  const lyricProviders = new Set(streamingProviderManager.getAllStreamingProviders()
+    .filter((candidate) => candidate.capabilities.lyrics && typeof candidate.getLyrics === "function")
+    .map(({ id }) => id));
+  for (const candidate of related.filter((track) => lyricProviders.has(track.provider)).slice(0, RELATED_TRACKS_ASKED)) {
+    const lyrics = await fetchProviderLyrics(candidate.provider, candidate.id);
+    if (lyrics) {
       await recordSharedLyricsRelation(provider, media, candidate);
-      return candidateFileLyrics;
-    }
-
-    const candidateLyrics = network ? await fetchProviderLyrics(candidate.provider, candidate.id) : null;
-    if (candidateLyrics) {
-      await recordSharedLyricsRelation(provider, media, candidate);
-      return providerLyricsToResolved(candidate.provider, candidateLyrics, "shared_from_related_recording", candidate.id);
+      return providerLyricsToResolved(candidate.provider, lyrics, "shared_from_related_recording", candidate.id);
     }
   }
 

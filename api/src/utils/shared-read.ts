@@ -3,22 +3,34 @@
  * is running, and its result until it is `ttlMs` old.
  */
 export class SharedRead<T> {
-  private current: { value: Promise<T>; expiresAt: number } | null = null;
+  private current: { value: Promise<T>; expiresAt: number; started: boolean } | null = null;
+  private running: Promise<void> | null = null;
 
   constructor(private readonly ttlMs: number, private readonly read: () => Promise<T>) {}
 
   get(): Promise<T> {
     if (this.current && Date.now() < this.current.expiresAt) return this.current.value;
-    const entry = { value: this.read(), expiresAt: Infinity };
+    const entry = { value: null as unknown as Promise<T>, expiresAt: Infinity, started: false };
+    const start = () => {
+      entry.started = true;
+      return this.read();
+    };
+    entry.value = this.running ? this.running.then(start) : start();
     this.current = entry;
-    entry.value.then(
+    const running = entry.value.then(
       () => { entry.expiresAt = Date.now() + this.ttlMs; },
       () => { entry.expiresAt = 0; },
-    );
+    ).finally(() => { if (this.running === running) this.running = null; });
+    this.running = running;
     return entry.value;
   }
 
+  /**
+   * What is known is out of date. A read that is running cannot be stopped, so
+   * the next one waits for it: with a change every second and a read of ten
+   * seconds, starting anew each time piles up reads until nothing answers.
+   */
   clear(): void {
-    this.current = null;
+    if (this.current?.started) this.current = null;
   }
 }

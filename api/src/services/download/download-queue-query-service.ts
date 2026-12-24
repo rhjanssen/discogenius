@@ -868,7 +868,7 @@ export class DownloadQueueQueryService {
   private static snapshotEventsSubscribed = false;
 
   static invalidateSnapshots(): void {
-    this.snapshotCache.clear();
+    for (const snapshot of this.snapshotCache.values()) snapshot.clear();
   }
 
   private static getSnapshot<T>(key: string, build: () => Promise<T>): Promise<T> {
