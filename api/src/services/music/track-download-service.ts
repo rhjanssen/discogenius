@@ -95,8 +95,6 @@ export async function lookUpTrackOffer(
     track: RequestedTrack,
     progress: (message: string) => void,
 ): Promise<TrackOffer | null> {
-    const known = await findTrackOffer(track);
-    if (known) return known;
     await ensureAlbumInCatalog(track.releaseGroupMbid);
     const artist = db.prepare("SELECT artist_mbid FROM Albums WHERE mbid = ?").get(track.releaseGroupMbid) as
         { artist_mbid: string } | undefined;

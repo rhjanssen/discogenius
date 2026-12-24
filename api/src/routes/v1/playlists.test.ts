@@ -39,6 +39,7 @@ streamingProviderManager.registerStreamingProvider({
     { category: "mix", label: "Mixes", requiresListSelection: true, lists: offered },
   ],
   getTracksForImportSource: async () => tracks(),
+  getMediaUrl: (type: string, id: string) => `https://service.test/${type}/${id}`,
 } as unknown as StreamingProvider);
 
 const app = express().use(express.json()).use("/playlists", playlistsRouter);
@@ -177,23 +178,24 @@ test("a track is recognised as soon as its artist is in the library", async () =
 });
 
 test("a playlist can ask for new music by itself, each track and artist once", async () => {
-  const asked = () => (db.prepare("SELECT name, payload FROM commands ORDER BY id").all() as Array<{ name: string; payload: string }>)
-    .map(({ name, payload }) => ({ name, ...JSON.parse(payload) }))
-    .map((command) => command.name === "FindTrack" ? command.download.title : [command.importListId, command.importArtistIds]);
+  const asked = () => [
+    ...db.prepare("SELECT provider || ' ' || provider_id FROM DownloadQueue ORDER BY id").pluck().all(),
+    ...(db.prepare("SELECT payload FROM commands ORDER BY id").pluck().all() as string[]).map((payload) => JSON.parse(payload).importArtistIds),
+  ];
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits"), listed("Unknown song", "Somebody")];
   await ask(MIX, "PUT");
   assert.deepEqual(asked(), [], "following alone downloads nothing");
 
   const { body } = await ask(MIX, "PUT", { downloadMode: "tracks" });
   assert.equal(body.downloadMode, "tracks");
-  assert.deepEqual(asked(), ["Expresso Love"], "not the track you have, nor one of an unknown artist");
+  assert.deepEqual(asked(), ["test-service p-Expresso Love"], "not the track you have, nor one of an unknown artist");
   await ask(MIX, "PUT", { downloadMode: "artists" });
-  assert.deepEqual(asked(), ["Expresso Love", ["mix:1", ["a-Somebody"]]]);
+  assert.deepEqual(asked(), ["test-service p-Expresso Love", ["a-Somebody"]]);
 
-  db.exec("DELETE FROM commands");
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
   tracks = () => [listed("Something else", "Dire Straits"), listed("Unknown song", "Somebody"), listed("Expresso Love", "Dire Straits")];
   await syncFollowedPlaylists();
-  assert.deepEqual(asked(), ["Something else"], "only what is new on the list");
+  assert.deepEqual(asked(), ["test-service p-Something else"], "only what is new on the list");
   assert.equal((await ask(MIX, "PUT", { downloadMode: "everything" })).status, 400);
 
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];

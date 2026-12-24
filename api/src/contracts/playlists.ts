@@ -38,6 +38,7 @@ export interface PlaylistShelvesContract {
 
 export interface PlaylistTrackContract {
   position: number;
+  providerTrackId: string;
   title: string;
   artistName: string;
   /** The artist at the service; empty when the service does not say. */
@@ -104,6 +105,7 @@ export function parsePlaylistDetailContract(value: unknown): PlaylistDetailContr
       const row = expectRecord(item, label);
       return {
         position: expectNumber(row.position, `${label}.position`),
+        providerTrackId: expectString(row.providerTrackId, `${label}.providerTrackId`),
         title: expectString(row.title, `${label}.title`),
         artistName: expectString(row.artistName, `${label}.artistName`),
         providerArtistId: expectString(row.providerArtistId, `${label}.providerArtistId`),

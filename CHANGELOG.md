@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **A single track from a playlist downloads without a search.** When no other source was known, Discogenius looked up the whole artist again and could still say that no service has the track. It now takes the track that the playlist names.
 - **A double album whose track numbers occur twice can be downloaded.** TIDAL and YouTube Music list some of those as one disc that counts from 1 twice. Discogenius stored no tracks of such an album at all, so it was never a source.
 
 ## [2.39.1] - 2026-12-24

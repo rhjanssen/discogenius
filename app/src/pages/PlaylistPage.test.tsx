@@ -10,7 +10,7 @@ import PlaylistPage from "./PlaylistPage";
 import PlaylistsPage from "./PlaylistsPage";
 
 const track = (position: number, title: string, extra: Partial<PlaylistTrackContract>): PlaylistTrackContract => ({
-  position, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
+  position, providerTrackId: `at-tidal-${position}`, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
   duration: 200, state: "unknown", ...extra,
 });
 
@@ -72,7 +72,7 @@ it("downloads a known track, and adds the artist of an unknown one", async () =>
   expect(screen.queryByRole("button", { name: "Monitor Bastille" }), "you follow this artist already").toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Download Known" }));
   await waitFor(() => expect(addToQueue).toHaveBeenCalledWith(null, "track", null, expect.objectContaining({
-    releaseGroupMbid: "album-2", canonicalTrackMbid: "track-2",
+    releaseGroupMbid: "album-2", canonicalTrackMbid: "track-2", listedAs: { provider: "tidal", providerTrackId: "at-tidal-2" },
   })));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Download Known" })).toBeNull());
 

@@ -19,7 +19,7 @@ import { runRead } from "../database/read-workers.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
 import { recordingsCompatible } from "./coverage-identity.js";
-import { audioLibraries } from "./track-download-service.js";
+import { audioLibraries, findTrackOffer, queueTrackDownload } from "./track-download-service.js";
 
 const SHELVES_FRESH_FOR_MS = 10 * 60 * 1000;
 const PLAYLIST_FOLDER = "Playlists";
@@ -289,6 +289,7 @@ function describeTrack(provider: string, track: TrackRow): PlaylistTrackContract
   } | undefined;
   return {
     position: track.position,
+    providerTrackId: track.provider_track_id,
     title: track.title,
     artistName: track.artist_name,
     providerArtistId: track.artist_provider_id,
@@ -335,35 +336,35 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
 
 /**
  * Ask for what is new on the list, each thing once. A track that is in the
- * catalogue is downloaded; of another one only the artist can be added.
+ * catalogue is downloaded: from the best known source, else as the service of
+ * the playlist has it. Of another one only the artist can be added.
  */
 async function requestNewMusic(playlist: PlaylistRow): Promise<void> {
-  if (playlist.download_mode === "off") return;
+  if (playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
   const rows = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? AND requested IS NOT 'track' ORDER BY position")
     .all(playlist.id) as TrackRow[];
   const pause = sliceWork();
-  const found: PlaylistTrackContract[] = [];
+  const downloads: Array<{ track: PlaylistTrackContract; queue: () => void }> = [];
+  const strangers: PlaylistTrackContract[] = [];
   for (const row of rows) {
     await pause();
     const track = describeTrack(playlist.provider, row);
-    if (track.state === "available" || (!row.requested && track.state === "unknown" && track.providerArtistId && !track.artistMbid)) found.push(track);
+    if (track.state === "available") {
+      const wanted = { releaseGroupMbid: track.albumMbid!, canonicalTrackMbid: track.trackMbid, canonicalRecordingMbid: null };
+      const offer = await findTrackOffer(wanted) ?? { provider: playlist.provider, providerTrackId: row.provider_track_id, quality: null };
+      downloads.push({
+        track,
+        queue: () => queueTrackDownload(offer, { ...wanted, title: track.title, artist: track.artistName, albumId: track.albumMbid }),
+      });
+    } else if (playlist.download_mode === "artists" && !row.requested && track.state === "unknown" && track.providerArtistId && !track.artistMbid) {
+      strangers.push(track);
+    }
   }
-  const tracks = found.filter(({ state }) => state === "available");
-  const strangers = playlist.download_mode === "artists" ? found.filter(({ state }) => state === "unknown") : [];
 
   await withSqliteWriteGate(() => db.transaction(() => {
     const requested = db.prepare("UPDATE PlaylistTracks SET requested = ? WHERE playlist_id = ? AND position = ?");
-    for (const track of tracks) {
-      CommandQueueManager.push(CommandNames.FindTrack, {
-        releaseGroupMbid: track.albumMbid!,
-        canonicalTrackMbid: track.trackMbid,
-        canonicalRecordingMbid: null,
-        download: {
-          type: "track", title: track.title, artist: track.artistName, albumId: track.albumMbid,
-          releaseGroupMbid: track.albumMbid, canonicalTrackMbid: track.trackMbid,
-        },
-        description: `Find ${track.title} from ${playlist.title}`,
-      }, `${track.albumMbid}:${track.trackMbid}`, CommandPriority.Normal, CommandTrigger.Scheduled);
+    for (const { track, queue } of downloads) {
+      queue();
       requested.run("track", playlist.id, track.position);
     }
     if (strangers.length === 0) return;

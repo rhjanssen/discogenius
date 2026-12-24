@@ -127,6 +127,7 @@ export default function PlaylistPage() {
               run: () => api.addToQueue(null, "track", null, {
                 releaseGroupMbid: track.albumMbid,
                 canonicalTrackMbid: track.trackMbid,
+                listedAs: { provider: key.provider, providerTrackId: track.providerTrackId },
                 title: track.title,
                 artist: track.artistName,
               }),
@@ -243,7 +244,9 @@ export default function PlaylistPage() {
         <DetailActions
           actions={playlist.followed ? [
             { key: "refresh", label: follow.isPending ? "Refreshing" : "Refresh", icon: <ArrowSync24Regular />, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
-            { key: "auto-download", label: "Auto-download", control: autoDownload, onClick: () => follow.mutate(playlist.downloadMode === "off" ? "tracks" : "off") },
+            ...(playlist.provider === "discogenius" ? [] : [
+              { key: "auto-download", label: "Auto-download", control: autoDownload, onClick: () => follow.mutate(playlist.downloadMode === "off" ? "tracks" : "off") },
+            ]),
             { key: "unfollow", label: "Unfollow", tooltip: "Keeps your music", icon: <Dismiss24Regular />, disabled: unfollow.isPending, onClick: () => unfollow.mutate() },
           ] : [
             { key: "follow", label: "Follow", icon: <Add24Regular />, primary: true, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
