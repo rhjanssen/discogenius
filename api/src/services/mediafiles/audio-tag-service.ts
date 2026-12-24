@@ -1711,7 +1711,7 @@ export class AudioTagService {
     if (ids.length === 0) return ids;
     const stamped = db.prepare(`
       SELECT id FROM TrackFiles
-      WHERE file_hash LIKE 'retag:v1:%'
+      WHERE (managed_tag_fingerprint IS NOT NULL OR file_hash LIKE 'retag:v1:%')
         AND file_size IS NOT NULL
         AND modified_at IS NOT NULL
         AND id IN (SELECT value FROM json_each(?))
@@ -1836,11 +1836,6 @@ export class AudioTagService {
       FROM TrackFiles lf JOIN ArtistMetadata artist ON artist.id = lf.artist_metadata_id
       WHERE ${scope.where.join(' AND ')}
     `).all(...scope.params) as Array<{ artist_id: string }>).map(row => row.artist_id);
-  }
-
-  private static getTrackRows(options: RetagScopeOptions = {}): RetagTrackRow[] {
-    const { where, params } = this.buildScope(options);
-    return this.attachRelationshipCredits(db.prepare(this.buildTrackRowsSql(where.join(" AND "))).all(...params) as RetagTrackRow[]);
   }
 
   private static attachRelationshipCredits(rows: RetagTrackRow[]): RetagTrackRow[] {
@@ -3794,8 +3789,8 @@ export class AudioTagService {
       return [];
     }
 
-    const rows = this.getTrackRows(options);
-    await syncTrackArtistCredits(rows.map((row) => row.id));
+    await syncTrackArtistCredits(this.getTrackFileIds(options));
+    const rows = this.getTrackRowsByIds(this.getRetagWorkIds(options));
     // Preview must not network-fetch lyrics .
     // Disk tag reads alone decide what would change on Apply.
     const items = await this.evaluateRows(rows, config);

@@ -183,6 +183,16 @@ test("the retag preview lists every file of the artist, and needs a scope", asyn
   `);
   for (let index = 0; index < 250; index += 1) add.run({ path: path.join(tempDir, `gone-${index}.flac`), name: `gone-${index}.flac`, root: tempDir });
   assert.equal((await get({ artistId: "preview-artist" })).body.items.length, 250);
+
+  // Retag skips a file it has written before and nobody touched since; so does the preview.
+  const { AudioTagService } = await import("../services/mediafiles/audio-tag-service.js");
+  const [done] = AudioTagService.getRetagWorkIds({ artistId: "preview-artist" });
+  dbModule.db.prepare("UPDATE TrackFiles SET managed_tag_fingerprint = ?, file_size = 1, modified_at = '2026-12-24T00:00:00.000Z' WHERE id = ?")
+    .run(AudioTagService.desiredManagedFingerprints([done!]).get(done!), done);
+  const left = (await get({ artistId: "preview-artist" })).body.items;
+  assert.equal(left.length, 249);
+  assert.ok(!left.some((item: { id: number }) => item.id === done));
+  assert.equal(AudioTagService.getRetagWorkIds({ artistId: "preview-artist" }).length, 249);
 });
 
 test("library rename command status is returned for preview and apply", async () => {
