@@ -1,10 +1,10 @@
 import { Router } from "express";
-import { db, withSqliteWriteGate } from "../database.js";
+import { withSqliteWriteGate } from "../database.js";
 import { AudioTagService, isAudioTagMaintenanceEnabled } from "../services/mediafiles/audio-tag-service.js";
 import { getConfigSection } from "../services/config/config.js";
 import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { parseFileSelectionIds } from "../services/mediafiles/file-selection.js";
-import { listDerivativeSourceFiles } from "../services/metadata/derivative-release.js";
+import { runRead } from "../services/database/read-workers.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../services/commands/command-trigger.js";
@@ -209,9 +209,9 @@ router.post("/strip", async (req, res) => {
   }
 });
 
-router.get("/derivative-sources", (_req, res) => {
+router.get("/derivative-sources", async (_req, res) => {
   try {
-    const items = listDerivativeSourceFiles(db);
+    const items = await runRead("derivativeSourceFiles");
     res.json({ items, total: items.length });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });

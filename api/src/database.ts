@@ -549,6 +549,8 @@ function ensureLibraryLookupIndexes(): void {
       ON TrackFiles(recording_id, id) WHERE file_type = 'video';
     CREATE INDEX IF NOT EXISTS idx_track_files_root_labels
       ON TrackFiles(id) WHERE library_root IN ('music', 'spatial', 'videos');
+    CREATE INDEX IF NOT EXISTS idx_recordings_isrcs
+      ON Recordings(id, isrcs) WHERE isrcs IS NOT NULL AND isrcs <> '[]';
     CREATE INDEX IF NOT EXISTS idx_recordings_artist_title
       ON Recordings(artist_mbid, is_video, title COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_library_artists_path
