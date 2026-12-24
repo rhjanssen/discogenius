@@ -3,8 +3,9 @@
  *
  * better-sqlite3 is synchronous: a query that has to wait for a hard disk stops
  * every other request on the thread it runs on. Each worker has its own
- * read-only connection. Two of them, so one slow page does not hold up the
- * queue and status polls. A read of minutes gets a thread of its own.
+ * read-only connection. Two of them read pages. The short questions that every
+ * open screen asks again and again have a thread that never waits for a page.
+ * A read of minutes gets a thread of its own.
  */
 import { Worker } from "node:worker_threads";
 import { sqliteWriteMutexWorkerData } from "../../database/sqlite-write-mutex.js";
@@ -15,14 +16,16 @@ import { providerRequestWorkerData } from "../providers/provider-request-state.j
 import type { ReadName, ReadQueries } from "./read-queries.js";
 import type { ReadReply, ReadRequest } from "./read-worker-entry.js";
 
-const READ_THREADS = 2;
+const PAGE_THREADS = 2;
+const STATUS_READS: ReadonlySet<ReadName> = new Set(["queueCounts", "activeProgress"]);
 /** These look at every file of a library or an artist, which takes minutes on a hard disk. */
-const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "renameActions"]);
+const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "renameActions", "derivativeSourceFiles"]);
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
 type ReadWorker = { thread: Worker; pending: Map<number, Pending> };
 
-const workers = new Set<ReadWorker>();
+const pageReaders = new Set<ReadWorker>();
+const statusReaders = new Set<ReadWorker>();
 const longReaders = new Set<ReadWorker>();
 let active = false;
 let nextId = 1;
@@ -52,7 +55,8 @@ function spawnReadWorker(group: Set<ReadWorker>): ReadWorker {
 }
 
 function startShortReaders(): void {
-  while (workers.size < READ_THREADS) spawnReadWorker(workers);
+  while (pageReaders.size < PAGE_THREADS) spawnReadWorker(pageReaders);
+  if (statusReaders.size === 0) spawnReadWorker(statusReaders);
 }
 
 function dispatch(name: ReadName, args: unknown[]): Promise<unknown> {
@@ -60,7 +64,7 @@ function dispatch(name: ReadName, args: unknown[]): Promise<unknown> {
   if (!long) startShortReaders();
   const worker = long
     ? spawnReadWorker(longReaders)
-    : [...workers].reduce((least, candidate) => candidate.pending.size < least.pending.size ? candidate : least);
+    : [...STATUS_READS.has(name) ? statusReaders : pageReaders].reduce((least, candidate) => candidate.pending.size < least.pending.size ? candidate : least);
   const id = nextId++;
   const answer = new Promise<unknown>((resolve, reject) => {
     worker.thread.postMessage({ id, name, args } satisfies ReadRequest);
@@ -88,5 +92,5 @@ export function startReadWorkers(): void {
 
 export function stopReadWorkers(): void {
   active = false;
-  for (const { thread } of [...workers, ...longReaders]) void thread.terminate();
+  for (const { thread } of [...pageReaders, ...statusReaders, ...longReaders]) void thread.terminate();
 }
