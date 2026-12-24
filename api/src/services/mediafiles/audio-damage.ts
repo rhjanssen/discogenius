@@ -10,13 +10,15 @@ export const DAMAGED_FILE_REASON = "This file is damaged and cannot be played";
 /**
  * Why the audio cannot be played from start to end, or null. Duration and size
  * come from the header, so they look right for a file that was cut off; only
- * decoding it shows the damage.
+ * decoding it shows the damage. An MP3 player skips bytes that are not audio,
+ * and older files often hold some, so in an MP3 those are not damage.
  */
 export function findAudioDamage(filePath: string): Promise<string | null> {
   return new Promise((resolve) => {
+    const stopAtFirstError = path.extname(filePath).toLowerCase() === ".mp3" ? [] : ["-xerror"];
     execFile(
       resolveFfmpegBinary(),
-      ["-nostdin", "-hide_banner", "-v", "error", "-xerror", "-i", filePath, "-map", "0:a:0", "-f", "null", "-"],
+      ["-nostdin", "-hide_banner", "-v", "error", ...stopAtFirstError, "-i", filePath, "-map", "0:a:0", "-f", "null", "-"],
       { windowsHide: true, timeout: TRANSCODE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
       (error, _stdout, stderr) => {
         // No ffmpeg, a timeout or a file that is gone says nothing about damage.

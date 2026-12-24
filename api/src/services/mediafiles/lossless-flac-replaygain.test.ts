@@ -396,6 +396,15 @@ test("missing ALAC end markers are repaired: every sample reaches the FLAC", has
   assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith(".")), []);
 });
 
+test("an MP3 with stray bytes plays, a text file does not", needsFlac, async () => {
+  const mp3 = path.join(process.env.DOWNLOAD_PATH!, "old.mp3");
+  ffmpeg(["-f", "lavfi", "-i", "sine=d=3", "-c:a", "libmp3lame", mp3]);
+  fs.appendFileSync(mp3, randomBytes(3000));
+  assert.equal(await ensurePlayableAudio(mp3), null);
+  fs.writeFileSync(mp3, "404: not found");
+  assert.notEqual(await ensurePlayableAudio(mp3), null);
+});
+
 test("a failed FLAC encoder does not leave the decoder running", {
   skip: process.platform === "win32" ? "shell scripts" : false,
 }, async () => {
