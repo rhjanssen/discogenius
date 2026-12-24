@@ -35,11 +35,11 @@ import { QualityBadge } from "@/components/ui/QualityBadge";
 import { useToast } from "@/hooks/useToast";
 import { api, type ProviderAuthHealth, type StreamingProviderStatus } from "@/services/api";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
-import { videoCapabilityLabel, videoTierFromMaxHeight } from "@/utils/qualityTier";
 import {
     dropConnectedProviderOn,
     reorderConnectedProviderIds,
 } from "./providerPriority";
+import { getProviderCapabilitySummary } from "./providerCapabilities";
 
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
 const Open24 = bundleIcon(Open24Filled, Open24Regular);
@@ -162,43 +162,6 @@ const useStyles = makeStyles({
     },
     mutedText: { color: tokens.colorNeutralForeground2 },
 });
-
-type ProviderCapability = { label: string; badgeQuality: string | null; caption: string };
-
-const getProviderCapabilitySummary = (provider: StreamingProviderStatus): ProviderCapability[] => {
-    const caps = provider.capabilities;
-
-    const stereoBadge = caps.hiResStereo
-        ? "HIRES_LOSSLESS"
-        : caps.losslessStereo
-            ? "LOSSLESS"
-            : caps.lossyStereo
-                ? (provider.id === "youtube-music"
-                    ? "YOUTUBE_LOSSY"
-                    : provider.id === "soundcloud"
-                        ? "SOUNDCLOUD_LOSSY"
-                        : "MP3_320")
-                : null;
-    const spatialBadge = caps.spatialAudio
-        ? (caps.spatialFormats?.includes("DOLBY_ATMOS") ? "DOLBY_ATMOS" : "SPATIAL")
-        : null;
-    const videoTier = videoTierFromMaxHeight(caps.maxVideoResolution);
-    const videoBadge = videoTier === "UHD"
-        ? "MP4_2160P"
-        : videoTier === "FHD"
-            ? "MP4_1080P"
-            : videoTier === "HD"
-                ? "MP4_720P"
-                : videoTier === "SD"
-                    ? "MP4_480P"
-                    : null;
-
-    return [
-        { label: "Stereo", badgeQuality: stereoBadge, caption: caps.stereoQuality ?? (stereoBadge ? "" : "Not available") },
-        { label: "Spatial", badgeQuality: spatialBadge, caption: caps.spatialQuality ?? (spatialBadge ? "Dolby Atmos" : "Not available") },
-        { label: "Video", badgeQuality: videoBadge, caption: caps.videoQuality ?? videoCapabilityLabel(caps.maxVideoResolution) },
-    ];
-};
 
 export const ProvidersSettingsSection = () => {
     const providersQuery = useQuery({
@@ -376,7 +339,7 @@ export const ProvidersSettingsSection = () => {
                         ) : null}
                         {provider.id === "youtube-music" && typeof provider.premium === "boolean" ? (
                             <Caption1 className={styles.mutedText}>
-                                {`YouTube Music: ${provider.premium ? "Premium" : "Free"}`}
+                                {provider.premium ? "Premium account" : "Free account"}
                             </Caption1>
                         ) : null}
                     </div>
