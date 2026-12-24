@@ -733,9 +733,10 @@ export function createCatalogSchema(db: Database.Database): void {
   // with `provider` (the provider *name*), so a `WHERE provider_id = ?` lookup
   // full-scanned the table per queue item — the ~15s GET /api/v1/queue. Index it.
   db.exec("CREATE INDEX idx_provider_items_provider_id ON ProviderItems(provider_id, entity_type)");
-  // Every other index leads with provider or provider_id, so the unmatched
-  // artist list (entity_type = 'artist') scanned all provider tracks.
-  db.exec("CREATE INDEX idx_provider_items_entity_title ON ProviderItems(entity_type, title COLLATE NOCASE)");
+  // The unmatched artist list. Most provider artists are only credits on a track;
+  // reading those rows to find the few that were checked took a minute on a busy disk.
+  db.exec(`CREATE INDEX idx_provider_items_checked_artists ON ProviderItems(title COLLATE NOCASE)
+    WHERE entity_type = 'artist' AND (checked_at IS NOT NULL OR availability != 'unknown')`);
   db.exec("CREATE INDEX idx_recording_relations_source ON RecordingRelations(source_recording_id, relation_type)");
   db.exec("CREATE INDEX idx_recording_relations_target ON RecordingRelations(target_recording_id, relation_type)");
   db.exec("CREATE INDEX idx_recording_relations_foreign_source ON RecordingRelations(source_foreign_recording_id, relation_type)");

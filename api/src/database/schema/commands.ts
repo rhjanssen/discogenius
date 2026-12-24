@@ -169,7 +169,10 @@ export function createDownloadQueueSchema(
     ON DownloadQueue(queue_order, id)
     WHERE command_id IS NULL
   `);
-  db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_command_id ON DownloadQueue(command_id)`);
+  // Waiting rows stay out: SQLite takes NULL for a rare value, and read and sorted
+  // the whole queue through this index to show its first page.
+  db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_claimed
+    ON DownloadQueue(command_id) WHERE command_id IS NOT NULL`);
   // Queue status groups all unclaimed names. Cover that aggregate without
   // reading thousands of large payload rows on the HTTP event loop.
   db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_unclaimed_names

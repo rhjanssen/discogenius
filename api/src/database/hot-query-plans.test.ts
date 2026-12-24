@@ -56,6 +56,9 @@ db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, 
 db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.release_group_id);
 db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, edition.id);
 
+db.prepare(`INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order)
+  VALUES ('plan-waiting', 'album', 'DownloadAlbum', 'tidal', 'Waiting', 1)`).run();
+
 /** Per-library configuration and singleton state rows; scanning them is cheaper than an index. */
 const SMALL_TABLES = new Set([
   "Libraries",
@@ -111,6 +114,10 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Ordered walk over the videos that stops at a full page." },
   { path: "album list", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_group/,
     why: "The album ids of the library, read once from an index." },
+  { path: "unmatched artists", table: "ProviderItems", sql: /entity_type = 'artist' AND \(item\.checked_at IS NOT NULL/,
+    why: "idx_provider_items_checked_artists only holds the artists that were checked." },
+  { path: "download queue", table: "DownloadQueue", sql: /command_id IS NULL/,
+    why: "The partial indexes on waiting downloads: counted without their rows, and listed in order until a full page." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
   ...(["FileMutationJournal", "LibraryCleanupJournal", "ArtworkMutationJournal"] as const).map((table) => ({
@@ -287,13 +294,14 @@ function fullScans(sql: string, plan: string[]): string[] {
 
 /**
  * An index search that still reads most of the table: all files or editions of a library,
- * or all provider items of a type. Provider artists are few and exempt. So is
- * a plain list of the library's own albums or editions.
+ * all provider items of a type, or every waiting download. A plain list of the
+ * library's own albums or editions is exempt.
  */
 function wholeTableSearches(sql: string, plan: string[]): string[] {
   // The foreign-key checks of an insert only run while a violation is open.
-  if (/^\s*INSERT/i.test(sql) || /entity_type = 'artist'/.test(sql)) return [];
+  if (/^\s*INSERT/i.test(sql)) return [];
   return plan.filter((detail) => {
+    if (/command_id IS NULL/.test(sql) && /^SEARCH .*\(command_id=\?\)/.test(detail)) return true;
     const [, target, columns] = /^SEARCH (\w+) USING .*\((library_id|entity_type|match_state|file_type|is_video|provider=\? AND entity_type)=\?\)/.exec(detail) ?? [];
     return columns && ["TrackFiles", ...(/\bJOIN\b/i.test(sql) ? ["LibraryAlbums", "LibraryEditions"] : []), "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches", "Recordings"]
       .includes(realTable(sql, plan, target) ?? "");

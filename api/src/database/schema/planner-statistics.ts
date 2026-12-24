@@ -15,7 +15,7 @@ const STATISTICS = [
   ["LibraryEditions", "idx_library_editions_edition", "20000 2"],
   ["LibraryEditions", "idx_library_releases_library", "20000 10000 1"],
   ["LibraryEditions", "sqlite_autoindex_LibraryEditions_1", "20000 10000 1"],
-  ["ProviderItems", "idx_provider_items_entity_title", "1000000 250000 4"],
+  ["ProviderItems", "idx_provider_items_checked_artists", "5000 2"],
   ["ProviderItems", "idx_provider_items_type", "1000000 250000 80000 1"],
   ["ProviderItems", "sqlite_autoindex_ProviderItems_1", "1000000 250000 80000 1"],
   ["Recordings", "idx_recordings_video", "1000000 100000"],
