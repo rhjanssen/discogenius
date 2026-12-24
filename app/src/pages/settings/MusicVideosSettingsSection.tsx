@@ -12,6 +12,12 @@ const QUALITIES = [
     { value: "uhd", label: "2160p" },
 ] as const;
 
+const CODECS = [
+    { value: "h264", label: "H.264" },
+    { value: "vp9", label: "VP9" },
+    { value: "av1", label: "AV1" },
+] as const;
+
 const TYPES = [
     { key: "include_video_official", title: "Official video" },
     { key: "include_video_live", title: "Live" },
@@ -59,6 +65,13 @@ export function MusicVideosSettingsSection() {
                                 value={qualitySettings?.video_quality ?? "uhd"}
                                 options={QUALITIES}
                                 onChange={(video_quality) => void updateQualitySettings({ video_quality })}
+                            />
+                            <SettingsSegments
+                                title="Preferred codec"
+                                description="Used when a video comes in several codecs at the same resolution, which only YouTube Music offers. H.264 plays on every device; AV1 files are smaller."
+                                value={qualitySettings?.video_codec ?? "h264"}
+                                options={CODECS}
+                                onChange={(video_codec) => void updateQualitySettings({ video_codec })}
                             />
                         </SettingsCard>
                         <SettingsGroup title="Folder">

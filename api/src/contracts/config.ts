@@ -29,6 +29,9 @@ export type CatalogSourceValue = (typeof CATALOG_SOURCE_VALUES)[number];
 export const VIDEO_QUALITY_VALUES = ["sd", "hd", "fhd", "uhd"] as const;
 export type VideoQualityValue = (typeof VIDEO_QUALITY_VALUES)[number];
 
+export const VIDEO_CODEC_VALUES = ["h264", "vp9", "av1"] as const;
+export type VideoCodecValue = (typeof VIDEO_CODEC_VALUES)[number];
+
 
 export const VIDEO_FOLDER_LAYOUT_VALUES = ["separated", "inline", "inline_only"] as const;
 export type VideoFolderLayoutValue = (typeof VIDEO_FOLDER_LAYOUT_VALUES)[number];
@@ -71,6 +74,7 @@ export interface AccountConfigContract {
 export interface QualityConfigContract {
   audio_quality: AudioQualityValue;
   video_quality: VideoQualityValue;
+  video_codec: VideoCodecValue;
   embed_cover: boolean;
   embed_lyrics: boolean;
   upgrade_existing_files: boolean;
@@ -409,6 +413,7 @@ export function parseQualityConfigContract(value: unknown): QualityConfigContrac
   return {
     audio_quality: expectOneOf(record.audio_quality, AUDIO_QUALITY_VALUES, "quality.audio_quality"),
     video_quality: expectOneOf(record.video_quality, VIDEO_QUALITY_VALUES, "quality.video_quality"),
+    video_codec: expectOneOf(record.video_codec, VIDEO_CODEC_VALUES, "quality.video_codec"),
     embed_cover: expectBoolean(record.embed_cover, "quality.embed_cover"),
     embed_lyrics: expectBoolean(record.embed_lyrics, "quality.embed_lyrics"),
     upgrade_existing_files: expectBoolean(record.upgrade_existing_files, "quality.upgrade_existing_files"),

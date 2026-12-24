@@ -174,6 +174,8 @@ export interface AccountConfig {
 export interface QualityConfig {
   audio_quality: "low" | "normal" | "high" | "max";
   video_quality: "sd" | "hd" | "fhd" | "uhd";
+  /** Preferred codec when a service has a video in several at the same resolution. */
+  video_codec: "h264" | "vp9" | "av1";
   embed_cover: boolean;
   embed_lyrics: boolean;
   upgrade_existing_files: boolean;
@@ -285,6 +287,7 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
   quality: {
     audio_quality: "max",
     video_quality: "uhd",
+    video_codec: "h264",
     embed_cover: true,
     embed_lyrics: true,
     upgrade_existing_files: false,
@@ -583,6 +586,7 @@ function normalizeQualityConfig(raw?: Partial<QualityConfig>): QualityConfig {
     video_quality: videoQuality === "sd" || videoQuality === "hd" || videoQuality === "fhd" || videoQuality === "uhd"
       ? videoQuality
       : DEFAULT_CONFIG.quality.video_quality,
+    video_codec: raw?.video_codec === "vp9" || raw?.video_codec === "av1" ? raw.video_codec : DEFAULT_CONFIG.quality.video_codec,
     embed_cover: raw?.embed_cover ?? DEFAULT_CONFIG.quality.embed_cover,
     embed_lyrics: raw?.embed_lyrics ?? DEFAULT_CONFIG.quality.embed_lyrics,
     upgrade_existing_files: raw?.upgrade_existing_files ?? DEFAULT_CONFIG.quality.upgrade_existing_files,

@@ -172,7 +172,7 @@ function artistList(raw: UnknownRecord, fallback?: ProviderArtist): ProviderArti
   if (mapped.length > 0) return mapped;
   const videoDetails = record(raw.videoDetails);
   if (Object.keys(videoDetails).length > 0) {
-    return [mapYouTubeMusicArtist(videoDetails, fallback)];
+    return [mapYouTubeMusicArtist({ channelId: videoDetails.channelId, name: videoDetails.author }, fallback)];
   }
   return [fallback || mapYouTubeMusicArtist(raw)];
 }
@@ -309,7 +309,8 @@ export function mapYouTubeMusicVideo(rawValue: unknown, fallbackArtist?: Provide
   const merged = Object.keys(videoDetails).length > 0 || Object.keys(microformat).length > 0
     ? { ...raw, ...microformat, ...videoDetails }
     : raw;
-  const artists = artistList(merged, fallbackArtist);
+  // The microformat has a videoDetails of its own, without the channel.
+  const artists = artistList({ ...merged, videoDetails }, fallbackArtist);
   const providerId = text(merged.videoId, merged.id, videoDetails.videoId);
   const probedHeight = maxHeightFromStreamingData(raw);
   return {

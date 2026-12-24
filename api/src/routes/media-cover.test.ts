@@ -150,7 +150,7 @@ test("local covers expose validators, content length, HEAD, and conditional 304"
   assert.ok(first.headers.get("last-modified"));
   assert.ok(first.headers.get("etag"));
   assert.equal(first.headers.get("accept-ranges"), "bytes");
-  assert.equal(first.headers.get("cache-control"), "public, max-age=0, must-revalidate");
+  assert.equal(first.headers.get("cache-control"), "public, max-age=0, stale-while-revalidate=2592000");
   await first.arrayBuffer();
 
   const conditional = await rawRequest(url, {

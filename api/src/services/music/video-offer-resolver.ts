@@ -1,4 +1,5 @@
 import { db } from "../../database.js";
+import { Config } from "../config/config.js";
 import { providerItemAvailableSql } from "../download/offer-availability.js";
 import { streamingProviderManager } from "../providers/index.js";
 
@@ -94,18 +95,6 @@ export function resolveVideoOfferForProvider(provider: string, recordingRef: str
     return resolvedOffer(listVideoOffers(recordingRef).find((offer) => offer.provider === provider));
 }
 
-/**
- * Prefer higher video resolution first, then assumed video codec quality, then
- * the user's provider priority. Codec order is AV1 > VP9 > HEVC > h.264.
- *
- * ProviderItems do not store codec yet. Defaults from TrackFiles audit
- * (2026-07 Bastille/Bakermat/Amy Winehouse), excluding YT-fallback-as-Apple
- * rows (apple-music + AV1/VP9 video, or Opus audio — Apple delivers AAC):
- * - YouTube/YTM HD+ overwhelmingly AV1; SD sample too thin → no assumption.
- * - Apple Music QHD+/UHD → HEVC (ffprobe + gamdl: 1440p/4K require h.265);
- *   FHD/below → h.264. (Rejected d0893da Apple UHD→AV1: those rows were YT.)
- * - TIDAL all sampled tiers h.264.
- */
 export function videoOfferQualityRank(quality: string | null | undefined): number {
     const normalized = String(quality || "").trim().toUpperCase().replace(/-/g, "_");
     if (!normalized || normalized === "SOURCE" || normalized === "UNKNOWN") return 0;
@@ -124,70 +113,31 @@ export function videoOfferQualityRank(quality: string | null | undefined): numbe
     return 0;
 }
 
-/** Higher is better. Explicit codec strings win; otherwise use provider×tier defaults. */
-export function videoOfferCodecRank(
-    provider: string | null | undefined,
-    quality?: string | null,
-    codec?: string | null,
-): number {
-    const explicit = String(codec || "").trim().toLowerCase().replace(/[\s_-]+/gu, "");
-    if (explicit.includes("av1") || explicit.includes("av01")) return 400;
-    if (explicit.includes("vp9") || explicit.includes("vp09")) return 300;
-    if (
-        explicit.includes("hevc")
-        || explicit.includes("h265")
-        || explicit.includes("hev1")
-        || explicit.includes("hvc1")
-    ) {
-        return 200;
-    }
-    if (
-        explicit.includes("avc")
-        || explicit.includes("h264")
-        || explicit.includes("avc1")
-        || explicit === "x264"
-    ) {
-        return 100;
-    }
+const VIDEO_CODECS = ["h264", "hevc", "vp9", "av1"] as const;
 
-    const providerId = String(provider || "").trim().toLowerCase();
-    const qualityRank = videoOfferQualityRank(quality);
-    if (providerId === "youtube" || providerId === "youtube-music") {
-        // HD+ → AV1. SD left at 0 (sample too thin to lock h.264 vs AV1).
-        // Unknown quality → AV1 (library downloads are FHD-heavy AV1).
-        if (qualityRank === 1) return 0;
-        return 400;
-    }
-    if (providerId === "apple-music" || providerId === "apple") {
-        // QHD+/UHD → HEVC; FHD/below → h.264 (Apple does not ship AV1 MVs).
-        return qualityRank >= 4 ? 200 : 100;
-    }
-    if (providerId === "tidal") return 100;
-    return 0;
+/** The codecs a service has a video in. ProviderItems do not store them. */
+function offeredVideoCodecs(provider: string, quality?: string | null): Array<(typeof VIDEO_CODECS)[number]> {
+    const above1080p = videoOfferQualityRank(quality) > 3;
+    if (provider === "youtube-music") return above1080p ? ["vp9", "av1"] : ["h264", "vp9", "av1"];
+    if (provider === "apple-music") return above1080p ? ["hevc"] : ["h264"];
+    return ["h264"];
 }
 
+/** Higher is better: the preferred codec, else AV1 > VP9 > HEVC > H.264. */
+function videoOfferCodecRank(provider: string, quality?: string | null): number {
+    const offered = offeredVideoCodecs(provider, quality);
+    if (offered.includes(Config.getQualityConfig().video_codec)) return VIDEO_CODECS.length;
+    return Math.max(...offered.map((codec) => VIDEO_CODECS.indexOf(codec)));
+}
+
+/** Highest resolution first, then codec, then the user's order of services. */
 export function compareVideoOffersByQualityThenProvider(
-    left: {
-        provider: string;
-        quality?: string | null;
-        codec?: string | null;
-        video_codec?: string | null;
-        providerId?: string;
-        provider_id?: string;
-    },
-    right: {
-        provider: string;
-        quality?: string | null;
-        codec?: string | null;
-        video_codec?: string | null;
-        providerId?: string;
-        provider_id?: string;
-    },
+    left: { provider: string; quality?: string | null; providerId?: string; provider_id?: string },
+    right: { provider: string; quality?: string | null; providerId?: string; provider_id?: string },
 ): number {
     const qualityDelta = videoOfferQualityRank(right.quality) - videoOfferQualityRank(left.quality);
     if (qualityDelta !== 0) return qualityDelta;
-    const codecDelta = videoOfferCodecRank(right.provider, right.quality, right.codec ?? right.video_codec)
-        - videoOfferCodecRank(left.provider, left.quality, left.codec ?? left.video_codec);
+    const codecDelta = videoOfferCodecRank(right.provider, right.quality) - videoOfferCodecRank(left.provider, left.quality);
     if (codecDelta !== 0) return codecDelta;
     const providerDelta = streamingProviderManager.getProviderPreferenceRank(left.provider)
         - streamingProviderManager.getProviderPreferenceRank(right.provider);

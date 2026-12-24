@@ -22,6 +22,8 @@ const {
   normalizeYouTubeMusicCookies,
   saveYouTubeMusicCredentials,
 } = await import("./youtube-music-auth.js");
+const { initDatabase } = await import("../../../database.js");
+const { updateConfig } = await import("../../config/config.js");
 const { YouTubeMusicCatalog, mapYouTubeMusicVideo } = await import("./youtube-music-catalog.js");
 const { youtubeMusicQualityMapping } = await import("./youtube-music-quality.js");
 const {
@@ -86,6 +88,15 @@ test("YouTube video title drops the artist name it starts with, and no other pre
   assert.equal(title("Dire Straits - Skateaway"), "Skateaway");
   assert.equal(title("Dire Straits – Lions (Chorus, 14.10.1978)"), "Lions (Chorus, 14.10.1978)");
   assert.equal(title("Local Hero - Wild Theme"), "Local Hero - Wild Theme");
+});
+
+test("a video looked up by its id has the channel as its artist", () => {
+  const { artist } = mapYouTubeMusicVideo({
+    videoDetails: { videoId: "F90Cw4l-8NY", title: "Pompeii", author: "Bastille", channelId: "UCA3nrVC6HlfDs414V_SYlbQ" },
+    microformat: { microformatDataRenderer: { videoDetails: { externalVideoId: "F90Cw4l-8NY", durationSeconds: "233" } } },
+  });
+  assert.equal(artist?.providerId, "UCA3nrVC6HlfDs414V_SYlbQ");
+  assert.equal(artist?.name, "Bastille");
 });
 
 test("YouTube video cover is the watch-id still, not a related-video thumbnail", () => {
@@ -671,8 +682,6 @@ test("yt-dlp arguments use provider-ID filenames and select audio/video formats 
   assert.ok(audioArgs.some((arg) => arg.endsWith("%(id)s.%(ext)s")));
 
   const videoArgs = backend.buildArgs({ ...audioRequest, entityType: "video", providerId: VIDEO_ID });
-  assert.match(backend.buildArgs({ ...audioRequest, entityType: "video", providerId: VIDEO_ID }, "/tmp/cookies.txt").join(" "),
-    /player_client=web_embedded,android/, "H.264, which every player can show");
   const videoFormat = videoArgs[videoArgs.indexOf("--format") + 1];
   assert.match(String(videoFormat), /bestvideo\*\[height<=\d+\]\+bestaudio\/best\[height<=\d+\]\/best/);
   assert.ok(videoArgs.includes("--merge-output-format"));
@@ -686,6 +695,20 @@ test("yt-dlp arguments use provider-ID filenames and select audio/video formats 
     () => buildYouTubeMusicSourceUrl("video", `https://example.com/watch?v=${VIDEO_ID}`),
     /Only youtube\.com/u,
   );
+});
+
+test("a video comes in the preferred codec, after its resolution", () => {
+  initDatabase();
+  const formatSort = () => {
+    const args = new YtDlpBackend().buildArgs({
+      provider: "youtube-music", entityType: "video", providerId: VIDEO_ID, downloadPath: path.join(testConfigDir, "video-job"),
+    });
+    return args[args.indexOf("--format-sort") + 1];
+  };
+  assert.equal(formatSort(), "res,fps,vcodec:h264,acodec:aac");
+  updateConfig("quality", { video_codec: "av1" });
+  assert.equal(formatSort(), "res,fps,vcodec:av1");
+  updateConfig("quality", { video_codec: "h264" });
 });
 
 test("yt-dlp Low format selector caps bitrate instead of taking Premium bestaudio", () => {

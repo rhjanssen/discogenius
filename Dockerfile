@@ -191,6 +191,8 @@ ENV NODE_ENV=production
 ENV PORT=3737
 ENV DISCOGENIUS_BIND_IP=0.0.0.0
 ENV DOCKER=true
+# Files are read on these threads. The default of 4 makes a page of covers wait in line on a hard disk.
+ENV UV_THREADPOOL_SIZE=16
 # tiddl stores auth.json/config.toml in TIDDL_PATH, kept beside the rest of the
 # TIDAL plugin files inside the config volume. Startup migrates a pre-2.0.2
 # /config/.tiddl into this location automatically.

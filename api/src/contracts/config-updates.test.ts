@@ -17,6 +17,7 @@ test("config update parsers return only validated partial updates", () => {
   }, {
     audio_quality: "normal",
     video_quality: "fhd",
+    video_codec: "h264",
     embed_cover: true,
     embed_lyrics: true,
     upgrade_existing_files: true,
@@ -141,6 +142,7 @@ test("config update parsers reject unsupported keys and invalid values", () => {
     }, {
       audio_quality: "normal",
       video_quality: "fhd",
+      video_codec: "h264",
       embed_cover: true,
       embed_lyrics: true,
       upgrade_existing_files: true,
@@ -155,6 +157,7 @@ test("config update parsers reject unsupported keys and invalid values", () => {
     }, {
       audio_quality: "normal",
       video_quality: "fhd",
+      video_codec: "h264",
       embed_cover: true,
       embed_lyrics: true,
       upgrade_existing_files: true,

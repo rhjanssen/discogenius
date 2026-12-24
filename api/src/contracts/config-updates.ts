@@ -43,6 +43,7 @@ const APP_UPDATE_KEYS = [
 const QUALITY_UPDATE_KEYS = [
   "audio_quality",
   "video_quality",
+  "video_codec",
   "embed_cover",
   "embed_lyrics",
   "upgrade_existing_files",

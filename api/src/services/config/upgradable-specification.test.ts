@@ -9,6 +9,7 @@ function profile(
   return UpgradableSpecification.buildEffectiveProfile({
     audio_quality: audioQuality,
     video_quality: "fhd",
+    video_codec: "h264",
     embed_cover: true,
     embed_lyrics: true,
     upgrade_existing_files: extras.upgrade !== false,

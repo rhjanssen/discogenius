@@ -4124,9 +4124,7 @@ export class OrganizerService {
         providerId,
         processedTrackIds: [providerId],
         totalTracksInStaging: 1,
-        // Video quality is persisted by the video import path itself; audio
-        // imported-quality reconciliation does not apply here.
-        importedTrackFileIds: {},
+        importedTrackFileIds: libraryFileId == null ? {} : { [providerId]: libraryFileId },
       };
     }
 

@@ -289,10 +289,10 @@ export class YtDlpBackend implements DownloadBackend {
       "--output",
       outputTemplate,
     ];
-    // With a login yt-dlp picks the player that offers the best audio (Opus at
-    // 256 kbps with Premium). These two offer 128 kbps in fragments, of which
-    // the last can be empty, but also H.264 video, which every player can show.
-    if (request.entityType === "video" || !cookiesPath) {
+    // With a login yt-dlp picks the player that offers everything: audio at 256
+    // kbps with Premium, video up to 2160p in every codec. These two offer 128
+    // kbps in fragments, of which the last can be empty, and H.264 up to 1080p.
+    if (!cookiesPath) {
       args.push("--extractor-args", "youtube:player_client=web_embedded,android");
     }
     const potServerHome = process.env.YT_DLP_POT_SERVER_HOME?.trim();
@@ -306,7 +306,12 @@ export class YtDlpBackend implements DownloadBackend {
       // Prefer the best stream at or below the Settings video-quality ceiling.
       const format =
         `bestvideo*[height<=${maxHeight}]+bestaudio/best[height<=${maxHeight}]/best`;
-      args.push("--no-playlist", "--format", format, "--merge-output-format", "mp4");
+      const codec = Config.getQualityConfig()?.video_codec ?? "h264";
+      args.push(
+        "--no-playlist", "--format", format,
+        "--format-sort", `res,fps,vcodec:${codec}${codec === "h264" ? ",acodec:aac" : ""}`,
+        "--merge-output-format", "mp4",
+      );
     } else {
       args.push(
         request.entityType === "album" && !selectedTracks ? "--yes-playlist" : "--no-playlist",

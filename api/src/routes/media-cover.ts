@@ -1,4 +1,4 @@
-import fs from "fs";
+import fs from "fs/promises";
 import path from "path";
 import { Router, type Request, type Response } from "express";
 
@@ -24,9 +24,10 @@ function mediaCoverFolder(...segments: string[]): string | null {
     : null;
 }
 
-function existingFile(filePath: string): string | null {
+/** A lookup on a busy disk takes 100 ms: a page of covers must not stop the app for seconds. */
+async function existingFile(filePath: string): Promise<string | null> {
   try {
-    const stats = fs.statSync(filePath);
+    const stats = await fs.stat(filePath);
     return stats.isFile() && stats.size > 0 ? filePath : null;
   } catch {
     return null;
@@ -41,15 +42,15 @@ function orderedExtensions(preferredExtension: string): string[] {
   ];
 }
 
-function resolveStoredVariant(
+async function resolveStoredVariant(
   folder: string,
   coverType: string,
   height: number | null,
   preferredExtension: string,
-): string | null {
+): Promise<string | null> {
   const suffix = height == null ? "" : `-${height}`;
   for (const extension of orderedExtensions(preferredExtension)) {
-    const found = existingFile(path.join(folder, `${coverType}${suffix}${extension}`));
+    const found = await existingFile(path.join(folder, `${coverType}${suffix}${extension}`));
     if (found) {
       return found;
     }
@@ -63,7 +64,7 @@ function resolveStoredVariant(
  * serving full video origins to card requests and upscaling a thumbnail for a
  * detail request when the full source is available.
  */
-function resolveUiMediaCoverProxyFilePath(folder: string, filename: string): string | null {
+async function resolveUiMediaCoverProxyFilePath(folder: string, filename: string): Promise<string | null> {
   const match = path.basename(String(filename || "")).match(/^(.+?)(?:-(\d+))?(\.[a-z0-9]+)$/i);
   if (!match) {
     return null;
@@ -73,31 +74,31 @@ function resolveUiMediaCoverProxyFilePath(folder: string, filename: string): str
   const requestedHeight = requestedHeightText ? Number.parseInt(requestedHeightText, 10) : null;
   if (requestedHeight == null) {
     for (const height of UI_COVER_HEIGHTS) {
-      const resized = resolveStoredVariant(folder, coverType, height, preferredExtension);
+      const resized = await resolveStoredVariant(folder, coverType, height, preferredExtension);
       if (resized) return resized;
     }
-    return resolveStoredVariant(folder, coverType, null, preferredExtension);
+    return await resolveStoredVariant(folder, coverType, null, preferredExtension);
   }
 
-  const exact = resolveStoredVariant(folder, coverType, requestedHeight, preferredExtension);
+  const exact = await resolveStoredVariant(folder, coverType, requestedHeight, preferredExtension);
   if (exact) return exact;
 
   const largerHeights = UI_COVER_HEIGHTS
     .filter((height) => height > requestedHeight)
     .sort((left, right) => left - right);
   for (const height of largerHeights) {
-    const larger = resolveStoredVariant(folder, coverType, height, preferredExtension);
+    const larger = await resolveStoredVariant(folder, coverType, height, preferredExtension);
     if (larger) return larger;
   }
 
-  const origin = resolveStoredVariant(folder, coverType, null, preferredExtension);
+  const origin = await resolveStoredVariant(folder, coverType, null, preferredExtension);
   if (origin) return origin;
 
   const smallerHeights = UI_COVER_HEIGHTS
     .filter((height) => height < requestedHeight)
     .sort((left, right) => right - left);
   for (const height of smallerHeights) {
-    const smaller = resolveStoredVariant(folder, coverType, height, preferredExtension);
+    const smaller = await resolveStoredVariant(folder, coverType, height, preferredExtension);
     if (smaller) return smaller;
   }
   return null;
@@ -107,16 +108,15 @@ function resolveUiMediaCoverProxyFilePath(folder: string, filename: string): str
  * Serve display proxies for every scope, including aspect-preserving video art.
  */
 function sendMediaCover(req: Request, res: Response, filePath: string): void {
-  // Revisioned URLs are content-addressed and can be immutable. Stable aliases
-  // must revalidate: refresh can replace their bytes, and marking `/cover.jpg`
-  // immutable left browsers showing a corrected video's old thumbnail for a
-  // year even after the server cache had changed.
+  // Revisioned URLs are content-addressed and can be immutable. The bytes of a
+  // stable alias can be replaced: the browser shows the copy it has at once and
+  // asks for a newer one behind it.
   const revisioned = typeof req.query?.rev === "string" && req.query.rev.trim() !== "";
   res.setHeader(
     "Cache-Control",
     revisioned
       ? "public, max-age=31536000, immutable"
-      : "public, max-age=0, must-revalidate",
+      : "public, max-age=0, stale-while-revalidate=2592000",
   );
   res.sendFile(path.resolve(filePath), {
     acceptRanges: true,
@@ -135,10 +135,10 @@ function serveCovers(entity: OnDemandCover["entity"], folderName: string | null)
     if (!id || !folder) return res.status(400).end();
 
     const filename = String(req.params.filename || "");
-    let filePath = resolveUiMediaCoverProxyFilePath(folder, filename);
+    let filePath = await resolveUiMediaCoverProxyFilePath(folder, filename);
     if (!filePath) {
       await fetchMissingCover({ entity, id, coverType: coverTypeOf(filename) });
-      filePath = resolveUiMediaCoverProxyFilePath(folder, filename);
+      filePath = await resolveUiMediaCoverProxyFilePath(folder, filename);
     }
     if (!filePath) {
       res.setHeader("Cache-Control", "no-store");

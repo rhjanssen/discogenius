@@ -13,14 +13,14 @@ export class MediaSeedService {
         const trackData = (providerTrack.raw && typeof providerTrack.raw === "object")
             ? providerTrack.raw as any
             : providerTrack as any;
-        const artistId = trackData.artist_id?.toString?.() ?? String(trackData.artist_id ?? "");
+        const providerArtistId = trackData.artist_id?.toString?.() ?? String(trackData.artist_id ?? "");
         const albumId = trackData.album_id?.toString?.() ?? String(trackData.album_id ?? "");
 
-        if (!artistId || !albumId) {
+        if (!providerArtistId || !albumId) {
             throw new Error("Track missing artist or album info");
         }
 
-        await RefreshArtistService.refreshArtistMetadata(artistId, {
+        await RefreshArtistService.refreshProviderArtist(providerArtistId, {
             ...options,
             provider: providerClient.id,
         });
@@ -58,14 +58,14 @@ export class MediaSeedService {
         // upsertArtistVideos attributes rows to `video.provider` (defaulting to
         // the default provider) — stamp the catalog that actually served this.
         videoData.provider = videoData.provider || providerClient.id;
-        const artistId = videoData.artist_id?.toString?.() ?? String(videoData.artist_id ?? "");
+        const providerArtistId = videoData.artist_id?.toString?.() ?? String(videoData.artist_id ?? "");
         const albumId = videoData.album_id?.toString?.() ?? String(videoData.album_id ?? "");
 
-        if (!artistId) {
+        if (!providerArtistId) {
             throw new Error("Video missing artist info");
         }
 
-        await RefreshArtistService.refreshArtistMetadata(artistId, {
+        const artistId = await RefreshArtistService.refreshProviderArtist(providerArtistId, {
             ...options,
             provider: providerClient.id,
         });

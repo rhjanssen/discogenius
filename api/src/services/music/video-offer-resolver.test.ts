@@ -10,11 +10,13 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let resolver: typeof import("./video-offer-resolver.js");
+let updateConfig: typeof import("../config/config.js").updateConfig;
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
   resolver = await import("./video-offer-resolver.js");
+  ({ updateConfig } = await import("../config/config.js"));
 });
 
 beforeEach(() => {
@@ -129,48 +131,26 @@ test("preferred offer chooses Apple 4K over a preferred-provider TIDAL 1080p off
   });
 });
 
-test("same-resolution ranking uses TrackFiles-backed provider×tier codec defaults", () => {
-  // FHD Apple and TIDAL are both assumed h.264 → codec tie; provider preference decides.
-  assert.equal(resolver.videoOfferCodecRank("apple-music", "FHD"), 100);
-  assert.equal(resolver.videoOfferCodecRank("tidal", "FHD"), 100);
-  // YouTube FHD/HD/UHD assumed AV1 → beats Apple/TIDAL FHD h.264.
-  assert.ok(
-    resolver.compareVideoOffersByQualityThenProvider(
-      { provider: "youtube-music", quality: "FHD", provider_id: "y" },
-      { provider: "apple-music", quality: "FHD", provider_id: "a" },
-    ) < 0,
-  );
-  assert.ok(
-    resolver.compareVideoOffersByQualityThenProvider(
-      { provider: "youtube-music", quality: "HD", provider_id: "y" },
-      { provider: "tidal", quality: "HD", provider_id: "t" },
-    ) < 0,
-  );
-  // Apple UHD/QHD assumed HEVC (not AV1) → beats TIDAL UHD h.264 at same res.
-  assert.equal(resolver.videoOfferCodecRank("apple-music", "UHD"), 200);
-  assert.equal(resolver.videoOfferCodecRank("apple-music", "QHD"), 200);
-  assert.ok(
-    resolver.compareVideoOffersByQualityThenProvider(
-      { provider: "apple-music", quality: "UHD", provider_id: "a" },
-      { provider: "tidal", quality: "UHD", provider_id: "t" },
-    ) < 0,
-  );
-  // YouTube UHD AV1 still beats Apple UHD HEVC at the same resolution.
-  assert.ok(
-    resolver.compareVideoOffersByQualityThenProvider(
-      { provider: "youtube-music", quality: "UHD", provider_id: "y" },
-      { provider: "apple-music", quality: "UHD", provider_id: "a" },
-    ) < 0,
-  );
-
-  assert.equal(resolver.videoOfferCodecRank("youtube-music", "UHD"), 400);
-  assert.equal(resolver.videoOfferCodecRank("youtube-music", "FHD"), 400);
-  assert.equal(resolver.videoOfferCodecRank("youtube-music", "HD"), 400);
-  // SD sample too thin — no assumed codec preference.
-  assert.equal(resolver.videoOfferCodecRank("youtube-music", "SD"), 0);
-  assert.equal(resolver.videoOfferCodecRank("youtube-music", null), 400);
-  assert.equal(resolver.videoOfferCodecRank("tidal", "FHD"), 100);
-  // Explicit codec still overrides provider defaults.
-  assert.equal(resolver.videoOfferCodecRank("youtube-music", "SD", "h264"), 100);
-  assert.equal(resolver.videoOfferCodecRank("apple-music", "FHD", "hevc"), 200);
+test("at the same resolution the preferred codec decides, then the order of services", () => {
+  const first = (codec: "h264" | "vp9" | "av1", quality: string, ...providers: string[]) => {
+    updateConfig("quality", { video_codec: codec });
+    return providers.map((provider) => ({ provider, quality })).sort(resolver.compareVideoOffersByQualityThenProvider)[0].provider;
+  };
+  updateConfig("streaming", { provider_priority: ["tidal", "apple-music", "youtube-music"] });
+  try {
+    // Every service has 1080p in H.264; only YouTube Music has it in VP9 and AV1.
+    assert.equal(first("h264", "FHD", "youtube-music", "apple-music", "tidal"), "tidal");
+    assert.equal(first("vp9", "FHD", "tidal", "youtube-music"), "youtube-music");
+    assert.equal(first("av1", "FHD", "tidal", "youtube-music"), "youtube-music");
+    // Above 1080p nobody has H.264: AV1 goes before HEVC.
+    assert.equal(first("h264", "UHD", "apple-music", "youtube-music"), "youtube-music");
+    // The codec never wins from the resolution.
+    updateConfig("quality", { video_codec: "av1" });
+    assert.ok(resolver.compareVideoOffersByQualityThenProvider(
+      { provider: "apple-music", quality: "UHD" }, { provider: "youtube-music", quality: "FHD" },
+    ) < 0);
+  } finally {
+    updateConfig("quality", { video_codec: "h264" });
+    updateConfig("streaming", { provider_priority: [] });
+  }
 });

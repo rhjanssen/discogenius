@@ -1279,22 +1279,28 @@ export class RefreshArtistService {
             return;
         }
 
+        const localArtistId = await this.refreshProviderArtist(artistId, { ...options, monitorArtist: shouldMonitor });
+        if (localArtistId !== artistId) {
+            await this.refreshArtistMetadata(localArtistId, { ...options, monitorArtist: shouldMonitor });
+        }
+    }
+
+    /**
+     * Stores the MusicBrainz artist behind an artist id of a streaming service and
+     * returns its MBID. Such an id can equal one of our own row numbers, so it is
+     * never looked up in our tables.
+     */
+    static async refreshProviderArtist(artistId: string, options: RefreshOptions = {}): Promise<string> {
+        const provider = options.provider
+            ? streamingProviderManager.getStreamingProvider(options.provider)
+            : streamingProviderManager.getDefaultStreamingProvider();
         const artistData = await provider.getArtist(artistId);
         const providerArtistIdentity = normalizeProviderArtist(artistData);
         const musicBrainzIdentity = await ProviderArtistIdentityService.resolve(provider.id, providerArtistIdentity);
         if (musicBrainzIdentity.mbid) {
-            const localArtistId = await this.upsertMusicBrainzArtist(musicBrainzIdentity.mbid, {
-                ...options,
-                monitorArtist: shouldMonitor,
-            });
+            const localArtistId = await this.upsertMusicBrainzArtist(musicBrainzIdentity.mbid, options);
             ProviderArtistIdentityService.store(provider.id, providerArtistIdentity, musicBrainzIdentity, localArtistId);
-            if (localArtistId !== artistId) {
-                await this.refreshArtistMetadata(localArtistId, {
-                    ...options,
-                    monitorArtist: shouldMonitor,
-                });
-            }
-            return;
+            return localArtistId;
         }
 
         ProviderArtistIdentityService.store(provider.id, providerArtistIdentity, musicBrainzIdentity, null);
