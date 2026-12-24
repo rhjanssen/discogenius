@@ -14,7 +14,7 @@ import { pipeline } from "stream";
 import { promisify } from "util";
 import { Readable } from "stream";
 import { streamingProviderManager } from "../services/providers/index.js";
-import type { ProviderPlaybackInfo, ProviderVideoPlaybackInfo } from "../services/providers/streaming-provider.js";
+import type { ProviderPlaybackInfo, ProviderVideoPlaybackInfo, StreamingProvider } from "../services/providers/streaming-provider.js";
 import { authMiddleware } from "../middleware/auth.js";
 import {
     looksLikeMusicBrainzMbid,
@@ -23,6 +23,8 @@ import {
 import { materializeSegmentedPlayback, parsePlaybackRange } from "../services/music/segmented-playback-cache.js";
 import { normalizePlaybackQuality } from "../services/music/playback-quality.js";
 import { isKnownProviderVideoOffer, resolvePreferredVideoOffer, resolveVideoOfferForProvider } from "../services/music/video-offer-resolver.js";
+import { normalizeComparableText } from "../services/mediafiles/import-matching-utils.js";
+import { withTimeout } from "../utils/timeout.js";
 import { fetchPublicHttpUrl } from "../security/outbound-http.js";
 import {
     getUrlSigningSecret,
@@ -34,6 +36,8 @@ import {
 const streamPipeline = promisify(pipeline);
 const router = Router();
 const PLAYBACK_INFO_TTL_MS = 5 * 60 * 1000;
+/** Somebody pressed play; a service that holds up its searches is passed over. */
+const PREVIEW_SEARCH_TIMEOUT_MS = 1500;
 const playbackInfoCache = new Map<string, {
     expiresAt: number;
     promise: Promise<ProviderPlaybackInfo | null>;
@@ -53,6 +57,23 @@ function resolvePlaybackProvider(providerId?: unknown) {
     return requested
         ? streamingProviderManager.getStreamingProvider(requested)
         : streamingProviderManager.getDefaultStreamingProvider();
+}
+
+/** The song by its artist and title, for a track that no service was asked for yet. */
+async function searchTrack(provider: StreamingProvider, title: string, artistName: string): Promise<string | null> {
+    const { tracks } = await withTimeout(
+        provider.search(`${artistName} ${title}`, { types: ["tracks"], limit: 10 }),
+        PREVIEW_SEARCH_TIMEOUT_MS,
+        `${provider.name} search`,
+    );
+    const [wantedTitle, wantedArtist] = [title, artistName].map(normalizeComparableText);
+    const sameWords = (left: string, right: string) => left.replaceAll(" ", "") === right.replaceAll(" ", "");
+    const found = tracks.find((track) => {
+        const artist = normalizeComparableText(track.artist.name);
+        return sameWords(normalizeComparableText([track.title, track.version].filter(Boolean).join(" ")), wantedTitle)
+            && (sameWords(artist, wantedArtist) || ` ${wantedArtist} `.includes(` ${artist} `));
+    });
+    return found ? String(found.providerId) : null;
 }
 
 function signUrl(providerId: string, id: string, expires: number, quality?: string | null): string {
@@ -230,6 +251,25 @@ router.get("/stream/sign/:trackId", authMiddleware, async (req: Request, res: Re
             trackId: string;
             quality: ReturnType<typeof normalizePlaybackQuality>;
         } | null = null;
+        const probe = async (
+            provider: StreamingProvider,
+            candidateTrackId: string,
+            candidateQuality: ReturnType<typeof normalizePlaybackQuality>,
+        ) => {
+            foundProviderMatch = true;
+            try {
+                const info = await getCachedPlaybackInfo(
+                    provider.id,
+                    candidateTrackId,
+                    candidateQuality,
+                    () => provider.getPlaybackInfo!(candidateTrackId, candidateQuality || undefined),
+                );
+                return info && { providerId: provider.id, trackId: candidateTrackId, quality: candidateQuality };
+            } catch (error) {
+                console.warn(`[Playback] Preview probe failed for ${provider.id}:${candidateTrackId}:`, error);
+                return null;
+            }
+        };
         for (const candidateProviderId of providerIds) {
             const provider = resolvePlaybackProvider(candidateProviderId);
             if (!provider.getPlaybackInfo) continue;
@@ -248,30 +288,27 @@ router.get("/stream/sign/:trackId", authMiddleware, async (req: Request, res: Re
                     ? trackId
                     : "");
             if (!candidateTrackId) continue;
-            foundProviderMatch = true;
+            playable = await probe(provider, candidateTrackId, quality ?? normalizePlaybackQuality(resolved?.quality));
+            if (playable) break;
+        }
 
-            const candidateQuality = quality ?? normalizePlaybackQuality(resolved?.quality);
-            try {
-                const info = await getCachedPlaybackInfo(
-                    provider.id,
-                    candidateTrackId,
-                    candidateQuality,
-                    () => provider.getPlaybackInfo!(candidateTrackId, candidateQuality || undefined),
-                );
-                if (!info) continue;
-                playable = {
-                    providerId: provider.id,
-                    trackId: candidateTrackId,
-                    quality: candidateQuality,
-                };
-                break;
-            } catch (error) {
-                console.warn(`[Playback] Preview probe failed for ${provider.id}:${candidateTrackId}:`, error);
+        const title = String(req.query.title ?? "").trim();
+        const artistName = String(req.query.artistName ?? "").trim();
+        if (!playable && title && artistName) {
+            for (const candidateProviderId of streamingProviderManager.getProviderPriority()) {
+                const provider = resolvePlaybackProvider(candidateProviderId);
+                if (!provider.getPlaybackInfo) continue;
+                const found = await searchTrack(provider, title, artistName).catch((error) => {
+                    console.warn(`[Playback] ${provider.name} could not search for a preview:`, error);
+                    return null;
+                });
+                playable = found && await probe(provider, found, quality) || null;
+                if (playable) break;
             }
         }
 
         if (!playable) {
-            if (hasCanonicalContext && !foundProviderMatch) {
+            if ((hasCanonicalContext || title) && !foundProviderMatch) {
                 return res.status(409).json({ error: "provider track match not found" });
             }
             if (!requestedProvider.getPlaybackInfo && !hasCanonicalContext) {

@@ -74,6 +74,15 @@ it("plays the whole list: your own files, and the rest from the service", async 
   expect(toggle).toHaveBeenLastCalledWith("tidal:3", expect.anything());
 });
 
+it("plays the songs of an own list that no service was asked for yet", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue({ ...mix, provider: "discogenius" });
+  open(getPlaylistPath({ ...mix, provider: "discogenius" }));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Play track" }))[2]);
+  expect(toggle).toHaveBeenLastCalledWith("discogenius:3", expect.arrayContaining([
+    expect.objectContaining({ id: "discogenius:3", title: "New", artist_name: "Bakermat", preview_provider_track_id: "at-tidal-3" }),
+  ]));
+});
+
 it("downloads a known track, and adds the artist of an unknown one", async () => {
   vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
   const addToQueue = vi.spyOn(api, "addToQueue").mockResolvedValue({ id: 1, message: "" });
