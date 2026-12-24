@@ -4,6 +4,7 @@ import { isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../d
 import { parseMonitoringConfigUpdate } from "../contracts/config-updates.js";
 import { runRead } from "../services/database/read-workers.js";
 import { getObjectBody, isRequestValidationError } from "../utils/request-validation.js";
+import { SharedRead } from "../utils/shared-read.js";
 import {
   getMonitoringStatus,
   updateMonitoringConfig,
@@ -17,6 +18,8 @@ import {
 } from "../services/commands/scheduler.js";
 
 const router = Router();
+/** Asking again while it runs waits for the same answer. */
+const unmonitoredFiles = new SharedRead(0, () => runRead("unmonitoredFiles"));
 
 function runMonitoringUserWrite<T>(operation: SyncWriteWork<T>): Promise<T> {
   return withSqliteWriteGate(operation, "route:monitoring");
@@ -58,7 +61,7 @@ router.get("/status", (_, res) => {
 // Read-only: what "Remove unmonitored files" would delete now.
 router.get("/prune-preview", async (_, res) => {
   try {
-    res.json(await runRead("unmonitoredFiles"));
+    res.json(await unmonitoredFiles.get());
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

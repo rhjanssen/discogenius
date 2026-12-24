@@ -58,7 +58,7 @@ export function UnmonitoredFilesDialog({ open, keepDays, onClose, onTurnOn }: {
                         {error ? (
                             <ErrorState title="Couldn't look up the files" error={error} actions={<Button onClick={() => void refetch()}>Retry</Button>} />
                         ) : !data ? (
-                            <Spinner label="Looking through your library…" />
+                            <Spinner label="Looking through your library. This can take a few minutes." />
                         ) : (
                             <>
                                 <Text>

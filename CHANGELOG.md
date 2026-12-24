@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.36.1] - Unreleased
+
+### Fixed
+
+- **The queue and status keep answering while Discogenius looks up what "Remove unmonitored files" would remove.** On a large library on a hard disk that takes minutes, and in 2.36.0 the queue could wait up to 40 seconds for it.
+
 ## [2.36.0] - 2026-12-24
 
 2.34.0 and 2.35.0 were not published; this version contains them. Their rules for "the same song" took some different recordings for one, so do not run them with "Remove unmonitored files" on.
