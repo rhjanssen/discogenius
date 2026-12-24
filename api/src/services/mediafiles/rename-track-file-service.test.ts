@@ -632,7 +632,7 @@ test("rename path cache keeps provider-scoped album folders distinct across slot
   assert.equal(cache.albumDirs.size, 2);
 });
 
-test("rename preview batches canonical metadata and collision-owner lookups", () => {
+test("rename preview batches canonical metadata lookups", () => {
   const seeded = seedTrackedFile();
   for (let index = 2; index <= 4; index += 1) {
     const providerId = String(index * 100);
@@ -690,18 +690,6 @@ test("rename preview batches canonical metadata and collision-owner lookups", ()
 
   assert.equal(previews.length, 4);
   assert.equal(previews.every((preview) => preview.needs_rename && !preview.conflict), true);
-  assert.equal(
-    observedSql.filter((sql) =>
-      /WHERE file_type = 'track' AND file_path = \? AND id != \?/i.test(sql)
-    ).length,
-    0,
-  );
-  assert.equal(
-    observedSql.filter((sql) =>
-      /SELECT id, file_path FROM TrackFiles WHERE file_type = 'track' AND file_path IN \(/i.test(sql)
-    ).length,
-    1,
-  );
   assert.equal(
     observedSql.filter((sql) =>
       /FROM Tracks t LEFT JOIN Recordings r ON r\.mbid = t\.recording_mbid WHERE t\.mbid = \?/i.test(sql)
@@ -809,7 +797,7 @@ test("benchmark: 200-row rename preview statement shape", () => {
   );
 });
 
-test("batched collision preload still disambiguates spatial audio in a shared root", () => {
+test("a rename gives spatial audio in a shared root its own name", () => {
   seedCanonicalGraph();
   const musicRoot = configModule.Config.getMusicPath();
   const config = configModule.readConfig();
@@ -842,12 +830,83 @@ test("batched collision preload still disambiguates spatial audio in a shared ro
     musicRoot,
     "Artist One",
     "Canonical Album",
-    "01 - Canonical Song [DOLBY_ATMOS].m4a",
+    "01 - Canonical Song [Dolby Atmos].m4a",
   );
 
   assert.ok(spatial);
   assert.equal(path.resolve(spatial.expected_path || ""), path.resolve(expectedSpatialPath));
   assert.equal(spatial.conflict, false);
+});
+
+test("stereo and spatial audio move into one folder and apart again, each with its lyrics and cover", async () => {
+  seedCanonicalGraph();
+  const { db } = dbModule;
+  const { syncLibrariesFromSettings } = await import("../music/library-curation-repository.js");
+  db.prepare("DELETE FROM Libraries").run();
+  const musicRoot = configModule.Config.getMusicPath();
+  const spatialRoot = configModule.Config.getSpatialPath();
+  const libraryIds = {
+    stereo: seedTestLibrary(db, { name: "Stereo", rootPath: musicRoot }),
+    spatial: seedTestLibrary(db, { name: "Spatial", rootPath: spatialRoot }),
+  };
+  const chooseSpatialFolder = (folder: string) => {
+    const config = configModule.readConfig();
+    config.path.spatial_path = folder;
+    configModule.writeConfig(config);
+    syncLibrariesFromSettings(db);
+  };
+  const files = (root: string) => fs.readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile()).map((entry) => entry.name).sort();
+
+  const audio = {} as Record<"stereo" | "spatial", number>;
+  for (const [slot, root, extension] of [["stereo", musicRoot, "flac"], ["spatial", spatialRoot, "m4a"]] as const) {
+    const folder = path.join(root, "Artist One", "Canonical Album");
+    const song = path.join(folder, `01 - Canonical Song.${extension}`);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(song, slot);
+    audio[slot] = Number(upsertCanonicalAudioFile({
+      filePath: song, libraryRoot: root, librarySlot: slot, quality: slot === "spatial" ? "DOLBY_ATMOS" : "LOSSLESS",
+    }));
+    for (const [fileType, file] of [["lyrics", song.replace(`.${extension}`, ".lrc")], ["cover", path.join(folder, "cover.jpg")]] as const) {
+      fs.writeFileSync(file, fileType === "lyrics" ? `[00:01.00] ${slot}` : "cover");
+      libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+        fileStat: null, artistId: "1", albumId: null, mediaId: null, filePath: file, libraryRoot: root, fileType,
+        librarySlot: slot, trackFileId: fileType === "lyrics" ? audio[slot] : null,
+        canonicalArtistMbid: "artist-one-mbid", canonicalReleaseGroupMbid: "release-group-mbid-1",
+        canonicalReleaseMbid: "release-mbid-1",
+        ...(fileType === "lyrics" ? { canonicalTrackMbid: "track-mbid-1", canonicalRecordingMbid: "recording-mbid-1" } : {}),
+      });
+    }
+  }
+  const rename = async () => {
+    const result = await renameTrackFileServiceModule.RenameTrackFileService.executeRenameFiles([audio.stereo, audio.spatial]);
+    assert.deepEqual({ conflicts: result.conflicts, errors: result.errors }, { conflicts: 0, errors: [] });
+  };
+
+  chooseSpatialFolder(musicRoot);
+  await rename();
+  assert.deepEqual(files(musicRoot), [
+    "01 - Canonical Song [Dolby Atmos].lrc",
+    "01 - Canonical Song [Dolby Atmos].m4a",
+    "01 - Canonical Song.flac",
+    "01 - Canonical Song.lrc",
+    "cover.jpg",
+  ]);
+  const shared = db.prepare("SELECT file_path FROM TrackFiles WHERE id = ?").get(audio.spatial) as { file_path: string };
+  upsertCanonicalAudioFile({ filePath: shared.file_path, libraryRoot: musicRoot, librarySlot: "spatial", quality: "DOLBY_ATMOS" });
+  assert.deepEqual(db.prepare("SELECT id, library_id FROM TrackFiles ORDER BY library_id").all(), [
+    { id: audio.stereo, library_id: libraryIds.stereo },
+    { id: audio.spatial, library_id: libraryIds.spatial },
+  ]);
+
+  chooseSpatialFolder(spatialRoot);
+  await rename();
+  assert.deepEqual(files(musicRoot), ["01 - Canonical Song.flac", "01 - Canonical Song.lrc", "cover.jpg"]);
+  assert.deepEqual(files(spatialRoot), ["01 - Canonical Song.lrc", "01 - Canonical Song.m4a", "cover.jpg"]);
+  assert.equal(
+    fs.readFileSync(path.join(spatialRoot, "Artist One", "Canonical Album", "01 - Canonical Song.lrc"), "utf8"),
+    "[00:01.00] spatial",
+  );
 });
 
 test("RenameTrackFileService derives video paths from canonical MusicBrainz recordings without provider media rows", async () => {

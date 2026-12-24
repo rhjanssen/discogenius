@@ -245,12 +245,14 @@ export class ExtraFileService {
     }
 
     const folder = path.dirname(path.resolve(input.filePath));
+    const nextFolder = folder + String.fromCharCode(path.sep.charCodeAt(0) + 1);
     const owners = (db.prepare(`
       SELECT DISTINCT library_id, file_path
       FROM TrackFiles
       WHERE library_id IN (${placeholders})
         AND file_type IN ('track', 'video')
-    `).all(...rootLibraryIds) as Array<{ library_id: number; file_path: string }>)
+        AND file_path > ? AND file_path < ?
+    `).all(...rootLibraryIds, folder, nextFolder) as Array<{ library_id: number; file_path: string }>)
       .filter((row) => path.dirname(path.resolve(row.file_path)) === folder)
       .map((row) => row.library_id);
 

@@ -1664,21 +1664,6 @@ export class OrganizerService {
     }
   }
 
-  private static hasConflictingMediaDestination(filePath: string, mediaId: string, fileType: "track" | "video"): boolean {
-    if (!fs.existsSync(filePath)) {
-      return false;
-    }
-
-    const existing = db.prepare(`
-      SELECT provider_id AS media_id
-      FROM TrackFiles
-      WHERE file_path = ? AND file_type = ?
-      LIMIT 1
-    `).get(filePath, fileType) as { media_id?: number | string | null } | undefined;
-
-    return !existing || String(existing.media_id ?? "") !== String(mediaId);
-  }
-
   /**
    * Inline layout uses one primary path per audio stem + Plex type. When another
    * provider already owns that path, keep the better offer and drop the worse
@@ -2578,11 +2563,6 @@ export class OrganizerService {
           quality: derivedQuality,
           musicRoot,
           spatialRoot,
-          mustDisambiguate: this.hasConflictingMediaDestination(
-            path.join(targetRoot, artistFolder, joinCappedFileName(baseRelativeTrackPath, ext)),
-            trackId,
-            "track",
-          ),
         });
 
         if (!sampleRelativeTrackPath) sampleRelativeTrackPath = relativeTrackPath;
@@ -3406,11 +3386,6 @@ export class OrganizerService {
         quality: derivedQuality,
         musicRoot,
         spatialRoot,
-        mustDisambiguate: this.hasConflictingMediaDestination(
-          path.join(targetRoot, artistFolder, joinCappedFileName(renderedTrackPath, ext)),
-          providerId,
-          "track",
-        ),
       });
 
       const dest = path.join(targetRoot, artistFolder, joinCappedFileName(relativeTrackPath, ext));

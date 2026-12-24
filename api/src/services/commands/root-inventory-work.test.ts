@@ -85,6 +85,15 @@ test("root inventory discovers loose media and unknown artist folders while pres
     assert.equal(second.reviewFiles, 0, "repeat inventory must not reset or re-probe existing review files");
 });
 
+test("libraries that share one folder are inventoried once", async () => {
+    config.Config.getSpatialPath = () => root;
+    config.Config.getVideoPath = () => root;
+    const song = path.join(root, "Unknown Artist", "Unknown Album", "Track.wav"); wav(song);
+    const result = await finish();
+    assert.equal(result.complete, true);
+    assert.deepEqual(database.db.prepare("SELECT file_path, library_root FROM UnmappedFiles").all(), [{ file_path: song, library_root: "music" }]);
+});
+
 test("a download in progress is neither reviewed nor offered for cleanup", async () => {
     const staging = path.join(root, ".discogenius-staging", "tidal", "job_7");
     wav(path.join(staging, "01 Track.wav"));

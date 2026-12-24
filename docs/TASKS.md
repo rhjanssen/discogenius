@@ -35,7 +35,6 @@ Status: pending | in progress | decided | revisit
 - pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
   (Bastille, "Bad Blood": 3:47 and 3:34).
 - pending: `fanart.jpg` in the artist folder, for Kodi and Jellyfin.
-- pending: store videos next to the album track (ADR-6, "Inline") again, once separate storage works end to end.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
 - pending: refresh the artist in Plex after a new music video (ADR-6 in `PRODUCT_VISION.md`). Needs a real server.
 - pending: medley / multi-recording video UX (one video of several tracks).

@@ -660,7 +660,7 @@ export const NamingSettingsSection = ({
             title="Media management"
             description="Where your music lives, and how folders and files are named."
         >
-            <SettingsGroup title="Folders">
+            <SettingsGroup title="Folders" description="Libraries can have a folder each, or share one: a Dolby Atmos file then gets its own name next to the stereo file. After a change, rename the library to move the files.">
                 <SettingsCard>
                     <SettingsFields>
                         {LIBRARY_PATH_FIELDS.map(({ key, label }) => (

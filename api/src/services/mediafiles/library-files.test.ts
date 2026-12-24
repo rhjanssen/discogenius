@@ -506,7 +506,7 @@ test("computeExpectedPath prefers canonical release-group and track metadata ove
   );
 });
 
-test("unified audio roots allow different extensions and disambiguate only real spatial conflicts", () => {
+test("a spatial file in a folder shared with stereo carries its format in its name", () => {
   const unifiedRoot = path.join(tempDir, "library", "unified");
 
   assert.equal(
@@ -516,7 +516,7 @@ test("unified audio roots allow different extensions and disambiguate only real 
       musicRoot: unifiedRoot,
       spatialRoot: unifiedRoot,
     }),
-    path.join("Album", "01 - Example Track"),
+    path.join("Album", "01 - Example Track [Dolby Atmos]"),
   );
 
   assert.equal(
@@ -524,10 +524,9 @@ test("unified audio roots allow different extensions and disambiguate only real 
       relativePath: path.join("Album", "01 - Example Track"),
       quality: "DOLBY_ATMOS",
       musicRoot: unifiedRoot,
-      spatialRoot: unifiedRoot,
-      mustDisambiguate: true,
+      spatialRoot: path.join(tempDir, "library", "spatial"),
     }),
-    path.join("Album", "01 - Example Track [DOLBY_ATMOS]"),
+    path.join("Album", "01 - Example Track"),
   );
 
   assert.equal(

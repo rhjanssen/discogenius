@@ -32,7 +32,7 @@ type ProviderItemIdentity = {
     entityType: string;
     providerId: string;
 };
-import { isMissingLibraryFile, resolveLibraryRootKey, resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
+import { isMissingLibraryFile, libraryRootKeyForFile, resolveLibraryRootKey, resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import {
     updateAlbumDownloadStatus,
     updateArtistDownloadStatusFromMedia,
@@ -342,16 +342,22 @@ export class DiskScanService {
         return this.collectScanArtists().map(artist => String(artist.artistMetadataId));
     }
 
+    /** The folders of the libraries that are on, each once. */
+    private static scannedRootPaths(): string[] {
+        const filtering = Config.getFilteringConfig();
+        return [...new Set([
+            Config.getMusicPath(),
+            ...(filtering.include_videos === true ? [Config.getVideoPath()] : []),
+            ...(filtering.include_spatial === true ? [Config.getSpatialPath()] : []),
+        ].map((root) => path.resolve(root)))];
+    }
+
     private static collectScanArtists(): Array<{ artistMetadataId: number; name: string }> {
         const artists = getManagedArtists({ includeLibraryFiles: true }).map(artist => ({
             artistMetadataId: artist.artist_metadata_id, name: artist.name || String(artist.id),
         }));
-        const filtering = Config.getFilteringConfig();
         const seen = new Set(artists.map(artist => artist.artistMetadataId));
-        for (const artist of collectOnDiskCatalogArtists([
-            Config.getMusicPath(), filtering.include_videos === true ? Config.getVideoPath() : null,
-            filtering.include_spatial === true ? Config.getSpatialPath() : null,
-        ])) {
+        for (const artist of collectOnDiskCatalogArtists(this.scannedRootPaths())) {
             if (seen.has(artist.id)) continue;
             artists.push({ artistMetadataId: artist.id, name: artist.name });
             seen.add(artist.id);
@@ -830,18 +836,9 @@ export class DiskScanService {
         // Nested artist-folder templates should scan exact artist paths instead.
         const usePrebuiltRootIndex = !usesNestedArtistFolders();
         const fileIndex: RootFileIndex = new Map();
-        const musicPath = Config.getMusicPath();
-        const filtering = Config.getFilteringConfig();
-        const videoPath = filtering.include_videos === true ? Config.getVideoPath() : null;
-        const spatialPath = filtering.include_spatial === true ? Config.getSpatialPath() : null;
-
         if (usePrebuiltRootIndex) {
-            fileIndex.set(musicPath, await this.buildRootFileIndex(musicPath));
-            if (videoPath) {
-                fileIndex.set(videoPath, await this.buildRootFileIndex(videoPath));
-            }
-            if (spatialPath) {
-                fileIndex.set(spatialPath, await this.buildRootFileIndex(spatialPath));
+            for (const rootPath of this.scannedRootPaths()) {
+                fileIndex.set(rootPath, await this.buildRootFileIndex(rootPath));
             }
         }
 
@@ -1132,42 +1129,24 @@ export class DiskScanService {
         let shouldPromoteArtist = false;
 
         // Scan each library root where this artist might have files
-        const filtering = Config.getFilteringConfig();
-        const roots: Array<{ key: LibraryRootKey; dir: string }> = [
-            { key: "music", dir: path.join(Config.getMusicPath(), artistFolder) },
-        ];
-        if (filtering.include_videos === true) {
-            roots.push({ key: "videos", dir: path.join(Config.getVideoPath(), artistFolder) });
-        }
-
-        const spatialPath = Config.getSpatialPath();
-        if (filtering.include_spatial === true && spatialPath) {
-            roots.push({ key: "spatial", dir: path.join(spatialPath, artistFolder) });
-        }
+        const rootPaths = this.scannedRootPaths();
+        const roots = rootPaths.map((rootPath) => ({ rootPath, dir: path.join(rootPath, artistFolder) }));
 
         // Manually copied music can still live beside the managed MBID folder.
         // A shared artist name is resolved from the album folders inside that
         // plain directory. The normal matcher still decides every file's identity.
         const plainName = artist.name;
         if (plainName && path.basename(plainName) === plainName && plainName !== "." && plainName !== "..") {
-            const plainChildNames = roots.flatMap(({ key }) => {
-                const root = key === "music" ? Config.getMusicPath()
-                    : key === "spatial" ? Config.getSpatialPath() : Config.getVideoPath();
-                return root ? listChildDirectoryNames(path.join(root, plainName)) : [];
-            });
+            const plainChildNames = rootPaths.flatMap((root) => listChildDirectoryNames(path.join(root, plainName)));
             if (resolveCatalogArtistFromFolderName(plainName, plainChildNames)?.id === artist.id) {
-                for (const { key, dir } of [...roots]) {
-                    const root = key === "music" ? Config.getMusicPath()
-                        : key === "spatial" ? Config.getSpatialPath() : Config.getVideoPath();
-                    if (!root) continue;
-                    const sibling = path.join(root, plainName);
-                    if (sibling !== dir) roots.push({ key, dir: sibling });
+                for (const { rootPath, dir } of [...roots]) {
+                    const sibling = path.join(rootPath, plainName);
+                    if (sibling !== dir) roots.push({ rootPath, dir: sibling });
                 }
             }
         }
 
         const scanTargetsByDir = new Map<string, {
-            key: LibraryRootKey;
             dir: string;
             rootPath: string;
             allFiles: string[];
@@ -1175,15 +1154,8 @@ export class DiskScanService {
 
         const prebuiltIndex = options?.fileIndex;
 
-        for (const { key, dir } of roots) {
+        for (const { rootPath, dir } of roots) {
             if (!fs.existsSync(dir)) continue;
-
-            const rootPath = key === "music"
-                ? Config.getMusicPath()
-                : key === "spatial"
-                    ? Config.getSpatialPath()
-                    : Config.getVideoPath();
-            if (!rootPath) continue;
 
             const dirKey = path.resolve(dir);
             if (scanTargetsByDir.has(dirKey)) {
@@ -1197,7 +1169,6 @@ export class DiskScanService {
             const allFiles = cachedFiles ?? await this.getMediaFiles(dir);
 
             scanTargetsByDir.set(dirKey, {
-                key,
                 dir,
                 rootPath,
                 allFiles,
@@ -1255,9 +1226,7 @@ export class DiskScanService {
             await withSqliteWriteGate(() => clearUnmappedFilesForKnownPaths(batch), "scan:clear-unmapped");
         };
 
-        for (const { key, rootPath, allFiles } of scanTargets) {
-            if (!rootPath) continue;
-
+        for (const { rootPath, allFiles } of scanTargets) {
             const filesByDir = new Map<string, string[]>();
             for (const filePath of allFiles) {
                 const albumDir = path.dirname(path.resolve(filePath));
@@ -1291,6 +1260,7 @@ export class DiskScanService {
                         }
 
                 // New file on disk — attempt to match and index
+                let key = libraryRootKeyForFile(rootPath, resolved);
                 let match = this.matchFileToMedia(filePath, artistId, key);
                 let matchProvider: string | null = null;
                 let canonicalLink: {
@@ -1432,6 +1402,19 @@ export class DiskScanService {
                                 durationSeconds: metrics.duration || null,
                             };
                             if (audioExtensions.has(ext)) {
+                                const measuredQuality = (() => {
+                                    const derived = deriveQuality(ext, {
+                                        bitDepth: metrics.bitDepth ?? undefined,
+                                        sampleRate: metrics.sampleRate ?? undefined,
+                                        bitrate: metrics.bitrate ?? undefined,
+                                        codec: metrics.codec ?? undefined,
+                                        codecProfile: metrics.codecProfile ?? undefined,
+                                        channels: metrics.channels ?? undefined,
+                                        duration: metrics.duration ?? undefined,
+                                    });
+                                    return derived === "UNKNOWN" ? null : derived;
+                                })();
+                                key = libraryRootKeyForFile(rootPath, resolved, measuredQuality);
                                 const metadataMatch = matchAudioFileByMetadata(resolved, artistId, key, parsedTags);
                                 if (metadataMatch?.duplicateOfExisting) {
                                     const isInsensitive = isCaseInsensitivePath(resolved);
@@ -1512,18 +1495,7 @@ export class DiskScanService {
                                         albumId: metadataMatch.albumId,
                                         mediaId: metadataMatch.mediaId,
                                         fileType: metadataMatch.fileType,
-                                        quality: metadataMatch.quality || (() => {
-                                            const derived = deriveQuality(ext, {
-                                                bitDepth: metrics.bitDepth ?? undefined,
-                                                sampleRate: metrics.sampleRate ?? undefined,
-                                                bitrate: metrics.bitrate ?? undefined,
-                                                codec: metrics.codec ?? undefined,
-                                                codecProfile: metrics.codecProfile ?? undefined,
-                                                channels: metrics.channels ?? undefined,
-                                                duration: metrics.duration ?? undefined,
-                                            });
-                                            return derived === "UNKNOWN" ? null : derived;
-                                        })(),
+                                        quality: metadataMatch.quality || measuredQuality,
                                     };
                                     matchProvider = metadataMatch.provider;
                                     canonicalLink = {

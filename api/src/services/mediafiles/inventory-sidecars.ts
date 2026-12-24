@@ -50,7 +50,7 @@ function artistFolderScope(file: string, root: string): SidecarDecision | undefi
     const config = getConfigSection("path");
     const slots = new Set(([ [config.music_path,"stereo"], [config.spatial_path,"spatial"], [config.video_path,"video"] ] as const)
         .filter(([configured]) => configured && path.relative(path.resolve(configured),root) === "").map(([,slot]) => slot));
-    if (slots.size !== 1) return {status:"unresolved"};
+    if (slots.size === 0) return {status:"unresolved"};
     const libraryIds = [...new Set(matching.map(row => row.library_id))].sort((a,b) => a-b);
     return {status:"identified",libraryIds,input:{artistId:matching[0].artist,canonicalArtistMbid:matching[0].artist,
         libraryId:libraryIds[0],libraryRoot:root,filePath:file,librarySlot:[...slots][0],
@@ -124,11 +124,12 @@ export function inspectInventorySidecar(file: string, root: string, siblings: st
         identity(candidate);
         owners.push(owner);
     }
+    owners.sort((left, right) => left.library_id - right.library_id);
     if (!artistScope && !owners.length) return { status: image && !folderCover && !secondaryAlbumImage ? "not_sidecar" : "unresolved" };
     const folderScoped = folderCover || folderNfo || secondaryAlbumImage;
     if (folderScoped && owners.some(owner => !owner.album || !owner.edition)) return { status: "unresolved" };
     const keys = new Set(owners.map(owner => folderScoped
-        ? JSON.stringify([owner.artist,owner.album,owner.edition,owner.library_slot]) : String(owner.id)));
+        ? JSON.stringify([owner.artist,owner.album,owner.edition]) : String(owner.id)));
     if (!artistScope && (keys.size !== 1 || (!folderScoped && (lyric ? owners[0].file_type !== "track" : owners[0].file_type !== "video")))) {
         return { status: "unresolved" };
     }
