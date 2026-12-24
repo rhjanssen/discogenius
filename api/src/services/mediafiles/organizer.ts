@@ -314,6 +314,18 @@ type CanonicalAlbumImportContext = {
   albumType: string | null;
 };
 
+/** Tracks on any of these releases of one service. */
+export function countReleaseTracks(provider: string, releaseIds: readonly string[]): number {
+  return db.prepare(`
+    SELECT COUNT(DISTINCT track.id)
+    FROM ProviderItems release
+    JOIN ProviderEditionMembers member ON member.provider_edition_item_id = release.id
+    JOIN ProviderItems track ON track.id = member.member_item_id AND track.entity_type = 'track'
+    WHERE release.provider = ? AND release.entity_type = 'release'
+      AND release.provider_id IN (${releaseIds.map(() => "?").join(", ")})
+  `).pluck().get(provider, ...releaseIds) as number;
+}
+
 export class OrganizerService {
 
   private static readonly AUDIO_EXTENSIONS = new Set([
@@ -3021,13 +3033,7 @@ export class OrganizerService {
 
       let expectedTracks = 0;
       try {
-        const placeholders = albumIds.map(() => '?').join(', ');
-        expectedTracks = Number((db.prepare(`
-          SELECT COUNT(*) as count FROM ProviderItems pi
-          WHERE pi.provider = ?
-            AND pi.entity_type = 'track'
-            AND ${providerItemOnAnyReleaseSql(placeholders)}
-        `).get(streamingProviderId, ...albumIds) as { count?: number } | undefined)?.count || 0);
+        expectedTracks = countReleaseTracks(streamingProviderId, albumIds);
       } catch (error) {
         console.warn("[Organizer] Failed to query expected track count from ProviderItems:", error);
       }
