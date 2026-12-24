@@ -39,6 +39,7 @@ test("config contract parsers normalize expected public settings shapes", () => 
   const qualityConfig = parseQualityConfigContract({
     audio_quality: "max",
     video_quality: "fhd",
+    video_codec: "h264",
     embed_cover: true,
     embed_lyrics: false,
     upgrade_existing_files: true,
