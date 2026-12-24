@@ -12,6 +12,7 @@ import { tidalVideoQualityTag } from "./tidal-quality.js";
 import { resolveTidalVideoQualityTag } from "./tidal-video-probe.js";
 import { isTimeoutError } from "../../../utils/timeout.js";
 import { ProviderRateLimitError, providerRequestState } from "../provider-request-state.js";
+import { ProviderAuthError } from "../provider-auth-error.js";
 const TIDAL_API_BASE = "https://api.tidal.com/v1";
 const TIDAL_API_BASE_V2 = "https://api.tidal.com/v2";
 // TIDAL's JSON:API developer platform. Our device-flow token is accepted here
@@ -567,7 +568,7 @@ export async function refreshTidalToken(request: TidalRefreshRequest = {}): Prom
  */
 export async function usableTidalAccessToken(): Promise<string> {
   let token = loadToken();
-  if (!token?.access_token) throw new Error("Not authenticated");
+  if (!token?.access_token) throw new ProviderAuthError("tidal", "TIDAL is not authenticated");
 
   if (accessTokenExpired(token)) {
     await refreshTidalToken();
@@ -697,7 +698,7 @@ function parseIso8601DurationSeconds(iso: string | null | undefined): number {
 // Note: Tidal API limit varies by endpoint (albums: 100, favorites: 50)
 async function tidalApiRequestPaginated(endpoint: string, limit: number = 100) {
   const token = loadToken();
-  if (!token) throw new Error("Not authenticated");
+  if (!token) throw new ProviderAuthError("tidal", "TIDAL is not authenticated");
 
   let offset = 0;
   let allItems: any[] = [];
@@ -818,7 +819,7 @@ export async function searchTidal(query: string, type: string | string[], limit:
   const searchTypes = normalizeSearchTypes(type);
   const typesParam = searchTypes.map((value) => typeMap[value]).join(",");
   const token = loadToken();
-  if (!token?.access_token) throw new Error("Not authenticated");
+  if (!token?.access_token) throw new ProviderAuthError("tidal", "TIDAL is not authenticated");
   const tokenCountry = token?.user?.countryCode || "US";
   const searchParams = new URLSearchParams({
     query,
@@ -1100,7 +1101,7 @@ function getQualityRank(quality: string): number {
 
 export async function getFollowedArtists() {
   const token = loadToken();
-  if (!token) throw new Error("Not authenticated");
+  if (!token) throw new ProviderAuthError("tidal", "TIDAL is not authenticated");
 
   const userId = token.user?.userId;
   const cc = token.user?.countryCode || "US";
@@ -1197,7 +1198,7 @@ function isTidalMixListItem(item: any): boolean {
 /** The user's own + favorited playlists, for the "Playlists" import source. */
 export async function getUserPlaylists() {
   const token = loadToken();
-  if (!token) throw new Error("Not authenticated");
+  if (!token) throw new ProviderAuthError("tidal", "TIDAL is not authenticated");
   const userId = token.user?.userId;
   const cc = token.user?.countryCode || "US";
   if (!userId) throw new Error("User ID not found");
@@ -1229,7 +1230,7 @@ export function getPlaylistTracks(playlistUuid: string) {
 
 export function getFavoriteTracks() {
   const token = loadToken();
-  if (!token) throw new Error("Not authenticated");
+  if (!token) throw new ProviderAuthError("tidal", "TIDAL is not authenticated");
   const userId = token.user?.userId;
   if (!userId) throw new Error("User ID not found");
   return getListTracks(`/users/${userId}/favorites/tracks?countryCode=${token.user?.countryCode || "US"}`);
