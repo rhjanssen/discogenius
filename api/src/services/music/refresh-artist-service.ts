@@ -104,6 +104,8 @@ export const COLLABORATION_NEGATIVE_MISS_TTL_MS = 7 * DAY_MS;
 /** A service that lacks an album of more than a year old rarely gets it. */
 export const OLD_ALBUM_NEGATIVE_MISS_TTL_MS = 60 * DAY_MS;
 export const MAX_COLLABORATION_SEARCHES_PER_REFRESH = 50;
+/** TIDAL allows about two searches a minute once it refuses one; the rest is for the next refresh. */
+const MAX_COLLABORATION_SEARCH_WAIT_MS = 2_000;
 
 function isWidePlaylistSearchReleaseGroup(
     primaryType?: string | null,
@@ -657,7 +659,18 @@ export class RefreshArtistService {
                       AND provider_item.provider = ?
                 )
               )
-            ORDER BY COALESCE(rg.first_release_date, '') DESC, rg.mbid ASC
+            ORDER BY
+              preserved DESC,
+              EXISTS (
+                SELECT 1
+                FROM AlbumEditions edition
+                JOIN ProviderEditionMatches edition_match
+                  ON edition_match.edition_id = edition.id
+                 AND edition_match.match_state = 'accepted'
+                WHERE edition.release_group_mbid = rg.mbid
+              ) ASC,
+              COALESCE(rg.first_release_date, '') DESC,
+              rg.mbid ASC
         `).all(
             provider.id,
             provider.id,
@@ -761,7 +774,7 @@ export class RefreshArtistService {
                             provider,
                             action: `search canonical collaboration ${target.title} (${slot})`,
                             options,
-                            maxWaitMs: 25_000,
+                            maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
                         },
                     );
                     const albums = providerAlbums.map((album) => providerAlbumToOfferRow(album, artistMbid));

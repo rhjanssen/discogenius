@@ -253,3 +253,24 @@ test("a refused search does not hold up other requests", async () => {
     assert.equal(searches, 2, "the search is asked again after its wait");
   });
 });
+
+test("an album search during a refresh does not wait for TIDAL's search limit", async () => {
+  resetTidalRefreshBackoffForTests();
+  writeToken({ access_token: "valid", refresh_token: "r", expires_at: future(), refreshed_at: Date.now() });
+  let searches = 0;
+  await withFetch((url) => {
+    const session = sessionResponse(url);
+    if (session) return session;
+    if (url.includes("/v2/search")) searches += 1;
+    return new Response("", { status: 429, headers: { "Retry-After": "20" } });
+  }, async () => {
+    const start = Date.now();
+    const search = () => new TidalProvider().searchReleaseGroup({
+      artistName: "Mike Oldfield", releaseGroupMbid: "rg", releaseGroupTitle: "Icon", slot: "stereo",
+    } as any);
+    await assert.rejects(search, { name: "ProviderRateLimitError" });
+    await assert.rejects(search, { name: "ProviderRateLimitError" });
+    assert.equal(searches, 1, "TIDAL is not asked again before the time it named");
+    assert.ok(Date.now() - start < 5_000);
+  });
+});

@@ -370,12 +370,17 @@ async function tidalFetchWithRetry(
   url: string,
   options: RequestInit,
   context: string,
-  maxRetries: number = RETRY_MAX_ATTEMPTS
+  waitOutLimit: boolean,
 ): Promise<Response> {
   const lane = laneOf(url);
+  const maxRetries = RETRY_MAX_ATTEMPTS;
   let lastResponse: Response | null = null;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const refusedUntil = providerRequestState().retryAt(lane.cooldownKey);
+    if (!waitOutLimit && refusedUntil > Date.now()) {
+      throw new ProviderRateLimitError("tidal", refusedUntil);
+    }
     await acquireRequestSlot(lane, context);
     let response: Response;
     try {
@@ -422,11 +427,11 @@ async function tidalFetchWithRetry(
       const waitMs = retryAfterMs != null
         ? Math.max(0, retryAfterMs)
         : RATE_LIMIT_MIN_WAIT_MS;
-      const willRetry = attempt < maxRetries;
+      const willRetry = waitOutLimit && attempt < maxRetries;
       const deadline = Date.now() + waitMs;
 
       providerRequestState().defer(lane.cooldownKey, deadline);
-      console.warn(`[TidalAPI] 429 Too Many Requests for ${context} - ${willRetry ? `retry ${attempt}/${maxRetries} in ${Math.ceil(waitMs)}ms` : `giving up after ${maxRetries} attempts`}`);
+      console.warn(`[TidalAPI] 429 Too Many Requests for ${context} - ${willRetry ? `retry ${attempt}/${maxRetries} in ${Math.ceil(waitMs)}ms` : `giving up after ${attempt} attempt(s)`}`);
 
       if (willRetry) {
         await sleep(waitMs);
@@ -595,6 +600,7 @@ async function tidalRawRequest(
   endpoint: string,
   options: RequestInit = {},
   context = endpoint,
+  waitOutLimit = true,
 ): Promise<Response> {
   const accessToken = await usableTidalAccessToken();
 
@@ -607,7 +613,7 @@ async function tidalRawRequest(
     return tidalFetchWithRetry(url, {
       ...options,
       headers,
-    }, context);
+    }, context, waitOutLimit);
   };
 
   let response = await makeRequest(accessToken);
@@ -670,8 +676,12 @@ async function parseTidalJsonResponse(response: Response): Promise<unknown> {
   return response.json();
 }
 
-export async function tidalApiRequestV2(endpoint: string, options: RequestInit = {}): Promise<unknown> {
-  const response = await tidalRawRequest(TIDAL_API_BASE_V2, endpoint, options, `v2:${endpoint}`);
+export async function tidalApiRequestV2(
+  endpoint: string,
+  options: RequestInit = {},
+  waitOutLimit = true,
+): Promise<unknown> {
+  const response = await tidalRawRequest(TIDAL_API_BASE_V2, endpoint, options, `v2:${endpoint}`, waitOutLimit);
   return parseTidalJsonResponse(response);
 }
 
@@ -805,7 +815,8 @@ function normalizeSearchTypes(type: string | string[]): TidalSearchType[] {
   return normalized.length > 0 ? [...new Set(normalized)] : allSearchTypes;
 }
 
-export async function searchTidal(query: string, type: string | string[], limit: number) {
+/** Without `waitOutLimit` a refused search throws `ProviderRateLimitError` at once. */
+export async function searchTidal(query: string, type: string | string[], limit: number, waitOutLimit = true) {
   const typeMap: Record<TidalSearchType, string> = {
     artists: "ARTISTS",
     albums: "ALBUMS",
@@ -826,7 +837,7 @@ export async function searchTidal(query: string, type: string | string[], limit:
     locale: "en_US",
   });
 
-  const data = await tidalApiRequestV2(`/search?${searchParams.toString()}`) as any;
+  const data = await tidalApiRequestV2(`/search?${searchParams.toString()}`, {}, waitOutLimit) as any;
 
   const mapArtist = (item: any) => {
     return {

@@ -1941,3 +1941,54 @@ test("RefreshArtist respects primary_only credited_scope and skips hydrating exc
   assert.equal(creditedSyncCalls, 0, "primary_only artists must not run syncCreditedReleaseGroupsForArtist");
   assert.deepEqual(hydratedMbids, ["rg-studio-keep"], "only included primary release groups are hydrated");
 });
+
+test("the few searches a service allows go to the albums that no service has yet", async () => {
+  const { ProviderRateLimitError } = await import("../providers/provider-request-state.js");
+  const artistMbid = "aaaa1111-1111-4111-8111-11111111a001";
+  const ownerMbid = "bbbb2222-2222-4222-8222-22222222a001";
+  const { db } = dbModule;
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Searcher'), (?, 'Owner')").run(artistMbid, ownerMbid);
+  const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get(artistMbid) as { id: number };
+  const addAlbum = (title: string, date: string, suffix: string) => {
+    const rgMbid = `cccc3333-3333-4333-8333-33333333${suffix}`;
+    const rg = db.prepare(`
+      INSERT INTO Albums (mbid, artist_mbid, title, primary_type, first_release_date)
+      VALUES (?, ?, ?, 'Single', ?) RETURNING id
+    `).get(rgMbid, ownerMbid, title, date) as { id: number };
+    const edition = db.prepare(`
+      INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, status, date, media_count, track_count)
+      VALUES (?, ?, ?, ?, ?, 'Official', ?, 1, 1) RETURNING id
+    `).get(`dddd4444-4444-4444-8444-44444444${suffix}`, rg.id, rgMbid, ownerMbid, title, date) as { id: number };
+    db.prepare(`
+      INSERT INTO ArtistReleaseGroups (artist_metadata_id, artist_mbid, release_group_id, release_group_mbid, relationship)
+      VALUES (?, ?, ?, ?, 'credited')
+    `).run(artist.id, artistMbid, rg.id, rgMbid);
+    return edition.id;
+  };
+  const onDeezer = addAlbum("New, on Deezer", "2026-11-20", "a001");
+  addAlbum("Old, nowhere", "1999-01-01", "a002");
+  const item = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
+    VALUES ('deezer', 'release', 'search-order', 'New, on Deezer') RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderEditionMatches (
+      provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', 1)
+  `).run(item.id, onDeezer);
+
+  const searched: string[] = [];
+  const provider = {
+    id: "tidal",
+    name: "TIDAL",
+    searchReleaseGroup: async (query: { releaseGroupTitle: string }) => {
+      searched.push(query.releaseGroupTitle);
+      throw new ProviderRateLimitError("tidal", Date.now() + 20_000);
+    },
+  };
+  const start = Date.now();
+  await (refreshServiceModule.RefreshArtistService as any)
+    .searchCanonicalCollaborationOffers(provider, artistMbid, false);
+  assert.deepEqual(searched, ["Old, nowhere"], "the rest is for the next refresh");
+  assert.ok(Date.now() - start < 5_000, "the refresh does not wait for the limit");
+});
