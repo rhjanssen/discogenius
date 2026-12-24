@@ -14,6 +14,8 @@ interface PlayableTrackFile {
 
 export interface PlayableTrack {
   id: string;
+  title?: string;
+  artist_name?: string | null;
   preview_provider?: string | null;
   preview_provider_track_id?: string | null;
   album_id?: string | null;
@@ -180,6 +182,8 @@ export function useTrackPlayback<T extends PlayableTrack>() {
         releaseGroupMbid: looksLikeMusicBrainzMbid(track.album_id) ? track.album_id : undefined,
         canonicalTrackMbid: track.musicbrainz_track_id ?? (looksLikeMusicBrainzMbid(track.id) ? track.id : undefined),
         canonicalRecordingMbid: track.musicbrainz_recording_id ?? undefined,
+        title: track.title,
+        artistName: track.artist_name,
       });
       // A later request for another quality replaces this one.
       if (signingRef.current.get(track.id) === request) {

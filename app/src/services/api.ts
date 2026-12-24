@@ -1239,6 +1239,9 @@ class ApiClient {
       canonicalTrackMbid?: string | null;
       canonicalRecordingMbid?: string | null;
       slot?: string | null;
+      /** What to look for when no service is known to have the track. */
+      title?: string | null;
+      artistName?: string | null;
     },
   ): Promise<{ url: string; hlsUrl?: string }> {
     const queryParams = new URLSearchParams();
@@ -1248,6 +1251,8 @@ class ApiClient {
     if (options?.canonicalTrackMbid) queryParams.set('canonicalTrackMbid', options.canonicalTrackMbid);
     if (options?.canonicalRecordingMbid) queryParams.set('canonicalRecordingMbid', options.canonicalRecordingMbid);
     if (options?.slot) queryParams.set('slot', options.slot);
+    if (options?.title) queryParams.set('title', options.title);
+    if (options?.artistName) queryParams.set('artistName', options.artistName);
     const query = queryParams.toString();
     const data = await this.request(`/playback/stream/sign/${trackId}${query ? `?${query}` : ''}`) as { url: string; hlsUrl?: string };
     // Returned urls are relative (/api/playback/stream/...), make them absolute

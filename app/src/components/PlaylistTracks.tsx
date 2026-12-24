@@ -22,7 +22,7 @@ import { getAlbumPath } from "@/utils/albumNavigation";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 import { formatDurationSeconds } from "@/utils/format";
-import { isPlayablePlaylistTrack, playlistQueue, playlistTrackId } from "@/utils/playlistQueue";
+import { playlistQueue, playlistTrackId } from "@/utils/playlistQueue";
 
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const PersonAdd24 = bundleIcon(PersonAdd24Filled, PersonAdd24Regular);
@@ -132,7 +132,7 @@ export function PlaylistTracks({ playlist, limit, virtualized }: PlaylistTracksP
       render: (track) => {
         const id = playlistTrackId(playlist, track);
         return (
-          <TrackNumberButton playing={playingTrackId === id} onPlay={isPlayablePlaylistTrack(playlist, track) ? () => toggle(id, playlistQueue(playlist)) : undefined}>
+          <TrackNumberButton playing={playingTrackId === id} onPlay={() => toggle(id, playlistQueue(playlist))}>
             {track.position}
           </TrackNumberButton>
         );

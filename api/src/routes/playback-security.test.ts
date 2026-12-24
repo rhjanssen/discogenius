@@ -193,3 +193,38 @@ test("preview signing normalizes hi-res aliases and falls back to another accept
     else process.env.JWT_SECRET = previousSecret;
   }
 });
+
+test("a song no service was asked for yet is looked up by its artist and title", async () => {
+  const { streamingProviderManager } = await import("../services/providers/index.js");
+  const tidal = streamingProviderManager.getStreamingProvider("tidal");
+  const apple = streamingProviderManager.getStreamingProvider("apple-music");
+  const deezer = streamingProviderManager.getStreamingProvider("deezer");
+  const originals = [tidal, apple, deezer].map((provider) => [provider, provider.search, provider.getPlaybackInfo] as const);
+  const previousSecret = process.env.JWT_SECRET;
+  const song = (providerId: string, title: string, artist: string, version?: string) =>
+    ({ providerId, title, version, artist: { providerId: "1", name: artist } });
+  const answer = (...tracks: unknown[]) => async () => ({ artists: [], albums: [], videos: [], tracks }) as never;
+  const sign = (title: string) => fetch(
+    `${baseUrl}/api/playback/stream/sign/${crypto.randomUUID()}?${new URLSearchParams({ title, artistName: "Wham!" })}`,
+  );
+  try {
+    process.env.JWT_SECRET = "preview-search-test-secret";
+    for (const [provider] of originals) provider.getPlaybackInfo = async () => ({ type: "bts", url: "https://example.com/a.m4a" });
+    tidal.search = async () => { throw new Error("rate limited"); };
+    apple.search = answer(song("1", "Last Christmas", "Karaoke Stars"), song("2", "Last Christmas", "Wham!", "Pudding Mix"));
+    deezer.search = answer(song("3", "Last Christmas (feat. Nobody)", "WHAM!"));
+
+    const response = await sign("Last Christmas");
+    assert.equal(response.status, 200);
+    const signed = new URL(((await response.json()) as { url: string }).url, baseUrl);
+    assert.equal(signed.searchParams.get("provider"), "deezer", "not the version of somebody else, and not a remix");
+    assert.match(signed.pathname, /\/3$/);
+
+    const missing = await sign("Freedom");
+    assert.equal(missing.status, 409);
+  } finally {
+    for (const [provider, search, getPlaybackInfo] of originals) Object.assign(provider, { search, getPlaybackInfo });
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+  }
+});

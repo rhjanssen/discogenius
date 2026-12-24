@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - **Popular this week and Discover weekly.** Two new playlists that you can follow. The first holds what ListenBrainz listeners play most, at most two tracks per artist. The second has one well-known song each of fifty artists near to the ones you follow, never of an artist you follow already.
-- **Play a playlist.** A playlist has a play button, and so does each of its tracks. Your own files play from your library; tracks you do not have come from the service. The page takes its colours from the cover, as the page of an album does.
+- **Play a playlist.** A playlist has a play button, and so does each of its tracks. Your own files play from your library; tracks you do not have come from the service, or are looked up by artist and title at the services you connected (TIDAL plays the whole song, Apple Music and Deezer 30 seconds). The page takes its colours from the cover, as the page of an album does.
 - **Popular playlists from Deezer**, next to those of TIDAL and Apple Music. The mixes that YouTube Music makes for you are shown too, and all playlists of a row on Apple Music's start page instead of only the first.
 
 ### Changed
