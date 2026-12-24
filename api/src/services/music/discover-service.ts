@@ -5,6 +5,7 @@ import type {
   FollowedReleasesContract,
   PopularMusicContract,
   SimilarArtistContract,
+  SimilarArtistsContract,
 } from "../../contracts/discover.js";
 import { getConfigSection } from "../config/config.js";
 import { readListenerCounts, readSimilarArtists, requestListenBrainz } from "../metadata/listenbrainz.js";
@@ -21,7 +22,7 @@ const SECTION_SIZE = 40;
 const FRESH_RELEASE_DAYS = 14;
 const FOLLOWED_RELEASE_DAYS = 180;
 /** Another part of the artists you follow every week, so the suggestions change too. */
-const ARTISTS_ASKED_ABOUT = 100;
+const ARTISTS_ASKED_ABOUT = 30;
 const REASONS_SHOWN = 2;
 
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
@@ -206,19 +207,18 @@ const similarArtists = cachedList("similar artists", async (): Promise<Suggested
     JOIN ArtistMetadata artist ON artist.id = followed.artist_metadata_id
     WHERE followed.policy IN ('all', 'new')
   `).all() as Array<{ id: number; mbid: string; name: string }>;
-  const names = new Map(followed.map(({ mbid, name }) => [mbid, name]));
-  const asked = weeklyOrder(followed, "similar", ({ id }) => id).slice(0, ARTISTS_ASKED_ABOUT);
-  const pairs = await readSimilarArtists(asked.map(({ mbid }) => mbid));
-
-  // Scores count listeners, so they only compare within one followed artist.
-  const closest = new Map<string, number>();
-  for (const { reference_mbid: to, score } of pairs) if (to && score) closest.set(to, Math.max(closest.get(to) ?? 0, score));
+  const known = new Set(followed.map(({ mbid }) => mbid));
   const suggestions = new Map<string, { mbid: string; name: string; closeness: Map<string, number> }>();
-  for (const { artist_mbid: mbid, name, reference_mbid: to, score } of pairs) {
-    if (!mbid || !name || !to || !score || names.has(mbid) || !names.has(to)) continue;
-    const suggestion = suggestions.get(mbid) ?? { mbid, name, closeness: new Map() };
-    suggestion.closeness.set(names.get(to)!, score / closest.get(to)!);
-    suggestions.set(mbid, suggestion);
+  for (const { mbid: askedMbid, name: askedName } of weeklyOrder(followed, "similar", ({ id }) => id).slice(0, ARTISTS_ASKED_ABOUT)) {
+    const similar = await readSimilarArtists(askedMbid);
+    // A score counts listeners, so it only compares within one answer.
+    const closest = Math.max(...similar.map(({ score }) => score ?? 0));
+    for (const { artist_mbid: mbid, name, score } of similar) {
+      if (!mbid || !name || !score || known.has(mbid)) continue;
+      const suggestion = suggestions.get(mbid) ?? { mbid, name, closeness: new Map() };
+      suggestion.closeness.set(askedName, score / closest);
+      suggestions.set(mbid, suggestion);
+    }
   }
   const total = ({ closeness }: { closeness: Map<string, number> }) => [...closeness.values()].reduce((sum, value) => sum + value, 0);
   return [...suggestions.values()]
@@ -259,14 +259,19 @@ function withFollowed<Artist extends CatalogArtist>(artists: Artist[] | null): A
 /** What people listen to, from ListenBrainz. Reading it never adds anything to the library. */
 export async function getPopularMusic(): Promise<PopularMusicContract> {
   if (!getConfigSection("metadata").enable_discovery) {
-    return { enabled: false, freshReleases: null, albums: null, artists: null, similarArtists: null };
+    return { enabled: false, freshReleases: null, albums: null, artists: null };
   }
-  const [fresh, albums, artists, similar] = await Promise.all([freshReleases(), popularAlbums(), popularArtists(), similarArtists()]);
+  const [fresh, albums, artists] = await Promise.all([freshReleases(), popularAlbums(), popularArtists()]);
   return {
     enabled: true,
     freshReleases: withMonitored(fresh),
     albums: withMonitored(albums),
     artists: withFollowed(artists),
-    similarArtists: withFollowed(similar),
   };
+}
+
+/** Artists you do not follow that people play together with the ones you do. */
+export async function getSimilarArtists(): Promise<SimilarArtistsContract> {
+  if (!getConfigSection("metadata").enable_discovery) return { artists: [] };
+  return { artists: withFollowed(await similarArtists()) };
 }

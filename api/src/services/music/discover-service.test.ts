@@ -4,7 +4,7 @@ import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from 
 
 const { tempDir } = prepareActiveSchemaEnv("discover");
 const { db, dbModule } = await openActiveSchemaDb();
-const { getFollowedReleases, getPopularMusic } = await import("./discover-service.js");
+const { getFollowedReleases, getPopularMusic, getSimilarArtists } = await import("./discover-service.js");
 const { updateConfig } = await import("../config/config.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -61,8 +61,6 @@ test("a library that is switched off does not make an album monitored or an arti
 
 test("popular music marks what you have, survives a failing list and adds nothing to the library", async () => {
   const requested: string[] = [];
-  let askedAbout: string[] = [];
-  seedArtist("second", "new");
   const answers: Record<string, unknown> = {
     "/1/explore/fresh-releases/": {
       releases: [
@@ -77,17 +75,9 @@ test("popular music marks what you have, survives a failing list and adds nothin
       artists: [{ artist_mbid: "followed", artist_name: "Followed" }, { artist_mbid: "paused", artist_name: "Paused" }, { artist_mbid: null, artist_name: "Unknown" }],
     },
   };
-  mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+  mock.method(globalThis, "fetch", async (input: string) => {
     const path = new URL(input).pathname;
     requested.push(path);
-    if (path === "/similar-artists/json") {
-      askedAbout = JSON.parse(String(init?.body))[0].artist_mbids;
-      const near = (artist_mbid: string, reference_mbid: string, score: number) => ({ artist_mbid, name: artist_mbid, reference_mbid, score });
-      return Response.json([
-        near("everybody-plays", "followed", 900), near("everybody-plays", "followed", 900), near("only-one", "followed", 450),
-        near("everybody-plays", "second", 4), near("small-but-close", "second", 8), near("followed", "second", 8),
-      ]);
-    }
     if (path === "/1/popularity/artist") return Response.json([{ artist_mbid: "little-known", total_user_count: 3 }, { artist_mbid: "famous", total_user_count: 9000 }]);
     return answers[path]
       ? Response.json({ payload: answers[path] })
@@ -104,18 +94,37 @@ test("popular music marks what you have, survives a failing list and adds nothin
   assert.equal(popular.freshReleases?.[1].cover, null);
   assert.deepEqual(popular.artists?.map(({ mbid, followed }) => [mbid, followed]), [["followed", true], ["paused", false]]);
   assert.equal(popular.albums, null);
-  assert.deepEqual(askedAbout.sort(), ["followed", "second"], "only about artists you follow");
-  assert.deepEqual(popular.similarArtists, [
-    { mbid: "everybody-plays", name: "everybody-plays", followed: false, similarTo: ["followed", "second"] },
-    { mbid: "small-but-close", name: "small-but-close", followed: false, similarTo: ["second"] },
-    { mbid: "only-one", name: "only-one", followed: false, similarTo: ["followed"] },
-  ], "near to more of your artists first; the size of an artist does not count");
 
   answers["/1/stats/sitewide/release-groups"] = { release_groups: [{ release_group_mbid: "hit", release_group_name: "Hit", artist_name: "D" }] };
   assert.deepEqual((await getPopularMusic()).albums?.map(({ mbid }) => mbid), ["hit"]);
-  assert.equal(requested.length, 6, "only the list that is missing is asked for again");
+  assert.equal(requested.length, 5, "only the list that is missing is asked for again");
   assert.deepEqual([count("ArtistMetadata"), count("LibraryArtists"), count("Albums"), count("LibraryAlbums")], before);
+});
 
+test("suggests artists near to several of yours first, and never one you follow", async () => {
+  seedArtist("second", "new");
+  const answers: Record<string, Array<[string, number]>> = {
+    followed: [["everybody-plays", 900], ["only-one", 450]],
+    second: [["small-but-close", 8], ["followed", 8], ["everybody-plays", 4]],
+  };
+  const asked: string[] = [];
+  mock.method(globalThis, "fetch", async (_input: string, init: RequestInit) => {
+    const [{ artist_mbids: [artist] }] = JSON.parse(String(init.body));
+    asked.push(artist);
+    return Response.json(answers[artist].map(([mbid, score]) => ({ artist_mbid: mbid, name: mbid, score })));
+  });
+  assert.deepEqual((await getSimilarArtists()).artists, [
+    { mbid: "everybody-plays", name: "everybody-plays", followed: false, similarTo: ["followed", "second"] },
+    { mbid: "small-but-close", name: "small-but-close", followed: false, similarTo: ["second"] },
+    { mbid: "only-one", name: "only-one", followed: false, similarTo: ["followed"] },
+  ], "the number of listeners of an artist does not count");
+  assert.deepEqual(asked.sort(), ["followed", "second"], "only about artists you follow");
+});
+
+test("asks ListenBrainz nothing when it is switched off", async () => {
+  const fetched = mock.method(globalThis, "fetch", async () => { throw new Error("asked"); });
   updateConfig("metadata", { enable_discovery: false });
-  assert.deepEqual(await getPopularMusic(), { enabled: false, freshReleases: null, albums: null, artists: null, similarArtists: null });
+  assert.deepEqual(await getPopularMusic(), { enabled: false, freshReleases: null, albums: null, artists: null });
+  assert.deepEqual(await getSimilarArtists(), { artists: [] });
+  assert.equal(fetched.mock.callCount(), 0);
 });

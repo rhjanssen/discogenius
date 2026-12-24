@@ -35,7 +35,11 @@ export interface PopularMusicContract {
   freshReleases: DiscoverAlbumContract[] | null;
   albums: DiscoverAlbumContract[] | null;
   artists: DiscoverArtistContract[] | null;
-  similarArtists: SimilarArtistContract[] | null;
+}
+
+/** Asked for on its own: the first time takes half a minute. */
+export interface SimilarArtistsContract {
+  artists: SimilarArtistContract[] | null;
 }
 
 function parseAlbums(value: unknown, label: string): DiscoverAlbumContract[] {
@@ -80,8 +84,14 @@ export function parsePopularMusicContract(value: unknown): PopularMusicContract 
     albums: record.albums === null ? null : parseAlbums(record.albums, "popular.albums"),
     artists: record.artists === null ? null
       : expectArray(record.artists, "popular.artists", (item, index) => parseArtist(item, `popular.artists[${index}]`)),
-    similarArtists: record.similarArtists === null ? null : expectArray(record.similarArtists, "popular.similarArtists", (item, index) => {
-      const name = `popular.similarArtists[${index}]`;
+  };
+}
+
+export function parseSimilarArtistsContract(value: unknown): SimilarArtistsContract {
+  const { artists } = expectRecord(value, "similar artists");
+  return {
+    artists: artists === null ? null : expectArray(artists, "similar.artists", (item, index) => {
+      const name = `similar.artists[${index}]`;
       return {
         ...parseArtist(item, name),
         similarTo: expectArray(expectRecord(item, name).similarTo, `${name}.similarTo`, (artist, at) => expectString(artist, `${name}.similarTo[${at}]`)),

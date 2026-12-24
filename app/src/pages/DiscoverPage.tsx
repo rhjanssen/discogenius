@@ -160,12 +160,13 @@ export default function DiscoverPage() {
   const followed = useQuery({ queryKey: [DISCOVER_KEY, "followed"], queryFn: () => api.getFollowedReleases() });
   // The server keeps these lists; asking again picks up the switch in Settings at once.
   const popular = useQuery({ queryKey: [DISCOVER_KEY, "popular"], queryFn: () => api.getPopularMusic(), staleTime: 0 });
+  const similar = useQuery({ queryKey: [DISCOVER_KEY, "similar-artists"], queryFn: () => api.getSimilarArtists(), staleTime: 0 });
   const showSkeleton = useDelayedVisible(followed.isLoading || popular.isLoading);
 
   const lists = popular.data;
   const popularFailed = popular.isError
-    || (lists?.enabled && (lists.freshReleases === null || lists.albums === null || lists.artists === null || lists.similarArtists === null));
-  const isEmpty = [followed.data?.upcoming, followed.data?.recent, lists?.freshReleases, lists?.albums, lists?.artists, lists?.similarArtists]
+    || (lists?.enabled && (lists.freshReleases === null || lists.albums === null || lists.artists === null)) || similar.isError || similar.data?.artists === null;
+  const isEmpty = [followed.data?.upcoming, followed.data?.recent, lists?.freshReleases, lists?.albums, lists?.artists, similar.data?.artists]
     .every((list) => !list?.length);
   const isLoading = followed.isLoading || popular.isLoading;
 
@@ -177,9 +178,9 @@ export default function DiscoverPage() {
       ) : null}
       <AlbumRow title="New from your artists" albums={followed.data?.recent} />
       <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} />
-      <ArtistList title="Artists you may like" description="Often played together with the artists you follow." artists={lists?.similarArtists} />
       <AlbumRow title="Fresh releases" description="Released in the last two weeks, best-known artists first." albums={lists?.freshReleases} />
       <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
+      <ArtistList title="Artists you may like" description="Often played together with the artists you follow." artists={similar.data?.artists} />
       <ArtistList title="Popular artists" description="Most played this week on ListenBrainz." artists={lists?.artists} />
       {isLoading && showSkeleton ? <CardGridSkeleton cards={6} /> : null}
       {popularFailed && !isEmpty ? (
@@ -194,7 +195,7 @@ export default function DiscoverPage() {
             ? "Your artists have no new releases, and ListenBrainz could not be reached for what others play."
             : "Follow artists to see their new releases here."}
           icon={<MusicNote224Regular />}
-          actions={popularFailed ? <Button onClick={() => void popular.refetch()}>Retry</Button> : undefined}
+          actions={popularFailed ? <Button onClick={() => { void popular.refetch(); void similar.refetch(); }}>Retry</Button> : undefined}
         />
       ) : null}
     </div>

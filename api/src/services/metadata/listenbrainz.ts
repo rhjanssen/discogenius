@@ -49,12 +49,15 @@ export async function* readListenerCounts(kind: "artist" | "release-group", mbid
   }
 }
 
-export type SimilarArtist = { artist_mbid?: string | null; name?: string | null; score?: number | null; reference_mbid?: string | null };
+export type SimilarArtist = { artist_mbid?: string | null; name?: string | null; score?: number | null };
 
-/** Artists that people play in the same sitting as one of these (up to 100). A pair can come back more than once. */
-export async function readSimilarArtists(mbids: string[]): Promise<SimilarArtist[]> {
-  if (!mbids.length) return [];
-  const answer = await requestListenBrainz("/similar-artists/json", [{ artist_mbids: mbids, algorithm: SIMILAR_ARTISTS_ALGORITHM }], LISTENBRAINZ_LABS);
+/**
+ * The 100 artists that people play most in the same sitting as this one. The
+ * API takes several artists at once, but then repeats the ones they share and
+ * leaves out others: asked about 100 together, it named 19 for each.
+ */
+export async function readSimilarArtists(mbid: string): Promise<SimilarArtist[]> {
+  const answer = await requestListenBrainz("/similar-artists/json", [{ artist_mbids: [mbid], algorithm: SIMILAR_ARTISTS_ALGORITHM }], LISTENBRAINZ_LABS);
   if (!Array.isArray(answer)) throw new Error("the answer is not a list");
   return answer as SimilarArtist[];
 }
