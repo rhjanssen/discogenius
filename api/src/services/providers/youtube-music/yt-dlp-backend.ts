@@ -274,11 +274,8 @@ export class YtDlpBackend implements DownloadBackend {
       "--ignore-config",
       "--js-runtimes", "node",
       // YouTube 403s IPv6 and music.youtube.com player requests from Docker
-      // more often than www.youtube.com over IPv4. yt-dlp still
-      // prefers android_vr, whose googlevideo URLs 403. web_embedded returns
-      // downloadable opus; android is muxed format 18 when embedding is off.
+      // more often than www.youtube.com over IPv4.
       "--force-ipv4",
-      "--extractor-args", "youtube:player_client=web_embedded,android",
       "--retries", "5",
       "--fragment-retries", "5",
       "--no-color",
@@ -292,6 +289,12 @@ export class YtDlpBackend implements DownloadBackend {
       "--output",
       outputTemplate,
     ];
+    // With a login yt-dlp picks the player that offers the best audio (Opus at
+    // 256 kbps with Premium). These two offer 128 kbps in fragments, of which
+    // the last can be empty, but also H.264 video, which every player can show.
+    if (request.entityType === "video" || !cookiesPath) {
+      args.push("--extractor-args", "youtube:player_client=web_embedded,android");
+    }
     const potServerHome = process.env.YT_DLP_POT_SERVER_HOME?.trim();
     if (potServerHome) args.push("--extractor-args", `youtubepot-bgutilscript:server_home=${potServerHome}`);
     if (cookiesPath) args.push("--cookies", cookiesPath);
