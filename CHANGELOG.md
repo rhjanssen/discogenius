@@ -9,6 +9,12 @@ All notable changes to this project are documented in this file.
 - **Mixes from your own library.** Playlists now has a weekly mix, the new music of the last months and a mix for each of your largest genres. A mix takes one popular song of every artist before anyone gets a second one, and changes every Monday. Follow one to play it in your media server.
 - **Artists you may like.** Discover suggests artists that ListenBrainz listeners play together with the artists you follow, and says which ones. Every week it looks at another part of the artists you follow.
 
+### Fixed
+
+- **An artist refreshes when MusicBrainz moves a track you have.** Splitting one disc into two (Peter Gabriel, *o\i*) stopped the whole artist. The file now follows its recording to the new place. When that is not certain, only that edition waits.
+- **A failed download shows its real error.** When every track failed and part of the album was already there, the message said that tiddl had finished without files, also for a Deezer album.
+- **One image no longer makes the whole app "unhealthy".** The status page said that tasks wait, while an image that changed during its replacement stops nothing. It is now a warning, and the most common cause, a cover that an import had already moved into its album, no longer counts.
+
 ## [2.38.0] - 2026-12-24
 
 ### Added

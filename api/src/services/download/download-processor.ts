@@ -2537,8 +2537,7 @@ export class DownloadProcessor {
 
                 // Nothing in library either — something is genuinely wrong
                 throw new Error(
-                    `tiddl finished successfully but no files were downloaded for ${type} ${providerId}. ` +
-                    `All items may have been skipped (already downloaded or unavailable on TIDAL).`
+                    `${formatProviderLabel(this.resolvePayloadProvider(payload))} delivered no files for this ${type} (${providerId}).`
                 );
             }
 
@@ -3623,12 +3622,12 @@ export class DownloadProcessor {
                 const albumTotal = Math.max(totalFiles, libraryRow?.total ?? 0);
                 const tracksCoverAlbum = albumTotal > 0
                     && libraryDone > 0
-                    && (libraryDone >= albumTotal || libraryDone + unavailableOffers.size + failedOffers.size >= albumTotal);
+                    && (libraryDone >= albumTotal || libraryDone + unavailableOffers.size >= albumTotal);
 
+                if (firstFailedError) {
+                    throw firstFailedError instanceof Error ? firstFailedError : new Error(String(firstFailedError));
+                }
                 if (!tracksCoverAlbum) {
-                    if (firstFailedError) {
-                        throw firstFailedError instanceof Error ? firstFailedError : new Error(String(firstFailedError));
-                    }
                     if (unavailableOffers.size > 0) {
                         const firstReason = Array.from(unavailableOffers.values())[0];
                         throw new ProviderUnavailableError(
