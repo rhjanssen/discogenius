@@ -553,6 +553,78 @@ test("persistent network error after retries fails clearly when no tracks were o
   }
 });
 
+test("the error of the last missing track is reported, although the album has the other one", async () => {
+  const tracks = [
+    { id: 511, mbid: "last-track-1", title: "Fail Track 1", providerTrackId: "tidal-last-1", trackNum: 1 },
+    { id: 512, mbid: "last-track-2", title: "Fail Track 2", providerTrackId: "tidal-last-2", trackNum: 2 },
+  ];
+
+  seedAlbumAndOffers({
+    artistId: 51,
+    artistMbid: "artist-last",
+    artistName: "Fail Artist",
+    albumId: 510,
+    albumMbid: "album-last",
+    albumTitle: "Fail Album",
+    provider: "tidal",
+    tracks,
+  });
+
+  downloadBackendRegistry.register({
+    id: "tiddl",
+    supportedProviders: ["tidal"],
+    capabilities: ["stereo"],
+    async preflight() {},
+    async download() {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    },
+  });
+
+  const commandId = 96015;
+  const downloadState = { tracks: tracks.map((t, index) => ({ title: t.title, status: index === 0 ? "completed" : "queued", providerTrackId: t.providerTrackId })) };
+  const trackOffers = tracks.slice(1).map((t) => ({
+    provider: "tidal",
+    providerTrackId: t.providerTrackId,
+    canonicalTrackMbid: t.mbid,
+    canonicalRecordingMbid: `rec-${t.mbid}`,
+    title: t.title,
+  }));
+
+  db.prepare(`
+    INSERT INTO commands (id, name, payload, status, worker_id)
+    VALUES (?, 'DownloadAlbum', ?, 'started', 'timeout-test')
+  `).run(commandId, JSON.stringify({
+    provider: "tidal",
+    providerId: "tidal-album-last",
+    type: "album",
+    acquisitionMode: "trackOffers",
+    title: "Fail Album",
+    artist: "Fail Artist",
+    trackOffers,
+    downloadState,
+  }));
+
+  const processor = new DownloadProcessor() as any;
+
+  try {
+    await assert.rejects(
+      () => processor.downloadAlbumTrackOffers(commandId, {
+        provider: "tidal",
+        providerId: "tidal-album-last",
+        type: "album",
+        acquisitionMode: "trackOffers",
+        title: "Fail Album",
+        artist: "Fail Artist",
+        trackOffers,
+      }, entryFor("tidal")),
+      /The operation was aborted due to timeout/,
+    );
+  } finally {
+    clearInterval(processor.progressFlushTimer);
+    processor.progressBuffer?.clear();
+  }
+});
+
 test("mid-album non-transient error on one track still fails the job (#108)", async () => {
   const tracks = [
     { id: 601, mbid: "armstrong-track-601", title: "Track One", providerTrackId: "tidal-track-601", trackNum: 1 },

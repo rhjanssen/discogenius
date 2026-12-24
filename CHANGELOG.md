@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.38.1] - Unreleased
+
+### Fixed
+
+- **A failed download shows its real error.** When every track failed and part of the album was already there, the message said that tiddl had finished without files, also for a Deezer album.
+
 ## [2.38.0] - 2026-12-24
 
 ### Added
