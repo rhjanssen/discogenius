@@ -1180,8 +1180,15 @@ export function collectHealthDiagnosticsSnapshot(
       safeCheck("files.recovery", "File mutation recovery", () => {
         const failures = db.prepare(`SELECT
           (SELECT COUNT(*) FROM FileMutationJournal WHERE recovery_error IS NOT NULL) +
-          (SELECT COUNT(*) FROM LibraryCleanupJournal WHERE recovery_error IS NOT NULL) +
-          (SELECT COUNT(*) FROM ArtworkMutationJournal WHERE recovery_error IS NOT NULL) AS count`).get() as { count: number };
+          (SELECT COUNT(*) FROM LibraryCleanupJournal WHERE recovery_error IS NOT NULL) AS count,
+          (SELECT COUNT(*) FROM ArtworkMutationJournal WHERE recovery_error IS NOT NULL) AS images`).get() as { count: number; images: number };
+        if (failures.count === 0 && failures.images > 0) {
+          return {
+            scope: "files.recovery", status: "warning",
+            message: `${failures.images === 1 ? "One image in the library was" : `${failures.images} images in the library were`} changed while being replaced. Discogenius sorts this out when no import is running`,
+            details: { count: failures.images },
+          };
+        }
         return {
           scope: "files.recovery", status: failures.count > 0 ? "error" : "ok",
           message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired. Tasks that change library files wait` : "No file change was cut short",

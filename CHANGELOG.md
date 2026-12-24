@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - **A failed download shows its real error.** When every track failed and part of the album was already there, the message said that tiddl had finished without files, also for a Deezer album.
+- **One image no longer makes the whole app "unhealthy".** The status page said that tasks wait, while an image that changed during its replacement stops nothing. It is now a warning.
 
 ## [2.38.0] - 2026-12-24
 
