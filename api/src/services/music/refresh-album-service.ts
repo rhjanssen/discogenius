@@ -291,14 +291,12 @@ export class RefreshAlbumService {
                     cover_image_id = COALESCE(NULLIF(?, ''), cover_image_id),
                     vibrant_color = COALESCE(NULLIF(?, ''), vibrant_color),
                     video_cover = COALESCE(NULLIF(?, ''), video_cover),
-                    popularity = MAX(COALESCE(popularity, 0), COALESCE(?, 0)),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE mbid = ?
             `).run(
                 textOrNull(album.cover, album.image_id, album.imageId),
                 textOrNull(album.vibrant_color, album.vibrantColor),
                 textOrNull(album.video_cover, album.videoCover),
-                positiveNumberOrNull(album.popularity),
                 releaseGroupMbid,
             );
         }
@@ -1111,6 +1109,7 @@ export class RefreshAlbumService {
                         peak: finiteNumberOrNull(currentTrack.peak),
                         bpm: finiteNumberOrNull(currentTrack.bpm),
                         musicalKey: textOrNull(currentTrack.musical_key),
+                        popularity: positiveNumberOrNull(currentTrack.popularity),
                         copyright: textOrNull(currentTrack.copyright),
                     },
                     mediumPosition: Number(currentTrack.volume_number || 1),

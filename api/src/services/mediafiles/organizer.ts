@@ -3895,13 +3895,12 @@ export class OrganizerService {
           artistMbId: artistMbId || null,
         });
         await withSqliteWriteGate(() => db.prepare(`
-          INSERT INTO ArtistMetadata (mbid, name, picture, popularity)
-          VALUES (?, ?, ?, ?)
+          INSERT INTO ArtistMetadata (mbid, name, picture)
+          VALUES (?, ?, ?)
           ON CONFLICT(mbid) DO UPDATE SET
             picture = COALESCE(ArtistMetadata.picture, excluded.picture),
-            popularity = COALESCE(ArtistMetadata.popularity, excluded.popularity),
             name = COALESCE(NULLIF(TRIM(ArtistMetadata.name), ''), excluded.name)
-        `).run(artistId, artistName, remoteArtist.picture || null, remoteArtist.popularity || 0), "import:sidecar-facts");
+        `).run(artistId, artistName, remoteArtist.picture || null), "import:sidecar-facts");
       }
       this.refreshArtistPathFromTemplateIfNeeded(artistId);
       artistPath = String((db.prepare(`

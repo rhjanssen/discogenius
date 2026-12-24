@@ -120,14 +120,6 @@ function sanitizeAlbumVersionSpatialFields(version: AlbumVersionContract, includ
     };
 }
 
-const releaseGroupPopularityExpression = `
-        MAX(
-            COALESCE(rg.popularity, 0),
-            COALESCE(stereo.popularity, 0),
-            COALESCE(spatial.popularity, 0)
-        )
-`;
-
 export interface AlbumListQuery {
     limit: number;
     offset: number;
@@ -172,7 +164,6 @@ function buildReleaseGroupDetailsSelect(wantedGroupsSql: string, selectedProvide
         rg.primary_type,
         rg.first_release_date,
         rg.images,
-        rg.popularity AS canonical_popularity,
         a.id AS local_artist_id,
         a.name AS local_artist_name,
         a.picture AS artist_picture,
@@ -205,7 +196,7 @@ function buildReleaseGroupDetailsSelect(wantedGroupsSql: string, selectedProvide
         spatial.plan_coverage AS spatial_plan_coverage,
         spatial.plan_target_track_count AS spatial_plan_target_track_count,
         spatial.cover AS spatial_cover,
-        ${releaseGroupPopularityExpression} AS popularity
+        COALESCE(rg.popularity, 0) AS popularity
       FROM wanted_groups
       JOIN Albums rg ON rg.id = wanted_groups.id
       LEFT JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
@@ -437,13 +428,6 @@ export class AlbumQueryService {
         const libraryStateCte = needsLibraryState
             ? releaseGroupLibraryStateCte(CURATED_LIBRARY_RELEASE_GROUPS_SQL)
             : "";
-        const candidatePopularityExpression = needsLibraryState
-            ? `MAX(
-          COALESCE(rg.popularity, 0),
-          COALESCE(stereo.popularity, 0),
-          COALESCE(spatial.popularity, 0)
-        )`
-            : "COALESCE(rg.popularity, 0)";
         const walk = !search && !needsLibraryState && ALBUM_SORT_INDEXES[sort]?.dir === sortDir
             ? ALBUM_SORT_INDEXES[sort].index : null;
         const candidateFrom = needsLibraryState
@@ -455,7 +439,7 @@ export class AlbumQueryService {
             : `FROM Albums rg ${walk ? `INDEXED BY ${walk}` : ""}`;
         const candidateQuery = `
           ${libraryStateCte}
-          SELECT rg.id, rg.mbid, ${candidatePopularityExpression} AS popularity
+          SELECT rg.id, rg.mbid, COALESCE(rg.popularity, 0) AS popularity
           ${candidateFrom}
           ${whereClause}
           ${getReleaseGroupOrderBy(sort, sortDir)}

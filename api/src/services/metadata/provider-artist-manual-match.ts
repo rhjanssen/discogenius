@@ -64,11 +64,10 @@ function getProviderArtistRow(provider: string, providerId: string): ProviderArt
   return row ?? null;
 }
 
-function parseStoredArtistData(row: ProviderArtistRow): { picture: string | null; providerUrl: string | null; popularity: number | null } {
+function parseStoredArtistData(row: ProviderArtistRow): { picture: string | null; providerUrl: string | null } {
   return {
     picture: row.artwork_url || row.cover_id,
     providerUrl: row.provider_url,
-    popularity: null,
   };
 }
 
@@ -197,7 +196,6 @@ export async function applyManualArtistMatch(provider: string, providerId: strin
     name: artistName,
     picture: stored.picture,
     provider_url: stored.providerUrl,
-    popularity: stored.popularity,
     mbid,
     match_status: "verified",
     match_confidence: 1,
@@ -213,7 +211,6 @@ export async function applyManualArtistMatch(provider: string, providerId: strin
     name: artistName,
     picture: stored.picture,
     providerUrl: stored.providerUrl,
-    popularity: stored.popularity,
     mbid,
   }, {
     mbid,

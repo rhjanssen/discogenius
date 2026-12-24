@@ -41,7 +41,6 @@ export type FollowedArtistRow = {
     name: string;
     picture?: string | null;
     provider_url?: string | null;
-    popularity?: number | null;
     mbid?: string | null;
     match_status?: "verified" | "probable" | "ambiguous" | "provider_only";
     match_confidence?: number | null;
@@ -55,7 +54,6 @@ function normalizeProviderArtist(artist: ProviderArtist): FollowedArtistRow {
         name: artist.name,
         picture: artist.picture || null,
         provider_url: artist.url || null,
-        popularity: artist.popularity ?? null,
         raw: artist.raw,
     };
 }
@@ -76,7 +74,7 @@ type ExistingArtistRow = { id: string | number; monitored: number; path: string 
 /**
  * Upsert + monitor the canonical artist behind a provider artist row. Shared
  * by the provider import loop and the manual-match flow so both paths create
- * identical artist rows (path resolution, picture, popularity, intake shape).
+ * identical artist rows (path resolution, picture, intake shape).
  */
 export async function ensureMonitoredArtist(
     artist: FollowedArtistRow,
@@ -114,10 +112,9 @@ export async function ensureMonitoredArtist(
             );
             db.prepare(`
                 UPDATE ArtistMetadata
-                SET picture = COALESCE(picture, ?),
-                    popularity = COALESCE(popularity, ?)
+                SET picture = COALESCE(picture, ?)
                 WHERE id = ?
-            `).run(artist.picture || null, artist.popularity || 0, metadataId);
+            `).run(artist.picture || null, metadataId);
         }
     }, "provider:followed-artists");
     return { status, localArtistId };
@@ -218,7 +215,6 @@ export class FollowedArtistsImportService {
                     name: artist.name,
                     picture: artist.picture || null,
                     providerUrl: artist.provider_url || null,
-                    popularity: artist.popularity ?? null,
                     mbid: artist.mbid || null,
                     raw: artist.raw,
                 };

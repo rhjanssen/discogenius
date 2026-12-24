@@ -1,3 +1,4 @@
+import { refreshListenerCounts } from "../metadata/listener-count-service.js";
 import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import pLimit from "p-limit";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
@@ -429,8 +430,7 @@ export class RefreshArtistService {
             SELECT
               item.provider,
               item.provider_id,
-              COALESCE(item.artwork_url, item.cover_id) AS cover,
-              item.popularity
+              COALESCE(item.artwork_url, item.cover_id) AS cover
             FROM ProviderArtistMatches artist_match
             JOIN ProviderItems item
               ON item.id = artist_match.provider_artist_item_id
@@ -442,14 +442,7 @@ export class RefreshArtistService {
               CASE artist_match.decision_source WHEN 'manual' THEN 0 ELSE 1 END,
               artist_match.confidence DESC,
               artist_match.updated_at DESC
-        `).all(artistMbid) as Array<{ provider: string; provider_id: string; cover?: string | null; popularity?: number | null }>;
-
-        let maxPopularity = 0;
-        for (const row of providerArtworkRows) {
-            if (typeof row.popularity === "number" && row.popularity > maxPopularity) {
-                maxPopularity = row.popularity;
-            }
-        }
+        `).all(artistMbid) as Array<{ provider: string; provider_id: string; cover?: string | null }>;
 
         const providerCandidates: ProviderArtworkCandidate[] = providerArtworkRows.map((row) => ({
             provider: row.provider,
@@ -475,7 +468,6 @@ export class RefreshArtistService {
                 UPDATE ArtistMetadata SET
                     name = ?,
                     picture = COALESCE(?, picture),
-                    popularity = ?,
                     overview = COALESCE(NULLIF(TRIM(overview), ''), ?),
                     type = COALESCE(?, type),
                     updated_at = CURRENT_TIMESTAMP
@@ -483,7 +475,6 @@ export class RefreshArtistService {
             `).run(
                 artistName,
                 posterUrl,
-                maxPopularity,
                 artistData.overview || null,
                 artistData.type || null,
                 artistMbid,
@@ -1383,6 +1374,7 @@ export class RefreshArtistService {
             }
         }
 
+        if (isNewArtist && artistMbid) await refreshListenerCounts(artistMbid);
         options.progress?.({ kind: "status", message: `refreshing biography for ${artistId}` });
         if (artistMbid !== VARIOUS_ARTISTS_MBID) await refreshArtistBiography(artistId, options);
         await yieldToEventLoop();
