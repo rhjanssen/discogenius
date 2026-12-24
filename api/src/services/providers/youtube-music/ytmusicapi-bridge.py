@@ -421,42 +421,25 @@ def list_import_sources(api: YTMusic) -> dict[str, Any]:
     }
 
 
-def get_liked_songs_for_import(api: YTMusic) -> list[dict[str, Any]]:
+def get_import_artists(api: YTMusic) -> list[dict[str, Any]]:
+    require_browser_auth(api)
+    return artist_entries(api.get_library_artists(limit=1000))
+
+
+def get_import_tracks(api: YTMusic, payload: dict[str, Any]) -> list[dict[str, Any]]:
+    category = require_text(payload, "category")
     require_browser_auth(api)
     try:
-        liked = api.get_liked_songs(limit=5000)
+        if category == "favorite-tracks":
+            result = api.get_liked_songs(limit=5000)
+        elif category in ("playlist", "mix"):
+            result = api.get_playlist(require_text(payload, "listId"), limit=None)
+        else:
+            raise ValueError(f"unsupported import category: {category}")
     except Exception as error:
         raise map_ytmusic_error(error) from error
-    tracks = liked.get("tracks", []) if isinstance(liked, dict) else liked
+    tracks = result.get("tracks", []) if isinstance(result, dict) else result
     return tracks if isinstance(tracks, list) else []
-
-
-def get_import_artists(api: YTMusic, payload: dict[str, Any]) -> list[dict[str, Any]]:
-    category = require_text(payload, "category")
-    if category == "library-artists":
-        require_browser_auth(api)
-        return artist_entries(api.get_library_artists(limit=1000))
-    if category == "playlist":
-        require_browser_auth(api)
-        playlist_id = require_text(payload, "listId")
-        try:
-            playlist = api.get_playlist(playlist_id, limit=None)
-        except Exception as error:
-            raise map_ytmusic_error(error) from error
-        tracks = playlist.get("tracks", []) if isinstance(playlist, dict) else []
-        return artist_entries(tracks if isinstance(tracks, list) else [])
-    if category == "favorite-tracks":
-        return artist_entries(get_liked_songs_for_import(api))
-    if category == "mix":
-        require_browser_auth(api)
-        playlist_id = require_text(payload, "listId")
-        try:
-            playlist = api.get_playlist(playlist_id, limit=None)
-        except Exception as error:
-            raise map_ytmusic_error(error) from error
-        tracks = playlist.get("tracks", []) if isinstance(playlist, dict) else []
-        return artist_entries(tracks if isinstance(tracks, list) else [])
-    raise ValueError(f"unsupported import category: {category}")
 
 
 def lrc_timestamp(milliseconds: Any) -> str | None:
@@ -576,7 +559,9 @@ def dispatch(api: YTMusic, operation: str, payload: dict[str, Any]) -> Any:
     if operation == "list_import_sources":
         return list_import_sources(api)
     if operation == "get_import_artists":
-        return get_import_artists(api, payload)
+        return get_import_artists(api)
+    if operation == "get_import_tracks":
+        return get_import_tracks(api, payload)
     raise ValueError(f"unsupported operation: {operation}")
 
 
@@ -585,7 +570,7 @@ def main() -> int:
     parser.add_argument("operation", choices=(
         "search", "get_artist", "get_artist_albums", "get_artist_videos",
         "get_album", "get_track", "get_track_counterparts", "get_video", "get_lyrics",
-        "list_import_sources", "get_import_artists",
+        "list_import_sources", "get_import_artists", "get_import_tracks",
     ))
     parser.add_argument("--headers")
     args = parser.parse_args()

@@ -3,6 +3,7 @@ import { db, withSqliteWriteGate } from "../database.js";
 import { Config, updateConfig } from "../services/config/config.js";
 import { looksLikeMusicBrainzMbid } from "../services/metadata/provider-track-resolver.js";
 import { streamingProviderManager } from "../services/providers/index.js";
+import { canImportArtists, getImportSourceArtists } from "../services/providers/import-source-artists.js";
 import { getProviderDiagnostics } from "../services/providers/provider-diagnostics.js";
 import { providerSupportsAppAuthentication } from "../services/providers/provider-auth-support.js";
 import { listProviderAuthPublic } from "../services/providers/provider-auth-state.js";
@@ -159,7 +160,7 @@ export async function serializeProvider(
     management: {
       canAuthenticate: providerSupportsAppAuthentication(provider),
       canDisconnect: Boolean(provider.logout),
-      canImportArtists: Boolean(provider.listImportSources && provider.getArtistsForImportSource),
+      canImportArtists: canImportArtists(provider),
       canPreviewTracks: provider.capabilities.audioPreviews && Boolean(provider.getPlaybackInfo),
       canPreviewVideos: provider.capabilities.videoPreviews && Boolean(provider.getVideoPlaybackInfo),
       canDownloadMusic: provider.capabilities.audioDownloads,
@@ -415,7 +416,7 @@ router.post("/import-preview", async (req, res) => {
     const provider = providerId
       ? streamingProviderManager.getStreamingProvider(providerId)
       : streamingProviderManager.getDefaultStreamingProvider();
-    if (!provider.getArtistsForImportSource) {
+    if (!canImportArtists(provider)) {
       return res.status(501).json({ detail: `${provider.name} does not support artist import` });
     }
     if (provider.isAuthenticated && !provider.isAuthenticated()) {
@@ -427,7 +428,7 @@ router.post("/import-preview", async (req, res) => {
       return res.status(400).json({ detail: `Unknown import category: ${category}` });
     }
     const listId = typeof body.listId === "string" ? body.listId : undefined;
-    const artists = await provider.getArtistsForImportSource({
+    const artists = await getImportSourceArtists(provider, {
       category: category as ProviderImportSelection["category"],
       listId,
     });

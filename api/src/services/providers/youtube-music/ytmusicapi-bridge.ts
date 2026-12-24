@@ -16,7 +16,8 @@ export type YtMusicBridgeOperation =
   | "get_video"
   | "get_lyrics"
   | "list_import_sources"
-  | "get_import_artists";
+  | "get_import_artists"
+  | "get_import_tracks";
 
 export interface YtMusicBridge {
   request<T = unknown>(operation: YtMusicBridgeOperation, payload?: Record<string, unknown>): Promise<T>;

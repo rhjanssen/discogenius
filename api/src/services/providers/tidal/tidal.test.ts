@@ -114,6 +114,10 @@ test("TIDAL import artwork resolves mixImages arrays and cover UUIDs", () => {
     rows: [{ modules: [{
       title: "Featured",
       pagedList: { items: [{
+        mixType: "VIDEO_DAILY_MIX",
+        id: "video-1",
+        title: "My Video Mix 1",
+      }, {
         mixType: "DAILY_MIX",
         id: "daily-1",
         title: "Daily Mix 1",
@@ -121,6 +125,7 @@ test("TIDAL import artwork resolves mixImages arrays and cover UUIDs", () => {
       }] },
     }] }],
   }, "Mix");
+  assert.equal(lists.length, 1, "a video mix has no tracks to import");
   assert.deepEqual(lists[0], {
     id: "mix:daily-1",
     title: "Daily Mix 1",

@@ -344,6 +344,11 @@ export class DeezerProvider implements StreamingProvider {
     return getDeezerArtistsForImportSource(selection, this.fetchImpl as import("./deezer-gw-api.js").DeezerGwFetchLike | undefined);
   }
 
+  async getTracksForImportSource(selection: ProviderImportSelection): Promise<ProviderTrack[]> {
+    const { getDeezerTracksForImportSource } = await import("./deezer-library.js");
+    return getDeezerTracksForImportSource(selection, this.fetchImpl as import("./deezer-gw-api.js").DeezerGwFetchLike | undefined);
+  }
+
   async getArtworkUrl(request: ProviderArtworkRequest): Promise<string | null> {
     const direct = String(request.imageId || "").trim() || null;
     if (request.entityType === "artist") {

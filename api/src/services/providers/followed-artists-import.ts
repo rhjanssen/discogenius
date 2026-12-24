@@ -10,6 +10,7 @@ import { resolveArtistFolderForIdentityUpdate } from "../music/artist-paths.js";
 import { servarrMetadata } from "../metadata/servarr-metadata.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "./index.js";
+import { getImportSourceArtists } from "./import-source-artists.js";
 import type { ProviderArtist, ProviderImportSelection } from "./streaming-provider.js";
 import { RefreshArtistService } from "../music/refresh-artist-service.js";
 
@@ -139,9 +140,6 @@ export class FollowedArtistsImportService {
         const provider = providerId
             ? streamingProviderManager.getStreamingProvider(providerId)
             : streamingProviderManager.getDefaultStreamingProvider();
-        if (!provider.getArtistsForImportSource) {
-            throw new Error(`${provider.name} does not support artist import`);
-        }
         if (provider.isAuthenticated && !provider.isAuthenticated()) {
             throw new Error(`Connect ${provider.name} before importing artists`);
         }
@@ -164,7 +162,7 @@ export class FollowedArtistsImportService {
 
         emit?.({ type: "status", message: `Fetching artists from ${provider.name}...` });
 
-        const providerArtists = await provider.getArtistsForImportSource(selection);
+        const providerArtists = await getImportSourceArtists(provider, selection);
         const selectedIds = options?.providerArtistIds
             ? new Set(options.providerArtistIds.map(String))
             : null;

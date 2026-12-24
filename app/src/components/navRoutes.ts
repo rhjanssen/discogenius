@@ -26,6 +26,7 @@ export const navSections: readonly NavSection[] = [
     label: "Add music",
     items: [
       { value: "/discover", label: "Discover" },
+      { value: "/playlists", label: "Playlists" },
       { value: "/wanted/missing", label: "Missing" },
       { value: "/unmapped", label: "Unmapped files", badge: "unmapped" },
     ],
@@ -57,6 +58,7 @@ const detailPages = [
   { prefix: "/artist/", label: "Artist", nav: "/" },
   { prefix: "/album/", label: "Album", nav: "/albums" },
   { prefix: "/video/", label: "Video", nav: "/videos" },
+  { prefix: "/playlists/", label: "Playlist", nav: "/playlists" },
   { prefix: "/settings/", label: "Settings", nav: "/settings" },
 ];
 

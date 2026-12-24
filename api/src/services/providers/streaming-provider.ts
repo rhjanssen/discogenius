@@ -119,8 +119,10 @@ export interface StreamingProvider {
   getArtistVideos?(id: string | number): Promise<ProviderVideo[]>;
   /** Categories of artist-import lists this provider supports (followed, playlists, mixes, …). */
   listImportSources?(): Promise<ProviderImportSource[]>;
-  /** Distinct artists for a chosen import source/selection (e.g. a playlist's artists). */
+  /** The artists the user follows or keeps in the library of this service. */
   getArtistsForImportSource?(selection: ProviderImportSelection): Promise<ProviderArtist[]>;
+  /** The tracks of a playlist, a mix or the favorites, in the order of the list. */
+  getTracksForImportSource?(selection: ProviderImportSelection): Promise<ProviderTrack[]>;
   listArtistReleaseOffers?(id: string | number): Promise<ProviderAlbum[]>;
   searchReleaseGroup?(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]>;
   getAlbum(id: string | number): Promise<ProviderAlbum>;

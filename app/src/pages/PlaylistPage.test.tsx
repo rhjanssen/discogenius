@@ -1,0 +1,96 @@
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { PlaylistDetailContract, PlaylistTrackContract } from "@contracts/playlists";
+import { api } from "@/services/api";
+import { getPlaylistPath } from "@/utils/playlistPath";
+import PlaylistPage from "./PlaylistPage";
+import PlaylistsPage from "./PlaylistsPage";
+
+const track = (position: number, title: string, extra: Partial<PlaylistTrackContract>): PlaylistTrackContract => ({
+  position, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
+  duration: 200, state: "unknown", ...extra,
+});
+
+const mix: PlaylistDetailContract = {
+  provider: "tidal", category: "mix", listId: "mix:a/b", title: "My mix", image: null, trackCount: 4, followed: false,
+  providerName: "TIDAL", syncedAt: null, syncError: null,
+  tracks: [
+    track(1, "Owned", { state: "downloaded", albumMbid: "album-1", trackMbid: "track-1" }),
+    track(2, "Known", { state: "available", albumMbid: "album-2", trackMbid: "track-2" }),
+    track(3, "New", {}),
+    track(4, "Rare", { artistName: "Bastille", artistMbid: "bastille" }),
+  ],
+};
+
+function open(path: string) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <FluentProvider theme={webLightTheme}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/playlists" element={<PlaylistsPage />} />
+            <Route path="/playlists/:provider/:category/:listId" element={<PlaylistPage />} />
+          </Routes>
+        </MemoryRouter>
+      </FluentProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => { vi.restoreAllMocks(); });
+
+it("opens a playlist from the overview, whatever its id looks like", async () => {
+  vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue([]);
+  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({
+    shelves: [{ title: "Mixes", playlists: [mix] }], unavailable: ["Deezer"],
+  });
+  const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  open("/playlists");
+  fireEvent.click(await screen.findByRole("link", { name: /My mix/ }));
+  expect(await screen.findByRole("heading", { name: "My mix" })).toBeInTheDocument();
+  expect(getPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" });
+});
+
+it("says which service did not answer", async () => {
+  vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue([]);
+  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({ shelves: [], unavailable: ["Deezer"] });
+  open("/playlists");
+  expect(await screen.findByText(/Deezer did not answer/)).toBeInTheDocument();
+});
+
+it("downloads a known track, and adds the artist of an unknown one", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  const addToQueue = vi.spyOn(api, "addToQueue").mockResolvedValue({ id: 1, message: "" });
+  const importArtists = vi.spyOn(api, "importArtists").mockResolvedValue({ commandId: 2 });
+  open(getPlaylistPath(mix));
+
+  expect(await screen.findByText(/1 of 4 tracks in your library/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Download Owned" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Monitor Bastille" }), "you follow this artist already").toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Download Known" }));
+  await waitFor(() => expect(addToQueue).toHaveBeenCalledWith(null, "track", null, expect.objectContaining({
+    releaseGroupMbid: "album-2", canonicalTrackMbid: "track-2",
+  })));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Download Known" })).toBeNull());
+
+  fireEvent.click(screen.getByRole("button", { name: "Monitor Bakermat" }));
+  await waitFor(() => expect(importArtists).toHaveBeenCalledWith({
+    providerId: "tidal", category: "mix", listId: "mix:a/b", artistIds: ["77"],
+  }));
+});
+
+it("follows a playlist and offers a refresh afterwards", async () => {
+  const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  const followPlaylist = vi.spyOn(api, "followPlaylist").mockImplementation(async () => {
+    const followed = { ...mix, followed: true, syncedAt: "2026-12-24 08:00:00" };
+    getPlaylist.mockResolvedValue(followed);
+    return followed;
+  });
+  open(getPlaylistPath(mix));
+  fireEvent.click(await screen.findByRole("button", { name: "Follow" }));
+  expect(await screen.findByRole("button", { name: "Refresh" })).toBeInTheDocument();
+  expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" });
+});

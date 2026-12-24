@@ -202,6 +202,9 @@ class FixtureBridge implements YtMusicBridge {
       case "get_import_artists":
         result = [artistFixture];
         break;
+      case "get_import_tracks":
+        result = [{ videoId: TRACK_ID, title: "Pompeii", artists: [artistFixture], duration: "3:34" }];
+        break;
     }
     return result as T;
   }
@@ -271,6 +274,7 @@ test("album track counterpart enrich keeps self-OMV video ids", async () => {
 });
 
 test("authenticated import adapter exposes library, liked music, playlists, and discovery mixes", async () => {
+  saveYouTubeMusicCredentials({ headers: { Authorization: "SAPISIDHASH test-hash", Cookie: "SAPISID=test-secret; __Secure-3PAPISID=second-secret" } });
   const bridge = new FixtureBridge();
   const catalog = new YouTubeMusicCatalog(bridge);
   const sources = await catalog.listImportSources();
@@ -282,14 +286,14 @@ test("authenticated import adapter exposes library, liked music, playlists, and 
   assert.equal(sources[3].label, "Mixed for you");
   assert.equal(sources[3].lists?.[0].id, "PL_discovery_mix");
 
-  const artists = await catalog.getArtistsForImportSource({ category: "playlist", listId: "PL_bastille_test" });
-  assert.equal(artists[0].name, "Bastille");
+  const tracks = await catalog.getTracksForImportSource({ category: "playlist", listId: "PL_bastille_test" });
+  assert.deepEqual(tracks.map((track) => [track.providerId, track.title, track.artist.name, track.duration]), [[TRACK_ID, "Pompeii", "Bastille", 214]]);
   assert.deepEqual(bridge.calls.at(-1)?.payload, { category: "playlist", listId: "PL_bastille_test" });
 
-  const mixArtists = await catalog.getArtistsForImportSource({ category: "mix", listId: "PL_discovery_mix" });
-  assert.equal(mixArtists[0].name, "Bastille");
+  const mixTracks = await catalog.getTracksForImportSource({ category: "mix", listId: "PL_discovery_mix" });
+  assert.equal(mixTracks[0].title, "Pompeii");
   await assert.rejects(
-    () => catalog.getArtistsForImportSource({ category: "playlist" }),
+    () => catalog.getTracksForImportSource({ category: "playlist" }),
     /playlist must be selected/i,
   );
 });
@@ -602,7 +606,7 @@ test("liked-songs sign-in KeyError is mapped to a reconnect message", async () =
     runner: async () => ({ code: 1, stdout: "", stderr: rawKeyError }),
   });
   await assert.rejects(
-    () => bridge.request("get_import_artists", { category: "favorite-tracks" }),
+    () => bridge.request("get_import_tracks", { category: "favorite-tracks" }),
     (error: unknown) => {
       assert.ok(error instanceof Error);
       assert.match(error.message, /ytmusicapi bridge failed/);
@@ -617,7 +621,7 @@ test("liked music import fails clearly when browser headers are missing", async 
   clearYouTubeMusicCredentials();
   const catalog = new YouTubeMusicCatalog(new FixtureBridge());
   await assert.rejects(
-    () => catalog.getArtistsForImportSource({ category: "favorite-tracks" }),
+    () => catalog.getTracksForImportSource({ category: "favorite-tracks" }),
     /authentication is missing or expired/i,
   );
 });

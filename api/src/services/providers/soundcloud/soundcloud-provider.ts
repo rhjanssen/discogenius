@@ -655,31 +655,16 @@ export class SoundCloudProvider implements StreamingProvider {
     return sources;
   }
 
-  async getArtistsForImportSource(selection: ProviderImportSelection): Promise<ProviderArtist[]> {
-    const credentials = loadSoundCloudCredentials();
-    let userId = credentials?.userId || "";
-    if (!userId) {
-      const me = await soundcloudGetMe(this.fetchOptions());
-      userId = soundcloudResourceId(me.id);
-    }
-
-    const artists = new Map<string, ProviderArtist>();
-    const addFromTracks = (tracks: SoundCloudTrackResource[]) => {
-      for (const track of tracks) {
-        const artist = mapArtist(track.user);
-        if (artist.providerId) artists.set(artist.providerId, artist);
-      }
-    };
-
+  async getTracksForImportSource(selection: ProviderImportSelection): Promise<ProviderTrack[]> {
     if (selection.category === "favorite-tracks") {
-      const tracks = await soundcloudApiAllPages<SoundCloudTrackResource | { track?: SoundCloudTrackResource }>(
+      const userId = loadSoundCloudCredentials()?.userId || soundcloudResourceId((await soundcloudGetMe(this.fetchOptions())).id);
+      const likes = await soundcloudApiAllPages<SoundCloudTrackResource | { track?: SoundCloudTrackResource }>(
         `/users/${encodeURIComponent(userId)}/likes/tracks?limit=50`,
         { ...this.fetchOptions(), maxPages: 10 },
       );
-      addFromTracks(tracks.map((item) => ("track" in item && item.track ? item.track : item as SoundCloudTrackResource)));
-      return Array.from(artists.values());
+      return likes.map((item, index) =>
+        mapTrack("track" in item && item.track ? item.track : item as SoundCloudTrackResource, undefined, index + 1));
     }
-
     if (selection.category === "playlist") {
       const listId = String(selection.listId || "").trim();
       if (!listId) throw new Error("SoundCloud playlist import requires listId.");
@@ -687,10 +672,8 @@ export class SoundCloudProvider implements StreamingProvider {
         `/playlists/${encodeURIComponent(listId)}?representation=full`,
         this.fetchOptions(),
       );
-      addFromTracks(playlist.tracks || []);
-      return Array.from(artists.values());
+      return (playlist.tracks || []).map((track, index) => mapTrack(track, undefined, index + 1));
     }
-
     throw new Error(`SoundCloud does not support import category: ${selection.category}`);
   }
 

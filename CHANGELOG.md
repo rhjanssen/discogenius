@@ -6,8 +6,13 @@ All notable changes to this project are documented in this file.
 
 2.34.0 and 2.35.0 were not published; this version contains them. Their rules for "the same song" took some different recordings for one, so do not run them with "Remove unmonitored files" on.
 
+### Added
+
+- **Playlists.** The playlists, mixes and favorite tracks of your services have a page of their own. Each one shows which tracks you have, which are wanted and which are missing; a missing track is one click to download, and an unknown artist one click to add. Follow a playlist to have it read again every day. The tracks you have go into an `.m3u8` file in the folder `Playlists` of your stereo library, which Jellyfin and most players pick up. Following a playlist downloads nothing by itself.
+
 ### Fixed
 
+- **Playlist files in a library folder** (`.m3u8` and the like) are no longer offered for removal as leftovers when Discogenius cleans up.
 - **What counts as the same song.** Checked against sixteen whole discographies, from Bastille to Miles Davis. Two concerts, a take, a vocals-only track, a 2017 remix next to the original and remixes by different people are now different recordings; before, only one of them was kept. A remaster and "original stereo studio mix" are the song itself and are kept once.
 - **Which remaster.** When a service has an album in two masters of the same quality, Discogenius takes the one that was not flattened to sound louder, judged by the loudness figures of TIDAL. "Songs in the Key of Life" is an example. An album is also filled with the release that belongs to the chosen edition, instead of any release with the same songs. Music you already have stays as it is.
 - **Mono and stereo** are two versions of a song when MusicBrainz knows both.

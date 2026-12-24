@@ -12,6 +12,7 @@ export const RECORDING_OWNERS = [
     ['RecordingRelations','source_recording_id'], ['RecordingRelations','target_recording_id'],
     ['ArtistTopTracks','recording_id'],
     ['CatalogRelationshipCredits','recording_id'], ['RecordingWorks','recording_id'],
+    ['PlaylistTracks','recording_id'],
 ] as const;
 
 /** A merge that would pick a winner between two owners. The edition transaction

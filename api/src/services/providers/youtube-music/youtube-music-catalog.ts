@@ -550,26 +550,28 @@ export class YouTubeMusicCatalog {
   }
 
   async getArtistsForImportSource(selection: ProviderImportSelection): Promise<ProviderArtist[]> {
-    if ((selection.category === "playlist" || selection.category === "mix") && !selection.listId) {
-      throw new Error("A YouTube Music playlist must be selected.");
-    }
-    if (!["library-artists", "favorite-tracks", "playlist", "mix"].includes(selection.category)) {
+    if (selection.category !== "library-artists") {
       throw new Error(`Unsupported YouTube Music import source: ${selection.category}`);
     }
-    // Library/liked imports need browser cookies. Fail before the Python bridge
-    // so missing auth never surfaces as a ytmusicapi KeyError dump.
-    if (selection.category === "library-artists" || selection.category === "favorite-tracks") {
-      const state = getYouTubeMusicCredentialState();
-      if (!state.browserHeadersConfigured) {
-        throw new Error(YOUTUBE_MUSIC_AUTH_REQUIRED_MESSAGE);
-      }
-    }
-    const raw = await this.bridge.request<unknown[]>("get_import_artists", {
-      category: selection.category,
-      listId: selection.listId,
-    });
+    const raw = await this.requestImport("get_import_artists");
     return raw
       .map((artist) => mapYouTubeMusicArtist(artist))
       .filter((artist) => artist.providerId !== "unknown");
+  }
+
+  async getTracksForImportSource(selection: ProviderImportSelection): Promise<ProviderTrack[]> {
+    if ((selection.category === "playlist" || selection.category === "mix") && !selection.listId) {
+      throw new Error("A YouTube Music playlist must be selected.");
+    }
+    const raw = await this.requestImport("get_import_tracks", { category: selection.category, listId: selection.listId });
+    return raw.map((track, index) => mapYouTubeMusicTrack(track, { index: index + 1 }));
+  }
+
+  /** Fail before the Python bridge, so missing sign-in never surfaces as a ytmusicapi KeyError dump. */
+  private requestImport(operation: "get_import_artists" | "get_import_tracks", payload?: Record<string, unknown>): Promise<unknown[]> {
+    if (!getYouTubeMusicCredentialState().browserHeadersConfigured) {
+      throw new Error(YOUTUBE_MUSIC_AUTH_REQUIRED_MESSAGE);
+    }
+    return this.bridge.request<unknown[]>(operation, payload);
   }
 }

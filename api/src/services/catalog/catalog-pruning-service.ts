@@ -94,6 +94,7 @@ const RECORDING_SAFETY_PREDICATE_SQL = `
   AND NOT EXISTS (SELECT 1 FROM ProviderTrackMatches ptm WHERE ptm.recording_id = Recordings.id)
   AND NOT EXISTS (SELECT 1 FROM ProviderVideoMatches pvm WHERE pvm.recording_id = Recordings.id)
   AND NOT EXISTS (SELECT 1 FROM ArtistTopTracks att WHERE att.recording_id = Recordings.id)
+  AND NOT EXISTS (SELECT 1 FROM PlaylistTracks pt WHERE pt.recording_id = Recordings.id)
   AND NOT prune_queued_recording(Recordings.id, Recordings.mbid)
 `;
 
@@ -360,7 +361,7 @@ export async function compactWithoutUnusedCatalog(threshold = MAX_ROWS_PER_STAGE
       {
         table: "Recordings",
         where: RECORDING_SAFETY_PREDICATE_SQL,
-        after: ["Tracks", "TrackFiles", "LibraryVideos", "ProviderTrackMatches", "ProviderVideoMatches", "ArtistTopTracks"],
+        after: ["Tracks", "TrackFiles", "LibraryVideos", "ProviderTrackMatches", "ProviderVideoMatches", "ArtistTopTracks", "PlaylistTracks"],
       },
       {
         table: "ArtistMetadata",

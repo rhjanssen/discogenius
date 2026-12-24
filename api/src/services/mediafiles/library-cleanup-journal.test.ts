@@ -211,6 +211,13 @@ test("candidate collection protects review companions and reports unresolved met
         [{file_path:lyric,reason:"review_sidecar"},{file_path:cover,reason:"unresolved_sidecar"}]);
     assert.equal(fs.readFileSync(media,"utf8"),"unidentified audio");
 });
+test("cleanup never offers a playlist file for removal",async()=>{
+    const {recordCleanupCandidate}=await import("./library-cleanup-plan.js");
+    const playlist=path.join(root,"Playlists","Road trip.m3u8");
+    fs.mkdirSync(path.dirname(playlist),{recursive:true});fs.writeFileSync(playlist,"#EXTM3U\n");
+    await recordCleanupCandidate(inventoryId,playlist,root,[playlist],()=>{});
+    assert.equal(database.db.prepare("SELECT COUNT(*) FROM LibraryCleanupCandidates WHERE file_path=?").pluck().get(playlist),0);
+});
 test("cleanup preview is bounded by a stable path cursor and cascades with inventory history",async()=>{
     const {recordCleanupCandidate,previewLibraryCleanup}=await import("./library-cleanup-plan.js");
     const extra=path.join(root,"another.json");fs.writeFileSync(extra,"extra");
