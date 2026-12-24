@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { DiscoverAlbumContract, PopularMusicContract, SimilarArtistContract } from "@contracts/discover";
+import type { PlaylistContract, PlaylistDetailContract } from "@contracts/playlists";
+import { PlayerContext } from "@/providers/PlayerContext";
 import { api } from "@/services/api";
 import DiscoverPage from "./DiscoverPage";
 
@@ -11,13 +13,26 @@ const album = (mbid: string): DiscoverAlbumContract => ({
   mbid, title: `Album ${mbid}`, artistName: "Bastille", artistMbid: "bastille", releaseDate: "2026-12-01", type: "Album", cover: null, monitored: false,
 });
 
-function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContract, similar: SimilarArtistContract[] = []) {
+const mix: PlaylistContract = { provider: "tidal", category: "mix", listId: "mix:a/b", title: "My mix", image: null, trackCount: null, followed: false };
+const popularTracks: PlaylistDetailContract = {
+  ...mix, provider: "discogenius", listId: "popular-this-week", title: "Popular this week",
+  providerName: "Discogenius", syncedAt: null, syncError: null, downloadMode: "off",
+  tracks: Array.from({ length: 12 }, (_, index) => ({
+    position: index + 1, providerTrackId: `recording-${index + 1}`, title: `Song ${index + 1}`, artistName: `Artist ${index + 1}`, providerArtistId: `artist-${index + 1}`,
+    artistMbid: null, albumTitle: "", albumMbid: null, trackMbid: null, duration: 0, state: "unknown" as const,
+  })),
+};
+
+function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContract, similar: SimilarArtistContract[] = [], shelves: { followed?: PlaylistContract[]; forYou?: PlaylistContract[]; unavailable?: string[] } = {}) {
   vi.spyOn(api, "getFollowedReleases").mockResolvedValue({ recent, upcoming: [] });
   vi.spyOn(api, "getPopularMusic").mockResolvedValue(popular);
   vi.spyOn(api, "getSimilarArtists").mockResolvedValue({ artists: similar });
+  vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue(shelves.followed ?? []);
+  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({ shelves: shelves.forYou ? [{ kind: "for-you", playlists: shelves.forYou }] : [], unavailable: shelves.unavailable ?? [] });
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(popularTracks);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <FluentProvider theme={webLightTheme}><MemoryRouter><DiscoverPage /></MemoryRouter></FluentProvider>
+      <FluentProvider theme={webLightTheme}><PlayerContext.Provider value={{ playingTrackId: null, toggle: vi.fn() }}><MemoryRouter><DiscoverPage /></MemoryRouter></PlayerContext.Provider></FluentProvider>
     </QueryClientProvider>,
   );
 }
@@ -51,6 +66,28 @@ it("adds an album or an artist only when you ask for it", async () => {
   expect(within(suggested).getByText("Like Lynyrd Skynyrd and Queen")).toBeInTheDocument();
   fireEvent.click(within(suggested).getByRole("button", { name: "Monitor The Doors" }));
   await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("c", expect.anything(), "The Doors"));
+});
+
+it("shows the playlists of every service together, and says which service did not answer", async () => {
+  renderPage([], { enabled: false, freshReleases: null, albums: null, artists: null }, [], {
+    followed: [{ ...mix, listId: "2", title: "Followed list", trackCount: 1 }], forYou: [mix], unavailable: ["Deezer"],
+  });
+  const following = await screen.findByRole("region", { name: "Playlists you follow" });
+  expect(within(following).getByText("TIDAL · 1 track")).toBeInTheDocument();
+  const forYou = await screen.findByRole("region", { name: "Made for you" });
+  expect(within(forYou).getByRole("link", { name: /My mix/ })).toHaveAttribute("href", "/playlists/tidal/mix/mix%3Aa%2Fb");
+  expect(screen.getByText(/Deezer did not answer/)).toBeInTheDocument();
+  expect(api.getPlaylist, "popular tracks come from ListenBrainz, which is switched off").not.toHaveBeenCalled();
+});
+
+it("shows the first popular tracks, where you can monitor the artist", async () => {
+  const monitorArtist = vi.spyOn(api, "monitorArtist").mockResolvedValue(undefined);
+  renderPage([], { enabled: true, freshReleases: [], albums: [], artists: [] });
+  const popular = await screen.findByRole("region", { name: "Popular tracks" });
+  expect(within(popular).getByText("Song 10")).toBeInTheDocument();
+  expect(within(popular).queryByText("Song 11")).toBeNull();
+  fireEvent.click(within(popular).getByRole("button", { name: "Monitor Artist 2" }));
+  await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("artist-2", expect.anything(), "Artist 2"));
 });
 
 it("still shows your own artists when ListenBrainz does not answer", async () => {

@@ -188,6 +188,20 @@ test("a cover nobody looked at before is fetched once, stored, and served", asyn
   assert.deepEqual(fetched, ["https://example.test/remote.jpg"]);
 });
 
+test("the picture of an artist who is not in the library is passed on, and nothing is stored", async () => {
+  const mbid = "9efff43b-3b29-4082-824e-bc82f646f93d";
+  const image = jpeg.encode({ width: 500, height: 500, data: Buffer.alloc(500 * 500 * 4, 90) }, 80).data;
+  globalThis.fetch = async () => Response.json({
+    id: mbid, artistname: "The Doors", images: [{ CoverType: "Poster", Url: "https://example.test/doors.jpg" }], Albums: [],
+  });
+  setArtworkHttpFetcher(async (url) => ({ response: new Response(new Uint8Array(image)), url: new URL(String(url)) }) as never);
+  const { statusCode, body } = await rawRequest(`${baseUrl}/media-cover/${mbid}/poster-250.jpg`);
+  assert.equal(statusCode, 200);
+  assert.equal(jpeg.decode(body).height, 500);
+  assert.equal(dbModule.db.prepare("SELECT COUNT(*) FROM ArtistMetadata WHERE mbid = ?").pluck().get(mbid), 0);
+  assert.equal(fs.existsSync(path.join(tempDir, "media-cover", mbid)), false);
+});
+
 test("a missing cover is not asked for again on every view, and unknown ids never leave the server", async () => {
   dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name, images) VALUES ('route-gone-artist', 'Gone', ?)")
     .run(JSON.stringify([{ coverType: "Poster", url: "https://example.test/gone.jpg" }]));

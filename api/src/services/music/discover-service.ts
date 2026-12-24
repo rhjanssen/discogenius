@@ -8,7 +8,7 @@ import type {
   SimilarArtistsContract,
 } from "../../contracts/discover.js";
 import { getConfigSection } from "../config/config.js";
-import { readListenerCounts, readSimilarArtists, requestListenBrainz } from "../metadata/listenbrainz.js";
+import { readArtistRadio, readListenerCounts, readRecordings, readSimilarArtists, requestListenBrainz, type ListenBrainzRecording } from "../metadata/listenbrainz.js";
 import {
   albumCoverLocalUrl,
   imageContainerFromImagesColumn,
@@ -18,14 +18,19 @@ import { weeklyOrder } from "./library-mixes.js";
 
 const FRESH_FOR_MS = 6 * 60 * 60 * 1000;
 const RETRY_AFTER_MS = 15 * 60 * 1000;
+const DAY_MS = 86_400_000;
 const SECTION_SIZE = 40;
+const PLAYLIST_SIZE = 50;
+/** The fans of one group can fill a whole chart. */
+const SONGS_PER_ARTIST = 2;
+const RADIOS_ASKED = 10;
 const FRESH_RELEASE_DAYS = 14;
 const FOLLOWED_RELEASE_DAYS = 180;
 /** Another part of the artists you follow every week, so the suggestions change too. */
 const ARTISTS_ASKED_ABOUT = 30;
 const REASONS_SHOWN = 2;
 
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * DAY_MS).toISOString().slice(0, 10);
 
 type FollowedRow = {
   mbid: string;
@@ -105,9 +110,46 @@ type ListenBrainzAlbum = {
 };
 type ListenBrainzArtist = { artist_mbid?: string | null; artist_name?: string | null };
 
+/** A song on one of the lists below; `cover` is an address at the Cover Art Archive. */
+export interface DiscoverTrack {
+  recordingMbid: string;
+  title: string;
+  artistName: string;
+  artistMbid: string;
+  albumTitle: string;
+  /** 0 when ListenBrainz does not say. */
+  durationMs: number;
+  cover: string | null;
+}
+
 type CatalogAlbum = Omit<DiscoverAlbumContract, "monitored">;
 type CatalogArtist = Omit<DiscoverArtistContract, "followed">;
 type SuggestedArtist = Omit<SimilarArtistContract, "followed">;
+
+function toTracks(rows: ListenBrainzRecording[]): DiscoverTrack[] {
+  const tracks = new Map<string, DiscoverTrack>();
+  const songsOf = new Map<string, number>();
+  for (const row of rows) {
+    const mbid = row.recording_mbid;
+    const title = row.track_name;
+    const artistMbid = row.artist_mbids?.[0];
+    if (!mbid || !title || !artistMbid || !row.artist_name || tracks.has(mbid)) continue;
+    const songs = (songsOf.get(artistMbid) ?? 0) + 1;
+    if (songs > SONGS_PER_ARTIST) continue;
+    songsOf.set(artistMbid, songs);
+    tracks.set(mbid, {
+      recordingMbid: mbid,
+      title,
+      artistName: row.artist_name,
+      artistMbid,
+      albumTitle: row.release_name || "",
+      durationMs: row.length ?? 0,
+      cover: row.caa_id && row.caa_release_mbid ? `https://coverartarchive.org/release/${row.caa_release_mbid}/${row.caa_id}-500.jpg` : null,
+    });
+    if (tracks.size === PLAYLIST_SIZE) break;
+  }
+  return [...tracks.values()];
+}
 
 function toCatalogAlbums(rows: ListenBrainzAlbum[]): CatalogAlbum[] {
   const albums = new Map<string, CatalogAlbum>();
@@ -140,10 +182,11 @@ async function readPayload<Payload>(path: string): Promise<Payload> {
 
 /**
  * One list, kept in memory. An old list stays on screen while a new one loads,
- * and also when ListenBrainz does not answer. A list that never loaded is asked
- * for each time the page is opened.
+ * and also when ListenBrainz does not answer. A list that never loaded or
+ * is empty, as before you follow anyone, is asked for each time the page is opened. With `wait` off the answer is what is there
+ * now, for a list that takes too long to stand in front of.
  */
-function cachedList<Item>(name: string, load: () => Promise<Item[]>) {
+function cachedList<Item>(name: string, load: () => Promise<Item[]>, freshForMs = FRESH_FOR_MS) {
   let items: Item[] | null = null;
   let staleAt = 0;
   let loading: Promise<void> | null = null;
@@ -152,7 +195,7 @@ function cachedList<Item>(name: string, load: () => Promise<Item[]>) {
     loading ??= load()
       .then((loaded) => {
         items = loaded;
-        staleAt = Date.now() + FRESH_FOR_MS;
+        staleAt = Date.now() + freshForMs;
       })
       .catch((error) => {
         staleAt = Date.now() + RETRY_AFTER_MS;
@@ -162,10 +205,10 @@ function cachedList<Item>(name: string, load: () => Promise<Item[]>) {
     return loading;
   };
 
-  return async (): Promise<Item[] | null> => {
-    if (!items || Date.now() >= staleAt) {
+  return async (wait = true): Promise<Item[] | null> => {
+    if (!items?.length || Date.now() >= staleAt) {
       const refreshed = refresh();
-      if (!items) await refreshed;
+      if (!items?.length && wait) await refreshed;
     }
     return items;
   };
@@ -200,13 +243,15 @@ const popularArtists = cachedList("popular artists", async () => {
   return artists.flatMap(({ artist_mbid: mbid, artist_name: name }): CatalogArtist[] => (mbid && name ? [{ mbid, name }] : []));
 });
 
+const followedArtists = () => db.prepare(`
+  SELECT DISTINCT artist.id, artist.mbid, artist.name FROM LibraryArtists followed
+  JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
+  JOIN ArtistMetadata artist ON artist.id = followed.artist_metadata_id
+  WHERE followed.policy IN ('all', 'new')
+`).all() as Array<{ id: number; mbid: string; name: string }>;
+
 const similarArtists = cachedList("similar artists", async (): Promise<SuggestedArtist[]> => {
-  const followed = db.prepare(`
-    SELECT DISTINCT artist.id, artist.mbid, artist.name FROM LibraryArtists followed
-    JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
-    JOIN ArtistMetadata artist ON artist.id = followed.artist_metadata_id
-    WHERE followed.policy IN ('all', 'new')
-  `).all() as Array<{ id: number; mbid: string; name: string }>;
+  const followed = followedArtists();
   const known = new Set(followed.map(({ mbid }) => mbid));
   const suggestions = new Map<string, { mbid: string; name: string; closeness: Map<string, number> }>();
   for (const { mbid: askedMbid, name: askedName } of weeklyOrder(followed, "similar", ({ id }) => id).slice(0, ARTISTS_ASKED_ABOUT)) {
@@ -228,6 +273,35 @@ const similarArtists = cachedList("similar artists", async (): Promise<Suggested
       mbid, name, similarTo: [...closeness].sort(([, left], [, right]) => right - left).slice(0, REASONS_SHOWN).map(([artist]) => artist),
     }));
 });
+
+const popularTracks = cachedList("popular tracks", async () => {
+  // The same song can be on their list more than once, and some have no identity.
+  const { recordings = [] } = await readPayload<{ recordings?: ListenBrainzRecording[] }>(
+    `/1/stats/sitewide/recordings?range=week&count=${PLAYLIST_SIZE * 10}`,
+  );
+  return toTracks(recordings);
+});
+
+/** Songs you may like: from artists near to some of yours, never one you follow. */
+const discoverWeekly = cachedList("Discover weekly", async () => {
+  const followed = followedArtists();
+  const seen = new Set(followed.map(({ mbid }) => mbid));
+  const songs: string[] = [];
+  for (const { mbid: askedMbid } of weeklyOrder(followed, "discover", ({ id }) => id).slice(0, RADIOS_ASKED)) {
+    for (const { recording_mbid: mbid, similar_artist_mbid: artistMbid } of await readArtistRadio(askedMbid)) {
+      if (!mbid || !artistMbid || seen.has(artistMbid)) continue;
+      seen.add(artistMbid);
+      songs.push(mbid);
+    }
+  }
+  const chosen = weeklyOrder(songs, "songs", (mbid) => mbid).slice(0, PLAYLIST_SIZE);
+  return toTracks(await readRecordings(chosen));
+}, 7 * DAY_MS);
+
+export const DISCOVER_PLAYLISTS = [
+  { listId: "popular-this-week", title: "Popular this week", shelf: "featured", read: popularTracks },
+  { listId: "discover-weekly", title: "Discover weekly", shelf: "for-you", read: discoverWeekly },
+] as const;
 
 function mbidsIn(sql: string, items: Array<{ mbid: string }>): Set<string> {
   return new Set(db.prepare(sql).pluck().all(JSON.stringify(items.map(({ mbid }) => mbid))) as string[]);

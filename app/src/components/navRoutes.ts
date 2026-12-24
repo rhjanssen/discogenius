@@ -7,12 +7,14 @@ export interface NavLeaf {
 }
 
 export interface NavSection {
-  label: string;
+  /** Absent for what stands on its own above the sections. */
+  label?: string;
   items: readonly NavLeaf[];
 }
 
 /** The nav, flat under section headers. A destination is listed only once its page exists. */
 export const navSections: readonly NavSection[] = [
+  { items: [{ value: "/discover", label: "Discover" }] },
   {
     label: "Library",
     items: [
@@ -20,13 +22,6 @@ export const navSections: readonly NavSection[] = [
       { value: "/albums", label: "Albums" },
       { value: "/tracks", label: "Tracks" },
       { value: "/videos", label: "Videos" },
-    ],
-  },
-  {
-    label: "Add music",
-    items: [
-      { value: "/discover", label: "Discover" },
-      { value: "/playlists", label: "Playlists" },
       { value: "/wanted/missing", label: "Missing" },
       { value: "/unmapped", label: "Unmapped files", badge: "unmapped" },
     ],
@@ -58,7 +53,7 @@ const detailPages = [
   { prefix: "/artist/", label: "Artist", nav: "/" },
   { prefix: "/album/", label: "Album", nav: "/albums" },
   { prefix: "/video/", label: "Video", nav: "/videos" },
-  { prefix: "/playlists/", label: "Playlist", nav: "/playlists" },
+  { prefix: "/playlists/", label: "Playlist", nav: "/discover" },
   { prefix: "/settings/", label: "Settings", nav: "/settings" },
 ];
 

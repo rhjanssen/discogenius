@@ -5,6 +5,7 @@ import type {
   ProviderImportSourceList,
   ProviderTrack,
 } from "../streaming-provider.js";
+import { summarizeFavorites } from "../favorites-summary.js";
 import { appleMusicApiRequest, storefrontFor, type AppleMusicApiOptions } from "./apple-music-api.js";
 import { mapAppleArtist, mapAppleTrack, renderAppleArtwork } from "./apple-music-catalog.js";
 
@@ -174,18 +175,19 @@ function mapPlaylistList(resource: AppleResource): ProviderImportSourceList {
     id: resource.id,
     title: attrs.name || "Apple Music playlist",
     subtitle: shortImportListSubtitle(appleDescriptionText(attrs.description)) || trackCountSubtitle(attrs.trackCount),
-    image: renderAppleArtwork(attrs.artwork, 320),
+    image: renderAppleArtwork(attrs.artwork, 640),
     itemCount: attrs.trackCount ?? null,
   };
 }
 
-function mapRecommendationList(
-  recommendation: AppleResource,
-  includedById: Map<string, AppleResource>,
-): ProviderImportSourceList | null {
-  const playlistRef = recommendation.relationships?.contents?.data?.find((entry) => entry.type === "playlists");
-  if (!playlistRef?.id) return null;
-  const playlist = includedById.get(playlistRef.id) ?? playlistRef;
+/** A recommendation is a row of the start page; it can hold several playlists, next to albums. */
+function mapRecommendationLists(recommendation: AppleResource, includedById: Map<string, AppleResource>): ProviderImportSourceList[] {
+  return (recommendation.relationships?.contents?.data ?? [])
+    .filter((entry) => entry.type === "playlists" && entry.id)
+    .map((entry) => mapRecommendedPlaylist(recommendation, includedById.get(entry.id) ?? entry));
+}
+
+function mapRecommendedPlaylist(recommendation: AppleResource, playlist: AppleResource): ProviderImportSourceList {
   const attrs = (playlist.attributes ?? {}) as {
     name?: string;
     description?: { standard?: string } | string;
@@ -197,14 +199,15 @@ function mapRecommendationList(
     reason?: { stringForDisplay?: string };
   };
   return {
-    id: playlistRef.id,
+    id: playlist.id,
     title: attrs.name || recommendationAttrs.title || "Apple Music mix",
     subtitle:
       shortImportListSubtitle(recommendationAttrs.reason?.stringForDisplay)
       || shortImportListSubtitle(appleDescriptionText(attrs.description))
       || trackCountSubtitle(attrs.trackCount),
-    image: renderAppleArtwork(attrs.artwork, 320),
+    image: renderAppleArtwork(attrs.artwork, 640),
     itemCount: attrs.trackCount ?? null,
+    personal: playlist.id.startsWith("pl.pm-"),
   };
 }
 
@@ -217,6 +220,14 @@ function mapListTrack(resource: AppleResource): ProviderTrack {
   if (catalog) return mapAppleTrack(catalog);
   const track = mapAppleTrack(resource);
   return resource.type.startsWith("library-") ? { ...track, providerId: "" } : track;
+}
+
+async function getLibrarySongsSummary(options: AppleMusicApiOptions) {
+  const page = await appleMusicApiRequest<{ data?: AppleResource[]; meta?: { total?: number } }>(
+    "/v1/me/library/songs?limit=1&sort=-dateAdded", options,
+  );
+  const newest = page.data?.[0]?.attributes as { artwork?: AppleArtwork } | undefined;
+  return { itemCount: page.meta?.total ?? page.data?.length ?? 0, image: renderAppleArtwork(newest?.artwork, 640) };
 }
 
 export async function getAppleImportSources(options: AppleMusicApiOptions = {}): Promise<ProviderImportSource[]> {
@@ -232,6 +243,7 @@ export async function getAppleImportSources(options: AppleMusicApiOptions = {}):
       label: "Library songs",
       description: "Distinct artists from songs saved in your Apple Music library",
       requiresListSelection: false,
+      summary: await summarizeFavorites("Apple Music", () => getLibrarySongsSummary(options)),
     },
   ];
 
@@ -256,9 +268,9 @@ export async function getAppleImportSources(options: AppleMusicApiOptions = {}):
       included?: AppleResource[];
     }>("/v1/me/recommendations?limit=25&include=contents", options);
     const includedById = new Map((response.included ?? []).map((resource) => [resource.id, resource]));
-    const lists = (response.data ?? [])
-      .map((entry) => mapRecommendationList(entry, includedById))
-      .filter((entry): entry is ProviderImportSourceList => Boolean(entry));
+    const lists = [...new Map((response.data ?? [])
+      .flatMap((entry) => mapRecommendationLists(entry, includedById))
+      .map((list) => [list.id, list])).values()];
     if (lists.length > 0) {
       sources.push({
         category: "mix",

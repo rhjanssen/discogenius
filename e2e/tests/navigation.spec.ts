@@ -48,7 +48,7 @@ test.describe('App shell & navigation', () => {
     await expect(settingsBtn).toBeVisible();
 
     // Only sections whose page exists: no Dashboard or Wanted placeholders.
-    for (const name of ['Artists', 'Albums', 'Tracks', 'Videos', 'Discover', 'Playlists', 'Missing', 'Unmapped files', 'Queue', 'History', 'Tasks']) {
+    for (const name of ['Artists', 'Albums', 'Tracks', 'Videos', 'Discover', 'Missing', 'Unmapped files', 'Queue', 'History', 'Tasks']) {
       await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
     }
     for (const name of [/dashboard/i, /^wanted$/i]) {

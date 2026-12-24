@@ -49,6 +49,55 @@ export async function* readListenerCounts(kind: "artist" | "release-group", mbid
   }
 }
 
+/** The fields we read of a song in the charts. Everything may be missing: it is their data. */
+export type ListenBrainzRecording = {
+  recording_mbid?: string | null;
+  track_name?: string | null;
+  artist_name?: string | null;
+  artist_mbids?: string[] | null;
+  release_name?: string | null;
+  length?: number | null;
+  caa_id?: number | null;
+  caa_release_mbid?: string | null;
+};
+
+export type RadioSong = { recording_mbid?: string | null; similar_artist_mbid?: string | null };
+
+/** One well-known song of each artist near to this one, another choice every time. */
+export async function readArtistRadio(artistMbid: string): Promise<RadioSong[]> {
+  const answer = await requestListenBrainz(
+    `/1/lb-radio/artist/${artistMbid}?mode=easy&max_similar_artists=20&max_recordings_per_artist=1&pop_begin=95&pop_end=100`,
+  );
+  return Object.values(answer as Record<string, RadioSong[]>).flat();
+}
+
+type RecordingMetadata = {
+  recording?: { name?: string | null; length?: number | null };
+  artist?: { name?: string | null; artists?: Array<{ artist_mbid?: string | null }> };
+  release?: { name?: string | null; caa_id?: number | null; caa_release_mbid?: string | null };
+};
+
+/** The titles and artists that go with these songs, in the same order. */
+export async function readRecordings(mbids: string[]): Promise<ListenBrainzRecording[]> {
+  if (!mbids.length) return [];
+  const answer = await requestListenBrainz(
+    `/1/metadata/recording/?recording_mbids=${mbids.join(",")}&inc=artist%20release`,
+  ) as Record<string, RecordingMetadata>;
+  return mbids.flatMap((mbid) => {
+    const { recording, artist, release } = answer[mbid] ?? {};
+    return recording ? [{
+      recording_mbid: mbid,
+      track_name: recording.name,
+      length: recording.length,
+      artist_name: artist?.name,
+      artist_mbids: artist?.artists?.flatMap(({ artist_mbid }) => artist_mbid ?? []),
+      release_name: release?.name,
+      caa_id: release?.caa_id,
+      caa_release_mbid: release?.caa_release_mbid,
+    }] : [];
+  });
+}
+
 export type SimilarArtist = { artist_mbid?: string | null; name?: string | null; score?: number | null };
 
 /**

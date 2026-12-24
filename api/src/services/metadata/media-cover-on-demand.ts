@@ -1,8 +1,11 @@
 import pLimit from "p-limit";
 import { db } from "../../database.js";
+import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { withTimeout } from "../../utils/timeout.js";
+import { getCachedCatalogArtist } from "../catalog/catalog-artist-cache.js";
+import { fetchArtworkWithFallbacks } from "./media-cover-image.js";
 import {
-  resolveAlbumArtwork, resolveArtistArtwork, resolveEditionArtwork, resolveVideoArtwork,
+  getServarrMetadataArtistImageUrl, resolveAlbumArtwork, resolveArtistArtwork, resolveEditionArtwork, resolveVideoArtwork,
 } from "./media-cover-service.js";
 
 export type OnDemandCover = { entity: "Album" | "Edition" | "Artist" | "Video"; id: string; coverType: string };
@@ -44,6 +47,18 @@ export async function fetchMissingCover(cover: OnDemandCover): Promise<void> {
       }));
   }
   await withTimeout(running.get(key)!, REQUEST_WAIT_MS, `Cover of ${key}`).catch(() => undefined);
+}
+
+/** The picture of an artist the database does not know, as Discover suggests them. It is passed on, not stored. */
+export async function fetchUnknownArtistPoster(mbid: string): Promise<{ bytes: Buffer; extension: string } | null> {
+  if (!isMusicBrainzMbid(mbid) || db.prepare(KNOWN_SQL.Artist).get(mbid)) return null;
+  return limit(async () => {
+    const url = getServarrMetadataArtistImageUrl(await getCachedCatalogArtist(mbid), "Poster");
+    return url ? fetchArtworkWithFallbacks(url) : null;
+  }).catch((error) => {
+    console.warn(`[MediaCover] Could not fetch the picture of artist ${mbid}:`, error instanceof Error ? error.message : error);
+    return null;
+  });
 }
 
 function store({ entity, id }: OnDemandCover): Promise<string | null> {

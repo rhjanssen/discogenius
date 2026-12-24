@@ -382,6 +382,12 @@ test("Apple import sources expose library artists and playlists through the comm
   assert.equal(mix?.lists?.[0]?.id, "pl.made-for-you");
   assert.equal(mix?.lists?.[0]?.title, "New Music Mix");
   assert.equal(mix?.lists?.[0]?.subtitle, "Based on your listening");
+  assert.deepEqual(
+    mix?.lists?.map(({ title, personal }) => [title, personal]),
+    [["New Music Mix", false], ["Chill Mix", true], ["danceXL 2021", false]],
+    "every playlist of a recommendation, and which Apple made for this listener",
+  );
+  assert.equal(sources[1].summary?.itemCount, 1);
   const editorialMix = mix?.lists?.find((list) => list.id === "pl.dancexl-2021");
   assert.equal(editorialMix?.title, "danceXL 2021");
   // Multi-paragraph Apple editorial description must not become the list subtitle.

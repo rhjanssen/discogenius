@@ -1235,12 +1235,24 @@ export function getPlaylistTracks(playlistUuid: string) {
   return getListTracks(`/playlists/${playlistUuid}/items?countryCode=${getCountryCode()}`);
 }
 
-export function getFavoriteTracks() {
+function favoriteTracksEndpoint(): string {
   const token = loadToken();
   if (!token) throw new ProviderAuthError("tidal", "TIDAL is not authenticated");
   const userId = token.user?.userId;
   if (!userId) throw new Error("User ID not found");
-  return getListTracks(`/users/${userId}/favorites/tracks?countryCode=${token.user?.countryCode || "US"}`);
+  return `/users/${userId}/favorites/tracks?countryCode=${token.user?.countryCode || "US"}`;
+}
+
+export function getFavoriteTracks() {
+  return getListTracks(favoriteTracksEndpoint());
+}
+
+export async function getFavoriteTracksSummary() {
+  const page = await tidalApiRequest(`${favoriteTracksEndpoint()}&limit=1&order=DATE&orderDirection=DESC`) as any;
+  return {
+    itemCount: Number(page?.totalNumberOfItems) || 0,
+    image: tidalSquareImageUrl(page?.items?.[0]?.item?.album?.cover),
+  };
 }
 
 /**

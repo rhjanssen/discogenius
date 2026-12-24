@@ -25,6 +25,7 @@ import { ExplicitBadge } from "@/components/ui/ExplicitBadge";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow, type ProviderQualityOffer } from "@/components/ui/ProviderQualityPill";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
+import { TrackNumberButton } from "@/components/TrackNumberButton";
 import { TrackRowActions } from "@/components/tracks/TrackRowActions";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { usePlayer } from "@/providers/PlayerContext";
@@ -83,72 +84,6 @@ interface TrackListProps<T extends TrackListItem = TrackListItem> {
 }
 
 const useStyles = makeStyles({
-  numberButton: {
-    position: "relative",
-    width: "32px",
-    height: "32px",
-    padding: 0,
-    border: 0,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: "transparent",
-    color: tokens.colorNeutralForeground3,
-    cursor: "default",
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    ":enabled": {
-      cursor: "pointer",
-    },
-    ":enabled:hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
-      color: tokens.colorNeutralForeground1,
-      "& [data-track-number]": {
-        opacity: 0,
-      },
-      "& [data-track-play]": {
-        opacity: 1,
-      },
-    },
-    ":focus-visible": {
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: "2px",
-      "& [data-track-number]": {
-        opacity: 0,
-      },
-      "& [data-track-play]": {
-        opacity: 1,
-      },
-    },
-  },
-  numberText: {
-    transitionProperty: "opacity",
-    transitionDuration: tokens.durationFaster,
-    transitionTimingFunction: tokens.curveEasyEase,
-  },
-  // While the row is playing the stop overlay owns the cell; the underlying
-  // track number must not shine through the icon.
-  numberButtonPlaying: {
-    "& [data-track-number]": {
-      opacity: 0,
-    },
-  },
-  playOverlay: {
-    position: "absolute",
-    inset: 0,
-    opacity: 0,
-    pointerEvents: "none",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    transitionProperty: "opacity",
-    transitionDuration: tokens.durationFaster,
-    transitionTimingFunction: tokens.curveEasyEase,
-  },
-  playOverlayActive: {
-    opacity: 1,
-  },
   // No display override here: these icons are bundleIcon pairs, and forcing
   // `display` would reveal BOTH the filled and regular variants at once.
   playIcon: {
@@ -827,45 +762,22 @@ const TrackList = <T extends TrackListItem>({
           width: "44px",
           align: "center",
           render: (track, index) => {
-            const isPlaying = playingTrackId === track.id;
-                    const canPlay = isPlayableTrack(track);
-
             return (
-              <button
-                type="button"
-                className={mergeClasses(styles.numberButton, isPlaying ? styles.numberButtonPlaying : undefined)}
-                disabled={!canPlay}
-                aria-label={canPlay ? (isPlaying ? "Stop track" : "Play track") : undefined}
-                onClick={canPlay
-                  ? (event) => {
-                    event.stopPropagation();
-                    playFrom(track);
-                  }
-                  : undefined}
+              <TrackNumberButton
+                playing={playingTrackId === track.id}
+                onPlay={isPlayableTrack(track) ? () => playFrom(track) : undefined}
               >
-                <span className={styles.numberText} data-track-number>
-                  {numbering === "index"
-                    ? index + 1
-                    : formatTrackPositionFrom(track, {
-                      // A volume header already supplies the disc context on
-                      // album pages, so repeating it as "V-T" in every row is
-                      // visual noise. Compact lists without headers still need
-                      // the volume prefix to keep positions unambiguous.
-                      multiVolume: hasMultipleVolumes && !showVolumeHeaders,
-                      fallbackIndex: index + 1,
-                    })}
-                </span>
-                {canPlay ? (
-                  <span
-                    className={mergeClasses(styles.playOverlay, isPlaying ? styles.playOverlayActive : undefined)}
-                    data-track-play
-                  >
-                    {isPlaying
-                      ? <Stop24 className={styles.playIcon} />
-                      : <Play24Filled className={styles.playIcon} />}
-                  </span>
-                ) : null}
-              </button>
+                {numbering === "index"
+                  ? index + 1
+                  : formatTrackPositionFrom(track, {
+                    // A volume header already supplies the disc context on
+                    // album pages, so repeating it as "V-T" in every row is
+                    // visual noise. Compact lists without headers still need
+                    // the volume prefix to keep positions unambiguous.
+                    multiVolume: hasMultipleVolumes && !showVolumeHeaders,
+                    fallbackIndex: index + 1,
+                  })}
+              </TrackNumberButton>
             );
           },
         },
@@ -1090,12 +1002,6 @@ const TrackList = <T extends TrackListItem>({
     styles.emptyCheck,
     styles.emptyValue,
     styles.linkText,
-    styles.numberButton,
-    styles.numberButtonPlaying,
-    styles.numberText,
-    styles.playIcon,
-    styles.playOverlay,
-    styles.playOverlayActive,
     styles.qualityContent,
     playFrom,
   ]);

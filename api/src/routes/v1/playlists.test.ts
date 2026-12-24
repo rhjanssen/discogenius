@@ -14,6 +14,8 @@ const { default: playlistsRouter } = await import("./playlists.js");
 const { syncFollowedPlaylists } = await import("../../services/music/playlist-service.js");
 const { streamingProviderManager } = await import("../../services/providers/index.js");
 
+const { updateConfig } = await import("../../services/config/config.js");
+
 const root = path.join(tempDir, "stereo");
 const mbid = (digit: number) => `${String(digit).repeat(8)}-0000-4000-8000-000000000000`;
 const ALBUM = mbid(1);
@@ -35,7 +37,7 @@ streamingProviderManager.registerStreamingProvider({
   isAuthenticated: () => true,
   listImportSources: async () => [
     { category: "followed-artists", label: "Followed artists", requiresListSelection: false },
-    { category: "favorite-tracks", label: "Favorite tracks", requiresListSelection: false },
+    { category: "favorite-tracks", label: "Favorite tracks", requiresListSelection: false, summary: { itemCount: 17, image: "https://img.test/2.jpg" } },
     { category: "mix", label: "Mixes", requiresListSelection: true, lists: offered },
   ],
   getTracksForImportSource: async () => tracks(),
@@ -53,6 +55,15 @@ const ask = async (url: string, method = "GET", body?: object) => {
   return { status: response.status, body: await response.json() as any };
 };
 const states = (body: { tracks: Array<{ title: string; state: string }> }) => body.tracks.map(({ title, state }) => [title, state]);
+
+/** What ListenBrainz knows; the rest it does not answer. */
+const listenBrainz: Record<string, unknown> = {};
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(String(input));
+  if (!url.hostname.endsWith("listenbrainz.org")) return realFetch(input, init);
+  return listenBrainz[url.pathname] ? Response.json(listenBrainz[url.pathname]) : new Response("", { status: 503 });
+};
 
 before(async () => {
   await new Promise<void>((resolve) => { server = app.listen(0, "127.0.0.1", () => resolve()); });
@@ -87,20 +98,68 @@ after(() => {
   closeActiveSchemaDb(dbModule, tempDir);
 });
 
-test("shelves list what the services offer together, without the followed artists", async () => {
+test("playlists are sorted by what they are, whichever service has them, and an empty list is left out", async () => {
   streamingProviderManager.registerStreamingProvider({
     id: "second-service", name: "Second service", capabilities: {}, isAuthenticated: () => true,
-    listImportSources: async () => [{ category: "mix", label: "Mixes", requiresListSelection: true, lists: [{ id: "2", title: "Jazz" }] }],
+    listImportSources: async () => [
+      { category: "favorite-tracks", label: "Liked songs", requiresListSelection: false, summary: { itemCount: 0, image: null } },
+      { category: "mix", label: "Home", requiresListSelection: true, lists: [{ id: "2", title: "Jazz" }, { id: "3", title: "Your mix", personal: true }] },
+    ],
     getTracksForImportSource: async () => [],
   } as unknown as StreamingProvider);
   const { body } = await ask("available");
   assert.deepEqual(
-    body.shelves.map(({ title, playlists }: any) => [title, playlists.map((list: any) => [list.provider, list.title, list.followed])]),
+    body.shelves.map(({ kind, playlists }: any) => [kind, playlists.map((list: any) => [list.provider, list.title, list.trackCount])]),
     [
-      ["Favorite tracks", [["test-service", "Favorite tracks", false]]],
-      ["Mixes", [["test-service", "Rock/Mix", false], ["second-service", "Jazz", false]]],
+      ["for-you", [["second-service", "Your mix", null]]],
+      ["own", [["test-service", "Favorite tracks", 17]]],
+      ["featured", [["test-service", "Rock/Mix", null], ["second-service", "Jazz", null]]],
     ],
   );
+});
+
+test("what others play and songs of artists near to yours are playlists too", async () => {
+  db.exec(`INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy)
+    SELECT library.id, artist.id, 'all' FROM Libraries library, ArtistMetadata artist WHERE library.name = 'Stereo' AND artist.name = 'Dire Straits'`);
+  const song = (recording: string | null, title: string, artist: string, artistMbid: string, extra = {}) => ({
+    recording_mbid: recording, artist_name: artist, artist_mbids: [artistMbid], release_name: "Album", ...extra, track_name: title,
+  });
+  Object.assign(listenBrainz, {
+    "/1/stats/sitewide/recordings": { payload: { recordings: [
+      song(SKATEAWAY, "Skateaway", "Dire Straits", mbid(9)),
+      song(null, "Nobody knows this one", "Dire Straits", mbid(9)),
+      song(SKATEAWAY, "Skateaway", "Dire Straits", mbid(9)),
+      song(mbid(1), "A new song", "Dire Straits", mbid(9)),
+      song(mbid(7), "Their third song", "Dire Straits", mbid(9)),
+      song(mbid(2), "SWIM", "BTS", mbid(0), { caa_id: 5, caa_release_mbid: "rel" }),
+    ] } },
+    [`/1/lb-radio/artist/${mbid(9)}`]: {
+      [mbid(9)]: [{ recording_mbid: ROMEO, similar_artist_mbid: mbid(9) }],
+      [mbid(1)]: [{ recording_mbid: mbid(3).replace(/0$/, "9"), similar_artist_mbid: mbid(1) }],
+    },
+    "/1/metadata/recording/": {
+      [mbid(3).replace(/0$/, "9")]: {
+        recording: { name: "People Are Strange", length: 132000 }, artist: { name: "The Doors", artists: [{ artist_mbid: mbid(1) }] }, release: { name: "Strange Days" },
+      },
+    },
+  });
+
+  const { body: popular } = await ask("discogenius/mix/popular-this-week");
+  assert.deepEqual(
+    popular.tracks.map(({ title, state, artistMbid, duration }: any) => [title, state, artistMbid, duration]),
+    [["Skateaway", "downloaded", mbid(9), 300], ["A new song", "unknown", mbid(9), 0], ["SWIM", "unknown", null, 0]],
+    "a song counts once, an artist twice, and an artist you follow does not need adding",
+  );
+  assert.match(popular.image, /^\/media-cover-proxy\//);
+  const { body: weekly } = await ask("discogenius/mix/discover-weekly");
+  assert.deepEqual(weekly.tracks.map(({ title, artistName, duration }: any) => [title, artistName, duration]), [["People Are Strange", "The Doors", 132]], "not of an artist you follow already");
+
+  const shelves = Object.fromEntries((await ask("available")).body.shelves.map(({ kind, playlists }: any) => [kind, playlists.map(({ title }: any) => title)]));
+  assert.ok(shelves["for-you"].includes("Discover weekly"));
+  assert.ok(shelves.featured.includes("Popular this week"));
+  updateConfig("metadata", { enable_discovery: false });
+  assert.equal((await ask("discogenius/mix/popular-this-week")).status, 404, "not with discovery switched off");
+  db.exec("DELETE FROM LibraryArtists");
 });
 
 test("a playlist shows which tracks you have, and following it keeps them and writes a file for your player", async () => {
@@ -115,6 +174,7 @@ test("a playlist shows which tracks you have, and following it keeps them and wr
 
   const preview = await ask(MIX);
   assert.equal(preview.body.followed, false);
+  assert.match(preview.body.image, /^\/media-cover-proxy\//, "our own address, so the page can take its colours from the cover");
   assert.deepEqual(states(preview.body), expected, "the live version is not the studio track, and a video is not a track");
   assert.deepEqual((await ask("")).body, [], "looking at a playlist does not follow it");
 

@@ -33,7 +33,6 @@ vi.mock("@/pages/Library", () => ({
 vi.mock("@/pages/activity/QueuePage", () => ({ default: () => <div data-testid="page">queue</div> }));
 vi.mock("@/pages/activity/HistoryPage", () => ({ default: () => <div data-testid="page">history</div> }));
 vi.mock("@/pages/DiscoverPage", () => ({ default: () => <div data-testid="page">discover</div> }));
-vi.mock("@/pages/PlaylistsPage", () => ({ default: () => <div data-testid="page">playlists</div> }));
 vi.mock("@/pages/MissingPage", () => ({ default: () => <div data-testid="page">missing</div> }));
 vi.mock("@/pages/activity/UnmappedFilesPage", () => ({ default: () => <div data-testid="page">unmapped</div> }));
 vi.mock("@/pages/BackupsPage", () => ({ default: () => <div data-testid="page">backups</div> }));
@@ -84,7 +83,6 @@ describe("AppRoutes", () => {
       "/tracks": "library tracks",
       "/videos": "library videos",
       "/discover": "discover",
-      "/playlists": "playlists",
       "/wanted/missing": "missing",
       "/unmapped": "unmapped",
       "/activity/queue": "queue",
@@ -102,6 +100,7 @@ describe("AppRoutes", () => {
 
   it("keeps old bookmarks working", async () => {
     expect(await pageAt("/library")).toBe("library artists");
+    expect(await pageAt("/playlists")).toBe("discover");
     expect(await pageAt("/dashboard")).toBe("queue");
   });
 
