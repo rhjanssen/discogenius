@@ -84,6 +84,9 @@ export {
   stemEndsWithVideoTypeSuffix,
 } from "./video-naming.js";
 
+/** The wide picture in an artist folder: the name Lidarr writes, and that Jellyfin and Kodi read. */
+export const ARTIST_BACKGROUND_NAME = "fanart.jpg";
+
 export type ExistingLibraryFileIdentity = {
   id: number;
   library_id?: number | null;
@@ -2028,6 +2031,10 @@ export class LibraryFilesService {
           linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["poster", "headshot"], outputPath: params.filePath, metadataFileId: insertedId });
         }
       }
+      if (params.fileType === "artwork" && insertedId > 0 && path.basename(params.filePath) === ARTIST_BACKGROUND_NAME
+        && !canonicalIdentity.canonicalReleaseGroupMbid && !canonicalIdentity.canonicalReleaseMbid) {
+        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["fanart"], outputPath: params.filePath, metadataFileId: insertedId });
+      }
       if (params.fileType === "video_thumbnail" && insertedId > 0 && canonicalIdentity.canonicalRecordingMbid) {
         const video = db.prepare("SELECT id FROM Recordings WHERE mbid = ? AND is_video = 1").get(canonicalIdentity.canonicalRecordingMbid) as { id: number } | undefined;
         if (video) linkCachedMediaCoverSidecar({ entityId: video.id, coverEntity: "Video", outputPath: params.filePath, metadataFileId: insertedId });
@@ -3723,7 +3730,7 @@ export class LibraryFilesService {
       AND (provider_entity_type IS NULL OR provider_entity_type = 'artist')
     `;
     if (!metadataConfig.save_artist_picture) {
-      metaSelectors.push(`file_type = 'cover' AND ${artistFileSql}`);
+      metaSelectors.push(`(file_type = 'cover' OR (file_type = 'artwork' AND file_path LIKE '%${ARTIST_BACKGROUND_NAME}')) AND ${artistFileSql}`);
     }
     if (!artistHasLibraryPresence(sidecarArtistKey)) metaSelectors.push(artistFileSql);
     if (!metadataConfig.save_video_thumbnail) {

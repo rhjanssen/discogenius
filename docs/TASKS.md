@@ -34,7 +34,7 @@ Status: pending | in progress | decided | revisit
   them as one, the download plan does not, so a track can stay missing while a service has it on another album.
 - pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
   (Bastille, "Bad Blood": 3:47 and 3:34).
-- pending: `fanart.jpg` in the artist folder, for Kodi and Jellyfin.
+- pending: the artist background for Plex. It is said to read `artist-background.jpg`; not confirmed, so not written.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
 - pending: refresh the artist in Plex after a new music video (ADR-6 in `PRODUCT_VISION.md`). Needs a real server.
 - pending: medley / multi-recording video UX (one video of several tracks).

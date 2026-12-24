@@ -898,3 +898,47 @@ test("explicit artwork preference job replaces existing full-resolution sidecar 
         assert.deepEqual(fs.readFileSync(track.file_path),settledAudio,"unchanged repeat must not rewrite the audio container");
     } finally { setArtworkHttpFetcher(null); globalThis.fetch = previousFetch; }
 });
+
+test("the artist folder gets the portrait and the wide background, and loses both when the setting goes off", async () => {
+    seedCanonicalLibraryFiles();
+    configModule.updateConfig("metadata", {
+        artwork_preference: "canonical", save_album_cover: false, save_artist_picture: true,
+        save_video_thumbnail: false, embed_video_thumbnail: false, save_nfo: false, save_lyrics: false,
+    });
+    const picture = (width: number, height: number, shade: number) =>
+        Buffer.from(jpeg.encode({ width, height, data: Buffer.alloc(width * height * 4, shade) }, 90).data);
+    const sources: Record<string, Buffer> = {
+        "https://fixture.example/portrait.jpg": picture(600, 600, 80),
+        "https://fixture.example/wide.jpg": picture(960, 540, 160),
+    };
+    dbModule.db.prepare("UPDATE ArtistMetadata SET images = ? WHERE mbid = 'artist-mbid-100'").run(JSON.stringify([
+        { coverType: "Poster", url: "https://fixture.example/portrait.jpg" },
+        { coverType: "Fanart", url: "https://fixture.example/wide.jpg" },
+    ]));
+    const { setArtworkHttpFetcher } = await import("../metadata/media-cover-image.js");
+    setArtworkHttpFetcher(async (url) => ({
+        url: new URL(url),
+        response: new Response(sources[String(url)], { headers: { "content-type": "image/jpeg" } }),
+    }));
+    const artistDir = path.join(configModule.Config.getMusicPath(), "The Example Artist");
+    const files = ["fanart.jpg", "folder.jpg"].map((name) => path.join(artistDir, name));
+    const tracked = () => dbModule.db.prepare(`
+        SELECT file_path FROM MetadataFiles WHERE file_path IN (?, ?) ORDER BY file_path
+    `).pluck().all(...files);
+    try {
+        const result = await backfillModule.libraryMetadataBackfillService.fillMissingMetadataFiles("artist-mbid-100");
+        assert.equal(result.failed, 0);
+        assert.deepEqual(files.map((file) => fs.readFileSync(file)), [
+            sources["https://fixture.example/wide.jpg"],
+            sources["https://fixture.example/portrait.jpg"],
+        ]);
+        assert.deepEqual(tracked(), files);
+
+        configModule.updateConfig("metadata", { save_artist_picture: false });
+        libraryFilesModule.LibraryFilesService.pruneDisabledMetadataFiles("artist-mbid-100");
+        assert.deepEqual(files.map((file) => fs.existsSync(file)), [false, false]);
+        assert.deepEqual(tracked(), []);
+    } finally {
+        setArtworkHttpFetcher(null);
+    }
+});

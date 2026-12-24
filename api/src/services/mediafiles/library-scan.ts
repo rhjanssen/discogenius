@@ -39,6 +39,7 @@ import {
 } from "../download/download-state.js";
 import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity, resolveArtistMetadataId, resolveArtistMbid, syncLibraryArtistMonitoring } from "../music/managed-artists.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
+import { saveArtistPictures } from "./artist-pictures.js";
 import { libraryMetadataBackfillService, type MetadataFillResult } from "./library-metadata-backfill.js";
 import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurrent.js";
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
@@ -1035,24 +1036,18 @@ export class DiskScanService {
             }
 
             const { saveArtistNfoFile } = await import("./metadata-files.js");
-            const { syncCachedMediaCoverToFile } = await import("../metadata/media-cover-service.js");
             const artist = db.prepare("SELECT mbid FROM ArtistMetadata WHERE id = ? LIMIT 1")
                 .get(artistId) as { mbid?: string | null } | undefined;
-            const artistPicName = metadataConfig.artist_picture_name || "folder.jpg";
 
             for (const folder of folders) {
-                if (wantPicture && !fs.existsSync(path.join(folder, artistPicName))) {
-                    const picPath = path.join(folder, artistPicName);
-                    try {
-                        syncCachedMediaCoverToFile({
-                            entityId: artist?.mbid || artistId,
-                            coverEntity: "Artist",
-                            coverTypes: ["poster", "headshot"],
-                            outputPath: picPath,
-                        });
-                    } catch (error) {
-                        console.warn(`[DiskScan] Failed to write artist picture for empty folder ${folder}:`, error);
-                    }
+                if (wantPicture) {
+                    await saveArtistPictures({
+                        artistId,
+                        artistMbid: artist?.mbid || artistId,
+                        artistDir: folder,
+                        libraryRoot: resolveLibraryRootPath(null, folder)!,
+                        missingOnly: true,
+                    });
                 }
                 if (wantNfo) {
                     const nfoPath = path.join(folder, "artist.nfo");

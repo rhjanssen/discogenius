@@ -11,6 +11,7 @@ import {
     saveArtistNfoFile,
     saveVideoNfoFile,
 } from "./metadata-files.js";
+import { saveArtistPictures } from "./artist-pictures.js";
 import { embedVideoThumbnail, hasEmbeddedVideoThumbnail, writeVideoTags } from "./audioUtils.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
@@ -24,7 +25,6 @@ import {
     releaseGroupHasMultipleMonitoredEditions,
     resolveAlbumArtwork,
     resolveEditionArtwork,
-    resolveArtistArtwork,
 } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
 import { resolveAlbumVideoCoverForLibrary } from "./organizer.js";
@@ -164,38 +164,17 @@ class LibraryMetadataBackfillService {
             }
 
             if (metadataConfig.save_artist_picture) {
-                const picName = metadataConfig.artist_picture_name || "folder.jpg";
-                const picPath = path.join(artistDir, picName);
-                try {
-                    const artistRow = db.prepare("SELECT mbid FROM ArtistMetadata WHERE id = ?").get(artistId) as { mbid?: string | null } | undefined;
-                    const artistMbid = artistRow?.mbid ? String(artistRow.mbid) : artistId;
-                    if (!repairMissingOnly || !fs.existsSync(picPath)) await resolveArtistArtwork({ artistMbid });
-                    const syncResult = repairMissingOnly && fs.existsSync(picPath) ? "unchanged" : await materializeMediaCoverToFile({
-                        libraryRoot,
-                        entityId: artistMbid,
-                        coverEntity: "Artist",
-                        coverTypes: ["poster", "headshot"],
-                        outputPath: picPath,
-                    });
-                    if (syncResult === "written") {
-                        result.downloaded++;
-                    } else {
-                        result.skipped++;
-                    }
-                    if (fs.existsSync(picPath)) {
-                        await this.upsertLibraryFile({
-                            artistId,
-                            filePath: picPath,
-                            libraryRoot,
-                            fileType: "cover",
-                            expectedPath: picPath,
-                            providerEntityType: "artist",
-                            canonicalArtistMbid: artistMbid,
-                        });
-                    }
-                } catch {
-                    result.failed++;
-                }
+                const artist = loadArtistMetadataIdentity(artistId);
+                const pictures = await saveArtistPictures({
+                    artistId,
+                    artistMbid: artist?.mbid || artistId,
+                    artistDir,
+                    libraryRoot,
+                    missingOnly: repairMissingOnly,
+                });
+                result.downloaded += pictures.written;
+                result.skipped += pictures.unchanged;
+                result.failed += pictures.failed;
             }
 
             if (metadataConfig.save_nfo) {
