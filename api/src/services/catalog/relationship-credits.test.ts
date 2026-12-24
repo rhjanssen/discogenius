@@ -22,22 +22,22 @@ const COMPOSER = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
 test("relationship rows become Picard credits and skip mastering and instrumental lyricists", () => {
   const credits = creditsFromRelationRows("recording", [
     {
-      entity_mbid: RECORDING, link_id: 1, link_order: 1, link_type: "instrument",
+      entity_mbid: RECORDING, relation_id: 1, link_order: 1, link_type: "instrument",
       artist_mbid: "a", credited_name: "Gus Guitar", sort_name: "Guitar, Gus",
       attribute_name: "guitar", attribute_credit: null,
     },
     {
-      entity_mbid: RECORDING, link_id: 1, link_order: 1, link_type: "instrument",
+      entity_mbid: RECORDING, relation_id: 1, link_order: 1, link_type: "instrument",
       artist_mbid: "a", credited_name: "Gus Guitar", sort_name: "Guitar, Gus",
       attribute_name: "guest", attribute_credit: null,
     },
     {
-      entity_mbid: RECORDING, link_id: 2, link_order: 2, link_type: "mastering",
+      entity_mbid: RECORDING, relation_id: 2, link_order: 2, link_type: "mastering",
       artist_mbid: "m", credited_name: "Master", sort_name: "Master",
       attribute_name: null, attribute_credit: null,
     },
     {
-      entity_mbid: RECORDING, link_id: 3, link_order: 3, link_type: "mix-DJ",
+      entity_mbid: RECORDING, relation_id: 3, link_order: 3, link_type: "mix-DJ",
       artist_mbid: "d", credited_name: "DJ Dee", sort_name: null,
       attribute_name: "medium 2", attribute_credit: null,
     },
@@ -177,4 +177,22 @@ test("mirror relationship SQL uses uuid arrays", async () => {
   assert.ok(calls.some((sql) => sql.includes("l_artist_recording")));
   assert.ok(calls.some((sql) => sql.includes("l_artist_release")));
   assert.ok(calls.some((sql) => sql.includes("l_recording_work")));
+});
+
+test("everyone who wrote a song is kept, though MusicBrainz gives them one shared link row", async () => {
+  const relations = ["Dave McCabe", "Abi Harding", "Sean Payne"].map((name, index) => ({ id: 100 + index, link: 7, name }));
+  const bundle = await fetchRelationshipBundle(async <T>(sql: string) => {
+    if (sql.includes("l_recording_work")) {
+      return [{ recording_mbid: RECORDING, work_mbid: WORK, work_title: "Valerie", link_order: 0, instrumental: false }] as T[];
+    }
+    if (!sql.includes("l_artist_work")) return [];
+    const column = /rel\.(id|link) AS relation_id/.exec(sql)![1] as "id" | "link";
+    return relations.map((relation) => ({
+      entity_mbid: WORK, relation_id: relation[column], link_order: 0, link_type: "writer",
+      artist_mbid: `artist-${relation.id}`, credited_name: relation.name, sort_name: null,
+      attribute_name: null, attribute_credit: null,
+    })) as T[];
+  }, [RECORDING], []);
+  const tags = picardCreditTags({ credits: bundle.credits, works: bundle.works, mediumPosition: 1 });
+  assert.deepEqual(tags.filter((tag) => tag.tag === "writer").map((tag) => tag.value).sort(), ["Abi Harding", "Dave McCabe", "Sean Payne"]);
 });

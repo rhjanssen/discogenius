@@ -41,7 +41,8 @@ export type RelationshipBundle = {
 
 export type MbArtistRelationRow = {
   entity_mbid: string;
-  link_id: number;
+  /** The relation itself. Everyone with the same kind of credit shares one `link` row. */
+  relation_id: number;
   link_order: number;
   link_type: string;
   artist_mbid: string;
@@ -120,7 +121,7 @@ function creditBase(row: MbArtistRelationRow, scope: CreditScope): Omit<Relation
 export function creditsFromRelationRows(scope: CreditScope, rows: MbArtistRelationRow[]): RelationshipCredit[] {
   const groups = new Map<string, MbArtistRelationRow[]>();
   for (const row of rows) {
-    const key = `${row.entity_mbid}\0${row.link_id}`;
+    const key = `${row.entity_mbid}\0${row.relation_id}`;
     const list = groups.get(key) ?? [];
     list.push(row);
     groups.set(key, list);
