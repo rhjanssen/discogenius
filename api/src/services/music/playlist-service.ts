@@ -5,11 +5,15 @@ import type {
   PlaylistCategory,
   PlaylistContract,
   PlaylistDetailContract,
+  PlaylistDownloadMode,
   PlaylistKey,
   PlaylistShelvesContract,
   PlaylistTrackContract,
 } from "../../contracts/playlists.js";
 import { db, withSqliteWriteGate } from "../../database.js";
+import { CommandNames } from "../commands/command-names.js";
+import { CommandQueueManager } from "../commands/command-queue-manager.js";
+import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { cleanFileName } from "../config/naming.js";
 import { runRead } from "../database/read-workers.js";
 import { streamingProviderManager } from "../providers/index.js";
@@ -35,6 +39,7 @@ type PlaylistRow = {
   file_path: string | null;
   synced_at: string | null;
   sync_error: string | null;
+  download_mode: PlaylistDownloadMode;
 };
 
 type TrackRow = {
@@ -47,6 +52,7 @@ type TrackRow = {
   isrc: string | null;
   duration: number;
   recording_id: number | null;
+  requested: "track" | "artist" | null;
 };
 
 const withStatus = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -160,7 +166,7 @@ const hasFile = (alias: string) => `EXISTS (
  * title, version and length. MusicBrainz can have the same music more than
  * once; then the one you have goes first, and after that the one you want.
  */
-function findRecording(track: Omit<TrackRow, "recording_id" | "position">, provider: string): number | null {
+function findRecording(track: Omit<TrackRow, "recording_id" | "position" | "requested">, provider: string): number | null {
   const matched = db.prepare(`
     SELECT match.recording_id
     FROM ProviderItems item
@@ -224,6 +230,7 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
       isrc: null,
       duration: Math.round(track.durationMs / 1000),
       recording_id: track.recordingId,
+      requested: null,
     }));
   }
   const listed = await playlistProvider(key.provider).getTracksForImportSource({
@@ -246,7 +253,7 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
       isrc: track.isrc ?? null,
       duration: Math.round(track.duration),
     };
-    rows.push({ ...row, position: rows.length + 1, recording_id: findRecording(row, key.provider) });
+    rows.push({ ...row, position: rows.length + 1, recording_id: findRecording(row, key.provider), requested: null });
   }
   return rows;
 }
@@ -321,30 +328,82 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
     providerName: playlistSourceName(key.provider),
     syncedAt: followed?.synced_at ?? null,
     syncError: followed?.sync_error ?? null,
+    downloadMode: followed?.download_mode ?? "off",
     tracks: tracks.map((track) => describeTrack(key.provider, track)),
   };
 }
 
+/**
+ * Ask for what is new on the list, each thing once. A track that is in the
+ * catalogue is downloaded; of another one only the artist can be added.
+ */
+async function requestNewMusic(playlist: PlaylistRow): Promise<void> {
+  if (playlist.download_mode === "off") return;
+  const rows = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? AND requested IS NOT 'track' ORDER BY position")
+    .all(playlist.id) as TrackRow[];
+  const pause = sliceWork();
+  const found: PlaylistTrackContract[] = [];
+  for (const row of rows) {
+    await pause();
+    const track = describeTrack(playlist.provider, row);
+    if (track.state === "available" || (!row.requested && track.state === "unknown" && track.providerArtistId && !track.artistMbid)) found.push(track);
+  }
+  const tracks = found.filter(({ state }) => state === "available");
+  const strangers = playlist.download_mode === "artists" ? found.filter(({ state }) => state === "unknown") : [];
+
+  await withSqliteWriteGate(() => db.transaction(() => {
+    const requested = db.prepare("UPDATE PlaylistTracks SET requested = ? WHERE playlist_id = ? AND position = ?");
+    for (const track of tracks) {
+      CommandQueueManager.push(CommandNames.FindTrack, {
+        releaseGroupMbid: track.albumMbid!,
+        canonicalTrackMbid: track.trackMbid,
+        canonicalRecordingMbid: null,
+        download: {
+          type: "track", title: track.title, artist: track.artistName, albumId: track.albumMbid,
+          releaseGroupMbid: track.albumMbid, canonicalTrackMbid: track.trackMbid,
+        },
+        description: `Find ${track.title} from ${playlist.title}`,
+      }, `${track.albumMbid}:${track.trackMbid}`, CommandPriority.Normal, CommandTrigger.Scheduled);
+      requested.run("track", playlist.id, track.position);
+    }
+    if (strangers.length === 0) return;
+    CommandQueueManager.push(CommandNames.ImportProviderArtists, {
+      providerId: playlist.provider,
+      importCategory: playlist.category,
+      importListId: playlist.category === "favorite-tracks" ? undefined : playlist.list_id,
+      importLabel: playlist.title,
+      importArtistIds: [...new Set(strangers.map(({ providerArtistId }) => providerArtistId))],
+    }, undefined, CommandPriority.Normal, CommandTrigger.Scheduled);
+    for (const track of strangers) requested.run("artist", playlist.id, track.position);
+  })(), "playlists:request");
+}
+
 /** Follow a playlist, or read one that is followed again. */
-export async function followPlaylist(key: PlaylistKey): Promise<void> {
+export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDownloadMode): Promise<void> {
   const { title, image } = await offeredPlaylist(key);
   const tracks = await readTracks(key);
   await withSqliteWriteGate(() => db.transaction(() => {
     const id = db.prepare(`
-      INSERT INTO Playlists (provider, category, list_id, title, image, synced_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO Playlists (provider, category, list_id, title, image, download_mode, synced_at)
+      VALUES (@provider, @category, @listId, @title, @image, COALESCE(@downloadMode, 'off'), CURRENT_TIMESTAMP)
       ON CONFLICT(provider, category, list_id) DO UPDATE SET
-        title = excluded.title, image = excluded.image, synced_at = excluded.synced_at, sync_error = NULL
+        title = excluded.title, image = excluded.image, synced_at = excluded.synced_at, sync_error = NULL,
+        download_mode = COALESCE(@downloadMode, download_mode)
       RETURNING id
-    `).pluck().get(key.provider, key.category, key.listId, title, image);
+    `).pluck().get({ ...key, title, image, downloadMode: downloadMode ?? null });
+    const requested = new Map(db.prepare("SELECT provider_track_id, requested FROM PlaylistTracks WHERE playlist_id = ?")
+      .raw().all(id) as Array<[string, TrackRow["requested"]]>);
     db.prepare("DELETE FROM PlaylistTracks WHERE playlist_id = ?").run(id);
     const insert = db.prepare(`
       INSERT INTO PlaylistTracks
-        (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id)
-      VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id)
+        (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id, requested)
+      VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id, @requested)
     `);
-    for (const track of tracks) insert.run(track);
+    for (const track of tracks) insert.run({ ...track, requested: requested.get(track.provider_track_id) ?? null });
   })(), "playlists:follow");
-  await writePlaylistFile(findFollowed(key)!);
+  const playlist = findFollowed(key)!;
+  await writePlaylistFile(playlist);
+  await requestNewMusic(playlist);
 }
 
 export async function unfollowPlaylist(key: PlaylistKey): Promise<void> {

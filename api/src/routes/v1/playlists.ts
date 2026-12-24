@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { PLAYLIST_CATEGORIES, type PlaylistKey } from "../../contracts/playlists.js";
+import { PLAYLIST_CATEGORIES, PLAYLIST_DOWNLOAD_MODES, type PlaylistDownloadMode, type PlaylistKey } from "../../contracts/playlists.js";
 import {
   followPlaylist,
   getFollowedPlaylists,
@@ -29,13 +29,20 @@ function playlistKey({ params }: Request): PlaylistKey {
   return { provider: String(params.provider), category, listId: String(params.listId) };
 }
 
+function downloadMode({ body }: Request): PlaylistDownloadMode | undefined {
+  if (body?.downloadMode === undefined) return undefined;
+  const mode = PLAYLIST_DOWNLOAD_MODES.find((known) => known === body.downloadMode);
+  if (!mode) throw Object.assign(new Error(`downloadMode must be one of ${PLAYLIST_DOWNLOAD_MODES.join(", ")}.`), { status: 400 });
+  return mode;
+}
+
 router.get("/", answer("Your playlists could not be loaded.", () => getFollowedPlaylists()));
 router.get("/available", answer("The playlists of your services could not be loaded.", () => getPlaylistShelves()));
 
 const ONE = "/:provider/:category/:listId";
 router.get(ONE, answer("The playlist could not be loaded.", (req) => getPlaylist(playlistKey(req))));
 router.put(ONE, answer("The playlist could not be read.", async (req) => {
-  await followPlaylist(playlistKey(req));
+  await followPlaylist(playlistKey(req), downloadMode(req));
   return getPlaylist(playlistKey(req));
 }));
 router.delete(ONE, answer("The playlist could not be removed.", async (req) => {

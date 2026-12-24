@@ -1,5 +1,19 @@
 import { useState } from "react";
-import { Button, MessageBar, MessageBarBody, Text, Title1, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import {
+  Button,
+  Menu,
+  MenuItemRadio,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  MessageBar,
+  MessageBarBody,
+  Text,
+  Title1,
+  makeStyles,
+  mergeClasses,
+  tokens,
+} from "@fluentui/react-components";
 import {
   ArrowDownload24Filled,
   ArrowDownload24Regular,
@@ -13,9 +27,9 @@ import {
 } from "@fluentui/react-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import type { PlaylistKey, PlaylistTrackContract, PlaylistTrackState } from "@contracts/playlists";
+import type { PlaylistDownloadMode, PlaylistKey, PlaylistTrackContract, PlaylistTrackState } from "@contracts/playlists";
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
-import { DetailActions } from "@/components/media/DetailActions";
+import { DetailActions, useDetailActionButtonClass } from "@/components/media/DetailActions";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
@@ -49,6 +63,7 @@ const STATE_LABELS: Record<PlaylistTrackState, string> = {
 export default function PlaylistPage() {
   const styles = useStyles();
   const dgCell = useDataGridCellStyles();
+  const detailActionButtonClass = useDetailActionButtonClass();
   const navigate = useNavigate();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -61,9 +76,10 @@ export default function PlaylistPage() {
 
   const failed = (title: string) => (reason: Error) => toast({ title, description: reason.message, variant: "destructive" });
   const follow = useMutation({
-    mutationFn: () => api.followPlaylist(key),
+    mutationFn: (downloadMode?: PlaylistDownloadMode) => api.followPlaylist(key, downloadMode),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKey, data);
+      if (data.downloadMode !== "off") dispatchActivityRefresh();
       return queryClient.invalidateQueries({ queryKey: ["playlists"] });
     },
     onError: failed("The playlist could not be read"),
@@ -191,6 +207,26 @@ export default function PlaylistPage() {
   }
   if (!playlist) return showSkeleton ? <DataGridSkeleton /> : null;
 
+  const autoDownload = (
+    <Menu>
+      <MenuTrigger disableButtonEnhancement>
+        <Button appearance="subtle" icon={<ArrowDownload24 />} disabledFocusable={follow.isPending} className={detailActionButtonClass}>
+          {playlist.downloadMode === "off" ? "Auto-download off" : "Auto-download on"}
+        </Button>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList
+          checkedValues={{ mode: [playlist.downloadMode] }}
+          onCheckedValueChange={(_, { checkedItems }) => follow.mutate(checkedItems[0] as PlaylistDownloadMode)}
+        >
+          <MenuItemRadio name="mode" value="off">Do not download</MenuItemRadio>
+          <MenuItemRadio name="mode" value="tracks">Download tracks of artists you have</MenuItemRadio>
+          <MenuItemRadio name="mode" value="artists">Download tracks and monitor new artists</MenuItemRadio>
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+  );
+
   const image = providerArtworkThumbnailUrl(playlist.provider, playlist.image, 640);
   const owned = playlist.tracks.filter(({ state }) => state === "downloaded").length;
   return (
@@ -206,10 +242,11 @@ export default function PlaylistPage() {
         </Text>
         <DetailActions
           actions={playlist.followed ? [
-            { key: "refresh", label: follow.isPending ? "Refreshing" : "Refresh", icon: <ArrowSync24Regular />, disabled: follow.isPending, onClick: () => follow.mutate() },
+            { key: "refresh", label: follow.isPending ? "Refreshing" : "Refresh", icon: <ArrowSync24Regular />, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
+            { key: "auto-download", label: "Auto-download", control: autoDownload, onClick: () => follow.mutate(playlist.downloadMode === "off" ? "tracks" : "off") },
             { key: "unfollow", label: "Unfollow", tooltip: "Keeps your music", icon: <Dismiss24Regular />, disabled: unfollow.isPending, onClick: () => unfollow.mutate() },
           ] : [
-            { key: "follow", label: "Follow", icon: <Add24Regular />, primary: true, disabled: follow.isPending, onClick: () => follow.mutate() },
+            { key: "follow", label: "Follow", icon: <Add24Regular />, primary: true, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
           ]}
         />
       </DetailHeader>

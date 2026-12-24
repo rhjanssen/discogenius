@@ -2,7 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.39.2] - Unreleased
+## [2.40.0] - Unreleased
+
+### Added
+
+- **A followed playlist can download by itself.** On the page of a playlist that you follow, choose Auto-download: download new tracks of artists you have, or also monitor the artists you do not have yet. Off by default. Every track is asked for once, so music that you remove stays away.
 
 ### Fixed
 
