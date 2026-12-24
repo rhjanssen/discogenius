@@ -192,14 +192,6 @@ export function joinCappedFileName(relativePath: string, extension: string): str
   return path.join(dir, capped);
 }
 
-export function describeOverlongPathComponents(filePath: string): string[] {
-  return filePath
-    .split(/[\\/]+/g)
-    .filter(Boolean)
-    .filter((part) => utf8ByteLength(part) > MAX_PATH_COMPONENT_BYTES)
-    .map((part) => `path component too long (${utf8ByteLength(part)} bytes): ${part}`);
-}
-
 function displayArtistTokenName(name: string, mbid?: string | null): string {
   const fallback = name || "Unknown Artist";
   return translateStoredArtistName(mbid, fallback, null, getArtistNameTranslationOptions()).name;

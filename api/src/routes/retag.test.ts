@@ -159,9 +159,9 @@ test("GET /derivative-sources returns read-only derivative source report (#75)",
   }
 });
 
-test("an unscoped rename dry-run is rejected instead of walking the whole library", async () => {
+test("an unscoped rename preview is rejected instead of walking the whole library", async () => {
   const res = createMockResponse();
-  await getGetHandler("/rename/dry-run", renameRouter)({ query: {} }, res);
+  await getGetHandler("/rename/preview", renameRouter)({ query: {} }, res);
   assert.equal(res.statusCode, 400);
   assert.match(String(res.body.detail), /library-wide rename preview/i);
 });

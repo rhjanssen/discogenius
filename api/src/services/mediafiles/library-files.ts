@@ -427,7 +427,6 @@ export type RenameScopeOptions = {
   libraryRoot?: string;
   fileTypes?: string[];
   limit?: number;
-  offset?: number;
 };
 
 export type RenameStatusSummary = {
@@ -438,37 +437,6 @@ export type RenameStatusSummary = {
   conflicts: number;
   missing: number;
   sample: RenamePreviewItem[];
-};
-
-export type RenameDryRunMove = {
-  from: string;
-  to: string;
-  fileType: string;
-  conflict: boolean;
-  duplicateResolution?: "delete-unlinked" | "unmapped" | "ambiguous";
-};
-
-export type RenameDryRunAlbum = {
-  artistId: number;
-  artistName: string;
-  artistMbid: string | null;
-  albumId: string | null;
-  moves: RenameDryRunMove[];
-  collisions: number;
-  duplicates: number;
-  overlongComponents: number;
-  mbidFolderMerges: number;
-};
-
-export type RenameDryRunReport = {
-  artists: number;
-  albums: number;
-  moves: number;
-  collisions: number;
-  duplicates: number;
-  overlongComponents: number;
-  mbidFolderMerges: number;
-  byAlbum: RenameDryRunAlbum[];
 };
 
 type LibraryFileEventInput = {

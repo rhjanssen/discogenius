@@ -152,12 +152,12 @@ export function useLibraryFileMaintenance(): LibraryFileMaintenanceApi {
       const chunks: RenamePreviewItem[] = [];
       if (albumIds.length > 0) {
         for (const albumId of albumIds) {
-          const response = await api.getLibraryRenamePreview({ albumId, limit: 1000 }) as { items?: RenamePreviewItem[] };
+          const response = await api.getLibraryRenamePreview({ albumId }) as { items?: RenamePreviewItem[] };
           chunks.push(...(response.items || []));
         }
       } else {
         for (const artistId of artistIds) {
-          const response = await api.getLibraryRenamePreview({ artistId, limit: 1000 }) as { items?: RenamePreviewItem[] };
+          const response = await api.getLibraryRenamePreview({ artistId }) as { items?: RenamePreviewItem[] };
           chunks.push(...(response.items || []));
         }
       }
@@ -167,7 +167,7 @@ export function useLibraryFileMaintenance(): LibraryFileMaintenanceApi {
         const id = Number(item.id);
         if (!Number.isFinite(id) || seen.has(id)) return false;
         seen.add(id);
-        return Boolean(item.missing || item.conflict || item.needs_rename || item.drop_duplicate);
+        return true;
       });
       setRenamePreviewItems(items);
       setRenamePreviewOpen(true);
@@ -275,12 +275,12 @@ export function useLibraryFileMaintenance(): LibraryFileMaintenanceApi {
       const chunks: RetagPreviewItem[] = [];
       if (albumIds.length > 0) {
         for (const albumId of albumIds) {
-          const response = await api.getRetagPreview({ albumId, limit: 1000 }) as { items?: RetagPreviewItem[] };
+          const response = await api.getRetagPreview({ albumId }) as { items?: RetagPreviewItem[] };
           chunks.push(...(response.items || []));
         }
       } else {
         for (const artistId of artistIds) {
-          const response = await api.getRetagPreview({ artistId, limit: 1000 }) as { items?: RetagPreviewItem[] };
+          const response = await api.getRetagPreview({ artistId }) as { items?: RetagPreviewItem[] };
           chunks.push(...(response.items || []));
         }
       }
