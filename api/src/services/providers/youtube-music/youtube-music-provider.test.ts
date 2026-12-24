@@ -664,11 +664,15 @@ test("yt-dlp arguments use provider-ID filenames and select audio/video formats 
     audioArgs[audioArgs.indexOf("--extractor-args") + 1],
     "youtube:player_client=web_embedded,android",
   );
+  const signedInArgs = backend.buildArgs(audioRequest, "/tmp/cookies.txt").join(" ");
+  assert.doesNotMatch(signedInArgs, /player_client/, "yt-dlp picks the best audio for a signed-in account");
   assert.ok(audioArgs.includes("--no-playlist"));
   assert.equal(audioArgs.at(-1), `https://www.youtube.com/watch?v=${TRACK_ID}`);
   assert.ok(audioArgs.some((arg) => arg.endsWith("%(id)s.%(ext)s")));
 
   const videoArgs = backend.buildArgs({ ...audioRequest, entityType: "video", providerId: VIDEO_ID });
+  assert.match(backend.buildArgs({ ...audioRequest, entityType: "video", providerId: VIDEO_ID }, "/tmp/cookies.txt").join(" "),
+    /player_client=web_embedded,android/, "H.264, which every player can show");
   const videoFormat = videoArgs[videoArgs.indexOf("--format") + 1];
   assert.match(String(videoFormat), /bestvideo\*\[height<=\d+\]\+bestaudio\/best\[height<=\d+\]\/best/);
   assert.ok(videoArgs.includes("--merge-output-format"));

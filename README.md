@@ -88,6 +88,9 @@ Open [http://localhost:3737](http://localhost:3737).
 | `/downloads` | Temporary download workspace |
 | `/library` | Your music library roots |
 
+Put the database on an SSD if you can. With a large library on a hard disk that is
+also downloading, a page you have not opened for a while can take seconds.
+
 Apple Music downloads also need the `apple-music-wrapper` service from the
 example compose file. Remove that service if you will not use Apple Music
 downloads.
