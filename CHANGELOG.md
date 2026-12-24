@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.38.1] - Unreleased
+
+### Added
+
+- **Mixes from your own library.** Playlists now has a weekly mix, the new music of the last months and a mix for each of your largest genres. A mix takes one popular song of every artist before anyone gets a second one, and changes every Monday. Follow one to play it in your media server.
+
 ## [2.38.0] - 2026-12-24
 
 ### Added

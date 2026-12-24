@@ -6,6 +6,7 @@ export function formatSourceProviderLabel(sourceProvider?: string | null): strin
   if (key === "youtube" || key === "youtube_music" || key === "youtube-music") return "YouTube";
   if (key === "deezer") return "Deezer";
   if (key === "soundcloud") return "SoundCloud";
+  if (key === "discogenius") return "Discogenius";
   if (key === "external" || key === "manual") return "External import";
   if (key === "unknown") return "Unknown";
   return sourceProvider?.trim() || null;

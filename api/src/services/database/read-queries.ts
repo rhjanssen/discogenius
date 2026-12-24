@@ -1,3 +1,4 @@
+import { listLibraryMixes, readLibraryMix } from "../music/library-mixes.js";
 import { listMissingEditions } from "../music/missing-editions-service.js";
 import { readLibraryStats } from "../music/library-stats-reader.js";
 import { AlbumQueryService } from "../music/album-query-service.js";
@@ -38,6 +39,8 @@ export const READ_QUERIES = {
   fileHistory: listFileHistory,
   health: collectHealthDiagnosticsSnapshot,
   staleReleases: readStaleReleases,
+  libraryMixes: () => listLibraryMixes(),
+  libraryMix: (listId: string) => readLibraryMix(listId),
   identifiedFiles,
   isEditionOf,
   renameActions: RenameTrackFileService.getRenameActions.bind(RenameTrackFileService),

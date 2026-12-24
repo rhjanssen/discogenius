@@ -11,6 +11,7 @@ import type {
 } from "../../contracts/playlists.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { cleanFileName } from "../config/naming.js";
+import { runRead } from "../database/read-workers.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
 import { recordingsCompatible } from "./coverage-identity.js";
@@ -18,6 +19,8 @@ import { audioLibraries } from "./track-download-service.js";
 
 const SHELVES_FRESH_FOR_MS = 10 * 60 * 1000;
 const PLAYLIST_FOLDER = "Playlists";
+/** Playlists that Discogenius makes itself, next to those of the streaming services. */
+const OWN_PLAYLISTS = { id: "discogenius", name: "Discogenius" };
 /** The favorites are one list per service; it has no id there. */
 const FAVORITES_ID = "all";
 const WORK_SLICE_MS = 25;
@@ -55,6 +58,9 @@ function playlistProvider(id: string): StreamingProvider & Required<Pick<Streami
   return provider as StreamingProvider & Required<Pick<StreamingProvider, "getTracksForImportSource">>;
 }
 
+const playlistSourceName = (id: string) =>
+  [OWN_PLAYLISTS, ...streamingProviderManager.getAllStreamingProviders()].find((source) => source.id === id)?.name ?? id;
+
 function findFollowed({ provider, category, listId }: PlaylistKey): PlaylistRow | undefined {
   return db.prepare("SELECT * FROM Playlists WHERE provider = ? AND category = ? AND list_id = ?")
     .get(provider, category, listId) as PlaylistRow | undefined;
@@ -62,6 +68,15 @@ function findFollowed({ provider, category, listId }: PlaylistKey): PlaylistRow 
 
 type Shelf = { title: string; playlists: Array<Omit<PlaylistContract, "followed">> };
 const shelvesByProvider = new Map<string, { shelves: Shelf[]; staleAt: number }>();
+
+async function ownShelves(): Promise<Shelf[]> {
+  const mixes = await runRead("libraryMixes");
+  if (!mixes.length) return [];
+  return [{
+    title: "Made from your library",
+    playlists: mixes.map((mix) => ({ ...mix, provider: OWN_PLAYLISTS.id, category: "mix", trackCount: null })),
+  }];
+}
 
 async function providerShelves(provider: StreamingProvider): Promise<Shelf[]> {
   const known = shelvesByProvider.get(provider.id);
@@ -91,13 +106,16 @@ async function providerShelves(provider: StreamingProvider): Promise<Shelf[]> {
 export async function getPlaylistShelves(): Promise<PlaylistShelvesContract> {
   const providers = streamingProviderManager.getAllStreamingProviders()
     .filter((provider) => provider.getTracksForImportSource && (!provider.isAuthenticated || provider.isAuthenticated()));
-  const answers = await Promise.allSettled(providers.map(providerShelves));
+  const sources = [{ ...OWN_PLAYLISTS, shelves: ownShelves }, ...providers.map((provider) => ({
+    name: provider.name, shelves: () => providerShelves(provider),
+  }))];
+  const answers = await Promise.allSettled(sources.map(({ shelves }) => shelves()));
   const unavailable: string[] = [];
   const shelves = new Map<string, PlaylistContract[]>();
   answers.forEach((answer, index) => {
     if (answer.status === "rejected") {
-      console.warn(`[Playlists] ${providers[index].name} did not list its playlists:`, answer.reason instanceof Error ? answer.reason.message : answer.reason);
-      unavailable.push(providers[index].name);
+      console.warn(`[Playlists] ${sources[index].name} did not list its playlists:`, answer.reason instanceof Error ? answer.reason.message : answer.reason);
+      unavailable.push(sources[index].name);
       return;
     }
     for (const { title, playlists } of answer.value) {
@@ -125,7 +143,7 @@ export function getFollowedPlaylists(): PlaylistContract[] {
 }
 
 async function offeredPlaylist(key: PlaylistKey): Promise<Omit<PlaylistContract, "followed">> {
-  const shelves = await providerShelves(playlistProvider(key.provider));
+  const shelves = key.provider === OWN_PLAYLISTS.id ? await ownShelves() : await providerShelves(playlistProvider(key.provider));
   const playlist = shelves.flatMap((shelf) => shelf.playlists)
     .find((candidate) => candidate.category === key.category && candidate.listId === key.listId);
   if (!playlist) throw withStatus(404, "The service does not offer this playlist any more.");
@@ -195,6 +213,19 @@ function sliceWork(): () => Promise<void> {
 }
 
 async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
+  if (key.provider === OWN_PLAYLISTS.id) {
+    return (await runRead("libraryMix", key.listId) ?? []).map((track, index) => ({
+      position: index + 1,
+      provider_track_id: track.recordingMbid,
+      title: track.title,
+      artist_name: track.artistName,
+      artist_provider_id: track.artistMbid,
+      album_title: track.albumTitle,
+      isrc: null,
+      duration: Math.round(track.durationMs / 1000),
+      recording_id: track.recordingId,
+    }));
+  }
   const listed = await playlistProvider(key.provider).getTracksForImportSource({
     category: key.category,
     listId: key.category === "favorite-tracks" ? undefined : key.listId,
@@ -287,7 +318,7 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
     image: followed ? followed.image : offered!.image,
     trackCount: tracks.length,
     followed: Boolean(followed),
-    providerName: streamingProviderManager.getAllStreamingProviders().find(({ id }) => id === key.provider)?.name ?? key.provider,
+    providerName: playlistSourceName(key.provider),
     syncedAt: followed?.synced_at ?? null,
     syncError: followed?.sync_error ?? null,
     tracks: tracks.map((track) => describeTrack(key.provider, track)),
@@ -331,8 +362,7 @@ async function writePlaylistFile(playlist: PlaylistRow): Promise<void> {
   const library = audioLibraries().find(({ slot }) => slot === "stereo");
   if (!library || !fs.existsSync(library.rootPath)) return;
   const folder = path.join(library.rootPath, PLAYLIST_FOLDER);
-  const provider = streamingProviderManager.getAllStreamingProviders().find(({ id }) => id === playlist.provider);
-  const filePath = path.join(folder, `${cleanFileName(`${playlist.title} (${provider?.name ?? playlist.provider})`)}.m3u8`);
+  const filePath = path.join(folder, `${cleanFileName(`${playlist.title} (${playlistSourceName(playlist.provider)})`)}.m3u8`);
   const files = db.prepare(`
     SELECT track.title, track.artist_name, track.duration, (
       SELECT file.file_path FROM TrackFiles file
