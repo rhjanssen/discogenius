@@ -105,7 +105,7 @@ that off.
 docker compose pull && docker compose up -d
 ```
 
-Prefer a pinned tag (for example `rhjanssen/discogenius:2.37.0`) on hosts that
+Prefer a pinned tag (for example `rhjanssen/discogenius:2.38.0`) on hosts that
 cache `latest` aggressively.
 
 > **Note:** Image upgrades that bump the SQLite schema currently need a fresh
