@@ -35,7 +35,8 @@ const PersonAdd24 = bundleIcon(PersonAdd24Filled, PersonAdd24Regular);
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalL, minWidth: 0 },
   muted: { color: tokens.colorNeutralForeground2 },
-  link: { color: "inherit" },
+  title: { overflowWrap: "anywhere", textAlign: "center", "@media (min-width: 768px)": { textAlign: "left" } },
+  link: { color: "inherit", textDecorationLine: "none", ":hover": { textDecorationLine: "underline" } },
 });
 
 const STATE_LABELS: Record<PlaylistTrackState, string> = {
@@ -196,11 +197,11 @@ export default function PlaylistPage() {
     <div className={styles.page}>
       <DetailHeader artwork={<DetailArtwork image={image ? { src: image } : null} fallback={<TextBulletListSquare24Regular />} />}>
         <Text className={styles.muted}>Playlist on {playlist.providerName}</Text>
-        <Title1 as="h1">{playlist.title}</Title1>
+        <Title1 as="h1" className={styles.title}>{playlist.title}</Title1>
         <Text className={styles.muted}>
           {[
             `${owned} of ${playlist.tracks.length} tracks in your library`,
-            playlist.syncedAt ? `Updated ${formatRelativeTime(playlist.syncedAt)}` : null,
+            playlist.syncedAt ? `Updated ${formatRelativeTime(playlist.syncedAt).toLowerCase()}` : null,
           ].filter(Boolean).join(" · ")}
         </Text>
         <DetailActions
