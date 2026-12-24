@@ -21,6 +21,8 @@ function merged(recordings: CoverageRecording[]) {
   return (a: number, b: number) => unitByRecording.get(a) === unitByRecording.get(b);
 }
 
+const says = (disambiguation: string): Partial<CoverageRecording> => ({ disambiguation });
+
 /* ── Generic identity rules (synthetic, table-driven) ───────────────── */
 
 test("one Recording is one coverage unit by default", () => {
@@ -282,7 +284,7 @@ test("Servarr-minimal facts stay conservative; MB-rich facts may prove more", ()
 /* ── Editions of one album ──────────────────────────────────────────── */
 
 const onAlbum = (editionIds: number[], extra: Partial<CoverageRecording> = {}): Partial<CoverageRecording> =>
-  ({ artistId: 1, albumIds: [10], editionIds, ...extra });
+  ({ artists: ["Artist 1"], albumIds: [10], editionIds, ...extra });
 
 test("one song on two editions of an album is one song, some seconds longer or not", () => {
   // Dire Straits, Making Movies and Communiqué, as the online catalog has them.
@@ -324,7 +326,7 @@ test("a live album is one album, whether or not it writes (live) after every tit
 test("the same title by another artist, or on another album, stays apart", () => {
   const same = merged([
     rec(1, "Hallelujah", 240000, onAlbum([101])),
-    rec(2, "Hallelujah", 255000, onAlbum([102], { artistId: 2 })),
+    rec(2, "Hallelujah", 255000, onAlbum([102], { artists: ["Artist 2"] })),
     rec(3, "Hallelujah", 255000, onAlbum([301], { albumIds: [30] })),
   ]);
   assert.equal(same(1, 2), false);
@@ -343,13 +345,13 @@ test("the closest length is matched first, so an exact twin is never left over",
 
 test("a recording without a length is the only other one of that name", () => {
   const same = merged([
-    rec(1, "Water of Love", 325000, { albumIds: [1], artistId: 1 }),
-    rec(2, "Water of Love", null, { artistId: 1 }),
-    rec(3, "Sultans of Swing", 350000, { albumIds: [1], artistId: 1 }),
-    rec(4, "Sultans of Swing", 797000, { albumIds: [2], artistId: 1 }),
-    rec(5, "Sultans of Swing", null, { artistId: 1 }),
-    rec(6, "Water of Love (live)", null, { artistId: 1 }),
-    rec(7, "Water of Love", null, { artistId: 2 }),
+    rec(1, "Water of Love", 325000, { albumIds: [1], artists: ["Artist 1"] }),
+    rec(2, "Water of Love", null, { artists: ["Artist 1"] }),
+    rec(3, "Sultans of Swing", 350000, { albumIds: [1], artists: ["Artist 1"] }),
+    rec(4, "Sultans of Swing", 797000, { albumIds: [2], artists: ["Artist 1"] }),
+    rec(5, "Sultans of Swing", null, { artists: ["Artist 1"] }),
+    rec(6, "Water of Love (live)", null, { artists: ["Artist 1"] }),
+    rec(7, "Water of Love", null, { artists: ["Artist 2"] }),
   ]);
   assert.ok(same(1, 2));
   assert.ok(!same(5, 3) && !same(5, 4), "two candidates: nobody knows which");
@@ -386,4 +388,123 @@ test("a shorter version on a single is a duplicate only when asked for", () => {
   assert.ok(!same(8, 9), "a remix");
   assert.ok(!same(10, 11), "longer than the album version");
   assert.ok(!same(12, 13), "on another album, not only on a single");
+});
+
+/* ── What MusicBrainz says about a version, from the real catalogue ──── */
+
+test("two concerts are two performances, however alike in length", () => {
+  const same = merged([
+    rec(1, "Bohemian Rhapsody", 318000, says("live, 1986-07-27: Népstadion, Budapest, Hungary")),
+    rec(2, "Bohemian Rhapsody", 318000, says("live, 1977-05-12")),
+    rec(3, "Bohemian Rhapsody", 320000, says("live, 1985: Japan")),
+    rec(4, "Bohemian Rhapsody", 318000, says("live, 1986\u201007\u201027: Budapest")),
+    rec(5, "Sultans of Swing (live at the Royal Albert Hall)", 400000),
+    rec(6, "Sultans of Swing (live in Paris)", 400500),
+    rec(7, "It Ain't Me, Babe", 220000, says("1974-02-11, evening show: Coliseum, Oakland, CA, USA")),
+    rec(8, "It Ain't Me, Babe", 220000, says("1974-02-11, afternoon show: Coliseum, Oakland, CA, USA")),
+  ]);
+  assert.ok(!same(1, 2) && !same(1, 3) && !same(2, 3), "another day");
+  assert.ok(same(1, 4), "one day, written in two ways");
+  assert.ok(!same(5, 6), "another hall");
+  assert.ok(!same(7, 8), "another show on one day");
+});
+
+test("a comment with only a concert's date is a live version", () => {
+  const same = merged([
+    rec(1, "Highway 61 Revisited", 210000),
+    rec(2, "Highway 61 Revisited", 210000, says("1974-02-11, evening show: Coliseum, Oakland, CA, USA")),
+    rec(3, "Highway 61 Revisited (London, Wembley Stadium 7.7 1984)", 210000),
+    rec(4, "So What", 565000, says("studio, 1959-03-02: Columbia Studios, New York, NY, US")),
+    rec(5, "So What", 565000),
+  ]);
+  assert.ok(!same(1, 2) && !same(1, 3));
+  assert.ok(same(4, 5), "the date of a studio recording is no concert");
+});
+
+test("vocals only, a backing track and another take are not the song", () => {
+  const same = merged([
+    rec(1, "God Only Knows", 170000),
+    rec(2, "God Only Knows (vocal Only)", 170000),
+    rec(3, "God Only Knows (stereo backing track)", 170000),
+    rec(4, "Strawberry Fields Forever (take 4)", 180000),
+    rec(5, "Strawberry Fields Forever (take 7)", 180000),
+    rec(6, "Strawberry Fields Forever", 180000),
+  ]);
+  assert.equal(new Set([1, 2, 3].map((id) => [1, 2, 3].find((other) => same(id, other)))).size, 3);
+  assert.ok(!same(4, 5) && !same(4, 6));
+});
+
+test("a remaster and the original mix are the song, a new mix is another version", () => {
+  const same = merged([
+    rec(1, "A Day in the Life", 335000, says("original stereo studio mix")),
+    rec(2, "A Day in the Life (Remastered 2009)", 337000),
+    rec(3, "A Day in the Life", 336000, says("2017 stereo remix")),
+    rec(4, "A Day in the Life (2022 mix)", 336000),
+    rec(5, "Money for Nothing", 506000),
+    rec(6, "Money for Nothing", 506000, says("2022 remaster")),
+    rec(7, "Baianá", 200000),
+    rec(8, "Baianá (Original Mix)", 200000),
+    rec(9, "Baianá (club mix)", 200000),
+  ]);
+  assert.ok(same(1, 2) && same(5, 6) && same(7, 8));
+  assert.ok(!same(1, 3) && !same(3, 4) && !same(7, 9));
+});
+
+test("mono and stereo are two versions where MusicBrainz knows both", () => {
+  const recordings = [
+    rec(1, "Lucifer Sam", 187000, says("original stereo mix")),
+    rec(2, "Lucifer Sam", 187000, says("original mono mix")),
+    rec(3, "Lucifer Sam", 187000),
+    rec(4, "Paralyzed", 144000),
+    rec(5, "Paralyzed", 144000, says("mono")),
+    rec(6, "Do It Again", 139000, says("mono/rechannelled stereo")),
+    rec(7, "Do It Again", 139000),
+  ];
+  const same = merged(recordings);
+  assert.ok(!same(1, 2));
+  assert.ok(same(1, 3), "the one that says nothing is the stereo one");
+  assert.ok(same(4, 5), "a song of which only a mono recording is known by name");
+  assert.ok(same(6, 7), "one recording that was sold as both");
+
+  const { unitByRecording } = resolveCoverageUnits(recordings, { unsureIsDifferent: true });
+  assert.notEqual(unitByRecording.get(4), unitByRecording.get(5), "unsure is different when files are at stake");
+});
+
+test("one title of two artists is two songs, unless a mix album credits the DJ", () => {
+  const recordings = [
+    rec(1, "Milestones", 344000, { artists: ["Miles Davis"] }),
+    rec(2, "Milestones", 345000, { artists: ["Bill Evans Trio"] }),
+    rec(3, "Milestones", 344000, { artists: ["John Coltrane", "Miles Davis Quintet"] }),
+    rec(4, "Right Away", 215000, { artists: ["Rodg"] }),
+    rec(5, "Right Away", 215000, { artists: ["Armin van Buuren"] }),
+  ];
+  const same = merged(recordings);
+  assert.ok(!same(1, 2));
+  assert.ok(same(1, 3) && same(4, 5));
+
+  const { unitByRecording } = resolveCoverageUnits(recordings, { unsureIsDifferent: true });
+  assert.notEqual(unitByRecording.get(4), unitByRecording.get(5), "unsure is different when files are at stake");
+});
+
+test("another remixer's mix and a version with a name of its own are not the song", () => {
+  const same = merged([
+    rec(1, "Blue Fear (Eelke Kleijn Day mix)", 216000),
+    rec(2, "Blue Fear (Eelke Kleijn Night mix)", 216000),
+    rec(3, "Blue Fear - Eelke Kleijn Night Mix", 216000),
+    rec(4, "Strangers When We Meet", 300000),
+    rec(5, "Strangers When We Meet (Buddha version)", 299000),
+    rec(6, "Strangers When We Meet", 300000, says("5:00 album version")),
+    rec(7, "Darlin’ (track and background vocals)", 134000),
+    rec(8, "Darlin’", 134000),
+  ]);
+  assert.ok(!same(1, 2) && same(2, 3));
+  assert.ok(!same(4, 5) && same(4, 6));
+  assert.ok(!same(7, 8));
+});
+
+test("a song without a known length is not certain enough to delete a file for", () => {
+  const recordings = [rec(1, "Water of Love", 325000), rec(2, "Water of Love", null)];
+  assert.ok(merged(recordings)(1, 2));
+  const { unitByRecording } = resolveCoverageUnits(recordings, { unsureIsDifferent: true });
+  assert.notEqual(unitByRecording.get(1), unitByRecording.get(2));
 });

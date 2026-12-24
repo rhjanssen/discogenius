@@ -59,7 +59,8 @@ export interface CoverageRecording {
    * similarity judgement.
    */
   aliasRecordingIds?: readonly number[];
-  artistId?: number | null;
+  /** Everybody the recording is credited to. */
+  artists?: readonly string[];
   editionIds?: readonly number[];
   /** Albums it is on. A single is left out: its editions differ by their edits. */
   albumIds?: readonly number[];
@@ -76,6 +77,7 @@ const EVIDENCE_RANK: Record<CoverageEvidenceKind, number> = {
 
 export type CoverageRejectionReason =
   | "title_mismatch"
+  | "artist_mismatch"
   | "version_mismatch"
   | "duration_mismatch"
   | "component_conflict";
@@ -90,6 +92,12 @@ export interface CoverageRejection {
 export interface CoverageOptions {
   /** A shorter version that is only on a single counts as the song on the album. */
   singleVersionsAreDuplicates?: boolean;
+  /**
+   * For deciding about files. Where the catalogue leaves a doubt (a length that
+   * nobody filled in, another artist, mono without a stereo twin), curation may
+   * take two recordings for one song; a file may not be deleted for that.
+   */
+  unsureIsDifferent?: boolean;
 }
 
 export interface CoverageUnitResolution {
@@ -124,6 +132,10 @@ const PERFORMANCE_QUALIFIERS = [
   "session", "sessions", "reprise", "a cappella", "acapella", "karaoke", "dub",
   "edit", "mix", "orchestral", "symphonic", "piano version", "single version",
   "workout mix", "commentary", "interlude", "intro", "outro", "cover",
+  "vocal only", "vocals only", "lead vocal", "vocal take", "no vocals", "backing track", "backing vocals", "background vocals",
+  "alternative vocal", "alternate vocal",
+  "rehearsal", "outtake", "alternate edit", "fast version", "slow version", "early version",
+  "sped up", "slowed", "stripped", "voice memo", "documentary", "undubbed",
   // Corpus-frequency additions (MusicBrainz recording comments): a video of a
   // song is not the song, and a re-recording is a new performance entirely.
   "music video", "official music video", "video", "pv", "full length",
@@ -146,7 +158,7 @@ const MIX_FORMAT_QUALIFIERS = [
   "360 reality audio mix", "360 reality audio",             // 1411
   "5 1 mix", "5 1 surround mix", "5 1 surround sound", "5 1 audio", // 2737 / 229
   "7 1 mix", "quadraphonic mix", "quadraphonic",            // 193 / 361
-  "surround mix", "surround sound", "surround",
+  "quad mix", "surround mix", "surround sound", "surround",
   "binaural", "ambisonic", "auro 3d",
 ] as const;
 
@@ -235,6 +247,12 @@ function titleBucketKey(title: string): string {
   return `${tokens.length}:${tokens.map((token) => token.length).join(",")}`;
 }
 
+/** "original stereo studio mix", "mono album mix": the record as it was released, not a remix of it. */
+const RELEASED_MIX = / ((?:(?:original|studio|album|lp|us|uk|stereo|mono) )+)mix(?= )/g;
+/** "2017 stereo remix", "2022 mix": somebody mixed the tapes again that year. */
+const NEW_MIX = / ((?:19|20)\d\d) ((?:(?:new|stereo|mono|studio|album) )*)(?:re ?)?mix(?= )/g;
+const TAKE = / takes? (\d+(?: (?:and )?\d+)*)(?= )/g;
+
 /** Qualifier tokens present in one already-normalized fragment. */
 function qualifiersIn(fragment: string): string[] {
   const found: string[] = [];
@@ -252,6 +270,16 @@ function qualifiersIn(fragment: string): string[] {
     found.push(qualifier);
     rest = rest.split(` ${qualifier} `).join(" ");
   }
+  rest = rest
+    .replace(NEW_MIX, (_match, year: string, words: string) => {
+      found.push(`mix ${year}`);
+      return ` ${words.trim()}`;
+    })
+    .replace(RELEASED_MIX, " $1")
+    .replace(TAKE, (_match, numbers: string) => {
+      found.push(`take ${numbers}`);
+      return "";
+    });
   for (const qualifier of [...PERFORMANCE_QUALIFIERS, ...NEUTRAL_QUALIFIERS]) {
     if (rest.includes(` ${qualifier} `)) found.push(qualifier);
   }
@@ -269,6 +297,18 @@ export function classifyRecordingVersion(
   title: string,
   disambiguation?: string | null,
 ): RecordingVersion {
+  const { base, segments } = splitVersionSegments(title, disambiguation);
+  const qualifiers = new Set<string>();
+  // A marker written without brackets ("Pompeii live from Studio Brussel")
+  // still counts; the base keeps the words so titles stay distinguishable.
+  for (const segment of [...segments, base]) {
+    for (const qualifier of qualifiersIn(segment)) qualifiers.add(qualifier);
+  }
+  return { baseTitle: base, qualifiers };
+}
+
+/** The normalized title, and everything that is said about the version next to it. */
+function splitVersionSegments(title: string, disambiguation?: string | null): { base: string; segments: string[] } {
   const raw = String(title || "");
   const segments: string[] = [];
   const withoutBrackets = raw.replace(/[([{][^)\]}]*[)\]}]/g, (match) => {
@@ -278,23 +318,70 @@ export function classifyRecordingVersion(
 
   // `Song - Live at Wembley` / `Song – 2011 Remaster`
   const dashSplit = withoutBrackets.split(/\s[-–—]\s/);
-  let base = dashSplit[0];
   if (dashSplit.length > 1) segments.push(...dashSplit.slice(1));
-
   if (disambiguation) segments.push(String(disambiguation));
+  return { base: normalizeText(dashSplit[0]), segments: segments.map(normalizeText) };
+}
 
-  const qualifiers = new Set<string>();
-  for (const segment of segments) {
-    for (const qualifier of qualifiersIn(normalizeText(segment))) {
-      qualifiers.add(qualifier);
-    }
-  }
-  // A marker written without brackets ("Pompeii live from Studio Brussel")
-  // still counts; the base keeps the words so titles stay distinguishable.
-  base = normalizeText(base);
-  for (const qualifier of qualifiersIn(base)) qualifiers.add(qualifier);
+/**
+ * When and where a recording was made, as its title and comment state it.
+ *
+ * MusicBrainz tells concerts apart in the comment only: "live, 1977-05-12" and
+ * "live, 1986-07-27: Népstadion, Budapest" have one title, and often one length.
+ */
+interface StatedOccasion {
+  /** `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. */
+  dates: string[];
+  /** Two shows on one day: "evening show", "show 1". */
+  shows: string[];
+  /** What is left: the hall, the city, the name of the session. */
+  words: Set<string>;
+  /** Somebody's mix: "Eelke Kleijn Day mix". There every word counts. */
+  isMix: boolean;
+}
 
-  return { baseTitle: base, qualifiers };
+const REISSUE_YEAR = new RegExp(
+  " (?:19|20)\\d\\d(?= (?:(?:digital|digitally|stereo|mono|new|studio|album) )*(?:re ?)?(?:mix|master(?:ed|ing)?|version|edition|edit|issue) )"
+  + "|( (?:re ?)?(?:mix|master|mastered)(?: in)?) (?:19|20)\\d\\d(?= )", "g");
+const DATE = / ((?:19|20)\d\d)(?: (0[1-9]|1[0-2])(?: (0[1-9]|[12]\d|3[01]))?)?(?= )/g;
+const SHOW = / (?:(early|late|afternoon|evening|matinee|first|second|third|1st|2nd|3rd) (?:show|set|concert)|(?:show|set) (\d))(?= )/g;
+const VENUE = / (?:stadium|arena|coliseum|hall|theatre|theater|auditorium|festival|ballroom|fillmore|show|concert)(?= )/;
+/** A date next to one of these is the date of studio work, not of a concert. */
+const STUDIO_WORK = / (?:studios?|takes?|outtakes?|demos?|rehearsals?|sessions?|recorded|mix|master|karaoke|video|overdubs?)(?= )/;
+const GUEST_CREDIT = /^(?:feat|ft|featuring) /;
+const SAYS_NOTHING = new Set((
+  "a an and at by for from in of on or the to with uk us usa part source version album single original studio stereo mono "
+  + "master mastered mastering remaster remastered remastering digital digitally live recorded recording recordings take takes mix remix edit "
+  + "bonus track deluxe explicit clean international full normal standard regular main default lp ep cd inch short shorter shortened long longer official show set concert"
+).split(" "));
+
+function statedOccasionOf(segments: readonly string[]): { occasion: StatedOccasion; isConcert: boolean; isNamedVersion: boolean } {
+  const text = MIX_FORMAT_QUALIFIERS.reduce(
+    (rest: string, format) => rest.replaceAll(` ${format} `, "  "),
+    ` ${segments.filter((segment) => !GUEST_CREDIT.test(segment)).join("  ")} `,
+  ).replace(REISSUE_YEAR, "$1");
+  const dates = [...text.matchAll(DATE)].map(([, ...parts]) => parts.filter(Boolean).join("-"));
+  const shows = [...text.matchAll(SHOW)].map(([, name, number]) => name ?? number);
+  const words = new Set(text.replace(SHOW, "").split(" ").filter((word) => /[a-z]/.test(word) && !SAYS_NOTHING.has(word)));
+  const isConcert = !STUDIO_WORK.test(text) && (dates.some((date) => date.length > 4) || (dates.length > 0 && VENUE.test(text)));
+  return {
+    occasion: { dates, shows, words, isMix: / (?:mix|remix|rmx|dub|edit)(?= )/.test(text) },
+    isConcert,
+    isNamedVersion: words.size > 0 && / version(?= )/.test(text),
+  };
+}
+
+const overlaps = (left: readonly string[], right: readonly string[], same: (a: string, b: string) => boolean) =>
+  left.length === 0 || right.length === 0 || left.some((a) => right.some((b) => same(a, b)));
+
+/** Two statements that cannot be about one performance. Saying nothing contradicts nothing. */
+function occasionsConflict(left: StatedOccasion, right: StatedOccasion): boolean {
+  if (!overlaps(left.dates, right.dates, (a, b) => a.startsWith(b) || b.startsWith(a))) return true;
+  if (!overlaps(left.shows, right.shows, (a, b) => a === b)) return true;
+  const sameDay = left.dates.some((date) => date.length === 10 && right.dates.includes(date));
+  if (sameDay || left.words.size === 0 || right.words.size === 0) return false;
+  const shared = [...left.words].filter((word) => right.words.has(word)).length;
+  return shared < Math.min(left.words.size, right.words.size) / (left.isMix && right.isMix ? 1 : 2);
 }
 
 /** Performance-affecting qualifiers only — the set that must agree. */
@@ -336,14 +423,30 @@ interface RecordingFacts {
   baseTitle: string;
   /** Performance-affecting qualifiers, sorted and joined for O(1) comparison. */
   versionKey: string;
+  /** Null when neither is stated. */
+  channels: "mono" | "stereo" | null;
+  /** One per recording these facts stand for. */
+  occasions: StatedOccasion[];
+  artists: string[];
+  unsureIsDifferent: boolean;
 }
 
-function recordingFacts(recording: CoverageRecording): RecordingFacts {
+function recordingFacts(recording: CoverageRecording, options: CoverageOptions = {}): RecordingFacts {
   const version = classifyRecordingVersion(recording.title, recording.disambiguation);
+  const { occasion, isConcert, isNamedVersion } = statedOccasionOf(splitVersionSegments(recording.title, recording.disambiguation).segments);
+  const performance = performanceQualifiers(version);
+  if (isConcert) performance.add("live");
+  if (isNamedVersion && performance.size === 0) performance.add("version");
+  // "mono/rechannelled stereo" is one recording that was sold as both.
+  const [mono, stereo] = [version.qualifiers.has("mono"), version.qualifiers.has("stereo")];
   return {
     recording,
     baseTitle: version.baseTitle,
-    versionKey: [...performanceQualifiers(version)].sort().join(","),
+    versionKey: [...performance].sort().join(","),
+    channels: mono === stereo ? null : mono ? "mono" : "stereo",
+    occasions: [occasion],
+    artists: (recording.artists ?? []).map(normalizeText).filter(Boolean),
+    unsureIsDifferent: options.unsureIsDifferent === true,
   };
 }
 
@@ -404,14 +507,33 @@ function anyDurationCompatible(left: CoverageRecording, right: CoverageRecording
     rightLengths.some((rightMs) => durationsCompatible(leftMs, rightMs)));
 }
 
+/**
+ * "Miles Davis" and "Miles Davis Quintet" are one artist here. A mix album
+ * credits its tracks to the DJ who made it, so a recording of another artist
+ * that is just as long is that artist's recording and not a cover.
+ */
+function otherArtist(left: RecordingFacts, right: RecordingFacts): boolean {
+  if (overlaps(left.artists, right.artists, (a, b) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `))) return false;
+  return left.unsureIsDifferent || lengthGap(left.recording, right.recording) > 500;
+}
+
+/** Both state something about the version, and it is not the same thing. */
+function statementsConflict(left: RecordingFacts, right: RecordingFacts): boolean {
+  if (left.channels && right.channels && left.channels !== right.channels) return true;
+  return left.occasions.some((ours) => right.occasions.some((theirs) => occasionsConflict(ours, theirs)));
+}
+
 function factsCompatible(left: RecordingFacts, right: RecordingFacts): CompatibilityVerdict {
   if (!titlesMatch(left.baseTitle, right.baseTitle)) {
     return { compatible: false, reason: "title_mismatch" };
   }
-  if (left.versionKey !== right.versionKey && !occasionWordingOnly(left, right)) {
+  if (otherArtist(left, right)) return { compatible: false, reason: "artist_mismatch" };
+  if (statementsConflict(left, right)
+    || (left.versionKey !== right.versionKey && !occasionWordingOnly(left, right))) {
     return { compatible: false, reason: "version_mismatch" };
   }
-  if (!anyDurationCompatible(left.recording, right.recording)) {
+  const lengthUnknown = lengthGap(left.recording, right.recording) === Number.POSITIVE_INFINITY;
+  if (!anyDurationCompatible(left.recording, right.recording) || (lengthUnknown && left.unsureIsDifferent)) {
     return { compatible: false, reason: "duration_mismatch" };
   }
   return { compatible: true };
@@ -474,7 +596,7 @@ const ALBUM_TWIN_LENGTH_RATIO = 0.12;
 function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const a = left.recording;
   const b = right.recording;
-  if (a.artistId !== b.artistId || !titlesMatch(left.baseTitle, right.baseTitle)) return false;
+  if (otherArtist(left, right) || statementsConflict(left, right) || !titlesMatch(left.baseTitle, right.baseTitle)) return false;
   const albums = new Set(a.albumIds);
   if (!b.albumIds?.some((id) => albums.has(id))) return false;
   const editions = new Set(a.editionIds);
@@ -482,7 +604,7 @@ function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const gap = lengthGap(a, b);
   const lengths = [...candidateLengths(a), ...candidateLengths(b)];
   if (left.versionKey === right.versionKey) {
-    return gap === Number.POSITIVE_INFINITY || gap <= ALBUM_TWIN_LENGTH_RATIO * Math.max(...lengths);
+    return (gap === Number.POSITIVE_INFINITY && !left.unsureIsDifferent) || gap <= ALBUM_TWIN_LENGTH_RATIO * Math.max(...lengths);
   }
   // One edition of a live album writes "(live)" after every title, the next does not.
   const markers = (facts: RecordingFacts) => new Set(facts.versionKey.split(",").filter(Boolean));
@@ -520,6 +642,22 @@ function isSingleVersion(facts: RecordingFacts): boolean {
   return facts.versionKey.split(",").every((qualifier) => !qualifier || SINGLE_VERSION_QUALIFIERS.has(qualifier));
 }
 
+/**
+ * "Taxman" next to "Taxman (mono)" is the stereo one, if MusicBrainz knows both
+ * kinds of that song. Where it only ever says "mono", as with Elvis Presley's
+ * first records, the others are mono too and nobody wrote it down.
+ */
+function assumeStereoNextToMono(factsById: Map<number, RecordingFacts>, always: boolean): void {
+  const songOf = (facts: RecordingFacts) => `${facts.baseTitle} ${facts.versionKey}`;
+  const stated = new Map<string, Set<string>>();
+  for (const facts of factsById.values()) {
+    if (facts.channels) stated.set(songOf(facts), (stated.get(songOf(facts)) ?? new Set()).add(facts.channels));
+  }
+  for (const facts of factsById.values()) {
+    if (facts.channels === null && (always || stated.get(songOf(facts))?.size === 2)) facts.channels = "stereo";
+  }
+}
+
 function append(lists: Map<string, number[]>, key: string, id: number): void {
   const list = lists.get(key);
   if (list) list.push(id);
@@ -543,7 +681,8 @@ export function resolveCoverageUnits(
     byId.set(id, recording);
   }
   const factsById = new Map<number, RecordingFacts>();
-  for (const [id, recording] of byId) factsById.set(id, recordingFacts(recording));
+  for (const [id, recording] of byId) factsById.set(id, recordingFacts(recording, options));
+  assumeStereoNextToMono(factsById, options.unsureIsDifferent === true);
 
   const parent = new Map<number, number>();
   // Membership is tracked as components merge. Deriving it by scanning every
@@ -590,6 +729,8 @@ export function resolveCoverageUnits(
     const shared: RecordingFacts = {
       ...factsById.get(members[0])!,
       versionKey: members.map((id) => factsById.get(id)!.versionKey).sort((x, y) => y.length - x.length)[0],
+      channels: members.map((id) => factsById.get(id)!.channels).find(Boolean) ?? null,
+      occasions: members.flatMap((id) => factsById.get(id)!.occasions),
       recording: {
         ...byId.get(members[0])!,
         observedLengthsMs: members.flatMap((id) => candidateLengths(byId.get(id)!)),
@@ -712,7 +853,8 @@ export function resolveCoverageUnits(
     [...new Set(byTitleOnly.get(factsById.get(id)!.baseTitle)?.map(find))]
       .filter((root) => root !== find(id))
       .map((root) => ({ root, members: componentMembers.get(root)!.map((member) => factsById.get(member)!) }))
-      .filter(({ members }) => members.every((other) => other.recording.artistId === factsById.get(id)!.recording.artistId));
+      .filter(({ members }) => members.every((other) =>
+        !otherArtist(other, factsById.get(id)!) && !statementsConflict(other, factsById.get(id)!)));
   const mergeInto = (id: number, root: number): void => {
     const own = find(id);
     merge(Math.min(own, root), Math.max(own, root));
@@ -721,7 +863,7 @@ export function resolveCoverageUnits(
   // Nothing contradicts that a recording without a length is the only other one of that name.
   // Two without a length stay apart: neither says anything about the other.
   for (const [id, facts] of factsById) {
-    if (candidateLengths(facts.recording).length > 0) continue;
+    if (options.unsureIsDifferent || candidateLengths(facts.recording).length > 0) continue;
     const same = namesakes(id).filter(({ members }) => members.every((other) => other.versionKey === facts.versionKey));
     if (same.length === 1 && same[0].members.some((other) => candidateLengths(other.recording).length > 0)) mergeInto(id, same[0].root);
   }

@@ -24,7 +24,7 @@ interface RecordingRow {
   length_ms: number | null;
   disambiguation: string | null;
   isrcs: string | null;
-  artist_metadata_id: number | null;
+  artists: string;
 }
 
 interface ProviderIsrcRow {
@@ -77,7 +77,10 @@ export function loadCoverageUnitsForRecordings(
     const placeholders = chunk.map(() => "?").join(",");
 
     recordingRows.push(...db.prepare(`
-      SELECT id, title, length_ms, disambiguation, isrcs, artist_metadata_id
+      SELECT id, title, length_ms, disambiguation, isrcs,
+        (SELECT json_group_array(artist.name) FROM ArtistMetadata artist WHERE artist.id = Recordings.artist_metadata_id OR artist.id IN (
+          SELECT credit.artist_id FROM RecordingArtistCredits credit WHERE credit.recording_id = Recordings.id
+        )) AS artists
       FROM Recordings
       WHERE id IN (${placeholders})
     `).all(...chunk) as RecordingRow[]);
@@ -146,7 +149,7 @@ export function loadCoverageUnitsForRecordings(
     observedLengthsMs: [...occurrences.get(row.id)?.lengths ?? []],
     editionIds: [...occurrences.get(row.id)?.editions ?? []],
     albumIds: [...occurrences.get(row.id)?.albums ?? []],
-    artistId: row.artist_metadata_id,
+    artists: JSON.parse(row.artists) as string[],
     // MusicBrainz keeps titles clean and puts "live" / "dolby atmos mix" in the
     // comment, so without this a live take and the studio one are one title at
     // one length — a false merge, which silently drops wanted content.
