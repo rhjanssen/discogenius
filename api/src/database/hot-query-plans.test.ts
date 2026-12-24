@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import Database from "better-sqlite3";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../test-support/active-schema-fixture.js";
-import { seedCanonicalAlbum } from "../test-support/normalized-provider-fixtures.js";
+import { seedAcceptedProviderTrackMatch, seedCanonicalAlbum } from "../test-support/normalized-provider-fixtures.js";
 
 // The planner statistics are the fixed rows of ensurePlannerStatistics, so these
 // are the plans of every installation.
@@ -41,6 +41,8 @@ const {
 const { resolveProviderPreviewTrackForCanonicalTrack } = await import("../services/metadata/provider-track-resolver.js");
 const { countReleaseTracks } = await import("../services/mediafiles/organizer.js");
 const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
+const { recordProviderAuthFailure, recordProviderAuthOk } = await import("../services/providers/provider-auth-state.js");
+const { getLyricsForProviderMedia } = await import("../services/extras/lyrics/lyric-service.js");
 
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg-unmonitored", releaseMbid: "plan-release-unmonitored",
@@ -49,6 +51,9 @@ seedCanonicalAlbum(db, {
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg", releaseMbid: "plan-release",
   tracks: [{ trackMbid: "plan-track", recordingMbid: "plan-recording", position: 1 }],
+});
+seedAcceptedProviderTrackMatch(db, {
+  provider: "tidal", providerEditionId: "plan-provider-album", providerTrackId: "plan-provider-track", releaseMbid: "plan-release", trackMbid: "plan-track",
 });
 const artistId = String((db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'plan-artist'").get() as { id: number }).id);
 const libraryId = (db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number }).id;
@@ -209,6 +214,15 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     DownloadQueueQueryService.getQueue({ limit: 50, offset: 0 });
     DownloadQueueQueryService.getQueueHistory({ limit: 50, offset: 0 });
     DownloadQueueQueryService.getQueueHistory({ limit: 50, offset: 0, outcomes: ["failed"] });
+  } },
+  { path: "provider sign-in", run: async () => {
+    await recordProviderAuthOk("tidal");
+    await recordProviderAuthOk("tidal");
+    await recordProviderAuthFailure("tidal", "expired");
+    await recordProviderAuthFailure("tidal", "expired");
+  } },
+  { path: "lyrics of a track", run: async () => {
+    await getLyricsForProviderMedia("plan-provider-track", "tidal", { network: false });
   } },
   { path: "artist list", run: () => {
     ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "name", dir: "asc" });

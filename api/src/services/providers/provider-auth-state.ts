@@ -228,7 +228,7 @@ function heldCount(provider: string): number {
       SELECT COUNT(*) AS count
       FROM DownloadQueue
       WHERE command_id IS NULL
-        AND lower(COALESCE(provider, '')) = ?
+        AND LOWER(provider) = ?
     `).get(provider) as { count?: number } | undefined;
     return Number(row?.count || 0);
   } catch {
@@ -243,13 +243,16 @@ async function stampHeld(provider: string, message: string): Promise<void> {
     SELECT id
     FROM DownloadQueue
     WHERE command_id IS NULL
-      AND lower(COALESCE(provider, '')) = ?
-      AND (
-        json_valid(payload) = 0
-        OR json_extract(payload, '$.authHold.message') IS NULL
-        OR json_extract(payload, '$.authHold.message') != ?
+      AND LOWER(provider) = ?
+      AND id NOT IN (
+        SELECT id
+        FROM DownloadQueue
+        WHERE command_id IS NULL
+          AND json_valid(payload)
+          AND json_extract(payload, '$.authHold.provider') = ?
+          AND json_extract(payload, '$.authHold.message') = ?
       )
-  `).all(provider, message) as Array<{ id: number }>;
+  `).all(provider, provider, message) as Array<{ id: number }>;
   if (rows.length === 0) return;
 
   const payload = JSON.stringify({ provider, message });
