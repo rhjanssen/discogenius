@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - **The queue stays quick while a lot is downloading.** Every change in the queue started a new count while the previous one was still running, so on a slow disk they piled up. There is now one running and at most one waiting.
+- **The app no longer stands still while it counts its tasks.** With hundreds of artists waiting for a refresh on a slow disk, one count stopped every page for up to 18 seconds.
 - **A sign-in no longer reads the whole download queue.** Every time a service accepted the login, all waiting downloads were read to see whether one was held for it. With thousands of them that took up to a minute and a half on a hard disk.
 - **Lyrics are found faster, and for more tracks.** Looking for lyrics on another edition read every track of the artist. It now looks at the same recording and at songs with the same title, also when that edition is a compilation of various artists.
 - **An artist refreshes when MusicBrainz moves a track you have.** Splitting one disc into two (Peter Gabriel, *o\i*) stopped the whole artist. The file now follows its recording to the new place. When that is not certain, only that edition waits.

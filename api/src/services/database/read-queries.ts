@@ -7,7 +7,7 @@ import { readStaleReleases } from "../music/matcher-replay-service.js";
 import { listTracks } from "../music/track-query-service.js";
 import { listVideos } from "../music/video-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
-import { getActivityEventsPage, getActivityPage } from "../commands/command-history.js";
+import { getActivityEventsPage, getActivityPage, getCommandHistory } from "../commands/command-history.js";
 import { listFileHistory } from "../commands/history-events.js";
 import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
@@ -34,6 +34,7 @@ export const READ_QUERIES = {
   queueHistory: DownloadQueueQueryService.getQueueHistory.bind(DownloadQueueQueryService),
   queueCounts: DownloadQueueQueryService.getQueueCounts.bind(DownloadQueueQueryService),
   activeProgress: DownloadQueueQueryService.getActiveProgress.bind(DownloadQueueQueryService),
+  commandHistory: getCommandHistory,
   activity: getActivityPage,
   activityEvents: getActivityEventsPage,
   fileHistory: listFileHistory,

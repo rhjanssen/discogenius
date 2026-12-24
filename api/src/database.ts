@@ -632,6 +632,12 @@ function ensureLibraryLookupIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_commands_finished
       ON commands(datetime(COALESCE(completed_at, started_at, created_at)) DESC, id DESC)
       WHERE status IN ('completed', 'failed', 'cancelled');
+    CREATE INDEX IF NOT EXISTS idx_commands_active
+      ON commands(name, status, retry_after, created_at, lease_expires_at, last_progress_at, heartbeat_at, blocked_reason)
+      WHERE status IN ('queued', 'started');
+    CREATE INDEX IF NOT EXISTS idx_commands_active_monitoring
+      ON commands(name)
+      WHERE status IN ('queued', 'started') AND json_valid(payload) AND json_extract(payload, '$.monitoringCycle') IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_commands_failed
       ON commands(name, completed_at, updated_at, ref_id, json_extract(payload, '$.downloadState.state'))
       WHERE status = 'failed' AND json_valid(payload);

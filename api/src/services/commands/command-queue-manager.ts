@@ -1947,7 +1947,7 @@ ${orderBy}
                      AND (retry_after IS NULL OR julianday(retry_after) <= julianday(?))
                     THEN created_at END
                 ) AS oldest_eligible_created_at
-            FROM commands
+            FROM commands INDEXED BY idx_commands_active
             WHERE name IN (${buildTypeInClause(options.types)})
               AND status IN ('queued', 'started')
         `).get(
