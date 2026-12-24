@@ -43,6 +43,27 @@ test("a run passes only when every file finishes without a failure", async () =>
   }
 });
 
+test("a file that measures time has the machine to itself", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-tests-"));
+  const log = path.join(dir, "log");
+  const file = (name, extra) => {
+    const target = path.join(dir, name);
+    fs.writeFileSync(target, `import test from "node:test"; import fs from "node:fs";
+      const log = (word) => fs.appendFileSync(${JSON.stringify(log)}, word + " ");
+      test("t", async () => { log("in:${name[0]}"); await new Promise((done) => setTimeout(done, 1500)); ${extra} log("out:${name[0]}"); });`);
+    return target;
+  };
+  try {
+    const files = [file("timed.test.mjs", "performance.now();"), file("a.test.mjs", ""), file("b.test.mjs", "")];
+    assert.equal(await runTests(apiRoot, files, [], { concurrency: 3, write: () => {} }), true);
+    const words = fs.readFileSync(log, "utf8").trim().split(" ");
+    assert.deepEqual(words.slice(0, 2).sort(), ["in:a", "in:b"]);
+    assert.deepEqual(words.slice(-2), ["in:t", "out:t"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("unit test collection excludes *.live.test.ts and test:live selects only *.live.test.ts", () => {
   const srcDir = path.join(apiRoot, "src");
 

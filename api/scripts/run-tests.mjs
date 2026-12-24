@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export function isLiveTestFile(name) {
@@ -34,7 +34,7 @@ export function collectTests(dir, root, { liveOnly = false } = {}) {
  * objects over stdout, and output of the app could damage those: whole files
  * failed at random with "Unable to deserialize cloned data".
  */
-function runFile(root, file, runnerArgs) {
+function runFile(root, file, runnerArgs, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -46,6 +46,7 @@ function runFile(root, file, runnerArgs) {
         env: {
           ...process.env,
           DISCOGENIUS_LRCLIB_URL: "",
+          ...env,
           DISCOGENIUS_CONFIG_DIR: process.env.DISCOGENIUS_CONFIG_DIR?.trim() || mkdtempSync(join(tmpdir(), "discogenius-test-config-")),
         },
       },
@@ -68,14 +69,20 @@ export function readSummary(output) {
   return tests === null || fail === null ? null : { tests, fail, skipped: skipped ?? 0 };
 }
 
-/** Returns true when every file finished without a failure. */
+/** Tests that watch the clock or the time a write lock is held. */
+const readsClock = (root, file) => /performance\.now\(|HoldBudget|maxHoldMs/.test(readFileSync(resolvePath(root, file), "utf8"));
+
+/**
+ * Returns true when every file finished without a failure. Files that measure
+ * time run on their own afterwards; for the others the lock budget is wider,
+ * because their neighbours use the processor too.
+ */
 export async function runTests(root, files, runnerArgs, { concurrency = 1, write = (text) => process.stdout.write(text) } = {}) {
   const total = { tests: 0, fail: 0, skipped: 0 };
   const failed = [];
-  const waiting = [...files];
-  const work = async () => {
+  const work = async (waiting, env) => {
     for (let file = waiting.shift(); file; file = waiting.shift()) {
-      const { status, signal, output } = await runFile(root, file, runnerArgs);
+      const { status, signal, output } = await runFile(root, file, runnerArgs, env);
       write(`# ${file}\n${output}\n`);
       const summary = readSummary(output);
       for (const key of Object.keys(total)) total[key] += summary?.[key] ?? 0;
@@ -83,7 +90,11 @@ export async function runTests(root, files, runnerArgs, { concurrency = 1, write
       else if (status !== 0 || summary.fail > 0) failed.push(file);
     }
   };
-  await Promise.all(Array.from({ length: concurrency }, work));
+  const alone = files.filter((file) => readsClock(root, file));
+  const together = files.filter((file) => !alone.includes(file));
+  const env = concurrency > 1 ? { SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER: String(2 * concurrency) } : {};
+  await Promise.all(Array.from({ length: concurrency }, () => work(together, env)));
+  await work(alone, {});
   write(`\n[api tests] ${files.length} files: ${total.tests} tests, ${total.fail} failed, ${total.skipped} skipped\n`);
   for (const file of failed) write(`[api tests] FAILED ${file}\n`);
   return failed.length === 0;
