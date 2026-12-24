@@ -138,6 +138,9 @@ interface CandidateRow {
   release_bit_depth: number | null;
   release_sample_rate: number | null;
   release_availability: string | null;
+  matched_edition_id: number;
+  replay_gain: number | null;
+  peak: number | null;
 }
 
 /**
@@ -320,7 +323,10 @@ const ACQUISITION_CANDIDATE_SQL = `
         release_variant.bitrate AS release_bitrate,
         release_variant.bit_depth AS release_bit_depth,
         release_variant.sample_rate AS release_sample_rate,
-        release_variant.availability AS release_availability
+        release_variant.availability AS release_availability,
+        release_match.edition_id AS matched_edition_id,
+        member_item.replay_gain,
+        member_item.peak
       FROM candidate_source source_link
       JOIN Tracks target_track
         ON target_track.id = source_link.track_id
@@ -351,6 +357,22 @@ const ACQUISITION_CANDIDATE_SQL = `
       AND NOT (member_item.availability = 'needs_cookies' AND ? = 0)
       ORDER BY release_match.id, target_track.id, track_match.id, track_variant.id, release_variant.id
     `;
+
+/**
+ * Peak above loudness per provider release, for releases that state both. The
+ * gain is the album's; the peak is the highest of its tracks.
+ */
+function releaseDynamics(rows: readonly CandidateRow[]): Map<number, number> {
+  const loudness = new Map<number, { gain: number; peak: number }>();
+  for (const row of rows) {
+    if (row.replay_gain == null || !row.peak) continue;
+    const known = loudness.get(row.provider_edition_match_id);
+    if (!known) loudness.set(row.provider_edition_match_id, { gain: row.replay_gain, peak: row.peak });
+    else known.peak = Math.max(known.peak, row.peak);
+  }
+  const REFERENCE_LUFS = 18;
+  return new Map([...loudness].map(([id, { gain, peak }]) => [id, REFERENCE_LUFS + gain + 20 * Math.log10(peak)]));
+}
 
 function digestCandidateRows(rows: readonly CandidateRow[]): string {
   const candidateDigest = crypto.createHash("sha256");
@@ -495,6 +517,8 @@ export interface EvaluatedAcquisitionPlans {
   bestPlan: {
     explicit_content: PlanExplicitContent;
     quality_rank: number;
+    /** Peak above loudness of a single-source plan, in dB. */
+    dynamics_db: number | null;
   } | null;
   /** Whether any eligible plan satisfies curation viability (coverage * 2 > targetTrackCount). */
   viable: boolean;
@@ -645,6 +669,7 @@ export class AcquisitionPlanningService {
     // candidate for none of them. A duplicate listing of one track stays.
     const rows = dropSharedItemCandidates(loadedRows);
 
+    const dynamics = releaseDynamics(rows);
     const sourceById = new Map<number, AcquisitionSourceCandidate>();
     const matchById = new Map<string, AcquisitionSourceCandidate["trackMatches"][number]>();
     for (const row of rows) {
@@ -657,6 +682,8 @@ export class AcquisitionPlanningService {
           sourceTrackCount: row.source_track_count,
           albumDownloadSafe: row.relation === "exact",
           releaseExplicit: row.release_explicit == null ? null : Boolean(row.release_explicit),
+          isThisEdition: row.matched_edition_id === input.editionId,
+          dynamicsDb: dynamics.get(row.provider_edition_match_id) ?? null,
           trackMatches: [],
         };
         sourceById.set(row.provider_edition_match_id, source);
@@ -877,6 +904,7 @@ export class AcquisitionPlanningService {
         ? {
             explicit_content: top.explicitContent,
             quality_rank: planQualityRank(profile, top),
+            dynamics_db: top.composition === "single_source" ? sourceById.get(top.sourceIds[0])?.dynamicsDb ?? null : null,
           }
         : null,
       viable,

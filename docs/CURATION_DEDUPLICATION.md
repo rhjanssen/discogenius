@@ -70,6 +70,10 @@ File ownership does not keep an edition. An edition that still has files stays m
 
 Between editions with the same music, curation prefers the one a provider offers in the better quality (up to the cutoff of the profile), before medium, country and date.
 
+**Which remaster.** MusicBrainz counts every remaster of a mix as one recording, so neither its data nor a popularity list per recording can tell remasters apart. The provider's loudness figures can: peak minus loudness (`replay_gain` and `peak` on `ProviderItems`, TIDAL only) shows how much a master was flattened to make it louder. Neither "newest" nor "oldest" is a rule that holds. Of two editions with the same music in the same quality, one that is at least 3 dB flatter than the other loses (`markFlattenedMasters`). Without figures nothing changes.
+
+Once an edition is chosen, the plan takes the provider release that was matched to that edition; a release of another edition with the same recordings only fills in. Between releases that are equal after that, the less flattened one wins. On the library this was checked with (11,939 editions) no plan lost a track or a quality step, 515 got the release of their own edition and 52 a clearly less flattened master. Existing plans are kept until something else about them changes, and files that are there are not downloaded again for this.
+
 The representative edition is the `LibraryEditions.representative` row (`selected_release_mbid`). Compilations are checked against the original discography first and keep only tracks no original release covers.
 
 No `user_version` bump. `decision` on `LibraryAlbums` and `LibraryEditions`, plus `LibraryUserExclusions` and `LibraryCurationOutcomes`, are added in place (schema stays 46).

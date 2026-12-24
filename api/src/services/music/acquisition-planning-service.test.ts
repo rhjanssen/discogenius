@@ -559,6 +559,60 @@ test("a plan is rebuilt when its inputs change, and reused when they do not", as
   }
 });
 
+test("of two releases with the same music, the plan takes this edition's own, then the less flattened master", async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), "discogenius-acquisition-planning-"));
+  const db = new Database(path.join(folder, "test.db"));
+  try {
+    db.pragma("foreign_keys = ON");
+    await createActiveSchema(db);
+    seedStandardDeluxeFixture(db);
+    db.exec(`
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+        VALUES (2, 'release-b', 1, 'Album A', 'group-a', 'artist-a');
+      INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title, availability)
+        VALUES (30, 'tidal', 'release', 'earlier-master', 'Album A', 'available');
+      INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title, availability)
+        SELECT id + 200, 'tidal', 'track', 'earlier-' || id, title, 'available' FROM ProviderItems WHERE id BETWEEN 101 AND 104;
+      INSERT INTO ProviderEditionMembers (id, provider_edition_item_id, member_item_id, medium_position, position)
+        SELECT id + 6000, 30, member_item_id + 200, 1, position FROM ProviderEditionMembers WHERE provider_edition_item_id = 10;
+      INSERT INTO ProviderItemAudioVariants (id, provider_item_id, variant_key, quality_class, availability)
+        SELECT id + 6000, provider_item_id + 200, 'lossless', 'lossless', 'available' FROM ProviderItemAudioVariants WHERE provider_item_id BETWEEN 101 AND 104;
+      INSERT INTO ProviderEditionMatches (
+        id, provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version,
+        matched_track_count, source_track_count, target_track_count, source_coverage, target_coverage
+      ) VALUES (30, 30, 1, 'exact', 'accepted', 'automatic', 1, 'fixture', 1, 4, 4, 4, 1, 1);
+      INSERT INTO ProviderTrackMatches (
+        id, provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id,
+        recording_id, match_state, decision_source, confidence, method, matcher_version
+      ) SELECT id + 6000, provider_track_item_id + 200, provider_edition_member_id + 6000, 30, track_id,
+          recording_id, match_state, decision_source, confidence, method, matcher_version
+        FROM ProviderTrackMatches WHERE provider_edition_match_id = 10;
+      DELETE FROM ProviderEditionMatches WHERE id = 20;
+    `);
+    const setLoudness = db.prepare("UPDATE ProviderItems SET replay_gain = ?, peak = ? WHERE id BETWEEN ? AND ?");
+    const best = () => {
+      const { plans, bestPlan } = new AcquisitionPlanningService(db).evaluate({ libraryId: 1, editionId: 1, providerPriority: ["tidal"] });
+      return { sources: plans[0].sourceIds, dynamics: bestPlan!.dynamics_db };
+    };
+    assert.deepEqual(best(), { sources: [10], dynamics: null }, "without measurements nothing changes");
+
+    setLoudness.run(-10, 1, 101, 104);
+    setLoudness.run(-4, 1, 301, 304);
+    assert.deepEqual(best(), { sources: [30], dynamics: 14 });
+
+    // A quieter copy of the same flat master is not more dynamic.
+    setLoudness.run(-4, 0.5, 301, 304);
+    assert.deepEqual(best(), { sources: [10], dynamics: 8 });
+
+    setLoudness.run(-4, 1, 301, 304);
+    db.exec("UPDATE ProviderEditionMatches SET edition_id = 2 WHERE id = 30");
+    assert.deepEqual(best().sources, [10], "the release of another edition only fills in");
+  } finally {
+    db.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("replanMonitoredEditions restores a selected plan after rematch deleted it", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-replan-stranded-"));
   const db = new Database(path.join(folder, "test.db"));
