@@ -1181,7 +1181,7 @@ const AlbumPage = () => {
                 <Text>Tracks unavailable</Text>
               ) : (
                 <>
-                  <Text>{visibleTracks.length} Tracks</Text>
+                  <Text>{visibleTracks.length} {visibleTracks.length === 1 ? 'track' : 'tracks'}</Text>
                   <div className={styles.metadataSeparator} />
                   <Text>
                     {formatDurationSeconds(visibleTracks.reduce((acc, t) => acc + t.duration, 0))}

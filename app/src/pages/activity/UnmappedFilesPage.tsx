@@ -26,7 +26,7 @@ import {
   Delete24Filled
 } from "@fluentui/react-icons";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { DataGrid, type DataGridColumn } from '@/components/DataGrid';
+import { DataGrid, useDataGridCellStyles, type DataGridColumn } from '@/components/DataGrid';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { MediaTypeBadge } from '@/components/ui/MediaTypeBadge';
 import { EmptyState, ErrorState } from '@/components/ui/ContentState';
@@ -187,12 +187,6 @@ const useStyles = makeStyles({
         touchAction: 'pan-x pan-y',
         border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke1}`,
         boxShadow: tokens.shadow8,
-    },
-    tableGrid: {
-        width: '100%',
-        minWidth: '1080px',
-        maxWidth: 'none',
-        boxSizing: 'border-box',
     },
     rowIgnored: {
         opacity: 0.62,
@@ -584,6 +578,7 @@ function buildDisplayRows(files: UnmappedFile[], candidatesMap?: Record<number, 
 
 const UnmappedFiles = () => {
     const styles = useStyles();
+    const dgCell = useDataGridCellStyles();
     const { toast } = useToast();
     const queryClient = useQueryClient();
     const [showIgnored, setShowIgnored] = useState(false);
@@ -836,8 +831,7 @@ const UnmappedFiles = () => {
                     {getSortLabel('filename', 'Filename / Path')}
                 </button>
             ),
-            width: 'minmax(250px, 1.15fr)',
-            minWidth: 250,
+            width: 'minmax(0, 1.15fr)',
             wrap: true,
             className: styles.wrappingCell,
             render: (row) => (
@@ -846,6 +840,11 @@ const UnmappedFiles = () => {
                         <Text className={styles.fileTitle}>{row.title}</Text>
                     </div>
                     <Text className={styles.subtitle} title={row.subtitle}>{row.subtitle}</Text>
+                    <div className={dgCell.mobileMetaLine}>
+                        <Text className={styles.subtitle}>
+                            {(row.kind === 'group' ? [row.trackLabel] : [row.artistLabel, row.trackLabel]).join(' · ')}
+                        </Text>
+                    </div>
                     <div className={styles.tagRow}>
                         <MediaTypeBadge kind={getKindBadgeKind(row)} label={getKindBadgeLabel(row)} size="small" />
                         {row.ignored ? <Badge appearance="filled" size="small">Ignored</Badge> : null}
@@ -860,8 +859,8 @@ const UnmappedFiles = () => {
                     {getSortLabel('detected_artist', 'Identified')}
                 </button>
             ),
-            width: 'minmax(220px, 1fr)',
-            minWidth: 220,
+            width: 'minmax(0, 1fr)',
+            hideBelowWidth: 768,
             wrap: true,
             className: styles.wrappingCell,
             render: (row) => (
@@ -889,8 +888,8 @@ const UnmappedFiles = () => {
                 </button>
             ),
             // Fit common quality strings like "24-BIT 44.1KHZ FLAC" without truncation.
-            width: 'minmax(200px, max-content)',
-            minWidth: 200,
+            width: '200px',
+            hideBelowWidth: 1280,
             wrap: true,
             className: styles.wrappingCell,
             render: (row) => (
@@ -917,8 +916,8 @@ const UnmappedFiles = () => {
                     {getSortLabel('candidate', '#1 Candidate Guess')}
                 </button>
             ),
-            width: 'minmax(220px, 1.2fr)',
-            minWidth: 220,
+            width: 'minmax(0, 1.2fr)',
+            hideBelowWidth: 1024,
             wrap: true,
             className: styles.wrappingCell,
             render: (row) => {
@@ -969,13 +968,13 @@ const UnmappedFiles = () => {
         {
             key: 'actions',
             header: 'Actions',
-            width: '88px',
-            minWidth: 88,
+            width: '104px',
             align: 'right',
             className: mergeClasses(styles.wrappingCell, styles.actionCell),
             render: (row) => renderActionButtons(row),
         },
     ], [
+        dgCell.mobileMetaLine,
         getKindBadgeKind,
         getKindBadgeLabel,
         getSortLabel,
@@ -1112,7 +1111,6 @@ const UnmappedFiles = () => {
                         <DataGrid
                             columns={columns}
                             items={sortedRows}
-                            className={styles.tableGrid}
                             resizableColumns
                             columnResizeStorageKey="discogenius-unmapped-files-column-widths-v3"
                             getRowKey={(row) => row.id}

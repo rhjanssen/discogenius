@@ -89,8 +89,8 @@ export function MetadataSourceSettingsSection() {
                         </SettingsCard>
                         <SettingsCard>
                             <SettingsToggle
-                                title="Popular music on Discover"
-                                description="Loads new and popular music from ListenBrainz. Nothing about your library is sent."
+                                title="ListenBrainz"
+                                description="New and popular music on Discover, and sorting by popularity. ListenBrainz receives the MusicBrainz ids of the artists you follow and their albums."
                                 checked={metadataSettings?.enable_discovery !== false}
                                 onChange={(enable_discovery) => void updateMetadataSettings({ enable_discovery })}
                             />

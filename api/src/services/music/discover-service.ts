@@ -6,15 +6,13 @@ import type {
   PopularMusicContract,
 } from "../../contracts/discover.js";
 import { getConfigSection } from "../config/config.js";
-import { getDiscogeniusUserAgent } from "../config/user-agent.js";
+import { requestListenBrainz } from "../metadata/listenbrainz.js";
 import {
   albumCoverLocalUrl,
   imageContainerFromImagesColumn,
   mediaCoverProxyUrl,
 } from "../metadata/media-cover-service.js";
 
-const LISTENBRAINZ_API = "https://api.listenbrainz.org";
-const REQUEST_TIMEOUT_MS = 10_000;
 const FRESH_FOR_MS = 6 * 60 * 60 * 1000;
 const RETRY_AFTER_MS = 15 * 60 * 1000;
 const SECTION_SIZE = 40;
@@ -128,16 +126,10 @@ function toCatalogAlbums(rows: ListenBrainzAlbum[]): CatalogAlbum[] {
   return [...albums.values()];
 }
 
-async function requestListenBrainz<Payload>(path: string): Promise<Payload> {
-  const response = await fetch(`${LISTENBRAINZ_API}${path}`, {
-    headers: { Accept: "application/json", "User-Agent": getDiscogeniusUserAgent("discover") },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  if (!response.headers.get("content-type")?.includes("json")) throw new Error("the answer is a web page, not data");
-  const body = await response.json() as { payload?: Payload };
-  if (!body.payload) throw new Error("the answer has no payload");
-  return body.payload;
+async function readPayload<Payload>(path: string): Promise<Payload> {
+  const { payload } = await requestListenBrainz(path) as { payload?: Payload };
+  if (!payload) throw new Error("the answer has no payload");
+  return payload;
 }
 
 /**
@@ -174,7 +166,7 @@ function cachedList<Item>(name: string, load: () => Promise<Item[]>) {
 }
 
 const freshReleases = cachedList("fresh releases", async () => {
-  const { releases = [] } = await requestListenBrainz<{ releases?: ListenBrainzAlbum[] }>(
+  const { releases = [] } = await readPayload<{ releases?: ListenBrainzAlbum[] }>(
     `/1/explore/fresh-releases/?days=${FRESH_RELEASE_DAYS}&past=true&future=false&sort=release_date`,
   );
   const heard = (release: ListenBrainzAlbum) => release.listen_count ?? 0;
@@ -184,14 +176,14 @@ const freshReleases = cachedList("fresh releases", async () => {
 });
 
 const popularAlbums = cachedList("popular albums", async () => {
-  const { release_groups = [] } = await requestListenBrainz<{ release_groups?: ListenBrainzAlbum[] }>(
+  const { release_groups = [] } = await readPayload<{ release_groups?: ListenBrainzAlbum[] }>(
     `/1/stats/sitewide/release-groups?range=week&count=${SECTION_SIZE}`,
   );
   return toCatalogAlbums(release_groups);
 });
 
 const popularArtists = cachedList("popular artists", async () => {
-  const { artists = [] } = await requestListenBrainz<{ artists?: ListenBrainzArtist[] }>(
+  const { artists = [] } = await readPayload<{ artists?: ListenBrainzArtist[] }>(
     `/1/stats/sitewide/artists?range=week&count=${SECTION_SIZE}`,
   );
   return artists.flatMap(({ artist_mbid: mbid, artist_name: name }): CatalogArtist[] => (mbid && name ? [{ mbid, name }] : []));

@@ -11,7 +11,7 @@ import {
   getAcquisitionProviderPriority,
 } from "./acquisition-planning-service.js";
 import { LibraryCurationService, type CurationPass } from "./library-curation-service.js";
-import { refreshCataloguePopularity, refreshTrackLibraryPopularity } from "./track-library-index-service.js";
+import { refreshTrackLibraryPopularity } from "./track-library-index-service.js";
 import { curateArtistVideos } from "./video-curation-service.js";
 
 interface ArtistCurationIdentity {
@@ -149,7 +149,6 @@ export class CurationService {
         );
       }
       await refreshTrackLibraryPopularity(identityMbid);
-      await refreshCataloguePopularity(identityMbid);
       // Only tracks of monitored editions are ranked, and those were just chosen.
       await ArtistTopTrackService.rebuildForArtist(artistId, identityMbid, "curation:top-tracks");
     }

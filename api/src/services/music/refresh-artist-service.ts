@@ -1,3 +1,4 @@
+import { refreshListenerCounts } from "../metadata/listener-count-service.js";
 import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import pLimit from "p-limit";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
@@ -1373,6 +1374,7 @@ export class RefreshArtistService {
             }
         }
 
+        if (isNewArtist && artistMbid) await refreshListenerCounts(artistMbid);
         options.progress?.({ kind: "status", message: `refreshing biography for ${artistId}` });
         if (artistMbid !== VARIOUS_ARTISTS_MBID) await refreshArtistBiography(artistId, options);
         await yieldToEventLoop();
