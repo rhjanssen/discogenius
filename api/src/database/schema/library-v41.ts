@@ -385,16 +385,12 @@ export function createLibrarySchemaV41(db: Database.Database): void {
     -- bounded set of release groups looking up their LibraryAlbums rows.
     CREATE INDEX idx_library_albums_release_group
       ON LibraryAlbums(release_group_id);
-    CREATE INDEX idx_library_releases_library
-      ON LibraryEditions(library_id, edition_id);
     CREATE INDEX idx_library_release_scopes_artist
       ON LibraryEditionScopes(library_artist_id, scope_type, library_edition_id);
     CREATE INDEX idx_acquisition_plans_edition
       ON AcquisitionPlans(library_id, edition_id, rank);
     CREATE INDEX idx_acquisition_sources_plan
       ON AcquisitionPlanSources(plan_id, sort_order);
-    CREATE INDEX idx_acquisition_tracks_plan
-      ON AcquisitionPlanTracks(plan_id, track_id);
     CREATE INDEX idx_acquisition_tracks_source
       ON AcquisitionPlanTracks(source_id, track_id);
     CREATE INDEX idx_acquisition_tracks_match

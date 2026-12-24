@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.40.1] - Unreleased
+
+### Fixed
+
+- **Storing tracks, albums and files writes less.** Nine database indexes repeated another one, and every stored track wrote them all. They are removed once at the first start; on a large library they took 300 MB.
+
 ## [2.40.0] - 2026-12-24
 
 ### Added
