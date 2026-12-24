@@ -372,6 +372,11 @@ export interface ProviderTrack {
    */
   explicit?: boolean | null;
   /**
+   * `false` when the service lists the track but does not play it for this
+   * account's country. Such a track is no source, so another service can have it.
+   */
+  playable?: boolean;
+  /**
    * Artwork for album-tracklist entries that are music videos (Apple bundles
    * videos into deluxe editions). Optional for normal audio tracks — album
    * cover usually comes from `album.cover`.

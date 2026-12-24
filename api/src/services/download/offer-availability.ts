@@ -297,6 +297,8 @@ export async function probeOfferStreamability(target: OfferFailureTarget): Promi
       return info?.url ? "playable" : "unavailable";
     }
     if (!provider.getPlaybackInfo) return "inconclusive";
+    // Apple Music has a preview clip of a track that it does not play.
+    if ((await provider.getTrack(target.providerId)).playable === false) return "unavailable";
     const info = await provider.getPlaybackInfo(target.providerId);
     return playbackIsPlayable(info) ? "playable" : "unavailable";
   } catch (error) {
