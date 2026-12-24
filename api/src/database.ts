@@ -535,6 +535,7 @@ const RETIRED_INDEXES = [
   "idx_albums_library_release_date",
   "idx_commands_status", "idx_commands_name", "idx_commands_priority",
   "idx_commands_status_priority", "idx_commands_queue_order", "idx_commands_worker_id",
+  "idx_download_queue_command_id", "idx_provider_items_entity_title",
 ];
 
 /**
@@ -603,8 +604,9 @@ function ensureLibraryLookupIndexes(): void {
       ON LyricFiles(canonical_track_mbid);
     CREATE INDEX IF NOT EXISTS idx_library_videos_inline_track_fk
       ON LibraryVideos(inline_track_id);
-    CREATE INDEX IF NOT EXISTS idx_provider_items_entity_title
-      ON ProviderItems(entity_type, title COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS idx_provider_items_checked_artists
+      ON ProviderItems(title COLLATE NOCASE)
+      WHERE entity_type = 'artist' AND (checked_at IS NOT NULL OR availability != 'unknown');
     CREATE INDEX IF NOT EXISTS idx_track_files_artist_metadata
       ON TrackFiles(artist_metadata_id);
     CREATE INDEX IF NOT EXISTS idx_tracks_edition_recording

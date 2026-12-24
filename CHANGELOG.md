@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - **YouTube Music in the best quality your account has.** With a Premium account music now comes in at 256 kbps (Opus) instead of 128 kbps, in about half the time. The old way also failed on some songs with "Did not get any data blocks", and one such song failed the whole album. Music videos still come as H.264, which every player can show.
+- **System status and the download queue read far less from disk.** Status went through every artist a streaming service ever mentioned, and the first page of the queue through the whole queue. On a busy hard disk that took up to a minute. In a test with a copy of a large library: status from 8.7 to 0.01 seconds, the queue from 2.9 to 0.2.
 - **The queue and status keep answering while Discogenius looks up what "Remove unmonitored files" would remove.** On a large library on a hard disk that takes minutes, and in 2.36.0 the queue could wait up to 40 seconds for it.
 
 ## [2.36.0] - 2026-12-24
