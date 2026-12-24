@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **An artist refreshes when MusicBrainz moves a track you have.** Splitting one disc into two (Peter Gabriel, *o\i*) stopped the whole artist. The file now follows its recording to the new place. When that is not certain, only that edition waits.
 - **A failed download shows its real error.** When every track failed and part of the album was already there, the message said that tiddl had finished without files, also for a Deezer album.
 - **One image no longer makes the whole app "unhealthy".** The status page said that tasks wait, while an image that changed during its replacement stops nothing. It is now a warning, and the most common cause, a cover that an import had already moved into its album, no longer counts.
 
