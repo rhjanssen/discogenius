@@ -21,14 +21,22 @@ function walState(): { log: number; checkpointed: number } {
   return (db.pragma("wal_checkpoint(NOOP)") as Array<{ log: number; checkpointed: number }>)[0];
 }
 
-test("a write takes its place in line the moment it is asked for", async () => {
-  const { withGlobalSqliteWriteLock } = await import("../services/commands/worker/sqlite-write-lock.js");
+test("writes run in the order they were asked for", async () => {
   const order: string[] = [];
-  await Promise.all([
-    dbModule.withSqliteWriteGate(() => { order.push("asked first"); }, "test:first"),
-    withGlobalSqliteWriteLock(() => { order.push("asked second"); }, undefined, "test:second"),
-  ]);
-  assert.deepEqual(order, ["asked first", "asked second"]);
+  const expected: string[] = [];
+  for (let round = 0; round < 500; round += 1) {
+    const names = ["a", "b", "c", "d"].map((name) => `${round}${name}`);
+    expected.push(...names);
+    await Promise.all(names.map((name) => dbModule.withSqliteWriteGate(() => { order.push(name); }, "test:order")));
+  }
+  assert.deepEqual(order, expected);
+});
+
+test("asking for a write does not lock the caller out of its own next statement", async () => {
+  const later = dbModule.withSqliteWriteGate(() => {}, "test:later");
+  db.prepare("INSERT INTO hold_probe (value) VALUES ('direct')").run();
+  await later;
+  assert.equal(db.prepare("SELECT COUNT(*) FROM hold_probe WHERE value = 'direct'").pluck().get(), 1);
 });
 
 test("application commits never checkpoint; the maintenance thread copies the WAL back", async () => {

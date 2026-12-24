@@ -370,6 +370,9 @@ export async function withSqliteWriteGate<T>(
   /** Names this write section in the write-lock diagnostics. Always pass one. */
   label = "unlabelled",
 ): Promise<T> {
+  // A free lock is granted at once. The caller may still write something directly
+  // in this turn, and would then find the database locked by its own request.
+  await Promise.resolve();
   // Folder lock, then HDD permit, then this gate. enterWriteGate refuses the
   // gate while a permit is held.
   return enterWriteGate(() => withGlobalSqliteWriteLock(work, undefined, label));

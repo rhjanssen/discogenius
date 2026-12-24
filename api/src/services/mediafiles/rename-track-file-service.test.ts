@@ -1317,13 +1317,13 @@ test("relocateRelatedInlineVideosForImportedAudio is a no-op when layout is sepa
   assert.equal(fs.existsSync(fixture.inlineVideoPath), false);
 });
 
-test("relocateRelatedInlineVideosForImportedAudio does not move to inline when stereo RG is unmonitored", () => {
+test("relocateRelatedInlineVideosForImportedAudio does not move to inline when stereo RG is unmonitored", async () => {
   const config = configModule.readConfig();
   config.path.video_folder_layout = "inline";
   configModule.writeConfig(config);
 
   const fixture = seedInlineVideoTransferFixture({ stereoMonitored: false });
-  renameTrackFileServiceModule.RenameTrackFileService
+  await renameTrackFileServiceModule.RenameTrackFileService
     .relocateRelatedInlineVideosForImportedAudio([fixture.audioFileId]);
 
   assert.equal(fs.existsSync(fixture.inlineVideoPath), false);
