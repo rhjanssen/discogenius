@@ -14,6 +14,7 @@ import {
   parsePlaylistShelvesContract,
   type PlaylistContract,
   type PlaylistDetailContract,
+  type PlaylistDownloadMode,
   type PlaylistKey,
   type PlaylistShelvesContract,
 } from '@contracts/playlists';
@@ -1520,8 +1521,11 @@ class ApiClient {
     return parsePlaylistDetailContract(await this.request(`/v1${getPlaylistPath(key)}`));
   }
 
-  async followPlaylist(key: PlaylistKey): Promise<PlaylistDetailContract> {
-    return parsePlaylistDetailContract(await this.request(`/v1${getPlaylistPath(key)}`, { method: 'PUT' }));
+  async followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDownloadMode): Promise<PlaylistDetailContract> {
+    return parsePlaylistDetailContract(await this.request(`/v1${getPlaylistPath(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ downloadMode }),
+    }));
   }
 
   async unfollowPlaylist(key: PlaylistKey): Promise<void> {

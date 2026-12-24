@@ -3,6 +3,10 @@ import { expectArray, expectBoolean, expectNullableString, expectNumber, expectO
 export const PLAYLIST_CATEGORIES = ["playlist", "mix", "favorite-tracks"] as const;
 export type PlaylistCategory = typeof PLAYLIST_CATEGORIES[number];
 
+/** What happens to music that is new on a followed playlist: nothing, the track is downloaded, or its artist is monitored too. */
+export const PLAYLIST_DOWNLOAD_MODES = ["off", "tracks", "artists"] as const;
+export type PlaylistDownloadMode = typeof PLAYLIST_DOWNLOAD_MODES[number];
+
 /** `available`: in the catalogue, not wanted. `unknown`: not in the catalogue. */
 export const PLAYLIST_TRACK_STATES = ["downloaded", "wanted", "available", "unknown"] as const;
 export type PlaylistTrackState = typeof PLAYLIST_TRACK_STATES[number];
@@ -34,6 +38,7 @@ export interface PlaylistShelvesContract {
 
 export interface PlaylistTrackContract {
   position: number;
+  providerTrackId: string;
   title: string;
   artistName: string;
   /** The artist at the service; empty when the service does not say. */
@@ -51,6 +56,7 @@ export interface PlaylistDetailContract extends PlaylistContract {
   providerName: string;
   syncedAt: string | null;
   syncError: string | null;
+  downloadMode: PlaylistDownloadMode;
   tracks: PlaylistTrackContract[];
 }
 
@@ -93,11 +99,13 @@ export function parsePlaylistDetailContract(value: unknown): PlaylistDetailContr
     providerName: expectString(record.providerName, "playlist.providerName"),
     syncedAt: expectNullableString(record.syncedAt, "playlist.syncedAt") ?? null,
     syncError: expectNullableString(record.syncError, "playlist.syncError") ?? null,
+    downloadMode: expectOneOf(record.downloadMode, PLAYLIST_DOWNLOAD_MODES, "playlist.downloadMode"),
     tracks: expectArray(record.tracks, "playlist.tracks", (item, index) => {
       const label = `playlist.tracks[${index}]`;
       const row = expectRecord(item, label);
       return {
         position: expectNumber(row.position, `${label}.position`),
+        providerTrackId: expectString(row.providerTrackId, `${label}.providerTrackId`),
         title: expectString(row.title, `${label}.title`),
         artistName: expectString(row.artistName, `${label}.artistName`),
         providerArtistId: expectString(row.providerArtistId, `${label}.providerArtistId`),

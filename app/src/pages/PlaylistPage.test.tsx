@@ -10,13 +10,13 @@ import PlaylistPage from "./PlaylistPage";
 import PlaylistsPage from "./PlaylistsPage";
 
 const track = (position: number, title: string, extra: Partial<PlaylistTrackContract>): PlaylistTrackContract => ({
-  position, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
+  position, providerTrackId: `at-tidal-${position}`, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
   duration: 200, state: "unknown", ...extra,
 });
 
 const mix: PlaylistDetailContract = {
   provider: "tidal", category: "mix", listId: "mix:a/b", title: "My mix", image: null, trackCount: 4, followed: false,
-  providerName: "TIDAL", syncedAt: null, syncError: null,
+  providerName: "TIDAL", syncedAt: null, syncError: null, downloadMode: "off",
   tracks: [
     track(1, "Owned", { state: "downloaded", albumMbid: "album-1", trackMbid: "track-1" }),
     track(2, "Known", { state: "available", albumMbid: "album-2", trackMbid: "track-2" }),
@@ -72,7 +72,7 @@ it("downloads a known track, and adds the artist of an unknown one", async () =>
   expect(screen.queryByRole("button", { name: "Monitor Bastille" }), "you follow this artist already").toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Download Known" }));
   await waitFor(() => expect(addToQueue).toHaveBeenCalledWith(null, "track", null, expect.objectContaining({
-    releaseGroupMbid: "album-2", canonicalTrackMbid: "track-2",
+    releaseGroupMbid: "album-2", canonicalTrackMbid: "track-2", listedAs: { provider: "tidal", providerTrackId: "at-tidal-2" },
   })));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Download Known" })).toBeNull());
 
@@ -92,5 +92,20 @@ it("follows a playlist and offers a refresh afterwards", async () => {
   open(getPlaylistPath(mix));
   fireEvent.click(await screen.findByRole("button", { name: "Follow" }));
   expect(await screen.findByRole("button", { name: "Refresh" })).toBeInTheDocument();
-  expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" });
+  expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, undefined);
+});
+
+it("lets you choose what happens to new tracks of a followed playlist", async () => {
+  const followed = { ...mix, followed: true };
+  const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(followed);
+  const followPlaylist = vi.spyOn(api, "followPlaylist").mockImplementation(async () => {
+    getPlaylist.mockResolvedValue({ ...followed, downloadMode: "artists" });
+    return { ...followed, downloadMode: "artists" };
+  });
+  open(getPlaylistPath(mix));
+  fireEvent.click(await screen.findByRole("button", { name: "Auto-download off" }));
+  expect(await screen.findByRole("menuitemradio", { name: "Do not download" })).toBeChecked();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Download tracks and monitor new artists" }));
+  await waitFor(() => expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, "artists"));
+  expect(await screen.findByRole("button", { name: "Auto-download on" })).toBeInTheDocument();
 });
