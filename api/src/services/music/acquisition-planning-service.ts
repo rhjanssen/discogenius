@@ -14,6 +14,8 @@ import {
   planQualityRank,
 } from "./acquisition-plan-optimizer.js";
 import { AcquisitionPlanRepository } from "./acquisition-plan-repository.js";
+import { durationsCompatible } from "./coverage-identity.js";
+import { loadCoverageUnitsForRecordings } from "./coverage-identity-repository.js";
 import { resourceAcquisitionPlanKey, persistedResourceAcquisitionPlanKey } from "./acquisition-plan-identity.js";
 import {
   editionMixFormatWithRecordings,
@@ -36,8 +38,9 @@ import {
  *    provider item the stored matches offer for more than one canonical track
  *    is a candidate for none of them. A duplicate listing of one track stays.
  *    One provider item is still assigned to at most one track.
+ * 4: a track without a source may use that of an equal recording.
  */
-export const ACQUISITION_PLANNER_VERSION = 3;
+export const ACQUISITION_PLANNER_VERSION = 4;
 
 const QUALITY_VALUES = new Set<NormalizedAudioQuality>([
   "lossy",
@@ -177,12 +180,142 @@ export function eligiblePlansForEdition<
     && planEligibleForMixFormat(plan.qualityTier, mixFormat));
 }
 
-function loadAcquisitionCandidateRows(db: Database.Database, editionId: number): CandidateRow[] {
+function loadAcquisitionCandidateRows(
+  db: Database.Database, editionId: number, options: { fillHoles?: boolean } = {},
+): CandidateRow[] {
   const ytCookies = isYouTubeCookiesConfigured() ? 1 : 0;
-  return db.prepare(ACQUISITION_CANDIDATE_SQL).all(editionId, editionId, ytCookies, ytCookies) as CandidateRow[];
+  const rows = db.prepare(EDITION_CANDIDATE_SQL).all(editionId, editionId, ytCookies, ytCookies) as CandidateRow[];
+  if (rows.length === 0 || options.fillHoles === false) return rows;
+  const pairs = equalRecordingSources(db, editionId, new Set(rows.map((row) => row.track_id)));
+  if (pairs.length === 0) return rows;
+  const usedItems = new Set(rows.map((row) => row.provider_item_id));
+  const equal = db.prepare(EQUAL_RECORDING_CANDIDATE_SQL).all(JSON.stringify(pairs), ytCookies, ytCookies) as CandidateRow[];
+  return [...rows, ...equal.filter((row) => !usedItems.has(row.provider_item_id))];
 }
 
-const ACQUISITION_CANDIDATE_SQL = `
+/** The ways services and MusicBrainz write one title; the index ignores case. */
+function titleSpellings(title: string): string[] {
+  const straight = title.replace(/[\u2018\u2019]/g, "'").replace(/[\u2010\u2011]/g, "-");
+  const spellings = [title, straight, straight.replace(/'/g, "\u2019")];
+  return [...new Set(spellings.flatMap((spelling) => [
+    spelling,
+    spelling.replace(/\(([^()]*)\)$/, "[$1]"),
+    spelling.replace(/\[([^[\]]*)\]$/, "($1)"),
+  ]))];
+}
+
+/**
+ * MusicBrainz can hold one performance as two recordings, and a service is
+ * matched to only one of them. For the tracks of this edition that have no
+ * source: the matches of the recordings that are surely the same music.
+ */
+function equalRecordingSources(
+  db: Database.Database,
+  editionId: number,
+  tracksWithSource: ReadonlySet<number>,
+): Array<[trackId: number, providerTrackMatchId: number]> {
+  const targets = (db.prepare(`
+    SELECT track.id AS track_id, track.length_ms, recording.id AS recording_id, recording.title, recording.artist_mbid
+    FROM Tracks track
+    JOIN Recordings recording ON recording.id = track.recording_id AND recording.is_video = 0
+    WHERE track.album_edition_id = ?
+  `).all(editionId) as Array<{
+    track_id: number; length_ms: number | null; recording_id: number; title: string; artist_mbid: string;
+  }>).filter((target) => !tracksWithSource.has(target.track_id));
+  const matchesOfSiblings = db.prepare(`
+    SELECT sibling.id AS recording_id, track_match.id AS match_id, item.duration_ms
+    FROM Recordings sibling
+    JOIN ProviderTrackMatches track_match ON track_match.recording_id = sibling.id AND track_match.match_state = 'accepted'
+    JOIN ProviderItems item ON item.id = track_match.provider_track_item_id
+    WHERE sibling.artist_mbid = ? AND sibling.is_video = 0
+      AND sibling.title COLLATE NOCASE IN (SELECT value FROM json_each(?))
+      AND sibling.id <> ?
+  `);
+  const pairs = targets.flatMap((target) => (matchesOfSiblings.all(
+    target.artist_mbid, JSON.stringify(titleSpellings(target.title)), target.recording_id,
+  ) as Array<{ recording_id: number; match_id: number; duration_ms: number | null }>)
+    .filter((match) => durationsCompatible(target.length_ms, match.duration_ms))
+    .map((match) => ({ target, match })));
+  if (pairs.length === 0) return [];
+  const { unitByRecording } = loadCoverageUnitsForRecordings(
+    db, pairs.flatMap(({ target, match }) => [target.recording_id, match.recording_id]), { unsureIsDifferent: true },
+  );
+  return pairs
+    .filter(({ target, match }) => unitByRecording.get(match.recording_id) === unitByRecording.get(target.recording_id))
+    .map(({ target, match }): [number, number] => [target.track_id, match.match_id]);
+}
+
+const CANDIDATE_ROW_SQL = `
+      SELECT
+        release_item.provider,
+        release_match.id AS provider_edition_match_id,
+        release_match.relation,
+        release_match.source_track_count,
+        release_item.explicit AS release_explicit,
+        member.id AS provider_edition_member_id,
+        member.member_item_id AS provider_item_id,
+        track_match.id AS provider_track_match_id,
+        track_match.matcher_version AS matcher_version,
+        track_match.decision_source AS decision_source,
+        target_track.id AS track_id,
+        member_item.explicit AS track_explicit,
+        track_variant.id AS track_variant_id,
+        COALESCE(track_variant.delivered_quality_class, track_variant.quality_class) AS track_quality,
+        track_variant.codec AS track_codec,
+        track_variant.bitrate AS track_bitrate,
+        track_variant.bit_depth AS track_bit_depth,
+        track_variant.sample_rate AS track_sample_rate,
+        track_variant.availability AS track_availability,
+        release_variant.id AS release_variant_id,
+        COALESCE(release_variant.delivered_quality_class, release_variant.quality_class) AS release_quality,
+        release_variant.codec AS release_codec,
+        release_variant.bitrate AS release_bitrate,
+        release_variant.bit_depth AS release_bit_depth,
+        release_variant.sample_rate AS release_sample_rate,
+        release_variant.availability AS release_availability,
+        release_match.edition_id AS matched_edition_id,
+        member_item.replay_gain,
+        member_item.peak
+      FROM candidate_source source_link
+      JOIN Tracks target_track
+        ON target_track.id = source_link.track_id
+      JOIN ProviderTrackMatches track_match
+        ON track_match.id = source_link.provider_track_match_id
+      JOIN ProviderEditionMatches release_match
+        ON release_match.id = track_match.provider_edition_match_id
+       AND release_match.match_state = 'accepted'
+      JOIN ProviderItems release_item
+        ON release_item.id = release_match.provider_edition_item_id
+      JOIN ProviderEditionMembers member
+        ON member.id = track_match.provider_edition_member_id
+      JOIN ProviderItems member_item
+        ON member_item.id = member.member_item_id
+      LEFT JOIN ProviderItemAudioVariants track_variant
+        ON track_variant.provider_item_id = member.member_item_id
+      LEFT JOIN ProviderItemAudioVariants release_variant
+        ON release_variant.provider_item_id = release_match.provider_edition_item_id
+      WHERE release_item.availability NOT IN (
+          'unavailable', 'no_longer_available', 'geography_restricted',
+          'entitlement_restricted', 'explicit_policy_ineligible', 'quality_unavailable'
+        )
+      AND NOT (release_item.availability = 'needs_cookies' AND ? = 0)
+      AND member_item.availability NOT IN (
+          'unavailable', 'no_longer_available', 'geography_restricted',
+          'entitlement_restricted', 'explicit_policy_ineligible', 'quality_unavailable'
+        )
+      AND NOT (member_item.availability = 'needs_cookies' AND ? = 0)
+      ORDER BY release_match.id, target_track.id, track_match.id, track_variant.id, release_variant.id
+    `;
+
+/** Bound to `[track, provider track match]` pairs. */
+const EQUAL_RECORDING_CANDIDATE_SQL = `
+      WITH candidate_source AS MATERIALIZED (
+        SELECT CAST(pair.value ->> 0 AS INTEGER) AS track_id, CAST(pair.value ->> 1 AS INTEGER) AS provider_track_match_id
+        FROM json_each(?) pair
+      )
+    ` + CANDIDATE_ROW_SQL;
+
+const EDITION_CANDIDATE_SQL = `
       -- Which provider tracks may source this Edition's Tracks.
       --
       -- Anchored on the target Edition's Recordings, not on provider albums
@@ -193,7 +326,7 @@ const ACQUISITION_CANDIDATE_SQL = `
       -- or two provider albums jointly cover a canonical Edition neither of
       -- them matches.
       --
-      -- Two tiers of positive evidence, deliberately no more. Anything weaker
+      -- Two tiers of positive evidence here. Anything weaker
       -- (bare title, title+duration) is NOT evidence of the same performance,
       -- and this decides what audio gets written to the user's library, so it
       -- fails closed.
@@ -297,66 +430,7 @@ const ACQUISITION_CANDIDATE_SQL = `
           ON sibling.provider = anchor.provider
          AND sibling.isrc = anchor.isrc
       )
-      SELECT
-        release_item.provider,
-        release_match.id AS provider_edition_match_id,
-        release_match.relation,
-        release_match.source_track_count,
-        release_item.explicit AS release_explicit,
-        member.id AS provider_edition_member_id,
-        member.member_item_id AS provider_item_id,
-        track_match.id AS provider_track_match_id,
-        track_match.matcher_version AS matcher_version,
-        track_match.decision_source AS decision_source,
-        target_track.id AS track_id,
-        member_item.explicit AS track_explicit,
-        track_variant.id AS track_variant_id,
-        COALESCE(track_variant.delivered_quality_class, track_variant.quality_class) AS track_quality,
-        track_variant.codec AS track_codec,
-        track_variant.bitrate AS track_bitrate,
-        track_variant.bit_depth AS track_bit_depth,
-        track_variant.sample_rate AS track_sample_rate,
-        track_variant.availability AS track_availability,
-        release_variant.id AS release_variant_id,
-        COALESCE(release_variant.delivered_quality_class, release_variant.quality_class) AS release_quality,
-        release_variant.codec AS release_codec,
-        release_variant.bitrate AS release_bitrate,
-        release_variant.bit_depth AS release_bit_depth,
-        release_variant.sample_rate AS release_sample_rate,
-        release_variant.availability AS release_availability,
-        release_match.edition_id AS matched_edition_id,
-        member_item.replay_gain,
-        member_item.peak
-      FROM candidate_source source_link
-      JOIN Tracks target_track
-        ON target_track.id = source_link.track_id
-      JOIN ProviderTrackMatches track_match
-        ON track_match.id = source_link.provider_track_match_id
-      JOIN ProviderEditionMatches release_match
-        ON release_match.id = track_match.provider_edition_match_id
-       AND release_match.match_state = 'accepted'
-      JOIN ProviderItems release_item
-        ON release_item.id = release_match.provider_edition_item_id
-      JOIN ProviderEditionMembers member
-        ON member.id = track_match.provider_edition_member_id
-      JOIN ProviderItems member_item
-        ON member_item.id = member.member_item_id
-      LEFT JOIN ProviderItemAudioVariants track_variant
-        ON track_variant.provider_item_id = member.member_item_id
-      LEFT JOIN ProviderItemAudioVariants release_variant
-        ON release_variant.provider_item_id = release_match.provider_edition_item_id
-      WHERE release_item.availability NOT IN (
-          'unavailable', 'no_longer_available', 'geography_restricted',
-          'entitlement_restricted', 'explicit_policy_ineligible', 'quality_unavailable'
-        )
-      AND NOT (release_item.availability = 'needs_cookies' AND ? = 0)
-      AND member_item.availability NOT IN (
-          'unavailable', 'no_longer_available', 'geography_restricted',
-          'entitlement_restricted', 'explicit_policy_ineligible', 'quality_unavailable'
-        )
-      AND NOT (member_item.availability = 'needs_cookies' AND ? = 0)
-      ORDER BY release_match.id, target_track.id, track_match.id, track_variant.id, release_variant.id
-    `;
+    ` + CANDIDATE_ROW_SQL;
 
 /**
  * Peak above loudness per provider release, for releases that state both. The
@@ -631,6 +705,7 @@ export class AcquisitionPlanningService {
     editionId: number;
     providerPriority: readonly string[];
     preferredProviderEditionMatchId?: number;
+    fillHoles?: boolean;
     context: PlanningContextRow;
   }) {
     const trackRows = this.db.prepare(`
@@ -662,7 +737,7 @@ export class AcquisitionPlanningService {
     const loadedRows = orderedTrackIds.length === 0
       ? []
       : planTimer.phase(`plan:candidate-sql[ed${input.editionId}]`, () =>
-          loadAcquisitionCandidateRows(this.db, input.editionId));
+          loadAcquisitionCandidateRows(this.db, input.editionId, input));
     // Matcher version is a cache stamp, not a veto. A bump must not empty the
     // candidate set. The shared-item rule is applied to the stored rows: one
     // automatic provider item offered for more than one canonical track is a
@@ -840,6 +915,8 @@ export class AcquisitionPlanningService {
     providerPriority: readonly string[];
     preferredProviderEditionMatchId?: number;
     exclusiveSource?: boolean;
+    /** False leaves out tracks taken from an equal recording: they complete an edition, they are no reason to choose it. */
+    fillHoles?: boolean;
   }): EvaluatedAcquisitionPlans {
     const context = this.loadPlanningContext(input.libraryId, input.editionId);
     const {

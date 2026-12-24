@@ -12,6 +12,7 @@ after(() => closeActiveSchemaDb(activeDbModule, activeTempDir));
 const { buildAcquisitionDownloadCommand } = await import("./acquisition-plan-executor.js");
 const { evaluateAcquisitionDownload } = await import("./acquisition-download-command.js");
 const { resolveEnabledAudioLibraryTarget } = await import("./acquisition-download-command.js");
+const { LibraryCurationService } = await import("./library-curation-service.js");
 const { AcquisitionPlanningService, listStrandedMonitoredEditions, replanMonitoredEditions } = await import("./acquisition-planning-service.js");
 
 function seedStandardDeluxeFixture(db: Database.Database): number {
@@ -451,6 +452,52 @@ test("a sibling edition's provider tracks source this one when they share an ISR
     db.close();
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("a track without a source uses the same performance under another recording, and only that", async () => {
+  const sourcesOf = async (sibling: { lengthMs?: number; fileMs?: number; comment?: string }) => {
+    const { lengthMs = 200_500, fileMs = 200_500, comment = "" } = sibling;
+    const folder = mkdtempSync(path.join(tmpdir(), "discogenius-equal-recording-"));
+    const db = new Database(path.join(folder, "test.db"));
+    try {
+      db.pragma("foreign_keys = ON");
+      await createActiveSchema(db);
+      seedSplitRecordingIsrcFixture(db);
+      // The service was matched to the recording on "Greatest Hits" only.
+      db.exec(`
+        INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (2, 'group-b', 1, 'Greatest Hits', 'artist-a');
+        UPDATE AlbumEditions SET release_group_id = 2 WHERE id = 2;
+        UPDATE ProviderItems SET isrc = NULL;
+        DELETE FROM ProviderTrackMatches WHERE id = 5002;
+        UPDATE Recordings SET artist_mbid = 'artist-a';
+        UPDATE Recordings SET title = 'Let’s Go (Live)', length_ms = 200000 WHERE id = 2;
+        UPDATE Recordings SET title = 'Let''s go [live]', length_ms = ${lengthMs} WHERE id = 12;
+        UPDATE Recordings SET disambiguation = '${comment}' WHERE id = 2;
+        UPDATE Tracks SET length_ms = 200000 WHERE id = 2;
+        UPDATE ProviderItems SET duration_ms = ${fileMs} WHERE id = 202;
+      `);
+      const input = { libraryId: 1, providerPriority: ["tidal"] };
+      const curated = new LibraryCurationService(db).evaluateCandidatePlans({ ...input, editionIds: [1] }).get(1);
+      assert.equal(curated?.viable, false, "a filled hole is no reason to choose an edition");
+      const planId = new AcquisitionPlanningService(db).compute({ ...input, editionId: 1, plannerVersion: 1 });
+      return db.prepare(`
+        SELECT plan_track.track_id, source.provider_edition_match_id AS source
+        FROM AcquisitionPlanTracks plan_track
+        JOIN AcquisitionPlanSources source ON source.id = plan_track.source_id
+        WHERE plan_track.plan_id = ?
+        ORDER BY plan_track.track_id
+      `).all(planId);
+    } finally {
+      db.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  };
+
+  assert.deepEqual(await sourcesOf({}), [{ track_id: 1, source: 10 }, { track_id: 2, source: 20 }]);
+  const unfilled = [{ track_id: 1, source: 10 }];
+  assert.deepEqual(await sourcesOf({ lengthMs: 290_000 }), unfilled, "another performance of the song");
+  assert.deepEqual(await sourcesOf({ fileMs: 230_000 }), unfilled, "the service has a longer version");
+  assert.deepEqual(await sourcesOf({ comment: "mono" }), unfilled, "the service does not say that it is mono");
 });
 
 test("a shared ISRC outside the release group is not a source", async () => {
