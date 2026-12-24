@@ -44,6 +44,7 @@ function stubYouTubeProvider(options: {
         videos: [],
       };
     },
+    getArtistAlbums: async () => [{ providerId: "MPREb_1", title: "Bad Blood", artist: { providerId: YOUTUBE_CHANNEL, name: "Bastille" } }],
     getArtistVideos: async (id) => {
       videoFetches.push(String(id));
       if (options.emptyChannels?.includes(String(id))) return [];
@@ -81,6 +82,7 @@ after(() => {
 });
 
 test("YouTube catalog ingest upserts youtube_video_id with the download plugin disabled", async () => {
+  dbModule.db.prepare("INSERT OR IGNORE INTO Albums (mbid, artist_mbid, title) VALUES ('2b1fa5cc-8a68-4a3f-9d6a-0a9c2ab0d001', ?, 'Bad Blood')").run(ARTIST_MBID);
   const videoFetches: string[] = [];
   const searchCalls: string[] = [];
   const count = await catalog.syncYouTubeVideoCatalogForArtist("artist-1", ARTIST_MBID, {
@@ -175,6 +177,7 @@ test("sparse provider videos inherit a unique nearby YouTube cut identity", asyn
         duration: 212,
       }],
     }),
+    getArtistAlbums: async () => [],
     getArtistVideos: async () => [],
     getVideo: async (id) => ({
       providerId: String(id),
@@ -260,6 +263,7 @@ test("detailed YouTube facts merge a stale catalog summary with its provider twi
         duration: 206,
       }],
     }),
+    getArtistAlbums: async () => [],
     getArtistVideos: async () => [],
     getVideo: async () => ({
       providerId: "X1VzzNbfPaM",
@@ -332,6 +336,7 @@ test("sparse video resolution does not starve rows after the former 40-video cei
         }] : [],
       };
     },
+    getArtistAlbums: async () => [],
     getArtistVideos: async () => [],
     getVideo: async (id) => ({
       providerId: String(id),
@@ -390,6 +395,7 @@ test("sparse video resolution rejects a same-title cover from another artist", a
         duration: 232,
       }],
     }),
+    getArtistAlbums: async () => [],
     getArtistVideos: async () => [],
     getVideo: async () => {
       detailFetches += 1;
@@ -446,6 +452,7 @@ test("one YouTube identity cannot be assigned to two sparse provider shells", as
         duration: 180,
       }],
     }),
+    getArtistAlbums: async () => [],
     getArtistVideos: async () => [],
     getVideo: async () => ({
       providerId: "one-catalog-video",
@@ -481,6 +488,7 @@ test("missing ytmusicapi is non-fatal and does not invent recordings", async () 
       id: "youtube-music",
       name: "YouTube Music",
       search: async () => ({ artists: [], albums: [], tracks: [], videos: [] }),
+      getArtistAlbums: async () => [],
       getArtistVideos: async () => {
         fetched = true;
         return [];
