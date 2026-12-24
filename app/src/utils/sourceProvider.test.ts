@@ -10,7 +10,6 @@ describe("sourceProvider utilities", () => {
     expect(formatSourceProviderLabel("tidal")).toBe("TIDAL");
     expect(formatSourceProviderLabel("apple_music")).toBe("Apple Music");
     expect(formatSourceProviderLabel("apple-music")).toBe("Apple Music");
-    expect(formatSourceProviderLabel("amazon")).toBe("Amazon Music");
     expect(formatSourceProviderLabel("youtube_music")).toBe("YouTube");
     expect(formatSourceProviderLabel("deezer")).toBe("Deezer");
     expect(formatSourceProviderLabel("external")).toBe("External import");

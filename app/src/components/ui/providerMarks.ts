@@ -5,9 +5,9 @@
 // persist. Flag another provider `monochrome: true` if its asset is single-tone.
 
 // `badgeFill: true` marks logos that carry their own coloured background
-// (Apple's red squircle, Spotify's green disc, YouTube Music's red disc):
+// (Apple's red squircle, YouTube Music's red disc):
 // inside a circular provider badge they should fill the whole circle instead
-// of floating as a small glyph. Glyph-style marks (TIDAL, Deezer, Amazon)
+// of floating as a small glyph. Glyph-style marks (TIDAL, Deezer)
 // stay centred on the badge surface at glyph size.
 export type ProviderMarkAsset = { src: string; monochrome: boolean; badgeFill?: boolean };
 
@@ -16,10 +16,6 @@ const PROVIDER_MARKS: Record<string, ProviderMarkAsset> = {
     apple: { src: "/assets/images/apple_music_icon.svg", monochrome: false, badgeFill: true },
     apple_music: { src: "/assets/images/apple_music_icon.svg", monochrome: false, badgeFill: true },
     "apple-music": { src: "/assets/images/apple_music_icon.svg", monochrome: false, badgeFill: true },
-    amazon: { src: "/assets/images/amazon_icon.svg", monochrome: false },
-    amazon_music: { src: "/assets/images/amazon_icon.svg", monochrome: false },
-    "amazon-music": { src: "/assets/images/amazon_icon.svg", monochrome: false },
-    spotify: { src: "/assets/images/spotify_icon.svg", monochrome: false, badgeFill: true },
     youtube: { src: "/assets/images/youtube_icon.svg", monochrome: false, badgeFill: true },
     youtube_music: { src: "/assets/images/youtube_icon.svg", monochrome: false, badgeFill: true },
     "youtube-music": { src: "/assets/images/youtube_icon.svg", monochrome: false, badgeFill: true },
@@ -29,7 +25,6 @@ const PROVIDER_MARKS: Record<string, ProviderMarkAsset> = {
 
 export function providerKey(provider?: string | null): string {
     let key = String(provider || "").trim().toLowerCase();
-    if (key === "amazon_music" || key === "amazon-music") key = "amazon";
     if (key === "apple_music" || key === "apple-music") key = "apple";
     if (key === "youtube_music" || key === "youtube-music") key = "youtube";
     return key;
@@ -52,8 +47,6 @@ function isProviderLinkHost(provider: string | null | undefined, hostname: strin
 
     if (key === "tidal") return isDomain("tidal.com");
     if (key === "apple") return isDomain("music.apple.com");
-    if (key === "amazon") return isDomain("amazon.com");
-    if (key === "spotify") return isDomain("spotify.com");
     if (key === "youtube") return isDomain("youtube.com") || host === "youtu.be";
     if (key === "deezer") return isDomain("deezer.com");
     if (key === "soundcloud") return isDomain("soundcloud.com");
@@ -101,10 +94,6 @@ export function providerAlbumUrl(
     const key = providerKey(provider);
     if (key === "tidal") return `https://tidal.com/browse/album/${encodeURIComponent(id)}`;
     if (key.startsWith("apple")) return `https://geo.music.apple.com/album/${encodeURIComponent(id)}`;
-    if (key === "amazon-music" || key === "amazon_music" || key === "amazon") {
-        return `https://music.amazon.com/albums/${encodeURIComponent(id)}`;
-    }
-    if (key === "spotify") return `https://open.spotify.com/album/${encodeURIComponent(id)}`;
     if (key === "youtube-music" || key === "youtube_music" || key === "youtube") {
         return /^(?:OLAK5uy_|PL|RD)/u.test(id)
             ? `https://music.youtube.com/playlist?list=${encodeURIComponent(id)}`
@@ -131,10 +120,6 @@ export function providerTrackUrl(
     const key = providerKey(provider);
     if (key === "tidal") return `https://tidal.com/browse/track/${encodeURIComponent(id)}`;
     if (key.startsWith("apple")) return `https://geo.music.apple.com/song/${encodeURIComponent(id)}`;
-    if (key === "amazon-music" || key === "amazon_music" || key === "amazon") {
-        return `https://music.amazon.com/tracks/${encodeURIComponent(id)}`;
-    }
-    if (key === "spotify") return `https://open.spotify.com/track/${encodeURIComponent(id)}`;
     if (key === "youtube-music" || key === "youtube_music" || key === "youtube") {
         return `https://music.youtube.com/watch?v=${encodeURIComponent(id)}`;
     }

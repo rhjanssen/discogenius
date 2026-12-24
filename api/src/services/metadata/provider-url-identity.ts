@@ -47,14 +47,6 @@ function fromHostPath(hostname: string, pathname: string): ProviderResourceIdent
     }
   }
 
-  if (host === "open.spotify.com" || host === "play.spotify.com") {
-    const type = parts[0] as ProviderResourceType | undefined;
-    const id = cleanId(parts[1]);
-    if ((type === "artist" || type === "album" || type === "track") && id) {
-      return { provider: "spotify", type, id };
-    }
-  }
-
   if (host === "soundcloud.com") {
     const id = cleanId(parts.join("/"));
     if (id) {

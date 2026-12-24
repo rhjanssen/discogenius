@@ -1,10 +1,8 @@
 import type { StreamingProvider } from "./types.js";
 import { tidalStreamingProvider } from "../services/providers/tidal/tidal-provider.js";
 import { appleMusicStreamingProvider } from "../services/providers/apple-music/apple-music-provider.js";
-import { amazonMusicStreamingProvider } from "../services/providers/amazon-music/amazon-music-provider.js";
 import { deezerStreamingProvider } from "../services/providers/deezer/deezer-provider.js";
 import { soundcloudStreamingProvider } from "../services/providers/soundcloud/soundcloud-provider.js";
-import { spotifyStreamingProvider } from "../services/providers/spotify/spotify-provider.js";
 import { youtubeMusicStreamingProvider } from "../services/providers/youtube-music/youtube-music-provider.js";
 import { Config } from "../services/config/config.js";
 
@@ -26,15 +24,13 @@ class StreamingProviderManager {
     // `streaming.provider_priority` is unset (first = most preferred).
     // Saved user order in config overrides this.
     // SoundCloud sits after Deezer (another lossy/catalog-friendly source) and
-    // before YouTube Music / Amazon / Spotify so experimental SC offers do not
+    // before YouTube Music so experimental SC offers do not
     // outrank the primary storefronts by default.
     this.registerStreamingProvider(tidalStreamingProvider);
     this.registerStreamingProvider(appleMusicStreamingProvider);
     this.registerStreamingProvider(deezerStreamingProvider);
     this.registerStreamingProvider(soundcloudStreamingProvider);
     this.registerStreamingProvider(youtubeMusicStreamingProvider);
-    this.registerStreamingProvider(amazonMusicStreamingProvider);
-    this.registerStreamingProvider(spotifyStreamingProvider);
   }
 
   registerStreamingProvider(provider: StreamingProvider): void {
@@ -152,8 +148,6 @@ class StreamingProviderManager {
       applemusic: "apple-music",
       youtube: "youtube-music",
       youtubemusic: "youtube-music",
-      amazon: "amazon-music",
-      amazonmusic: "amazon-music",
       sc: "soundcloud",
     };
     const resolvedId = aliases[lower] || lower;

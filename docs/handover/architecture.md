@@ -104,7 +104,7 @@ gate. Release the permit before taking the gate. Never nest folder locks.
     (`services/music/artist-pipeline-service.ts`) sequences intake: metadata, provider
     matching, scan, sidecars, curation, download queueing.
 - **Providers (availability and downloads).** `api/src/services/providers/<id>/` for
-  `tidal`, `apple-music`, `amazon-music`, `deezer`, `spotify`, `youtube-music` and
+  `tidal`, `apple-music`, `deezer`, `youtube-music` and
   `soundcloud`.
   - The contract is `StreamingProvider` in `services/providers/streaming-provider.ts:112`,
     with `ProviderCapabilities`/`ProviderManifest` at `:5`/`:44`.

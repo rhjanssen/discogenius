@@ -256,14 +256,6 @@ const useStyles = makeStyles({
     textAlign: 'left',
     color: tokens.colorNeutralForeground1,
   },
-  providerSoonTag: {
-    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusSmall,
-    backgroundColor: tokens.colorNeutralStencil1Alpha,
-    color: tokens.colorNeutralForeground2,
-    fontSize: tokens.fontSizeBase200,
-    fontWeight: tokens.fontWeightSemibold,
-  },
   providerIconPanel: {
     // No framed square behind the logo — the icon sits directly on the list item.
     width: '36px',
@@ -1506,7 +1498,6 @@ const Auth = () => {
                             key={provider.id}
                             id={`provider-connect-${provider.id}`}
                             appearance="outline"
-                            disabled={!provider.management.canAuthenticate}
                             onClick={() => selectProvider(provider)}
                             className={mergeClasses(styles.providerButton, styles.actionButton)}
                             size="large"
@@ -1521,10 +1512,8 @@ const Auth = () => {
                               <span className={styles.providerButtonText}>{provider.manifest?.displayName || provider.name}</span>
                               {provider.authenticated ? (
                                 <Badge appearance="tint" color="success">Connected</Badge>
-                              ) : provider.management.canAuthenticate ? (
-                                <ArrowRight24 />
                               ) : (
-                                <span className={styles.providerSoonTag}>Soon</span>
+                                <ArrowRight24 />
                               )}
                             </div>
                           </Button>

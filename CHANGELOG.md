@@ -17,6 +17,10 @@ All notable changes to this project are documented in this file.
 - **Unmapped files on a phone** fit the screen; the table no longer scrolls sideways.
 - The preview of "Remove unmonitored files" no longer holds up the rest of the app.
 
+### Removed
+
+- **Spotify and Amazon Music** are no longer listed as "Soon". Neither could be connected: Spotify asks every user for a developer account, and the only way to Amazon depended on a site that is gone.
+
 ## [2.35.0] - 2026-12-23
 
 2.34.0 was not published on its own; this version contains it. A database of 2.30.x to 2.33.0 opens as it is. Make a backup first, and read the note about "Remove unmonitored files" under 2.34.0.

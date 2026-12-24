@@ -9,8 +9,8 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   torrent indexers, plus discography deduplication on top of release-type
   filtering. Stereo, spatial (Atmos) and music-video libraries, by default in
   three separate roots.
-- Providers (TIDAL, Apple Music, Amazon Music, Spotify, YouTube / YouTube Music,
-  Deezer) are availability/download resources behind one adapter contract
+- Providers (TIDAL, Apple Music, Deezer, YouTube / YouTube Music, SoundCloud)
+  are availability/download resources behind one adapter contract
   (`docs/STREAMING_PROVIDER_PLUGIN_CONTRACT.md`); TIDAL is the most exercised.
 - **Key decisions**: keep the TypeScript stack; frontend stays pure Fluent UI
   v9; MusicBrainz is canonical identity.

@@ -91,10 +91,6 @@ test("the other providers carry the codecs they publish", () => {
   assert.equal(facts("soundcloud", "high").codec, "aac");
   assert.equal(facts("soundcloud", "high").bitrateKbps, 256);
   assert.equal(facts("deezer", "stereo:lossless").codec, "flac");
-  assert.equal(facts("amazon-music", "ultra_hd").bitDepth, 24);
-  // Spotify now has a lossless tier, and Votify can request FLAC.
-  assert.equal(facts("spotify", "lossless").codec, "flac");
-  assert.equal(facts("spotify", "high").codec, "vorbis");
 });
 
 test("Deezer has no hi-res and no immersive tier", () => {
@@ -176,15 +172,6 @@ test("an absent observed field leaves the expectation standing", () => {
   assert.equal(merged.codec, "flac");
   assert.equal(merged.bitDepth, 16);
   assert.equal(merged.confidence, "expected", "a bare number is not an observation");
-});
-
-test("360 Reality Audio is MPEG-H 3D Audio, not MQA", () => {
-  // Object-based MPEG-H (ISO/IEC 23008-3). MQA is an unrelated
-  // lossy-in-a-lossless-container scheme with nothing to do with 360RA.
-  const facts360 = facts("amazon-music", "360ra");
-  assert.equal(facts360.codec, "mpegh");
-  assert.equal(facts360.immersiveFormat, "sony-360ra");
-  assert.equal(presentationClassOf(facts360), "immersive");
 });
 
 /* ── Reading an acquired file back as facts ─────────────────────────── */

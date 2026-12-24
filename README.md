@@ -33,7 +33,7 @@
 - Monitor artists and download missing albums, tracks, and music videos
 - MusicBrainz-canonical catalog with stereo, spatial, and video library slots
 - Streaming providers for availability and downloads (TIDAL, Apple Music,
-  YouTube Music, Deezer, SoundCloud; Amazon Music and Spotify coming soon)
+  YouTube Music, Deezer, SoundCloud)
 - Organize, rename, retag, and import existing libraries
 - Quality profiles, upgrades, and a command queue with scheduling
 

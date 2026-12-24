@@ -31,7 +31,7 @@ Operator and contributor docs. The root [README.md](../README.md) is the getting
 - [STREAMING_PROVIDER_PLUGIN_CONTRACT.md](STREAMING_PROVIDER_PLUGIN_CONTRACT.md)
   Shared adapter contract.
 - [PROVIDER_DOWNLOADER_DECISION.md](PROVIDER_DOWNLOADER_DECISION.md)
-  Per-provider download backends and the spotDL boundary.
+  Per-provider download backends.
 - [EXTERNAL_DEPENDENCIES.md](EXTERNAL_DEPENDENCIES.md)
   How tools, sidecars, and catalog stacks are packaged.
 - [TASKS.md](TASKS.md)
