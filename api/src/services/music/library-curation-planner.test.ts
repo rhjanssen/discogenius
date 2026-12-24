@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   curateLibraryReleases,
   editionTitleMatchesAlbum,
+  markFlattenedMasters,
   selectRepresentativeEdition,
   type CurationEditionCandidate,
 } from "./library-curation-planner.js";
@@ -273,4 +274,19 @@ test("fewest albums: a compilation may replace the releases it repeats", () => {
   assert.deepEqual(fewest.selectedEditionIds, [401]);
   const original = curateLibraryReleases([single1, single2, single3, hits], true, "original_discography");
   assert.deepEqual(original.selectedEditionIds, [101, 201, 301]);
+});
+
+test("a clearly flatter master loses from another edition with the same music, a small difference does not count", () => {
+  const chosen = (...editions: CurationEditionCandidate[]) => {
+    markFlattenedMasters(editions);
+    return selectRepresentativeEdition(editions)!.editionId;
+  };
+  const older = { releaseDate: "1985-01-01" };
+  assert.equal(chosen(candidate(1, 1, [1, 2], { ...older, dynamicsDb: 8 }), candidate(1, 2, [1, 2], { dynamicsDb: 13 })), 2);
+  assert.equal(chosen(candidate(1, 1, [1, 2], { ...older, dynamicsDb: 11 }), candidate(1, 2, [1, 2], { dynamicsDb: 13 })), 1);
+  assert.equal(chosen(candidate(1, 1, [1, 2], older), candidate(1, 2, [1, 2], { dynamicsDb: 13 })), 1, "no measurement is no verdict");
+  assert.equal(
+    chosen(candidate(1, 1, [1, 2], { dynamicsDb: 8 }), candidate(1, 2, [1, 2], { dynamicsDb: 13, planQualityRank: 1 })), 1,
+    "the quality the library asks for comes first",
+  );
 });

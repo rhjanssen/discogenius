@@ -38,6 +38,12 @@ export interface CurationEditionCandidate {
   /** Place of the best plan's quality in the library's preference order. Lower is better. */
   planQualityRank: number;
 
+  /** Peak above loudness of the release the best plan downloads, in dB; null when the provider does not say. */
+  dynamicsDb?: number | null;
+
+  /** Set by markFlattenedMasters. */
+  flattenedMaster?: boolean;
+
   /** Manual or locked selection. */
   protected: boolean;
 
@@ -136,11 +142,32 @@ export function comparePrimaryEditionCandidates(
     || (right.planExplicitPreferenceRank ?? 0) - (left.planExplicitPreferenceRank ?? 0)
     || (right.editionExplicitPreferenceRank ?? 0) - (left.editionExplicitPreferenceRank ?? 0)
     || left.planQualityRank - right.planQualityRank
+    || Number(left.flattenedMaster ?? false) - Number(right.flattenedMaster ?? false)
     || mediumRank[left.medium] - mediumRank[right.medium]
     || Number(right.preferredCountry) - Number(left.preferredCountry)
     || left.mediaCount - right.mediaCount
     || String(left.releaseDate || "9999-99-99").localeCompare(String(right.releaseDate || "9999-99-99"))
     || left.editionId - right.editionId;
+}
+
+/** Less than this is not a clear difference between two masters. */
+const CLEARLY_FLATTER_DB = 3;
+
+const unitKey = (candidate: CurationEditionCandidate): string =>
+  [...candidate.attainableUnitIds].sort((a, b) => a - b).join(",");
+
+/**
+ * Of the editions of an album with the same music, mark those whose master is
+ * clearly flatter than the best one. MusicBrainz counts every remaster as the
+ * same recording, so what the provider says about loudness is the only thing
+ * that tells them apart. An edition without a measurement is never marked.
+ */
+export function markFlattenedMasters(candidates: readonly CurationEditionCandidate[]): void {
+  const best = new Map<string, number>();
+  const key = (candidate: CurationEditionCandidate) => `${candidate.releaseGroupId}:${unitKey(candidate)}`;
+  const measured = candidates.filter((candidate) => candidate.dynamicsDb != null);
+  for (const candidate of measured) best.set(key(candidate), Math.max(best.get(key(candidate)) ?? -Infinity, candidate.dynamicsDb!));
+  for (const candidate of measured) candidate.flattenedMaster = best.get(key(candidate))! - candidate.dynamicsDb! >= CLEARLY_FLATTER_DB;
 }
 
 export function selectRepresentativeEdition(
@@ -162,9 +189,6 @@ export function selectRepresentativeEdition(
 
   const optional = group.filter((c) => !c.protected).sort(comparePrimaryEditionCandidates);
   if (optional.length === 0) return null;
-
-  const unitKey = (candidate: CurationEditionCandidate): string =>
-    [...candidate.attainableUnitIds].sort((a, b) => a - b).join(",");
 
   const bestByUnits = new Map<string, CurationEditionCandidate>();
   for (const candidate of optional) {

@@ -72,7 +72,19 @@ export interface AcquisitionSourceCandidate {
    * Planning uses this so an explicit edition still gets an explicit plan badge.
    */
   releaseExplicit?: boolean | null;
+  /** This provider release was matched to the edition being planned, not to another edition with the same recordings. */
+  isThisEdition?: boolean;
+  /** Peak above loudness of the release, in dB. A master made louder by flattening the music has a low one. */
+  dynamicsDb?: number | null;
   trackMatches: readonly AcquisitionTrackMatch[];
+}
+
+/** The release of this very edition first, then the least flattened master, then a fixed order. */
+function compareSources(left: AcquisitionSourceCandidate, right: AcquisitionSourceCandidate): number {
+  return Number(right.isThisEdition ?? false) - Number(left.isThisEdition ?? false)
+    || relationRank[right.relation] - relationRank[left.relation]
+    || (right.dynamicsDb ?? 0) - (left.dynamicsDb ?? 0)
+    || left.providerEditionMatchId - right.providerEditionMatchId;
 }
 
 export interface OptimizedAcquisitionTrack {
@@ -123,7 +135,7 @@ export interface OptimizedAcquisitionPlan {
 interface TrackOption extends OptimizedAcquisitionTrack {
   qualityRank: number;
   cutoffSatisfied: boolean;
-  relationRank: number;
+  sourceRank: number;
   explicit: boolean | null;
   providerItemId: number | null;
 }
@@ -141,6 +153,8 @@ interface CandidatePlan extends Omit<OptimizedAcquisitionPlan, "planKey"> {
   qualityRankTotal: number;
   fragmentation: number;
   relationScore: number;
+  /** Best place of its sources in compareSources; lower is better. */
+  sourceRank: number;
 }
 
 const relationRank: Record<ProviderReleaseRelation, number> = {
@@ -262,8 +276,7 @@ function compareOptions(
     // Same quality: prefer the explicit stream when Settings says so.
     || trackExplicitPreferenceRank(right.explicit, preferExplicit)
       - trackExplicitPreferenceRank(left.explicit, preferExplicit)
-    || right.relationRank - left.relationRank
-    || left.providerEditionMatchId - right.providerEditionMatchId
+    || left.sourceRank - right.sourceRank
     || left.providerTrackMatchId - right.providerTrackMatchId
     || left.providerAudioVariantId - right.providerAudioVariantId;
 }
@@ -482,6 +495,7 @@ function compareCandidatePlans(
     || right.relationScore - left.relationScore
     || (providerPriority.get(left.provider) ?? Number.MAX_SAFE_INTEGER)
       - (providerPriority.get(right.provider) ?? Number.MAX_SAFE_INTEGER)
+    || left.sourceRank - right.sourceRank
     || left.sourceIds.join(",").localeCompare(right.sourceIds.join(","));
 }
 
@@ -613,7 +627,8 @@ function planDominates(
   if (other.outcomeSignature === candidate.outcomeSignature) {
     return other.sourceIds.length < candidate.sourceIds.length
       || (other.sourceIds.length === candidate.sourceIds.length
-        && other.sourceIds.join(",") < candidate.sourceIds.join(","));
+        && (other.sourceRank - candidate.sourceRank
+          || other.sourceIds.join(",").localeCompare(candidate.sourceIds.join(","))) < 0);
   }
 
   const otherTrackIds = new Set(other.tracks.map((track) => track.trackId));
@@ -868,6 +883,8 @@ function buildProviderPlans(
   const sourceById = new Map(
     orderedSources.map((source) => [source.providerEditionMatchId, source]),
   );
+  const sourceRank = new Map([...sources].sort(compareSources)
+    .map((source, index) => [source.providerEditionMatchId, index]));
   const optionsByTrack = new Map<number, TrackOption[]>();
   for (const source of orderedSources) {
     for (const match of source.trackMatches) {
@@ -896,7 +913,7 @@ function buildProviderPlans(
           deliveredSampleRateHz: variant.sampleRateHz ?? null,
           qualityRank: qualityRank(profile, variant.quality),
           cutoffSatisfied: cutoffSatisfied(profile, variant.quality),
-          relationRank: relationRank[source.relation],
+          sourceRank: sourceRank.get(source.providerEditionMatchId)!,
           explicit: optionExplicit,
           providerItemId: match.providerItemId ?? null,
         };
@@ -988,6 +1005,7 @@ function buildProviderPlans(
         (sum, sourceId) => sum + relationRank[sourceById.get(sourceId)!.relation],
         0,
       ),
+      sourceRank: Math.min(...usedSourceIds.map((sourceId) => sourceRank.get(sourceId)!)),
     };
   };
 
@@ -1210,6 +1228,7 @@ export function enumerateAcquisitionPlans(input: {
       qualityScore: _qualityScore,
       fragmentation: _fragmentation,
       relationScore: _relationScore,
+      sourceRank: _sourceRank,
       ...plan
     } = candidate;
     return { ...plan, coverage, planKey: acquisitionPlanKey(plan) };

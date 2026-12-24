@@ -3,6 +3,7 @@ import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { getConfigSection } from "../config/config.js";
 import {
   comparePrimaryEditionCandidates,
+  markFlattenedMasters,
   curateLibraryReleases,
   DEFAULT_COMPILATION_POLICY,
   editionTitleMatchesAlbum,
@@ -115,6 +116,7 @@ export interface EvaluatedEditionPlanSummary {
   bestPlan: {
     explicit_content: string;
     quality_rank: number;
+    dynamics_db: number | null;
   } | null;
   sourceItemByRecording: Map<number, number>;
 }
@@ -592,6 +594,7 @@ export class LibraryCurationService {
     const bestPlanByEdition = new Map<number, {
       explicit_content: string;
       quality_rank: number;
+      dynamics_db: number | null;
     }>();
     const sourceItemsByEdition = new Map<number, Map<number, number>>();
     for (const editionId of evaluatedEditionIds) {
@@ -718,12 +721,15 @@ export class LibraryCurationService {
         planExplicitPreferenceRank: planPreferenceRank,
         editionExplicitPreferenceRank: editionPreferenceRank,
         planQualityRank: bestPlan?.quality_rank ?? Number.MAX_SAFE_INTEGER,
+        dynamicsDb: bestPlan?.dynamics_db ?? null,
         protected: isProtected,
         existingRepresentative: isExistingRep,
         albumTitleMatch: editionTitleMatchesAlbum(release.title, release.album_title),
         protectedReason,
       });
     }
+
+    markFlattenedMasters(allCandidates);
 
     const allScopedSelections: ScopedCurationSelection[] = [];
     const proposedRepresentativesByReleaseGroup = new Map<number, Map<number, CurationEditionCandidate>>();
