@@ -678,6 +678,15 @@ function explicitnessCounts(tracks: readonly TrackOption[]): PlanExplicitnessCou
   return { explicitTrackCount, cleanTrackCount, unknownExplicitnessCount };
 }
 
+/** Another album that shares some tracks can be explicit because of a track that is not on this edition. */
+function withOwnExplicitLabel(source: AcquisitionSourceCandidate): AcquisitionSourceCandidate {
+  return source.releaseExplicit === true
+    && source.relation === "overlap"
+    && !source.trackMatches.some((match) => match.explicit === true)
+    ? { ...source, releaseExplicit: null }
+    : source;
+}
+
 /**
  * Explicit as soon as one selected track is affirmatively explicit; clean only
  * when every selected track is affirmatively known clean; otherwise unknown.
@@ -878,7 +887,7 @@ function buildProviderPlans(
   preferExplicit: boolean = true,
 ): CandidatePlan[] {
   if (sources.length === 0) return [];
-  const orderedSources = [...sources]
+  const orderedSources = sources.map(withOwnExplicitLabel)
     .sort((left, right) => left.providerEditionMatchId - right.providerEditionMatchId);
   const sourceById = new Map(
     orderedSources.map((source) => [source.providerEditionMatchId, source]),

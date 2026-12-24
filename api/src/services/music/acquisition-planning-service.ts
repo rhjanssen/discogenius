@@ -40,7 +40,7 @@ import {
  *    One provider item is still assigned to at most one track.
  * 4: a track without a source may use that of an equal recording.
  */
-export const ACQUISITION_PLANNER_VERSION = 4;
+export const ACQUISITION_PLANNER_VERSION = 5;
 
 const QUALITY_VALUES = new Set<NormalizedAudioQuality>([
   "lossy",

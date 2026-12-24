@@ -23,7 +23,7 @@ import {
 import { replanMonitoredEditions, type MonitoredEditionRef } from "../music/acquisition-planning-service.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "../music/provider-track-matcher.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
-import { isDerivativeProviderRelease } from "../metadata/derivative-release.js";
+import { imitatesEdition } from "../metadata/derivative-release.js";
 
 const MIN_AMBIGUITY_MARGIN = 0.1;
 
@@ -366,21 +366,6 @@ export class ProviderReleaseIngestionService {
         );
       }
       const decisionSource = input.decisionSource || "automatic";
-      // Store the provider row so it can be reported. Do not invalidate plans
-      // and do not write a match: an existing accepted karaoke row stays until
-      // someone decides, and a replay must not retire it.
-      if (decisionSource !== "manual" && isDerivativeProviderRelease({
-        title: input.release.title,
-        version: input.release.version,
-        artistCredit: (input.releaseCredits ?? []).map((credit) => credit.name).join(" "),
-      })) {
-        return {
-          providerEditionItemId,
-          releaseMatchId: null,
-          acceptedTrackCount: 0,
-          ambiguousTrackCount: 0,
-        };
-      }
       droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
 
       const memberRows = input.members.map((member) => {
@@ -628,7 +613,8 @@ export class ProviderReleaseIngestionService {
     } | null;
   } {
     const targets = this.loadCanonicalTracks(input.editionId);
-    if (targets.length === 0 || input.audioSources.length === 0) {
+    if (targets.length === 0 || input.audioSources.length === 0
+      || (input.decisionSource !== "manual" && imitatesEdition(this.db, input.providerEditionItemId, input.editionId))) {
       return {
         acceptedTrackCount: 0,
         ambiguousTrackCount: 0,

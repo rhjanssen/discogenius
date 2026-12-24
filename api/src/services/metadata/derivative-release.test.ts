@@ -24,6 +24,32 @@ test("derivative markers are karaoke, tribute, and originally-performed-by", () 
   assert.equal(isDerivativeProviderRelease({ title: "Tribute" }), false);
 });
 
+test("a version by somebody else is recognised from how the services name it", () => {
+  for (const [title, canonical, artist, artistCredit] of [
+    ["Give Me Everything - Single (Pitbull, Ne-Yo, Afrojack & Nayer Tribute)", "Give Me Everything", "Pitbull", "Party Hit Kings"],
+    ["Blame: Tribute to Calvin Harris, Vic Mensa", "Blame", "Calvin Harris", "Roc Mixing"],
+    ["It's on Again (Tribute to Alicia Keys)", "The Amazing Spider-Man 2", "Hans Zimmer", "Krazed Platinum"],
+    ["Birthday Song (Instrumental Tribute)", "Birthday Song", "2 Chainz", "2 Chainz Tribute Team"],
+    ["Trust Nobody (Originally by Cashmere Cat, Selena Gomez and Tory Lanez)", "Trust Nobody", "Cashmere Cat", ""],
+    ["Fearless (Karaoke Version)", "Fearless platinum edition", "Taylor Swift", "Taylor Swift"],
+  ]) {
+    assert.equal(isDerivativeProviderRelease({ title, artistCredit }, { title: canonical, artist, trackTitles: ["Song"] }), true, title);
+  }
+});
+
+test("an artist's own cover, tribute or karaoke release is a release like any other", () => {
+  for (const [title, canonical, artist, artistCredit, track] of [
+    ["Taylor Swift Karaoke: 1989 (Deluxe)", "Taylor Swift Karaoke: 1989 D.L.X.", "Taylor Swift", "Taylor Swift", "Style"],
+    ["So, You Think You Can Sing? (Official PMJ Karaoke Tracks)", "So You Think You Can Sing", "Postmodern Jukebox", "", "Creep (karaoke version)"],
+    ["Unforgettable: A Tribute To Dinah Washington", "Take a Look: Complete on Columbia", "Aretha Franklin", "Aretha Franklin", "Soulville"],
+    ["Forever Yours (Avicii Tribute)", "Forever Yours (Avicii Tribute)", "Kygo", "Kygo", "Forever Yours"],
+    ["Do What U Want (Originally Performed By Lady GaGa)", "Do What U Want", "Postmodern Jukebox", "Scott Bradlee's Postmodern Jukebox", "Do What U Want"],
+    ["Peppa Sauce (Tribute to Jimi Hendrix, Pepperland, Sept. 18, 1970) [Live]", "Peppa Sauce", "Steve Miller Band", "", "Peppa Sauce"],
+  ]) {
+    assert.equal(isDerivativeProviderRelease({ title, artistCredit }, { title: canonical, artist, trackTitles: [track] }), false, title);
+  }
+});
+
 test("lists on-disk files from a karaoke source and does not delete them", () => {
   const folder = mkdtempSync(path.join(tmpdir(), "discogenius-derivative-files-"));
   const db = new Database(path.join(folder, "test.db"));
@@ -43,6 +69,8 @@ test("lists on-disk files from a karaoke source and does not delete them", () =>
         provider_edition_item_id, edition_id, relation, match_state,
         decision_source, confidence, method, matcher_version
       ) VALUES (1, 1, 'exact', 'accepted', 'automatic', 1, 'prior', 5);
+      INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position)
+      VALUES (1, 2, 1, 1);
       INSERT INTO TrackFiles (
         album_edition_id, provider_item_id, file_path, relative_path,
         library_root, filename, extension, file_type

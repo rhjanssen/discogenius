@@ -258,6 +258,7 @@ export function mapYouTubeMusicTrack(
     artists,
     album,
     duration: durationSeconds(merged),
+    explicit: typeof merged.isExplicit === "boolean" ? merged.isExplicit : null,
     trackNumber: Math.max(1, Math.round(trackNumber)),
     volumeNumber: Math.max(1, Math.round(numeric(merged.volumeNumber ?? merged.discNumber) ?? 1)),
     url: providerId ? `https://music.youtube.com/watch?v=${encodeURIComponent(providerId)}` : undefined,

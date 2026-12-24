@@ -1384,7 +1384,7 @@ test("two provider items with the same title and runtime still match both slots"
   });
 });
 
-test("automatic karaoke ingest does not accept the release or retire a stored match", () => {
+test("automatic karaoke ingest does not accept the release", () => {
   withDb((db) => {
     db.exec(`
       INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-k', 'Bastille');

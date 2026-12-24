@@ -171,6 +171,7 @@ function mapTrack(resource: DeezerTrackResource, albumOverride?: ProviderAlbum):
     artists: contributors.length > 0 ? contributors : [artist],
     album,
     duration: Number(resource.duration || 0),
+    explicit: typeof resource.explicit_lyrics === "boolean" ? resource.explicit_lyrics : null,
     trackNumber: Number(resource.track_position || 0),
     volumeNumber: Number(resource.disk_number || 1),
     url: resource.link || `https://www.deezer.com/track/${resourceId(resource.id)}`,

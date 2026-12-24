@@ -76,6 +76,8 @@ test("Deezer maps public catalog search into provider-neutral resources", async 
   assert.equal(result.tracks[0].title, "Eurydice");
   assert.equal(result.tracks[0].version, "Dan's Demo");
   assert.equal(result.tracks[0].isrc, "QZ8BZ2411232");
+  assert.equal(result.tracks[0].explicit, false);
+  assert.equal(result.albums[0].explicit, true);
   assert.deepEqual(result.videos, []);
 });
 
