@@ -1135,15 +1135,6 @@ export async function getFollowedArtists() {
     });
 }
 
-/** Shape returned to the import layer for any artist-bearing list. */
-type TidalImportArtist = {
-  provider_id: string;
-  name: string;
-  picture: string | null;
-  url: string;
-  popularity: number;
-};
-
 type TidalImportList = {
   id: string;
   title: string;
@@ -1203,37 +1194,6 @@ function isTidalMixListItem(item: any): boolean {
   return typeof item.id === "string" && item.id.length > 0;
 }
 
-/**
- * Collapse a list of TIDAL track items (favorites/playlist/mix items, each
- * wrapped as `{ item: track }`) into distinct artists. Uses every credited
- * artist on each track, deduped by id, preserving first-seen order.
- */
-function extractArtistsFromTrackItems(items: any[]): TidalImportArtist[] {
-  const byId = new Map<string, TidalImportArtist>();
-  for (const wrapper of items || []) {
-    const track = wrapper?.item ?? wrapper;
-    if (!track) continue;
-    const artists = Array.isArray(track.artists) && track.artists.length > 0
-      ? track.artists
-      : track.artist
-        ? [track.artist]
-        : [];
-    for (const artist of artists) {
-      if (!artist?.id) continue;
-      const id = artist.id.toString();
-      if (byId.has(id)) continue;
-      byId.set(id, {
-        provider_id: id,
-        name: artist.name || "Unknown Artist",
-        picture: artist.picture || null,
-        url: artist.url || `https://listen.tidal.com/artist/${id}`,
-        popularity: 0,
-      });
-    }
-  }
-  return [...byId.values()];
-}
-
 /** The user's own + favorited playlists, for the "Playlists" import source. */
 export async function getUserPlaylists() {
   const token = loadToken();
@@ -1254,30 +1214,25 @@ export async function getUserPlaylists() {
     }));
 }
 
-/** Distinct artists from a playlist's tracks. */
-export async function getPlaylistArtists(playlistUuid: string): Promise<TidalImportArtist[]> {
-  const cc = getCountryCode();
-  const data = await tidalApiRequestPaginated(`/playlists/${playlistUuid}/items?countryCode=${cc}`, 50);
-  return extractArtistsFromTrackItems(data.items || []);
+/** The tracks of a list; a music video on it is marked as one. */
+async function getListTracks(endpoint: string) {
+  const data = await tidalApiRequestPaginated(endpoint, 50);
+  return (data.items || []).flatMap((entry: any) => {
+    const item = entry?.item ?? entry;
+    return item?.id ? [{ ...item, isVideo: entry?.type === "video" }] : [];
+  });
 }
 
-/** Distinct artists from the user's favorite (liked) tracks. */
-export async function getFavoriteTrackArtists(): Promise<TidalImportArtist[]> {
+export function getPlaylistTracks(playlistUuid: string) {
+  return getListTracks(`/playlists/${playlistUuid}/items?countryCode=${getCountryCode()}`);
+}
+
+export function getFavoriteTracks() {
   const token = loadToken();
   if (!token) throw new Error("Not authenticated");
   const userId = token.user?.userId;
-  const cc = token.user?.countryCode || "US";
   if (!userId) throw new Error("User ID not found");
-
-  const data = await tidalApiRequestPaginated(`/users/${userId}/favorites/tracks?countryCode=${cc}`, 50);
-  return extractArtistsFromTrackItems(data.items || []);
-}
-
-/** Distinct artists from a TIDAL mix's tracks. */
-export async function getMixArtists(mixId: string): Promise<TidalImportArtist[]> {
-  const cc = getCountryCode();
-  const data = await tidalApiRequestPaginated(`/mixes/${mixId}/items?countryCode=${cc}`, 50);
-  return extractArtistsFromTrackItems(data.items || []);
+  return getListTracks(`/users/${userId}/favorites/tracks?countryCode=${token.user?.countryCode || "US"}`);
 }
 
 /**
@@ -1352,13 +1307,10 @@ export async function getHomeImportLists(): Promise<TidalImportList[]> {
   return deduped;
 }
 
-/** Distinct artists for a home-screen entry id (`mix:…` or `playlist:…`). */
-export async function getHomeListArtists(prefixedId: string): Promise<TidalImportArtist[]> {
-  if (prefixedId.startsWith("playlist:")) {
-    return getPlaylistArtists(prefixedId.slice("playlist:".length));
-  }
-  const mixId = prefixedId.startsWith("mix:") ? prefixedId.slice("mix:".length) : prefixedId;
-  return getMixArtists(mixId);
+/** The tracks behind a home-screen entry id (`mix:…` or `playlist:…`). */
+export function getHomeListTracks(prefixedId: string) {
+  if (prefixedId.startsWith("playlist:")) return getPlaylistTracks(prefixedId.slice("playlist:".length));
+  return getListTracks(`/mixes/${prefixedId.replace(/^mix:/, "")}/items?countryCode=${getCountryCode()}`);
 }
 
 export async function getAlbum(albumId: string) {

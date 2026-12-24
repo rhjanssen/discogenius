@@ -3,6 +3,7 @@ import type {
   ProviderImportSelection,
   ProviderImportSource,
   ProviderImportSourceList,
+  ProviderTrack,
 } from "../streaming-provider.js";
 import { appleMusicApiRequest, storefrontFor, type AppleMusicApiOptions } from "./apple-music-api.js";
 import { mapAppleArtist, mapAppleTrack, renderAppleArtwork } from "./apple-music-catalog.js";
@@ -207,31 +208,15 @@ function mapRecommendationList(
   };
 }
 
-function artistFromTrackResource(resource: AppleResource): ProviderArtist | null {
+/**
+ * A song in the user's library points to the song in the catalogue. Without
+ * that link its own id is a library id, which nothing else can look up.
+ */
+function mapListTrack(resource: AppleResource): ProviderTrack {
   const catalog = resourceCatalogRelationship(resource);
-  if (catalog?.type === "songs") {
-    const track = mapAppleTrack(catalog);
-    return track.artist;
-  }
-  if (resource.type === "songs") {
-    const track = mapAppleTrack(resource);
-    return track.artist;
-  }
-
-  const directArtist = resource.relationships?.artists?.data?.[0];
-  if (directArtist?.type === "artists") {
-    return mapAppleArtist(directArtist);
-  }
-
-  const attrs = (resource.attributes ?? {}) as { artistName?: string };
-  if (!attrs.artistName) {
-    return null;
-  }
-  return {
-    providerId: `library-artist:${normalizeNameKey(attrs.artistName)}`,
-    name: attrs.artistName,
-    raw: resource,
-  };
+  if (catalog) return mapAppleTrack(catalog);
+  const track = mapAppleTrack(resource);
+  return resource.type.startsWith("library-") ? { ...track, providerId: "" } : track;
 }
 
 export async function getAppleImportSources(options: AppleMusicApiOptions = {}): Promise<ProviderImportSource[]> {
@@ -299,33 +284,25 @@ export async function getAppleArtistsForImportSource(
     return uniqueArtists(artists.map(mapLibraryArtist));
   }
 
-  if (selection.category === "favorite-tracks") {
-    const tracks = await fetchAllPages<Record<string, unknown>>("/v1/me/library/songs?limit=100&include=catalog", options);
-    return uniqueArtists(tracks.map(artistFromTrackResource).filter((artist): artist is ProviderArtist => Boolean(artist)));
-  }
-
-  if (selection.category === "playlist") {
-    if (!selection.listId) {
-      throw new Error("An Apple Music playlist must be selected");
-    }
-    const tracks = await fetchAllPages<Record<string, unknown>>(
-      `/v1/me/library/playlists/${encodeURIComponent(selection.listId)}/tracks?limit=100&include=catalog`,
-      options,
-    );
-    return uniqueArtists(tracks.map(artistFromTrackResource).filter((artist): artist is ProviderArtist => Boolean(artist)));
-  }
-
-  if (selection.category === "mix") {
-    if (!selection.listId) {
-      throw new Error("An Apple Music mix playlist must be selected");
-    }
-    const storefront = storefrontFor(options.token);
-    const tracks = await fetchAllPages<Record<string, unknown>>(
-      `/v1/catalog/${storefront}/playlists/${encodeURIComponent(selection.listId)}/tracks?limit=100&include=artists`,
-      options,
-    );
-    return uniqueArtists(tracks.map(artistFromTrackResource).filter((artist): artist is ProviderArtist => Boolean(artist)));
-  }
-
   throw new Error(`Apple Music does not support import source: ${selection.category}`);
+}
+
+export async function getAppleTracksForImportSource(
+  selection: ProviderImportSelection,
+  options: AppleMusicApiOptions = {},
+): Promise<ProviderTrack[]> {
+  const listId = encodeURIComponent(selection.listId || "");
+  let endpoint: string;
+  if (selection.category === "favorite-tracks") {
+    endpoint = "/v1/me/library/songs?limit=100&include=catalog";
+  } else if (selection.category === "playlist") {
+    if (!listId) throw new Error("An Apple Music playlist must be selected");
+    endpoint = `/v1/me/library/playlists/${listId}/tracks?limit=100&include=catalog`;
+  } else if (selection.category === "mix") {
+    if (!listId) throw new Error("An Apple Music mix playlist must be selected");
+    endpoint = `/v1/catalog/${storefrontFor(options.token)}/playlists/${listId}/tracks?limit=100&include=artists`;
+  } else {
+    throw new Error(`Apple Music does not support import source: ${selection.category}`);
+  }
+  return (await fetchAllPages<Record<string, unknown>>(endpoint, options)).map(mapListTrack);
 }

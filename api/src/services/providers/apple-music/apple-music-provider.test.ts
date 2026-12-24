@@ -46,6 +46,7 @@ import { PassThrough } from "node:stream";
 import { fixtureFor } from "./apple-music-fixtures.js";
 import {
   getAppleArtistsForImportSource,
+  getAppleTracksForImportSource,
   getAppleImportSources,
   shortImportListSubtitle,
 } from "./apple-music-library.js";
@@ -388,17 +389,15 @@ test("Apple import sources expose library artists and playlists through the comm
   assert.equal(libraryArtists[0].providerId, "1419227");
   assert.equal(libraryArtists[0].name, "Bastille");
 
-  const favoriteArtists = await getAppleArtistsForImportSource({ category: "favorite-tracks" }, opts());
-  assert.equal(favoriteArtists.length, 1);
-  assert.equal(favoriteArtists[0].name, "Bastille");
+  const favorites = await getAppleTracksForImportSource({ category: "favorite-tracks" }, opts());
+  assert.deepEqual(favorites.map((track) => track.title), ["Pompeii"]);
 
-  const playlistArtists = await getAppleArtistsForImportSource({ category: "playlist", listId: "p.test" }, opts());
-  assert.equal(playlistArtists.length, 1);
-  assert.equal(playlistArtists[0].name, "Bastille");
-
-  const mixArtists = await getAppleArtistsForImportSource({ category: "mix", listId: "pl.made-for-you" }, opts());
-  assert.equal(mixArtists.length, 1);
-  assert.equal(mixArtists[0].name, "Bastille");
+  // A library song carries the catalogue song, with the ids and ISRC the rest of the app knows.
+  const playlistTracks = await getAppleTracksForImportSource({ category: "playlist", listId: "p.test" }, opts());
+  const mixTracks = await getAppleTracksForImportSource({ category: "mix", listId: "pl.made-for-you" }, opts());
+  assert.equal(playlistTracks.length, 2);
+  assert.ok(playlistTracks.every((track) => /^\d+$/.test(track.providerId) && track.isrc && track.artist.name === "Bastille"));
+  assert.deepEqual(mixTracks.map((track) => track.providerId), playlistTracks.map((track) => track.providerId));
 });
 
 test("Apple import list subtitles keep short copy and omit editorial blobs", () => {

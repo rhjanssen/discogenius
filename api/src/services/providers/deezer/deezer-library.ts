@@ -3,6 +3,7 @@ import type {
   ProviderImportSelection,
   ProviderImportSource,
   ProviderImportSourceList,
+  ProviderTrack,
 } from "../streaming-provider.js";
 import {
   createDeezerGwSession,
@@ -38,23 +39,31 @@ function mapGwArtist(raw: GwArtist): ProviderArtist | null {
   };
 }
 
-function artistsFromGwTracks(tracks: GwTrack[]): ProviderArtist[] {
-  const seen = new Set<string>();
-  const artists: ProviderArtist[] = [];
-  for (const track of tracks) {
-    const candidates = [
-      track,
-      ...(Array.isArray(track.artists) ? track.artists as GwArtist[] : []),
-      ...(Array.isArray(track.contributors) ? track.contributors as GwArtist[] : []),
-    ];
-    for (const candidate of candidates) {
-      const artist = mapGwArtist(candidate);
-      if (!artist || seen.has(artist.providerId)) continue;
-      seen.add(artist.providerId);
-      artists.push(artist);
-    }
-  }
-  return artists;
+function mapGwTrack(raw: GwTrack): ProviderTrack | null {
+  const providerId = String(raw.SNG_ID ?? "").trim();
+  const credited = (Array.isArray(raw.ARTISTS) ? raw.ARTISTS as GwArtist[] : [])
+    .map(mapGwArtist)
+    .filter((entry): entry is ProviderArtist => Boolean(entry));
+  const artist = mapGwArtist(raw) ?? credited[0];
+  if (!providerId || !artist) return null;
+  return {
+    providerId,
+    title: text(raw.SNG_TITLE),
+    version: text(raw.VERSION) || null,
+    artist,
+    artists: [artist, ...credited.filter((entry) => entry.providerId !== artist.providerId)],
+    album: {
+      providerId: String(raw.ALB_ID ?? "").trim(),
+      title: text(raw.ALB_TITLE),
+      artist,
+      cover: deezerPictureUrl(raw.ALB_PICTURE, "cover"),
+    },
+    duration: Number(raw.DURATION) || 0,
+    trackNumber: Number(raw.TRACK_NUMBER) || 0,
+    isrc: text(raw.ISRC) || null,
+    url: `https://www.deezer.com/track/${providerId}`,
+    raw,
+  };
 }
 
 function mapGwPlaylist(raw: GwTrack): ProviderImportSourceList | null {
@@ -182,22 +191,22 @@ export async function getDeezerArtistsForImportSource(
   selection: ProviderImportSelection,
   fetchImpl?: DeezerGwFetchLike,
 ): Promise<ProviderArtist[]> {
+  if (selection.category !== "followed-artists") {
+    throw new Error(`Deezer does not support import source: ${selection.category}`);
+  }
+  return fetchFavoriteArtists(await createDeezerGwSession(undefined, fetchImpl), fetchImpl);
+}
+
+export async function getDeezerTracksForImportSource(
+  selection: ProviderImportSelection,
+  fetchImpl?: DeezerGwFetchLike,
+): Promise<ProviderTrack[]> {
   const session = await createDeezerGwSession(undefined, fetchImpl);
-
-  if (selection.category === "followed-artists") {
-    return fetchFavoriteArtists(session, fetchImpl);
-  }
-
-  if (selection.category === "favorite-tracks") {
-    return artistsFromGwTracks(await fetchFavoriteTracks(session, fetchImpl));
-  }
-
-  if (selection.category === "playlist") {
-    if (!selection.listId) {
-      throw new Error("A Deezer playlist must be selected");
-    }
-    return artistsFromGwTracks(await fetchPlaylistTracks(session, selection.listId, fetchImpl));
-  }
-
-  throw new Error(`Deezer does not support import source: ${selection.category}`);
+  const load = () => {
+    if (selection.category === "favorite-tracks") return fetchFavoriteTracks(session, fetchImpl);
+    if (selection.category !== "playlist") throw new Error(`Deezer does not support import source: ${selection.category}`);
+    if (!selection.listId) throw new Error("A Deezer playlist must be selected");
+    return fetchPlaylistTracks(session, selection.listId, fetchImpl);
+  };
+  return (await load()).map(mapGwTrack).filter((entry): entry is ProviderTrack => Boolean(entry));
 }

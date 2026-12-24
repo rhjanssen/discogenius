@@ -254,26 +254,28 @@ export class TidalProvider implements StreamingProvider {
   }
 
   async getArtistsForImportSource(selection: ProviderImportSelection): Promise<ProviderArtist[]> {
+    if (selection.category !== "followed-artists") throw new Error(`Unsupported import source: ${selection.category}`);
+    return (await tidal.getFollowedArtists()).map((artist: any) => this.mapArtist(artist));
+  }
+
+  async getTracksForImportSource(selection: ProviderImportSelection): Promise<ProviderTrack[]> {
     let raw: any[];
     switch (selection.category) {
-      case "followed-artists":
-        raw = await tidal.getFollowedArtists();
-        break;
       case "favorite-tracks":
-        raw = await tidal.getFavoriteTrackArtists();
+        raw = await tidal.getFavoriteTracks();
         break;
       case "playlist":
         if (!selection.listId) throw new Error("A playlist must be selected");
-        raw = await tidal.getPlaylistArtists(selection.listId);
+        raw = await tidal.getPlaylistTracks(selection.listId);
         break;
       case "mix":
         if (!selection.listId) throw new Error("A mix or playlist must be selected");
-        raw = await tidal.getHomeListArtists(selection.listId);
+        raw = await tidal.getHomeListTracks(selection.listId);
         break;
       default:
         throw new Error(`Unsupported import source: ${selection.category}`);
     }
-    return raw.map((artist) => this.mapArtist(artist));
+    return raw.map((track) => this.mapTrack(track));
   }
 
   async listArtistReleaseOffers(id: string | number): Promise<ProviderAlbum[]> {
@@ -770,6 +772,7 @@ export class TidalProvider implements StreamingProvider {
       quality: track.quality || track.audioQuality || qualityTags[0] || null,
       qualityTags,
       explicit: track.explicit == null ? null : Boolean(track.explicit),
+      isVideo: track.isVideo || undefined,
       raw: track,
     };
   }

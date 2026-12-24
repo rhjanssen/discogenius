@@ -222,6 +222,11 @@ export class AppleMusicProvider implements StreamingProvider {
     return getAppleArtistsForImportSource(selection, this.apiOptions());
   }
 
+  async getTracksForImportSource(selection: ProviderImportSelection): Promise<ProviderTrack[]> {
+    const { getAppleTracksForImportSource } = await import("./apple-music-library.js");
+    return getAppleTracksForImportSource(selection, this.apiOptions());
+  }
+
   async listArtistReleaseOffers(id: string | number): Promise<ProviderAlbum[]> {
     return getAppleArtistAlbums(String(id), this.apiOptions());
   }

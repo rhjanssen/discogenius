@@ -326,6 +326,10 @@ export class YouTubeMusicProvider implements StreamingProvider {
     return this.catalog.getArtistsForImportSource(selection);
   }
 
+  getTracksForImportSource(selection: ProviderImportSelection): Promise<ProviderTrack[]> {
+    return this.catalog.getTracksForImportSource(selection);
+  }
+
   async getArtworkUrl(request: ProviderArtworkRequest): Promise<string | null> {
     const direct = String(request.imageId || "").trim() || null;
     if (request.entityType === "artist") {
