@@ -15,6 +15,7 @@ databaseModule.initDatabase();
 const { db } = databaseModule;
 const {
   assessOfferDownloadFailure,
+  probeOfferStreamability,
   releaseUnconfirmedDownloadUnavailability,
 } = await import("./offer-availability.js");
 
@@ -124,4 +125,23 @@ test("housekeeping drops ripper unavailable marks and keeps catalog policy marks
 test.after(() => {
   databaseModule.closeDatabase();
   fs.rmSync(tempDir, { recursive: true, force: true });
+});
+
+test("a track with a preview clip that the service does not play is not a download bug", async () => {
+  const { streamingProviderManager } = await import("../../providers/registry.js");
+  const apple = streamingProviderManager.getStreamingProvider("apple-music");
+  const { getTrack, getPlaybackInfo } = apple;
+  let playable = false;
+  Object.assign(apple, {
+    getTrack: async () => ({ playable }),
+    getPlaybackInfo: async () => ({ type: "bts", url: "https://example.test/preview.m4a" }),
+  });
+  try {
+    const target = { provider: "apple-music", entityType: "track" as const, providerId: "greyed-out" };
+    assert.equal(await probeOfferStreamability(target), "unavailable");
+    playable = true;
+    assert.equal(await probeOfferStreamability(target), "playable");
+  } finally {
+    Object.assign(apple, { getTrack, getPlaybackInfo });
+  }
 });

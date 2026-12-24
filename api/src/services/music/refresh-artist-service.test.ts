@@ -1836,6 +1836,14 @@ test("RefreshArtist skips re-listing fresh provider album catalogs and reuses ma
     await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
     assert.equal(listAlbumsCalls, 1, "stale provider catalog is re-listed");
     assert.equal(getAlbumTracksCalls, 0, "materialized tracklist is reused even when summary trackCount is omitted (Deezer)");
+
+    // 3. A tracklist with a song that did not play is read again: it may play by now.
+    dbModule.db.prepare("UPDATE ProviderItems SET checked_at = ?, updated_at = ? WHERE id = ?")
+      .run(seventyDaysAgoIso, seventyDaysAgoIso, releaseItem.id);
+    dbModule.db.prepare("UPDATE ProviderItems SET availability = 'unavailable' WHERE provider = ? AND provider_id = 'deezer-track-2'")
+      .run(providerId);
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    assert.equal(getAlbumTracksCalls, 1);
   } finally {
     manager.getAllStreamingProviders = originalGetAll;
   }
