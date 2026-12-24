@@ -39,6 +39,7 @@ const {
   listRankedAlbumOffers, listRankedAlbumTrackOffers, listRankedTrackOffers, listRankedVideoOffers,
 } = await import("../services/download/download-offer-fallback.js");
 const { resolveProviderPreviewTrackForCanonicalTrack } = await import("../services/metadata/provider-track-resolver.js");
+const { countReleaseTracks } = await import("../services/mediafiles/organizer.js");
 const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
 
 seedCanonicalAlbum(db, {
@@ -232,6 +233,9 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     await resolveProviderPreviewTrackForCanonicalTrack({
       releaseGroupMbid: "plan-rg", canonicalTrackMbid: "plan-track", canonicalRecordingMbid: "plan-recording", provider: "tidal",
     });
+  } },
+  { path: "album import", run: () => {
+    countReleaseTracks("tidal", ["1", "2"]);
   } },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();

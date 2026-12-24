@@ -1407,6 +1407,25 @@ test("an exact plan source organizes under the job release, not a same-recording
   assert.equal(contextNoJobRg?.releaseMbid, "rel-btb-deluxe");
 });
 
+test("the expected track count is that of the releases of the one service", () => {
+  const { db } = dbModule;
+  const item = (provider: string, type: string, id: string) => (db.prepare(
+    "INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES (?, ?, ?, ?) RETURNING id",
+  ).get(provider, type, id, id) as { id: number }).id;
+  const member = (release: number, track: number, position: number) => db.prepare(
+    "INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (?, ?, 1, ?)",
+  ).run(release, track, position);
+  const [first, second, elsewhere] = [item("tidal", "release", "count-1"), item("tidal", "release", "count-2"), item("deezer", "release", "count-1")];
+  const shared = item("tidal", "track", "count-shared");
+  member(first, shared, 1);
+  member(first, item("tidal", "track", "count-own"), 2);
+  member(first, item("tidal", "video", "count-video"), 3);
+  member(second, shared, 1);
+  member(elsewhere, item("deezer", "track", "count-other"), 1);
+
+  assert.equal(organizerModule.countReleaseTracks("tidal", ["count-1", "count-2"]), 2);
+});
+
 test("album artist resolution uses the job release group when provider matches disagree", () => {
   dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
     .run("artist-mbid", "Bakermat");
