@@ -1076,9 +1076,13 @@ export class RefreshAlbumService {
             volumeCount: positiveNumberOrNull(existingRelease?.volume_count),
             copyright: textOrNull(existingRelease?.copyright),
         };
-        const members = tracksForMatching
-            .filter((track) => track?.provider_id != null)
-            .map((currentTrack) => {
+        const memberTracks = tracksForMatching.filter((track) => track?.provider_id != null);
+        // TIDAL lists some two-disc albums as one disc that counts from 1 twice.
+        // The order of the list is right, so number by that.
+        const numbered = new Set(memberTracks.map((track) =>
+            `${Number(track.volume_number || 1)}:${Number(track.track_number || 0)}`)).size === memberTracks.length;
+        const members = memberTracks
+            .map((currentTrack, index) => {
                 const qualityTags = [
                     ...(Array.isArray(currentTrack.qualityTags) ? currentTrack.qualityTags : []),
                     currentTrack.quality,
@@ -1113,8 +1117,8 @@ export class RefreshAlbumService {
                         popularity: positiveNumberOrNull(currentTrack.popularity),
                         copyright: textOrNull(currentTrack.copyright),
                     },
-                    mediumPosition: Number(currentTrack.volume_number || 1),
-                    position: Number(currentTrack.track_number || 0),
+                    mediumPosition: numbered ? Number(currentTrack.volume_number || 1) : 1,
+                    position: numbered ? Number(currentTrack.track_number || 0) : index + 1,
                     number: textOrNull(currentTrack.track_number),
                     contextualTitle: textOrNull(currentTrack.title),
                     contextualDurationMs: positiveNumberOrNull(currentTrack.duration) == null

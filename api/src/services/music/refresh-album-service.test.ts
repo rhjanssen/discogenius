@@ -357,6 +357,27 @@ test("a track that the service does not play is no source, until it plays again"
   assert.deepEqual(track(), { availability: "available", availability_reason: null });
 });
 
+test("an album whose track numbers occur twice keeps all its tracks, in the listed order", async () => {
+  const { RefreshAlbumService } = refreshServiceModule;
+  await RefreshAlbumService.storeProviderTrackOffers("tidal", "flattened-double-album", [
+    { provider_id: "disc-1-track-1", title: "Kasno Je Za Nas", duration: 269, volume_number: 1, track_number: 1 },
+    { provider_id: "disc-2-track-1", title: "Ona Nikog Nema", duration: 160, volume_number: 1, track_number: 1 },
+    { provider_id: "disc-1-track-2", title: "Zaboravi", duration: 215, volume_number: 1, track_number: 2 },
+  ], null, null);
+
+  assert.deepEqual(dbModule.db.prepare(`
+    SELECT track.provider_id, member.medium_position, member.position
+    FROM ProviderEditionMembers member
+    JOIN ProviderItems album ON album.id = member.provider_edition_item_id
+    JOIN ProviderItems track ON track.id = member.member_item_id
+    WHERE album.provider_id = 'flattened-double-album' ORDER BY member.position
+  `).all(), [
+    { provider_id: "disc-1-track-1", medium_position: 1, position: 1 },
+    { provider_id: "disc-2-track-1", medium_position: 1, position: 2 },
+    { provider_id: "disc-1-track-2", medium_position: 1, position: 3 },
+  ]);
+});
+
 test("SoundCloud playlist tracks map to canonical identity by title and duration, not playlist order", async () => {
   const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
   const releaseGroupMbid = "71111111-1111-4111-8111-111111111111";
