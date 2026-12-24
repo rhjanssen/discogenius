@@ -10,6 +10,7 @@ import { CommandQueueManager } from "../command-queue-manager.js";
 import { CommandNames } from "../command-names.js";
 import type { CommandHandler } from "./handler-context.js";
 import { clearAcquisitionPlanningRevision } from "../../music/acquisition-planning-control.js";
+import { AcquisitionPlanInUseError } from "../../music/acquisition-plan-ownership.js";
 
 export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, ctx) => {
     const baseLabel = "Managed artists";
@@ -24,6 +25,7 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
     const artists = getManagedArtists({ orderByLastScanned: true, artistIds: selectedCurationArtistIds });
 
     let curated = 0;
+    let waiting = 0;
     const pendingStatsArtistIds: string[] = [];
     const failures: NonNullable<ApplyCurationCommand["curationFailures"]> = [];
 
@@ -48,6 +50,13 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
             }
             await ctx.yieldToEventLoop();
         } catch (error: any) {
+            if (error instanceof AcquisitionPlanInUseError) {
+                waiting++;
+                await withSqliteWriteGate(() => CommandQueueManager.push(
+                    CommandNames.CurateArtist, { artistId, artistName }, artistId, job.priority ?? 0, job.trigger,
+                ), "curation:wait-for-download");
+                continue;
+            }
             failures.push({ artistId, artistName, error: String(error?.message || error).slice(0, 1000) });
             console.error(`[CommandExecutor] ApplyCuration: failed to curate ${artistName} (${artistId}):`, error?.message);
         }
@@ -63,7 +72,7 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
         await withSqliteWriteGate(() => clearAcquisitionPlanningRevision(job.payload.providerPriorityRevision!), "curation:planning-revision");
     }
 
-    const summary = `Curated ${curated} artist(s)${failures.length > 0 ? `, ${failures.length} error(s)` : ''} (${artists.length} total)`;
+    const summary = `Curated ${curated} artist(s)${waiting > 0 ? `, ${waiting} waiting for a download` : ''}${failures.length > 0 ? `, ${failures.length} error(s)` : ''} (${artists.length} total)`;
     const payloadPatch: Partial<ApplyCurationCommand> = { description: summary, curationFailures: failures };
     await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
         workerId: job.worker_id ?? undefined, payloadPatch,
