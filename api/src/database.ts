@@ -56,11 +56,8 @@ import {
   createLibrarySchemaV41,
 } from "./database/schema/library-v41.js";
 import { getCurrentAppReleaseInfo } from "./services/config/app-release.js";
-import { REPO_ROOT } from "./services/config/bootstrap.js";
-import path from "node:path";
-import { LibraryCurationRepository } from "./services/music/library-curation-repository.js";
+import { syncLibrariesFromSettings } from "./services/music/library-curation-repository.js";
 import { ensureDefaultQualityProfiles } from "./services/music/library-settings-sync.js";
-import { getConfigSection } from "./services/config/config.js";
 import { readIntEnv } from "./utils/env.js";
 import {
   isSqliteWriteGateContended,
@@ -1061,30 +1058,8 @@ function initializeDefaultData() {
     insertConfig.run(key, value, description);
   }
 
-  const resolveLibraryRoot = (environmentValue: string | undefined, relativePath: string): string => {
-    const configured = environmentValue?.trim();
-    if (configured) {
-      return path.isAbsolute(configured) ? configured : path.resolve(REPO_ROOT, configured);
-    }
-    return process.env.DOCKER === "true"
-      ? `/${relativePath.replaceAll("\\", "/")}`
-      : path.resolve(REPO_ROOT, relativePath);
-  };
   // Config defaults land before this so Settings → library mapping is available.
-  const quality = getConfigSection("quality");
-  const filtering = getConfigSection("filtering");
-  new LibraryCurationRepository(db).bootstrapDefaultLibraries(
-    {
-      stereoRoot: resolveLibraryRoot(process.env.MUSIC_PATH, "library/stereo-music"),
-      spatialRoot: resolveLibraryRoot(process.env.SPATIAL_PATH, "library/spatial-music"),
-      videoRoot: resolveLibraryRoot(process.env.VIDEO_PATH, "library/music-videos"),
-    },
-    {
-      audioQuality: quality.audio_quality,
-      includeSpatial: filtering.include_spatial === true,
-      includeVideos: filtering.include_videos === true,
-    },
-  );
+  syncLibrariesFromSettings(db);
 
   recordDatabaseVersionState();
 

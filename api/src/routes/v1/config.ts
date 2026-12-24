@@ -25,7 +25,7 @@ import {
 import pg from "pg";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import { applyCreditedScope, creditedAlbums } from "../../services/music/credited-scope.js";
-import { applyLibrarySettingsFromConfig } from "../../services/music/library-settings-sync.js";
+import { syncLibrariesFromSettings } from "../../services/music/library-curation-repository.js";
 
 const { Client: PgClient } = pg;
 import { sendPushMessage } from "../../services/notifications/push-messages.js";
@@ -42,15 +42,6 @@ import {
   queueCurationPass,
   queueMetadataRefreshPass,
 } from "../../services/commands/scheduler.js";
-
-/** Push Settings quality and media toggles onto the fixed libraries. */
-function syncLibrariesFromSettings(): void {
-  applyLibrarySettingsFromConfig(db, {
-    audioQuality: getConfigSection("quality").audio_quality,
-    includeSpatial: getConfigSection("filtering").include_spatial === true,
-    includeVideos: getConfigSection("filtering").include_videos === true,
-  });
-}
 
 /** Same yield-and-retry budget as queue/album writes: settings persist in SQLite. */
 function runConfigUserWrite<T>(operation: SyncWriteWork<T>): Promise<T> {
@@ -181,7 +172,7 @@ router.post("/quality", async (req, res) => {
     await runConfigUserWrite(() => {
       updateConfig("quality", updates);
       // Stereo library profile follows audio_quality (max/high/normal/low).
-      syncLibrariesFromSettings();
+      syncLibrariesFromSettings(db);
     });
     await syncDownloadBackends();
 
@@ -289,7 +280,7 @@ const updateFilteringConfig = async (req: any, res: any) => {
     const commandId = await runConfigUserWrite(() => {
       updateConfig("filtering", updates);
       // Spatial and Video library enabled flags follow their Settings toggles.
-      syncLibrariesFromSettings();
+      syncLibrariesFromSettings(db);
       if (updates.credited_scope) applyCreditedScope(db, updates.credited_scope);
       // A refresh only looks for the kinds of music that are on, so nothing is known yet of one just added.
       return kindAdded
@@ -451,6 +442,7 @@ router.post("/path", async (req, res) => {
     );
     const commandId = await runConfigUserWrite(() => {
       updateConfig("path", updates);
+      syncLibrariesFromSettings(db);
       if (
         updates.video_folder_layout
         && updates.video_folder_layout !== previousLayout
