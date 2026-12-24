@@ -19,9 +19,7 @@ const useStyles = makeStyles({
   section: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM, minWidth: 0 },
 });
 
-type ShelfProps = { title: string; playlists: PlaylistContract[]; showService?: boolean };
-
-function Shelf({ title, playlists, showService = false }: ShelfProps) {
+function Shelf({ title, playlists }: { title: string; playlists: PlaylistContract[] }) {
   const styles = useStyles();
   const gridStyles = useGridStyles();
   const scrollRef = useHorizontalScrollRestore(`playlists:${title}`);
@@ -39,9 +37,9 @@ function Shelf({ title, playlists, showService = false }: ShelfProps) {
             alt={playlist.title}
             title={playlist.title}
             subtitle={[
-              showService ? formatSourceProviderLabel(playlist.provider) : null,
+              formatSourceProviderLabel(playlist.provider),
               playlist.trackCount === null ? null : `${playlist.trackCount} ${playlist.trackCount === 1 ? "track" : "tracks"}`,
-            ].filter(Boolean).join(" · ") || undefined}
+            ].filter(Boolean).join(" · ")}
           />
         ))}
       </div>
@@ -64,8 +62,8 @@ export default function PlaylistsPage() {
       {followed.isError ? (
         <ErrorState title="Your playlists are unavailable" error={followed.error} actions={<Button onClick={() => void followed.refetch()}>Retry</Button>} />
       ) : null}
-      <Shelf title="Following" playlists={followed.data ?? []} showService />
-      {shelves.map((shelf) => <Shelf key={`${shelf.provider}:${shelf.title}`} title={shelf.title} playlists={shelf.playlists} />)}
+      <Shelf title="Following" playlists={followed.data ?? []} />
+      {shelves.map((shelf) => <Shelf key={shelf.title} {...shelf} />)}
       {isLoading && showSkeleton ? <CardGridSkeleton cards={6} /> : null}
       {available.isError ? (
         <ErrorState title="The playlists of your services are unavailable" error={available.error} actions={<Button onClick={() => void available.refetch()}>Retry</Button>} />

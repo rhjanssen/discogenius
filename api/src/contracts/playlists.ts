@@ -22,7 +22,6 @@ export interface PlaylistContract extends PlaylistKey {
 }
 
 export interface PlaylistShelfContract {
-  provider: string;
   title: string;
   playlists: PlaylistContract[];
 }
@@ -39,6 +38,7 @@ export interface PlaylistTrackContract {
   artistName: string;
   /** The artist at the service; empty when the service does not say. */
   providerArtistId: string;
+  /** For an unknown track: the artist, when you do follow them. */
   artistMbid: string | null;
   albumTitle: string;
   albumMbid: string | null;
@@ -78,7 +78,6 @@ export function parsePlaylistShelvesContract(value: unknown): PlaylistShelvesCon
       const label = `shelves[${index}]`;
       const row = expectRecord(item, label);
       return {
-        provider: expectString(row.provider, `${label}.provider`),
         title: expectString(row.title, `${label}.title`),
         playlists: expectArray(row.playlists, `${label}.playlists`, (entry, at) => parsePlaylist(entry, `${label}.playlists[${at}]`)),
       };

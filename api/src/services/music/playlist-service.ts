@@ -60,7 +60,7 @@ function findFollowed({ provider, category, listId }: PlaylistKey): PlaylistRow 
     .get(provider, category, listId) as PlaylistRow | undefined;
 }
 
-type Shelf = { provider: string; title: string; playlists: Array<Omit<PlaylistContract, "followed">> };
+type Shelf = { title: string; playlists: Array<Omit<PlaylistContract, "followed">> };
 const shelvesByProvider = new Map<string, { shelves: Shelf[]; staleAt: number }>();
 
 async function providerShelves(provider: StreamingProvider): Promise<Shelf[]> {
@@ -72,8 +72,7 @@ async function providerShelves(provider: StreamingProvider): Promise<Shelf[]> {
     if (category !== "playlist" && category !== "mix" && category !== "favorite-tracks") return [];
     const lists = category === "favorite-tracks" ? [{ id: FAVORITES_ID, title: label }] : source.lists ?? [];
     return [{
-      provider: provider.id,
-      title: category === "favorite-tracks" ? provider.name : `${label} on ${provider.name}`,
+      title: category === "favorite-tracks" ? "Favorite tracks" : label,
       playlists: lists.map((list) => ({
         provider: provider.id,
         category,
@@ -88,25 +87,25 @@ async function providerShelves(provider: StreamingProvider): Promise<Shelf[]> {
   return shelves;
 }
 
-/** Every playlist the connected services offer. */
+/** Every playlist the connected services offer; services that name a shelf the same share it. */
 export async function getPlaylistShelves(): Promise<PlaylistShelvesContract> {
   const providers = streamingProviderManager.getAllStreamingProviders()
     .filter((provider) => provider.getTracksForImportSource && (!provider.isAuthenticated || provider.isAuthenticated()));
   const answers = await Promise.allSettled(providers.map(providerShelves));
   const unavailable: string[] = [];
-  const shelves = answers.flatMap((answer, index) => {
-    if (answer.status === "fulfilled") return answer.value;
-    console.warn(`[Playlists] ${providers[index].name} did not list its playlists:`, answer.reason instanceof Error ? answer.reason.message : answer.reason);
-    unavailable.push(providers[index].name);
-    return [];
+  const shelves = new Map<string, PlaylistContract[]>();
+  answers.forEach((answer, index) => {
+    if (answer.status === "rejected") {
+      console.warn(`[Playlists] ${providers[index].name} did not list its playlists:`, answer.reason instanceof Error ? answer.reason.message : answer.reason);
+      unavailable.push(providers[index].name);
+      return;
+    }
+    for (const { title, playlists } of answer.value) {
+      const offered = playlists.map((playlist) => ({ ...playlist, followed: Boolean(findFollowed(playlist)) }));
+      shelves.set(title, [...shelves.get(title) ?? [], ...offered]);
+    }
   });
-  return {
-    unavailable,
-    shelves: shelves.map((shelf) => ({
-      ...shelf,
-      playlists: shelf.playlists.map((playlist) => ({ ...playlist, followed: Boolean(findFollowed(playlist)) })),
-    })),
-  };
+  return { unavailable, shelves: [...shelves].map(([title, playlists]) => ({ title, playlists })) };
 }
 
 export function getFollowedPlaylists(): PlaylistContract[] {
@@ -221,7 +220,20 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
   return rows;
 }
 
-function describeTrack(track: TrackRow): PlaylistTrackContract {
+/** The artist in your library that the service's artist was matched with. */
+function followedArtist(provider: string, providerArtistId: string): string | null {
+  return (db.prepare(`
+    SELECT artist.mbid
+    FROM ProviderItems item
+    JOIN ProviderArtistMatches match ON match.provider_artist_item_id = item.id AND match.match_state = 'accepted'
+    JOIN LibraryArtists followed ON followed.artist_metadata_id = match.artist_id
+    JOIN ArtistMetadata artist ON artist.id = match.artist_id
+    WHERE item.provider = ? AND item.entity_type = 'artist' AND item.provider_id = ?
+    LIMIT 1
+  `).pluck().get(provider, providerArtistId) as string | undefined) ?? null;
+}
+
+function describeTrack(provider: string, track: TrackRow): PlaylistTrackContract {
   const album = track.recording_id === null ? undefined : db.prepare(`
     SELECT album.mbid AS albumMbid, album.title AS albumTitle, track.mbid AS trackMbid,
       COALESCE(recording.artist_mbid, album.artist_mbid) AS artistMbid,
@@ -242,7 +254,7 @@ function describeTrack(track: TrackRow): PlaylistTrackContract {
     title: track.title,
     artistName: track.artist_name,
     providerArtistId: track.artist_provider_id,
-    artistMbid: album?.artistMbid ?? null,
+    artistMbid: album ? album.artistMbid : followedArtist(provider, track.artist_provider_id),
     albumTitle: album?.albumTitle ?? track.album_title,
     albumMbid: album?.albumMbid ?? null,
     trackMbid: album?.trackMbid ?? null,
@@ -278,7 +290,7 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
     providerName: streamingProviderManager.getAllStreamingProviders().find(({ id }) => id === key.provider)?.name ?? key.provider,
     syncedAt: followed?.synced_at ?? null,
     syncError: followed?.sync_error ?? null,
-    tracks: tracks.map(describeTrack),
+    tracks: tracks.map((track) => describeTrack(key.provider, track)),
   };
 }
 

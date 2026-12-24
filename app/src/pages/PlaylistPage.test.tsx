@@ -15,12 +15,13 @@ const track = (position: number, title: string, extra: Partial<PlaylistTrackCont
 });
 
 const mix: PlaylistDetailContract = {
-  provider: "tidal", category: "mix", listId: "mix:a/b", title: "My mix", image: null, trackCount: 3, followed: false,
+  provider: "tidal", category: "mix", listId: "mix:a/b", title: "My mix", image: null, trackCount: 4, followed: false,
   providerName: "TIDAL", syncedAt: null, syncError: null,
   tracks: [
     track(1, "Owned", { state: "downloaded", albumMbid: "album-1", trackMbid: "track-1" }),
     track(2, "Known", { state: "available", albumMbid: "album-2", trackMbid: "track-2" }),
     track(3, "New", {}),
+    track(4, "Rare", { artistName: "Bastille", artistMbid: "bastille" }),
   ],
 };
 
@@ -44,7 +45,7 @@ beforeEach(() => { vi.restoreAllMocks(); });
 it("opens a playlist from the overview, whatever its id looks like", async () => {
   vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue([]);
   vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({
-    shelves: [{ provider: "tidal", title: "Mixes on TIDAL", playlists: [mix] }], unavailable: ["Deezer"],
+    shelves: [{ title: "Mixes", playlists: [mix] }], unavailable: ["Deezer"],
   });
   const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
   open("/playlists");
@@ -66,8 +67,9 @@ it("downloads a known track, and adds the artist of an unknown one", async () =>
   const importArtists = vi.spyOn(api, "importArtists").mockResolvedValue({ commandId: 2 });
   open(getPlaylistPath(mix));
 
-  expect(await screen.findByText(/1 of 3 tracks in your library/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 of 4 tracks in your library/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Download Owned" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Monitor Bastille" }), "you follow this artist already").toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Download Known" }));
   await waitFor(() => expect(addToQueue).toHaveBeenCalledWith(null, "track", null, expect.objectContaining({
     releaseGroupMbid: "album-2", canonicalTrackMbid: "track-2",

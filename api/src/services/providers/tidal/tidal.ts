@@ -1250,6 +1250,8 @@ export function extractImportListsFromPage(data: any, defaultSubtitle: string): 
       const items = module?.pagedList?.items || module?.items || [];
       for (const rawItem of items) {
         const item = rawItem?.item ?? rawItem;
+        // A video mix has no tracks: TIDAL answers 404 for its items.
+        if (String(item?.mixType).startsWith("VIDEO")) continue;
         const isMix = isTidalMixListItem(item);
         const rawId = isMix ? item?.id : item?.uuid;
         if (!rawId) continue;

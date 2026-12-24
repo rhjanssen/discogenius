@@ -87,8 +87,10 @@ export default function PlaylistPage() {
   });
 
   const trackKey = (track: PlaylistTrackContract) => track.state === "unknown" ? `artist:${track.providerArtistId}` : `track:${track.trackMbid}`;
-  const describe = (track: PlaylistTrackContract) =>
-    !requested.has(trackKey(track)) ? STATE_LABELS[track.state] : track.state === "unknown" ? "Artist is being added" : "In the queue";
+  const describe = (track: PlaylistTrackContract) => {
+    if (requested.has(trackKey(track))) return track.state === "unknown" ? "Artist is being added" : "In the queue";
+    return track.state === "unknown" && track.artistMbid ? "Not in the catalog" : STATE_LABELS[track.state];
+  };
 
   const action = (track: PlaylistTrackContract) => {
     const id = trackKey(track);
@@ -116,7 +118,7 @@ export default function PlaylistPage() {
         </AppTooltip>
       );
     }
-    if (track.state === "unknown" && track.providerArtistId) {
+    if (track.state === "unknown" && track.providerArtistId && !track.artistMbid) {
       return (
         <AppTooltip content="Monitor artist" relationship="label">
           <Button

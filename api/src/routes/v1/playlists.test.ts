@@ -84,13 +84,20 @@ after(() => {
   closeActiveSchemaDb(dbModule, tempDir);
 });
 
-test("shelves list what a service offers, without its followed artists", async () => {
+test("shelves list what the services offer together, without the followed artists", async () => {
+  streamingProviderManager.registerStreamingProvider({
+    id: "second-service", name: "Second service", capabilities: {}, isAuthenticated: () => true,
+    listImportSources: async () => [{ category: "mix", label: "Mixes", requiresListSelection: true, lists: [{ id: "2", title: "Jazz" }] }],
+    getTracksForImportSource: async () => [],
+  } as unknown as StreamingProvider);
   const { body } = await ask("available");
-  const shelves = body.shelves.filter((shelf: { provider: string }) => shelf.provider === "test-service");
-  assert.deepEqual(shelves.map(({ title, playlists }: any) => [title, playlists.map((list: any) => [list.title, list.listId, list.followed])]), [
-    ["Test service", [["Favorite tracks", "all", false]]],
-    ["Mixes on Test service", [["Rock/Mix", "mix:1", false]]],
-  ]);
+  assert.deepEqual(
+    body.shelves.map(({ title, playlists }: any) => [title, playlists.map((list: any) => [list.provider, list.title, list.followed])]),
+    [
+      ["Favorite tracks", [["test-service", "Favorite tracks", false]]],
+      ["Mixes", [["test-service", "Rock/Mix", false], ["second-service", "Jazz", false]]],
+    ],
+  );
 });
 
 test("a playlist shows which tracks you have, and following it keeps them and writes a file for your player", async () => {
@@ -150,6 +157,18 @@ test("a track is recognised as soon as its artist is in the library", async () =
     SELECT recording.id, artist.id, 0, artist.name FROM Recordings recording, ArtistMetadata artist WHERE recording.title = 'Pompeii' AND artist.name = 'Bastille';
   `);
   assert.deepEqual(states((await ask(MIX)).body), [["Pompeii", "available"]]);
+
+  tracks = () => [listed("A song MusicBrainz lacks", "Bastille")];
+  await syncFollowedPlaylists();
+  assert.equal((await ask(MIX)).body.tracks[0].artistMbid, null);
+  db.exec(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('test-service', 'artist', 'a-Bastille', 'Bastille');
+    INSERT INTO ProviderArtistMatches (provider_artist_item_id, artist_id, match_state, decision_source, confidence, method, matcher_version)
+    SELECT item.id, artist.id, 'accepted', 'automatic', 1, 'exact', 5 FROM ProviderItems item, ArtistMetadata artist WHERE item.entity_type = 'artist' AND artist.name = 'Bastille';
+    INSERT OR IGNORE INTO LibraryArtists (library_id, artist_metadata_id)
+    SELECT library.id, artist.id FROM Libraries library, ArtistMetadata artist WHERE library.name = 'Stereo' AND artist.name = 'Bastille';
+  `);
+  assert.equal((await ask(MIX)).body.tracks[0].artistMbid, mbid(8), "an artist you follow does not need adding");
 
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
   await syncFollowedPlaylists();

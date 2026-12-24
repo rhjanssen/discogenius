@@ -11,8 +11,10 @@ import type { RescanFoldersCommand } from "../commands/command-bodies.js";
 
 type Reason = "unowned" | "unresolved_sidecar" | "review_sidecar";
 export type CleanupCandidate = {file_path:string;root_path:string;source_identity:string;reason:Reason};
+/** Playlists of the user, and the ones Discogenius writes, belong to no album. */
+const PLAYLIST_EXTENSIONS = new Set([".m3u", ".m3u8", ".pls", ".wpl", ".zpl", ".xspf"]);
 function protectedPath(file:string): boolean {
-    return linkedLibraryPathExists(file) || Boolean(db.prepare(
+    return PLAYLIST_EXTENSIONS.has(path.extname(file).toLowerCase()) || linkedLibraryPathExists(file) || Boolean(db.prepare(
         "SELECT 1 FROM UnmappedFiles WHERE file_path IN (SELECT value FROM json_each(?)) LIMIT 1",
     ).get(JSON.stringify(unicodeSpellings(file))));
 }
