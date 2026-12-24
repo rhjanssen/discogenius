@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - **YouTube videos above 1080p.** They came in at 1080p with 128 kbps audio, whatever "Highest quality" said. Now up to 2160p, with audio at 256 kbps when your account has Premium.
+- **Covers load without holding up the app.** Looking for a cover on a busy hard disk takes a tenth of a second, and the whole app waited for each one. On a real server a page of 48 covers took 6 to 9 seconds in which nothing else was answered. Covers are now read side by side in the background, in 1 to 2 seconds. A cover your browser has seen before appears at once.
+- **Importing music videos.** Every downloaded music video was put in the library and then counted as failed, without tags.
 - **A video asked for while music videos are off.** The app downloaded it completely and then threw it away without a word. It now says at once that music videos have to be turned on first.
 - **Adding a video by hand.** For YouTube it failed with "Request contains an invalid argument", because the artist got lost. For every service the video was then stored without its artist, so importing the download failed; and when the artist's number at the service was also a number in your own database, the video went to that other artist.
 - **YouTube Music in the best quality your account has.** With a Premium account music now comes in at 256 kbps (Opus) instead of 128 kbps, in about half the time. The old way also failed on some songs with "Did not get any data blocks", and one such song failed the whole album.
