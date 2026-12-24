@@ -81,6 +81,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && install -m 0755 /tmp/bento4/*/bin/mp4decrypt /usr/local/bin/mp4decrypt \
     && rm -rf /var/lib/apt/lists/* /tmp/bento4.zip
 
+# Repairs ALAC packets that Apple serves without their end marker; the pinned
+# downloader image does not ship it as a program of its own.
+FROM golang:1.25-trixie AS alacfix_builder
+ARG ALACFIX_COMMIT=792a43514e8d37fc360fdeb33529fde342ed1e95
+RUN git init -q /src && cd /src \
+    && git fetch -q --depth 1 https://github.com/zhaarey/apple-music-downloader.git "$ALACFIX_COMMIT" \
+    && git checkout -q FETCH_HEAD \
+    && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /alacfix ./cmd/alacfix
+
 # PO token generator for the bgutil yt-dlp plugin. Plugin and generator must be
 # the same version. yt-dlp starts it with Node when YouTube asks for a token.
 FROM base AS pot_generator_builder
@@ -164,6 +173,7 @@ RUN chmod +x /usr/local/bin/apple-music-dl \
 
 # MP4Box (static, built above) + mp4decrypt for Apple Music mux/decrypt steps.
 COPY --from=gpac_builder /tmp/gpac/bin/gcc/MP4Box /usr/local/bin/MP4Box
+COPY --from=alacfix_builder /alacfix /usr/local/bin/alacfix
 COPY --from=bento4_fetcher /usr/local/bin/mp4decrypt /usr/local/bin/mp4decrypt
 
 COPY --from=pot_generator_builder /opt/bgutil-pot /opt/bgutil-pot

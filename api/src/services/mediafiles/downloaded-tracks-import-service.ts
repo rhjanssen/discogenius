@@ -36,6 +36,7 @@ import { classifyNeutralAudio } from "../providers/provider-quality.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { addArtistOfChosenAlbum } from "../music/library-album-monitoring.js";
 import { evaluateAcquisitionDownload } from "../music/acquisition-download-command.js";
+import { ensurePlayableAudio } from "./audio-damage.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
 import { losslessStorageEnabled, repackStagedLosslessAsFlac, type CarriedReplayGain } from "./lossless-flac-encoder.js";
@@ -665,9 +666,18 @@ async function prepareWorkspaceForLibraryProfile(
 
     const files = listWorkspaceFiles(downloadPath, AUDIO_IMPORT_EXTENSIONS);
     const assessed: Array<{ filePath: string; decision: ImportQualityDecision }> = [];
+    let damaged: string | null = null;
     for (const filePath of files) {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
         const metrics = await parseAudioFile(filePath);
+        const damage = await ensurePlayableAudio(filePath);
+        if (damage) {
+            // The rest of the album goes on; this track counts as not delivered.
+            damaged ??= `Downloaded file ${path.basename(filePath)} is damaged and was not imported: ${damage}`;
+            console.warn(`[ImportDownload] ${path.basename(filePath)} is damaged and was not imported: ${damage}`);
+            fs.rmSync(filePath, { force: true });
+            continue;
+        }
         const legacyQuality = deriveQuality(path.extname(filePath), metrics);
         const normalizedQuality = isSpatialAudioQuality(legacyQuality)
             ? "spatial"
@@ -708,7 +718,7 @@ async function prepareWorkspaceForLibraryProfile(
         throw new Error(
             first
                 ? `Source ${path.basename(first.filePath)} does not satisfy ${profile.name}: ${first.decision.reason}`
-                : `No audio files to import for ${profile.name}`,
+                : damaged ?? `No audio files to import for ${profile.name}`,
         );
     }
     for (let index = 0; index < assessed.length; index += 1) {

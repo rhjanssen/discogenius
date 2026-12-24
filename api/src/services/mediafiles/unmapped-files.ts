@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import * as mm from "music-metadata";
 import { getConfigSection } from "../config/config.js";
+import { DAMAGED_FILE_REASON } from "./audio-damage.js";
 import { readFolderIdentity } from "./loose-file-labels.js";
 import { NO_CATALOG_RELEASE_REASON, ROOT_REVIEW_REASON } from "./library-scan-root-review.js";
 import { unicodeSpellings } from "./path-utils.js";
@@ -847,8 +848,8 @@ export class UnmappedFilesService {
         if (result.plan.decision !== "import") {
             const reason = `Auto-import: ${result.plan.reason}`;
             await withSqliteWriteGate(() => {
-                const update = db.prepare("UPDATE UnmappedFiles SET reason = ? WHERE id = ?");
-                for (const file of result.files) update.run(reason, file.id);
+                const update = db.prepare("UPDATE UnmappedFiles SET reason = ? WHERE id = ? AND reason IS NOT ?");
+                for (const file of result.files) update.run(reason, file.id, DAMAGED_FILE_REASON);
             }, "unmapped:write");
             return 0;
         }
@@ -991,7 +992,7 @@ export class UnmappedFilesService {
             SELECT * FROM UnmappedFiles WHERE library_root = ? AND file_path LIKE ? ESCAPE '\\'
         `).all(anchorFile.library_root, `${folder.replace(/[\\%_]/g, (char) => `\\${char}`)}%`) as any[])
             .map((row) => this.repository.findById(row.id))
-            .filter((file): file is UnmappedFile => Boolean(file) && path.dirname(file!.file_path) === folder);
+            .filter((file): file is UnmappedFile => Boolean(file) && path.dirname(file!.file_path) === folder && file!.reason !== DAMAGED_FILE_REASON);
         const files = siblings.length > 0 ? siblings : [anchorFile];
 
         const libraries = this.listManualImportLibraries().map((library) => ({ id: library.id, rootPath: library.rootPath }));

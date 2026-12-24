@@ -8,6 +8,7 @@ import {
   prepareActiveSchemaEnv,
   resetActiveSchemaRows,
 } from "../../test-support/active-schema-fixture.js";
+import { writePcmWav } from "../../test-support/pcm-wav.js";
 import type { AcoustIdIdentificationResult } from "./acoustid-identification-service.js";
 
 const { tempDir } = prepareActiveSchemaEnv("unmapped-recheck");
@@ -182,7 +183,7 @@ async function dropFolder(folder: string, files: string[]): Promise<void> {
   fs.mkdirSync(path.join(ROOT, folder), { recursive: true });
   for (const file of files) {
     const filePath = path.join(ROOT, folder, file);
-    fs.writeFileSync(filePath, "audio");
+    writePcmWav(filePath);
     assert.equal(await registerUnmappedMedia({ path: filePath, rootPath: ROOT, libraryRoot: "music" }), true);
   }
 }

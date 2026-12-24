@@ -9,6 +9,7 @@ import {
   type VerifyAudioFileRecordingParams,
 } from "./acoustid-identification-service.js";
 import { addArtistOfChosenAlbum } from "../music/library-album-monitoring.js";
+import { DAMAGED_FILE_REASON, ensurePlayableAudio } from "./audio-damage.js";
 import { removeLibraryFile } from "./recycle-bin.js";
 
 export interface CanonicalManualImportMapping {
@@ -106,6 +107,7 @@ export class CanonicalManualImportService {
     private readonly db: Database.Database,
     private readonly importFiles: LegacyManualImporter,
     private readonly verifyRecording: CanonicalManualRecordingVerifier = verifyAudioFileRecording,
+    private readonly ensurePlayable: (filePath: string) => Promise<string | null> = ensurePlayableAudio,
   ) {}
 
   async import(request: CanonicalManualImportRequest): Promise<ManualImportSummary> {
@@ -329,31 +331,35 @@ export class CanonicalManualImportService {
     const reviewReasons: Record<string, string> = {};
     let unverifiedCount = 0;
 
-    if (request.force) {
-      verifiedPending.push(...pending);
-    } else {
-      for (const mapping of pending) {
-        const track = trackById.get(mapping.trackId)!;
-        const filePath = unmappedPathById.get(mapping.unmappedFileId)!;
+    const refuse = (mapping: CanonicalManualImportMapping, reason: string) => {
+      reviewReasons[String(mapping.unmappedFileId)] = reason;
+      return withSqliteWriteGate(() => {
+        this.db.prepare("UPDATE UnmappedFiles SET reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+          .run(reason, mapping.unmappedFileId);
+      }, "manual-import:refused");
+    };
+    for (const mapping of pending) {
+      const track = trackById.get(mapping.trackId)!;
+      const filePath = unmappedPathById.get(mapping.unmappedFileId)!;
+      if (await this.ensurePlayable(filePath)) {
+        await refuse(mapping, DAMAGED_FILE_REASON);
+        continue;
+      }
+      if (!request.force) {
         const verification = await this.verifyRecording({
           filePath,
           expectedRecordingMbid: track.recording_mbid,
           expectedTitle: track.title,
         });
         if (verification.status === "mismatch") {
-          const reason = verification.reason ?? `Fingerprint mismatch for ${track.recording_mbid}`;
-          reviewReasons[String(mapping.unmappedFileId)] = reason;
-          await withSqliteWriteGate(() => {
-            this.db.prepare("UPDATE UnmappedFiles SET reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-              .run(reason, mapping.unmappedFileId);
-          }, "manual-import:fingerprint-mismatch");
+          await refuse(mapping, verification.reason ?? `Fingerprint mismatch for ${track.recording_mbid}`);
           continue;
         }
         if (verification.status === "unverified") {
           unverifiedCount += 1;
         }
-        verifiedPending.push(mapping);
       }
+      verifiedPending.push(mapping);
     }
 
     const mismatchCount = Object.keys(reviewReasons).length;

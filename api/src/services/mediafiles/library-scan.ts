@@ -2,14 +2,17 @@ import { withAlbumFolder } from "../commands/disk-admission.js";
 import { CLEAR_BYTE_FACTS_SQL } from "../../database/schema/track-file-byte-facts.js";
 import fs from "fs";
 import path from "path";
+import type { IFormat } from "music-metadata";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import { Config, getConfigSection } from "../config/config.js";
 import { resolveArtistFolderFromRecord } from "../config/naming.js";
 import { ensureEmptyArtistFoldersIfEnabled } from "../music/artist-paths.js";
 import { recordDeliveredQuality } from "./downloaded-tracks-import-service.js";
 import { clearUnmappedFilesForKnownPaths, isUnmappedFileCheckCurrent, UNMAPPED_CLEAR_BATCH_SIZE, type KnownLibraryPath } from "./unmapped-files.js";
-import { getUnmappedMediaMetrics } from "../music/library-media-metrics.js";
-import { NO_CATALOG_RELEASE_REASON } from "./library-scan-root-review.js";
+import {
+    AUDIO_EXTENSIONS, isUnreadableAudio, measureUnmappedMedia, NO_CATALOG_RELEASE_REASON, saveUnmappedFile, titleFromFileName,
+    type UnmappedMetrics,
+} from "./library-scan-root-review.js";
 import { relinkUnresolvedLibraryFiles } from "./library-scan-relink.js";
 import { stripFolderMbidSuffix } from "./folder-auto-import-plan.js";
 import { matchAudioFileByMetadata, matchVideoFileByMetadata, resolveCatalogTrackFromEmbeddedMbids, videoStemComparableTitle } from "./library-scan-metadata-match.js";
@@ -47,7 +50,9 @@ import { shouldRematchUnmatchedFiles, type ScanFileFilter } from "./scan-file-fi
 import { linkedLibraryPathExists } from "./linked-library-path.js";
 import { isCaseInsensitivePath, normalizeResolvedPath, parseProviderFilenameToken } from "./path-utils.js";
 import { resolveVideoLibraryIds, selectLibraryVideo } from "../music/library-video-monitoring.js";
+import { DAMAGED_FILE_REASON } from "./audio-damage.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
+import { removeLibraryFile } from "./recycle-bin.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { PhaseTimer, type PhaseTimings } from "../commands/phase-timer.js";
 
@@ -55,6 +60,7 @@ import { PhaseTimer, type PhaseTimings } from "../commands/phase-timer.js";
 // Types
 // ============================================================================
 
+const EMPTY_FILE_SETTLE_MS = 60 * 60 * 1000;
 const MEDIA_EXTENSIONS = new Set([
     '.flac', '.alac', '.wav', '.aiff', '.mp3', '.m4a', '.aac', '.ogg', '.opus', '.wma',
     '.ape', '.mp2',
@@ -1254,6 +1260,8 @@ export class DiskScanService {
                             continue;
                         }
 
+                        if (this.removeEmptyMediaFile(resolved)) continue;
+
                 // New file on disk — attempt to match and index
                 let key = libraryRootKeyForFile(rootPath, resolved);
                 let match = this.matchFileToMedia(filePath, artistId, key);
@@ -1273,10 +1281,9 @@ export class DiskScanService {
                     detectedArtist: string;
                     detectedAlbum: string | null;
                     detectedTrack: string | null;
-                    metrics: ReturnType<typeof getUnmappedMediaMetrics>;
+                    metrics: UnmappedMetrics;
                     relative: string;
                     stats: fs.Stats;
-                    ext: string;
                 } | null = null;
 
                 if (!match && options?.trackUnmappedFiles !== false) {
@@ -1318,7 +1325,7 @@ export class DiskScanService {
                             let detectedArtist = stripFolderMbidSuffix(segments.length >= 1 ? segments[0] : artist.name) ?? artist.name;
                             let detectedAlbum = stripFolderMbidSuffix(segments.length >= 2 ? segments[1] : null);
                             let detectedTrack: string | null = null;
-                            let metrics = getUnmappedMediaMetrics(undefined, ext);
+                            let format: IFormat | undefined;
                             let musicbrainzRecordingId: string | null = null;
                             let musicbrainzTrackId: string | null = null;
                             let musicbrainzAlbumId: string | null = null;
@@ -1339,39 +1346,12 @@ export class DiskScanService {
                                 musicbrainzTrackId = metadata.common.musicbrainz_trackid || null;
                                 musicbrainzAlbumId = metadata.common.musicbrainz_albumid || null;
                                 isrc = metadata.common.isrc || null;
-                                metrics = getUnmappedMediaMetrics(metadata.format, ext);
-                                const {
-                                    mergeProbedAudioMetrics,
-                                    probeAudioStreamMetrics,
-                                    shouldProbeAudioMetrics,
-                                } = await import("./audioUtils.js");
-                                if (shouldProbeAudioMetrics(resolved, metrics)) {
-                                    const merged = mergeProbedAudioMetrics({
-                                        duration: metrics.duration ?? undefined,
-                                        bitrate: metrics.bitrate ?? undefined,
-                                        sampleRate: metrics.sampleRate ?? undefined,
-                                        bitDepth: metrics.bitDepth ?? undefined,
-                                        channels: metrics.channels ?? undefined,
-                                        codec: metrics.codec ?? undefined,
-                                    }, await probeAudioStreamMetrics(resolved));
-                                    metrics = getUnmappedMediaMetrics({
-                                        duration: merged.duration,
-                                        bitrate: merged.bitrate,
-                                        sampleRate: merged.sampleRate,
-                                        bitsPerSample: merged.bitDepth,
-                                        numberOfChannels: merged.channels,
-                                        codec: merged.codec,
-                                        codecProfile: merged.codecProfile,
-                                    }, ext);
-                                }
-                                if (!metrics.duration) {
-                                    const { probeMediaDuration } = await import("./audioUtils.js");
-                                    const durationFfprobe = await probeMediaDuration(resolved);
-                                    if (durationFfprobe) metrics.duration = Math.round(durationFfprobe);
-                                }
+                                format = metadata.format;
                             } catch {
                                 // Fall back to folder guesses when tags are unreadable.
                             }
+                            const metrics = await measureUnmappedMedia(resolved, format);
+                            detectedTrack ??= titleFromFileName(resolved);
 
                             parsedForUnmapped = {
                                 detectedArtist,
@@ -1380,10 +1360,8 @@ export class DiskScanService {
                                 metrics,
                                 relative,
                                 stats,
-                                ext,
                             };
 
-                            const audioExtensions = new Set([".flac", ".m4a", ".mp3", ".aac", ".wav", ".ogg", ".opus", ".aif", ".aiff", ".wma", ".ape", ".mp2"]);
                             const videoExtensions = new Set([".mp4", ".ts", ".mkv", ".webm", ".m4v", ".mov"]);
                             const parsedTags = {
                                 title: detectedTrack,
@@ -1396,20 +1374,10 @@ export class DiskScanService {
                                     || extractNamingMbid(path.basename(path.dirname(resolved))),
                                 durationSeconds: metrics.duration || null,
                             };
-                            if (audioExtensions.has(ext)) {
-                                const measuredQuality = (() => {
-                                    const derived = deriveQuality(ext, {
-                                        bitDepth: metrics.bitDepth ?? undefined,
-                                        sampleRate: metrics.sampleRate ?? undefined,
-                                        bitrate: metrics.bitrate ?? undefined,
-                                        codec: metrics.codec ?? undefined,
-                                        codecProfile: metrics.codecProfile ?? undefined,
-                                        channels: metrics.channels ?? undefined,
-                                        duration: metrics.duration ?? undefined,
-                                    });
-                                    return derived === "UNKNOWN" ? null : derived;
-                                })();
-                                key = libraryRootKeyForFile(rootPath, resolved, measuredQuality);
+                            if (isUnreadableAudio(resolved, metrics)) {
+                                unmappedReason = DAMAGED_FILE_REASON;
+                            } else if (AUDIO_EXTENSIONS.has(ext)) {
+                                key = libraryRootKeyForFile(rootPath, resolved, metrics.audioQuality);
                                 const metadataMatch = matchAudioFileByMetadata(resolved, artistId, key, parsedTags);
                                 if (metadataMatch?.duplicateOfExisting) {
                                     const isInsensitive = isCaseInsensitivePath(resolved);
@@ -1490,7 +1458,7 @@ export class DiskScanService {
                                         albumId: metadataMatch.albumId,
                                         mediaId: metadataMatch.mediaId,
                                         fileType: metadataMatch.fileType,
-                                        quality: metadataMatch.quality || measuredQuality,
+                                        quality: metadataMatch.quality || metrics.audioQuality,
                                     };
                                     matchProvider = metadataMatch.provider;
                                     canonicalLink = {
@@ -1636,7 +1604,7 @@ export class DiskScanService {
                            OR (LOWER(file_path) = LOWER(?) AND ? = 1)
                     `).run(resolved, resolved, isInsensitive ? 1 : 0), "scan:clear-unmapped");
                 } else if (options?.trackUnmappedFiles !== false && parsedForUnmapped && unmappedReason
-                    && parsedForUnmapped.stats.size > 0 && !linkedLibraryPathExists(resolved)) {
+                    && !linkedLibraryPathExists(resolved)) {
                     try {
                         const {
                             detectedArtist,
@@ -1645,51 +1613,11 @@ export class DiskScanService {
                             metrics,
                             relative,
                             stats,
-                            ext,
                         } = parsedForUnmapped;
-                        await withSqliteWriteGate(() => db.prepare(`
-                            INSERT INTO UnmappedFiles (
-                                file_path, relative_path, library_root, filename, extension, file_size, file_mtime_ms, duration,
-                                bitrate, sample_rate, bit_depth, channels, codec,
-                                detected_artist, detected_album, detected_track, audio_quality, reason
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(file_path) DO UPDATE SET
-                                relative_path = excluded.relative_path,
-                                library_root = excluded.library_root,
-                                file_size = excluded.file_size,
-                                file_mtime_ms = excluded.file_mtime_ms,
-                                duration = COALESCE(excluded.duration, duration),
-                                bitrate = COALESCE(excluded.bitrate, bitrate),
-                                sample_rate = COALESCE(excluded.sample_rate, sample_rate),
-                                bit_depth = COALESCE(excluded.bit_depth, bit_depth),
-                                channels = COALESCE(excluded.channels, channels),
-                                codec = COALESCE(excluded.codec, codec),
-                                detected_artist = COALESCE(excluded.detected_artist, detected_artist),
-                                detected_album = COALESCE(excluded.detected_album, detected_album),
-                                detected_track = COALESCE(excluded.detected_track, detected_track),
-                                audio_quality = COALESCE(excluded.audio_quality, audio_quality),
-                                reason = excluded.reason,
-                                updated_at = CURRENT_TIMESTAMP
-                        `).run(
-                            resolved,
-                            relative,
-                            key,
-                            path.basename(resolved),
-                            ext,
-                            stats.size,
-                            stats.mtimeMs,
-                            metrics.duration,
-                            metrics.bitrate,
-                            metrics.sampleRate,
-                            metrics.bitDepth,
-                            metrics.channels,
-                            metrics.codec,
-                            detectedArtist,
-                            detectedAlbum,
-                            detectedTrack,
-                            metrics.audioQuality,
-                            unmappedReason
-                        ), "scan:track-unmapped");
+                        await withSqliteWriteGate(() => saveUnmappedFile({
+                            path: resolved, relativePath: relative, libraryRoot: key, stats, metrics,
+                            artist: detectedArtist, album: detectedAlbum, title: detectedTrack, reason: unmappedReason,
+                        }), "scan:track-unmapped");
                     } catch (e) {
                         throw new Error(`Failed to persist unmapped file ${resolved}`, { cause: e });
                     }
@@ -2275,6 +2203,19 @@ export class DiskScanService {
             // Permission errors, etc.
         }
         return index;
+    }
+
+    /** An interrupted copy or a fake file leaves an empty one. Nothing can be played from it, so it goes. */
+    private static removeEmptyMediaFile(filePath: string): boolean {
+        if (!MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase())) return false;
+        const stats = fs.lstatSync(filePath, { throwIfNoEntry: false });
+        if (!stats?.isFile() || stats.size > 0) return false;
+        // Another program may just have started to write it.
+        if (Date.now() - stats.mtimeMs > EMPTY_FILE_SETTLE_MS) {
+            removeLibraryFile(filePath);
+            console.warn(`[DiskScan] Removed an empty media file: ${filePath}`);
+        }
+        return true;
     }
 
     /**

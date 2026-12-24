@@ -7,6 +7,10 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - **Storing tracks, albums and files writes less.** Nine database indexes repeated another one, and every stored track wrote them all. They are removed once at the first start; on a large library they took 300 MB.
+- **Converting Apple Music files to FLAC no longer loses music.** Apple serves some lossless audio without an end marker. ffmpeg leaves such a piece out, 0.1 second each, and reports success, so the FLAC was a little shorter and the check afterwards did not see it. Discogenius now puts the markers back, in new downloads and before a conversion, and refuses a conversion that would leave anything out. In Plex and Jellyfin, which also use ffmpeg, these were short dropouts.
+- **A damaged file no longer gets into the library.** Every downloaded or manually imported track is played from start to end once, without sound. A file that was cut off is refused, also when its length looks right. The rest of the album is imported, History says which track is missing, and a good copy that you have is never replaced by a damaged one.
+- **Unmapped files says what a file is.** A file without tags gets the title from its file name, so `08 - Teach Me Tonight` is no longer "Unknown track", and is recognised when other tracks of the album are next to it. The quality has the same badge and description as in the rest of the app: AAC no longer has a bit depth, surround sound is only called Dolby Atmos when it is, and nothing is guessed for a file that cannot be read. A damaged file says so.
+- **An empty music file is removed during a scan**, to the recycle bin when you use it, with a line in the log. A track whose file turned out to be empty is wanted again.
 
 ## [2.40.0] - 2026-12-24
 

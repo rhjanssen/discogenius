@@ -674,7 +674,6 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
                                         <div className={styles.localFileMeta}>
                                             <Badge appearance="filled">{formatBytes(localFile.file_size ?? 0)}</Badge>
                                             {formatDuration(localFile.duration) ? <Badge appearance="outline">{formatDuration(localFile.duration)}</Badge> : null}
-                                            {localFile.audio_quality ? <Badge appearance="outline">{localFile.audio_quality}</Badge> : null}
                                         </div>
                                         <Text className={styles.secondaryText}>
                                             {[localFile.detected_artist, localFile.detected_track || localFile.detected_album].filter(Boolean).join(' • ') || 'No embedded tags found'}

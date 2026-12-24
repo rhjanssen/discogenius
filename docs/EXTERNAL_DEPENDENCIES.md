@@ -28,6 +28,10 @@ Examples:
   `tiddl`.
 - Apple Music downloader: copied as the pinned upstream static
   `apple-music-dl` binary, with `APPLE_MUSIC_DL_BIN` as the override.
+- `alacfix`: built from a pinned commit of the Apple Music downloader. It puts
+  back the end markers that some Apple ALAC packets lack; ffmpeg skips such a
+  packet. `ALACFIX_PATH` overrides it; without it the check still refuses the
+  file.
 - `MP4Box` and `mp4decrypt`: bundled for Apple Music mux/decrypt. MP4Box is a
   static binary built from the pinned GPAC 2.4.0 release tarball (not a git
   clone). `mp4decrypt` comes from the pinned Bento4 SDK zip. Diagnostics still
