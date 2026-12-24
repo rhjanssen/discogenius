@@ -8,6 +8,11 @@ All notable changes to this project are documented in this file.
 
 - **One folder for stereo, Dolby Atmos and music videos.** Give two or all three libraries the same folder under Settings, Media management. A Dolby Atmos file is then called `01 - Song [Dolby Atmos].m4a` and stands next to `01 - Song.flac`, each with its own lyrics. The libraries stay separate in the app, so you can go back to separate folders at any time: choose them, and rename the library. Covers and `.nfo` files are then copied, so that each folder has its own. Before, a scan of the library stopped when two libraries had the same folder.
 
+### Fixed
+
+- **The queue shows what a download brings in.** An album that Apple Music has in stereo and in Dolby Atmos had the stereo label, also when it was the Atmos version for your spatial library. It looked as if the same album was in the queue twice.
+- **Refreshing all artists yourself refreshes all artists.** The task skipped every artist it had looked at in the past days, without saying so. Your own request now always goes through, as in Lidarr; the daily check still only takes the artists that are due.
+
 ## [2.37.0] - 2026-12-24
 
 ### Added

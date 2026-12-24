@@ -3,6 +3,7 @@ import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import pLimit from "p-limit";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
+import { CommandTrigger } from "../commands/command-trigger.js";
 import { getConfigSection } from "../config/config.js";
 import {
     resolveArtistFolderForIdentityUpdate,
@@ -1326,10 +1327,11 @@ export class RefreshArtistService {
         const beforeFingerprint = artistCatalogFingerprint(resolveArtistMbid());
 
         // ShouldRefreshArtist staleness gate.
-        // Refresh iff forced, never scanned, or stale per the refresh policy
-        // (12h-retry / 30d-hard / 2d-active / recent-release). One refresh path.
+        // Refresh iff forced, asked for by the user (as in Lidarr), never scanned, or stale
+        // per the refresh policy (12h-retry / 30d-hard / 2d-active / recent-release).
         const shouldRefresh =
             options.forceUpdate === true ||
+            options.trigger === CommandTrigger.Manual ||
             !artistIdentity ||
             shouldRefreshArtist({
                 artistId,

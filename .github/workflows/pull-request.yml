@@ -62,7 +62,7 @@ jobs:
         run: yarn typecheck
 
       - name: API tests
-        run: yarn test:api --test-concurrency=4
+        run: yarn test:api
 
       - name: App tests
         run: yarn test:app

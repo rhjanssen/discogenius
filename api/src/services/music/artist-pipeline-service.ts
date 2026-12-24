@@ -67,6 +67,7 @@ export class ArtistPipelineService {
             hydrateCatalog: options.hydrateCatalog ?? phases.refreshMetadata,
             hydrateAlbumTracks: options.hydrateAlbumTracks ?? (phases.curate || phases.backfillMetadata || phases.queueDownloads),
             forceUpdate: options.forceUpdate ?? false,
+            trigger: options.trigger,
             deferProviderMatching: true,
             progress: (event) => {
                 if (event.kind === "status") {
