@@ -98,6 +98,16 @@ test("uncommitted newly created artwork disappears on recovery without removing 
   assert.deepEqual(fs.readdirSync(folder),[]);
 });
 
+test("a committed image that has moved on leaves nothing to recover",async () => {
+  fs.unlinkSync(destination);
+  const id=await prepare();journal.publish(id);
+  database.db.prepare("UPDATE ArtworkMutationJournal SET phase='committed' WHERE id=?").run(id);
+  fs.renameSync(destination,path.join(folder,"album-cover.jpg"));
+  reopen();assert.deepEqual(await recover(),[]);
+  assert.equal(database.db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE id=?").get(id),undefined);
+  assert.deepEqual(fs.readdirSync(folder),["album-cover.jpg"]);
+});
+
 test("external replacement with identical bytes is preserved and leaves actionable recovery evidence",async () => {
   const id=await prepare();journal.publish(id);
   const external=path.join(folder,"external.jpg");fs.writeFileSync(external,replacement);fs.renameSync(external,destination);
