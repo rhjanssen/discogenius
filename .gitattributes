@@ -3,6 +3,7 @@
 # Linux container/runtime entrypoints must not be checked out with CRLF.
 *.sh text eol=lf
 *.bash text eol=lf
+*.py text eol=lf
 Dockerfile text eol=lf
 docker/** text eol=lf
 
