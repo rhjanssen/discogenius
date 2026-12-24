@@ -94,6 +94,8 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Queue stats count every command row, history included." },
   { path: "download queue", table: "commands", sql: /FROM commands jq INDEXED BY idx_commands_download_history/,
     why: "Ordered walk over the finished downloads, newest first, that stops at a full page." },
+  { path: "finished commands", table: "commands", sql: /INDEXED BY idx_commands_finished/,
+    why: "Ordered walk over the finished commands, newest first, that stops at a full page." },
   { path: "track list", table: "Albums", sql: /FROM Albums release_group INDEXED BY idx_albums_release_date.*LIMIT \? OFFSET \?/,
     why: "Ordered top-K index walk over idx_albums_release_date stops as soon as LIMIT rows are produced." },
   { path: "track list", table: "LibraryAlbums", sql: /SELECT release_group_id FROM LibraryAlbums/,
@@ -170,6 +172,7 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   } },
   { path: "curation", run: () => CurationService.processAll(artistId) },
   { path: "download missing", run: () => DownloadMissingService.queueMonitoredItems(artistId) },
+  { path: "finished commands", run: () => CommandQueueManager.getHistory(50, 0) },
   { path: "queue", run: () => {
     const id = CommandQueueManager.push(CommandNames.RescanFolders, {});
     CommandQueueManager.getNextJobByTypes([CommandNames.RescanFolders]);
