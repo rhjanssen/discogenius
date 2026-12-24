@@ -1006,7 +1006,7 @@ test("catalog refresh detaches an inline LibraryVideos placement from an obsolet
   assert.notEqual((db.prepare("SELECT content_hash FROM Albums WHERE mbid='rg-skip'").get() as { content_hash: string | null }).content_hash, null);
 });
 
-for (const owned of [false, true]) test(`catalog position replacement ${owned ? "rejects owned obsolete identities" : "removes only unreferenced obsolete catalog rows"}`, async () => {
+for (const owned of [false, true]) test(`catalog position replacement ${owned ? "leaves an edition alone while a file holds its obsolete track" : "removes only unreferenced obsolete catalog rows"}`, async () => {
   resetCatalog(); const { db } = dbModule; const payload = twoTrackPayload(); fetchReturning(payload);
   await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
   const before = db.prepare("SELECT id FROM Tracks WHERE mbid='trk-2'").get();
@@ -1015,7 +1015,8 @@ for (const owned of [false, true]) test(`catalog position replacement ${owned ? 
   fetchReturning(corrected);
   try {
     if (owned) {
-      await assert.rejects(servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid"), /obsolete track trk-1 is still referenced by TrackFiles/);
+      await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+      assert.equal((db.prepare("SELECT content_hash FROM Albums WHERE mbid='rg-skip'").get() as { content_hash: string | null }).content_hash, null, "a later refresh tries again");
       assert.equal((db.prepare("SELECT count(*) AS n FROM Tracks WHERE medium_position<0 OR position<0").get() as { n: number }).n, 0);
       assert.equal((db.prepare("SELECT position FROM Tracks WHERE mbid='trk-2'").get() as { position: number }).position, 2);
       assert.ok(db.prepare("SELECT track_id FROM TrackFiles WHERE file_path='/library/owned.flac'").get());
@@ -1026,6 +1027,26 @@ for (const owned of [false, true]) test(`catalog position replacement ${owned ? 
       assert.equal((db.prepare("SELECT position FROM Tracks WHERE mbid='trk-2'").get() as { position: number }).position, 1);
     }
   } finally { db.prepare("DELETE FROM TrackFiles WHERE file_path='/library/owned.flac'").run(); }
+});
+
+test("a file follows its recording when MusicBrainz moves the track to a second disc that is already on record", async () => {
+  resetCatalog(); const { db } = dbModule; const payload = twoTrackPayload(); fetchReturning(payload);
+  const release = payload.Releases[0]; const [first, second] = release.Tracks;
+  const moved = { ...second, Id: "trk-2-disc-2", MediumNumber: 2, TrackPosition: 1, TrackNumber: "1" };
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  const fileId = addOwnedTrack("trk-2");
+  try {
+    for (const Tracks of [[first, second, moved], [first, moved]]) {
+      fetchReturning({ ...payload, Releases: [{ ...release, TrackCount: Tracks.length, Tracks }] });
+      await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+    }
+    assert.deepEqual(db.prepare("SELECT mbid,medium_position,position FROM Tracks ORDER BY medium_position,position").all(), [
+      { mbid: "trk-1", medium_position: 1, position: 1 }, { mbid: "trk-2-disc-2", medium_position: 2, position: 1 },
+    ]);
+    assert.deepEqual(db.prepare(`SELECT track.mbid,file.canonical_track_mbid AS canonical FROM TrackFiles file JOIN Tracks track ON track.id=file.track_id
+      WHERE file.id=?`).get(fileId), { mbid: "trk-2-disc-2", canonical: "trk-2-disc-2" });
+    assert.notEqual((db.prepare("SELECT content_hash FROM Albums WHERE mbid='rg-skip'").get() as { content_hash: string | null }).content_hash, null);
+  } finally { db.prepare("DELETE FROM TrackFiles WHERE id=?").run(fileId); }
 });
 
 test("catalog edition rewrite rolls back staged positions if a later track write fails", async () => {

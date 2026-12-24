@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.38.1] - Unreleased
+
+### Fixed
+
+- **An artist refreshes when MusicBrainz moves a track you have.** Splitting one disc into two (Peter Gabriel, *o\i*) stopped the whole artist. The file now follows its recording to the new place. When that is not certain, only that edition waits.
+
 ## [2.38.0] - 2026-12-24
 
 ### Added
