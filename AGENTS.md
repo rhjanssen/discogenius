@@ -145,6 +145,12 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 ## Performance facts
 - The API uses **synchronous better-sqlite3 on the single Node event loop**, so
   any slow query stalls the whole app.
+- A bigger `cache_size` (Plex has such a setting) does not help: SQLite drops a
+  connection's whole cache after any commit by another connection, and this app
+  writes all day. Measured with 1 GB: 2 disk reads for a repeated query, 61,523
+  after one insert elsewhere. Read fewer pages instead.
+- SQLite takes `col IS NULL` for a narrow filter. Leave the NULLs out of an index
+  on a column that is mostly NULL, or it reads the whole table through it.
 - Never scan big tables. Use indexes for foreign-key/filter columns.
 - Replace `OR EXISTS(subquery)` with `OR col IN (subquery)`.
 - Use `col = 1` not `COALESCE(col,0)=1` for `is_video`/`monitored` so indexes
