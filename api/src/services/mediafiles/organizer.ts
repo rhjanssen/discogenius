@@ -39,8 +39,9 @@ import {
 } from "./release-track-replacement.js";
 import { getCanonicalTrackPosition, resolveCanonicalTrackPosition } from "../metadata/canonical-track-position.js";
 import { getCanonicalAlbumMetadata, getCanonicalMediumNaming } from "../metadata/canonical-album-metadata.js";
-import { albumCoverLocalUrl, resolveArtistArtwork } from "../metadata/media-cover-service.js";
+import { albumCoverLocalUrl } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
+import { saveArtistPictures } from "./artist-pictures.js";
 import { compareVideoOffersByQualityThenProvider } from "../music/video-offer-resolver.js";
 import { ProviderCatalogRepository } from "../providers/provider-catalog-repository.js";
 import {
@@ -2873,35 +2874,7 @@ export class OrganizerService {
           libraryRoot: targetRoot,
           fileType: "cover",
         });
-      }
-      if (metadataConfig.save_artist_picture) {
-        // Import materializes the selected full-resolution source in the library.
-        try {
-          await resolveArtistArtwork({ artistMbid: artistMbId || artistId });
-          await materializeMediaCoverToFile({
-            libraryRoot: targetRoot,
-            entityId: artistMbId || artistId,
-            coverEntity: "Artist",
-            coverTypes: ["poster", "headshot"],
-            outputPath: artistPicPath,
-          });
-          if (fs.existsSync(artistPicPath)) {
-            await this.upsertLibraryFile({
-              artistId,
-              libraryId: raw.libraryId,
-              albumId: null,
-              mediaId: null,
-              filePath: artistPicPath,
-              libraryRoot: targetRoot,
-              fileType: "cover",
-              quality: null,
-              namingTemplate: null,
-              expectedPath: artistPicPath,
-            });
-          }
-        } catch (error) {
-          console.warn(`[Organizer] Failed to materialize selected artist picture for ${artistId}; import already complete:`, error);
-        }
+        await saveArtistPictures({ artistId, artistMbid: artistMbId || artistId, artistDir, libraryRoot: targetRoot });
       }
 
       const albumCoverPath = path.join(targetAlbumDir, metadataConfig.album_cover_name || "cover.jpg");
@@ -3570,35 +3543,7 @@ export class OrganizerService {
           libraryRoot: targetRoot,
           fileType: "cover",
         });
-      }
-      if (metadataConfig.save_artist_picture) {
-        // Import materializes the selected full-resolution source in the library.
-        try {
-          await resolveArtistArtwork({ artistMbid: artistMbId || artistId });
-          await materializeMediaCoverToFile({
-            libraryRoot: targetRoot,
-            entityId: artistMbId || artistId,
-            coverEntity: "Artist",
-            coverTypes: ["poster", "headshot"],
-            outputPath: artistPicPath,
-          });
-          if (fs.existsSync(artistPicPath)) {
-            await this.upsertLibraryFile({
-              artistId,
-              libraryId: raw.libraryId,
-              albumId: null,
-              mediaId: null,
-              filePath: artistPicPath,
-              libraryRoot: targetRoot,
-              fileType: "cover",
-              quality: null,
-              namingTemplate: null,
-              expectedPath: artistPicPath,
-            });
-          }
-        } catch (error) {
-          console.warn(`[Organizer] Failed to materialize selected artist picture for ${artistId}; import already complete:`, error);
-        }
+        await saveArtistPictures({ artistId, artistMbid: artistMbId || artistId, artistDir, libraryRoot: targetRoot });
       }
 
       const albumDirRelative = deriveAlbumDirRelativeFromTrackPath(trackTemplate, relativeTrackPath);

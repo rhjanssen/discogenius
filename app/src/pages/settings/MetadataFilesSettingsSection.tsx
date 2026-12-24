@@ -84,7 +84,7 @@ export function MetadataFilesSettingsSection() {
                                     onChange={(embed_cover) => void updateQualitySettings({ embed_cover })}
                                 />
                                 <SettingsToggle title="Covers in album folders" description="Animated covers too, when a service has them." {...toggle("save_album_cover")} />
-                                <SettingsToggle title="Pictures in artist folders" {...toggle("save_artist_picture")} />
+                                <SettingsToggle title="Pictures in artist folders" description="The portrait, and a wide background for Kodi and Jellyfin." {...toggle("save_artist_picture")} />
                                 <SettingsToggle title="Thumbnails in video files" {...toggle("embed_video_thumbnail")} />
                                 <SettingsToggle title="Thumbnails next to videos" {...toggle("save_video_thumbnail")} />
                                 <SettingsRow title="Artwork cache" description="Deletes downloaded originals that your library already holds. The small previews stay.">
