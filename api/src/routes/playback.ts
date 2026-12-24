@@ -37,7 +37,7 @@ const streamPipeline = promisify(pipeline);
 const router = Router();
 const PLAYBACK_INFO_TTL_MS = 5 * 60 * 1000;
 /** Somebody pressed play; a service that holds up its searches is passed over. */
-const PREVIEW_SEARCH_TIMEOUT_MS = 4000;
+const PREVIEW_SEARCH_TIMEOUT_MS = 1500;
 const playbackInfoCache = new Map<string, {
     expiresAt: number;
     promise: Promise<ProviderPlaybackInfo | null>;
@@ -67,8 +67,12 @@ async function searchTrack(provider: StreamingProvider, title: string, artistNam
         `${provider.name} search`,
     );
     const [wantedTitle, wantedArtist] = [title, artistName].map(normalizeComparableText);
-    const found = tracks.find((track) => normalizeComparableText([track.title, track.version].filter(Boolean).join(" ")) === wantedTitle
-        && ` ${wantedArtist} `.includes(` ${normalizeComparableText(track.artist.name)} `));
+    const sameWords = (left: string, right: string) => left.replaceAll(" ", "") === right.replaceAll(" ", "");
+    const found = tracks.find((track) => {
+        const artist = normalizeComparableText(track.artist.name);
+        return sameWords(normalizeComparableText([track.title, track.version].filter(Boolean).join(" ")), wantedTitle)
+            && (sameWords(artist, wantedArtist) || ` ${wantedArtist} `.includes(` ${artist} `));
+    });
     return found ? String(found.providerId) : null;
 }
 

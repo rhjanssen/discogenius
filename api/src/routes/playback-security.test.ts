@@ -212,7 +212,7 @@ test("a song no service was asked for yet is looked up by its artist and title",
     for (const [provider] of originals) provider.getPlaybackInfo = async () => ({ type: "bts", url: "https://example.com/a.m4a" });
     tidal.search = async () => { throw new Error("rate limited"); };
     apple.search = answer(song("1", "Last Christmas", "Karaoke Stars"), song("2", "Last Christmas", "Wham!", "Pudding Mix"));
-    deezer.search = answer(song("3", "Last Christmas (feat. Nobody)", "WHAM!"));
+    deezer.search = answer(song("3", "Last Christ-mas (feat. Nobody)", "WH AM!"));
 
     const response = await sign("Last Christmas");
     assert.equal(response.status, 200);
