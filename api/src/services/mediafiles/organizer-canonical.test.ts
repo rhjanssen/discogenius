@@ -1441,3 +1441,40 @@ test("album artist resolution uses the job release group when provider matches d
     /no managed artist/,
   );
 });
+
+test("importing a downloaded video reports which library file it became", async () => {
+  const { streamingProviderManager } = await import("../providers/index.js");
+  const artistMbid = "11111111-1111-4111-8111-111111111111";
+  const artistId = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, foreign_artist_id, name) VALUES (?, ?, 'Bastille')")
+    .run(artistMbid, artistMbid).lastInsertRowid;
+  const recordingId = dbModule.db.prepare(`
+    INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, is_video) VALUES ('video-mbid', ?, ?, 'Pompeii', 1)
+  `).run(artistId, artistMbid).lastInsertRowid;
+  streamingProviderManager.registerStreamingProvider({
+    id: "video-import-test", name: "Video Import Test", capabilities: {},
+    getVideo: async (id: string) => ({ providerId: id, title: "Pompeii", duration: 233, artist: { providerId: "a1", name: "Bastille" } }),
+  } as any);
+  seedAcceptedProviderVideoMatch(dbModule.db, {
+    provider: "video-import-test", providerVideoId: "v1", recordingId: Number(recordingId), title: "Pompeii",
+  });
+  const config = configModule.readConfig();
+  Object.assign(config.path, {
+    music_path: path.join(tempDir, "stereo"), spatial_path: path.join(tempDir, "spatial"), video_path: path.join(tempDir, "videos"),
+  });
+  Object.assign(config.metadata, { save_video_thumbnail: false, save_nfo: false });
+  configModule.writeConfig(config);
+  const libraryId = seedTestLibrary(dbModule.db, { name: "Videos", rootPath: path.join(tempDir, "videos") });
+  const { getDownloadWorkspacePath } = await import("../download/download-routing.js");
+  const workspace = getDownloadWorkspacePath("video", "v1", "video-import-test");
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(workspace, "v1.mp4"), "video");
+
+  const result = await organizerModule.OrganizerService.organizeDownload({
+    type: "video", providerId: "v1", provider: "video-import-test", libraryId, downloadPath: workspace,
+  } as any);
+
+  const files = dbModule.db.prepare("SELECT id, file_path FROM TrackFiles WHERE file_type = 'video'").all() as Array<{ id: number; file_path: string }>;
+  assert.equal(files.length, 1);
+  assert.equal(fs.existsSync(files[0].file_path), true);
+  assert.deepEqual(result.importedTrackFileIds, { v1: files[0].id });
+});
