@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -106,7 +106,7 @@ async function main() {
   }
   const concurrencyFlag = args.find((arg) => arg.startsWith("--test-concurrency="));
   const passed = await runTests(root, files, args.filter((arg) => !isTestFile(arg) && arg !== concurrencyFlag), {
-    concurrency: Math.max(1, Math.floor(Number(concurrencyFlag?.split("=")[1])) || 1),
+    concurrency: Math.max(1, Math.floor(Number(concurrencyFlag?.split("=")[1])) || Math.min(4, availableParallelism())),
   });
   if (!passed) process.exitCode = 1;
 }
