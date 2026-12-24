@@ -223,6 +223,11 @@ test("video refresh policy reads canonical ProviderItems for the artist", () => 
   dbModule.db.prepare("UPDATE ProviderItems SET updated_at = ? WHERE provider_id = ?")
     .run(daysAgo(70), "provider-video");
   assert.equal(refreshPolicyModule.shouldRefreshVideos({ artistId: "artist-mbid" }), true);
+
+  // A list that YouTube gave a minute ago does not mean the other services were asked.
+  dbModule.db.prepare("UPDATE ProviderItems SET provider = 'youtube-music', updated_at = ? WHERE provider_id = ?")
+    .run(daysAgo(0), "provider-video");
+  assert.equal(refreshPolicyModule.shouldRefreshVideos({ artistId: "artist-mbid" }), true);
 });
 
 test("video refresh policy ignores unrelated videos and parses SQLite UTC timestamps without local-offset drift", () => {

@@ -555,95 +555,6 @@ type RebaseLibraryFileRow = {
   quality: string | null;
 };
 
-/**
- * Catalog path under the stereo music root for an inline video beside its
- * associated audio track. Always uses the stereo library (`music`), never spatial —
- * Atmos folders stay Atmos audio only.
- *
- * Callers must already have confirmed `provider_video_for` → audio recording →
- * monitored nonspatial library release group; this helper only resolves the
- * filename stem.
- */
-function resolveCanonicalInlineAudioExpectedPath(
-  artistId: string | number,
-  inlineTrackId: number,
-  placementLibraryId: number,
-  cache?: ExpectedPathCache,
-): string | null {
-  const artist = loadArtistNamePath(artistId);
-  if (!artist) return null;
-  const artistMbId = artist.mbid ? String(artist.mbid) : String(artistId);
-
-  const track = db.prepare(`
-    SELECT t.title,
-           t.position,
-           t.number,
-           t.medium_position,
-           ar.mbid AS release_mbid,
-           ar.release_group_mbid,
-           a.title AS album_title,
-           a.primary_type,
-           a.first_release_date
-    FROM Tracks t
-    JOIN AlbumEditions ar
-      ON ar.id = t.album_edition_id
-      OR (t.album_edition_id IS NULL AND ar.mbid = t.release_mbid)
-    JOIN Albums a
-      ON a.id = ar.release_group_id
-      OR (ar.release_group_id IS NULL AND a.mbid = ar.release_group_mbid)
-    JOIN LibraryEditions selected
-      ON selected.edition_id = ar.id AND selected.library_id = ?
-    JOIN Libraries library ON library.id = selected.library_id AND library.enabled = 1
-    JOIN quality_profiles quality_profile ON quality_profile.id = library.quality_profile_id
-    WHERE t.id = ?
-      AND a.artist_mbid = ?
-      AND NOT EXISTS (
-        SELECT 1
-        FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-        WHERE allowed.value = 'spatial'
-      )
-    LIMIT 1
-  `).get(placementLibraryId, inlineTrackId, artistMbId) as {
-    title?: string | null;
-    position?: number | null;
-    number?: string | null;
-    medium_position?: number | null;
-    album_title?: string | null;
-    primary_type?: string | null;
-    first_release_date?: string | null;
-    release_group_mbid?: string | null;
-  } | undefined;
-  if (!track?.album_title) return null;
-
-  const naming = cache?.configSnapshot.naming ?? getNamingConfig();
-  const artistName = String(artist.name || "Unknown Artist");
-  const artistFolder = resolveArtistFolderForExpectedPath({
-    artistName,
-    artistMbId,
-    existingPath: artist.path || null,
-  });
-  const renderedTrackPath = renderRelativePath(naming.album_track_path_single, {
-    artistName,
-    artistId: String(artistId),
-    artistMbId,
-    albumTitle: track.album_title,
-    albumMbId: track.release_group_mbid || null,
-    releaseGroupMbId: track.release_group_mbid || null,
-    albumType: track.primary_type || null,
-    albumYear: getReleaseYear(track.first_release_date),
-    editionYear: getReleaseYear(track.first_release_date),
-    releaseYear: getReleaseYear(track.first_release_date),
-    trackTitle: track.title || "Unknown Track",
-    trackNumber: Number(track.position || track.number || 0),
-    volumeNumber: Number(track.medium_position || 1),
-  });
-  return path.join(
-    cache?.libraryRoots.music ?? getCurrentLibraryRootPath("music"),
-    artistFolder,
-    joinCappedFileName(renderedTrackPath, ".flac"),
-  );
-}
-
 /** An Atmos file may stay in the stereo library only while it is the only version of that edition's track there. */
 function hasStereoSiblingInMusicLibrary(row: LibraryFileRow): boolean {
   if (!row.canonical_track_mbid) return false;
@@ -662,18 +573,6 @@ function resolveExpectedLibraryRootKey(
   row: LibraryFileRow,
   cache?: ExpectedPathCache,
 ): library_root | null {
-  const videoFolderLayout = cache?.configSnapshot.path.video_folder_layout
-    ?? getConfigSection("path")?.video_folder_layout;
-  // An inline file's library_root is "music". Switching the layout to
-  // separated must retarget it to the video library, not rename it in the
-  // album folder with video-filename tokens.
-  if (
-    (row.file_type === "video" || row.file_type === "video_thumbnail")
-    && !allowsInlineVideoPlacement(videoFolderLayout)
-  ) {
-    return "videos";
-  }
-
   const resolved = resolveLibraryRootKey(
     row.library_root,
     row.file_path,
@@ -688,7 +587,7 @@ function resolveExpectedLibraryRootKey(
   }
 
   const slot = String(row.library_slot || "").trim().toLowerCase();
-  if (slot === "video" || row.file_type === "video" || row.file_type === "video_thumbnail") {
+  if (slot === "video") {
     return "videos";
   }
   if (slot === "spatial" || isSpatialAudioQuality(row.quality)) {
@@ -696,10 +595,6 @@ function resolveExpectedLibraryRootKey(
   }
   if (slot === "stereo" || row.file_type === "track" || row.file_type === "lyrics") {
     return "music";
-  }
-
-  if (row.file_type === "video" || row.file_type === "video_thumbnail" || row.library_slot === "video") {
-    return "videos";
   }
 
   const videoProviderId = String(row.provider_id || row.media_id || "").trim();
@@ -1255,7 +1150,10 @@ export class LibraryFilesService {
       ? null
       : getCanonicalVideoMetadataForRow(row, canonicalIdentity.canonicalRecordingMbid);
 
-    if (allowsInlineVideoPlacement(videoFolderLayout) && row.media_id && (row.file_type === "video" || row.file_type === "video_thumbnail" || row.file_type === "nfo")) {
+    const isVideoFile = row.file_type === "video" || row.file_type === "video_thumbnail"
+      || (row.file_type === "nfo" && Boolean(row.media_id) && Boolean(canonicalVideo));
+
+    if (allowsInlineVideoPlacement(videoFolderLayout) && row.media_id && isVideoFile) {
       if (canonicalVideo) {
         const recordingMbid = canonicalIdentity.canonicalRecordingMbid || null;
         const videoRecordingId = (() => {
@@ -1339,16 +1237,11 @@ export class LibraryFilesService {
               persistedPlacement!.placementLibraryId,
             ) as LibraryFileRow | undefined;
 
-          let audioExpectedPath: string | null = audioTrack
+          // Until the song itself is on disk the video waits in the video
+          // library; the import of the song brings it along.
+          const audioExpectedPath = audioTrack
             ? LibraryFilesService.computeExpectedPath(audioTrack, cache).expectedPath
             : null;
-          // Catalog stereo-root fallback when the stereo file is not on disk yet.
-          audioExpectedPath ||= resolveCanonicalInlineAudioExpectedPath(
-            row.artist_metadata_id,
-            persistedPlacement!.inlineTrackId!,
-            persistedPlacement!.placementLibraryId!,
-            cache,
-          );
 
           if (audioExpectedPath) {
             const audioExpectedDir = path.dirname(audioExpectedPath);
@@ -1416,7 +1309,10 @@ export class LibraryFilesService {
       }
     }
 
-    const libraryRootKey = resolveExpectedLibraryRootKey(row, cache);
+    // The library_root of a video beside its song is "music". Without that song,
+    // or with a separate layout, the video and its image and nfo belong in the
+    // video library.
+    const libraryRootKey = isVideoFile ? "videos" : resolveExpectedLibraryRootKey(row, cache);
     if (!libraryRootKey) return { expectedPath: null, reason: `unsupported_library_root:${row.library_root}` };
 
     const libraryRootPath = cache?.libraryRoots[libraryRootKey]
@@ -1471,11 +1367,12 @@ export class LibraryFilesService {
     // Videos (do not use album folder). Resolved from the canonical Recordings
     // entity (via getCanonicalVideoMetadataForRow and ProviderVideoMatches),
     // not a provider shadow column.
-    if (row.file_type === "video") {
+    if (isVideoFile) {
       if (!canonicalVideo) {
         return { expectedPath: null, reason: "video_not_found" };
       }
-      const ext = row.extension || path.extname(row.file_path).replace(".", "");
+      const ext = row.extension
+        || (row.file_type === "video_thumbnail" ? "jpg" : path.extname(row.file_path).replace(".", ""));
       const videoType = resolveVideoTypeSuffix(canonicalVideo.title, canonicalVideo.video_variant);
       const context: NamingContext = {
         ...contextBase,
@@ -1493,66 +1390,11 @@ export class LibraryFilesService {
       };
 
       // Separated layout: the naming template owns the Plex type suffix via
-      // {Video Type}. Do not append a second suffix after render.
-      const fileStem = renderFileStem(naming.video_file, context);
-      const fileName = joinCappedFileName(fileStem, ext);
-
+      // {Video Type}. The image and nfo share the video's stem, so Plex and
+      // Kodi pair them with it.
       return {
-        expectedPath: path.join(libraryRootPath, artistFolder, fileName),
+        expectedPath: path.join(libraryRootPath, artistFolder, joinCappedFileName(renderFileStem(naming.video_file, context), ext)),
       };
-    }
-
-    if (row.file_type === "video_thumbnail") {
-      if (!canonicalVideo) {
-        return { expectedPath: null, reason: "video_not_found" };
-      }
-      const ext = row.extension || "jpg";
-      const videoType = resolveVideoTypeSuffix(canonicalVideo.title, canonicalVideo.video_variant);
-      const context: NamingContext = {
-        ...contextBase,
-        videoTitle: canonicalVideo.title || "Unknown Video",
-        videoType,
-        trackId: row.media_id != null ? String(row.media_id) : null,
-        videoId: row.media_id != null ? String(row.media_id) : null,
-        explicit: false,
-        quality: row.quality || null,
-        codec: row.codec || null,
-        bitrate: row.bitrate || null,
-        sampleRate: row.sample_rate || null,
-        bitDepth: row.bit_depth || null,
-        channels: row.channels || null,
-      };
-
-      // Sidecars must share the video file's stem (including any Plex extras
-      // suffix from the template) so Plex/Kodi pair them with the video.
-      const fileStem = renderFileStem(naming.video_file, context);
-      const fileName = joinCappedFileName(fileStem, ext);
-
-      return {
-        expectedPath: path.join(libraryRootPath, artistFolder, fileName),
-      };
-    }
-
-    if (row.file_type === "nfo" && row.media_id) {
-      if (canonicalVideo) {
-        const videoType = resolveVideoTypeSuffix(canonicalVideo.title, canonicalVideo.video_variant);
-        const context: NamingContext = {
-          ...contextBase,
-          videoTitle: canonicalVideo.title || "Unknown Video",
-          videoType,
-          trackId: String(row.media_id),
-          videoId: String(row.media_id),
-          explicit: false,
-          quality: row.quality || null,
-          codec: row.codec || null,
-          bitrate: row.bitrate || null,
-          sampleRate: row.sample_rate || null,
-          bitDepth: row.bit_depth || null,
-          channels: row.channels || null,
-        };
-        const fileStem = renderFileStem(naming.video_file, context);
-        return { expectedPath: path.join(libraryRootPath, artistFolder, joinCappedFileName(fileStem, ".nfo")) };
-      }
     }
 
     // Album-scoped types (track, lyrics, cover, NFO)

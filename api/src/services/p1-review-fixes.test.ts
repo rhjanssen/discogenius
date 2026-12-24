@@ -12,6 +12,7 @@ import { resetActiveSchemaRows } from "../test-support/active-schema-fixture.js"
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-p1-fixes-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
+process.env.MUSIC_PATH = path.join(tempDir, "library", "stereo-music");
 
 const dbModule = await import("../database.js");
 const { AppleMusicBackend } = await import("./providers/apple-music/apple-music-backend.js");

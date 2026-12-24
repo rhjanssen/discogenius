@@ -174,6 +174,9 @@ export function shouldRefreshVideos(options: {
     JOIN ProviderItems video_item
       ON video_item.id = video_match.provider_video_item_id
      AND video_item.entity_type = 'video'
+     -- The YouTube listing is synced earlier in the same refresh, so it says
+     -- nothing about when the other services were last asked.
+     AND video_item.provider <> 'youtube-music'
   `).get(identifier, identifier, identifier) as {
     total_videos?: number;
     missing_scans?: number;

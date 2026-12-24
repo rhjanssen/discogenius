@@ -46,11 +46,17 @@ test("a relative library path is refused and the saved path is kept", async () =
   assert.equal(getConfigSection("path").music_path, saved);
 });
 
-test("an absolute library path is saved", async () => {
+test("downloads go to a saved library path at once and after a restart", async () => {
+  const spatialRoot = () => (dbModule.db.prepare("SELECT root_path FROM Libraries WHERE name = 'Spatial'").get() as { root_path: string }).root_path;
+
   const res = await call("post", { spatial_path: "/data/spatial" });
 
   assert.equal(res.statusCode, 200);
   assert.equal(getConfigSection("path").spatial_path, "/data/spatial");
+  assert.equal(spatialRoot(), "/data/spatial");
+
+  dbModule.initDatabase();
+  assert.equal(spatialRoot(), "/data/spatial");
 });
 
 test("a path set by its environment variable is reported as an override and cannot be changed", async () => {

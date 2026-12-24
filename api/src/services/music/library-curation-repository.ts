@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
+import { Config, getConfigSection } from "../config/config.js";
 import type { LibraryCurationResult } from "./library-curation-planner.js";
 import {
   applyLibrarySettingsFromConfig,
@@ -30,6 +31,19 @@ export interface LibraryReleaseScopeInput {
   libraryArtistId: number;
   scopeType: LibraryScopeType;
   reason?: string | null;
+}
+
+/** Give the fixed libraries the folders, quality and toggles from Settings, at startup and after every change. */
+export function syncLibrariesFromSettings(db: Database.Database): void {
+  const filtering = getConfigSection("filtering");
+  new LibraryCurationRepository(db).bootstrapDefaultLibraries(
+    { stereoRoot: Config.getMusicPath(), spatialRoot: Config.getSpatialPath(), videoRoot: Config.getVideoPath() },
+    {
+      audioQuality: getConfigSection("quality").audio_quality,
+      includeSpatial: filtering.include_spatial === true,
+      includeVideos: filtering.include_videos === true,
+    },
+  );
 }
 
 export class LibraryCurationRepository {

@@ -1651,6 +1651,18 @@ test("computeExpectedPath inline vs separated layouts for video files", () => {
     "separated layout must move an inline file into the video library, not rename it under stereo-music",
   );
 
+  const inlineNfo = {
+    ...rowVideoCurrentlyInline,
+    file_type: "nfo",
+    extension: "nfo",
+    file_path: path.join(tempDir, "library", "music", "Bastille", "Bad Blood", "01 - Pompeii-video.nfo"),
+  };
+  assert.equal(
+    libraryFilesModule.LibraryFilesService.computeExpectedPath(inlineNfo).expectedPath,
+    expectedSeparatedPath.replace(/mp4$/, "nfo"),
+    "the nfo goes back to the video library together with its video",
+  );
+
   const expectedSeparatedThumbnail = libraryFilesModule.LibraryFilesService.computeExpectedPath({
     ...rowVideoSeparated,
     id: 1001,
@@ -1681,9 +1693,9 @@ test("computeExpectedPath inline vs separated layouts for video files", () => {
     placementLibraryId: nonspatialLibraryId,
   });
 
-  const expectedInlineMonitored = libraryFilesModule.LibraryFilesService.computeExpectedPath(rowVideoSeparated);
-  const expectedInlineMonitoredPath = path.join(tempDir, "library", "music", "Bastille", "Bad Blood", "01 - Pompeii-video.mp4");
-  assert.equal(expectedInlineMonitored.expectedPath, expectedInlineMonitoredPath);
+  // The song is wanted but not on disk yet: the video waits in the video library.
+  assert.equal(libraryFilesModule.LibraryFilesService.computeExpectedPath(rowVideoSeparated).expectedPath, expectedSeparatedPath);
+  assert.equal(libraryFilesModule.LibraryFilesService.computeExpectedPath(rowVideoCurrentlyInline).expectedPath, expectedSeparatedPath);
 
   dbModule.db.prepare(`
     INSERT INTO TrackFiles (
@@ -1702,9 +1714,10 @@ test("computeExpectedPath inline vs separated layouts for video files", () => {
     (dbModule.db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'release-mbid-pompeii'").get() as { id: number }).id,
     audioRecId, "recording-mbid-pompeii", "rg-mbid-pompeii",
   );
+  dbModule.db.prepare("UPDATE TrackFiles SET track_id = (SELECT id FROM Tracks WHERE mbid = 'track-mbid-pompeii'), canonical_release_mbid = 'release-mbid-pompeii' WHERE id = 2000").run();
 
-  const expectedInlineImported = libraryFilesModule.LibraryFilesService.computeExpectedPath(rowVideoSeparated);
-  assert.equal(expectedInlineImported.expectedPath, expectedInlineMonitoredPath);
+  const expectedInlinePath = path.join(tempDir, "library", "music", "Bastille", "Bad Blood", "01 - Pompeii-video.mp4");
+  assert.equal(libraryFilesModule.LibraryFilesService.computeExpectedPath(rowVideoSeparated).expectedPath, expectedInlinePath);
 
   const rowThumbnail: any = {
     id: 1001,
@@ -1742,8 +1755,6 @@ test("computeExpectedPath inline vs separated layouts for video files", () => {
   const expectedNfoPath = path.join(tempDir, "library", "music", "Bastille", "Bad Blood", "01 - Pompeii-video.nfo");
   assert.equal(expectedNfo.expectedPath, expectedNfoPath);
 
-  const expectedAlbumLinkedFallback = libraryFilesModule.LibraryFilesService.computeExpectedPath(rowVideoSeparated);
-  assert.equal(expectedAlbumLinkedFallback.expectedPath, expectedInlineMonitoredPath);
   dbModule.db.prepare("INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES (?, ?, ?, 1)")
     .run("video-rec-dup", "Pompeii (Official Video)", "artist-mbid-bastille");
   const dupVideoRecId = (dbModule.db.prepare("SELECT id FROM Recordings WHERE mbid = ?")
@@ -1772,9 +1783,9 @@ test("computeExpectedPath inline vs separated layouts for video files", () => {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     2001, requireCatalogArtistId("artist-mbid-bastille"), "tidal", "video", "video-inline-test", "video",
-    expectedInlineMonitoredPath,
-    path.relative(configModule.Config.getMusicPath(), expectedInlineMonitoredPath),
-    "music", path.basename(expectedInlineMonitoredPath), "mp4", 100, "video", "MP4_1080P",
+    expectedInlinePath,
+    path.relative(configModule.Config.getMusicPath(), expectedInlinePath),
+    "music", path.basename(expectedInlinePath), "mp4", 100, "video", "MP4_1080P",
   );
 
   const expectedDuplicate = libraryFilesModule.LibraryFilesService.computeExpectedPath({
@@ -1788,7 +1799,7 @@ test("computeExpectedPath inline vs separated layouts for video files", () => {
   // loses the slot, so it has no inline placement and belongs in the separated
   // video library — resolving it to the winner's path would be two files
   // claiming one name.
-  assert.notEqual(expectedDuplicate.expectedPath, expectedInlineMonitoredPath);
+  assert.notEqual(expectedDuplicate.expectedPath, expectedInlinePath);
   assert.ok(
     String(expectedDuplicate.expectedPath).includes(path.join("library", "videos")),
     `the losing candidate stays separated, got ${expectedDuplicate.expectedPath}`,
@@ -1998,6 +2009,7 @@ test("computeExpectedPath prefers stereo over spatial for inline videos", () => 
     (dbModule.db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'release-mbid-stereo-pref'").get() as { id: number }).id,
     audioRecId, "recording-mbid-stereo-pref", "rg-mbid-stereo-pref", "release-mbid-stereo-pref",
   );
+  dbModule.db.prepare("UPDATE TrackFiles SET track_id = (SELECT id FROM Tracks WHERE mbid = 'track-mbid-stereo-pref') WHERE id IN (3001, 3002)").run();
 
   const config = configModule.readConfig();
   config.path.video_folder_layout = "inline";
