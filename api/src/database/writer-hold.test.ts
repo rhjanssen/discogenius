@@ -21,6 +21,16 @@ function walState(): { log: number; checkpointed: number } {
   return (db.pragma("wal_checkpoint(NOOP)") as Array<{ log: number; checkpointed: number }>)[0];
 }
 
+test("a write takes its place in line the moment it is asked for", async () => {
+  const { withGlobalSqliteWriteLock } = await import("../services/commands/worker/sqlite-write-lock.js");
+  const order: string[] = [];
+  await Promise.all([
+    dbModule.withSqliteWriteGate(() => { order.push("asked first"); }, "test:first"),
+    withGlobalSqliteWriteLock(() => { order.push("asked second"); }, undefined, "test:second"),
+  ]);
+  assert.deepEqual(order, ["asked first", "asked second"]);
+});
+
 test("application commits never checkpoint; the maintenance thread copies the WAL back", async () => {
   db.pragma("wal_checkpoint(TRUNCATE)");
   const insert = db.prepare("INSERT INTO hold_probe (value) VALUES (?)");

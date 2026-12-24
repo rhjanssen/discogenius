@@ -6,6 +6,7 @@ import { isMainThread } from "node:worker_threads";
 import { DB_PATH } from "./services/config/bootstrap.js";
 import { restoreRequestedBackup } from "./services/database/database-restore.js";
 import { enterWriteGate } from "./services/commands/disk-admission.js";
+import { withGlobalSqliteWriteLock } from "./services/commands/worker/sqlite-write-lock.js";
 
 import {
   createCatalogForeignKeyIndexes,
@@ -369,9 +370,6 @@ export async function withSqliteWriteGate<T>(
   /** Names this write section in the write-lock diagnostics. Always pass one. */
   label = "unlabelled",
 ): Promise<T> {
-  const { withGlobalSqliteWriteLock } = await import(
-    "./services/commands/worker/sqlite-write-lock.js"
-  );
   // Folder lock, then HDD permit, then this gate. enterWriteGate refuses the
   // gate while a permit is held.
   return enterWriteGate(() => withGlobalSqliteWriteLock(work, undefined, label));
@@ -382,9 +380,6 @@ export async function withSqliteWriteGateAsyncForTests<T>(
   work: () => Promise<T>,
   label = "test:async-gate-hold",
 ): Promise<T> {
-  const { withGlobalSqliteWriteLock } = await import(
-    "./services/commands/worker/sqlite-write-lock.js"
-  );
   return enterWriteGate(() => withGlobalSqliteWriteLock(work, undefined, label));
 }
 
