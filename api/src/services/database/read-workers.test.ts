@@ -53,6 +53,15 @@ test("pages of an artist nobody follows are read without a write", async () => {
   assert.equal(album?.album.title, "Paris 1919");
 });
 
+test("the status of the queue does not wait for pages", async () => {
+  await runRead("queueCounts");
+  const finished: string[] = [];
+  const pages = Array.from({ length: 40 }, () => runRead("artists", { limit: 50, offset: 0 }).then(() => { finished.push("page"); }));
+  await runRead("queueCounts").then(() => { finished.push("status"); });
+  await Promise.all(pages);
+  assert.ok(finished.indexOf("status") < 10, `after ${finished.indexOf("status")} of 40 pages`);
+});
+
 test("a read that fails rejects its own caller only", async () => {
   await assert.rejects(runRead("albumPage", { toString: () => "x" } as never));
   assert.equal((await runRead("libraryStats")).artists.monitored, 1);

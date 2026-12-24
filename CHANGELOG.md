@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **The queue status no longer waits for a slow page.** On a busy hard disk the library statistics can take a minute, and everything that every screen keeps asking for waited with it. That has its own thread now.
 - **A single track from a playlist downloads without a search.** When no other source was known, Discogenius looked up the whole artist again and could still say that no service has the track. It now takes the track that the playlist names.
 - **A double album whose track numbers occur twice can be downloaded.** TIDAL and YouTube Music list some of those as one disc that counts from 1 twice. Discogenius stored no tracks of such an album at all, so it was never a source.
 
