@@ -798,11 +798,11 @@ LIMIT ? OFFSET ?
      */
     static getHistory(limit: number = 50, offset: number = 0): CommandModel[] {
         const jobs = db.prepare(`
-            SELECT * FROM commands 
-            WHERE status IN('completed', 'failed', 'cancelled')
+            SELECT * FROM commands INDEXED BY idx_commands_finished
+            WHERE status IN ('completed', 'failed', 'cancelled')
             ORDER BY datetime(COALESCE(completed_at, started_at, created_at)) DESC, id DESC
-LIMIT ? OFFSET ?
-    `).all(limit, offset) as any[];
+            LIMIT ? OFFSET ?
+        `).all(limit, offset) as any[];
 
         return jobs
             .map((job) => hydrateJobRow(job as { name: string; payload: unknown; id: number } & Record<string, unknown>))

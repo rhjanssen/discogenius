@@ -626,6 +626,9 @@ function ensureLibraryLookupIndexes(): void {
       ON commands(REPLACE(SUBSTR(COALESCE(completed_at, updated_at, started_at, created_at), 1, 19), 'T', ' ') DESC, id DESC)
       WHERE name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')
         AND status IN ('completed', 'failed', 'cancelled');
+    CREATE INDEX IF NOT EXISTS idx_commands_finished
+      ON commands(datetime(COALESCE(completed_at, started_at, created_at)) DESC, id DESC)
+      WHERE status IN ('completed', 'failed', 'cancelled');
     CREATE INDEX IF NOT EXISTS idx_commands_failed
       ON commands(name, completed_at, updated_at, ref_id, json_extract(payload, '$.downloadState.state'))
       WHERE status = 'failed' AND json_valid(payload);
