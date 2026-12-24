@@ -1684,12 +1684,6 @@ export class DownloadedTracksImportService {
             // it processes (tracks, videos, covers, lyrics, etc.) via upsertLibraryFile().
             // A full DiskScanService.scan() here is unnecessary — it would re-walk the
             // entire artist directory and re-parse every unmapped audio file (1-5s per FLAC).
-            // Instead, just verify the imported files are tracked.
-            const trackedCount = (db.prepare(
-                `SELECT COUNT(*) as count FROM TrackFiles WHERE artist_metadata_id = ? AND verified_at IS NOT NULL`,
-            ).get(String(affectedArtistId)) as { count: number }).count;
-
-            console.log(`[ImportDownload] Artist ${affectedArtistId}: ${trackedCount} library files tracked after import (skipped full disk scan)`);
             await ArtistStatisticsService.refreshAsync([affectedArtistId]);
             cancellationCheckpoint("after refreshing artist statistics");
         }

@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Less reading from the disk while refreshing and importing.** To compare albums, Discogenius read every track of every edition of an artist, up to three minutes on a slow hard disk. It now reads only the tracks with an ISRC code, from a small index. A count of all files of the artist after every import (up to 26 seconds) is gone; nothing used it. The list of files from karaoke and tribute releases no longer stops the app while it is made.
 - **A song that Apple Music lists but does not play comes from another service.** Such a song is greyed out in Apple's own app. Discogenius saw it as available, so the album kept its place at Apple Music, failed three times per attempt, and came back in the queue again and again. A service that does have the song was not chosen. This works the same for TIDAL, and the song counts again as soon as the service plays it.
 - **Refreshing an artist no longer waits for TIDAL's search limit.** Once TIDAL refuses a search it allows about two a minute, and the refresh waited for each of them: an artist with fifty albums that TIDAL does not have took half an hour. The refresh now goes on, and the albums that were not searched for have their turn at the next refresh. Albums in your library, and albums that no service has yet, go first.
 

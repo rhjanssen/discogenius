@@ -499,6 +499,13 @@ test("syncReleaseGroup persists recording ISRCs when the catalog source supplies
   assert.equal(recording.is_video, 1);
   assert.equal(recording.artist_mbid, "artist-mbid");
 
+  const edition = () => servarrMetadataModule.servarrMetadata.getCachedReleaseGroupsForArtist("artist-mbid")
+    .find((album) => album.mbid === "rg-skip")?.releases?.[0];
+  assert.deepEqual(edition()?.isrcs, ["GBUM71902200", "USUM70809583"], "album matching sees the ISRCs of an edition");
+  db.prepare("UPDATE Recordings SET isrcs = NULL WHERE mbid = 'rec-1'").run();
+  assert.deepEqual(edition()?.isrcs, []);
+  db.prepare("UPDATE Recordings SET isrcs = ? WHERE mbid = 'rec-1'").run(recording.isrcs);
+
   const creditCounts = db.prepare(`
     SELECT
       (SELECT COUNT(*) FROM ReleaseGroupArtistCredits credit

@@ -11,6 +11,7 @@ import { MediaCoverService } from "./media-cover-service.js";
 import { MusicBrainzArtistCreditService } from "./musicbrainz-artist-credit-service.js";
 import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 import pLimit from "p-limit";
+import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 import {isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
 import { collectCatalogRedirects, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
@@ -512,50 +513,41 @@ export class ServarrMetadataService {
       rows.map((row) => [row.mbid, extractLinkUrls(row.links)]),
     );
 
-    const releaseRows = rows.length === 0
-      ? []
-      : db.prepare(`
-        SELECT
-          r.mbid,
-          r.release_group_mbid,
-          r.title,
-          r.disambiguation,
-          r.barcode,
-          r.date,
-          r.track_count,
-          r.media_count,
-          rec.isrcs AS recording_isrcs
-        FROM AlbumEditions r
-        LEFT JOIN Tracks t ON t.release_mbid = r.mbid
-        LEFT JOIN Recordings rec ON rec.mbid = t.recording_mbid
-        WHERE r.release_group_mbid IN (${rows.map(() => "?").join(",")})
-      `).all(...rows.map((row) => row.mbid)) as Array<{
-        mbid: string;
-        release_group_mbid: string;
-        title: string | null;
-        disambiguation: string | null;
-        barcode: string | null;
-        date: string | null;
-        track_count: number | null;
-        media_count: number | null;
-        recording_isrcs: string | null;
-      }>;
+    const releaseGroupMbids = JSON.stringify(rows.map((row) => row.mbid));
+    // Few recordings have an ISRC, and an artist can have tens of thousands of
+    // tracks: read only the small index of the ones that do.
+    const isrcsByEdition = new Map<number, Set<string>>();
+    for (const row of db.prepare(`
+      SELECT DISTINCT edition.id, recording.isrcs
+      FROM AlbumEditions edition
+      JOIN Tracks track ON track.album_edition_id = edition.id
+      JOIN Recordings recording INDEXED BY idx_recordings_isrcs
+        ON recording.id = track.recording_id AND recording.isrcs IS NOT NULL AND recording.isrcs <> '[]'
+      WHERE edition.release_group_mbid IN (SELECT value FROM json_each(?))
+    `).iterate(releaseGroupMbids) as Iterable<{ id: number; isrcs: string }>) {
+      const isrcs = isrcsByEdition.get(row.id) ?? new Set<string>();
+      for (const isrc of parseRecordingIsrcs(row.isrcs)) isrcs.add(isrc);
+      isrcsByEdition.set(row.id, isrcs);
+    }
+
     const releasesByReleaseGroup = new Map<string, Array<NonNullable<MusicBrainzReleaseGroupForMatching["releases"]>[number]>>();
-    const releaseEvidenceByMbid = new Map<string, {
-      releaseGroupMbid: string;
+    for (const release of db.prepare(`
+      SELECT id, mbid, release_group_mbid, title, disambiguation, barcode, date, track_count, media_count
+      FROM AlbumEditions
+      WHERE release_group_mbid IN (SELECT value FROM json_each(?))
+    `).all(releaseGroupMbids) as Array<{
+      id: number;
       mbid: string;
+      release_group_mbid: string;
       title: string | null;
       disambiguation: string | null;
       barcode: string | null;
       date: string | null;
-      trackCount: number | null;
-      mediaCount: number | null;
-      externalUrls: Set<string>;
-      isrcs: Set<string>;
-    }>();
-    for (const release of releaseRows) {
-      const evidence = releaseEvidenceByMbid.get(release.mbid) || {
-        releaseGroupMbid: release.release_group_mbid,
+      track_count: number | null;
+      media_count: number | null;
+    }>) {
+      const list = releasesByReleaseGroup.get(release.release_group_mbid) ?? [];
+      list.push({
         mbid: release.mbid,
         title: release.title,
         disambiguation: release.disambiguation,
@@ -563,45 +555,10 @@ export class ServarrMetadataService {
         date: release.date,
         trackCount: release.track_count,
         mediaCount: release.media_count,
-        externalUrls: new Set<string>(),
-        isrcs: new Set<string>(),
-      };
-      for (const url of externalUrlsByReleaseGroup.get(release.release_group_mbid) ?? []) {
-        evidence.externalUrls.add(url);
-      }
-      const rawIsrcs = String(release.recording_isrcs || "").trim();
-      const values = rawIsrcs.startsWith("[") ? [rawIsrcs] : rawIsrcs.split(",");
-      for (const value of values) {
-        try {
-          const parsed = JSON.parse(value || "[]");
-          if (Array.isArray(parsed)) {
-            parsed.forEach((isrc) => {
-              const normalized = String(isrc || "").trim();
-              if (normalized) evidence.isrcs.add(normalized);
-            });
-          }
-        } catch {
-          const normalized = String(value || "").trim();
-          if (normalized) evidence.isrcs.add(normalized);
-        }
-      }
-      releaseEvidenceByMbid.set(release.mbid, evidence);
-    }
-
-    for (const release of releaseEvidenceByMbid.values()) {
-      const list = releasesByReleaseGroup.get(release.releaseGroupMbid) || [];
-      list.push({
-        mbid: release.mbid,
-        title: release.title,
-        disambiguation: release.disambiguation,
-        barcode: release.barcode,
-        date: release.date,
-        trackCount: release.trackCount,
-        mediaCount: release.mediaCount,
-        externalUrls: Array.from(release.externalUrls),
-        isrcs: Array.from(release.isrcs),
+        externalUrls: [...new Set(externalUrlsByReleaseGroup.get(release.release_group_mbid))],
+        isrcs: [...(isrcsByEdition.get(release.id) ?? [])],
       });
-      releasesByReleaseGroup.set(release.releaseGroupMbid, list);
+      releasesByReleaseGroup.set(release.release_group_mbid, list);
     }
 
     return rows.map((row) => {
