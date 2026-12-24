@@ -62,10 +62,13 @@ export function normalizeEditionTracks(releaseMbid: string, tracks: readonly Lid
   return normalized;
 }
 
+/** A file, download or waiting request still holds this track or recording. Only its edition waits for a later refresh. */
+export class CatalogRowInUseError extends Error {}
+
 /** A changed occurrence MBID may retain its local row only with authoritative
  * aliases, or one unique occurrence of the same canonical recording in the SAME
  * edition before and after. Titles, positions and durations are not identity.
- * Existing target rows/ambiguous occurrences need separate owner consolidation. */
+ * When the new occurrence already has a row, the files move to that row. */
 export function reconcileEditionTrackIdentities(db: Database.Database, releaseMbid: string, tracks: readonly LidarrTrack[], retainedTrackIds: ReadonlySet<string>): number {
   if (!db.inTransaction) throw new Error('Track identity reconciliation requires an active transaction');
   return db.transaction(() => {
@@ -79,10 +82,13 @@ export function reconcileEditionTrackIdentities(db: Database.Database, releaseMb
       const explicit = aliases.get(old.mbid);
       const sameRecording = tracks.filter(track => track.RecordingId === old.recording_mbid);
       const target = explicit ? tracks.find(track => track.Id === explicit)
-        : sameRecording.length === 1 && existing.filter(track => track.recording_mbid === old.recording_mbid).length === 1 ? sameRecording[0] : undefined;
-      if (!target || db.prepare('SELECT id FROM Tracks WHERE mbid=?').get(target.Id)) continue;
-      if (target.RecordingId !== old.recording_mbid) throw new Error(`Track redirect ${old.mbid} has a different recording identity`);
-      if (old.original_recording_id != null && old.original_recording_id !== old.recording_id) throw new Error(`Track ${old.mbid} has conflicting canonical recording identity`);
+        : sameRecording.length === 1 && existing.filter(track => track.recording_mbid === old.recording_mbid && !retainedTrackIds.has(track.mbid)).length === 1 ? sameRecording[0] : undefined;
+      if (!target) continue;
+      const present = db.prepare(`SELECT id,release_mbid,EXISTS(SELECT 1 FROM TrackFiles WHERE track_id=Tracks.id) AS owned
+        FROM Tracks WHERE mbid=?`).get(target.Id) as {id:number;release_mbid:string;owned:number} | undefined;
+      if (present && (present.release_mbid !== releaseMbid || present.owned)) continue;
+      if (target.RecordingId !== old.recording_mbid) throw new CatalogRowInUseError(`Track redirect ${old.mbid} has a different recording identity`);
+      if (old.original_recording_id != null && old.original_recording_id !== old.recording_id) throw new CatalogRowInUseError(`Track ${old.mbid} has conflicting canonical recording identity`);
       const plans = (db.prepare(`SELECT DISTINCT plan_id AS id FROM AcquisitionPlanTracks WHERE track_id=?
         OR provider_track_match_id IN (SELECT id FROM ProviderTrackMatches WHERE track_id=?)`).all(old.id,old.id) as {id:number}[]).map(row=>row.id);
       prepareAcquisitionPlanMutation(db,plans);
@@ -92,33 +98,32 @@ export function reconcileEditionTrackIdentities(db: Database.Database, releaseMb
           OR CAST(json_extract(payload,'$.canonicalTrackId') AS TEXT)=?
           OR CAST(json_extract(payload,'$.resolved.canonicalTrackId') AS TEXT)=?) LIMIT 1`)
         .get(releaseMbid,old.mbid,String(old.id),String(old.id));
-      if (active) throw new Error(`Track ${old.mbid} has an executing media snapshot`);
+      if (active) throw new CatalogRowInUseError(`Track ${old.mbid} has an executing media snapshot`);
       const waiting = db.prepare(`SELECT id FROM DownloadQueue WHERE plan_id IS NULL
         AND (json_extract(payload,'$.canonicalTrackMbid')=? OR CAST(json_extract(payload,'$.canonicalTrackId') AS TEXT)=?) LIMIT 1`)
         .get(old.mbid,String(old.id));
       const legacyWaiting = db.prepare(`SELECT id FROM DownloadQueue WHERE plan_id IS NULL
         AND ? IN (SELECT value FROM json_tree(DownloadQueue.payload) WHERE type='text') LIMIT 1`).get(old.mbid);
-      if (waiting || legacyWaiting) throw new Error(`Track ${old.mbid} has a standalone waiting request`);
+      if (waiting || legacyWaiting) throw new CatalogRowInUseError(`Track ${old.mbid} has a standalone waiting request`);
       const conflict = db.prepare(`SELECT id FROM TrackFiles WHERE
         (track_id=? AND canonical_track_mbid IS NOT NULL AND canonical_track_mbid NOT IN (?,?))
         OR (canonical_track_mbid=? AND track_id IS NOT NULL AND track_id!=?) LIMIT 1`)
         .get(old.id,old.mbid,target.Id,old.mbid,old.id);
-      if (conflict) throw new Error(`Track ${old.mbid} has conflicting file identity`);
+      if (conflict) throw new CatalogRowInUseError(`Track ${old.mbid} has conflicting file identity`);
       const wrongScope = db.prepare(`SELECT id FROM TrackFiles WHERE (track_id=? OR canonical_track_mbid=?) AND (
         (recording_id IS NOT NULL AND recording_id!=?) OR (canonical_recording_mbid IS NOT NULL AND canonical_recording_mbid!=?)
         OR (album_edition_id IS NOT NULL AND album_edition_id!=?)) LIMIT 1`)
         .get(old.id,old.mbid,old.recording_id,old.recording_mbid,old.album_edition_id);
-      if (wrongScope) throw new Error(`Track ${old.mbid} has conflicting recording or edition file scope`);
+      if (wrongScope) throw new CatalogRowInUseError(`Track ${old.mbid} has conflicting recording or edition file scope`);
       for (const table of ['MetadataFiles','LyricFiles','ExtraFiles']) {
         if (db.prepare(`SELECT id FROM "${table}" WHERE canonical_track_mbid=?
           AND canonical_recording_mbid IS NOT NULL AND canonical_recording_mbid!=? LIMIT 1`).get(old.mbid,old.recording_mbid)) {
-          throw new Error(`Track ${old.mbid} has conflicting sidecar recording scope`);
+          throw new CatalogRowInUseError(`Track ${old.mbid} has conflicting sidecar recording scope`);
         }
       }
-      db.prepare(`UPDATE Tracks SET mbid=?,recording_id=?,foreign_track_id=CASE WHEN foreign_track_id=? THEN ? ELSE foreign_track_id END,
+      if (!present) db.prepare(`UPDATE Tracks SET mbid=?,recording_id=?,foreign_track_id=CASE WHEN foreign_track_id=? THEN ? ELSE foreign_track_id END,
         updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(target.Id,old.recording_id,old.mbid,target.Id,old.id);
-      db.prepare('UPDATE TrackFiles SET canonical_track_mbid=? WHERE track_id=?').run(target.Id,old.id);
-      db.prepare('UPDATE TrackFiles SET track_id=?,canonical_track_mbid=? WHERE canonical_track_mbid=?').run(old.id,target.Id,old.mbid);
+      db.prepare('UPDATE TrackFiles SET track_id=?,canonical_track_mbid=? WHERE track_id=? OR canonical_track_mbid=?').run(present?.id ?? old.id,target.Id,old.id,old.mbid);
       for (const table of ['MetadataFiles','LyricFiles','ExtraFiles']) {
         db.prepare(`UPDATE "${table}" SET canonical_track_mbid=? WHERE canonical_track_mbid=?`).run(target.Id,old.mbid);
       }
@@ -189,15 +194,15 @@ export function prepareEditionTrackPositions(db: Database.Database, releaseMbid:
   const waiting = mbidsInPayloads(db, "DownloadQueue WHERE plan_id IS NULL AND command_id IS NULL", obsoleteMbids);
   for (const [id, mbid] of obsolete) {
     const reference = protectedReference.get({ id, mbid }) as { source: string } | undefined;
-    if (reference) throw new Error(`Catalog track conflict in edition ${releaseMbid}: obsolete track ${mbid} is still referenced by ${reference.source}`);
-    if (releaseIsExecuting || executing.has(mbid)) throw new Error(`Catalog track ${mbid} has an executing media snapshot`);
-    if (waiting.has(mbid)) throw new Error(`Catalog track ${mbid} has a waiting standalone media request`);
+    if (reference) throw new CatalogRowInUseError(`Catalog track conflict in edition ${releaseMbid}: obsolete track ${mbid} is still referenced by ${reference.source}`);
+    if (releaseIsExecuting || executing.has(mbid)) throw new CatalogRowInUseError(`Catalog track ${mbid} has an executing media snapshot`);
+    if (waiting.has(mbid)) throw new CatalogRowInUseError(`Catalog track ${mbid} has a waiting standalone media request`);
   }
   for (const id of obsolete.keys()) {
     const contradictory = db.prepare(`SELECT match.id FROM ProviderTrackMatches match
       JOIN Tracks track ON track.id=match.track_id
       WHERE track.id=? AND match.recording_id!=track.recording_id LIMIT 1`).get(id);
-    if (contradictory) throw new Error(`Catalog track ${id} has conflicting provider recording identity`);
+    if (contradictory) throw new CatalogRowInUseError(`Catalog track ${id} has conflicting provider recording identity`);
     new AcquisitionPlanRepository(db).expireRemovedTrackAssignments(id);
     // Edition occurrence context expires; the provider resource's recording
     // decision and exact source membership remain intact for future matching.

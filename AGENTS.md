@@ -137,8 +137,10 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   transaction; artwork files are never deleted to pass the guard. An obsolete
   edition track detaches or re-points `LibraryVideos` (video files stay;
   monitoring stays). `ArtistTopTracks` and `TrackLibraryIndex` cascade with
-  the track. Owned `TrackFiles`, sidecar `canonical_track_mbid` rows, live
-  download/import snapshots, and standalone waiting requests still fail closed.
+  the track. A file and its sidecars follow their recording to the new track when
+  that is unambiguous. Otherwise, and for live download/import snapshots and
+  waiting requests, that edition alone stays as it is and is tried again at the
+  next refresh; the rest of the artist goes on.
 - **Online catalog** (default) strips ISRC/UPC. Use local-MB mode for exact
   ISRC/UPC; otherwise match on MBID + duration + title distance.
 

@@ -202,7 +202,8 @@ export class ArtworkMutationJournal {
             fs.renameSync(intent.backup_path,intent.destination_path);
           } else fs.unlinkSync(intent.destination_path);
         }
-      } else {
+      } else if (destination || backup || staged) {
+        // An import moves its staged cover into the album: then nothing is left here to settle.
         // Ownership changed after commit: keep both versions as evidence. The
         // intent records the reason and is isolated (hasBlocking), not global.
         if (destination !== intent.replacement_identity) throw new Error("Committed artwork destination changed");

@@ -7,10 +7,8 @@ Status: pending | in progress | decided | revisit
 
 ## Matching and catalogue
 
-- Catalog refresh still fail-closed (leave in this backlog; same class as the artwork/`LibraryVideos` guards if they start blocking live artists):
-  - Sidecar `canonical_track_mbid` on `MetadataFiles` / `LyricFiles` / `ExtraFiles` for an obsolete track. Detach the MBID (never delete the file) if a live refresh hits this.
-  - Owned `TrackFiles` (keep fail-closed: the file is that track).
-  - Executing media snapshot, standalone waiting request, claimed download/import plan, conflicting file/track/recording identity, audio/video presentation mismatch. Edition-group UNIQUE collisions already skip that group.
+- An edition that a refresh leaves alone (a file, download or waiting request holds a track that MusicBrainz removed)
+  is only named in the log. If it lasts, the album page should say so. After a recording merge:
   - Video MediaCover cache folder `Videos/{oldRecordingId}` after a recording merge. DB identity is re-keyed; on-disk proxies stay as orphans until a restart-safe folder rename exists. Do not delete them to finish a merge.
 
 ## Manual validation (needs Robert)

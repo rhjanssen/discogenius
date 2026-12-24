@@ -98,6 +98,16 @@ test("uncommitted newly created artwork disappears on recovery without removing 
   assert.deepEqual(fs.readdirSync(folder),[]);
 });
 
+test("a committed image that has moved on leaves nothing to recover",async () => {
+  fs.unlinkSync(destination);
+  const id=await prepare();journal.publish(id);
+  database.db.prepare("UPDATE ArtworkMutationJournal SET phase='committed' WHERE id=?").run(id);
+  fs.renameSync(destination,path.join(folder,"album-cover.jpg"));
+  reopen();assert.deepEqual(await recover(),[]);
+  assert.equal(database.db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE id=?").get(id),undefined);
+  assert.deepEqual(fs.readdirSync(folder),["album-cover.jpg"]);
+});
+
 test("external replacement with identical bytes is preserved and leaves actionable recovery evidence",async () => {
   const id=await prepare();journal.publish(id);
   const external=path.join(folder,"external.jpg");fs.writeFileSync(external,replacement);fs.renameSync(external,destination);
@@ -108,7 +118,7 @@ test("external replacement with identical bytes is preserved and leaves actionab
   const {collectHealthDiagnosticsSnapshot}=await import("../commands/health.js");
   const health=collectHealthDiagnosticsSnapshot();
   const check=health.issues.find(check => check.scope === "files.recovery");
-  assert.equal(check?.status,"error");assert.match(check!.message,/One file change was cut short.*wait/);
+  assert.equal(check?.status,"warning","one image stops no task");assert.match(check!.message,/One image in the library was changed/);
 });
 
 test("a set-aside entry that fails again is retired: replacement artwork is queued for our image, an external image is kept",async () => {

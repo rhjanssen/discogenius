@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import type {LidarrTrack} from "../metadata/servarr-metadata.js";
-import {collectCatalogRedirects} from "./catalog-track-reconciliation.js";
+import {collectCatalogRedirects,CatalogRowInUseError} from "./catalog-track-reconciliation.js";
 import {AcquisitionPlanInUseError, prepareAcquisitionPlanMutation} from "../music/acquisition-plan-ownership.js";
 
 /** Every active-schema integer recording owner. Keep this list audited against
@@ -22,9 +22,9 @@ export function isPreservedCatalogIdentityConflict(error: unknown): boolean {
     return /^(?:UNIQUE constraint failed: (?:RecordingArtistCredits|RecordingRelations|ProviderVideoMatches|ProviderTrackMatches|LibraryVideos|ArtistTopTracks|TrackLibraryIndex|RecordingWorks)\b|Conflicting recording presentation identity\b)/.test(message);
 }
 
-/** One owned plan or identity collision defers that edition group. It must not fail the artist. */
+/** One owned plan, owned row or identity collision defers that edition group. It must not fail the artist. */
 export function isDeferredEditionWrite(error: unknown): boolean {
-    return error instanceof AcquisitionPlanInUseError || isPreservedCatalogIdentityConflict(error);
+    return error instanceof AcquisitionPlanInUseError || error instanceof CatalogRowInUseError || isPreservedCatalogIdentityConflict(error);
 }
 
 /** Rebuild a journal snapshot the same way ArtworkMutationJournal recovery does,
@@ -98,7 +98,7 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
                 (recording_id=? AND recording_mbid IS NOT NULL AND recording_mbid NOT IN (?,?))
                 OR (recording_mbid=? AND recording_id IS NOT NULL AND recording_id NOT IN (?,?)) LIMIT 1`)
                 .get(old.id,oldMbid,newMbid,oldMbid,old.id,target.id);
-            if(conflictingTrack) throw new Error(`Recording ${oldMbid} has conflicting track identity`);
+            if(conflictingTrack) throw new CatalogRowInUseError(`Recording ${oldMbid} has conflicting track identity`);
             // Claimed plans and executing standalone snapshots cannot be rewritten.
             const plans=(db.prepare(`SELECT DISTINCT assignment.plan_id AS id FROM AcquisitionPlanTracks assignment
                 WHERE assignment.track_id IN (SELECT id FROM Tracks WHERE recording_id=? OR recording_mbid=?)
@@ -109,19 +109,19 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
                 AND (? IN (SELECT value FROM json_tree(commands.payload) WHERE type='text')
                   OR CAST(json_extract(payload,'$.canonicalRecordingId') AS TEXT)=?
                   OR CAST(json_extract(payload,'$.resolved.canonicalRecordingId') AS TEXT)=?) LIMIT 1`).get(oldMbid,String(old.id),String(old.id));
-            if(snapshot) throw new Error(`Recording ${oldMbid} has an executing media snapshot`);
+            if(snapshot) throw new CatalogRowInUseError(`Recording ${oldMbid} has an executing media snapshot`);
             // Standalone requests need their durable request key reconciled too.
             // Preserve them intact until that admission path is implemented.
             const standalone=db.prepare(`SELECT id FROM DownloadQueue WHERE plan_id IS NULL
                 AND json_extract(payload,'$.canonicalRecordingMbid')=? LIMIT 1`).get(oldMbid);
             const standaloneId=db.prepare(`SELECT id FROM DownloadQueue WHERE plan_id IS NULL
                 AND CAST(json_extract(payload,'$.canonicalRecordingId') AS TEXT)=? LIMIT 1`).get(String(old.id));
-            if(standalone || standaloneId) throw new Error(`Recording ${oldMbid} has a standalone waiting request`);
+            if(standalone || standaloneId) throw new CatalogRowInUseError(`Recording ${oldMbid} has a standalone waiting request`);
             const contradictory=db.prepare(`SELECT id FROM TrackFiles WHERE recording_id=?
                 AND canonical_recording_mbid IS NOT NULL AND canonical_recording_mbid NOT IN (?,?)
                 OR canonical_recording_mbid=? AND recording_id IS NOT NULL AND recording_id NOT IN (?,?) LIMIT 1`)
                 .get(old.id,oldMbid,newMbid,oldMbid,old.id,target.id);
-            if(contradictory) throw new Error(`Recording ${oldMbid} has conflicting file identity`);
+            if(contradictory) throw new CatalogRowInUseError(`Recording ${oldMbid} has conflicting file identity`);
             // Video artwork is keyed by the recording's integer URL identity.
             // Re-key provenance in this transaction. Cache files stay on disk
             // (proxies regenerate; retirement without a source fails closed).
