@@ -24,6 +24,8 @@ const AlbumPage = lazyWithRetry(() => import("@/pages/AlbumPage"));
 const QueuePage = lazyWithRetry(() => import("@/pages/activity/QueuePage"));
 const HistoryPage = lazyWithRetry(() => import("@/pages/activity/HistoryPage"));
 const DiscoverPage = lazyWithRetry(() => import("@/pages/DiscoverPage"));
+const PlaylistsPage = lazyWithRetry(() => import("@/pages/PlaylistsPage"));
+const PlaylistPage = lazyWithRetry(() => import("@/pages/PlaylistPage"));
 const MissingPage = lazyWithRetry(() => import("@/pages/MissingPage"));
 const UnmappedFilesPage = lazyWithRetry(() => import("@/pages/activity/UnmappedFilesPage"));
 const BackupsPage = lazyWithRetry(() => import("@/pages/BackupsPage"));
@@ -104,6 +106,22 @@ export function AppRoutes() {
             element={
               <SuspendedPage pageName="Discover">
                 <DiscoverPage />
+              </SuspendedPage>
+            }
+          />
+          <Route
+            path="/playlists"
+            element={
+              <SuspendedPage pageName="Playlists">
+                <PlaylistsPage />
+              </SuspendedPage>
+            }
+          />
+          <Route
+            path="/playlists/:provider/:category/:listId"
+            element={
+              <SuspendedPage pageName="Playlist">
+                <PlaylistPage />
               </SuspendedPage>
             }
           />

@@ -185,6 +185,16 @@ function findRecording(track: Omit<TrackRow, "recording_id" | "position">, provi
   `).pluck().get(JSON.stringify([...matched, ...similar])) as number | undefined) ?? null;
 }
 
+/** Lets other requests go first when a slice of work has taken its time. */
+function sliceWork(): () => Promise<void> {
+  let start = performance.now();
+  return async () => {
+    if (performance.now() - start < WORK_SLICE_MS) return;
+    await yieldToEventLoop();
+    start = performance.now();
+  };
+}
+
 async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
   const listed = await playlistProvider(key.provider).getTracksForImportSource({
     category: key.category,
@@ -193,13 +203,10 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
   const titleOf = ({ title, version }: ProviderTrack) =>
     version && !title.toLowerCase().includes(version.toLowerCase()) ? `${title} (${version.replace(/^\((.*)\)$/, "$1")})` : title;
   const rows: TrackRow[] = [];
-  let sliceStart = performance.now();
+  const pause = sliceWork();
   for (const track of listed) {
     if (track.isVideo || !track.title) continue;
-    if (performance.now() - sliceStart > WORK_SLICE_MS) {
-      await yieldToEventLoop();
-      sliceStart = performance.now();
-    }
+    await pause();
     const row = {
       provider_track_id: track.providerId,
       title: titleOf(track),
@@ -244,12 +251,23 @@ function describeTrack(track: TrackRow): PlaylistTrackContract {
   };
 }
 
+/** The catalogue grows between two refreshes, for one when you add an artist of the playlist. */
+async function recogniseNewMusic(provider: string, tracks: TrackRow[]): Promise<TrackRow[]> {
+  const pause = sliceWork();
+  for (const track of tracks) {
+    if (track.recording_id !== null) continue;
+    await pause();
+    track.recording_id = findRecording(track, provider);
+  }
+  return tracks;
+}
+
 /** A followed playlist as it was read last time; another one straight from the service. */
 export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContract> {
   const followed = findFollowed(key);
   const offered = followed ? null : await offeredPlaylist(key);
   const tracks = followed
-    ? db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? ORDER BY position").all(followed.id) as TrackRow[]
+    ? await recogniseNewMusic(key.provider, db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? ORDER BY position").all(followed.id) as TrackRow[])
     : await readTracks(key);
   return {
     ...key,

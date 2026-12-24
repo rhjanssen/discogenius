@@ -27,7 +27,7 @@ const listed = (title: string, artistName: string, extra: Partial<ProviderTrack>
 }) as ProviderTrack;
 
 let tracks: () => ProviderTrack[];
-let offered = [{ id: "mix:1", title: "Rock/Mix", image: "https://img.test/1.jpg" }];
+const offered = [{ id: "mix:1", title: "Rock/Mix", image: "https://img.test/1.jpg" }];
 streamingProviderManager.registerStreamingProvider({
   id: "test-service",
   name: "Test service",
@@ -133,6 +133,26 @@ test("a refresh takes over a changed list; one that fails keeps the last list an
   const { body } = await ask(MIX);
   assert.equal(body.tracks.length, 2);
   assert.equal(body.syncError, "The service is down");
+});
+
+test("a track is recognised as soon as its artist is in the library", async () => {
+  tracks = () => [listed("Pompeii", "Bastille")];
+  await syncFollowedPlaylists();
+  assert.deepEqual(states((await ask(MIX)).body), [["Pompeii", "unknown"]]);
+
+  seedCanonicalAlbum(db, {
+    artistMbid: mbid(8), artistName: "Bastille", releaseGroupMbid: mbid(8).replace(/0$/, "1"), releaseMbid: mbid(8).replace(/0$/, "2"), title: "Bad Blood",
+    tracks: [{ trackMbid: mbid(8).replace(/0$/, "3"), recordingMbid: mbid(8).replace(/0$/, "4"), title: "Pompeii", position: 1 }],
+  });
+  db.exec(`
+    UPDATE Recordings SET length_ms = 300000 WHERE title = 'Pompeii';
+    INSERT OR IGNORE INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name)
+    SELECT recording.id, artist.id, 0, artist.name FROM Recordings recording, ArtistMetadata artist WHERE recording.title = 'Pompeii' AND artist.name = 'Bastille';
+  `);
+  assert.deepEqual(states((await ask(MIX)).body), [["Pompeii", "available"]]);
+
+  tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
+  await syncFollowedPlaylists();
 });
 
 test("a followed track's album that curation monitors is wanted", async () => {

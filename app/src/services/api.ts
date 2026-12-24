@@ -6,6 +6,16 @@ import {
   type FollowedReleasesContract,
   type PopularMusicContract,
 } from '@contracts/discover';
+import {
+  parsePlaylistDetailContract,
+  parsePlaylistsContract,
+  parsePlaylistShelvesContract,
+  type PlaylistContract,
+  type PlaylistDetailContract,
+  type PlaylistKey,
+  type PlaylistShelvesContract,
+} from '@contracts/playlists';
+import { getPlaylistPath } from '@/utils/playlistPath';
 import { parseMissingEditionsResponseContract, type MissingEditionsResponseContract } from '@contracts/wanted';
 import { parseAuthStatusContract } from '@contracts/auth';
 import type { AppReleaseInfoContract } from '@contracts/release';
@@ -1519,6 +1529,26 @@ class ApiClient {
     return parsePopularMusicContract(await this.request('/v1/discover/popular'));
   }
 
+  async getFollowedPlaylists(): Promise<PlaylistContract[]> {
+    return parsePlaylistsContract(await this.request('/v1/playlists'));
+  }
+
+  async getAvailablePlaylists(): Promise<PlaylistShelvesContract> {
+    return parsePlaylistShelvesContract(await this.request('/v1/playlists/available'));
+  }
+
+  async getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContract> {
+    return parsePlaylistDetailContract(await this.request(`/v1${getPlaylistPath(key)}`));
+  }
+
+  async followPlaylist(key: PlaylistKey): Promise<PlaylistDetailContract> {
+    return parsePlaylistDetailContract(await this.request(`/v1${getPlaylistPath(key)}`, { method: 'PUT' }));
+  }
+
+  async unfollowPlaylist(key: PlaylistKey): Promise<void> {
+    await this.request(`/v1${getPlaylistPath(key)}`, { method: 'DELETE' });
+  }
+
   async getMissingEditions(params: { limit: number; offset: number; includeQueued: boolean; timeoutMs?: number }): Promise<MissingEditionsResponseContract> {
     return parseMissingEditionsResponseContract(await this.request(
       `/v1/wanted/missing?limit=${params.limit}&offset=${params.offset}&includeQueued=${params.includeQueued}`,
@@ -1707,6 +1737,11 @@ class ApiClient {
   }
 
   // Streaming endpoints using Server-Sent Events (SSE)
+  /** Adds artists of a list of a service in the background. */
+  async importArtists(selection: { providerId: string; category: string; listId?: string; artistIds: string[] }) {
+    return this.request<{ commandId: number }>('/v1/artist/import', { method: 'POST', body: JSON.stringify(selection) });
+  }
+
   // General artist-import stream: enqueues the background ImportProviderArtists
   // command and relays its progress. `category` selects the source; `listId` is
   // required for playlist/mix sources.

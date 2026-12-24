@@ -37,6 +37,8 @@ import {
   Save20Regular,
   TaskListLtr20Filled,
   TaskListLtr20Regular,
+  TextBulletListSquare20Filled,
+  TextBulletListSquare20Regular,
   Video20Filled,
   Video20Regular,
   CircleHint20Filled,
@@ -56,6 +58,7 @@ const Album20 = bundleIcon(Album20Filled, Album20Regular);
 const MusicNote220 = bundleIcon(MusicNote220Filled, MusicNote220Regular);
 const Video20 = bundleIcon(Video20Filled, Video20Regular);
 const CompassNorthwest20 = bundleIcon(CompassNorthwest20Filled, CompassNorthwest20Regular);
+const TextBulletListSquare20 = bundleIcon(TextBulletListSquare20Filled, TextBulletListSquare20Regular);
 const CircleHint20 = bundleIcon(CircleHint20Filled, CircleHint20Regular);
 const DocumentSearch20 = bundleIcon(DocumentSearch20Filled, DocumentSearch20Regular);
 const ArrowDownload20 = bundleIcon(ArrowDownload20Filled, ArrowDownload20Regular);
@@ -71,6 +74,7 @@ const icons: Record<string, ReactElement> = {
   "/videos": <Video20 />,
   "/wanted/missing": <CircleHint20 />,
   "/discover": <CompassNorthwest20 />,
+  "/playlists": <TextBulletListSquare20 />,
   "/unmapped": <DocumentSearch20 />,
   "/activity/queue": <ArrowDownload20 />,
   "/activity/history": <History20 />,
