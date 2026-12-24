@@ -29,7 +29,7 @@ import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
 import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from "./album-artist-mode.js";
-import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
+import { CREDIT_TAG_KEYS, relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
 import type { RecordingWorkLink, RelationshipCredit } from "../catalog/relationship-credit-model.js";
 import { loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
@@ -712,12 +712,12 @@ export function dedupeNames(names: string[]): string[] {
 
 /** Tags written as one field per value, joined with "; " in managed tag values. */
 export const MULTI_VALUE_TAG_KEYS = new Set([
-  "artists", "album_artists", "album_artist_mbids", "label", "catalog_number",
+  "artists", "album_artists", "album_artist_mbids", "label", "catalog_number", ...CREDIT_TAG_KEYS,
 ]);
 export const MULTI_VALUE_SEPARATOR = "; ";
 
 export function splitMultiValue(value: string | null | undefined): string[] {
-  return String(value || "").split(/\s*;\s*/).map(item => item.trim()).filter(Boolean);
+  return String(value || "").split(/\s*[;\0]\s*/).map(item => item.trim()).filter(Boolean);
 }
 
 export type AlbumArtistTagPlan = {
@@ -1022,6 +1022,9 @@ export function isTagValueEqual(tagKey: string, current: string | null, target: 
   if (tagKey === "album_artist_mbids") {
     const ids = (raw: string | null) => [...new Set(splitMultiValue(raw).map(id => id.toLowerCase()))].sort();
     return JSON.stringify(ids(current)) === JSON.stringify(ids(target));
+  }
+  if (tagKey === "involved_people" || tagKey === "performer") {
+    return JSON.stringify(splitMultiValue(current).sort()) === JSON.stringify(splitMultiValue(target).sort());
   }
   if (MULTI_VALUE_TAG_KEYS.has(tagKey)) {
     return JSON.stringify(splitMultiValue(current)) === JSON.stringify(splitMultiValue(target));
@@ -1365,6 +1368,10 @@ function readNativeMultiValue(metadata: mm.IAudioMetadata, keys: string[]): stri
       const items = Array.isArray(tag.value) ? tag.value : [tag.value];
       for (const item of items) {
         if (typeof item === "string") values.push(...splitMultiValue(item));
+        // music-metadata gives the ID3 people lists TIPL and TMCL as { role: names }.
+        else if (item && typeof item === "object") {
+          for (const [role, names] of Object.entries(item)) for (const name of [names].flat()) values.push(role, String(name));
+        }
       }
     }
     if (values.length) return values.join(MULTI_VALUE_SEPARATOR);
@@ -3576,7 +3583,9 @@ export class AudioTagService {
         changes.push({ field: tag.label, oldValue: current, newValue: tag.targetValue });
       }
     }
+    const written = new Set(desiredTags.map((tag) => tag.key));
     for (const tag of removals) {
+      if (written.has(tag.key)) continue;
       const current = getCurrentTagValue(metadata, lookup, tag);
       if (normalizeComparableValue(current)) changes.push({ field: tag.label, oldValue: current, newValue: null });
     }

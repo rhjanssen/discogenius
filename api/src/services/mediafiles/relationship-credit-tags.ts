@@ -48,10 +48,12 @@ export function relationshipManagedTags(input: {
   if (!family) return [];
   const flat = picardCreditTags(input);
   const out: ManagedTag[] = [];
+  const add = (key: string, ffmpegKey: string, value: string) =>
+    out.push({ ...managed(key, ffmpegKey, value), aliases: [CREDIT_FILE_KEY[family][key]] });
   const join = (key: string, ffmpegKey: string, tagName: string) => {
     const values = valuesOf(flat, tagName);
     if (values.length === 0) return;
-    out.push(managed(key, ffmpegKey, values.join(SEPARATOR)));
+    add(key, ffmpegKey, values.join(SEPARATOR));
   };
   join("composer", "COMPOSER", "composer");
   join("composer_sort", "COMPOSERSORT", "composersort");
@@ -69,13 +71,13 @@ export function relationshipManagedTags(input: {
       const label = TIPL_ROLE[item.tag];
       if (label) tipl.push(label, item.value);
     }
-    if (tipl.length > 0) out.push(managed("involved_people", "TIPL", tipl.join("\0")));
+    if (tipl.length > 0) add("involved_people", "TIPL", tipl.join("\0"));
     const tmcl: string[] = [];
     for (const item of flat) {
       if (!item.tag.startsWith("performer:")) continue;
       tmcl.push(item.tag.slice("performer:".length), item.value);
     }
-    if (tmcl.length > 0) out.push(managed("performer", "TMCL", tmcl.join("\0")));
+    if (tmcl.length > 0) add("performer", "TMCL", tmcl.join("\0"));
     return out;
   }
   join("arranger", "ARRANGER", "arranger");
@@ -90,7 +92,7 @@ export function relationshipManagedTags(input: {
       const role = item.tag.slice("performer:".length);
       performers.push(role ? `${item.value} (${role})` : item.value);
     }
-    if (performers.length > 0) out.push(managed("performer", "PERFORMER", performers.join(SEPARATOR)));
+    if (performers.length > 0) add("performer", "PERFORMER", performers.join(SEPARATOR));
   }
   return out;
 }
@@ -149,6 +151,8 @@ const CREDIT_FILE_KEY: Record<TagFamily, Record<string, string>> = {
     director: "\u00a9dir",
   },
 };
+
+export const CREDIT_TAG_KEYS = [...new Set(Object.values(CREDIT_FILE_KEY).flatMap((keys) => Object.keys(keys)))];
 
 export function relationshipCreditRemovalTags(extension: string): ManagedTag[] {
   const family = creditTagFamily(extension);
