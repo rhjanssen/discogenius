@@ -39,6 +39,7 @@ import { migrateRetagAlbumScheduling } from "./database/schema/retag-album-sched
 import { migrateDeliveredQuality } from "./database/schema/delivered-quality.js";
 import { migrateReleaseTagFields } from "./database/schema/release-tag-fields.js";
 import { migrateRelationshipCredits } from "./database/schema/relationship-credits.js";
+import { createPlaylistSchema } from "./database/schema/playlists.js";
 import { migrateLibraryUserDecisions } from "./database/schema/library-user-decisions.js";
 import { migrateDownloadQueueEditionIdentity } from "./database/schema/download-queue-edition-identity.js";
 import { migrateDropDownconvertSetting } from "./database/schema/drop-downconvert-setting.js";
@@ -505,6 +506,7 @@ export function initDatabase() {
   migrateRelationshipCredits(db);
   // Decision column + exclusion/outcome tables. user_version stays 46.
   migrateLibraryUserDecisions(db);
+  createPlaylistSchema(db);
   createArtworkStateSchema(db);
   ensureDownloadQueueSchema();
   // One album row per library+edition, DB-enforced. user_version stays 46.
@@ -896,6 +898,7 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   createArtistTopTrackProjectionSchema(schemaDb);
   createTrackLibraryProjectionSchema(schemaDb);
   createExtraFileSchema(schemaDb);
+  createPlaylistSchema(schemaDb);
   createArtworkStateSchema(schemaDb);
   ensureTrackFileForeignKeyTriggers(schemaDb);
 

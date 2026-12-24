@@ -15,7 +15,7 @@ type RequestedTrack = Pick<FindTrackCommand, "releaseGroupMbid" | "canonicalTrac
 type TrackIds = { [Key in keyof RequestedTrack]: string | null };
 
 /** The enabled audio libraries, the stereo one first: a track asked for on its own goes there when it can. */
-function audioLibraries(): Array<{ libraryId: number; slot: Slot }> {
+export function audioLibraries(): Array<{ libraryId: number; rootPath: string; slot: Slot }> {
     const ids = db.prepare("SELECT id FROM Libraries WHERE enabled = 1 ORDER BY id").pluck().all() as number[];
     return ids
         .map((id) => resolveEnabledAudioLibraryTarget(db, id))
