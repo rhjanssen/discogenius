@@ -35,6 +35,7 @@ import {
 } from "./apple-music-auth.js";
 import {
   getAppleAlbum,
+  getAppleAlbumsByBarcode,
   getAppleAlbumTracks,
   getAppleArtist,
   getAppleArtistAlbums,
@@ -242,6 +243,10 @@ export class AppleMusicProvider implements StreamingProvider {
       return albums.filter((album) => appleMusicOfferSupportsSlot(album, query.slot));
     }
     return albums;
+  }
+
+  async getAlbumsByBarcode(barcodes: string[]): Promise<ProviderAlbum[]> {
+    return getAppleAlbumsByBarcode(barcodes, this.apiOptions());
   }
 
   async getAlbum(id: string | number): Promise<ProviderAlbum> {

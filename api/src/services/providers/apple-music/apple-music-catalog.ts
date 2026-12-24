@@ -321,6 +321,18 @@ export async function getAppleAlbum(id: string, options: AppleMusicApiOptions = 
   return mapAppleAlbum(resource);
 }
 
+export async function getAppleAlbumsByBarcode(barcodes: string[], options: AppleMusicApiOptions = {}): Promise<ProviderAlbum[]> {
+  const albums: ProviderAlbum[] = [];
+  for (let start = 0; start < barcodes.length; start += 25) {
+    const res = await appleMusicApiRequest<AppleDataResponse>(
+      `/v1/catalog/${storefrontFor(options.token)}/albums?filter%5Bupc%5D=${barcodes.slice(start, start + 25).join(",")}&extend=audioVariants,editorialVideo`,
+      options,
+    );
+    albums.push(...(res.data ?? []).map(mapAppleAlbum));
+  }
+  return albums;
+}
+
 export async function getAppleAlbumTracks(id: string, options: AppleMusicApiOptions = {}): Promise<ProviderTrack[]> {
   const sf = storefrontFor(options.token);
   const res = await appleMusicApiRequest<AppleDataResponse>(

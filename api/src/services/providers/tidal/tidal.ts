@@ -693,6 +693,18 @@ async function tidalOpenApiRequest(endpoint: string, options: RequestInit = {}):
   return parseTidalJsonResponse(response);
 }
 
+/** TIDAL refuses more than 20 values in one filter. */
+const OPENAPI_FILTER_CAP = 20;
+
+async function* tidalOpenApiPages(first: string): AsyncGenerator<any> {
+  let endpoint: string | null = first;
+  for (let page = 0; endpoint && page < 50; page += 1) {
+    const doc = await tidalOpenApiRequest(endpoint);
+    yield doc;
+    endpoint = doc?.links?.next?.replace(TIDAL_OPENAPI_BASE, "") ?? null;
+  }
+}
+
 /** ISO-8601 duration (e.g. "PT4M11S") → whole seconds. */
 function parseIso8601DurationSeconds(iso: string | null | undefined): number {
   const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(String(iso ?? ""));
@@ -1490,31 +1502,36 @@ export function mapTidalOpenApiTrack(
   };
 }
 
+/** The albums with one of these barcodes that the user's country has. */
+export async function getAlbumIdsByBarcode(barcodes: string[]): Promise<string[]> {
+  const ids = new Set<string>();
+  for (let start = 0; start < barcodes.length; start += OPENAPI_FILTER_CAP) {
+    const chunk = barcodes.slice(start, start + OPENAPI_FILTER_CAP).join(",");
+    for await (const doc of tidalOpenApiPages(`/albums?filter%5BbarcodeId%5D=${chunk}&countryCode=${getCountryCode()}`)) {
+      for (const album of doc?.data ?? []) ids.add(String(album.id));
+    }
+  }
+  return [...ids];
+}
+
 export async function getAlbumTracksBulk(albumIds: string[]): Promise<Map<string, any[]>> {
   const cc = getCountryCode();
   const result = new Map<string, any[]>();
   const ids = Array.from(new Set(albumIds.map((id) => String(id || "").trim()).filter(Boolean)));
-  const FILTER_ID_CAP = 20; // TIDAL v2 rejects >20 ids per filter[id]
 
-  for (let i = 0; i < ids.length; i += FILTER_ID_CAP) {
-    const chunk = ids.slice(i, i + FILTER_ID_CAP);
+  for (let i = 0; i < ids.length; i += OPENAPI_FILTER_CAP) {
+    const chunk = ids.slice(i, i + OPENAPI_FILTER_CAP);
     const albums: any[] = [];
     const includedTracks = new Map<string, any>();
     const includedArtists = new Map<string, any>();
-    // The compound document returns all albums + track resources in one shot at
-    // these volumes, but follow links.next defensively in case it ever paginates.
-    let endpoint: string | null =
-      `/albums?filter%5Bid%5D=${chunk.join(",")}&countryCode=${cc}&include=items,items.artists`;
-    let guard = 0;
-    while (endpoint && guard++ < 50) {
-      const doc = await tidalOpenApiRequest(endpoint);
+    for await (const doc of tidalOpenApiPages(
+      `/albums?filter%5Bid%5D=${chunk.join(",")}&countryCode=${cc}&include=items,items.artists`,
+    )) {
       for (const album of doc?.data || []) albums.push(album);
       for (const inc of doc?.included || []) {
         if (inc?.type === "tracks") includedTracks.set(String(inc.id), inc);
         if (inc?.type === "artists") includedArtists.set(String(inc.id), inc);
       }
-      const next: string | undefined = doc?.links?.next;
-      endpoint = next ? (next.startsWith("http") ? next.replace(TIDAL_OPENAPI_BASE, "") : next) : null;
     }
 
     for (const album of albums) {

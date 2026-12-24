@@ -125,6 +125,8 @@ export interface StreamingProvider {
   getTracksForImportSource?(selection: ProviderImportSelection): Promise<ProviderTrack[]>;
   listArtistReleaseOffers?(id: string | number): Promise<ProviderAlbum[]>;
   searchReleaseGroup?(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]>;
+  /** The albums with one of these barcodes: valid UPC-A or EAN-13 codes. */
+  getAlbumsByBarcode?(barcodes: string[]): Promise<ProviderAlbum[]>;
   getAlbum(id: string | number): Promise<ProviderAlbum>;
   getAlbumTracks(id: string | number): Promise<ProviderTrack[]>;
   /**

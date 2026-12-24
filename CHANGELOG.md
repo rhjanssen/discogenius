@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file.
 ### Changed
 
 - **Discover and Playlists are one page, at the top of the menu.** Playlists are no longer grouped by what each service calls them, but by what they are: the ones you follow, mixes from your library, made for you, yours at the services, and popular ones. Every card says which service has it. Popular tracks are new on the page, and artists have a picture. Missing and Unmapped files moved to the Library section.
+- **Albums are found by their barcode.** To see whether TIDAL and Apple Music have an album, Discogenius searched for its title, and both allow few searches: TIDAL about two a minute. It now asks for the barcodes from MusicBrainz first, 20 or 25 in one question, and only searches for what is left. This also finds albums that a search missed, and the albums of an artist for whom MusicBrainz links to the wrong page: Santana went from 13 to 59 albums at TIDAL. MusicBrainz through Servarr has no barcodes, so this needs a MusicBrainz database of your own.
 - **Favorite tracks have a cover and say how many there are.** A service where you have none is left out, instead of opening on an empty list.
 
 ### Fixed

@@ -300,6 +300,12 @@ export class TidalProvider implements StreamingProvider {
     return albums;
   }
 
+  async getAlbumsByBarcode(barcodes: string[]): Promise<ProviderAlbum[]> {
+    const albums: ProviderAlbum[] = [];
+    for (const id of await tidal.getAlbumIdsByBarcode(barcodes)) albums.push(await this.getAlbum(id));
+    return albums;
+  }
+
   async getAlbum(id: string | number): Promise<ProviderAlbum> {
     return this.mapAlbum(await tidal.getAlbum(String(id)));
   }

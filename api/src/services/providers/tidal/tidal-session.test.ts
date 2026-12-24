@@ -274,3 +274,28 @@ test("an album search during a refresh does not wait for TIDAL's search limit", 
     assert.ok(Date.now() - start < 5_000);
   });
 });
+
+test("albums are looked up by barcode, twenty in one question, also over several pages", async () => {
+  resetTidalRefreshBackoffForTests();
+  writeToken({ access_token: "valid", refresh_token: "r", expires_at: future(), refreshed_at: Date.now() });
+  const asked: string[] = [];
+  const barcodes = Array.from({ length: 21 }, (_, index) => String(600000000000 + index));
+  await withFetch((url) => {
+    const session = sessionResponse(url);
+    if (session) return session;
+    const { pathname, searchParams } = new URL(url);
+    const id = /\/v1\/albums\/(\d+)$/.exec(pathname)?.[1];
+    if (id) return json(200, { id: Number(id), title: `Album ${id}`, upc: `00${barcodes[0]}`, audioQuality: "LOSSLESS", artist: { id: 1, name: "Bastille" } });
+    if (searchParams.get("page[cursor]")) return json(200, { data: [{ id: "2", type: "albums" }], links: {} });
+    const codes = searchParams.get("filter[barcodeId]")!.split(",");
+    asked.push(...codes);
+    assert.ok(codes.length <= 20);
+    return codes.length === 1
+      ? json(200, { data: [], links: {} })
+      : json(200, { data: [{ id: "1", type: "albums" }], links: { next: `${pathname.replace("/v2", "")}?page%5Bcursor%5D=x` } });
+  }, async () => {
+    const albums = await new TidalProvider().getAlbumsByBarcode(barcodes);
+    assert.deepEqual(albums.map(({ providerId, title }) => [providerId, title]), [["1", "Album 1"], ["2", "Album 2"]]);
+    assert.deepEqual(asked, barcodes);
+  });
+});

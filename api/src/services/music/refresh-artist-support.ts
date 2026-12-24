@@ -141,3 +141,10 @@ export function slotTrack(track: ProviderTrack): SlotTrack {
         duration: track.duration || null,
     };
 }
+
+/** A UPC-A or EAN-13 with its check digit in order. TIDAL refuses a whole question for one code that is not. */
+export function productBarcode(value: string | null | undefined): string | null {
+    const code = String(value ?? "").replace(/\D/g, "").replace(/^0+/, "").padStart(12, "0");
+    const sum = [...code.padStart(13, "0")].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
+    return code.length <= 13 && Number(code) > 0 && sum % 10 === 0 ? code : null;
+}

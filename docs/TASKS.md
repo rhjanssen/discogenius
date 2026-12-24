@@ -28,8 +28,7 @@ Status: pending | in progress | decided | revisit
   "Repair" from the notification.
 - pending: turning on videos or Dolby Atmos refreshes every followed artist completely. Looking up only the new
   kind would take a fraction of the time.
-- pending: look for an album at TIDAL by barcode or ISRC instead of by title. TIDAL allows about two title searches a
-  minute once it starts to refuse. With stereo and spatial both on, the same question is also sent twice.
+- pending: with stereo and spatial both on, a title search at TIDAL sends the same question twice.
 - pending: the list of files that came from karaoke and tribute releases (`GET /retag/derivative-sources`) has no place
   in the interface.
 - pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
