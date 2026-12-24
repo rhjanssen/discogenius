@@ -32,8 +32,8 @@ const DAY_MS = 86_400_000;
 const weekOf = (now: number) => Math.floor((now / DAY_MS + 3) / 7);
 
 /** An order that looks random, and is the same for a whole week. */
-function shuffled<Item>(items: Item[], seed: string, idOf: (item: Item) => number): Item[] {
-  const keyed = items.map((item) => ({ item, key: createHash("sha1").update(`${seed}:${idOf(item)}`).digest("hex") }));
+export function weeklyOrder<Item>(items: Item[], list: string, idOf: (item: Item) => number, now = Date.now()): Item[] {
+  const keyed = items.map((item) => ({ item, key: createHash("sha1").update(`${weekOf(now)}:${list}:${idOf(item)}`).digest("hex") }));
   return keyed.sort((a, b) => a.key < b.key ? -1 : 1).map(({ item }) => item);
 }
 
@@ -59,7 +59,6 @@ function largestGenres(artists: Artist[]): string[] {
 }
 
 const GENRE_PREFIX = "genre:";
-const seedOf = (listId: string, now: number) => `${weekOf(now)}:${listId}`;
 
 function artistsOf(listId: string, artists: Artist[]): Artist[] {
   if (!listId.startsWith(GENRE_PREFIX)) return artists;
@@ -77,7 +76,7 @@ export function listLibraryMixes(now = Date.now()): LibraryMix[] {
   ];
   return mixes.map((mix) => ({
     ...mix,
-    image: shuffled(artistsOf(mix.listId, artists), seedOf(mix.listId, now), ({ id }) => id)
+    image: weeklyOrder(artistsOf(mix.listId, artists), mix.listId, ({ id }) => id, now)
       .map((artist) => mapArtistArtworkToLocalUrl({
         artistMbid: artist.mbid,
         servarrMetadataData: imageContainerFromImagesColumn(artist.images),
@@ -116,7 +115,6 @@ function newMusic(now: number): MixTrack[] {
 export function readLibraryMix(listId: string, now = Date.now()): MixTrack[] | null {
   if (listId === "new") return newMusic(now);
   if (listId !== "weekly" && !listId.startsWith(GENRE_PREFIX)) return null;
-  const seed = seedOf(listId, now);
   const topTracks = db.prepare(`
     SELECT ${TRACK_COLUMNS}
     FROM ArtistTopTracks top
@@ -133,10 +131,10 @@ export function readLibraryMix(listId: string, now = Date.now()): MixTrack[] | n
   `);
   const chosen = new Map<number, MixTrack>();
   // One song of every artist before anyone gets a second one.
-  let waiting = shuffled(artistsOf(listId, artistsWithMusic()), seed, ({ id }) => id).map(({ id }) => ({ id, songs: null as MixTrack[] | null }));
+  let waiting = weeklyOrder(artistsOf(listId, artistsWithMusic()), listId, ({ id }) => id, now).map(({ id }) => ({ id, songs: null as MixTrack[] | null }));
   while (waiting.length && chosen.size < MIX_SIZE) {
     for (const artist of waiting) {
-      artist.songs ??= shuffled(topTracks.all(artist.id) as MixTrack[], seed, ({ recordingId }) => recordingId);
+      artist.songs ??= weeklyOrder(topTracks.all(artist.id) as MixTrack[], listId, ({ recordingId }) => recordingId, now);
       const song = artist.songs.shift();
       if (song) chosen.set(song.recordingId, song);
       if (chosen.size === MIX_SIZE) break;

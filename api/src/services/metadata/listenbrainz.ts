@@ -2,10 +2,13 @@ import { setTimeout as wait } from "node:timers/promises";
 import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 
 const LISTENBRAINZ_API = "https://api.listenbrainz.org";
+const LISTENBRAINZ_LABS = "https://labs.api.listenbrainz.org";
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Their rule: never more than one call per second. Faster clients get blocked. */
 const CALL_INTERVAL_MS = 1_000;
 const MBIDS_PER_REQUEST = 1000;
+/** The set of listening sessions ListenBrainz uses on its own artist pages. */
+const SIMILAR_ARTISTS_ALGORITHM = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30";
 
 let nextCallAt = 0;
 
@@ -17,9 +20,9 @@ async function waitForTurn(): Promise<void> {
 }
 
 /** Ask the public ListenBrainz API; with a body the request is a POST. */
-export async function requestListenBrainz(path: string, body?: unknown): Promise<unknown> {
+export async function requestListenBrainz(path: string, body?: unknown, host = LISTENBRAINZ_API): Promise<unknown> {
   await waitForTurn();
-  const response = await fetch(`${LISTENBRAINZ_API}${path}`, {
+  const response = await fetch(`${host}${path}`, {
     method: body ? "POST" : "GET",
     headers: {
       Accept: "application/json",
@@ -44,4 +47,14 @@ export async function* readListenerCounts(kind: "artist" | "release-group", mbid
     if (!Array.isArray(answer)) throw new Error("the answer is not a list");
     yield answer as ListenerCount[];
   }
+}
+
+export type SimilarArtist = { artist_mbid?: string | null; name?: string | null; score?: number | null; reference_mbid?: string | null };
+
+/** Artists that people play in the same sitting as one of these (up to 100). A pair can come back more than once. */
+export async function readSimilarArtists(mbids: string[]): Promise<SimilarArtist[]> {
+  if (!mbids.length) return [];
+  const answer = await requestListenBrainz("/similar-artists/json", [{ artist_mbids: mbids, algorithm: SIMILAR_ARTISTS_ALGORITHM }], LISTENBRAINZ_LABS);
+  if (!Array.isArray(answer)) throw new Error("the answer is not a list");
+  return answer as SimilarArtist[];
 }

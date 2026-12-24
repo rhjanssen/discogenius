@@ -29,6 +29,7 @@ it("adds an album or an artist only when you ask for it", async () => {
   renderPage([album("1")], {
     enabled: true, freshReleases: [], albums: [album("2"), { ...album("3"), monitored: true }],
     artists: [{ mbid: "a", name: "Bakermat", followed: false }, { mbid: "b", name: "Bastille", followed: true }],
+    similarArtists: [{ mbid: "c", name: "The Doors", followed: false, similarTo: ["Lynyrd Skynyrd", "Queen"] }],
   });
 
   const popular = await screen.findByRole("region", { name: "Popular albums" });
@@ -45,22 +46,27 @@ it("adds an album or an artist only when you ask for it", async () => {
   expect(screen.queryByRole("button", { name: "Monitor Bastille" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Monitor Bakermat" }));
   await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("a", expect.anything(), "Bakermat"));
+
+  const suggested = screen.getByRole("region", { name: "Artists you may like" });
+  expect(within(suggested).getByText("Like Lynyrd Skynyrd and Queen")).toBeInTheDocument();
+  fireEvent.click(within(suggested).getByRole("button", { name: "Monitor The Doors" }));
+  await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("c", expect.anything(), "The Doors"));
 });
 
 it("still shows your own artists when ListenBrainz does not answer", async () => {
-  renderPage([album("1")], { enabled: true, freshReleases: null, albums: null, artists: null });
+  renderPage([album("1")], { enabled: true, freshReleases: null, albums: null, artists: null, similarArtists: null });
   expect(await screen.findByRole("region", { name: "New from your artists" })).toBeInTheDocument();
   expect(await screen.findByText(/some lists are missing/)).toBeInTheDocument();
 });
 
 it("does not mention ListenBrainz when it is switched off", async () => {
-  renderPage([], { enabled: false, freshReleases: null, albums: null, artists: null });
+  renderPage([], { enabled: false, freshReleases: null, albums: null, artists: null, similarArtists: null });
   expect(await screen.findByText("Nothing new yet")).toBeInTheDocument();
   expect(screen.queryByText(/could not be reached/)).toBeNull();
 });
 
 it("says why it is empty and tries again when you ask", async () => {
-  renderPage([], { enabled: true, freshReleases: null, albums: null, artists: null });
+  renderPage([], { enabled: true, freshReleases: null, albums: null, artists: null, similarArtists: null });
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(api.getPopularMusic).toHaveBeenCalledTimes(2));
   expect(screen.getByText(/ListenBrainz could not be reached/)).toBeInTheDocument();
