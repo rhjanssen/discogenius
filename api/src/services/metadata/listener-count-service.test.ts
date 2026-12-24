@@ -22,11 +22,13 @@ for (const [id, policy] of [[KNOWN, "all"], [UNKNOWN, "new"], [NOT_FOLLOWED, "no
 
 let answer: (path: string) => unknown;
 const sent: unknown[] = [];
+const sentAt: number[] = [];
 mock.method(globalThis, "fetch", async (input: string, init: { body: string }) => {
   sent.push(JSON.parse(init.body));
+  sentAt.push(performance.now());
   return Response.json(answer(new URL(input).pathname));
 });
-beforeEach(() => { sent.length = 0; });
+beforeEach(() => { sent.length = 0; sentAt.length = 0; });
 
 test("popularity is the number of listeners on ListenBrainz; one it does not know has none", async () => {
   answer = (path) => path === "/1/popularity/artist"
@@ -42,6 +44,14 @@ test("for one artist only that artist is asked for", async () => {
   await refreshListenerCounts(UNKNOWN);
   assert.deepEqual(sent, [{ artist_mbids: [UNKNOWN] }]);
   assert.equal(artistPopularity(UNKNOWN), 3);
+});
+
+test("ListenBrainz gets at most one call per second, also from two refreshes at once", async () => {
+  answer = () => [];
+  await Promise.all([refreshListenerCounts(KNOWN), refreshListenerCounts(KNOWN)]);
+  assert.equal(sentAt.length, 4);
+  // A timer may fire a few milliseconds early.
+  for (const [index, at] of sentAt.slice(1).entries()) assert.ok(at - sentAt[index] >= 980, `${at - sentAt[index]} ms apart`);
 });
 
 test("an answer that cannot be used leaves the last numbers in place", async () => {
