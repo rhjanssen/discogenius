@@ -90,6 +90,15 @@ test("YouTube video title drops the artist name it starts with, and no other pre
   assert.equal(title("Local Hero - Wild Theme"), "Local Hero - Wild Theme");
 });
 
+test("a video looked up by its id has the channel as its artist", () => {
+  const { artist } = mapYouTubeMusicVideo({
+    videoDetails: { videoId: "F90Cw4l-8NY", title: "Pompeii", author: "Bastille", channelId: "UCA3nrVC6HlfDs414V_SYlbQ" },
+    microformat: { microformatDataRenderer: { videoDetails: { externalVideoId: "F90Cw4l-8NY", durationSeconds: "233" } } },
+  });
+  assert.equal(artist?.providerId, "UCA3nrVC6HlfDs414V_SYlbQ");
+  assert.equal(artist?.name, "Bastille");
+});
+
 test("YouTube video cover is the watch-id still, not a related-video thumbnail", () => {
   const mapped = mapYouTubeMusicVideo({
     videoId: "08AUS7lfXCU",

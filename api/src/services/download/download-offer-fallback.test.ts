@@ -485,9 +485,9 @@ test("listRankedVideoOffers prefers resolution, then codec, then provider priori
     }
 
     const ranked = listRankedVideoOffers("rec-v");
-    // Same 1080p: YouTube VP9 beats preferred TIDAL h.264.
-    assert.equal(ranked[0]?.providerId, "yt-1080");
-    assert.equal(ranked[1]?.providerId, "tv-1080");
+    // Both have 1080p in H.264, the preferred codec, so the order of services decides.
+    assert.equal(ranked[0]?.providerId, "tv-1080");
+    assert.equal(ranked[1]?.providerId, "yt-1080");
     assert.equal(ranked[2]?.providerId, "tv-720");
   } finally {
     manager.getProviderPriority = originalPriority;
