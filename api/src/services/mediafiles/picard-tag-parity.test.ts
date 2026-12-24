@@ -450,6 +450,10 @@ for (const format of FORMATS) {
       const result = await writeMediaTagsWithTagLib(mediaPath, written, removed);
       assert.equal(result.success, true, result.error);
       assertCreditFields(readMutagen(mediaPath), format.extension);
+      const again = await AudioTagService.evaluateFileTags(mediaPath, desired, relationshipCreditRemovalTags(format.extension));
+      assert.deepEqual(again.changes, [], "a file with the right credits needs no rewrite");
+      const withoutCredits = await AudioTagService.evaluateFileTags(mediaPath, [], relationshipCreditRemovalTags(format.extension));
+      assert.ok(withoutCredits.changes.some((change) => change.field === "work" && change.newValue === null));
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }

@@ -14,7 +14,8 @@ import {CommandQueueManager} from "../services/commands/command-queue-manager.js
 import { RenameTrackFileService } from "../services/mediafiles/rename-track-file-service.js";
 import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { requiresBrowserCompatibleAudioStream, spawnBrowserCompatibleAudioTranscode } from "../services/mediafiles/audioUtils.js";
-import { isRequestValidationError, parseBoundedQueryInteger, RequestValidationError, getObjectBody, getRequiredInteger, getOptionalBoolean, rejectUnknownKeys } from "../utils/request-validation.js";
+import { isRequestValidationError, RequestValidationError, getObjectBody, getRequiredInteger, getOptionalBoolean, rejectUnknownKeys } from "../utils/request-validation.js";
+import { runRead } from "../services/database/read-workers.js";
 import { previewLibraryCleanup } from "../services/mediafiles/library-cleanup-plan.js";
 import { readFileLyrics } from "../services/extras/lyrics/lyrics-resolver.js";
 import { lyricLines } from "../services/extras/lyrics/lyric-sidecar.js";
@@ -99,46 +100,29 @@ router.post("/cleanup/apply",async(req,res)=>{
   }
 });
 
-router.get("/rename/preview", (req, res) => {
-  try {
-    const artistId = req.query.artistId as string | undefined;
-    const albumId = req.query.albumId as string | undefined;
-    const editionId = req.query.editionId as string | undefined;
-    const releaseMbid = req.query.releaseMbid as string | undefined;
-    const libraryRoot = req.query.libraryRoot as string | undefined;
-    const fileTypes = parseFileTypes(req.query.fileTypes);
-    const limit = parseBoundedQueryInteger(req.query.limit, 200, { min: 1, max: 500 });
-    const offset = parseBoundedQueryInteger(req.query.offset, 0);
-
-    const items = RenameTrackFileService.getRenamePreviews({ artistId, albumId, editionId, releaseMbid, libraryRoot, fileTypes, limit, offset });
-    res.json({ items, limit, offset });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
-});
-
 function hasRenameScope(query: Record<string, unknown>): boolean {
   return [query.artistId, query.albumId, query.editionId, query.releaseMbid]
     .some((value) => String(value ?? "").trim().length > 0);
 }
 
-router.get("/rename/dry-run", (req, res) => {
+router.get("/rename/preview", async (req, res) => {
   try {
     if (!hasRenameScope(req.query as Record<string, unknown>)) {
       return res.status(400).json({
         detail: "A library-wide rename preview runs in the background. POST /api/v1/mediaFile/rename/library/preview",
       });
     }
-    const artistId = req.query.artistId as string | undefined;
-    const albumId = req.query.albumId as string | undefined;
-    const editionId = req.query.editionId as string | undefined;
-    const releaseMbid = req.query.releaseMbid as string | undefined;
-    const libraryRoot = req.query.libraryRoot as string | undefined;
-    const fileTypes = parseFileTypes(req.query.fileTypes);
-    const report = RenameTrackFileService.getRenameDryRun({
-      artistId, albumId, editionId, releaseMbid, libraryRoot, fileTypes,
+    const text = (value: unknown) => value as string | undefined;
+    res.json({
+      items: await runRead("renameActions", {
+        artistId: text(req.query.artistId),
+        albumId: text(req.query.albumId),
+        editionId: text(req.query.editionId),
+        releaseMbid: text(req.query.releaseMbid),
+        libraryRoot: text(req.query.libraryRoot),
+        fileTypes: parseFileTypes(req.query.fileTypes),
+      }),
     });
-    res.json(report);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -221,24 +205,6 @@ router.post("/rename/resolve-duplicates", async (req, res) => {
       )
       : null;
     res.json({ ...result, queued });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
-});
-
-router.get("/rename/status", (req, res) => {
-  try {
-    const artistId = req.query.artistId as string | undefined;
-    const albumId = req.query.albumId as string | undefined;
-    const editionId = req.query.editionId as string | undefined;
-    const releaseMbid = req.query.releaseMbid as string | undefined;
-    const libraryRoot = req.query.libraryRoot as string | undefined;
-    const fileTypes = parseFileTypes(req.query.fileTypes);
-    const sampleLimit = parseBoundedQueryInteger(req.query.sampleLimit, 10, { min: 1, max: 100 });
-    const scanLimit = parseBoundedQueryInteger(req.query.scanLimit, 25, { min: 1, max: 500 });
-
-    const summary = RenameTrackFileService.getRenameStatus({ artistId, albumId, editionId, releaseMbid, libraryRoot, fileTypes, limit: scanLimit }, sampleLimit);
-    res.json(summary);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

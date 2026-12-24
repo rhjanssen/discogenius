@@ -16,8 +16,8 @@ import type { ReadName, ReadQueries } from "./read-queries.js";
 import type { ReadReply, ReadRequest } from "./read-worker-entry.js";
 
 const READ_THREADS = 2;
-/** These go through every followed artist, which takes minutes on a hard disk. */
-const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles"]);
+/** These look at every file of a library or an artist, which takes minutes on a hard disk. */
+const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "renameActions"]);
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
 type ReadWorker = { thread: Worker; pending: Map<number, Pending> };

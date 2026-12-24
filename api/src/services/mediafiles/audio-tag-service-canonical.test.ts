@@ -267,15 +267,12 @@ test("artist retag scope resolves both public MBIDs and internal metadata ids", 
 
   const byMbid = await audioTagServiceModule.AudioTagService.preview({
     artistId: "artist-mbid-1",
-    limit: 20,
   });
   const byInternalId = await audioTagServiceModule.AudioTagService.preview({
     artistId: String(file.artist_metadata_id),
-    limit: 20,
   });
   const byBulkMbid = await audioTagServiceModule.AudioTagService.preview({
     artistIds: ["artist-mbid-1"],
-    limit: 20,
   });
 
   assert.deepEqual(byMbid.map((item) => item.id), [file.id]);
@@ -364,7 +361,6 @@ test("bulk artist retag waits for a catalog writer, verifies tags and cover, and
 
   const before = await audioTagServiceModule.AudioTagService.preview({
     artistIds: ["artist-mbid-1"],
-    limit: 20,
   });
   const preview = before.find((item) => item.id === row.id);
   assert.ok(preview);
@@ -406,7 +402,6 @@ test("bulk artist retag waits for a catalog writer, verifies tags and cover, and
 
   const after = await audioTagServiceModule.AudioTagService.preview({
     artistIds: ["artist-mbid-1"],
-    limit: 20,
   });
   assert.equal(after.some((item) => item.id === row.id), false);
 });

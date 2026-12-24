@@ -1104,29 +1104,6 @@ class ApiClient {
     return this.request(`/v1/video/${videoId}/files`, {}, parseLibraryFilesListResponseContract);
   }
 
-  async getLibraryRenameStatus(params?: {
-    artistId?: string;
-    albumId?: string;
-    editionId?: number | string;
-    releaseMbid?: string;
-    libraryRoot?: string;
-    fileTypes?: string[];
-    sampleLimit?: number;
-    scanLimit?: number;
-  }) {
-    const queryParams = new URLSearchParams();
-    if (params?.artistId) queryParams.set('artistId', params.artistId);
-    if (params?.albumId) queryParams.set('albumId', params.albumId);
-    if (params?.editionId !== undefined) queryParams.set('editionId', String(params.editionId));
-    if (params?.releaseMbid) queryParams.set('releaseMbid', params.releaseMbid);
-    if (params?.libraryRoot) queryParams.set('libraryRoot', params.libraryRoot);
-    if (params?.fileTypes?.length) queryParams.set('fileTypes', params.fileTypes.join(','));
-    if (params?.sampleLimit) queryParams.set('sampleLimit', params.sampleLimit.toString());
-    if (params?.scanLimit) queryParams.set('scanLimit', params.scanLimit.toString());
-    const query = queryParams.toString();
-    return this.request(`/mediaFile/rename/status${query ? `?${query}` : ''}`);
-  }
-
   async getLibraryRenamePreview(params?: {
     artistId?: string;
     albumId?: string;
@@ -1134,7 +1111,6 @@ class ApiClient {
     releaseMbid?: string;
     libraryRoot?: string;
     fileTypes?: string[];
-    limit?: number;
   }) {
     const queryParams = new URLSearchParams();
     if (params?.artistId) queryParams.set('artistId', params.artistId);
@@ -1143,7 +1119,6 @@ class ApiClient {
     if (params?.releaseMbid) queryParams.set('releaseMbid', params.releaseMbid);
     if (params?.libraryRoot) queryParams.set('libraryRoot', params.libraryRoot);
     if (params?.fileTypes?.length) queryParams.set('fileTypes', params.fileTypes.join(','));
-    if (params?.limit) queryParams.set('limit', params.limit.toString());
     const query = queryParams.toString();
     return this.request(`/mediaFile/rename/preview${query ? `?${query}` : ''}`);
   }
@@ -1191,14 +1166,12 @@ class ApiClient {
     albumId?: string;
     editionId?: number | string;
     releaseMbid?: string;
-    limit?: number;
   }) {
     const queryParams = new URLSearchParams();
     if (params?.artistId) queryParams.set('artistId', params.artistId);
     if (params?.albumId) queryParams.set('albumId', params.albumId);
     if (params?.editionId) queryParams.set('editionId', String(params.editionId));
     if (params?.releaseMbid) queryParams.set('releaseMbid', params.releaseMbid);
-    if (params?.limit) queryParams.set('limit', params.limit.toString());
     const query = queryParams.toString();
     return this.request(`/retag${query ? `?${query}` : ''}`);
   }

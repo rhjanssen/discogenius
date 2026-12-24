@@ -224,28 +224,16 @@ export const handleRenameArtist: CommandHandler<"RenameArtist"> = async (job, ct
     throwOnFileErrors("Rename", result.errors, result.renamed + result.skipped + result.missing);
 };
 
-async function previewRenameArtist(artistId: string, yieldToEventLoop: () => Promise<void>): Promise<LibraryMaintenanceStep> {
-    let offset = 0;
-    let checked = 0;
-    let actionable = 0;
-    let collisions = 0;
-    const sample: LibraryMaintenanceStep["sample"] = [];
-    while (true) {
-        const page = RenameTrackFileService.getRenamePreviews({ artistId, limit: 200, offset });
-        checked += page.length;
-        for (const item of page) {
-            if (!item.needs_rename) continue;
-            actionable += 1;
-            if (item.conflict) collisions += 1;
-            if (sample.length < 8 && item.expected_path) {
-                sample.push({ artistId, from: item.file_path, to: item.expected_path });
-            }
-        }
-        if (page.length < 200) break;
-        offset += 200;
-        await yieldToEventLoop();
-    }
-    return { checked, actionable, collisions, sample };
+function previewRenameArtist(artistId: string): LibraryMaintenanceStep {
+    const files = RenameTrackFileService.getRenamePreviews({ artistId });
+    const actionable = files.filter((item) => item.needs_rename);
+    return {
+        checked: files.length,
+        actionable: actionable.length,
+        collisions: actionable.filter((item) => item.conflict).length,
+        sample: actionable.filter((item) => item.expected_path).slice(0, 8)
+            .map((item) => ({ artistId, from: item.file_path, to: item.expected_path! })),
+    };
 }
 
 export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx) => {
@@ -260,7 +248,7 @@ export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx)
                 LibraryFilesService.restoreMismatchedEditionLinkageFromPath();
             },
             step: async (artistId) => {
-                if (preview) return previewRenameArtist(artistId, () => ctx.yieldToEventLoop());
+                if (preview) return previewRenameArtist(artistId);
                 const result = await RenameTrackFileService.executeRenameFilesByQuery({ artistId });
                 return {
                     checked: result.renamed + result.skipped + result.conflicts + result.missing,

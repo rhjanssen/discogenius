@@ -29,7 +29,7 @@ import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
 import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/lyrics/lyric-sidecar.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from "./album-artist-mode.js";
-import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
+import { CREDIT_TAG_KEYS, relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
 import type { RecordingWorkLink, RelationshipCredit } from "../catalog/relationship-credit-model.js";
 import { loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
@@ -236,16 +236,6 @@ export type RetagPreviewItem = {
   error?: string;
 };
 
-export type RetagStatusSummary = {
-  enabled: boolean;
-  total: number;
-  scanned: number;
-  limited: boolean;
-  retagNeeded: number;
-  missing: number;
-  sample: RetagPreviewItem[];
-};
-
 export type RetagFileFact = {
   id: number;
   size: number;
@@ -328,8 +318,6 @@ export type RetagScopeOptions = {
   albumId?: string;
   editionId?: string | number;
   releaseMbid?: string;
-  limit?: number;
-  offset?: number;
   onProgress?: (completed: number, total: number) => void;
 };
 
@@ -724,12 +712,12 @@ export function dedupeNames(names: string[]): string[] {
 
 /** Tags written as one field per value, joined with "; " in managed tag values. */
 export const MULTI_VALUE_TAG_KEYS = new Set([
-  "artists", "album_artists", "album_artist_mbids", "label", "catalog_number",
+  "artists", "album_artists", "album_artist_mbids", "label", "catalog_number", ...CREDIT_TAG_KEYS,
 ]);
 export const MULTI_VALUE_SEPARATOR = "; ";
 
 export function splitMultiValue(value: string | null | undefined): string[] {
-  return String(value || "").split(/\s*;\s*/).map(item => item.trim()).filter(Boolean);
+  return String(value || "").split(/\s*[;\0]\s*/).map(item => item.trim()).filter(Boolean);
 }
 
 export type AlbumArtistTagPlan = {
@@ -1034,6 +1022,9 @@ export function isTagValueEqual(tagKey: string, current: string | null, target: 
   if (tagKey === "album_artist_mbids") {
     const ids = (raw: string | null) => [...new Set(splitMultiValue(raw).map(id => id.toLowerCase()))].sort();
     return JSON.stringify(ids(current)) === JSON.stringify(ids(target));
+  }
+  if (tagKey === "involved_people" || tagKey === "performer") {
+    return JSON.stringify(splitMultiValue(current).sort()) === JSON.stringify(splitMultiValue(target).sort());
   }
   if (MULTI_VALUE_TAG_KEYS.has(tagKey)) {
     return JSON.stringify(splitMultiValue(current)) === JSON.stringify(splitMultiValue(target));
@@ -1377,6 +1368,10 @@ function readNativeMultiValue(metadata: mm.IAudioMetadata, keys: string[]): stri
       const items = Array.isArray(tag.value) ? tag.value : [tag.value];
       for (const item of items) {
         if (typeof item === "string") values.push(...splitMultiValue(item));
+        // music-metadata gives the ID3 people lists TIPL and TMCL as { role: names }.
+        else if (item && typeof item === "object") {
+          for (const [role, names] of Object.entries(item)) for (const name of [names].flat()) values.push(role, String(name));
+        }
       }
     }
     if (values.length) return values.join(MULTI_VALUE_SEPARATOR);
@@ -1697,18 +1692,6 @@ export class AudioTagService {
     return { where, params };
   }
 
-  private static getTrackCount(options: RetagScopeOptions = {}): number {
-    const { where, params } = this.buildScope(options);
-
-    const row = db.prepare(`
-      SELECT COUNT(*) AS count
-      FROM TrackFiles lf
-      WHERE ${where.join(" AND ")}
-    `).get(...params) as { count?: number } | undefined;
-
-    return Number(row?.count || 0);
-  }
-
   static getTrackFileIds(options: RetagScopeOptions = {}): number[] {
     const { where, params } = this.buildScope(options);
     return (db.prepare(`
@@ -1728,7 +1711,7 @@ export class AudioTagService {
     if (ids.length === 0) return ids;
     const stamped = db.prepare(`
       SELECT id FROM TrackFiles
-      WHERE file_hash LIKE 'retag:v1:%'
+      WHERE (managed_tag_fingerprint IS NOT NULL OR file_hash LIKE 'retag:v1:%')
         AND file_size IS NOT NULL
         AND modified_at IS NOT NULL
         AND id IN (SELECT value FROM json_each(?))
@@ -1855,20 +1838,6 @@ export class AudioTagService {
     `).all(...scope.params) as Array<{ artist_id: string }>).map(row => row.artist_id);
   }
 
-  private static getTrackRows(options: RetagScopeOptions = {}, includePaging = true): RetagTrackRow[] {
-    const limit = options.limit ?? 200;
-    const offset = options.offset ?? 0;
-    const { where, params } = this.buildScope(options);
-
-    const sql = this.buildTrackRowsSql(where.join(" AND "), includePaging);
-
-    if (includePaging) {
-      params.push(limit, offset);
-    }
-
-    return this.attachRelationshipCredits(db.prepare(sql).all(...params) as RetagTrackRow[]);
-  }
-
   private static attachRelationshipCredits(rows: RetagTrackRow[]): RetagTrackRow[] {
     if (rows.length === 0) return rows;
     const snapshot = loadCreditSnapshot(
@@ -1898,7 +1867,6 @@ export class AudioTagService {
 
   private static buildTrackRowsSql(
     whereClause: string,
-    includePaging = false,
     fromClause = "TrackFiles lf",
   ): string {
     return `
@@ -2068,7 +2036,6 @@ export class AudioTagService {
         AND (canonical_track.mbid IS NOT NULL OR canonical_recording.mbid IS NOT NULL OR lf.canonical_track_mbid IS NOT NULL OR lf.canonical_recording_mbid IS NOT NULL OR provider_track.provider_id IS NOT NULL OR lf.provider_id IS NOT NULL)
       GROUP BY lf.id
       ORDER BY lf.artist_metadata_id, canonical_group.mbid, COALESCE(canonical_track.medium_position, 1), COALESCE(canonical_track.position, 0), lf.id
-      ${includePaging ? "LIMIT ? OFFSET ?" : ""}
     `;
   }
 
@@ -2078,7 +2045,7 @@ export class AudioTagService {
     }
 
     return this.attachRelationshipCredits(
-      db.prepare(this.buildTrackRowsSql(`lf.id IN ${SQL_JSON_LIST}`, false)).all(jsonList(ids)) as RetagTrackRow[],
+      db.prepare(this.buildTrackRowsSql(`lf.id IN ${SQL_JSON_LIST}`)).all(jsonList(ids)) as RetagTrackRow[],
     );
   }
 
@@ -2147,7 +2114,7 @@ export class AudioTagService {
           ? AS canonical_track_mbid,
           ? AS canonical_recording_mbid
       )
-      ${this.buildTrackRowsSql("1 = 1", false, "staged_lf lf")}
+      ${this.buildTrackRowsSql("1 = 1", "staged_lf lf")}
     `;
     const rows = db.prepare(sql).all(
       syntheticId,
@@ -3611,7 +3578,9 @@ export class AudioTagService {
         changes.push({ field: tag.label, oldValue: current, newValue: tag.targetValue });
       }
     }
+    const written = new Set(desiredTags.map((tag) => tag.key));
     for (const tag of removals) {
+      if (written.has(tag.key)) continue;
       const current = getCurrentTagValue(metadata, lookup, tag);
       if (normalizeComparableValue(current)) changes.push({ field: tag.label, oldValue: current, newValue: null });
     }
@@ -3820,45 +3789,12 @@ export class AudioTagService {
       return [];
     }
 
-    const rows = this.getTrackRows(options, true);
-    await syncTrackArtistCredits(rows.map((row) => row.id));
-    // Preview must not network-fetch lyrics (status already disables this).
+    await syncTrackArtistCredits(this.getTrackFileIds(options));
+    const rows = this.getTrackRowsByIds(this.getRetagWorkIds(options));
+    // Preview must not network-fetch lyrics .
     // Disk tag reads alone decide what would change on Apply.
     const items = await this.evaluateRows(rows, config);
     return items.filter((item) => item.missing || item.changes.length > 0);
-  }
-
-  static async getStatus(options: RetagScopeOptions = {}, sampleLimit = 10): Promise<RetagStatusSummary> {
-    const config = getConfigSection("metadata") as MetadataConfig;
-    const total = this.getTrackCount(options);
-
-    if (!isAudioTagMaintenanceEnabled(config)) {
-      return {
-        enabled: false,
-        total,
-        scanned: 0,
-        limited: false,
-        retagNeeded: 0,
-        missing: 0,
-        sample: [],
-      };
-    }
-
-    const scanLimit = Math.max(1, Math.min(1000, options.limit ?? 25));
-    const rows = this.getTrackRows({ ...options, limit: scanLimit, offset: 0 }, true);
-    await syncTrackArtistCredits(rows.map((row) => row.id));
-    const items = await this.evaluateRows(rows, config);
-    const actionable = items.filter((item) => item.missing || item.changes.length > 0);
-
-    return {
-      enabled: true,
-      total,
-      scanned: items.length,
-      limited: total > items.length,
-      retagNeeded: actionable.filter((item) => !item.missing && item.changes.length > 0).length,
-      missing: items.filter((item) => item.missing).length,
-      sample: actionable.slice(0, Math.max(0, sampleLimit)),
-    };
   }
 
   private static async syncEmbeddedCoverForRow(

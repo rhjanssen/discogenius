@@ -10,11 +10,8 @@ export class MediaSeedService {
             ? streamingProviderManager.getStreamingProvider(options.provider)
             : streamingProviderManager.getDefaultStreamingProvider();
         const providerTrack = await providerClient.getTrack(trackId);
-        const trackData = (providerTrack.raw && typeof providerTrack.raw === "object")
-            ? providerTrack.raw as any
-            : providerTrack as any;
-        const providerArtistId = trackData.artist_id?.toString?.() ?? String(trackData.artist_id ?? "");
-        const albumId = trackData.album_id?.toString?.() ?? String(trackData.album_id ?? "");
+        const providerArtistId = String(providerTrack.artist?.providerId || "");
+        const albumId = String(providerTrack.album?.providerId || "");
 
         if (!providerArtistId || !albumId) {
             throw new Error("Track missing artist or album info");
@@ -29,8 +26,6 @@ export class MediaSeedService {
             ...options,
             provider: providerClient.id,
         });
-
-        return trackData;
     }
 
     static async seedVideo(videoId: string, options: RefreshOptions = {}) {

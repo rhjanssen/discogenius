@@ -24,7 +24,7 @@ function chunks(ids: string[]): string[][] {
 
 const ARTIST_RELATION_SQL = `
   SELECT entity.gid::text AS entity_mbid,
-         rel.link AS link_id,
+         rel.id AS relation_id,
          rel.link_order AS link_order,
          lt.name AS link_type,
          artist.gid::text AS artist_mbid,
@@ -42,7 +42,7 @@ const ARTIST_RELATION_SQL = `
   LEFT JOIN link_attribute_credit lac
     ON lac.link = l.id AND lac.attribute_type = la.attribute_type
   WHERE entity.gid = ANY($1::uuid[])
-  ORDER BY entity.gid, rel.link_order, rel.link, lat.child_order, lat.id
+  ORDER BY entity.gid, rel.link_order, rel.id, lat.child_order, lat.id
 `;
 
 function relationSql(entityTable: "recording" | "work" | "release", linkTable: string): string {

@@ -12,6 +12,7 @@ import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
 import { identifiedFiles, isEditionOf } from "../media-servers/identified-files.js";
 import { previewUnmonitoredFiles } from "../mediafiles/unmonitored-file-settlement.js";
+import { RenameTrackFileService } from "../mediafiles/rename-track-file-service.js";
 import { db } from "../../database.js";
 
 /**
@@ -39,6 +40,7 @@ export const READ_QUERIES = {
   staleReleases: readStaleReleases,
   identifiedFiles,
   isEditionOf,
+  renameActions: RenameTrackFileService.getRenameActions.bind(RenameTrackFileService),
   unmonitoredFiles: () => previewUnmonitoredFiles(),
   unmatchedArtists: () => ({
     unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),

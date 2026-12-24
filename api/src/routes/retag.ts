@@ -8,7 +8,7 @@ import { listDerivativeSourceFiles } from "../services/metadata/derivative-relea
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../services/commands/command-trigger.js";
-import { isRequestValidationError, parseBoundedQueryInteger } from "../utils/request-validation.js";
+import { isRequestValidationError } from "../utils/request-validation.js";
 
 const router = Router();
 
@@ -18,32 +18,12 @@ router.get("/", async (req, res) => {
     const albumId = req.query.albumId as string | undefined;
     const editionId = req.query.editionId as string | undefined;
     const releaseMbid = req.query.releaseMbid as string | undefined;
-    const limit = parseBoundedQueryInteger(req.query.limit, 200, { min: 1, max: 2000 });
-    const offset = parseBoundedQueryInteger(req.query.offset, 0);
-
-    const items = await AudioTagService.preview({ artistId, albumId, editionId, releaseMbid, limit, offset });
-    res.json({ items, limit, offset });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
-});
-
-router.get("/status", async (req, res) => {
-  try {
-    const albumId = req.query.albumId as string | undefined;
-    const editionId = req.query.editionId as string | undefined;
-    const releaseMbid = req.query.releaseMbid as string | undefined;
-    if (![albumId, editionId, releaseMbid].some((value) => String(value ?? "").trim().length > 0)) {
+    if (![artistId, albumId, editionId, releaseMbid].some((value) => String(value ?? "").trim().length > 0)) {
       return res.status(400).json({
-        detail: "An artist or library retag preview runs in the background. POST /api/v1/retag/library/preview",
+        detail: "A library-wide retag preview runs in the background. POST /api/v1/retag/library/preview",
       });
     }
-    const artistId = req.query.artistId as string | undefined;
-    const sampleLimit = parseBoundedQueryInteger(req.query.sampleLimit, 10, { min: 1, max: 100 });
-    const scanLimit = parseBoundedQueryInteger(req.query.scanLimit, 25, { min: 1, max: 500 });
-
-    const summary = await AudioTagService.getStatus({ artistId, albumId, editionId, releaseMbid, limit: scanLimit }, sampleLimit);
-    res.json(summary);
+    res.json({ items: await AudioTagService.preview({ artistId, albumId, editionId, releaseMbid }) });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

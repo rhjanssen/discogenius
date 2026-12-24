@@ -129,3 +129,27 @@ test("ApplyCuration persists failed artists and fails the command instead of rep
     db.prepare("DELETE FROM Libraries WHERE id=?").run(library);
   }
 });
+
+test("an artist whose download is still running gets its own curation, and the command succeeds", async () => {
+  const { db } = dbModule;
+  const { seedTestLibrary } = await import("../../../test-support/library-fixtures.js");
+  const { AcquisitionPlanInUseError } = await import("../../music/acquisition-plan-ownership.js");
+  const library = seedTestLibrary(db, { name: "Curation wait test", rootPath: tempDir });
+  const artist = Number(db.prepare("INSERT INTO ArtistMetadata(mbid,name) VALUES('waiting-artist','Waiting artist')").run().lastInsertRowid);
+  db.prepare("INSERT INTO LibraryArtists(library_id,artist_metadata_id,policy) VALUES(?,?,'all')").run(library, artist);
+  const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.ApplyCuration, {});
+  const job = queueModule.CommandQueueManager.claimForExecution(id, "waiting-test", 60000)!;
+  const original = curationModule.CurationService.processAll;
+  curationModule.CurationService.processAll = async () => { throw new AcquisitionPlanInUseError(7); };
+  try {
+    await handlerModule.handleApplyCuration(job as any, { updateCommandDescription: () => undefined, yieldToEventLoop: async () => undefined } as any);
+    const own = db.prepare("SELECT ref_id, status FROM commands WHERE name = ? AND ref_id = 'waiting-artist'").all(queueModule.CommandNames.CurateArtist);
+    assert.deepEqual(own, [{ ref_id: "waiting-artist", status: "queued" }]);
+    assert.equal((queueModule.CommandQueueManager.get(id)!.payload as any).description, "Curated 0 artist(s), 1 waiting for a download (1 total)");
+  } finally {
+    curationModule.CurationService.processAll = original;
+    db.prepare("DELETE FROM LibraryArtists WHERE artist_metadata_id=?").run(artist);
+    db.prepare("DELETE FROM ArtistMetadata WHERE id=?").run(artist);
+    db.prepare("DELETE FROM Libraries WHERE id=?").run(library);
+  }
+});

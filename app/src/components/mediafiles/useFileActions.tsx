@@ -74,13 +74,13 @@ export function useFileActions(target: FileActionTarget, onDeleted: () => unknow
   };
 
   const previewRename = () => run("rename", "Rename preview failed", async () => {
-    const response = await api.getLibraryRenamePreview({ ...scope, limit: 1000 }) as { items: RenamePreviewItem[] };
-    setRenameItems(response.items.filter((item) => item.missing || item.conflict || item.needs_rename || item.drop_duplicate));
+    const response = await api.getLibraryRenamePreview(scope) as { items: RenamePreviewItem[] };
+    setRenameItems(response.items);
     setOpenDialog("rename");
   });
 
   const previewRetag = () => run("retag", "Tag preview failed", async () => {
-    const response = await api.getRetagPreview({ ...scope, limit: 1000 }) as { items: RetagPreviewItem[] };
+    const response = await api.getRetagPreview(scope) as { items: RetagPreviewItem[] };
     setRetagItems(response.items);
     setOpenDialog("retag");
   });

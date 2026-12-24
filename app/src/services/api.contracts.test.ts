@@ -77,21 +77,6 @@ describe("ApiClient contracts and SSE error handling", () => {
     expect(calls[3]?.url).toContain("/v1/video/vid-1/files?libraryId=3");
   });
 
-  it("forwards editionId and releaseMbid in getLibraryRenameStatus", async () => {
-    const urls: string[] = [];
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      urls.push(String(input));
-      return new Response(JSON.stringify({ renameNeeded: 0 }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }) as typeof fetch;
-
-    await api.getLibraryRenameStatus({ albumId: "alb-1", editionId: 42, releaseMbid: "rel-mbid" });
-    expect(urls[0]).toContain("editionId=42");
-    expect(urls[0]).toContain("releaseMbid=rel-mbid");
-  });
-
   it("subscribes global SSE stream to provider.auth.changed and artist.curated", () => {
     const received: Array<{ event: string; data: unknown }> = [];
     const es = api.createGlobalEventStream((event, data) => {

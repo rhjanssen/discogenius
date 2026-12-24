@@ -16,8 +16,6 @@ import {
   removeEmptyParents,
   type ExpectedPathCache,
   type RenameApplyResult,
-  type RenameDryRunAlbum,
-  type RenameDryRunReport,
   type RenamePreviewItem,
   type RenameScopeOptions,
   type RenameStatusSummary,
@@ -28,9 +26,7 @@ import { providerUnambiguousAlbumIdSql } from "../providers/provider-item-artist
 import { loadArtistMetadataIdentity, resolveArtistMbid } from "../music/managed-artists.js";
 import { FileMutationJournal } from "./file-mutation-journal.js";
 import { libraryFoldersChanged } from "../media-servers/library-changes.js";
-import { extractNamingMbid } from "./import-discovery.js";
-import { describeOverlongPathComponents } from "../config/naming.js";
-import { artistLocaleAliasesPending, resolveArtistDisplayName } from "../metadata/artist-locale-names.js";
+import { artistLocaleAliasesPending } from "../metadata/artist-locale-names.js";
 import { audioDuplicateCandidate, proveAudioDuplicate } from "./audio-duplicate-proof.js";
 import {
   applyDuplicateResolutions,
@@ -132,18 +128,6 @@ function sidecarFileIdentity(file: string): string {
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(":");
 }
 
-function firstLibraryFolder(filePath: string, libraryRoot: string | null | undefined): string {
-  const root = String(libraryRoot || "").trim();
-  const resolved = path.resolve(filePath);
-  if (root) {
-    const relative = path.relative(path.resolve(root), resolved);
-    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
-      return relative.split(/[\\/]/)[0] || "";
-    }
-  }
-  return path.basename(path.dirname(path.dirname(resolved)));
-}
-
 // Files the rename *preview* lists. Extras (cover/nfo/lyrics/thumbnails) are not
 // shown as their own rename decisions — Lidarr's preview lists only track files and
 // moves extras as a side effect (ExtraService.MoveFilesAfterRename). The apply path
@@ -159,11 +143,8 @@ function describeDuplicateResolution(plan: DuplicateResolution, expectedPath: st
 export class RenameTrackFileService {
   private static getRenameRows(
     options: RenameScopeOptions = {},
-    includePaging = true,
     mediaOnly = false,
   ): RenameLibraryFileRow[] {
-    const limit = options.limit ?? 200;
-    const offset = options.offset ?? 0;
     const { where, params } = buildRenameFilters(options);
     if (mediaOnly) {
       where.push(`lf.file_type IN (${MEDIA_RENAME_FILE_TYPES.map(() => "?").join(",")})`);
@@ -219,12 +200,9 @@ export class RenameTrackFileService {
       ) lf
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY lf.created_at DESC
-      ${includePaging ? "LIMIT ? OFFSET ?" : ""}
+      ${options.limit == null ? "" : "LIMIT ?"}
     `;
-
-    if (includePaging) {
-      params.push(limit, offset);
-    }
+    if (options.limit != null) params.push(options.limit);
 
     return db.prepare(sql).all(...params) as RenameLibraryFileRow[];
   }
@@ -470,98 +448,20 @@ export class RenameTrackFileService {
 
   static getRenamePreviews(options: RenameScopeOptions): RenamePreviewItem[] {
     // Preview lists media files only; their extras co-move silently on apply.
-    return this.evaluateRenameRows(this.getRenameRows(options, true, true), { persist: false });
+    return this.evaluateRenameRows(this.getRenameRows(options, true), { persist: false });
+  }
+
+  /** Every file in scope that needs a decision. Files that are in place are left out. */
+  static getRenameActions(options: RenameScopeOptions): RenamePreviewItem[] {
+    return this.getRenamePreviews(options)
+      .filter((item) => item.missing || item.conflict || item.needs_rename || item.drop_duplicate);
   }
 
   static getRenameStatus(options: RenameScopeOptions = {}, sampleLimit = 10): RenameStatusSummary {
     const total = this.getRenameCandidateCount(options, true);
     const scanLimit = Math.max(1, Math.min(1000, options.limit ?? 25));
-    const results = this.evaluateRenameRows(this.getRenameRows({ ...options, limit: scanLimit, offset: 0 }, true, true), { persist: false });
+    const results = this.evaluateRenameRows(this.getRenameRows({ ...options, limit: scanLimit }, true), { persist: false });
     return buildRenameStatusSummary(total, results, sampleLimit);
-  }
-
-  /**
-   * Library-wide (or scoped) rename dry-run. Lists per-artist/album moves and
-   * counts collisions, over-long path components, and MBID folder merges.
-   * Does not touch files.
-   */
-  static getRenameDryRun(options: RenameScopeOptions = {}): RenameDryRunReport {
-    const rows = this.getRenameRows({ ...options, limit: undefined, offset: 0 }, false, true);
-    const previews = this.evaluateRenameRows(rows, { persist: false });
-    const albums = new Map<string, RenameDryRunAlbum>();
-    const mergeKeys = new Set<string>();
-
-    for (const preview of previews) {
-      const identity = loadArtistMetadataIdentity(String(preview.artist_metadata_id));
-      const artistName = resolveArtistDisplayName(identity?.mbid, identity?.name || "Unknown Artist");
-      const artistMbid = identity?.mbid ? String(identity.mbid) : null;
-      const albumKey = `${preview.artist_metadata_id}::${preview.album_id ?? ""}`;
-      let album = albums.get(albumKey);
-      if (!album) {
-        album = {
-          artistId: preview.artist_metadata_id,
-          artistName,
-          artistMbid,
-          albumId: preview.album_id == null ? null : String(preview.album_id),
-          moves: [],
-          collisions: 0,
-          duplicates: 0,
-          overlongComponents: 0,
-          mbidFolderMerges: 0,
-        };
-        albums.set(albumKey, album);
-      }
-
-      const overlong = [
-        ...describeOverlongPathComponents(preview.file_path),
-        ...describeOverlongPathComponents(preview.expected_path || ""),
-      ];
-      album.overlongComponents += overlong.length;
-
-      if (preview.needs_rename && preview.expected_path) {
-        album.moves.push({
-          from: preview.file_path,
-          to: preview.expected_path,
-          fileType: preview.file_type,
-          conflict: preview.conflict && !preview.duplicate_resolution,
-          duplicateResolution: preview.duplicate_resolution?.kind,
-        });
-        if (preview.duplicate_resolution) album.duplicates += 1;
-        else if (preview.conflict) album.collisions += 1;
-
-        const currentArtistFolder = firstLibraryFolder(preview.file_path, preview.library_root);
-        const expectedArtistFolder = firstLibraryFolder(preview.expected_path, preview.library_root);
-        const fromMbid = extractNamingMbid(currentArtistFolder);
-        const toMbid = extractNamingMbid(expectedArtistFolder);
-        if (
-          fromMbid
-          && fromMbid === toMbid
-          && currentArtistFolder
-          && expectedArtistFolder
-          && currentArtistFolder !== expectedArtistFolder
-        ) {
-          const mergeKey = `${preview.artist_metadata_id}:${currentArtistFolder}->${expectedArtistFolder}`;
-          if (!mergeKeys.has(mergeKey)) {
-            mergeKeys.add(mergeKey);
-            album.mbidFolderMerges += 1;
-          }
-        }
-      }
-    }
-
-    const byAlbum = Array.from(albums.values()).filter((album) =>
-      album.moves.length > 0 || album.collisions > 0 || album.duplicates > 0 || album.overlongComponents > 0 || album.mbidFolderMerges > 0
-    );
-    return {
-      artists: new Set(byAlbum.map((album) => album.artistId)).size,
-      albums: byAlbum.length,
-      moves: byAlbum.reduce((sum, album) => sum + album.moves.length, 0),
-      collisions: byAlbum.reduce((sum, album) => sum + album.collisions, 0),
-      duplicates: byAlbum.reduce((sum, album) => sum + album.duplicates, 0),
-      overlongComponents: byAlbum.reduce((sum, album) => sum + album.overlongComponents, 0),
-      mbidFolderMerges: mergeKeys.size,
-      byAlbum,
-    };
   }
 
   /**
@@ -601,7 +501,7 @@ export class RenameTrackFileService {
     // the ones with nothing to move. Track-linked extras are omitted when
     // their audio file is in the same plan: that apply already co-moves them,
     // and a second work item then fails the identity check.
-    const ids = this.evaluateRenameRows(this.getRenameRows(options, false), { persist: false })
+    const ids = this.evaluateRenameRows(this.getRenameRows(options), { persist: false })
       .filter((item) => item.needs_rename || item.drop_duplicate)
       .map((item) => item.id);
     const trackIds = ids
@@ -633,7 +533,7 @@ export class RenameTrackFileService {
    * which artists need their missing tracks queued again.
    */
   static async resolveDuplicateTrackFiles(options: RenameScopeOptions = {}): Promise<DuplicateApplyResult & { plans: DuplicateResolution[] }> {
-    const plans = this.evaluateRenameRows(this.getRenameRows({ ...options, limit: undefined, offset: 0 }, false, true), { persist: false })
+    const plans = this.evaluateRenameRows(this.getRenameRows(options, true), { persist: false })
       .map((item) => item.duplicate_resolution)
       .filter((plan): plan is DuplicateResolution => Boolean(plan));
     return { ...await applyDuplicateResolutions(plans), plans };
@@ -641,7 +541,7 @@ export class RenameTrackFileService {
 
   /** Fetch MusicBrainz aliases for in-scope artists whose non-Latin name was never alias-synced. */
   private static async syncPendingArtistAliases(options: RenameScopeOptions): Promise<void> {
-    const rows = this.getRenameRows({ ...options, limit: undefined, offset: 0 }, false, true);
+    const rows = this.getRenameRows(options, true);
     const pending = new Set<string>();
     for (const artistId of new Set(rows.map((row) => String(row.artist_metadata_id)))) {
       const identity = loadArtistMetadataIdentity(artistId);
@@ -667,7 +567,7 @@ export class RenameTrackFileService {
       const { CommandTrigger } = await import("../commands/command-trigger.js");
       queueDownloadMissingPass({ trigger: CommandTrigger.Scheduled, artistIds: duplicates.redownloadArtistIds });
     }
-    const ids = this.evaluateRenameRows(this.getRenameRows(options, false), { persist: false })
+    const ids = this.evaluateRenameRows(this.getRenameRows(options), { persist: false })
       .filter((item) => item.needs_rename || item.drop_duplicate)
       .map((item) => item.id);
 

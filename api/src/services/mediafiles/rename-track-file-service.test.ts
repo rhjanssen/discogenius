@@ -1792,19 +1792,6 @@ test("RenameTrackFileService supports albumId and editionId scopes without colum
   assert.equal(typeof statusByEdition.total, "number");
 });
 
-test("rename dry-run lists moves without touching files", () => {
-  const seeded = seedTrackedFile();
-  const before = fs.readFileSync(seeded.sourcePath);
-  const report = renameTrackFileServiceModule.RenameTrackFileService.getRenameDryRun({ artistId: "1" });
-  assert.ok(report.moves >= 1);
-  assert.equal(report.collisions, 0);
-  assert.ok(report.byAlbum.length >= 1);
-  assert.equal(report.byAlbum[0].moves[0].from, seeded.sourcePath);
-  assert.equal(fs.readFileSync(seeded.sourcePath).equals(before), true);
-  assert.equal(fs.existsSync(seeded.sourcePath), true);
-});
-
-
 test("rename waits for another database writer without failing or blocking timers", async () => {
   const seeded = seedTrackedFile();
   const row = dbModule.db.prepare("SELECT id FROM TrackFiles WHERE provider_id = ?").get("100") as { id: number };
@@ -1888,4 +1875,33 @@ test("a duplicate whose twin is gone from disk is the only copy and is not delet
 
   await service.executeRenameArtist({ artistId: "1" });
   assert.equal(fs.readFileSync(only, "utf8"), "audio");
+});
+
+test("the rename preview lists every file that is not in place, and none that is", async () => {
+  const { default: router } = await import("../../routes/library-files.js");
+  const { sourcePath, expectedPath } = seedTrackedFile();
+  const preview = async (query: Record<string, string>) => {
+    const layer = (router as any).stack.find((entry: any) => entry.route?.path === "/rename/preview" && entry.route.methods.get);
+    const res = { statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
+    await layer.route.stack[0].handle({ query }, res);
+    return res;
+  };
+
+  const root = configModule.Config.getMusicPath();
+  const columns = (dbModule.db.prepare("SELECT name FROM pragma_table_info('TrackFiles') WHERE name NOT IN ('id', 'file_path', 'relative_path')")
+    .pluck().all() as string[]).join(", ");
+  const addAnother = dbModule.db.prepare(`
+    INSERT INTO TrackFiles (file_path, relative_path, ${columns}) SELECT ?, ?, ${columns} FROM TrackFiles WHERE file_path = ?
+  `);
+  for (let index = 0; index < 600; index += 1) addAnother.run(path.join(root, `copy-${index}.flac`), `copy-${index}.flac`, sourcePath);
+  const all = (await preview({ artistId: "1" })).body.items as Array<{ file_path: string }>;
+  assert.equal(all.length, 601);
+  assert.equal(all.some((item) => item.file_path === sourcePath), true);
+
+  dbModule.db.prepare("DELETE FROM TrackFiles WHERE file_path <> ?").run(sourcePath);
+  fs.mkdirSync(path.dirname(expectedPath), { recursive: true });
+  fs.renameSync(sourcePath, expectedPath);
+  dbModule.db.prepare("UPDATE TrackFiles SET file_path = ?, relative_path = ?").run(expectedPath, path.relative(root, expectedPath));
+  assert.deepEqual((await preview({ artistId: "1" })).body.items, []);
+  assert.equal((await preview({})).statusCode, 400);
 });

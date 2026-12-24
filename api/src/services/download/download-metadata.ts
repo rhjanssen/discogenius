@@ -379,12 +379,12 @@ export async function ensureMetadataReady(
     type: 'track' | 'video' | 'album',
     payload?: DownloadCommand,
 ): Promise<void> {
+    // A plan-backed download owns its acquisition plan until import releases
+    // it. A refresh here replans that same plan, so it can only fail on
+    // itself; the plan already names the sources.
+    if (payload?.acquisitionPlanId != null) return;
     switch (type) {
         case 'album': {
-            // A plan-backed download owns its acquisition plan until import
-            // releases it. A refresh here replans that same plan, so it can
-            // only fail on itself; the plan already names the sources.
-            if (payload?.acquisitionPlanId != null) return;
             if (!hasAlbumMetadataReady(providerId, payload)) {
                 console.log(`[DOWNLOAD-PROCESSOR] Album ${providerId} is missing complete metadata; refreshing album metadata before download`);
                 await RefreshAlbumService.refreshMetadata(providerId, {
