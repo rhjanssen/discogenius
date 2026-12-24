@@ -12,6 +12,7 @@
 import type Database from "better-sqlite3";
 import {
   resolveCoverageUnits,
+  titleWithVersion,
   type CoverageOptions,
   type CoverageRecording,
   type CoverageUnitResolution,
@@ -36,6 +37,7 @@ interface TrackRow {
   recording_id: number;
   album_edition_id: number;
   length_ms: number | null;
+  title: string;
 }
 
 /** SQLite caps bound parameters; chunk so a large scope still runs as one pass. */
@@ -102,7 +104,7 @@ export function loadCoverageUnitsForRecordings(
     // other than the one being curated. See CoverageRecording.observedLengthsMs.
     // The edition is there because an album is evidence too.
     trackRows.push(...db.prepare(`
-      SELECT recording_id, album_edition_id, length_ms
+      SELECT recording_id, album_edition_id, length_ms, title
       FROM Tracks
       WHERE recording_id IN (${placeholders})
     `).all(...chunk) as TrackRow[]);
@@ -132,19 +134,20 @@ export function loadCoverageUnitsForRecordings(
     }
   }
 
-  const occurrences = new Map<number, { lengths: Set<number>; editions: Set<number>; albums: Set<number> }>();
+  const occurrences = new Map<number, { lengths: Set<number>; editions: Set<number>; albums: Set<number>; titles: Set<string> }>();
   for (const row of trackRows) {
-    const seen = occurrences.get(row.recording_id) ?? { lengths: new Set(), editions: new Set(), albums: new Set() };
+    const seen = occurrences.get(row.recording_id) ?? { lengths: new Set(), editions: new Set(), albums: new Set(), titles: new Set() };
     occurrences.set(row.recording_id, seen);
     if (row.length_ms != null && row.length_ms > 0) seen.lengths.add(Number(row.length_ms));
     seen.editions.add(row.album_edition_id);
+    seen.titles.add(row.title);
     const album = albumByEdition.get(row.album_edition_id);
     if (album != null) seen.albums.add(album);
   }
 
   const recordings: CoverageRecording[] = recordingRows.map((row) => ({
     recordingId: row.id,
-    title: row.title ?? "",
+    title: titleWithVersion(row.title ?? "", row.disambiguation, [...occurrences.get(row.id)?.titles ?? []]),
     lengthMs: row.length_ms,
     observedLengthsMs: [...occurrences.get(row.id)?.lengths ?? []],
     editionIds: [...occurrences.get(row.id)?.editions ?? []],

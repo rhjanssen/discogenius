@@ -18,6 +18,8 @@ All notable changes to this project are documented in this file.
 - **YouTube Music: all albums of an artist.** Discogenius saw at most ten albums and ten singles of each artist, and searched for the rest by title. It now reads the whole list: 97 releases instead of 48 for Bastille. An artist with a hashtag in the biography no longer fails.
 - `GET /api/v1/command` stopped the app for seconds on a large library, because it read every finished task to show the last fifty.
 - **Importing an album no longer waits on a count.** After each album Discogenius read every track it knows of that service to count the ones on the album: 25 to 90 seconds on a busy hard disk.
+- **Fewer albums with a missing track.** MusicBrainz sometimes has one recording twice, and a service is matched to only one of them. A track without a source now uses the other one, if it is surely the same music and just as long. On a library of 610 artists: 2,190 more tracks in 664 albums.
+- **A live recording is recognised by its track title.** MusicBrainz often writes "(live at the Royal Albert Hall)" on the track and not on the recording. Such a recording could count as a duplicate of the studio version.
 
 ## [2.37.0] - 2026-12-24
 

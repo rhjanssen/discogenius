@@ -307,6 +307,26 @@ export function classifyRecordingVersion(
   return { baseTitle: base, qualifiers };
 }
 
+/** Another performance, whatever its length. An "edit" or "mix" on one release can be the plain song on the next. */
+const OTHER_PERFORMANCES = new Set([
+  ...OCCASION_QUALIFIERS, "acoustic", "demo", "instrumental", "rehearsal", "outtake", "alternate take", "a cappella",
+]);
+
+/**
+ * The title that says which version a recording is. MusicBrainz editors often
+ * write "(live at the Royal Albert Hall)" on the tracks only, so where the
+ * recording says nothing and all of its tracks do, theirs counts.
+ */
+export function titleWithVersion(title: string, disambiguation: string | null, trackTitles: readonly string[]): string {
+  const own = classifyRecordingVersion(title, disambiguation);
+  if (disambiguation || own.qualifiers.size > 0 || trackTitles.length === 0) return title;
+  const allSay = trackTitles.every((trackTitle) => {
+    const { baseTitle, qualifiers } = classifyRecordingVersion(trackTitle);
+    return titlesMatch(baseTitle, own.baseTitle) && [...qualifiers].some((qualifier) => OTHER_PERFORMANCES.has(qualifier));
+  });
+  return allSay ? trackTitles.reduce((longest, other) => (other.length > longest.length ? other : longest)) : title;
+}
+
 /** The normalized title, and everything that is said about the version next to it. */
 function splitVersionSegments(title: string, disambiguation?: string | null): { base: string; segments: string[] } {
   const raw = String(title || "");

@@ -366,6 +366,29 @@ test("a version named only in the comment keeps recordings apart", () => {
   assert.equal(unitByRecording.get(901), unitByRecording.get(903));
 });
 
+test("a version named only on the tracks keeps recordings apart, if every track names it", () => {
+  const artistId = seedArtist("artist-t", "Bryan Adams");
+  for (const id of [71, 72, 73]) {
+    seedAlbum({ id, mbid: `rg-${id}`, artistId, artistMbid: "artist-t", title: `Album ${id}` });
+    seedEdition({ id, mbid: `ed-${id}`, albumId: id, albumMbid: `rg-${id}`, artistMbid: "artist-t", title: `Album ${id}` });
+  }
+  seedTrack(71, 711, 911, "Heaven");
+  seedTrack(72, 721, 912, "Heaven");
+  const nameTrack = (title: string) => db.prepare("UPDATE Tracks SET title = ? WHERE id = 721").run(title);
+  const isOneSong = () => {
+    const { unitByRecording } = loadCoverageUnitsForRecordings(db, [911, 912]);
+    return unitByRecording.get(911) === unitByRecording.get(912);
+  };
+
+  nameTrack("Heaven (live at the Royal Albert Hall 2024)");
+  assert.equal(isOneSong(), false);
+  nameTrack("Heaven (radio edit)");
+  assert.equal(isOneSong(), true, "one release calls an edit what the next calls the song");
+  nameTrack("Heaven (live)");
+  db.prepare("INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title, length_ms) SELECT 731, 'track-731', 73, 'ed-73', recording_id, recording_mbid, 1, 1, 'Heaven', length_ms FROM Tracks WHERE id = 721").run();
+  assert.equal(isOneSong(), true, "the tracks do not agree");
+});
+
 test("the recording a shared provider track delivers is found through its track length", () => {
   seedMakingMovies({ editItemId: 100511 });
   db.prepare("UPDATE Recordings SET length_ms = 370000 WHERE id = 801").run();
