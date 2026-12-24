@@ -297,11 +297,14 @@ function buildCanonicalVideoWhere(input: ListVideosQuery): {
 
   if (input.search) {
     const searchParam = `%${input.search}%`;
-    where.push(`(
-      recording.title LIKE ?
-      OR recording.artist_metadata_id IN (
-        SELECT search_artist.id FROM ArtistMetadata search_artist WHERE search_artist.name LIKE ?
-      )
+    where.push(`recording.id IN (
+      SELECT rowid / 4 FROM CatalogSubstringSearch
+      WHERE title LIKE ? AND entity_type = 'video'
+      UNION
+      SELECT artist_video.id
+      FROM CatalogSubstringSearch search
+      CROSS JOIN Recordings artist_video ON artist_video.artist_metadata_id = search.rowid / 4 AND artist_video.is_video = 1
+      WHERE search.title LIKE ? AND search.entity_type = 'artist'
     )`);
     params.push(searchParam, searchParam);
   }
@@ -360,24 +363,19 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
     )
   `;
   const baseWhere = `${whereClause} ${downloadedPredicate}`;
-  const candidateOrderBy = (() => {
-    switch (sort) {
-      case "name":
-        return `ORDER BY recording.title ${dir}, recording.id ASC`;
-      case "popularity":
-        return `ORDER BY COALESCE(recording.popularity, 0) ${dir}, recording.id ASC`;
-      case "scannedAt":
-        return `ORDER BY (recording.updated_at IS NULL) ASC, recording.updated_at ${dir}, recording.id ASC`;
-      case "releaseDate":
-      default:
-        return `ORDER BY (recording.release_date IS NULL) ASC, recording.release_date ${dir}, recording.id ASC`;
-    }
-  })();
+  const [orderIndex, orderBy] = {
+    name: ["idx_recordings_video_title", `recording.title ${dir}, recording.id ASC`],
+    popularity: ["idx_recordings_video_popularity", `COALESCE(recording.popularity, 0) ${dir}, recording.id ASC`],
+    scannedAt: ["idx_recordings_video_updated", `(recording.updated_at IS NULL) ASC, recording.updated_at ${dir}, recording.id ASC`],
+    releaseDate: ["idx_recordings_video_release_date", `(recording.release_date IS NULL) ASC, recording.release_date ${dir}, recording.id ASC`],
+  }[sort];
+  // Walking the videos in order stops at a full page, but only pays when most of them pass the filters.
+  const fewMatch = Boolean(input.search || input.provider || input.downloaded || input.locked);
   const candidates = db.prepare(`
     SELECT recording.id
-    FROM Recordings recording
+    FROM Recordings recording ${fewMatch ? "" : `INDEXED BY ${orderIndex}`}
     ${baseWhere}
-    ${candidateOrderBy}
+    ORDER BY ${orderBy}
     LIMIT ? OFFSET ?
   `).all(...params, input.limit + 1, input.offset) as Array<{ id: number }>;
   const hasMore = candidates.splice(input.limit).length > 0;

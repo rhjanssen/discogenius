@@ -1047,12 +1047,6 @@ export function listStrandedMonitoredEditions(
   db: Database.Database,
   artistId?: string,
 ): MonitoredEditionRef[] {
-  const artistMbid = artistId
-    ? ((db.prepare(`
-        SELECT mbid FROM ArtistMetadata WHERE mbid = ? LIMIT 1
-      `).get(artistId) as { mbid: string } | undefined)?.mbid
-      ?? artistId)
-    : null;
   return db.prepare(`
     SELECT le.library_id AS libraryId, le.edition_id AS editionId
     FROM LibraryEditions le
@@ -1062,9 +1056,8 @@ export function listStrandedMonitoredEditions(
     JOIN LibraryAlbums la
       ON la.library_id = le.library_id
      AND la.release_group_id = a.id
-    LEFT JOIN ArtistMetadata am ON am.id = a.artist_metadata_id
     WHERE library.enabled = 1
-      AND (? IS NULL OR am.mbid = ?)
+      ${artistId ? "AND a.artist_metadata_id IN (SELECT id FROM ArtistMetadata WHERE id = ? OR mbid = ?)" : ""}
       AND (
         le.preferred_plan_key IS NULL
         OR NOT EXISTS (
@@ -1074,5 +1067,5 @@ export function listStrandedMonitoredEditions(
             AND p.plan_key = le.preferred_plan_key
         )
       )
-  `).all(artistMbid, artistMbid) as MonitoredEditionRef[];
+  `).all(...(artistId ? [artistId, artistId] : [])) as MonitoredEditionRef[];
 }

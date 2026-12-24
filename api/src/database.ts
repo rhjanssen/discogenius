@@ -617,6 +617,10 @@ function ensureLibraryLookupIndexes(): void {
       ON Albums(COALESCE(popularity, 0) DESC, id);
     CREATE INDEX IF NOT EXISTS idx_albums_release_date
       ON Albums((first_release_date IS NULL), first_release_date DESC, id);
+    CREATE INDEX IF NOT EXISTS idx_download_queue_plan
+      ON DownloadQueue(plan_id);
+    CREATE INDEX IF NOT EXISTS idx_download_queue_edition
+      ON DownloadQueue(edition_id, library_id);
     CREATE INDEX IF NOT EXISTS idx_download_queue_unclaimed_provider
       ON DownloadQueue(LOWER(COALESCE(provider, ''))) WHERE command_id IS NULL;
     CREATE INDEX IF NOT EXISTS idx_commands_download_history
