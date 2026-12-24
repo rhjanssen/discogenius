@@ -16,7 +16,8 @@ import { DownloadWaitQueue } from '../../services/download/download-wait-queue.j
 import { retryDownloadQueueItem } from '../../services/download/download-queue-retry.js';
 import { retryAuthFailedAlbums } from '../../services/download/download-auth-retry.js';
 import { looksLikeMusicBrainzMbid } from '../../services/metadata/provider-track-resolver.js';
-import { findTrackOffer, queueTrackDownload } from '../../services/music/track-download-service.js';
+import { findTrackOffer, queueTrackDownload, type TrackOffer } from '../../services/music/track-download-service.js';
+import { streamingProviderManager } from '../../services/providers/index.js';
 import { resolvePreferredVideoOffer, resolveRequestedVideoOffer } from '../../services/music/video-offer-resolver.js';
 import { queueDownloadMissingPass } from '../../services/commands/scheduler.js';
 import { ACTIVITY_FILTERS, getActivityPage } from '../../services/commands/command-history.js';
@@ -106,6 +107,17 @@ router.get('/', async (req: Request, res: Response) => {
   }
 });
 
+const isStreamingService = (id: unknown): id is string =>
+  streamingProviderManager.getAllStreamingProviders().some((provider) => provider.id === id);
+
+/** The track as a playlist has it, for when nothing better is known. */
+function trackOnList(value: unknown): TrackOffer | null {
+  const { provider, providerTrackId } = (value ?? {}) as Record<string, unknown>;
+  return typeof providerTrackId === "string" && isStreamingService(provider)
+    ? { provider, providerTrackId, slot: "stereo", quality: null }
+    : null;
+}
+
 /**
  * POST /api/v1/queue
  * Add a new item to the download queue
@@ -138,7 +150,7 @@ router.post('/', async (req: Request, res: Response) => {
       const offer = await findTrackOffer(
         { releaseGroupMbid, canonicalTrackMbid, canonicalRecordingMbid },
         { provider: requestedProvider, slot: resolvedSlot },
-      );
+      ) ?? trackOnList(body.listedAs);
       if (offer) {
         resolvedProvider = offer.provider;
         resolvedProviderId = offer.providerTrackId;

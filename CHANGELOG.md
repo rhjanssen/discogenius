@@ -2,10 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.39.2] - Unreleased
+## [2.40.0] - Unreleased
+
+### Added
+
+- **A followed playlist can download by itself.** On the page of a playlist that you follow, choose Auto-download: download new tracks of artists you have, or also monitor the artists you do not have yet. Off by default. Every track is asked for once, so music that you remove stays away.
 
 ### Fixed
 
+- **A single track from a playlist downloads without a search.** When no other source was known, Discogenius looked up the whole artist again and could still say that no service has the track. It now takes the track that the playlist names.
 - **A double album whose track numbers occur twice can be downloaded.** TIDAL and YouTube Music list some of those as one disc that counts from 1 twice. Discogenius stored no tracks of such an album at all, so it was never a source.
 
 ## [2.39.1] - 2026-12-24

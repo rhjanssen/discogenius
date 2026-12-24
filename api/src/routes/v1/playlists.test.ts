@@ -39,14 +39,17 @@ streamingProviderManager.registerStreamingProvider({
     { category: "mix", label: "Mixes", requiresListSelection: true, lists: offered },
   ],
   getTracksForImportSource: async () => tracks(),
+  getMediaUrl: (type: string, id: string) => `https://service.test/${type}/${id}`,
 } as unknown as StreamingProvider);
 
-const app = express().use("/playlists", playlistsRouter);
+const app = express().use(express.json()).use("/playlists", playlistsRouter);
 let base: string;
 let server: ReturnType<typeof app.listen>;
 const MIX = `test-service/mix/${encodeURIComponent("mix:1")}`;
-const ask = async (url: string, method = "GET") => {
-  const response = await fetch(`${base}/${url}`, { method });
+const ask = async (url: string, method = "GET", body?: object) => {
+  const response = await fetch(`${base}/${url}`, {
+    method, ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
   return { status: response.status, body: await response.json() as any };
 };
 const states = (body: { tracks: Array<{ title: string; state: string }> }) => body.tracks.map(({ title, state }) => [title, state]);
@@ -172,6 +175,31 @@ test("a track is recognised as soon as its artist is in the library", async () =
 
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
   await syncFollowedPlaylists();
+});
+
+test("a playlist can ask for new music by itself, each track and artist once", async () => {
+  const asked = () => [
+    ...db.prepare("SELECT provider || ' ' || provider_id FROM DownloadQueue ORDER BY id").pluck().all(),
+    ...(db.prepare("SELECT payload FROM commands ORDER BY id").pluck().all() as string[]).map((payload) => JSON.parse(payload).importArtistIds),
+  ];
+  tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits"), listed("Unknown song", "Somebody")];
+  await ask(MIX, "PUT");
+  assert.deepEqual(asked(), [], "following alone downloads nothing");
+
+  const { body } = await ask(MIX, "PUT", { downloadMode: "tracks" });
+  assert.equal(body.downloadMode, "tracks");
+  assert.deepEqual(asked(), ["test-service p-Expresso Love"], "not the track you have, nor one of an unknown artist");
+  await ask(MIX, "PUT", { downloadMode: "artists" });
+  assert.deepEqual(asked(), ["test-service p-Expresso Love", ["a-Somebody"]]);
+
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
+  tracks = () => [listed("Something else", "Dire Straits"), listed("Unknown song", "Somebody"), listed("Expresso Love", "Dire Straits")];
+  await syncFollowedPlaylists();
+  assert.deepEqual(asked(), ["test-service p-Something else"], "only what is new on the list");
+  assert.equal((await ask(MIX, "PUT", { downloadMode: "everything" })).status, 400);
+
+  tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
+  await ask(MIX, "PUT", { downloadMode: "off" });
 });
 
 test("a followed track's album that curation monitors is wanted", async () => {

@@ -28,8 +28,10 @@ Status: pending | in progress | decided | revisit
   "Repair" from the notification.
 - pending: turning on videos or Dolby Atmos refreshes every followed artist completely. Looking up only the new
   kind would take a fraction of the time.
-- pending: MusicBrainz sometimes has the same song twice (Lorde, "Bravado": two recordings of 3:41). Curation counts
-  them as one, the download plan does not, so a track can stay missing while a service has it on another album.
+- pending: look for an album at TIDAL by barcode or ISRC instead of by title. TIDAL allows about two title searches a
+  minute once it starts to refuse. With stereo and spatial both on, the same question is also sent twice.
+- pending: the list of files that came from karaoke and tribute releases (`GET /retag/derivative-sources`) has no place
+  in the interface.
 - pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
   (Bastille, "Bad Blood": 3:47 and 3:34).
 - pending: the artist background for Plex. It is said to read `artist-background.jpg`; not confirmed, so not written.
@@ -42,8 +44,7 @@ Status: pending | in progress | decided | revisit
 - pending: provider plugin move. `api/src/providers` is a re-export; adapters still live under `services/providers/<id>/`. SoundCloud first if anything moves.
 - pending: Housekeeping progress/cancel if large catalogs block user commands too long.
 - pending: catalog mode-switch UX (optional "refresh monitored now"). Do not implement flush-on-switch.
-- pending: followed playlists, second step. A switch per playlist to download new tracks by itself, with the choice
-  "whole artist" or "only this track" (decisions §10); hand the playlist to Plex, which does not read `.m3u8` files
+- pending: hand a followed playlist to Plex, which does not read `.m3u8` files
   from a folder (`.ref_tidarr/api/src/services/plex-monitor.ts` waits for the scan first). Playlists of ListenBrainz
   itself need a user name, so they are not used.
 - pending: artist-wide coverage before edition pick (recording MBID → ISRC → shape). Per-edition set cover is already in `acquisition-plan-optimizer.ts`.

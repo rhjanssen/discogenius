@@ -3,7 +3,8 @@ import type Database from "better-sqlite3";
 /**
  * Playlists of a streaming service the user follows, and what was on them last
  * time. Additive; user_version stays 46. The names are what the service says:
- * `recording_id` is the only link to the catalogue.
+ * `recording_id` is the only link to the catalogue. `requested` is what was
+ * asked for by itself, so music you remove afterwards is not asked for again.
  */
 export function createPlaylistSchema(db: Database.Database): void {
   db.exec(`
@@ -17,6 +18,7 @@ export function createPlaylistSchema(db: Database.Database): void {
       file_path TEXT,
       synced_at DATETIME,
       sync_error TEXT,
+      download_mode TEXT NOT NULL DEFAULT 'off' CHECK(download_mode IN ('off', 'tracks', 'artists')),
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(provider, category, list_id)
     );
@@ -31,8 +33,15 @@ export function createPlaylistSchema(db: Database.Database): void {
       isrc TEXT,
       duration INTEGER NOT NULL,
       recording_id INTEGER REFERENCES Recordings(id) ON DELETE SET NULL,
+      requested TEXT CHECK(requested IN ('track', 'artist')),
       PRIMARY KEY (playlist_id, position)
     );
     CREATE INDEX IF NOT EXISTS idx_playlist_tracks_recording ON PlaylistTracks(recording_id);
   `);
+  const addColumn = (table: string, column: string, definition: string) => {
+    const known = db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
+    if (!known) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+  addColumn("Playlists", "download_mode", "TEXT NOT NULL DEFAULT 'off' CHECK(download_mode IN ('off', 'tracks', 'artists'))");
+  addColumn("PlaylistTracks", "requested", "TEXT CHECK(requested IN ('track', 'artist'))");
 }

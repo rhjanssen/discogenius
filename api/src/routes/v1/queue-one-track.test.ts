@@ -112,6 +112,22 @@ test("a track nobody looked up yet is searched for and then downloaded, without 
   assert.equal(dbModule.db.prepare("SELECT COUNT(*) FROM LibraryArtists").pluck().get(), 0);
 });
 
+test("a track from a playlist needs no search: without a known source it comes from that playlist's service", async () => {
+  const listedAs = { provider: "tidal", providerTrackId: "7009" };
+  await requestTrack({ listedAs });
+  assert.deepEqual(waiting(), [{ provider: "tidal", provider_id: "7009", slot: "stereo", library: "Stereo", canonicalTrackMbid: TRACK }]);
+  assert.deepEqual(findCommands(), []);
+
+  dbModule.db.exec("DELETE FROM DownloadQueue");
+  offer("deezer", "9001");
+  await requestTrack({ listedAs });
+  assert.deepEqual(waiting().map((row) => row.provider_id), ["9001"], "a source that was compared and accepted goes first");
+
+  dbModule.db.exec("DELETE FROM DownloadQueue; DELETE FROM ProviderTrackMatches; DELETE FROM ProviderEditionMatches; DELETE FROM ProviderItems");
+  await requestTrack({ listedAs: { provider: "discogenius", providerTrackId: RECORDING } });
+  assert.deepEqual([waiting().length, findCommands().length], [0, 1], "a mix of Discogenius itself is no source");
+});
+
 test("a search that finds nothing says so and queues nothing", async () => {
   await requestTrack();
   await assert.rejects(runSearch(() => undefined), /None of your streaming services has Skateaway/);
