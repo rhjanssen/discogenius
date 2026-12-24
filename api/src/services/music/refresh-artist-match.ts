@@ -89,7 +89,6 @@ export function storeProviderArtistMatch(
         name: artist.name,
         picture: artist.picture || null,
         providerUrl: artist.url || null,
-        popularity: artist.popularity ?? null,
         mbid: artistMbid,
     }, {
         mbid: artistMbid,
@@ -98,20 +97,10 @@ export function storeProviderArtistMatch(
         method: "artist-name-search",
     });
 
-    const updatePopularity = artist.popularity ?? 0;
     db.prepare(`
         UPDATE ArtistMetadata
         SET picture = COALESCE(?, picture),
-            cover_image_url = COALESCE(?, cover_image_url),
-            popularity = MAX(COALESCE(popularity, 0), ?)
+            cover_image_url = COALESCE(?, cover_image_url)
         WHERE mbid = ?
-    `).run(artist.picture || null, artist.picture || null, updatePopularity, artistMbid);
-
-    db.prepare(`
-        UPDATE ArtistMetadata
-        SET picture = COALESCE(?, picture),
-            cover_image_url = COALESCE(?, cover_image_url),
-            popularity = MAX(COALESCE(popularity, 0), ?)
-        WHERE mbid = ?
-    `).run(artist.picture || null, artist.picture || null, updatePopularity, artistMbid);
+    `).run(artist.picture || null, artist.picture || null, artistMbid);
 }

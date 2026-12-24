@@ -103,7 +103,7 @@ export class ManualImportService {
             artistMetadataId: number | null;
             /** Canonical artist identity; never substitute this for the integer FK. */
             artistMbid: string | null;
-            artistInfo: { name: string; picture: string | null; popularity: number } | null;
+            artistInfo: { name: string; picture: string | null } | null;
             artistRow: { name: string; mbid: string | null; path: string | null } | null;
             albumId: string | null;
             isVideo: boolean;
@@ -331,13 +331,13 @@ export class ManualImportService {
                     if (!artistIdentity) {
                         const fallbackName = trackData.artist?.name || trackData.artist_name || "Unknown Artist";
                         if (trackData.canonicalRecordingId) {
-                            artistInfo = { name: fallbackName, picture: null, popularity: 0 };
+                            artistInfo = { name: fallbackName, picture: null };
                         } else {
                             try {
                                 const remoteArtist = await provider.getArtist(artistId);
-                                artistInfo = { name: remoteArtist.name, picture: remoteArtist.picture || null, popularity: remoteArtist.popularity || 0 };
+                                artistInfo = { name: remoteArtist.name, picture: remoteArtist.picture || null };
                             } catch {
-                                artistInfo = { name: fallbackName, picture: null, popularity: 0 };
+                                artistInfo = { name: fallbackName, picture: null };
                             }
                         }
                     }
@@ -642,17 +642,15 @@ export class ManualImportService {
                 if (c.artistId && c.artistInfo) {
                     const artistKey = String(c.artistId);
                     db.prepare(`
-                        INSERT INTO ArtistMetadata (mbid, name, picture, popularity)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO ArtistMetadata (mbid, name, picture)
+                        VALUES (?, ?, ?)
                         ON CONFLICT(mbid) DO UPDATE SET
                           picture = COALESCE(ArtistMetadata.picture, excluded.picture),
-                          popularity = COALESCE(ArtistMetadata.popularity, excluded.popularity),
                           name = COALESCE(NULLIF(TRIM(ArtistMetadata.name), ''), excluded.name)
                     `).run(
                         artistKey,
                         c.artistInfo.name,
                         c.artistInfo.picture,
-                        c.artistInfo.popularity,
                     );
                 }
 

@@ -11,11 +11,12 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let refreshTrackLibraryPopularity: typeof import("./track-library-index-service.js").refreshTrackLibraryPopularity;
+let refreshCataloguePopularity: typeof import("./track-library-index-service.js").refreshCataloguePopularity;
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
-  ({ refreshTrackLibraryPopularity } = await import("./track-library-index-service.js"));
+  ({ refreshCataloguePopularity, refreshTrackLibraryPopularity } = await import("./track-library-index-service.js"));
 });
 
 after(() => {
@@ -135,4 +136,39 @@ test("the track library index keeps the higher popularity of the catalogue and t
   db.prepare("UPDATE ProviderTrackMatches SET match_state = 'rejected' WHERE id = ?").run(trackMatch.id);
   await refreshTrackLibraryPopularity("artist-1");
   assert.equal(popularity(), 42, "a rejected match does not count");
+});
+
+test("an artist and an album are as popular as their five best known songs", async () => {
+  const { db } = dbModule;
+  const library = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").pluck().get();
+  const seed = (artist: string, popularities: number[]) => {
+    const insert = (sql: string, ...values: unknown[]) => Number(db.prepare(sql).run(...values).lastInsertRowid);
+    const artistId = insert("INSERT INTO ArtistMetadata (mbid, name, popularity) VALUES (?, ?, 100)", artist, artist);
+    const albumId = insert("INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, 'Album')", `${artist}-album`, artistId, artist);
+    const editionId = insert("INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, ?, ?, 'Album')",
+      `${artist}-edition`, albumId, `${artist}-album`, artistId, artist);
+    popularities.forEach((popularity, index) => {
+      const song = `${artist}-${index}`;
+      const recordingId = insert("INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, popularity) VALUES (?, ?, ?, ?, ?)", song, artistId, artist, song, popularity);
+      insert("INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        song, editionId, `${artist}-edition`, recordingId, song, index + 1, song);
+    });
+    insert("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, reason, curation_version) VALUES (?, ?, 'auto', 'test', 1)", library, albumId);
+    insert("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, reason, curation_version) VALUES (?, ?, 'auto', 'test', 1)", library, editionId);
+  };
+  const popularity = (table: string, mbid: string) => db.prepare(`SELECT popularity FROM ${table} WHERE mbid = ?`).pluck().get(mbid);
+  seed("star", [90, 80, 70, 60, 50, 10, 10]);
+  seed("one-hit", [95]);
+
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name, popularity) VALUES ('no-songs', 'No songs here', 100)").run();
+
+  await refreshCataloguePopularity("star");
+  assert.equal(popularity("ArtistMetadata", "star"), 70);
+  assert.equal(popularity("Albums", "star-album"), 70);
+  assert.equal(popularity("ArtistMetadata", "one-hit"), 100, "another artist is left alone");
+
+  await refreshCataloguePopularity();
+  assert.equal(popularity("ArtistMetadata", "one-hit"), 19);
+  assert.equal(popularity("ArtistMetadata", "no-songs"), null);
+  assert.equal(await refreshCataloguePopularity(), 0, "nothing changed, nothing written");
 });

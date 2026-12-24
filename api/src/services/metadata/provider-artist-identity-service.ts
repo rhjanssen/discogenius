@@ -18,7 +18,6 @@ export type ProviderArtistIdentityInput = {
   picture?: string | null;
   providerUrl?: string | null;
   providerUrls?: string[] | null;
-  popularity?: number | null;
   mbid?: string | null;
   raw?: unknown;
 };
@@ -50,7 +49,6 @@ export function normalizeProviderArtist(artist: ProviderArtist): ProviderArtistI
     name: artist.name,
     picture: artist.picture || null,
     providerUrl: artist.url || null,
-    popularity: artist.popularity ?? null,
     mbid: typeof raw?.mbid === "string" ? raw.mbid : null,
     raw: artist.raw,
   };

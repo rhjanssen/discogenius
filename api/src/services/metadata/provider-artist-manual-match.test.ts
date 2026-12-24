@@ -38,7 +38,6 @@ function storeUnmatchedArtist(providerId: string, name: string) {
     providerId,
     name,
     picture: null,
-    popularity: 10,
   }, {
     mbid: null,
     status: "provider_only",

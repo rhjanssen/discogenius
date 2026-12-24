@@ -5,6 +5,7 @@ import { runLowCouplingMaintenanceJob } from "../scheduler-maintenance-handlers.
 import { queueUpdateLibraryMetadata } from "../scheduler.js";
 import { CommandQueueManager } from "../command-queue-manager.js";
 import { CommandTrigger } from "../command-trigger.js";
+import { refreshCataloguePopularity } from "../../music/track-library-index-service.js";
 import type {CommandModel} from "../command-model.js";
 import type { CommandHandler } from "./handler-context.js";
 
@@ -27,6 +28,7 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
         progress: 5,
         description: 'Running housekeeping',
     });
+    await refreshCataloguePopularity();
     const isCancelled = () => Boolean(CommandQueueManager.get(job.id)?.payload.cancelRequested);
     const summary = await runRuntimeMaintenance({
         isCancelled,

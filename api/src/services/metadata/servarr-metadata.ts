@@ -35,28 +35,9 @@ export interface LidarrArtist {
   type?: string;
   images: Array<{ Url?: string; url?: string; CoverType?: string; coverType?: string; remoteUrl?: string }>;
   overview?: string;
-  // Popularity rating from the Servarr metadata server. Lidarr maps this to
-  // Artist.Ratings; we fold value (0–10) into our 0–100 popularity score.
   rating?: ServarrMetadataRating;
   Rating?: ServarrMetadataRating;
   Albums: LidarrAlbum[];
-}
-
-/**
- * Derive a 0–100 popularity score from the Servarr metadata-server rating,
- * mirroring how Lidarr surfaces artist popularity from the same source. The
- * rating value is on a 0–10 scale; we scale it to 0–100 to match the existing
- * provider-sourced popularity range. Returns null when there are no votes, so
- * an unrated artist never overwrites an existing provider popularity with 0.
- */
-export function deriveServarrMetadataPopularity(rating: ServarrMetadataRating | undefined | null): number | null {
-  if (!rating) return null;
-  const count = Number(rating.Count ?? rating.count ?? 0);
-  const value = Number(rating.Value ?? rating.value ?? 0);
-  if (!Number.isFinite(count) || count <= 0 || !Number.isFinite(value) || value <= 0) {
-    return null;
-  }
-  return Math.max(0, Math.min(100, Math.round(value * 10)));
 }
 
 function catalogOverview(record: Record<string, unknown> | null | undefined): string | null {
@@ -687,9 +668,9 @@ export class ServarrMetadataService {
       return artist;
     }
 
-    // Supplemental Servarr artist metadata: MB serves no artist art / overview /
-    // popularity, so when the active source returned none, fetch Servarr purely as
-    // an image + overview + popularity source (it aggregates fanart.tv /
+    // Supplemental Servarr artist metadata: MB serves no artist art or overview,
+    // so when the active source returned none, fetch Servarr purely as an
+    // image + overview source (it aggregates fanart.tv /
     // TheAudioDB artist art). Never overrides MB identity (name/sort/type stay from
     // `artist`); failure-tolerant. Skipped in Servarr mode since `artist` already
     // carries images.
@@ -704,7 +685,6 @@ export class ServarrMetadataService {
     }
 
     const imagesList = mapServarrMetadataImages(enrich.images);
-    const popularity = deriveServarrMetadataPopularity(enrich.rating ?? enrich.Rating);
     const raw = enrich as Record<string, any>;
 
     // Serialize SQLite commits across concurrent RefreshArtist workers so
@@ -713,10 +693,10 @@ export class ServarrMetadataService {
     const { insertRg, albums } = await withSqliteWriteGate(() => {
       db.prepare(`
         INSERT INTO ArtistMetadata (
-          mbid, name, sort_name, disambiguation, type, overview, status, popularity,
+          mbid, name, sort_name, disambiguation, type, overview, status,
           images, links, genres, ratings, aliases, old_foreign_ids, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(mbid) DO UPDATE SET
           name = excluded.name,
           sort_name = excluded.sort_name,
@@ -724,9 +704,6 @@ export class ServarrMetadataService {
           type = excluded.type,
           overview = COALESCE(NULLIF(TRIM(excluded.overview), ''), ArtistMetadata.overview),
           status = excluded.status,
-          -- Keep the Servarr rating when present; otherwise preserve whatever
-          -- popularity a provider sync already stored.
-          popularity = COALESCE(excluded.popularity, ArtistMetadata.popularity),
           images = excluded.images,
           links = excluded.links,
           genres = excluded.genres,
@@ -742,7 +719,6 @@ export class ServarrMetadataService {
         artist.type || null,
         catalogOverview(raw) ?? catalogOverview(artist as unknown as Record<string, unknown>),
         raw.status ?? null,
-        popularity,
         JSON.stringify(imagesList),
         JSON.stringify(raw.links ?? []),
         JSON.stringify(raw.genres ?? []),

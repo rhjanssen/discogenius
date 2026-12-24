@@ -60,7 +60,6 @@ test("artist album upsert stores allowed provider supplements on catalog album a
       num_volumes: 1,
       num_videos: 1,
       duration: 180,
-      popularity: 47,
       copyright: "(P) 2024 Example",
       upc: "123456789012",
       _mb_artist_mbid: artistMbid,
@@ -88,19 +87,17 @@ test("artist album upsert stores allowed provider supplements on catalog album a
   );
 
   const album = dbModule.db.prepare(`
-    SELECT cover_image_id, vibrant_color, video_cover, popularity
+    SELECT cover_image_id, vibrant_color, video_cover
     FROM Albums
     WHERE mbid = ?
   `).get(releaseGroupMbid) as {
     cover_image_id: string | null;
     vibrant_color: string | null;
     video_cover: string | null;
-    popularity: number | null;
   };
   assert.equal(album.cover_image_id, "provider-cover-id");
   assert.equal(album.vibrant_color, "#112233");
   assert.equal(album.video_cover, "provider-video-cover-id");
-  assert.equal(album.popularity, 47);
 
   const release = dbModule.db.prepare("SELECT barcode, copyright FROM AlbumEditions WHERE mbid = ?").get(releaseMbid) as {
     barcode: string | null;
@@ -301,6 +298,7 @@ test("album track scan stores provider track offers linked to the selected canon
     .get(recordingMbid) as { copyright: string | null; popularity: number | null; isrcs: string | null };
   assert.equal(recording.copyright, "(P) 2024 Track");
   assert.equal(recording.popularity, 56);
+  assert.equal(dbModule.db.prepare("SELECT popularity FROM ProviderItems WHERE entity_type = 'track' AND popularity IS NOT NULL").pluck().get(), 56);
   assert.equal(recording.isrcs, null);
 
   assert.deepEqual(

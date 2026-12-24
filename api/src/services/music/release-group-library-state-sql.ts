@@ -64,7 +64,6 @@ export function releaseGroupLibraryStateCte(wantedGroupsSql: string): string {
         AND ${PROVIDER_REPRESENTS_EDITION_SQL}
         THEN provider_item.cover_id END AS asset_id,
       provider_item.explicit,
-      COALESCE(CAST(provider_item.popularity AS REAL), 0) AS popularity,
       ROW_NUMBER() OVER (
         PARTITION BY
           library_group.release_group_id,

@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file.
 - **Mono and stereo** are two versions of a song when MusicBrainz knows both.
 - **Removing files is stricter than choosing albums.** When the catalogue leaves a doubt, the file stays.
 - **A large library on a hard disk is usable again.** Refreshing an artist asked the database to read every album a service offers, an album page read every music video, the Wanted list read the whole download queue fifty times, and looking for missing downloads read every plan once per artist. Each now starts at the artist or album it is about. On a copy of a library with 1,100 artists an album page went from 1.3 s to 0.02 s and finding the missing albums of an artist from 15 s to 0.1 s, both from memory; from a hard disk the difference is larger.
+- **Sorting by popularity.** Nearly every artist and album had popularity 0, so the first page of the library was in a random order: Adele below The Canton Spirituals. An artist or album is now as popular as its five best known songs. It is worked out from what the library already knows, the day after the update at the latest.
 - The preview of "Remove unmonitored files" no longer holds up the rest of the app.
 
 ## [2.35.0] - 2026-12-23

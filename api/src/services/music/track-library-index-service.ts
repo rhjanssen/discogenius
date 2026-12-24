@@ -3,6 +3,7 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 
 const EDITIONS_PER_READ = 50;
+const ROWS_PER_WRITE = 500;
 
 /**
  * Bring the popularity the track list sorts by up to date for one artist: the
@@ -58,4 +59,45 @@ export async function refreshTrackLibraryPopularity(artistMbid: string): Promise
     await yieldToEventLoop();
   }
   return updated;
+}
+
+/** An artist or album is as well known as its five best known songs; a song it does not have counts as unknown. */
+const BEST_KNOWN_SONGS = 5;
+
+/**
+ * Work out the popularity the artist and album lists sort by, from the songs in
+ * the track list: of one artist, or of everyone. Only rows that changed are written.
+ */
+export async function refreshCataloguePopularity(artistMbid: string | null = null): Promise<number> {
+  let written = 0;
+  for (const [table, owner, artist] of [["ArtistMetadata", "album.artist_metadata_id", "mbid"], ["Albums", "album.id", "artist_mbid"]] as const) {
+    const changed = db.prepare(`
+      WITH songs AS (
+        SELECT ${owner} AS id, track.recording_id, MAX(entry.popularity) AS popularity
+        FROM Albums album
+        CROSS JOIN AlbumEditions edition ON edition.release_group_id = album.id
+        CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = edition.id
+        CROSS JOIN Tracks track ON track.id = entry.track_id
+        ${artistMbid ? "WHERE album.artist_mbid = @artistMbid" : ""}
+        GROUP BY 1, 2
+      ), ranked AS (
+        SELECT id, popularity, ROW_NUMBER() OVER (PARTITION BY id ORDER BY popularity DESC) AS place FROM songs
+      ), current AS (
+        SELECT id, ROUND(SUM(popularity) / ${BEST_KNOWN_SONGS}, 1) AS popularity
+        FROM ranked WHERE place <= ${BEST_KNOWN_SONGS} GROUP BY id
+      )
+      SELECT stored.id, current.popularity
+      FROM ${table} stored LEFT JOIN current ON current.id = stored.id
+      WHERE stored.popularity IS NOT current.popularity
+        ${artistMbid ? `AND stored.${artist} = @artistMbid` : ""}
+    `).all(artistMbid ? { artistMbid } : {});
+    const update = db.prepare(`
+      UPDATE ${table} SET popularity = value ->> 'popularity' FROM json_each(?) WHERE ${table}.id = value ->> 'id'
+    `);
+    for (let start = 0; start < changed.length; start += ROWS_PER_WRITE) {
+      const chunk = JSON.stringify(changed.slice(start, start + ROWS_PER_WRITE));
+      written += (await withSqliteWriteGate(() => update.run(chunk), "catalogue-popularity")).changes;
+    }
+  }
+  return written;
 }
