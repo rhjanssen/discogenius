@@ -3,11 +3,10 @@ import path from "node:path";
 import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { randomUUID } from "node:crypto";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { Config } from "../config/config.js";
 import { scanConfigRevision } from "../commands/scan-config-revision.js";
 import type { RescanFoldersCommand, RootInventoryCheckpoint, ScanWorkCheckpoint } from "../commands/command-bodies.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
-import { isReservedLibraryDirectory } from "./library-paths.js";
+import { distinctLibraryRoots, isReservedLibraryDirectory } from "./library-paths.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { moveFileNoOverwrite } from "./path-utils.js";
 import { inspectInventorySidecar } from "./inventory-sidecars.js";
@@ -75,8 +74,7 @@ export class LibraryCleanupJournal {
         const body = command ? JSON.parse(command.payload) as RescanFoldersCommand &
             {rootInventory?:RootInventoryCheckpoint;scanWork?:ScanWorkCheckpoint} : undefined;
         const inventory = body?.rootInventory, work = body?.scanWork;
-        const roots = [{key:"music",path:path.resolve(Config.getMusicPath())},
-            {key:"spatial",path:path.resolve(Config.getSpatialPath())},{key:"videos",path:path.resolve(Config.getVideoPath())}];
+        const roots = distinctLibraryRoots();
         const index = roots.findIndex(entry => entry.path === root);
         const refuse = (reason: string) => new Error(`${reason} Run Scan Library Files again.`);
         if (!command || command.name !== "RescanFolders" || body?.artistId || body?.artistIds?.length) {

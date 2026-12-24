@@ -20,8 +20,12 @@ import type { QualityConfig } from "../config/config.js";
 export type StereoAudioQuality = QualityConfig["audio_quality"];
 
 const STEREO_LIBRARY_NAME = "Stereo";
-const SPATIAL_LIBRARY_NAME = "Spatial";
+export const SPATIAL_LIBRARY_NAME = "Spatial";
 const VIDEO_LIBRARY_NAME = "Video";
+
+export function libraryNameForSlot(slot: "stereo" | "spatial" | "video"): string {
+  return { stereo: STEREO_LIBRARY_NAME, spatial: SPATIAL_LIBRARY_NAME, video: VIDEO_LIBRARY_NAME }[slot];
+}
 
 /** Settings audio_quality value → quality_profiles.name */
 export function stereoQualityProfileName(audioQuality: StereoAudioQuality): string {

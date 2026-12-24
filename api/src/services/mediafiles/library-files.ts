@@ -42,6 +42,7 @@ import {
 import { getCanonicalTrackPosition } from "../metadata/canonical-track-position.js";
 import { parseFilenameDiscTrack } from "./library-scan-metadata-match.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
+import { libraryNameForSlot, SPATIAL_LIBRARY_NAME } from "../music/library-settings-sync.js";
 import { renderAudioRelativePathForLibrary } from "./audio-library-path.js";
 import { getCanonicalAlbumMetadata, getCanonicalMediumNaming } from "../metadata/canonical-album-metadata.js";
 import { ExtraFileService, FOLDER_SCOPED_METADATA_TYPES, isExtraFileType, isLyricExtraFileType, isMetadataExtraFileType } from "../extras/files/extra-file-service.js";
@@ -569,6 +570,20 @@ function hasStereoSiblingInMusicLibrary(row: LibraryFileRow): boolean {
     })));
 }
 
+/** A file that only the spatial library has, still in the stereo folder from when the two shared it. */
+function belongsToSpatialLibraryOnly(row: LibraryFileRow): boolean {
+  const owners = db.prepare(`
+    SELECT library.name FROM TrackFiles file JOIN Libraries library ON library.id = file.library_id
+    WHERE file.file_path = @filePath
+    UNION
+    SELECT library.name FROM MetadataFiles file
+    JOIN MetadataFileLibraries owner ON owner.metadata_file_id = file.id
+    JOIN Libraries library ON library.id = owner.library_id
+    WHERE file.file_path = @filePath
+  `).all({ filePath: row.file_path }) as Array<{ name: string }>;
+  return owners.length === 1 && owners[0].name === SPATIAL_LIBRARY_NAME;
+}
+
 function resolveExpectedLibraryRootKey(
   row: LibraryFileRow,
   cache?: ExpectedPathCache,
@@ -579,7 +594,11 @@ function resolveExpectedLibraryRootKey(
     cache?.libraryRoots,
   );
   if (resolved === "music" && row.file_type === "track" && isSpatialAudioQuality(row.quality)
-    && hasStereoSiblingInMusicLibrary(row)) {
+    && (belongsToSpatialLibraryOnly(row) || hasStereoSiblingInMusicLibrary(row))) {
+    return "spatial";
+  }
+  if (resolved === "music" && row.file_type !== "track" && row.library_slot === "spatial"
+    && belongsToSpatialLibraryOnly(row)) {
     return "spatial";
   }
   if (resolved) {
@@ -644,15 +663,9 @@ export interface ExpectedPathCache {
   artistMeta: Map<string, { name?: string; mbid?: string | null } | null>;
   /** Parsed AlbumEditions.media by release mbid and medium position. */
   mediums: Map<string, { mediumName: string | null; mediumFormat: string | null }>;
-  /** Rename batches collect candidate paths, then resolve all occupants in one indexed query. */
-  trackCollisionMode: "database" | "collect" | "loaded";
-  pendingTrackPaths: Map<string, string>;
-  trackPathOwners: Map<string, Set<number>>;
 }
 
-export function createExpectedPathCache(
-  options: { deferTrackCollisionLookup?: boolean } = {},
-): ExpectedPathCache {
+export function createExpectedPathCache(): ExpectedPathCache {
   const configSnapshot = readConfig();
   const libraryRoots: CurrentLibraryRoots = {
     music: Config.getMusicPath(configSnapshot.path),
@@ -670,9 +683,6 @@ export function createExpectedPathCache(
     trackMeta: new Map(),
     artistMeta: new Map(),
     mediums: new Map(),
-    trackCollisionMode: options.deferTrackCollisionLookup ? "collect" : "database",
-    pendingTrackPaths: new Map(),
-    trackPathOwners: new Map(),
   };
 }
 
@@ -759,44 +769,6 @@ export function preloadExpectedPathIdentities(rows: LibraryFileRow[], cache: Exp
   preloadCanonicalTrackMeta(resolvedTrackMbids, cache);
 }
 
-/**
- * Finish a deferred collision pass with bounded indexed lookups. The first path
- * render collects unsuffixed candidate paths; only rows with an actual occupant
- * need to be rendered again with spatial/stereo disambiguation enabled.
- */
-export function preloadExpectedTrackPathOccupants(cache: ExpectedPathCache): void {
-  if (cache.trackCollisionMode !== "collect") return;
-
-  const paths = Array.from(cache.pendingTrackPaths.values());
-  for (let i = 0; i < paths.length; i += 400) {
-    const chunk = paths.slice(i, i + 400);
-    const marks = chunk.map(() => "?").join(",");
-    const rows = db.prepare(`
-      SELECT id, file_path
-      FROM TrackFiles
-      WHERE file_type = 'track'
-        AND file_path IN (${marks})
-    `).all(...chunk) as Array<{ id: number; file_path: string }>;
-    for (const row of rows) {
-      const key = normalizeResolvedPath(row.file_path);
-      const owners = cache.trackPathOwners.get(key) ?? new Set<number>();
-      owners.add(Number(row.id));
-      cache.trackPathOwners.set(key, owners);
-    }
-  }
-  cache.trackCollisionMode = "loaded";
-}
-
-export function hasExpectedTrackPathConflict(
-  cache: ExpectedPathCache,
-  expectedPath: string | null | undefined,
-  rowId: number,
-): boolean {
-  if (cache.trackCollisionMode !== "loaded" || !expectedPath) return false;
-  const owners = cache.trackPathOwners.get(normalizeResolvedPath(expectedPath));
-  return Boolean(owners && Array.from(owners).some((ownerId) => ownerId !== rowId));
-}
-
 function cachedMediumNaming(
   cache: ExpectedPathCache | undefined,
   releaseMbid: string | null | undefined,
@@ -809,27 +781,6 @@ function cachedMediumNaming(
   const resolved = getCanonicalMediumNaming(releaseMbid, position);
   cache.mediums.set(key, resolved);
   return resolved;
-}
-
-function mustDisambiguateTrackPath(
-  expectedPath: string,
-  rowId: number,
-  cache?: ExpectedPathCache,
-): boolean {
-  if (!cache || cache.trackCollisionMode === "database") {
-    return Boolean(db.prepare(`
-      SELECT id FROM TrackFiles
-      WHERE file_type = 'track' AND file_path = ? AND id != ?
-      LIMIT 1
-    `).get(expectedPath, rowId));
-  }
-
-  const key = normalizeResolvedPath(expectedPath);
-  if (cache.trackCollisionMode === "collect") {
-    cache.pendingTrackPaths.set(key, expectedPath);
-    return false;
-  }
-  return hasExpectedTrackPathConflict(cache, expectedPath, rowId);
 }
 
 function chooseTrackForFilename<T extends {
@@ -1607,13 +1558,11 @@ export class LibraryFilesService {
 
       const trackTemplate = pickTrackTemplate(Number(canonicalAlbum.volumeCount || 1));
       const renderedTrackPath = renderRelativePath(trackTemplate, trackContext);
-      const baseExpectedPath = path.join(libraryRootPath, artistFolder, joinCappedFileName(renderedTrackPath, ext));
       const relativeTrackPath = renderAudioRelativePathForLibrary({
         relativePath: renderedTrackPath,
         quality: row.quality,
         musicRoot: cache?.libraryRoots.music ?? getCurrentLibraryRootPath("music"),
         spatialRoot: cache?.libraryRoots.spatial ?? getCurrentLibraryRootPath("spatial"),
-        mustDisambiguate: mustDisambiguateTrackPath(baseExpectedPath, row.id, cache),
       });
       const fileName = joinCappedFileName(relativeTrackPath, ext);
 
@@ -2019,11 +1968,10 @@ export class LibraryFilesService {
     };
     const targetRoot = normalizeComparablePath(params.libraryRoot);
     const matchingLibraries = (db.prepare(`
-      SELECT id, root_path
+      SELECT id, name, root_path
       FROM Libraries
-      WHERE enabled = 1
       ORDER BY id
-    `).all() as Array<{ id: number; root_path: string }>).filter((library) =>
+    `).all() as Array<{ id: number; name: string; root_path: string }>).filter((library) =>
       normalizeComparablePath(library.root_path) === targetRoot
     );
     const requestedLibraryId = params.libraryId == null ? null : Number(params.libraryId);
@@ -2043,7 +1991,10 @@ export class LibraryFilesService {
      * not under is simply wrong. Where no library owns the root at all there is
      * nothing to defer to, and the id is left unset rather than invented.
      */
-    const ownerOfRoot = matchingLibraries.length === 1 ? matchingLibraries[0].id : null;
+    const rootOwners = matchingLibraries.length > 1 && !this.isTrackedAssetFileType(params.fileType)
+      ? matchingLibraries.filter((library) => library.name === libraryNameForSlot(canonicalIdentity.librarySlot))
+      : matchingLibraries;
+    const ownerOfRoot = rootOwners.length === 1 ? rootOwners[0].id : null;
     const requestedOwnsRoot = requestedLibraryId != null
       && matchingLibraries.some((library) => library.id === requestedLibraryId);
     if (requestedLibraryId != null && !requestedOwnsRoot && ownerOfRoot != null) {

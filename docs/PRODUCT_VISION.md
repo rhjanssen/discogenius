@@ -273,6 +273,11 @@ Elke beslissing heeft de vorm: context → beslissing → gevolgen.
 - **Op korte termijn (zoals Lidarr's standaard-hoofdmap).** Eén scherm met: gewenste audiokwaliteit, "ook ruimtelijk geluid" (aan/uit, eigen hoofdmap) en "ook muziekvideo's" (aan/uit, eigen hoofdmap). Daaronder maakt de app zelf de bibliotheken aan.
 - **Op lange termijn.** Je maakt een bibliotheek aan met een hoofdmap, koppelt er inhoudssoorten aan (stereo, spatial, video) en een rangorde, net als Lidarr's root folders met kwaliteits- en metadataprofielen.
 - **Muziekvideo's.** Twee structuren, al in de code als instelling `video_folder_layout`: `separated` (Plex' globale muziekvideomap), `inline` (naast het album), en `inline_only`: download een video alleen als hij inline bij een track past. Die laatste optie bestaat al.
+- **Samen of apart (24-12-2026).** De soort is de eenheid voor curatie, kwaliteit en wat er nog ontbreekt; de map is alleen een instelling. Daarom mogen bibliotheken dezelfde map hebben, en kun je altijd wisselen: andere map kiezen, daarna de bibliotheek hernoemen.
+  - In een gedeelde map draagt ruimtelijk geluid altijd zijn formaat in de naam (`01 - Song [Dolby Atmos].m4a`), ook als er nog geen stereobestand staat. Zo hangt een naam nooit af van wat er toevallig naast staat.
+  - Songteksten horen bij het audiobestand, niet bij het nummer. Spelers zoeken ze op bestandsnaam, dus elk formaat heeft zijn eigen `.lrc`. Bij het splitsen hoeven alleen hoes en `.nfo` gekopieerd te worden.
+  - Bij het samenvoegen blijft een hoes of `.nfo` die afwijkt van die in de gedeelde map in de oude map staan. Er wordt niets weggegooid, en na het splitsen staat hij weer goed.
+  - Alle bestanden van een nummer hangen in de database aan dezelfde recording. Een eigen speler (ADR-22) kan daarmee wisselen tussen stereo, Atmos en video, in welke mappen ze ook staan.
 - **Gevolgen.** Curatie, plan en wachtrij zijn altijd per bibliotheek. Een muziekvideo is via `music_video_for` gekoppeld aan een recording.
 
 ### ADR-4: Naamgeving en tags volgens de standaard, met een Plex-instelling

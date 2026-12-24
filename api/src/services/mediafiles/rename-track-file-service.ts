@@ -9,9 +9,7 @@ import { currentRenamePath, renamePathsMatch, resolveLibraryRootPath, resolveSto
 import {
   LibraryFilesService,
   createExpectedPathCache,
-  hasExpectedTrackPathConflict,
   preloadExpectedPathIdentities,
-  preloadExpectedTrackPathOccupants,
   readLibraryFileStat,
   removeEmptyParents,
   type ExpectedPathCache,
@@ -108,9 +106,9 @@ async function sidecarContentsMatch(source: string, destination: string): Promis
 import { pathsDifferOnlyByCase, sameDirectoryEntry, renameToCanonicalCase } from "./path-utils.js";
 export { pathsDifferOnlyByCase, sameDirectoryEntry, renameToCanonicalCase };
 
-/** The one enabled library that owns this root; null keeps the row's library. */
+/** The one library that owns this root; null keeps the row's library. */
 function libraryIdForRoot(root: string): number | null {
-  const owners = (db.prepare("SELECT id, root_path FROM Libraries WHERE enabled = 1").all() as Array<{ id: number; root_path: string }>)
+  const owners = (db.prepare("SELECT id, root_path FROM Libraries").all() as Array<{ id: number; root_path: string }>)
     .filter((library) => normalizeResolvedPath(library.root_path) === normalizeResolvedPath(root));
   return owners.length === 1 ? owners[0].id : null;
 }
@@ -259,27 +257,14 @@ export class RenameTrackFileService {
 
     // One read cache for the whole row batch so the shared artist row + album
     // metadata are resolved once, not once per row (Lidarr "load once, reuse"),
-    // including selected-release hybrid track remaps. Collision paths are
-    // collected during this first pass and looked up as bounded indexed batches.
-    const pathCache = createExpectedPathCache({ deferTrackCollisionLookup: true });
+    // including selected-release hybrid track remaps.
+    const pathCache = createExpectedPathCache();
     preloadExpectedPathIdentities(rows, pathCache);
-    const preliminary = rows.map((row) => {
+    const evaluated = rows.map((row) => {
       const resolvedFilePath = currentRenamePath(row.file_path);
       // Preview is DB/path computation only (Lidarr). Disk existence is checked on Apply.
       const { expectedPath, reason } = LibraryFilesService.computeExpectedPath(row, pathCache);
       return { row, resolvedFilePath, expectedPath, reason };
-    });
-
-    preloadExpectedTrackPathOccupants(pathCache);
-    const evaluated = preliminary.map((item) => {
-      if (
-        item.row.file_type !== "track"
-        || !hasExpectedTrackPathConflict(pathCache, item.expectedPath, item.row.id)
-      ) {
-        return item;
-      }
-      const recomputed = LibraryFilesService.computeExpectedPath(item.row, pathCache);
-      return { ...item, expectedPath: recomputed.expectedPath, reason: recomputed.reason };
     });
 
     // Load current/expected destination owners once per table. The previous
@@ -647,9 +632,8 @@ export class RenameTrackFileService {
     }
 
     const rowMap = new Map(rows.map((row) => [row.id, row]));
-    const pathCache = createExpectedPathCache({ deferTrackCollisionLookup: true });
+    const pathCache = createExpectedPathCache();
     preloadExpectedPathIdentities(rows, pathCache);
-    preloadExpectedTrackPathOccupants(pathCache);
 
     const fileEvents: RenameFileEvent[] = [];
     const physicalMoves: RenamePhysicalMove[] = [];

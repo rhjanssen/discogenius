@@ -3,9 +3,8 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import * as mm from "music-metadata";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { Config } from "../config/config.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "../mediafiles/import-discovery.js";
-import { isReservedLibraryDirectory } from "../mediafiles/library-paths.js";
+import { distinctLibraryRoots, isReservedLibraryDirectory, libraryRootKeyForFile } from "../mediafiles/library-paths.js";
 import { isMediaRewriteTemporaryName } from "../mediafiles/media-file-rewrite.js";
 import { registerUnmappedMedia } from "../mediafiles/library-scan-root-review.js";
 import { reconcileInventorySidecar } from "../mediafiles/inventory-sidecars.js";
@@ -64,12 +63,7 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
         if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Root inventory cancellation requested");
     };
     assertOwner();
-    const roots = [
-        { key: "music" as const, path: Config.getMusicPath() },
-        { key: "spatial" as const, path: Config.getSpatialPath() },
-        { key: "videos" as const, path: Config.getVideoPath() },
-    ].filter(root => Boolean(root.path)).map(root => ({ ...root, path: path.resolve(root.path) }));
-    if (new Set(roots.map(root => root.path)).size !== roots.length) throw new Error("Library inventory roots must have distinct paths");
+    const roots = distinctLibraryRoots();
     let state = job.payload.rootInventory;
     const persist = async (resetCandidates=false) => withSqliteWriteGate(() => db.transaction(() => {
         assertOwner();
@@ -178,7 +172,7 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
             if (!after.isFile() || after.isSymbolicLink() || after.ino !== before.ino || after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
                 throw new Error(`Inventory file changed during inspection: ${file}`);
             }
-            if (await registerUnmappedMedia({ path: file, rootPath: root.path, libraryRoot: root.key, metadata })) state.reviewFiles++;
+            if (await registerUnmappedMedia({ path: file, rootPath: root.path, libraryRoot: libraryRootKeyForFile(root.path, file), metadata })) state.reviewFiles++;
         } else if (!SUPPORTED_IMPORT_EXTENSIONS.has(ext) && !isMediaRewriteTemporaryName(name)
             && !reviewed.get(file)) {
             if (await reconcileInventorySidecar(file,root.path,current.files.map(sibling => path.join(current.directory,sibling)))) {

@@ -3,6 +3,7 @@ import path from "path";
 import { Config } from "../config/config.js";
 import { normalizeComparablePath } from "./path-utils.js";
 import type { library_root } from "../config/naming.js";
+import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 
 export type CurrentLibraryRoots = Readonly<Record<library_root, string>>;
 
@@ -32,7 +33,7 @@ function guessRootKeyFromStoredPath(
     return null;
   }
 
-  for (const key of ["music", "spatial", "videos"] as const) {
+  for (const key of LIBRARY_ROOT_KEYS) {
     const currentBase = basenameForCompare(currentRootPath(key, roots));
     if (candidateBase === currentBase) {
       return key;
@@ -87,6 +88,29 @@ export function getCurrentLibraryRootPath(libraryRoot: library_root): string {
   return Config.getVideoPath();
 }
 
+const LIBRARY_ROOT_KEYS = ["music", "spatial", "videos"] as const;
+const VIDEO_LIBRARY_EXTENSIONS = new Set([".mp4", ".ts", ".mkv", ".webm", ".m4v", ".mov", ".jpg", ".png"]);
+
+/** The library folders, each once: libraries may share a folder. */
+export function distinctLibraryRoots(): Array<{ key: library_root; path: string }> {
+  const seen = new Set<string>();
+  return LIBRARY_ROOT_KEYS
+    .map((key) => ({ key, path: path.resolve(getCurrentLibraryRootPath(key)) }))
+    .filter((root) => !seen.has(root.path) && Boolean(seen.add(root.path)));
+}
+
+/** The library a file on disk belongs to. In a shared folder the file itself decides. */
+export function libraryRootKeyForFile(rootPath: string, filePath: string, quality?: string | null): library_root {
+  const keys = LIBRARY_ROOT_KEYS.filter((key) => path.resolve(getCurrentLibraryRootPath(key)) === path.resolve(rootPath));
+  if (keys.length > 1) {
+    const parsed = path.parse(filePath);
+    if (keys.includes("videos") && VIDEO_LIBRARY_EXTENSIONS.has(parsed.ext.toLowerCase())) return "videos";
+    if (keys.includes("spatial")
+      && isSpatialAudioQuality(quality ?? parsed.name.match(/\[([^\]]+)\]$/)?.[1])) return "spatial";
+  }
+  return keys[0] ?? "music";
+}
+
 export function resolveLibraryRootKey(
   libraryRoot: string | null | undefined,
   filePath?: string | null | undefined,
@@ -107,7 +131,7 @@ export function resolveLibraryRootKey(
       return guessedKey;
     }
 
-    for (const key of ["music", "spatial", "videos"] as const) {
+    for (const key of LIBRARY_ROOT_KEYS) {
       if (isWithinRoot(candidate, currentRootPath(key, roots))) {
         return key;
       }
