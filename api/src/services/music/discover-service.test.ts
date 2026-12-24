@@ -4,7 +4,7 @@ import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from 
 
 const { tempDir } = prepareActiveSchemaEnv("discover");
 const { db, dbModule } = await openActiveSchemaDb();
-const { getFollowedReleases, getPopularMusic } = await import("./discover-service.js");
+const { getFollowedReleases, getPopularMusic, getSimilarArtists } = await import("./discover-service.js");
 const { updateConfig } = await import("../config/config.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -99,7 +99,32 @@ test("popular music marks what you have, survives a failing list and adds nothin
   assert.deepEqual((await getPopularMusic()).albums?.map(({ mbid }) => mbid), ["hit"]);
   assert.equal(requested.length, 5, "only the list that is missing is asked for again");
   assert.deepEqual([count("ArtistMetadata"), count("LibraryArtists"), count("Albums"), count("LibraryAlbums")], before);
+});
 
+test("suggests artists near to several of yours first, and never one you follow", async () => {
+  seedArtist("second", "new");
+  const answers: Record<string, Array<[string, number]>> = {
+    followed: [["everybody-plays", 900], ["only-one", 450]],
+    second: [["small-but-close", 8], ["followed", 8], ["everybody-plays", 4]],
+  };
+  const asked: string[] = [];
+  mock.method(globalThis, "fetch", async (_input: string, init: RequestInit) => {
+    const [{ artist_mbids: [artist] }] = JSON.parse(String(init.body));
+    asked.push(artist);
+    return Response.json(answers[artist].map(([mbid, score]) => ({ artist_mbid: mbid, name: mbid, score })));
+  });
+  assert.deepEqual((await getSimilarArtists()).artists, [
+    { mbid: "everybody-plays", name: "everybody-plays", followed: false, similarTo: ["followed", "second"] },
+    { mbid: "small-but-close", name: "small-but-close", followed: false, similarTo: ["second"] },
+    { mbid: "only-one", name: "only-one", followed: false, similarTo: ["followed"] },
+  ], "the number of listeners of an artist does not count");
+  assert.deepEqual(asked.sort(), ["followed", "second"], "only about artists you follow");
+});
+
+test("asks ListenBrainz nothing when it is switched off", async () => {
+  const fetched = mock.method(globalThis, "fetch", async () => { throw new Error("asked"); });
   updateConfig("metadata", { enable_discovery: false });
   assert.deepEqual(await getPopularMusic(), { enabled: false, freshReleases: null, albums: null, artists: null });
+  assert.deepEqual(await getSimilarArtists(), { artists: [] });
+  assert.equal(fetched.mock.callCount(), 0);
 });

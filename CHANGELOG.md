@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - **Mixes from your own library.** Playlists now has a weekly mix, the new music of the last months and a mix for each of your largest genres. A mix takes one popular song of every artist before anyone gets a second one, and changes every Monday. Follow one to play it in your media server.
+- **Artists you may like.** Discover suggests artists that ListenBrainz listeners play together with the artists you follow, and says which ones. Every week it looks at another part of the artists you follow.
 
 ### Fixed
 

@@ -3,8 +3,10 @@ import type { AuthStatusContract } from '@contracts/auth';
 import {
   parseFollowedReleasesContract,
   parsePopularMusicContract,
+  parseSimilarArtistsContract,
   type FollowedReleasesContract,
   type PopularMusicContract,
+  type SimilarArtistsContract,
 } from '@contracts/discover';
 import {
   parsePlaylistDetailContract,
@@ -1500,6 +1502,10 @@ class ApiClient {
 
   async getPopularMusic(): Promise<PopularMusicContract> {
     return parsePopularMusicContract(await this.request('/v1/discover/popular'));
+  }
+
+  async getSimilarArtists(): Promise<SimilarArtistsContract> {
+    return parseSimilarArtistsContract(await this.request('/v1/discover/similar-artists'));
   }
 
   async getFollowedPlaylists(): Promise<PlaylistContract[]> {

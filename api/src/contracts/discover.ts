@@ -18,6 +18,11 @@ export interface DiscoverArtistContract {
   followed: boolean;
 }
 
+export interface SimilarArtistContract extends DiscoverArtistContract {
+  /** Names of artists you follow that people play next to this one, the closest first. */
+  similarTo: string[];
+}
+
 /** From the local catalogue: albums of the artists you follow. */
 export interface FollowedReleasesContract {
   upcoming: DiscoverAlbumContract[];
@@ -30,6 +35,11 @@ export interface PopularMusicContract {
   freshReleases: DiscoverAlbumContract[] | null;
   albums: DiscoverAlbumContract[] | null;
   artists: DiscoverArtistContract[] | null;
+}
+
+/** Asked for on its own: the first time takes half a minute. */
+export interface SimilarArtistsContract {
+  artists: SimilarArtistContract[] | null;
 }
 
 function parseAlbums(value: unknown, label: string): DiscoverAlbumContract[] {
@@ -57,19 +67,34 @@ export function parseFollowedReleasesContract(value: unknown): FollowedReleasesC
   };
 }
 
+function parseArtist(value: unknown, name: string): DiscoverArtistContract {
+  const row = expectRecord(value, name);
+  return {
+    mbid: expectString(row.mbid, `${name}.mbid`),
+    name: expectString(row.name, `${name}.name`),
+    followed: expectBoolean(row.followed, `${name}.followed`),
+  };
+}
+
 export function parsePopularMusicContract(value: unknown): PopularMusicContract {
   const record = expectRecord(value, "popular music");
   return {
     enabled: expectBoolean(record.enabled, "popular.enabled"),
     freshReleases: record.freshReleases === null ? null : parseAlbums(record.freshReleases, "popular.freshReleases"),
     albums: record.albums === null ? null : parseAlbums(record.albums, "popular.albums"),
-    artists: record.artists === null ? null : expectArray(record.artists, "popular.artists", (item, index) => {
-      const name = `popular.artists[${index}]`;
-      const row = expectRecord(item, name);
+    artists: record.artists === null ? null
+      : expectArray(record.artists, "popular.artists", (item, index) => parseArtist(item, `popular.artists[${index}]`)),
+  };
+}
+
+export function parseSimilarArtistsContract(value: unknown): SimilarArtistsContract {
+  const { artists } = expectRecord(value, "similar artists");
+  return {
+    artists: artists === null ? null : expectArray(artists, "similar.artists", (item, index) => {
+      const name = `similar.artists[${index}]`;
       return {
-        mbid: expectString(row.mbid, `${name}.mbid`),
-        name: expectString(row.name, `${name}.name`),
-        followed: expectBoolean(row.followed, `${name}.followed`),
+        ...parseArtist(item, name),
+        similarTo: expectArray(expectRecord(item, name).similarTo, `${name}.similarTo`, (artist, at) => expectString(artist, `${name}.similarTo[${at}]`)),
       };
     }),
   };

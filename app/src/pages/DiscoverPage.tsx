@@ -3,7 +3,7 @@ import { Button, MessageBar, MessageBarBody, Text, Title2, makeStyles, tokens } 
 import { MusicNote224Regular, PersonAdd24Filled, PersonAdd24Regular, bundleIcon } from "@fluentui/react-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import type { DiscoverAlbumContract, DiscoverArtistContract } from "@contracts/discover";
+import type { DiscoverAlbumContract, DiscoverArtistContract, SimilarArtistContract } from "@contracts/discover";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { useGridStyles } from "@/components/cards/cardStyles";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
@@ -41,9 +41,8 @@ const useStyles = makeStyles({
     minHeight: "40px",
   },
   rank: { color: tokens.colorNeutralForeground3, width: "24px", textAlign: "right", flexShrink: 0 },
+  artistText: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column" },
   artistName: {
-    flex: 1,
-    minWidth: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
@@ -116,7 +115,13 @@ function AlbumRow({ title, description, albums }: AlbumRowProps) {
   );
 }
 
-function PopularArtists({ artists }: { artists: DiscoverArtistContract[] | null }) {
+type ArtistListProps = {
+  title: string;
+  description: string;
+  artists: Array<DiscoverArtistContract | SimilarArtistContract> | null | undefined;
+};
+
+function ArtistList({ title, description, artists }: ArtistListProps) {
   const styles = useStyles();
   const follow = useLibraryChange<DiscoverArtistContract>(
     (artist) => api.monitorArtist(artist.mbid, AUTOMATIC_ARTIST_LIBRARY_SCOPE, artist.name),
@@ -124,12 +129,15 @@ function PopularArtists({ artists }: { artists: DiscoverArtistContract[] | null 
   );
   if (!artists?.length) return null;
   return (
-    <Section title="Popular artists" description="Most played this week on ListenBrainz.">
+    <Section title={title} description={description}>
       <ol className={styles.artists}>
         {artists.map((artist, index) => (
           <li key={artist.mbid} className={styles.artist}>
-            <Text className={styles.rank}>{index + 1}</Text>
-            <Link to={`/artist/${artist.mbid}`} className={styles.artistName}>{artist.name}</Link>
+            {"similarTo" in artist ? null : <Text className={styles.rank}>{index + 1}</Text>}
+            <div className={styles.artistText}>
+              <Link to={`/artist/${artist.mbid}`} className={styles.artistName}>{artist.name}</Link>
+              {"similarTo" in artist ? <Text size={200} truncate wrap={false} className={styles.muted}>Like {artist.similarTo.join(" and ")}</Text> : null}
+            </div>
             {artist.followed ? <Text size={200} className={styles.muted}>In your library</Text> : (
               <Button
                 size="small"
@@ -152,12 +160,13 @@ export default function DiscoverPage() {
   const followed = useQuery({ queryKey: [DISCOVER_KEY, "followed"], queryFn: () => api.getFollowedReleases() });
   // The server keeps these lists; asking again picks up the switch in Settings at once.
   const popular = useQuery({ queryKey: [DISCOVER_KEY, "popular"], queryFn: () => api.getPopularMusic(), staleTime: 0 });
+  const similar = useQuery({ queryKey: [DISCOVER_KEY, "similar-artists"], queryFn: () => api.getSimilarArtists(), staleTime: 0 });
   const showSkeleton = useDelayedVisible(followed.isLoading || popular.isLoading);
 
   const lists = popular.data;
   const popularFailed = popular.isError
-    || (lists?.enabled && (lists.freshReleases === null || lists.albums === null || lists.artists === null));
-  const isEmpty = [followed.data?.upcoming, followed.data?.recent, lists?.freshReleases, lists?.albums, lists?.artists]
+    || (lists?.enabled && (lists.freshReleases === null || lists.albums === null || lists.artists === null)) || similar.isError || similar.data?.artists === null;
+  const isEmpty = [followed.data?.upcoming, followed.data?.recent, lists?.freshReleases, lists?.albums, lists?.artists, similar.data?.artists]
     .every((list) => !list?.length);
   const isLoading = followed.isLoading || popular.isLoading;
 
@@ -171,7 +180,8 @@ export default function DiscoverPage() {
       <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} />
       <AlbumRow title="Fresh releases" description="Released in the last two weeks, best-known artists first." albums={lists?.freshReleases} />
       <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
-      {lists ? <PopularArtists artists={lists.artists} /> : null}
+      <ArtistList title="Artists you may like" description="Often played together with the artists you follow." artists={similar.data?.artists} />
+      <ArtistList title="Popular artists" description="Most played this week on ListenBrainz." artists={lists?.artists} />
       {isLoading && showSkeleton ? <CardGridSkeleton cards={6} /> : null}
       {popularFailed && !isEmpty ? (
         <MessageBar intent="warning">
@@ -185,7 +195,7 @@ export default function DiscoverPage() {
             ? "Your artists have no new releases, and ListenBrainz could not be reached for what others play."
             : "Follow artists to see their new releases here."}
           icon={<MusicNote224Regular />}
-          actions={popularFailed ? <Button onClick={() => void popular.refetch()}>Retry</Button> : undefined}
+          actions={popularFailed ? <Button onClick={() => { void popular.refetch(); void similar.refetch(); }}>Retry</Button> : undefined}
         />
       ) : null}
     </div>

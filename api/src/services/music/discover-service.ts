@@ -4,20 +4,26 @@ import type {
   DiscoverArtistContract,
   FollowedReleasesContract,
   PopularMusicContract,
+  SimilarArtistContract,
+  SimilarArtistsContract,
 } from "../../contracts/discover.js";
 import { getConfigSection } from "../config/config.js";
-import { readListenerCounts, requestListenBrainz } from "../metadata/listenbrainz.js";
+import { readListenerCounts, readSimilarArtists, requestListenBrainz } from "../metadata/listenbrainz.js";
 import {
   albumCoverLocalUrl,
   imageContainerFromImagesColumn,
   mediaCoverProxyUrl,
 } from "../metadata/media-cover-service.js";
+import { weeklyOrder } from "./library-mixes.js";
 
 const FRESH_FOR_MS = 6 * 60 * 60 * 1000;
 const RETRY_AFTER_MS = 15 * 60 * 1000;
 const SECTION_SIZE = 40;
 const FRESH_RELEASE_DAYS = 14;
 const FOLLOWED_RELEASE_DAYS = 180;
+/** Another part of the artists you follow every week, so the suggestions change too. */
+const ARTISTS_ASKED_ABOUT = 30;
+const REASONS_SHOWN = 2;
 
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
@@ -101,6 +107,7 @@ type ListenBrainzArtist = { artist_mbid?: string | null; artist_name?: string | 
 
 type CatalogAlbum = Omit<DiscoverAlbumContract, "monitored">;
 type CatalogArtist = Omit<DiscoverArtistContract, "followed">;
+type SuggestedArtist = Omit<SimilarArtistContract, "followed">;
 
 function toCatalogAlbums(rows: ListenBrainzAlbum[]): CatalogAlbum[] {
   const albums = new Map<string, CatalogAlbum>();
@@ -193,6 +200,35 @@ const popularArtists = cachedList("popular artists", async () => {
   return artists.flatMap(({ artist_mbid: mbid, artist_name: name }): CatalogArtist[] => (mbid && name ? [{ mbid, name }] : []));
 });
 
+const similarArtists = cachedList("similar artists", async (): Promise<SuggestedArtist[]> => {
+  const followed = db.prepare(`
+    SELECT DISTINCT artist.id, artist.mbid, artist.name FROM LibraryArtists followed
+    JOIN Libraries library ON library.id = followed.library_id AND library.enabled = 1
+    JOIN ArtistMetadata artist ON artist.id = followed.artist_metadata_id
+    WHERE followed.policy IN ('all', 'new')
+  `).all() as Array<{ id: number; mbid: string; name: string }>;
+  const known = new Set(followed.map(({ mbid }) => mbid));
+  const suggestions = new Map<string, { mbid: string; name: string; closeness: Map<string, number> }>();
+  for (const { mbid: askedMbid, name: askedName } of weeklyOrder(followed, "similar", ({ id }) => id).slice(0, ARTISTS_ASKED_ABOUT)) {
+    const similar = await readSimilarArtists(askedMbid);
+    // A score counts listeners, so it only compares within one answer.
+    const closest = Math.max(...similar.map(({ score }) => score ?? 0));
+    for (const { artist_mbid: mbid, name, score } of similar) {
+      if (!mbid || !name || !score || known.has(mbid)) continue;
+      const suggestion = suggestions.get(mbid) ?? { mbid, name, closeness: new Map() };
+      suggestion.closeness.set(askedName, score / closest);
+      suggestions.set(mbid, suggestion);
+    }
+  }
+  const total = ({ closeness }: { closeness: Map<string, number> }) => [...closeness.values()].reduce((sum, value) => sum + value, 0);
+  return [...suggestions.values()]
+    .sort((left, right) => total(right) - total(left))
+    .slice(0, SECTION_SIZE)
+    .map(({ mbid, name, closeness }) => ({
+      mbid, name, similarTo: [...closeness].sort(([, left], [, right]) => right - left).slice(0, REASONS_SHOWN).map(([artist]) => artist),
+    }));
+});
+
 function mbidsIn(sql: string, items: Array<{ mbid: string }>): Set<string> {
   return new Set(db.prepare(sql).pluck().all(JSON.stringify(items.map(({ mbid }) => mbid))) as string[]);
 }
@@ -208,7 +244,7 @@ function withMonitored(albums: CatalogAlbum[] | null): DiscoverAlbumContract[] |
   return albums.map((album) => ({ ...album, monitored: monitored.has(album.mbid) }));
 }
 
-function withFollowed(artists: CatalogArtist[] | null): DiscoverArtistContract[] | null {
+function withFollowed<Artist extends CatalogArtist>(artists: Artist[] | null): Array<Artist & { followed: boolean }> | null {
   if (!artists) return null;
   const followed = mbidsIn(`
     SELECT artist.mbid FROM json_each(?) wanted
@@ -232,4 +268,10 @@ export async function getPopularMusic(): Promise<PopularMusicContract> {
     albums: withMonitored(albums),
     artists: withFollowed(artists),
   };
+}
+
+/** Artists you do not follow that people play together with the ones you do. */
+export async function getSimilarArtists(): Promise<SimilarArtistsContract> {
+  if (!getConfigSection("metadata").enable_discovery) return { artists: [] };
+  return { artists: withFollowed(await similarArtists()) };
 }
