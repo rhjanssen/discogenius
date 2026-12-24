@@ -259,6 +259,27 @@ test("an in-use plan defers only its release and the replay continues", async ()
   assert.equal(matcherVersion(700), PROVIDER_TRACK_MATCHER_VERSION);
 });
 
+test("a karaoke release matched long ago no longer stands in for the album, and the artist's own one stays", async () => {
+  const track = (n: number) => [{ trackId: n, title: "Song", position: 1, itemId: n + 1, providerTrackId: `k-${n}` }];
+  seedRelease({ editionId: 801, releaseItemId: 8010, tracks: track(8100) });
+  seedRelease({ editionId: 802, releaseItemId: 8020, tracks: track(8200) });
+  db.prepare("UPDATE ProviderItems SET title = 'Album 801 (Originally Performed by Replay) [Karaoke Version]' WHERE id = 8010").run();
+  db.prepare("UPDATE ProviderItems SET title = 'Karaoke 802' WHERE id = 8020").run();
+  db.prepare("UPDATE AlbumEditions SET title = 'Karaoke 802' WHERE id = 802").run();
+  db.prepare("UPDATE ProviderTrackMatches SET matcher_version = ? WHERE provider_edition_match_id IN (8010, 8020)").run(PROVIDER_TRACK_MATCHER_VERSION);
+  db.prepare("DELETE FROM config WHERE key = 'matcher_replay.imitations_dropped'").run();
+
+  await runStoredMatcherReplay(1);
+
+  assert.deepEqual(db.prepare(`
+    SELECT edition_id, match_state, (SELECT COUNT(*) FROM ProviderTrackMatches t WHERE t.provider_edition_match_id = m.id) AS tracks
+    FROM ProviderEditionMatches m WHERE edition_id IN (801, 802) ORDER BY edition_id
+  `).all(), [
+    { edition_id: 801, match_state: "rejected", tracks: 0 },
+    { edition_id: 802, match_state: "accepted", tracks: 1 },
+  ]);
+});
+
 test("a finished replay is remembered: the next start reads no matches", async (t) => {
   const prepared: string[] = [];
   const prepare = Database.prototype.prepare;

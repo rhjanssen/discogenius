@@ -136,13 +136,17 @@ function getGetHandler(pathName: string, router = retagRouter): (req: any, res: 
 test("GET /derivative-sources returns read-only derivative source report (#75)", async () => {
   dbModule.db.prepare(`
     INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title)
-    VALUES (9101, 'tidal', 'track', 't-karaoke-9101', 'Track (Karaoke Version)')
+    VALUES (9101, 'tidal', 'track', 't-karaoke-9101', 'Track'), (9102, 'tidal', 'release', 'r-karaoke-9102', 'Track (Karaoke Version)')
   `).run();
+  dbModule.db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (9102, 9101, 1, 1)").run();
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-9101', 'Artist')").run();
+  dbModule.db.prepare("INSERT INTO Albums (id, mbid, title, artist_mbid) VALUES (9101, 'rg-9101', 'Track', 'artist-9101')").run();
+  dbModule.db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid) VALUES (9101, 'rel-9101', 9101, 'Track', 'rg-9101', 'artist-9101')").run();
   dbModule.db.prepare(`
     INSERT INTO TrackFiles (
-      id, file_path, relative_path, library_root, filename, extension, file_type, provider_item_id
+      id, file_path, relative_path, library_root, filename, extension, file_type, provider_item_id, album_edition_id
     ) VALUES (
-      9101, '/tmp/nonexistent-karaoke-9101.flac', 'nonexistent-karaoke-9101.flac', '/tmp', 'nonexistent-karaoke-9101.flac', '.flac', 'track', 9101
+      9101, '/tmp/nonexistent-karaoke-9101.flac', 'nonexistent-karaoke-9101.flac', '/tmp', 'nonexistent-karaoke-9101.flac', '.flac', 'track', 9101, 9101
     )
   `).run();
 
@@ -155,7 +159,9 @@ test("GET /derivative-sources returns read-only derivative source report (#75)",
     assert.equal(res.body.items[0].marker, "karaoke");
   } finally {
     dbModule.db.prepare("DELETE FROM TrackFiles WHERE id = 9101").run();
-    dbModule.db.prepare("DELETE FROM ProviderItems WHERE id = 9101").run();
+    dbModule.db.prepare("DELETE FROM Albums WHERE id = 9101").run();
+    dbModule.db.prepare("DELETE FROM ArtistMetadata WHERE mbid = 'artist-9101'").run();
+    dbModule.db.prepare("DELETE FROM ProviderItems WHERE id IN (9101, 9102)").run();
   }
 });
 

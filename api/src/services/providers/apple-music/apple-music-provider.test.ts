@@ -222,6 +222,7 @@ test("maps Apple album tracks with ISRC, duration in seconds and track/disc numb
   assert.equal(tracks.length, 2);
   assert.equal(tracks[0].providerId, "1440904918");
   assert.equal(tracks[0].isrc, "GBUM71300776");
+  assert.equal(tracks[0].explicit, false);
   assert.equal(tracks[0].duration, 214); // 214000ms -> 214s
   assert.equal(tracks[0].trackNumber, 4);
   assert.equal(tracks[0].volumeNumber, 1);

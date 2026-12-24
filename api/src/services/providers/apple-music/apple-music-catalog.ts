@@ -214,6 +214,7 @@ export function mapAppleTrack(resource: AppleResource): ProviderTrack {
     artist,
     album,
     duration: attrs.durationInMillis != null ? Math.round(attrs.durationInMillis / 1000) : 0,
+    explicit: attrs.contentRating ? attrs.contentRating === "explicit" : null,
     trackNumber: attrs.trackNumber ?? 0,
     volumeNumber: attrs.discNumber ?? 1,
     url: attrs.url,

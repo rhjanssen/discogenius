@@ -10,6 +10,7 @@ import { DownloadQueueQueryService } from "../download/download-queue-query-serv
 import { getActivityEventsPage, getActivityPage, getCommandHistory } from "../commands/command-history.js";
 import { listFileHistory } from "../commands/history-events.js";
 import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
+import { readDerivativeMatches } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
 import { identifiedFiles, isEditionOf } from "../media-servers/identified-files.js";
 import { previewUnmonitoredFiles } from "../mediafiles/unmonitored-file-settlement.js";
@@ -40,6 +41,7 @@ export const READ_QUERIES = {
   fileHistory: listFileHistory,
   health: collectHealthDiagnosticsSnapshot,
   staleReleases: readStaleReleases,
+  derivativeMatches: (after: number, to: number) => readDerivativeMatches(db, after, to),
   libraryMixes: () => listLibraryMixes(),
   libraryMix: (listId: string) => readLibraryMix(listId),
   identifiedFiles,

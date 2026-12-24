@@ -636,10 +636,11 @@ export function matchProviderAlbumToReleaseGroup(
     album: ProviderAlbumForReleaseGroupMatching,
     releaseGroups: MusicBrainzReleaseGroupForMatching[],
 ): ProviderReleaseGroupMatch {
-    // Karaoke, tribute, and "originally performed by" products are not this
-    // release. URL, UPC, and ISRC do not override that. Matcher version stays
-    // put: stored accepted rows are not rewritten, so a replay cannot drop them.
-    if (isDerivativeProviderRelease(album)) {
+    // URL, UPC, and ISRC do not make somebody else's version this release.
+    const own = releaseGroups.filter((releaseGroup) => !isDerivativeProviderRelease(album, {
+        title: `${releaseGroup.title} ${releaseGroup.disambiguation ?? ""}`,
+    }));
+    if (own.length === 0 && releaseGroups.length > 0) {
         return {
             providerId: album.providerId,
             status: "unmatched",
@@ -659,7 +660,7 @@ export function matchProviderAlbumToReleaseGroup(
         };
     }
 
-    const scored = releaseGroups
+    const scored = own
         .map((releaseGroup) => scoreAlbumAgainstReleaseGroup(album, releaseGroup))
         .filter((candidate) => candidate.providerUrlMatched || candidate.upcMatched || candidate.isrcOverlap >= 1 || candidate.confidence >= 0.78)
         .sort((left, right) =>

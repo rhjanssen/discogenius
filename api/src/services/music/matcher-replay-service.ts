@@ -20,6 +20,7 @@ import {
 } from "./acquisition-plan-ownership.js";
 
 const COMPLETED_VERSION_KEY = "matcher_replay.completed_version";
+const IMITATIONS_DROPPED_KEY = "matcher_replay.imitations_dropped";
 const IN_USE_RETRY_MS = 60_000;
 
 let started = false;
@@ -216,34 +217,60 @@ export async function replayReleases(
   return { replayed, inUse };
 }
 
-function replayCompleted(): boolean {
-  return db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(COMPLETED_VERSION_KEY)
-    === String(PROVIDER_TRACK_MATCHER_VERSION);
+function completed(key: string, value: string): boolean {
+  return db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(key) === value;
 }
 
-/**
- * Bring every stored automatic match to the current matcher version, once per
- * version: matches written since are already current, so later starts have
- * nothing to look for.
- */
-export async function runStoredMatcherReplay(inUseRetryMs = IN_USE_RETRY_MS): Promise<void> {
-  if (replayCompleted()) return;
-  let { replayed, inUse } = await replayReleases(staleReleaseIds());
+async function complete(key: string, value: string, description: string): Promise<void> {
+  await withSqliteWriteGate(() => db.prepare(`
+    INSERT INTO config (key, value, description) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+  `).run(key, value, description), "matcher-replay:completed");
+}
+
+async function replayUntilDone(releaseIds: AsyncIterable<number>, inUseRetryMs: number): Promise<number> {
+  let { replayed, inUse } = await replayReleases(releaseIds);
   while (inUse.length > 0) {
     await sleep(inUseRetryMs);
     const retry = await replayReleases(inUse);
     replayed += retry.replayed;
     inUse = retry.inUse;
   }
-  await withSqliteWriteGate(() => db.prepare(`
-    INSERT INTO config (key, value, description) VALUES (?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-  `).run(
-    COMPLETED_VERSION_KEY,
-    String(PROVIDER_TRACK_MATCHER_VERSION),
-    "Matcher version up to which every stored automatic match was replayed",
-  ), "matcher-replay:completed");
-  console.log(`[matcher-replay] ${replayed} provider release(s) replayed at matcher version ${PROVIDER_TRACK_MATCHER_VERSION}`);
+  return replayed;
+}
+
+/** Provider releases matched to a release they only imitate, with those matches marked for the replay to drop. */
+async function* imitatingReleaseIds(): AsyncGenerator<number> {
+  const last = (db.prepare("SELECT MAX(id) FROM ProviderItems").pluck().get() as number | null) ?? 0;
+  for (let after = 0; after < last; after += 5_000) {
+    const matches = await runRead("derivativeMatches", after, after + 5_000);
+    if (matches.length === 0) continue;
+    await withSqliteWriteGate(() => db.prepare(`
+      UPDATE ProviderTrackMatches SET matcher_version = 0
+      WHERE decision_source = 'automatic' AND provider_edition_match_id IN (SELECT value FROM json_each(?))
+    `).run(JSON.stringify(matches.map((match) => match.matchId))), "matcher-replay:derivative");
+    yield* new Set(matches.map((match) => match.releaseId));
+  }
+}
+
+/**
+ * Bring every stored automatic match to the current matcher version, once per
+ * version: matches written since are already current, so later starts have
+ * nothing to look for. After that, once, drop the karaoke and tribute releases
+ * that were matched before the matcher refused them.
+ */
+export async function runStoredMatcherReplay(inUseRetryMs = IN_USE_RETRY_MS): Promise<void> {
+  const version = String(PROVIDER_TRACK_MATCHER_VERSION);
+  if (!completed(COMPLETED_VERSION_KEY, version)) {
+    const replayed = await replayUntilDone(staleReleaseIds(), inUseRetryMs);
+    await complete(COMPLETED_VERSION_KEY, version, "Matcher version up to which every stored automatic match was replayed");
+    console.log(`[matcher-replay] ${replayed} provider release(s) replayed at matcher version ${version}`);
+  }
+  if (!completed(IMITATIONS_DROPPED_KEY, "1")) {
+    const dropped = await replayUntilDone(imitatingReleaseIds(), inUseRetryMs);
+    await complete(IMITATIONS_DROPPED_KEY, "1", "Karaoke and tribute releases no longer stand in for the real album");
+    console.log(`[matcher-replay] ${dropped} karaoke or tribute release(s) no longer stand in for the real album`);
+  }
 }
 
 /**

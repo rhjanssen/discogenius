@@ -1140,6 +1140,28 @@ test("prefer_explicit builds an explicit composite that fills clean-only tracks"
   assert.ok(plans[0].sourceIds.includes(11));
 });
 
+test("a track is not taken from another album because that album is called explicit", () => {
+  // Making Movies: a compilation is explicit for a song that is not on this album.
+  for (const explicit of [false, null]) {
+    const plans = enumerateAcquisitionPlans({
+      orderedTrackIds: [1, 2, 3],
+      profile: spatialProfile,
+      providerPriority: ["tidal"],
+      preferExplicit: true,
+      sources: [
+        spatialSource(10, [1, 2, 3], false),
+        {
+          ...spatialSource(11, [2], true),
+          relation: "overlap",
+          trackMatches: spatialSource(11, [2], true).trackMatches.map((match) => ({ ...match, explicit })),
+        },
+      ],
+    });
+    assert.deepEqual(plans[0].sourceIds, [10]);
+    assert.equal(plans[0].explicitContent, "clean");
+  }
+});
+
 test("prefer_explicit still prefers a pure clean single when explicit is tiny", () => {
   // Explicit only covers 2 of 20 with no way to reach 90% without the clean
   // product dominating — composite still uses explicit as seed when possible.

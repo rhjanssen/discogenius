@@ -915,6 +915,13 @@ test("yt-dlp keeps the actual failing track error when later downloads emit warn
   );
 });
 
+test("YouTube Music passes on whether a track is explicit", async () => {
+  const { mapYouTubeMusicTrack } = await import("./youtube-music-catalog.js");
+  assert.equal(mapYouTubeMusicTrack({ videoId: "vid1", title: "T", isExplicit: true }).explicit, true);
+  assert.equal(mapYouTubeMusicTrack({ videoId: "vid1", title: "T", isExplicit: false }).explicit, false);
+  assert.equal(mapYouTubeMusicTrack({ videoId: "vid1", title: "T" }).explicit, null);
+});
+
 test("YouTube catalog labels offers NORMAL-tier Premium once the session is Premium", async () => {
   const { mapYouTubeMusicAlbum, mapYouTubeMusicTrack } = await import("./youtube-music-catalog.js");
   const { youtubeMusicQualityMapping } = await import("./youtube-music-quality.js");
