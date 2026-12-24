@@ -40,8 +40,6 @@ test("registry exposes every built-in provider", async () => {
     "deezer",
     "soundcloud",
     "youtube-music",
-    "amazon-music",
-    "spotify",
   ]);
 
   for (const provider of providers) {
@@ -78,8 +76,6 @@ test("default provider preference follows registration order when unset", async 
     "deezer",
     "soundcloud",
     "youtube-music",
-    "amazon-music",
-    "spotify",
   ]);
   assert.deepEqual(
     getAcquisitionProviderPriority(),
@@ -89,15 +85,13 @@ test("default provider preference follows registration order when unset", async 
 
   updateConfig("streaming", {
     default_provider: "tidal",
-    provider_priority: ["spotify", "deezer", "tidal"],
+    provider_priority: ["soundcloud", "removed-service", "deezer", "tidal"],
   });
   assert.deepEqual(streamingProviderManager.getProviderPriority(), [
-    "spotify",
+    "soundcloud",
     "deezer",
     "tidal",
     "apple-music",
-    "soundcloud",
     "youtube-music",
-    "amazon-music",
   ]);
 });

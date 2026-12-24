@@ -57,11 +57,6 @@ export interface ProviderManifest {
      * Set false for adapters whose public media path works without credentials.
      */
     mediaAccessRequiresConnection?: boolean;
-    /**
-     * When true, the provider remains listed in Auth/Settings as a roadmap
-     * entry but cannot be connected (Auth shows "Soon").
-     */
-    comingSoon?: boolean;
     /** Optional Auth-page intro shown above the step list / credential fields. */
     setupIntro?: string;
     /** Optional step-by-step Auth page guidance for external credential paste flows. */

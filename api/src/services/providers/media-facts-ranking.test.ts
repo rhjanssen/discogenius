@@ -86,9 +86,6 @@ test("hi-res outranks CD, and depth breaks a tie before sample rate", () => {
   assert.ok(compareAudioFidelity(
     audio("tidal", "stereo:hires-lossless"), audio("tidal", "stereo:lossless"),
   ) > 0);
-  assert.ok(compareAudioFidelity(
-    audio("amazon-music", "ultra_hd"), audio("amazon-music", "hd"),
-  ) > 0);
 });
 
 test("presentation is deliberately absent from the fidelity comparison", () => {

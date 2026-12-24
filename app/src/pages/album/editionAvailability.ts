@@ -117,11 +117,9 @@ export function providerLabel(provider: string): string {
   const key = provider.trim().toLowerCase();
   if (key === "tidal") return "TIDAL";
   if (key.startsWith("apple")) return "Apple Music";
-  if (key.includes("amazon")) return "Amazon Music";
   if (key.includes("youtube")) return "YouTube Music";
   if (key === "deezer") return "Deezer";
   if (key === "soundcloud") return "SoundCloud";
-  if (key === "spotify") return "Spotify";
   return provider;
 }
 

@@ -1,7 +1,7 @@
 # Provider auth
 
 A download provider's login is one state, not a reason to fail every queued
-album. Tidal and Deezer use it today. Apple Music, Spotify, Amazon, and
+album. Tidal and Deezer use it today. Apple Music and
 YouTube report the same `ProviderAuthError` when they grow a login check.
 
 ## State

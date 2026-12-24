@@ -19,7 +19,6 @@ Status: pending | in progress | decided | revisit
 - **Apple Music:** Auth-page wrapper login, then one stereo/hi-res, one Atmos, one standalone video, one album-bundled video.
 - **YouTube Music:** browser-header JSON + cookies; one authenticated audio and video download.
 - **Deezer:** `arl` cookie; one Streamrip MP3/FLAC download.
-- **Amazon Music / Spotify:** Auth shows **Soon**. No live validation until re-enabled.
 - pending: video download → import → placement, any provider, end to end.
 - pending: unmapped-file / manual import on a real root.
 - pending: restart / idempotence of a completed download+import (must be a no-op).

@@ -125,7 +125,7 @@ const useStyles = makeStyles({
         boxSizing: "border-box",
         ...shorthands.borderRadius(tokens.borderRadiusCircular),
         // Theme-aware glass fill matching quality chips (SpatialBackground @ badgeGlassAlpha).
-        // badgeFill marks (Apple/Spotify/YouTube) override to transparent and cover the circle.
+        // badgeFill marks (Apple/YouTube) override to transparent and cover the circle.
         fontSize: tokens.fontSizeBase200,
         fontWeight: tokens.fontWeightSemibold,
         cursor: "default",
@@ -279,8 +279,6 @@ function providerDisplayName(provider?: string | null): string {
     if (!normalized) return "Service";
     if (normalized === "tidal") return "TIDAL";
     if (normalized.startsWith("apple")) return "Apple Music";
-    if (normalized === "amazon" || normalized === "amazon_music" || normalized === "amazon-music") return "Amazon Music";
-    if (normalized === "spotify") return "Spotify";
     if (normalized === "youtube" || normalized === "youtube_music" || normalized === "youtube-music") return "YouTube Music";
     if (normalized === "deezer") return "Deezer";
     if (normalized === "soundcloud") return "SoundCloud";

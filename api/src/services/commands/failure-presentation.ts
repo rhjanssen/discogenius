@@ -7,8 +7,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   deezer: "Deezer",
   "youtube-music": "YouTube Music",
   youtube: "YouTube",
-  spotify: "Spotify",
-  "amazon-music": "Amazon Music",
   soundcloud: "SoundCloud",
 };
 

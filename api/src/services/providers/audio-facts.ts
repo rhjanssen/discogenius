@@ -149,26 +149,6 @@ const PROVIDER_TIER_FACTS: Record<string, Record<string, AudioFacts>> = {
     mp3_320: expected({ codec: "mp3", lossless: false, bitrateKbps: 320, ...STEREO }),
     flac: expected({ codec: "flac", container: "flac", ...CD, ...STEREO }),
   },
-  "amazon-music": {
-    standard: expected({ codec: "aac", container: "m4a", lossless: false, bitrateKbps: 256, ...STEREO }),
-    hd: expected({ codec: "flac", container: "flac", ...CD, ...STEREO }),
-    ultra_hd: expected({ codec: "flac", container: "flac", ...HI_RES, ...STEREO }),
-    atmos: expected(DOLBY_ATMOS),
-    // 360 Reality Audio is MPEG-H 3D Audio (ISO/IEC 23008-3), purely
-    // object-based — not MQA, which is an unrelated lossy-in-lossless scheme.
-    "360ra": expected({
-      codec: "mpegh", codecProfile: "3d-audio", lossless: false, sampleRateHz: 48000,
-      immersiveFormat: "sony-360ra", objectAudio: true,
-    }),
-  },
-  spotify: {
-    // Votify can request Vorbis, AAC or FLAC; Vorbis 320 is the representative
-    // stereo stream, and Spotify's newer lossless tier is FLAC at CD.
-    low: expected({ codec: "vorbis", container: "ogg", lossless: false, bitrateKbps: 96, ...STEREO }),
-    normal: expected({ codec: "vorbis", container: "ogg", lossless: false, bitrateKbps: 160, ...STEREO }),
-    high: expected({ codec: "vorbis", container: "ogg", lossless: false, bitrateKbps: 320, ...STEREO }),
-    lossless: expected({ codec: "flac", container: "flac", ...CD, ...STEREO }),
-  },
   "youtube-music": {
     // Google publishes each tier as "AAC or Opus"; yt-dlp prefers Opus wherever
     // it is offered, so Opus is what we expect. Premium is what decides the
@@ -198,14 +178,6 @@ const VARIANT_KEY_TO_TIER: Record<string, Record<string, string>> = {
     "spatial:atmos": "atmos",
   },
   deezer: { "stereo:lossy": "mp3_320", "stereo:lossless": "flac" },
-  "amazon-music": {
-    "stereo:lossy": "standard",
-    "stereo:lossless": "hd",
-    "stereo:hires-lossless": "ultra_hd",
-    "spatial:atmos": "atmos",
-    "spatial:360ra": "360ra",
-  },
-  spotify: { "stereo:lossy": "high", "stereo:lossless": "lossless" },
   // Resolved against the session's entitlement below, not fixed here.
   "youtube-music": { "stereo:lossy": "normal" },
   soundcloud: { "stereo:lossy": "standard" },

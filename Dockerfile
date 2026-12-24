@@ -46,11 +46,6 @@ RUN python3 -m venv /opt/streamrip-venv \
     && /opt/streamrip-venv/bin/pip check \
     && rm -rf /opt/streamrip-venv/lib/python3.13/site-packages/pip* /opt/streamrip-venv/bin/pip*
 
-# Spotify and Amazon remain deliberately exposed as Soon in the UI. Their
-# download backends are hard-disabled, so shipping their large Python runtimes
-# would add pull cost without providing a callable capability. Reintroduce the
-# pinned environments together with the provider enablement work.
-
 # Upstream Apple Music downloader image is currently amd64-only and provides a
 # static Go binary at /usr/local/bin/apple-music-dl. Copying just that binary
 # avoids switching Discogenius' base image away from the Python runtime tiddl

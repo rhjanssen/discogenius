@@ -93,3 +93,33 @@ Compare recording sets across release groups. Keep the smallest set that covers 
 `DownloadMissing` reads acquisition plans for the library it was asked to fill. Files go to that library's root. A provider video is actionable only through an accepted `ProviderVideoMatches` edge onto a canonical `Recordings` row.
 
 Outstanding work is in `docs/TASKS.md`.
+
+## Which version a service delivers
+
+The same recording is often on a service several times: 16-bit on the album,
+24-bit on the single or on a later release. "Rehab" by Amy Winehouse is on TIDAL
+five times under one ISRC, once in hi-res. An album may therefore take a track
+from another release of the same service when MusicBrainz says it is the same
+recording (see "composite" in the acquisition plan).
+
+Measured on 24 December 2026 on a library of 610 followed artists, stereo only:
+
+| Question | Result |
+| --- | --- |
+| Chosen tracks with an ISRC | 240,698 |
+| The same service has that ISRC in a better quality | 2,043 (0.8%) |
+| of which MusicBrainz calls the better one another recording | 1,806 |
+| Chosen tracks of ten artists that are the best any connected service has | 3,814 of 3,971 (96%) |
+| Chosen by place and length while the ISRC names a different version | 66, nearly all one version spelled in two ways |
+
+Decisions:
+
+- **An ISRC alone does not join two recordings.** It names a recording and not a
+  master, and labels reuse it: the mono and the stereo "Pet Sounds" share codes.
+  The 0.8% is the price of never putting the wrong version on an album.
+- **One service per album stays.** Most of the remaining 4% is another service
+  having hi-res. Mixing services inside an album mixes masters and loudness.
+- **"Explicit" is a preference for a version, not a quality.** TIDAL has "Viva la
+  Vida" with the label in CD quality and without it in hi-res, under different
+  ISRCs. Settings > prefer explicit decides. For one ISRC under both labels the
+  preference costs quality on a single track in the whole library.

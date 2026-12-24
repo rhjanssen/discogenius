@@ -507,38 +507,6 @@ test("uses Apple Music release URL relationships as provider identity evidence",
     assert.equal(match.evidence.providerUrlMatched, true);
 });
 
-test("uses Spotify release URL relationships as provider identity evidence", () => {
-    const match = matchProviderAlbumToReleaseGroup({
-        provider: "spotify",
-        providerId: "4aawyAB9vmqN3uQ7FjRGTy",
-        providerUrl: "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
-        title: "Provider Title",
-        releaseDate: "2012-01-01",
-        type: "ALBUM",
-        trackCount: 12,
-        volumeCount: 1,
-    }, [
-        {
-            mbid: "spotify-linked-rg",
-            title: "Different Canonical Title",
-            primaryType: "Album",
-            firstReleaseDate: "2012-01-01",
-            releases: [{
-                mbid: "spotify-linked-release",
-                title: "Different Canonical Title",
-                externalUrls: ["https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy?si=ignored"],
-                trackCount: 12,
-                mediaCount: 1,
-            }],
-        },
-    ]);
-
-    assert.equal(match.status, "verified");
-    assert.equal(match.method, "musicbrainz-release-url");
-    assert.equal(match.releaseMbid, "spotify-linked-release");
-    assert.equal(match.evidence.providerUrlMatched, true);
-});
-
 test("uses MusicBrainz release titles when provider title differs from release group title", () => {
     const match = matchProviderAlbumToReleaseGroup({
         providerId: "57231699",
