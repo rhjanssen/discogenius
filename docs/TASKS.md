@@ -45,7 +45,10 @@ Status: pending | in progress | decided | revisit
 - pending: provider plugin move. `api/src/providers` is a re-export; adapters still live under `services/providers/<id>/`. SoundCloud first if anything moves.
 - pending: Housekeeping progress/cancel if large catalogs block user commands too long.
 - pending: catalog mode-switch UX (optional "refresh monitored now"). Do not implement flush-on-switch.
-- pending: import-list monitor modes (EntireArtist vs SpecificAlbum) and playlist **SYNC**. Decided, not implemented.
+- pending: followed playlists, second step. A switch per playlist to download new tracks by itself, with the choice
+  "whole artist" or "only this track" (decisions §10); hand the playlist to Plex, which does not read `.m3u8` files
+  from a folder (`.ref_tidarr/api/src/services/plex-monitor.ts` waits for the scan first). Playlists of ListenBrainz
+  itself need a user name, so they are not used.
 - pending: artist-wide coverage before edition pick (recording MBID → ISRC → shape). Per-edition set cover is already in `acquisition-plan-optimizer.ts`.
 - pending: Docker image size vs `.ref_lidarr` / `.ref_jellyfin` packaging.
 - revisit: new-release detection cadence vs folding it into the 24h refresh.

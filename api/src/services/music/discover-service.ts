@@ -6,7 +6,7 @@ import type {
   PopularMusicContract,
 } from "../../contracts/discover.js";
 import { getConfigSection } from "../config/config.js";
-import { requestListenBrainz } from "../metadata/listenbrainz.js";
+import { readListenerCounts, requestListenBrainz } from "../metadata/listenbrainz.js";
 import {
   albumCoverLocalUrl,
   imageContainerFromImagesColumn,
@@ -96,7 +96,6 @@ type ListenBrainzAlbum = {
   artist_mbids?: string[] | null;
   caa_id?: number | null;
   caa_release_mbid?: string | null;
-  listen_count?: number | null;
 };
 type ListenBrainzArtist = { artist_mbid?: string | null; artist_name?: string | null };
 
@@ -169,10 +168,15 @@ const freshReleases = cachedList("fresh releases", async () => {
   const { releases = [] } = await readPayload<{ releases?: ListenBrainzAlbum[] }>(
     `/1/explore/fresh-releases/?days=${FRESH_RELEASE_DAYS}&past=true&future=false&sort=release_date`,
   );
-  const heard = (release: ListenBrainzAlbum) => release.listen_count ?? 0;
-  return toCatalogAlbums(releases
-    .filter((release) => release.release_group_primary_type === "Album" || release.release_group_primary_type === "EP")
-    .sort((left, right) => heard(right) - heard(left)));
+  const albums = releases.filter((release) => release.release_group_primary_type === "Album" || release.release_group_primary_type === "EP");
+  // Nobody has played most of these yet; how known the artist is does tell them apart.
+  const listeners = new Map<string, number>();
+  const artists = new Set(albums.flatMap((album) => album.artist_mbids?.[0] ?? []));
+  for await (const counts of readListenerCounts("artist", [...artists])) {
+    for (const { artist_mbid: mbid, total_user_count: count } of counts) if (mbid) listeners.set(mbid, count ?? 0);
+  }
+  const known = (album: ListenBrainzAlbum) => listeners.get(album.artist_mbids?.[0] ?? "") ?? 0;
+  return toCatalogAlbums(albums.sort((left, right) => known(right) - known(left)));
 });
 
 const popularAlbums = cachedList("popular albums", async () => {

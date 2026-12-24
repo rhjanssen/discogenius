@@ -62,19 +62,22 @@ it("puts a switch back when the server refuses the change", async () => {
   await waitFor(() => expect(newArtists).not.toBeChecked());
 });
 
-it("shows what would be deleted before it starts removing unmonitored files", async () => {
-  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: { ...monitoring, recycleBinDays: 0 } });
+it.each([
+  { recycleBinDays: 0, kept: 30 },
+  { recycleBinDays: 7, kept: 7 },
+])("shows what goes before it starts removing unmonitored files, and keeps them $kept days", async ({ recycleBinDays, kept }) => {
+  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: { ...monitoring, recycleBinDays } });
   const preview = { files: 3, bytes: 3 * 1024 * 1024, movedFiles: 1, folderCount: 2, folders: [{ path: "/music/Hits", files: 2, bytes: 2 * 1024 * 1024 }] };
   vi.spyOn(api, "getUnmonitoredFilesPreview").mockResolvedValue(preview);
   const save = vi.spyOn(api, "updateMonitoringConfig").mockResolvedValue({} as never);
   renderSettings("/settings/monitoring");
   fireEvent.click(await screen.findByRole("switch", { name: "Remove unmonitored files" }));
-  expect(await screen.findByText(/3 files in 2 folders would be removed with their covers and lyrics, 3\.0 MB in total\. They are deleted at once/)).toBeInTheDocument();
+  expect(await screen.findByText(new RegExp(`3 files in 2 folders would be removed with their covers and lyrics, 3\\.0 MB in total\\. They stay in the recycle folder for ${kept} days`))).toBeInTheDocument();
   expect(screen.getByText("/music/Hits")).toBeInTheDocument();
   expect(screen.getByText("And 1 more folder.")).toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-  expect(save).toHaveBeenCalledWith({ removeUnmonitoredFiles: true });
+  expect(save).toHaveBeenCalledWith({ removeUnmonitoredFiles: true, recycleBinDays: kept });
 });
 
 it("goes to the list for a category that does not exist", async () => {

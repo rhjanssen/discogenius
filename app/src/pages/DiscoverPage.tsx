@@ -169,7 +169,7 @@ export default function DiscoverPage() {
       ) : null}
       <AlbumRow title="New from your artists" albums={followed.data?.recent} />
       <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} />
-      <AlbumRow title="Fresh releases" description="Released in the last two weeks, most played first." albums={lists?.freshReleases} />
+      <AlbumRow title="Fresh releases" description="Released in the last two weeks, best-known artists first." albums={lists?.freshReleases} />
       <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
       {lists ? <PopularArtists artists={lists.artists} /> : null}
       {isLoading && showSkeleton ? <CardGridSkeleton cards={6} /> : null}

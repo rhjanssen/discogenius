@@ -89,6 +89,15 @@ test("a Tidal auth failure holds its queue while Deezer still starts, in the ori
   }
 });
 
+test("a service without a login holds its downloads instead of failing them", async () => {
+  const { asProviderAuthError } = await import("../providers/provider-auth-error.js");
+  const { getAlbum } = await import("../providers/tidal/tidal.js");
+  const { AppleMusicBackend } = await import("../providers/apple-music/apple-music-backend.js");
+  const failure = (run: Promise<unknown>) => run.then(() => null, (error: unknown) => error);
+  assert.equal(asProviderAuthError("tidal", await failure(getAlbum("1")))?.provider, "tidal");
+  assert.equal(asProviderAuthError("apple-music", await failure(new AppleMusicBackend().preflight()))?.provider, "apple-music");
+});
+
 test("a started download that hits an auth error returns to the queue instead of Failed", async () => {
   const command = dbModule.db.prepare(`
     INSERT INTO commands (name, ref_id, payload, status, attempts, attempt, error)

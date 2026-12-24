@@ -606,7 +606,7 @@ export class AppleMusicBackend implements DownloadBackend {
 
   private async defaultPreflight(_request?: DownloadRequest, options: { signal?: AbortSignal } = {}): Promise<void> {
     if (!this.deps.loadToken()) {
-      throw new Error("Apple Music is not authenticated; cannot download");
+      throw new ProviderAuthError("apple-music", "Apple Music is not authenticated; sign in again");
     }
     const missing = describeAppleDownloaderMissingPrerequisites(await ensureAppleWrapperReadyForDownload({ signal: options.signal }));
     if (missing.length > 0) {
@@ -620,7 +620,7 @@ export class AppleMusicBackend implements DownloadBackend {
   ): Promise<void> {
     const token = this.deps.loadToken();
     if (!token) {
-      throw new Error("Apple Music is not authenticated; cannot download");
+      throw new ProviderAuthError("apple-music", "Apple Music is not authenticated; sign in again");
     }
     // Reuse the established auth — write the downloader's config.yaml from the
     // same tokens our API client uses. The downloader reads config.yaml from its

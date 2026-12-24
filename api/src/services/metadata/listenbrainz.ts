@@ -5,6 +5,7 @@ const LISTENBRAINZ_API = "https://api.listenbrainz.org";
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Their rule: never more than one call per second. Faster clients get blocked. */
 const CALL_INTERVAL_MS = 1_000;
+const MBIDS_PER_REQUEST = 1000;
 
 let nextCallAt = 0;
 
@@ -31,4 +32,16 @@ export async function requestListenBrainz(path: string, body?: unknown): Promise
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   if (!response.headers.get("content-type")?.includes("json")) throw new Error("the answer is a web page, not data");
   return response.json();
+}
+
+type ListenerCount = { artist_mbid?: string; release_group_mbid?: string; total_user_count: number | null };
+
+/** How many people played each artist or album, one batch at a time. */
+export async function* readListenerCounts(kind: "artist" | "release-group", mbids: string[]): AsyncGenerator<ListenerCount[]> {
+  const key = `${kind.replace("-", "_")}_mbids`;
+  for (let start = 0; start < mbids.length; start += MBIDS_PER_REQUEST) {
+    const answer = await requestListenBrainz(`/1/popularity/${kind}`, { [key]: mbids.slice(start, start + MBIDS_PER_REQUEST) });
+    if (!Array.isArray(answer)) throw new Error("the answer is not a list");
+    yield answer as ListenerCount[];
+  }
 }

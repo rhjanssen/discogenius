@@ -6,7 +6,7 @@ const [base, provider, mode = "track"] = process.argv.slice(2);
 const API = `${base}/api/v1`;
 const ALBUM = "bf37b1a0-d94f-4230-b2c7-09b17f9f8a68"; // Bastille – Bad Blood
 const TRACK_TITLE = "Pompeii";
-const SHORT_RELEASE = "cd60efe2-e040-4a67-bcd0-1b875933adde"; // Bastille – Things We Lost in the Fire
+const SHORT_RELEASE = "cd48f6d0-f9d6-4c42-bae8-52445662c8e7"; // Bastille – “&” (Ampersand), Part Two: every service has it
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -40,7 +40,7 @@ async function waitForFiles(listTracks, minutes) {
       (await request(`/track/${track.id}/files`)).items));
     const history = (await request("/queue/history?limit=20")).items;
     if (
-      files.every((items) => items.length > 0)
+      (files.every((items) => items.length > 0) && history.length > 0)
       || history.some((item) => item.status === "failed")
       || Date.now() > deadline
     ) return { files, history };
@@ -87,4 +87,6 @@ for (const item of history) {
 for (const file of files.flat()) console.log(`${provider}: file ${JSON.stringify(describeFile(file))}`);
 const arrived = files.filter((items) => items.length > 0).length;
 console.log(`${provider}: ${arrived} of ${files.length} tracks in the library after ${Math.round((Date.now() - startedAt) / 1000)} s`);
-process.exitCode = arrived === files.length ? 0 : 1;
+const others = history.filter((item) => item.provider !== provider);
+if (others.length > 0) console.log(`${provider}: FAILED, the download came from ${others[0].provider}`);
+process.exitCode = arrived === files.length && others.length === 0 ? 0 : 1;

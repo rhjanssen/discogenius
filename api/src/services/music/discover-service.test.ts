@@ -64,10 +64,10 @@ test("popular music marks what you have, survives a failing list and adds nothin
   const answers: Record<string, unknown> = {
     "/1/explore/fresh-releases/": {
       releases: [
-        { release_group_mbid: "quiet", release_name: "Quiet", artist_credit_name: "A", release_group_primary_type: "Album", listen_count: 1 },
-        { release_group_mbid: "loud", release_name: "Loud", artist_credit_name: "B", release_group_primary_type: "Album", listen_count: 900, caa_id: 5, caa_release_mbid: "rel" },
-        { release_group_mbid: "loud", release_name: "Loud (deluxe)", artist_credit_name: "B", release_group_primary_type: "Album", listen_count: 800 },
-        { release_group_mbid: "a-single", release_name: "Single", artist_credit_name: "B", release_group_primary_type: "Single", listen_count: 999 },
+        { release_group_mbid: "quiet", release_name: "Quiet", artist_credit_name: "A", artist_mbids: ["little-known"], release_group_primary_type: "Album" },
+        { release_group_mbid: "loud", release_name: "Loud", artist_credit_name: "B", artist_mbids: ["famous"], release_group_primary_type: "Album", caa_id: 5, caa_release_mbid: "rel" },
+        { release_group_mbid: "loud", release_name: "Loud (deluxe)", artist_credit_name: "B", artist_mbids: ["famous"], release_group_primary_type: "Album" },
+        { release_group_mbid: "a-single", release_name: "Single", artist_credit_name: "B", artist_mbids: ["famous"], release_group_primary_type: "Single" },
         { release_group_mbid: null, release_name: "No identity", artist_credit_name: "C", release_group_primary_type: "Album" },
       ],
     },
@@ -78,6 +78,7 @@ test("popular music marks what you have, survives a failing list and adds nothin
   mock.method(globalThis, "fetch", async (input: string) => {
     const path = new URL(input).pathname;
     requested.push(path);
+    if (path === "/1/popularity/artist") return Response.json([{ artist_mbid: "little-known", total_user_count: 3 }, { artist_mbid: "famous", total_user_count: 9000 }]);
     return answers[path]
       ? Response.json({ payload: answers[path] })
       : new Response("<!DOCTYPE html>", { headers: { "content-type": "text/html" } });
@@ -88,7 +89,7 @@ test("popular music marks what you have, survives a failing list and adds nothin
   const popular = await getPopularMusic();
   assert.match(warnings.mock.calls.map((call) => call.arguments.join(" ")).join("\n"), /albums could not be loaded: the answer is a web page/);
   warnings.mock.restore();
-  assert.deepEqual(popular.freshReleases?.map(({ mbid }) => mbid), ["loud", "quiet"]);
+  assert.deepEqual(popular.freshReleases?.map(({ mbid }) => mbid), ["loud", "quiet"], "the best-known artist first");
   assert.match(popular.freshReleases?.[0].cover ?? "", /^\/media-cover-proxy\//);
   assert.equal(popular.freshReleases?.[1].cover, null);
   assert.deepEqual(popular.artists?.map(({ mbid, followed }) => [mbid, followed]), [["followed", true], ["paused", false]]);
@@ -96,7 +97,7 @@ test("popular music marks what you have, survives a failing list and adds nothin
 
   answers["/1/stats/sitewide/release-groups"] = { release_groups: [{ release_group_mbid: "hit", release_group_name: "Hit", artist_name: "D" }] };
   assert.deepEqual((await getPopularMusic()).albums?.map(({ mbid }) => mbid), ["hit"]);
-  assert.equal(requested.length, 4, "only the list that is missing is asked for again");
+  assert.equal(requested.length, 5, "only the list that is missing is asked for again");
   assert.deepEqual([count("ArtistMetadata"), count("LibraryArtists"), count("Albums"), count("LibraryAlbums")], before);
 
   updateConfig("metadata", { enable_discovery: false });

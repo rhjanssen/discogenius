@@ -14,6 +14,9 @@ import { UnmonitoredFilesDialog } from "./UnmonitoredFilesDialog";
 
 const useStyles = makeStyles({ days: { width: "96px" } });
 
+/** Files that Discogenius removes by itself can always be brought back, unless you choose otherwise. */
+const KEEP_DAYS_WHEN_REMOVING = 30;
+
 export function MonitoringSettingsSection() {
     const styles = useStyles();
     const { query, qualitySettings, updateQualitySettings } = useUserSettings();
@@ -24,6 +27,7 @@ export function MonitoringSettingsSection() {
         errorTitle: "Couldn't save monitoring settings",
     });
     const config = monitoring.data;
+    const keepDays = config?.recycleBinDays ?? 0;
     const check = useQueuedAction({
         queued: { title: "Check queued", description: "Follow it under Tasks." },
         failed: "Couldn't start the check",
@@ -109,7 +113,7 @@ export function MonitoringSettingsSection() {
                                         aria-label="Days to keep deleted files"
                                         min={0}
                                         max={365}
-                                        value={config?.recycleBinDays ?? 0}
+                                        value={keepDays}
                                         onChange={(_, data) => {
                                             const next = data.value ?? Number(data.displayValue?.trim() || NaN);
                                             if (Number.isInteger(next) && next >= 0 && next <= 365) void monitoring.update({ recycleBinDays: next });
@@ -119,9 +123,11 @@ export function MonitoringSettingsSection() {
                             </SettingsCard>
                             <UnmonitoredFilesDialog
                                 open={unmonitoredFiles !== null}
-                                keepDays={config?.recycleBinDays ?? 0}
+                                keepDays={keepDays || (unmonitoredFiles === "turn-on" ? KEEP_DAYS_WHEN_REMOVING : 0)}
                                 onClose={() => setUnmonitoredFiles(null)}
-                                onTurnOn={unmonitoredFiles === "turn-on" ? () => void monitoring.update({ removeUnmonitoredFiles: true }) : undefined}
+                                onTurnOn={unmonitoredFiles === "turn-on"
+                                    ? () => void monitoring.update({ removeUnmonitoredFiles: true, recycleBinDays: keepDays || KEEP_DAYS_WHEN_REMOVING })
+                                    : undefined}
                             />
                             <StrayFilesDialog open={strayFilesOpen} onClose={() => setStrayFilesOpen(false)} />
                         </SettingsGroup>

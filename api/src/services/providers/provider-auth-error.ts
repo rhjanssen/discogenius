@@ -78,7 +78,7 @@ const AUTH_FAILURE_TEXT = new RegExp(
  * dead, and it throws ProviderAuthError. History rows written before that
  * distinction still count as auth failures so a reconnect retries them.
  */
-const HISTORICAL_AUTH_FAILURE_TEXT = /token has expired/iu;
+const HISTORICAL_AUTH_FAILURE_TEXT = /token has expired|not authenticated/iu;
 
 export function errorIndicatesProviderAuth(error: unknown): boolean {
   if (isAppleTruncatedSegmentError(error)) return false;
