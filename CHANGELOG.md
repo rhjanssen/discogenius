@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [2.38.1] - Unreleased
 
+### Added
+
+- **Mixes from your own library.** Playlists now has a weekly mix, the new music of the last months and a mix for each of your largest genres. A mix takes one popular song of every artist before anyone gets a second one, and changes every Monday. Follow one to play it in your media server.
+
 ### Fixed
 
 - **An artist refreshes when MusicBrainz moves a track you have.** Splitting one disc into two (Peter Gabriel, *o\i*) stopped the whole artist. The file now follows its recording to the new place. When that is not certain, only that edition waits.

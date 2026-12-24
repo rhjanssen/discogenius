@@ -196,7 +196,7 @@ export default function PlaylistPage() {
   return (
     <div className={styles.page}>
       <DetailHeader artwork={<DetailArtwork image={image ? { src: image } : null} fallback={<TextBulletListSquare24Regular />} />}>
-        <Text className={styles.muted}>Playlist on {playlist.providerName}</Text>
+        <Text className={styles.muted}>{playlist.provider === "discogenius" ? "Made by Discogenius from the music you have" : `Playlist on ${playlist.providerName}`}</Text>
         <Title1 as="h1" className={styles.title}>{playlist.title}</Title1>
         <Text className={styles.muted}>
           {[
