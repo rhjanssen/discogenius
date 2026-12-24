@@ -16,6 +16,7 @@ const { db, dbModule } = await openActiveSchemaDb();
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const { DiskScanService } = await import("../services/mediafiles/library-scan.js");
+const { RefreshArtistService } = await import("../services/music/refresh-artist-service.js");
 const { ArtistStatisticsService } = await import("../services/music/artist-statistics-service.js");
 const { CurationService } = await import("../services/music/curation-service.js");
 const { DownloadMissingService } = await import("../services/music/download-missing-service.js");
@@ -25,6 +26,7 @@ const { CommandNames } = await import("../services/commands/command-names.js");
 const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");
 const { catalogProviderRegistry } = await import("../services/catalog/index.js");
 const { listTracks } = await import("../services/music/track-query-service.js");
+const { listVideos } = await import("../services/music/video-query-service.js");
 const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
 const { replayReleases, staleReleaseIds } = await import("../services/music/matcher-replay-service.js");
 const { readLibraryStats } = await import("../services/music/library-stats-reader.js");
@@ -85,10 +87,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
   })),
   { path: "artist statistics", table: "LibraryAlbums", sql: /library_state AS \( SELECT library_group\.release_group_id/,
     why: "library_state groups every LibraryAlbums row before it joins the one artist's scope." },
-  { path: "download missing", table: "LibraryEditions", sql: /FROM LibraryEditions le .*\(\? IS NULL OR am\.mbid = \?\)/,
-    why: "The optional artist filter `(? IS NULL OR am.mbid = ?)` cannot drive an index." },
-  { path: "download missing", table: "LibraryEditions", sql: /FROM SelectedAcquisitionPlans plan .*\? IS NULL OR primary_artist\.mbid/,
-    why: "The same optional artist filter, on every current plan." },
   { path: "queue", table: "commands", sql: /GROUP BY name, status/,
     why: "Queue stats count every command row, history included." },
   { path: "download queue", table: "commands", sql: /FROM commands jq INDEXED BY idx_commands_download_history/,
@@ -105,12 +103,12 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Counts every monitored video." },
   { path: "missing editions", table: "Albums", sql: /FROM Albums album INDEXED BY idx_albums_release_date/,
     why: "Ordered walk over idx_albums_release_date that stops at a full page." },
-  { path: "missing editions", table: "DownloadQueue", sql: /FROM DownloadQueue waiting/, 
-    why: "Fifty rows at most look up whether the edition waits; the queue has no plain index on the edition." },
   ...(["idx_albums_popularity", "idx_albums_release_date"] as const).map((index) => ({
     path: "album list", table: "Albums", sql: new RegExp(`FROM Albums rg INDEXED BY ${index}`),
     why: `Ordered walk over ${index} that stops at a full page.`,
   })),
+  { path: "video list", table: "Recordings", sql: /FROM Recordings recording INDEXED BY idx_recordings_video_/,
+    why: "Ordered walk over the videos that stops at a full page." },
   { path: "album list", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_group/,
     why: "The album ids of the library, read once from an index." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
@@ -151,6 +149,10 @@ async function refreshCatalog(): Promise<void> {
 const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   { path: "start", run: () => dbModule.initDatabase() },
   { path: "refresh", run: refreshCatalog },
+  { path: "search a provider for missing albums", run: () => {
+    const nothing = { id: "tidal", searchReleaseGroup: async () => [] } as never;
+    return RefreshArtistService["searchCanonicalCollaborationOffers"](nothing, "plan-artist", false, undefined, undefined, true);
+  } },
   { path: "scan", run: () => DiskScanService.scan({ artistIds: [artistId], filter: "matched" }) },
   { path: "artist statistics", run: () => ArtistStatisticsService.refreshAsync([artistId]) },
   { path: "tags and credits", run: () => {
@@ -175,6 +177,10 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
       listTracks({ limit: 50, offset: 0, monitored });
       listTracks({ limit: 50, offset: 0, monitored, search: "plan", downloaded: false, libraryFilter: "spatial" });
     }
+  } },
+  { path: "video list", run: () => {
+    for (const sort of ["releaseDate", "name", "popularity", "scannedAt"]) listVideos({ limit: 50, offset: 0, sort, monitored: true });
+    listVideos({ limit: 50, offset: 0, search: "plan", downloaded: true });
   } },
   { path: "unmatched artists", run: () => {
     ProviderArtistIdentityService.countUnmatched();
@@ -288,8 +294,8 @@ function wholeTableSearches(sql: string, plan: string[]): string[] {
   // The foreign-key checks of an insert only run while a violation is open.
   if (/^\s*INSERT/i.test(sql) || /entity_type = 'artist'/.test(sql)) return [];
   return plan.filter((detail) => {
-    const [, target, columns] = /^SEARCH (\w+) USING .*\((library_id|entity_type|match_state)=\?\)/.exec(detail) ?? [];
-    return columns && ["TrackFiles", ...(/\bJOIN\b/i.test(sql) ? ["LibraryAlbums", "LibraryEditions"] : []), "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches"]
+    const [, target, columns] = /^SEARCH (\w+) USING .*\((library_id|entity_type|match_state|file_type|is_video|provider=\? AND entity_type)=\?\)/.exec(detail) ?? [];
+    return columns && ["TrackFiles", ...(/\bJOIN\b/i.test(sql) ? ["LibraryAlbums", "LibraryEditions"] : []), "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches", "Recordings"]
       .includes(realTable(sql, plan, target) ?? "");
   });
 }

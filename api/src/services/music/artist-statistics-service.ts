@@ -214,7 +214,8 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
     scopeByMbid.set(String(row.artist_mbid), list);
   }
 
-  // downloaded videos per artist link (mbid + metadata id)
+  // Downloaded videos per artist link (mbid + metadata id). One OR over both
+  // links reads every video in the catalogue.
   const videoRows = (scopedMbids.length === 0 && scopedMetadataIds.length === 0) ? [] : db.prepare(`
     SELECT recording.artist_mbid AS artist_mbid,
            recording.artist_metadata_id AS artist_metadata_id,
@@ -223,11 +224,13 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
     JOIN TrackFiles tf
       ON tf.file_type = 'video'
      AND (tf.recording_id = recording.id OR tf.canonical_recording_mbid = recording.mbid)
-    WHERE recording.is_video = 1
-      AND (
-        recording.artist_mbid IN (${scopedMbids.length > 0 ? scopedMbids.map(() => "?").join(",") : "NULL"})
-        OR recording.artist_metadata_id IN (${scopedMetadataIds.length > 0 ? scopedMetadataIds.map(() => "?").join(",") : "NULL"})
-      )
+    WHERE recording.id IN (
+      SELECT id FROM Recordings
+      WHERE is_video = 1 AND artist_mbid IN (${scopedMbids.length > 0 ? scopedMbids.map(() => "?").join(",") : "NULL"})
+      UNION
+      SELECT id FROM Recordings
+      WHERE is_video = 1 AND artist_metadata_id IN (${scopedMetadataIds.length > 0 ? scopedMetadataIds.map(() => "?").join(",") : "NULL"})
+    )
     GROUP BY recording.artist_mbid, recording.artist_metadata_id
   `).all(...scopedMbids, ...scopedMetadataIds) as Array<{
     artist_mbid: string | null;

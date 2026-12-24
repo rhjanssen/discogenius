@@ -11,6 +11,7 @@ import { listFileHistory } from "../commands/history-events.js";
 import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
 import { identifiedFiles, isEditionOf } from "../media-servers/identified-files.js";
+import { previewUnmonitoredFiles } from "../mediafiles/unmonitored-file-settlement.js";
 import { db } from "../../database.js";
 
 /**
@@ -38,6 +39,7 @@ export const READ_QUERIES = {
   staleReleases: readStaleReleases,
   identifiedFiles,
   isEditionOf,
+  unmonitoredFiles: () => previewUnmonitoredFiles(),
   unmatchedArtists: () => ({
     unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
     unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),

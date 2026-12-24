@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file.
 - **What counts as the same song.** Checked against sixteen whole discographies, from Bastille to Miles Davis. Two concerts, a take, a vocals-only track, a 2017 remix next to the original and remixes by different people are now different recordings; before, only one of them was kept. A remaster and "original stereo studio mix" are the song itself and are kept once.
 - **Mono and stereo** are two versions of a song when MusicBrainz knows both.
 - **Removing files is stricter than choosing albums.** When the catalogue leaves a doubt, the file stays.
+- **A large library on a hard disk is usable again.** Refreshing an artist asked the database to read every album a service offers, an album page read every music video, the Wanted list read the whole download queue fifty times, and looking for missing downloads read every plan once per artist. Each now starts at the artist or album it is about. On a copy of a library with 1,100 artists an album page went from 1.3 s to 0.02 s and finding the missing albums of an artist from 15 s to 0.1 s, both from memory; from a hard disk the difference is larger.
+- The preview of "Remove unmonitored files" no longer holds up the rest of the app.
 
 ## [2.35.0] - 2026-12-23
 

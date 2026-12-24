@@ -2,7 +2,7 @@ import { CommandTrigger } from "../services/commands/command-trigger.js";
 import { Router } from "express";
 import { isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../database.js";
 import { parseMonitoringConfigUpdate } from "../contracts/config-updates.js";
-import { previewUnmonitoredFiles } from "../services/mediafiles/unmonitored-file-settlement.js";
+import { runRead } from "../services/database/read-workers.js";
 import { getObjectBody, isRequestValidationError } from "../utils/request-validation.js";
 import {
   getMonitoringStatus,
@@ -58,7 +58,7 @@ router.get("/status", (_, res) => {
 // Read-only: what "Remove unmonitored files" would delete now.
 router.get("/prune-preview", async (_, res) => {
   try {
-    res.json(await previewUnmonitoredFiles());
+    res.json(await runRead("unmonitoredFiles"));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

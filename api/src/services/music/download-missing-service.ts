@@ -72,17 +72,9 @@ export class DownloadMissingService {
             JOIN LibraryAlbums library_release_group
               ON library_release_group.library_id = library_release.library_id
              AND library_release_group.release_group_id = release.release_group_id
-            LEFT JOIN ArtistMetadata primary_artist
-              ON primary_artist.id = release_group.artist_metadata_id
             WHERE plan.state = 'current'
               AND library.enabled = 1
-              AND (
-                ? IS NULL
-                OR primary_artist.mbid = COALESCE(
-                  (SELECT mbid FROM ArtistMetadata WHERE id = ? LIMIT 1),
-                  ?
-                )
-              )
+              ${artistId ? "AND release_group.artist_metadata_id IN (SELECT id FROM ArtistMetadata WHERE id = ? OR mbid = ?)" : ""}
               AND EXISTS (
                 SELECT 1
                 FROM AcquisitionPlanTracks plan_track
@@ -101,9 +93,7 @@ export class DownloadMissingService {
             ORDER BY release_group.first_release_date DESC, release_group.title, library.id
             ${Number.isFinite(maxToQueue) ? "LIMIT ?" : ""}
         `).all(
-            artistId ?? null,
-            artistId ?? null,
-            artistId ?? null,
+            ...(artistId ? [artistId, artistId] : []),
             ...(Number.isFinite(maxToQueue) ? [Math.max(Number(maxToQueue) * 5, Number(maxToQueue) + 100)] : []),
         ) as Array<{ id: number }>).map(({ id }) => id);
         for (const [index, planId] of normalizedPlanIds.entries()) {
@@ -185,8 +175,8 @@ export class DownloadMissingService {
             `;
             const videoParams: any[] = [];
             if (artistId) {
-                videosQuery += " AND managed_artist.id = ?";
-                videoParams.push(artistId);
+                videosQuery += " AND managed_artist.id IN (SELECT id FROM ArtistMetadata WHERE id = ? OR mbid = ?)";
+                videoParams.push(artistId, artistId);
             } else {
                 videosQuery += ` AND ${buildLibraryArtistMonitoredExistsSql("managed_artist")}`;
             }
