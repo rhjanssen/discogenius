@@ -28,7 +28,7 @@ it("previews renames for the edition in view", async () => {
   const preview = vi.spyOn(api, "getLibraryRenamePreview").mockResolvedValue({ items: [] });
   fireEvent.click(screen.getByText("Rename files..."));
   expect(await screen.findByRole("dialog", { name: "Preview Album Rename" })).toBeInTheDocument();
-  expect(preview).toHaveBeenCalledWith({ albumId: "42", editionId: 7, limit: 1000 });
+  expect(preview).toHaveBeenCalledWith({ albumId: "42", editionId: 7 });
 });
 
 it("deletes the files of the album in every library, and unmonitors only when asked", async () => {
