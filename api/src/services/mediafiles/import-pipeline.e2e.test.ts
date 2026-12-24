@@ -69,6 +69,7 @@ const FIRST = album("first", "First Album");
 const SECOND = album("second", "Second Album");
 const THIRD = album("third", "Third Album");
 const INTERRUPTED = album("interrupted", "Interrupted Album");
+const DAMAGED = album("damaged", "Damaged Album");
 
 before(async () => {
   for (const dir of [musicRoot, process.env.SPATIAL_PATH!, process.env.VIDEO_PATH!, downloadRoot]) {
@@ -257,6 +258,20 @@ test("an import resumed after a restart ignores the tag copy the killed process 
   fs.writeFileSync(path.join(staging, ".discogenius-tags-12345678-1234-1234-1234-123456789abc.flac"), halfWritten);
   await importAlbum(INTERRUPTED, staging);
   await assertImported(INTERRUPTED);
+});
+
+test("a file that was cut off stays out of the library while the rest of the album is imported", async () => {
+  seed(DAMAGED);
+  const staging = stage(DAMAGED);
+  const [cutOff, ...whole] = DAMAGED.tracks;
+  const file = path.join(staging, `${cutOff.providerTrackId}.flac`);
+  fs.truncateSync(file, Math.floor(fs.statSync(file).size * 0.8));
+
+  await importAlbum(DAMAGED, staging);
+
+  assert.deepEqual(trackFiles(DAMAGED).map((row) => row.canonical_track_mbid), whole.map((track) => track.trackMbid).sort());
+  const incomplete = dbModule.db.prepare("SELECT data FROM history_events WHERE event_type = 'AlbumImportIncomplete'").all();
+  assert.equal(incomplete.length, 1, "History does not say that a track is missing");
 });
 
 test("an import completes while a retag of another album runs", async () => {

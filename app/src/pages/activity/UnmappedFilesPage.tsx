@@ -29,6 +29,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from '@/components/DataGrid';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { MediaTypeBadge } from '@/components/ui/MediaTypeBadge';
+import { QualityBadge } from '@/components/ui/QualityBadge';
 import { EmptyState, ErrorState } from '@/components/ui/ContentState';
 import { DataGridSkeleton } from '@/components/ui/LoadingSkeletons';
 import { cardSecondarySurfaceStyles, cardSurfaceStyles } from '@/theme/materials';
@@ -37,7 +38,7 @@ import { useGlobalEvents } from '@/hooks/useGlobalEvents';
 import { useSelectableCollection } from '@/hooks/useSelectableCollection';
 import { useToast } from '@/hooks/useToast';
 import { api } from '@/services/api';
-import { isSpatialAudioQuality } from '@/utils/spatialAudio';
+import { localFileQualityTooltip } from '@/utils/localQualityTooltip';
 import { mediaCoverProxySrc, renderableArtworkUrl } from '@/utils/artwork';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useActivityStyles } from './activityStyles';
@@ -93,7 +94,8 @@ type DisplayRow = {
     artistLabel: string;
     albumLabel: string;
     trackLabel: string;
-    primaryQuality: string;
+    quality: string | null;
+    properties: string;
     totalSize: number;
     totalDuration: number | null;
     fileKindLabel: string;
@@ -366,29 +368,6 @@ function formatDuration(seconds: number | null | undefined) {
     return `${minutes}:${String(remainder).padStart(2, '0')}`;
 }
 
-function formatBitrate(bitrate: number | null | undefined) {
-    if (!bitrate || bitrate <= 0) return null;
-    return `${Math.round(bitrate / 1000)} kbps`;
-}
-
-
-function formatSampleRateCompact(sampleRate: number | null | undefined) {
-    if (!sampleRate || sampleRate <= 0) return null;
-    return `${(sampleRate / 1000).toFixed(sampleRate % 1000 === 0 ? 0 : 1)}KHZ`;
-}
-
-function normalizeCodecLabel(codec: string | null | undefined) {
-    if (!codec) return null;
-    const normalized = codec.trim().toUpperCase();
-    if (!normalized) return null;
-    if (normalized === 'M4A') return 'AAC';
-    return normalized;
-}
-
-function normalizeQualityText(value: string) {
-    return value.trim().replace(/\s+/g, ' ').toUpperCase();
-}
-
 function splitFilePath(input: string) {
     const parts = input.split(/[\\/]+/).filter(Boolean);
     const fileName = parts.pop() || input;
@@ -461,51 +440,12 @@ function getFileKind(file: UnmappedFile): 'Video' | 'Track' {
         : 'Track';
 }
 
-function buildPrimaryQualityLabel(files: UnmappedFile[]) {
-    const firstWithAudioQuality = files.find((file) => file.audio_quality?.trim());
-    const codec = normalizeCodecLabel(mostCommonNonEmpty(files.map((file) => file.codec)));
-    const bitrate = files.map((file) => Number(file.bitrate || 0)).find((value) => value > 0) || null;
-    const sampleRate = files.map((file) => Number(file.sample_rate || 0)).find((value) => value > 0) || null;
-    const bitDepth = files.map((file) => Number(file.bit_depth || 0)).find((value) => value > 0) || null;
-    const channels = files.map((file) => Number(file.channels || 0)).find((value) => value > 0) || null;
-    const qualityText = firstWithAudioQuality?.audio_quality?.trim() || '';
-    const normalizedQualityText = qualityText ? normalizeQualityText(qualityText) : '';
-    const isSpatial = isSpatialAudioQuality(normalizedQualityText) || (channels !== null && channels > 2) || codec === 'EAC3';
-
-    if (isSpatial) {
-        const bitrateLabel = formatBitrate(bitrate);
-        const base = [bitrateLabel, codec || 'EAC3'].filter(Boolean).join(' ');
-        return base ? `${base} (spatial audio)` : 'SPATIAL AUDIO';
-    }
-
-    if (normalizedQualityText && !['LOSSLESS', 'HIRES_LOSSLESS', 'DOLBY_ATMOS', 'HIGH', 'NORMAL', 'LOW'].includes(normalizedQualityText)) {
-        return normalizedQualityText;
-    }
-
-    if (bitDepth && sampleRate) {
-        return [
-            `${bitDepth}-BIT`,
-            formatSampleRateCompact(sampleRate),
-            codec,
-        ].filter(Boolean).join(' ');
-    }
-
-    if (bitrate || normalizedQualityText === 'HIGH' || normalizedQualityText === 'NORMAL' || normalizedQualityText === 'LOW') {
-        const fallbackBitrate = bitrate
-            ? formatBitrate(bitrate)
-            : normalizedQualityText === 'HIGH'
-                ? '320 kbps'
-                : normalizedQualityText === 'NORMAL'
-                    ? '160 kbps'
-                    : '96 kbps';
-        return [fallbackBitrate, codec || 'AAC'].filter(Boolean).join(' ');
-    }
-
-    if (codec) {
-        return codec;
-    }
-
-    return normalizedQualityText || 'Unknown quality';
+/** The properties most files of the row share, as the rest of the app describes a library file. */
+function describeFiles(files: UnmappedFile[]): { quality: string | null; properties: string } {
+    const audio = getFileKind(files[0]) === 'Track';
+    const quality = audio ? mostCommonNonEmpty(files.map((file) => file.audio_quality)) : null;
+    const measured = files.find((file) => file.codec && (!quality || file.audio_quality === quality));
+    return { quality, properties: measured ? localFileQualityTooltip({ ...measured, quality }) : 'Unknown' };
 }
 
 function createDisplayRow(files: UnmappedFile[], kind: DisplayRowKind, candidatesMap?: Record<number, any>): DisplayRow {
@@ -520,7 +460,7 @@ function createDisplayRow(files: UnmappedFile[], kind: DisplayRowKind, candidate
     const totalSize = orderedFiles.reduce((sum, file) => sum + Number(file.file_size || 0), 0);
     const durationValues = orderedFiles.map((file) => Number(file.duration || 0)).filter((value) => value > 0);
     const totalDuration = durationValues.length > 0 ? durationValues.reduce((sum, value) => sum + value, 0) : null;
-    const primaryQuality = buildPrimaryQualityLabel(orderedFiles);
+    const { quality, properties } = describeFiles(orderedFiles);
     const countLabel = orderedFiles.length === 1 ? getFileKind(anchorFile) : `${orderedFiles.length} files`;
     const groupTitle = relativeDirectory.split('/').filter(Boolean).pop() || fileName;
     const title = kind === 'group' ? (albumLabel !== 'Unknown album' ? albumLabel : groupTitle) : fileName;
@@ -547,7 +487,8 @@ function createDisplayRow(files: UnmappedFile[], kind: DisplayRowKind, candidate
         artistLabel,
         albumLabel,
         trackLabel,
-        primaryQuality,
+        quality,
+        properties,
         totalSize,
         totalDuration,
         fileKindLabel: countLabel,
@@ -559,8 +500,8 @@ function createDisplayRow(files: UnmappedFile[], kind: DisplayRowKind, candidate
             detected_artist: artistLabel.toLowerCase(),
             detected_album: albumLabel.toLowerCase(),
             detected_track: trackLabel.toLowerCase(),
-            audio_quality: primaryQuality.toLowerCase(),
-            codec: normalizeCodecLabel(anchorFile.codec)?.toLowerCase() || '',
+            audio_quality: properties.toLowerCase(),
+            codec: anchorFile.codec?.toLowerCase() || '',
             file_size: totalSize,
             duration: totalDuration || 0,
             reason: rejectionReasons.join(' ').toLowerCase(),
@@ -894,9 +835,15 @@ const UnmappedFiles = () => {
             className: styles.wrappingCell,
             render: (row) => (
                 <div className={styles.qualityInfo}>
+                    {row.quality ? (
+                        <div className={styles.qualityLine}>
+                            <Text className={styles.qualityLabel}>Quality</Text>
+                            <span><QualityBadge quality={row.quality} size="small" showTooltip={false} /></span>
+                        </div>
+                    ) : null}
                     <div className={styles.qualityLine}>
-                        <Text className={styles.qualityLabel}>Quality</Text>
-                        <Text className={styles.qualityValue} title={row.primaryQuality}>{row.primaryQuality}</Text>
+                        <Text className={styles.qualityLabel}>Format</Text>
+                        <Text className={styles.qualityValue}>{row.properties}</Text>
                     </div>
                     <div className={styles.qualityLine}>
                         <Text className={styles.qualityLabel}>Size</Text>

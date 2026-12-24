@@ -222,7 +222,9 @@ With `quality.lossless_storage = "flac"` (Settings → Audio quality → Advance
 default on), stereo 16/24-bit ALAC, WAV, AIFF, WavPack and APE become FLAC.
 Download imports convert in the workspace, manual imports right after the
 import, and the daily *Store Lossless as FLAC* task (`ConvertLossless`)
-converts library files. ffmpeg decodes to raw PCM, which feeds
+converts library files. ffmpeg decodes to raw PCM and stops at the first packet
+it cannot read (an ALAC source is then repaired in a copy with `alacfix` and
+tried once more), which feeds
 `flac -8 --verify`, and Node hashes the same PCM. The file is replaced only
 when the FLAC STREAMINFO MD5 equals that hash. The FLAC stays in the same
 folder under the same stem. TagLib then copies every tag, the embedded lyrics

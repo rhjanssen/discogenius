@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { writePcmWav } from "../../test-support/pcm-wav.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-orphan-cleanup-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
@@ -79,6 +80,42 @@ test("routine artist scan records unknown music in a plain-name sibling for revi
     Config.getMusicPath = musicPath;
     Config.getFilteringConfig = filtering;
     db.prepare("DELETE FROM UnmappedFiles WHERE file_path LIKE ?").run(root + "%");
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a scan names a file without tags after its file name, says what it cannot play, and removes an empty one", async () => {
+  seedCanonicalArtistGraph();
+  const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'").get() as { id: number };
+  const root = fs.mkdtempSync(path.join(tempDir, "untagged-scan-"));
+  const folder = path.join(root, "Canonical Artist", "Unidentified Album");
+  fs.mkdirSync(folder, { recursive: true });
+  const untagged = path.join(folder, "08 - Teach Me Tonight.wav");
+  writePcmWav(untagged);
+  const broken = path.join(folder, "09 - Half a File.flac");
+  fs.writeFileSync(broken, "fLaC and nothing after it");
+  const empty = path.join(folder, "11 - Rattler.flac");
+  fs.writeFileSync(empty, "");
+  const yesterday = new Date(Date.now() - 86_400_000);
+  fs.utimesSync(empty, yesterday, yesterday);
+  const beingWritten = path.join(folder, "12 - Arriving.flac");
+  fs.writeFileSync(beingWritten, "");
+  const musicPath = Config.getMusicPath;
+  const filtering = Config.getFilteringConfig;
+  Config.getMusicPath = () => root;
+  Config.getFilteringConfig = () => ({ ...filtering(), include_videos: false, include_spatial: false });
+  try {
+    await (DiskScanService as any).indexNewFiles(String(artist.id), { promoteOnMatch: false });
+    const rows = db.prepare(`SELECT filename, detected_track, audio_quality, codec, reason FROM UnmappedFiles
+      WHERE file_path LIKE ? ORDER BY filename`).all(root + "%");
+    assert.deepEqual(rows, [
+      { filename: "08 - Teach Me Tonight.wav", detected_track: "Teach Me Tonight", audio_quality: "LOSSLESS", codec: "PCM", reason: "No matching release found in catalog" },
+      { filename: "09 - Half a File.flac", detected_track: "Half a File", audio_quality: null, codec: null, reason: "This file is damaged and cannot be played" },
+    ]);
+    assert.deepEqual(fs.readdirSync(folder), ["08 - Teach Me Tonight.wav", "09 - Half a File.flac", "12 - Arriving.flac"]);
+  } finally {
+    Config.getMusicPath = musicPath;
+    Config.getFilteringConfig = filtering;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -188,27 +225,6 @@ function insertMissingTrackFile(
     "flac",
     "track",
   );
-}
-
-function writePcmWav(filePath: string): void {
-  const sampleRate = 44_100;
-  const channels = 2;
-  const bitsPerSample = 16;
-  const dataSize = sampleRate * channels * (bitsPerSample / 8);
-  const wav = Buffer.alloc(44 + dataSize);
-  wav.write("RIFF", 0);
-  wav.writeUInt32LE(36 + dataSize, 4);
-  wav.write("WAVEfmt ", 8);
-  wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(channels, 22);
-  wav.writeUInt32LE(sampleRate, 24);
-  wav.writeUInt32LE(sampleRate * channels * (bitsPerSample / 8), 28);
-  wav.writeUInt16LE(channels * (bitsPerSample / 8), 32);
-  wav.writeUInt16LE(bitsPerSample, 34);
-  wav.write("data", 36);
-  wav.writeUInt32LE(dataSize, 40);
-  fs.writeFileSync(filePath, wav);
 }
 
 test("audio-fact backfill waits for the writer gate and does not count unchanged unknown quality", async () => {

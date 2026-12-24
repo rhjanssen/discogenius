@@ -5,6 +5,7 @@ import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parseFile } from "music-metadata";
 import { getConfigSection } from "../config/config.js";
+import { repairAlacPackets } from "./audio-damage.js";
 import { resolveFfmpegBinary, resolveFfprobeBinary } from "./audioUtils.js";
 import { backgroundCommand } from "./file-pass-pool.js";
 import { readFlacStreamInfo } from "./flac-stream-info.js";
@@ -25,6 +26,11 @@ export interface CarriedReplayGain {
   trackPeak: number | null;
   albumGain: number | null;
   albumPeak: number | null;
+}
+
+interface EncodeOptions {
+  isCancelled?: () => boolean;
+  lowPriority?: boolean;
 }
 
 export interface EncodedFlac {
@@ -104,17 +110,38 @@ function waitForExit(child: ReturnType<typeof spawn>, label: string, stderr: () 
  * decodes every frame back and compares), and hash the same PCM in-process.
  * The FLAC STREAMINFO MD5 must equal that hash, so the output holds exactly the
  * samples the source decodes to. Then tags, lyrics and pictures are copied
- * from the source; the caller's retag rewrites Discogenius' own tags.
+ * from the source; the caller's retag rewrites Discogenius' own tags. An ALAC
+ * source that does not decode is repaired in a copy first.
  */
 export async function encodeLosslessAsFlac(
   inputPath: string,
   stream: LosslessStream,
-  options: { isCancelled?: () => boolean; lowPriority?: boolean } = {},
+  options: EncodeOptions = {},
+): Promise<EncodedFlac> {
+  try {
+    return await encodeDecodableAsFlac(inputPath, stream, options);
+  } catch (error) {
+    if (stream.codec !== "alac" || options.isCancelled?.()) throw error;
+    const repairedPath = mediaRewritePath(inputPath);
+    try {
+      if (!await repairAlacPackets(inputPath, repairedPath)) throw error;
+      return await encodeDecodableAsFlac(repairedPath, stream, options);
+    } finally {
+      fs.rmSync(repairedPath, { force: true });
+    }
+  }
+}
+
+async function encodeDecodableAsFlac(
+  inputPath: string,
+  stream: LosslessStream,
+  options: EncodeOptions,
 ): Promise<EncodedFlac> {
   const temporaryPath = `${mediaRewritePath(inputPath).slice(0, -path.extname(inputPath).length)}.flac`;
   const pcm = stream.bitsPerSample === 24 ? "s24le" : "s16le";
   const ffmpegArgs = [
-    "-nostdin", "-hide_banner", "-loglevel", "error",
+    // Without -xerror ffmpeg leaves out packets it cannot decode and still reports success.
+    "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
     ...(options.lowPriority ? ["-threads", "1"] : []),
     "-i", inputPath,
     "-map", "0:a:0", "-map_metadata", "-1",

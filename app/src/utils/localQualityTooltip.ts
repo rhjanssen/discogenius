@@ -159,10 +159,8 @@ function describeLocalFileQuality(file: LocalFileQualityProps | null | undefined
   const sampleRate = formatSampleRateLabel(file?.sample_rate);
   const bitDepth = formatBitDepthLabel(file?.bit_depth);
   const channels = formatChannelsLabel(file?.channels);
-  const channelCount = Number(file?.channels);
-  const isSpatial = isSpatialAudioQuality(normalized)
-    || (Number.isFinite(channelCount) && channelCount > 2)
-    || /EAC3|EC3|TRUEHD|ATMOS/i.test(String(file?.codec || ""));
+  const isAtmos = normalized.includes("ATMOS");
+  const isSpatial = isSpatialAudioQuality(normalized) || Number(file?.channels) > 2;
 
   if (isVideoResolutionQuality(normalized)) {
     const base = localVideoResolutionDescription(quality);
@@ -177,10 +175,10 @@ function describeLocalFileQuality(file: LocalFileQualityProps | null | undefined
   }
 
   if (isSpatial) {
-    const codecWithChannels = [codec || "Dolby Digital Plus", channels && channels !== "Stereo" ? channels : null]
+    const codecWithChannels = [codec || (isAtmos ? "Dolby Digital Plus" : null), channels && channels !== "Stereo" ? channels : null]
       .filter(Boolean)
       .join(" ");
-    const head = `${codecWithChannels} + Dolby Atmos`;
+    const head = isAtmos ? `${codecWithChannels} + Dolby Atmos` : codecWithChannels || "Spatial audio";
     return bitrate ? `${head} · ${bitrate}` : head;
   }
 

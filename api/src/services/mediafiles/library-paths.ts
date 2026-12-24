@@ -160,7 +160,8 @@ export function isMissingLibraryFile(options: {
   filePath: string; libraryRoot: string; relativePath?: string | null;
 }): boolean {
   const file = resolveStoredLibraryPath(options);
-  try { fs.lstatSync(file); return false; }
+  // An empty file holds no music: it counts as missing, so the track is wanted again.
+  try { return fs.lstatSync(file).size === 0; }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   const root = resolveLibraryRootPath(options.libraryRoot, file);
   try {

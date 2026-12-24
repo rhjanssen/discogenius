@@ -642,6 +642,34 @@ test("manual import replaces the album's existing file for the same recording an
   }
 });
 
+test("a damaged file never replaces the file the library has, not even when forced", async () => {
+  fixture();
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const goodPath = path.join(tempDir, "good-copy.flac");
+  const damagedPath = path.join(tempDir, "damaged-copy.flac");
+  fs.writeFileSync(goodPath, "good");
+  fs.writeFileSync(damagedPath, "fLaC and nothing after it");
+  try {
+    db.prepare("UPDATE UnmappedFiles SET file_path = ? WHERE id = 1").run(damagedPath);
+    db.prepare(`
+      INSERT INTO TrackFiles (id, artist_metadata_id, library_root, file_type, library_id, release_group_id, album_edition_id, track_id, recording_id,
+        file_path, relative_path, filename, extension, file_class)
+      VALUES (5, 1, '/library/stereo', 'track', 1, 1, 10, 1000, 100, ?, 'good-copy.flac', 'good-copy.flac', 'flac', 'audio')
+    `).run(goodPath);
+    const service = new CanonicalManualImportService(db, async () => { throw new Error("nothing is left to import"); });
+    const summary = await service.import({ libraryId: 1, editionId: 10, force: true, mappings: [{ unmappedFileId: 1, trackId: 1000 }] });
+    assert.equal(summary.imported, 0);
+    assert.deepEqual(db.prepare("SELECT reason FROM UnmappedFiles WHERE id = 1").get(), { reason: "This file is damaged and cannot be played" });
+    assert.ok(db.prepare("SELECT 1 FROM TrackFiles WHERE id = 5").get());
+    assert.equal(fs.existsSync(goodPath), true);
+  } finally {
+    fs.rmSync(goodPath, { force: true });
+    fs.rmSync(damagedPath, { force: true });
+    resetActiveSchemaRows(db, ["UnmappedFiles", "Libraries", "MetadataProfiles", "quality_profiles"]);
+  }
+});
+
 test("a failed manual import leaves the replaced file in Unmapped, on disk", async () => {
   fixture();
   const fs = await import("node:fs");

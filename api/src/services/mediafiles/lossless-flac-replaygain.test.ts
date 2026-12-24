@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -18,6 +19,7 @@ const { db, dbModule } = await openActiveSchemaDb();
 const config = await import("../config/config.js");
 const conversion = await import("./lossless-library-conversion.js");
 const encoder = await import("./lossless-flac-encoder.js");
+const { ensurePlayableAudio } = await import("./audio-damage.js");
 const replayGain = await import("./replaygain-backfill.js");
 const report = await import("./flac-compression-report.js");
 const pool = await import("./file-pass-pool.js");
@@ -33,6 +35,9 @@ function hasTool(name: string): boolean {
   } catch {
     return false;
   }
+}
+function hasAlacfix(): boolean {
+  return spawnSync(process.env.ALACFIX_PATH || "alacfix").error === undefined;
 }
 // The Docker image ships both; a runner without them skips these tests.
 const needsFlac = hasTool("flac") ? {} : { skip: "flac (libFLAC) is not installed" };
@@ -334,6 +339,70 @@ test("an earlier FLAC with the same audio is adopted; a different one is never o
   assert.equal(outcome.status, "converted");
   assert.equal(fs.existsSync(source), false);
   assert.equal(fs.readdirSync(path.dirname(target)).filter((name) => name.startsWith(".discogenius-")).length, 0);
+});
+
+/** Loud noise as ALAC, with the end marker of some packets overwritten the way Apple serves them. */
+function alacWithoutEndMarkers(file: string): { pcm: string; packets: number } {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const noise = `${file}.pcm`;
+  fs.writeFileSync(noise, randomBytes(3 * 44_100 * 4));
+  ffmpeg(["-f", "s16le", "-ar", "44100", "-ac", "2", "-i", noise, "-c:a", "alac", "-sample_fmt", "s16p", file]);
+  fs.rmSync(noise);
+  const pcm = pcmMd5(file, 16);
+  // Noise does not compress, so a packet holds plain samples and its marker sits right behind them.
+  const markerBit = 23 + 4096 * 2 * 16;
+  const packets = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_packets", "-show_entries", "packet=pos,size", "-of", "json", file]).toString())
+    .packets.filter((packet: { size: string }) => Number(packet.size) === Math.ceil((markerBit + 3) / 8)).slice(0, 5);
+  const bytes = fs.readFileSync(file);
+  for (const packet of packets) {
+    for (const [offset, bit] of [0, 0, 1].entries()) {
+      const at = markerBit + offset;
+      const mask = 0x80 >> (at % 8);
+      const index = Number(packet.pos) + Math.floor(at / 8);
+      bytes[index] = bit ? bytes[index] | mask : bytes[index] & ~mask;
+    }
+  }
+  fs.writeFileSync(file, bytes);
+  return { pcm, packets: packets.length };
+}
+
+test("an ALAC file ffmpeg skips packets of is never stored as a shorter FLAC", needsFlac, async () => {
+  const file = path.join(process.env.DOWNLOAD_PATH!, "job-markers", "1.m4a");
+  assert.equal(alacWithoutEndMarkers(file).packets, 5);
+  const previous = process.env.ALACFIX_PATH;
+  process.env.ALACFIX_PATH = path.join(tempDir, "not-installed");
+  try {
+    await assert.rejects(encoder.repackStagedLosslessAsFlac(file), /decode failed/);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["1.m4a"]);
+  } finally {
+    if (previous === undefined) delete process.env.ALACFIX_PATH; else process.env.ALACFIX_PATH = previous;
+  }
+});
+
+test("missing ALAC end markers are repaired: every sample reaches the FLAC", hasTool("flac") && hasAlacfix() ? {} : {
+  skip: "flac or alacfix is not installed",
+}, async () => {
+  const file = path.join(process.env.DOWNLOAD_PATH!, "job-markers", "2.m4a");
+  const { pcm } = alacWithoutEndMarkers(file);
+  assert.notEqual(pcmMd5(file, 16), pcm);
+  const checked = path.join(path.dirname(file), "3.m4a");
+  fs.copyFileSync(file, checked);
+
+  assert.equal(await ensurePlayableAudio(checked), null);
+  assert.equal(pcmMd5(checked, 16), pcm);
+
+  const result = await encoder.repackStagedLosslessAsFlac(file);
+  assert.equal(pcmMd5(result!.outputPath, 16), pcm);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith(".")), []);
+});
+
+test("an MP3 with stray bytes plays, a text file does not", needsFlac, async () => {
+  const mp3 = path.join(process.env.DOWNLOAD_PATH!, "old.mp3");
+  ffmpeg(["-f", "lavfi", "-i", "sine=d=3", "-c:a", "libmp3lame", mp3]);
+  fs.appendFileSync(mp3, randomBytes(3000));
+  assert.equal(await ensurePlayableAudio(mp3), null);
+  fs.writeFileSync(mp3, "404: not found");
+  assert.notEqual(await ensurePlayableAudio(mp3), null);
 });
 
 test("a failed FLAC encoder does not leave the decoder running", {
