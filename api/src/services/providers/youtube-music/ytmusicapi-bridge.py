@@ -122,16 +122,11 @@ def get_artist_albums(api: YTMusic, artist_id: str) -> list[dict[str, Any]]:
     seen: set[str] = set()
     for key in ("albums", "singles"):
         section = artist.get(key) if isinstance(artist, dict) else None
-        items = section_results(section)
-        if isinstance(section, dict) and section.get("params"):
-            try:
-                expanded = api.get_artist_albums(artist_id, section["params"])
-                if isinstance(expanded, list):
-                    items = [item for item in expanded if isinstance(item, dict)]
-            except Exception:
-                # The compact artist response is still useful when YouTube
-                # changes or withholds the continuation parameters.
-                pass
+        if isinstance(section, dict) and section.get("browseId") and section.get("params"):
+            items = section_results(api.get_artist_albums(section["browseId"], section["params"], limit=None))
+        else:
+            # The artist page itself previews ten at most and links the full list.
+            items = section_results(section)
         for item in items:
             identity = str(item.get("browseId") or item.get("playlistId") or item.get("title") or "")
             if identity and identity not in seen:
@@ -348,7 +343,6 @@ def get_artist_videos(api: YTMusic, artist_id: str) -> list[dict[str, Any]]:
         playlist_id = str(section["browseId"]).removeprefix("VL")
         videos = section_results(api.get_playlist(playlist_id, limit=None).get("tracks"))
     else:
-        # The artist page itself previews ten at most and links the full list.
         videos = section_results(section)
     return enrich_videos(api, videos)
 
