@@ -1,10 +1,23 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 
 const LISTENBRAINZ_API = "https://api.listenbrainz.org";
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Their rule: never more than one call per second. Faster clients get blocked. */
+const CALL_INTERVAL_MS = 1_000;
+
+let nextCallAt = 0;
+
+async function waitForTurn(): Promise<void> {
+  const now = Date.now();
+  const turn = Math.max(now, nextCallAt);
+  nextCallAt = turn + CALL_INTERVAL_MS;
+  await wait(turn - now);
+}
 
 /** Ask the public ListenBrainz API; with a body the request is a POST. */
 export async function requestListenBrainz(path: string, body?: unknown): Promise<unknown> {
+  await waitForTurn();
   const response = await fetch(`${LISTENBRAINZ_API}${path}`, {
     method: body ? "POST" : "GET",
     headers: {
