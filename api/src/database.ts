@@ -531,6 +531,7 @@ const RETIRED_INDEXES = [
   "idx_commands_status", "idx_commands_name", "idx_commands_priority",
   "idx_commands_status_priority", "idx_commands_queue_order", "idx_commands_worker_id",
   "idx_download_queue_command_id", "idx_provider_items_entity_title",
+  "idx_recordings_artist_mbid",
 ];
 
 /**
@@ -546,6 +547,8 @@ function ensureLibraryLookupIndexes(): void {
       ON TrackFiles(recording_id, id) WHERE file_type = 'video';
     CREATE INDEX IF NOT EXISTS idx_track_files_root_labels
       ON TrackFiles(id) WHERE library_root IN ('music', 'spatial', 'videos');
+    CREATE INDEX IF NOT EXISTS idx_recordings_artist_title
+      ON Recordings(artist_mbid, is_video, title COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_library_artists_path
       ON LibraryArtists(path, library_id);
     CREATE INDEX IF NOT EXISTS idx_library_artists_path_folded

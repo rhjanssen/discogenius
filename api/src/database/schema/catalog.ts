@@ -753,7 +753,7 @@ export function createCatalogSchema(db: Database.Database): void {
   // without these the planner full-scans Recordings per artist, which turned
   // /api/stats into a ~38s synchronous event-loop stall (cascading into
   // app-wide "request timed out" errors). Indexed, that path drops to ~1s.
-  db.exec("CREATE INDEX idx_recordings_artist_mbid ON Recordings(artist_mbid, is_video)");
+  db.exec("CREATE INDEX idx_recordings_artist_title ON Recordings(artist_mbid, is_video, title COLLATE NOCASE)");
   db.exec("CREATE INDEX idx_recordings_artist_metadata ON Recordings(artist_metadata_id, is_video)");
   db.exec("CREATE UNIQUE INDEX idx_recordings_youtube_video_id ON Recordings(youtube_video_id) WHERE is_video = 1 AND youtube_video_id IS NOT NULL");
   db.exec("CREATE INDEX idx_recordings_video ON Recordings(is_video) WHERE is_video = 1");

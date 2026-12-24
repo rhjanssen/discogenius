@@ -365,6 +365,7 @@ export class LibraryCurationService {
         libraryId: input.libraryId,
         editionId,
         providerPriority: input.providerPriority,
+        fillHoles: false,
       });
       result.set(editionId, {
         viable: evaluated.viable,
@@ -391,6 +392,7 @@ export class LibraryCurationService {
         libraryId: input.libraryId,
         editionId,
         providerPriority: input.providerPriority,
+        fillHoles: false,
       });
       result.set(editionId, {
         viable: evaluated.viable,
