@@ -12,7 +12,8 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
-- **The queue shows what a download brings in.** An album that Apple Music has in stereo and in Dolby Atmos had the stereo label, also when it was the Atmos version for your spatial library. It looked as if the same album was in the queue twice.
+- **The queue shows what a download brings in.** An album that Apple Music has in stereo and in Dolby Atmos had the stereo label, also when it was the Atmos version for your spatial library. It looked as if the same album was in the queue twice. It now also says which edition it is, and an album keeps its label when curation picks another source while it waits.
+- **YouTube Music with a Premium account** has the label "Normal" under Streaming services instead of "Low": it delivers 256 kbps.
 - **Refreshing all artists yourself refreshes all artists.** The task skipped every artist it had looked at in the past days, without saying so. Your own request now always goes through, as in Lidarr; the daily check still only takes the artists that are due.
 - **YouTube Music: all albums of an artist.** Discogenius saw at most ten albums and ten singles of each artist, and searched for the rest by title. It now reads the whole list: 97 releases instead of 48 for Bastille. An artist with a hashtag in the biography no longer fails.
 

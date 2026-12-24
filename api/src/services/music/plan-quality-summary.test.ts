@@ -111,7 +111,7 @@ function histogram(planId: number): Record<string, number> {
 
 function reset(): void {
   resetActiveSchemaRows(db, [
-    "AcquisitionPlanTracks", "AcquisitionPlanSources", "AcquisitionPlans",
+    "DownloadQueue", "AcquisitionPlanTracks", "AcquisitionPlanSources", "AcquisitionPlans",
     "ProviderTrackMatches", "ProviderEditionMatches", "ProviderItemAudioVariants",
     "ProviderItems", "Tracks", "Recordings", "AlbumEditions", "Albums",
     "ArtistMetadata", "Libraries", "MetadataProfiles",
@@ -187,6 +187,27 @@ test("a queued Atmos album shows Atmos when the service has the album in stereo 
     (await DownloadQueueQueryService.getQueueAsync({ limit: 10 })).items.map((item) => item.quality),
     ["DOLBY_ATMOS"],
   );
+});
+
+test("a waiting album is shown as its edition and its present plan, also when curation replaced the plan", async () => {
+  const { DownloadQueueQueryService } = await import("../download/download-queue-query-service.js");
+  reset();
+  seedPlan(1, ["spatial"], "atmos");
+  db.exec(`
+    UPDATE AlbumEditions SET title = 'Quality Album', disambiguation = 'deluxe edition' WHERE id = 101;
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version, preferred_plan_key)
+      VALUES (1, 101, 'auto', 1, 'plan-1');
+    INSERT INTO DownloadQueue (
+      ref_key, media_kind, command_name, plan_id, library_id, edition_id, provider, provider_id,
+      album_id, title, artist, slot, payload, queue_order
+    ) VALUES ('album:rg-quality:spatial', 'album', 'DownloadAlbum', 77, 1, 101, 'tidal', 'tidal-album-1',
+      'rg-quality', 'Quality Album', 'Quality Artist', 'spatial', '{"acquisitionPlanId":77}', 0);
+  `);
+
+  const [item] = (await DownloadQueueQueryService.getQueueAsync({ limit: 20 })).items;
+  assert.equal(item.title, "Quality Album (deluxe edition)");
+  assert.equal(item.quality, "DOLBY_ATMOS");
+  assert.equal(item.plan_id, 1);
 });
 
 test("a stereo plan is unaffected by an unrelated spatial variant on the same provider item", () => {

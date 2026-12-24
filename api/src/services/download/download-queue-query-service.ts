@@ -1,9 +1,12 @@
 import { presentFailure } from "../commands/failure-presentation.js";
 import { db } from "../../database.js";
 import {
+  attachStartedCommandPayloads,
   readQueuePage,
+  WAIT_QUEUE_LIST_SQL,
   type QueuePageQuery,
   type QueuePageRawResult,
+  type WaitQueueJoinedRow,
 } from "./download-queue-reader.js";
 import { planHeadlineQualitySql, variantDisplayQualitySql, variantTierRankSql } from "../../utils/display-quality-sql.js";
 import type {
@@ -594,36 +597,6 @@ function resolveQueueItemTracks(
   return undefined;
 }
 
-type WaitQueueJoinedRow = {
-  id: number;
-  ref_key: string;
-  media_kind: string;
-  command_name: string;
-  plan_id: number | null;
-  edition_id: number | null;
-  provider: string | null;
-  provider_id: string | null;
-  artist_id: string | null;
-  album_id: string | null;
-  title: string | null;
-  artist: string | null;
-  cover: string | null;
-  quality: string | null;
-  slot: string | null;
-  wait_payload: unknown;
-  queue_order: number;
-  command_id: number | null;
-  created_at: string;
-  updated_at: string;
-  command_status: string | null;
-  command_payload?: unknown;
-  command_progress: number | null;
-  command_error: string | null;
-  started_at: string | null;
-  completed_at: string | null;
-  command_updated_at: string | null;
-};
-
 function parsePayloadValue(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;
@@ -649,7 +622,9 @@ function waitRowToQueueJob(row: WaitQueueJoinedRow): QueueJobRow {
     ...commandPayload,
     provider: row.provider ?? commandPayload.provider ?? waitPayload.provider,
     providerId: row.provider_id ?? commandPayload.providerId ?? waitPayload.providerId,
-    title: row.title ?? commandPayload.title ?? waitPayload.title,
+    title: row.media_kind === "album" && row.edition_title
+      ? formatDisambiguatedTitle(row.edition_title, row.edition_disambiguation)
+      : row.title ?? commandPayload.title ?? waitPayload.title,
     artist: row.artist ?? commandPayload.artist ?? waitPayload.artist,
     cover: row.cover ?? commandPayload.cover ?? waitPayload.cover,
     quality: row.quality ?? commandPayload.quality ?? waitPayload.quality,
@@ -660,6 +635,7 @@ function waitRowToQueueJob(row: WaitQueueJoinedRow): QueueJobRow {
     artistId: row.artist_id ?? commandPayload.artistId ?? waitPayload.artistId,
   };
   if (row.command_id === null) {
+    if (row.plan_id !== null) payload.acquisitionPlanId = row.plan_id;
     // A waiting request has no running attempt. Keep persisted recovery evidence
     // intact, but do not advertise its old active track, rate or status message.
     const saved=parsePayloadValue(payload.downloadState);
@@ -696,38 +672,6 @@ function waitRowToQueueJob(row: WaitQueueJoinedRow): QueueJobRow {
   };
 }
 
-const WAIT_QUEUE_LIST_SQL = `
-  SELECT
-    dq.id,
-    dq.ref_key,
-    dq.media_kind,
-    dq.command_name,
-    dq.plan_id,
-    dq.edition_id,
-    dq.provider,
-    dq.provider_id,
-    dq.artist_id,
-    dq.album_id,
-    dq.title,
-    dq.artist,
-    dq.cover,
-    dq.quality,
-    dq.slot,
-    dq.payload AS wait_payload,
-    dq.queue_order,
-    dq.command_id,
-    dq.created_at,
-    dq.updated_at,
-    c.status AS command_status,
-    c.progress AS command_progress,
-    c.error AS command_error,
-    c.started_at,
-    c.completed_at,
-    c.updated_at AS command_updated_at
-  FROM DownloadQueue dq
-  LEFT JOIN commands c ON c.id = dq.command_id
-`;
-
 const WAIT_QUEUE_ORDER_SQL = `
   ORDER BY
     CASE
@@ -737,25 +681,6 @@ const WAIT_QUEUE_ORDER_SQL = `
     dq.queue_order ASC,
     dq.id ASC
 `;
-
-function attachStartedCommandPayloads(rows: WaitQueueJoinedRow[]): void {
-  const commandIds = [...new Set(
-    rows
-      .filter((row) => row.command_status === "started" && row.command_id != null)
-      .map((row) => Number(row.command_id)),
-  )];
-  if (commandIds.length === 0) return;
-  const marks = commandIds.map(() => "?").join(",");
-  const payloads = db.prepare(`
-    SELECT id, payload FROM commands WHERE id IN (${marks})
-  `).all(...commandIds) as Array<{ id: number; payload: unknown }>;
-  const byId = new Map(payloads.map((row) => [Number(row.id), row.payload]));
-  for (const row of rows) {
-    if (row.command_id != null) {
-      row.command_payload = byId.get(Number(row.command_id)) ?? null;
-    }
-  }
-}
 
 type QueueHistoryQueryFilters = {
   outcomes?: readonly QueueHistoryOutcomeFilter[];
@@ -1109,7 +1034,7 @@ export class DownloadQueueQueryService {
       ${WAIT_QUEUE_ORDER_SQL}
       LIMIT 50
     `).all() as WaitQueueJoinedRow[];
-    attachStartedCommandPayloads(rows);
+    attachStartedCommandPayloads(db, rows);
 
     return rows
       .map((row) => buildProgressFromQueueItem(this.mapDownloadQueueJob(waitRowToQueueJob(row))))

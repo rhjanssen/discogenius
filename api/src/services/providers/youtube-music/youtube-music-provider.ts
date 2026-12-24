@@ -246,7 +246,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
     artwork: true,
     editorialMetadata: false,
     providerIds: true,
-    stereoQuality: "Up to LOW (lossy Opus/AAC)",
+    stereoQuality: "Opus or AAC, 256 kbps with Premium and 128 kbps without",
     spatialQuality: "Not available",
     videoQuality: "Up to UHD (2160p)",
     maxVideoResolution: 2160,

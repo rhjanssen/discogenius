@@ -25,10 +25,8 @@ const LOSSLESS_MARKERS = ["LOSSLESS", "FLAC", "ALAC"];
 // Explicit low-bitrate lossy signals. Anything lossy without one of these reads
 // as NORMAL (AAC ~256, MP3/OGG 320, TIDAL HIGH).
 //
-// YouTube Music is special: yt-dlp without a Premium account tops out at Opus
-// ~160 kbps (itag 251) or 128 kbps AAC — genuinely LOW, not NORMAL. Premium
-// (256 kbps) would be NORMAL, but the catalog can't know the account tier, so we
-// label the realistic no-Premium delivery honestly rather than over-claiming.
+// YouTube Music without Premium is "YOUTUBE_LOSSY", about 128 kbps: LOW. With
+// Premium it is "YOUTUBE_PREMIUM", 256 kbps: NORMAL.
 const LOW_MARKERS = ["_96", "_128", "_64", "MP3_128", "MP3_96", "MP3_64", "YOUTUBE_LOSSY", "YT_LOSSY"];
 
 /** Placeholders that must never render as a stereo NORMAL badge. */
