@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - **The queue shows what a download brings in.** An album that Apple Music has in stereo and in Dolby Atmos had the stereo label, also when it was the Atmos version for your spatial library. It looked as if the same album was in the queue twice.
+- **Refreshing all artists yourself refreshes all artists.** The task skipped every artist it had looked at in the past days, without saying so. Your own request now always goes through, as in Lidarr; the daily check still only takes the artists that are due.
 
 ## [2.37.0] - 2026-12-24
 

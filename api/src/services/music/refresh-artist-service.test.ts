@@ -291,6 +291,26 @@ test("required canonical sync failure rejects without stamping success or matchi
   assert.equal(providerMatchCalls, 0);
 });
 
+test("a refresh the user asks for also covers an artist refreshed a moment ago", async (t) => {
+  const { CommandTrigger } = await import("../commands/command-trigger.js");
+  const { ArtistPipelineService } = await import("./artist-pipeline-service.js");
+  const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
+  const artistMbid = "55555555-5555-4555-8555-555555555555";
+  seedCanonicalArtistForRefresh({ artistId: artistMbid, artistMbid, lastScanned: new Date().toISOString() });
+  t.mock.method(refreshServiceModule.RefreshArtistService as any, "refreshArtistMetadata", async () => undefined);
+  t.mock.method(servarrMetadata, "syncArtist", async () => {
+    throw new Error("asked MusicBrainz");
+  });
+  const refresh = (trigger: number) => ArtistPipelineService.executePipeline({
+    artistId: artistMbid,
+    workflow: "metadata-refresh",
+    trigger,
+  });
+
+  await refresh(CommandTrigger.Scheduled);
+  await assert.rejects(refresh(CommandTrigger.Manual), /asked MusicBrainz/);
+});
+
 test("MusicBrainz being busy with the videos does not stop the refresh of the albums", async () => {
   const artistMbid = "44444444-4444-4444-8444-444444444444";
   seedCanonicalArtistForRefresh({ artistId: artistMbid, artistMbid, lastScanned: "2001-02-03 04:05:06" });

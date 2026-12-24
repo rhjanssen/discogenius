@@ -11,7 +11,9 @@ export interface RefreshOptions {
     hydrateCatalog?: boolean;
     hydrateAlbumTracks?: boolean;
     resolveMusicBrainz?: boolean;
+    /** Also asks the services again for what they had or missed before. */
     forceUpdate?: boolean;
+    trigger?: number;
     forceAlbumUpdate?: boolean;
     /**
      * When true, artist refresh performs metadata intake only and skips the inline
