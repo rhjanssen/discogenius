@@ -22,6 +22,9 @@ All notable changes to this project are documented in this file.
   in what you selected.
 - System status listed the TIDAL downloader twice, and warned about a missing TIDAL sign-in also when you do not use TIDAL.
 - An address opened in a tab started at the place where another page had been scrolled to.
+- Files without tags are recognised by their sound in one question to AcoustID, which also knows the title and length.
+  Discogenius asked MusicBrainz for each possible recording as well, one a second, and when MusicBrainz was busy the file
+  stayed unknown. When several recordings fit, the one that most people sent in comes first.
 
 ## [2.42.0] - 2026-12-25
 

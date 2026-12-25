@@ -145,24 +145,6 @@ router.post("/canonical-import", async (req, res) => {
     }
 });
 
-router.post("/canonical/acoustid", async (req, res) => {
-    try {
-        const body = getObjectBody(req.body);
-        rejectUnknownKeys(body, ["unmappedFileId"]);
-        const result = await unmappedFilesService.identifyFileByAcoustId(
-            getRequiredInteger(body, "unmappedFileId"),
-        );
-        res.json(result);
-    } catch (error: any) {
-        if (isRequestValidationError(error)) {
-            return res.status(400).json({ error: error.message });
-        }
-        const message = error?.message || "AcoustID identification failed";
-        const status = /not found|missing from disk/i.test(message) ? 404 : 422;
-        res.status(status).json({ error: message });
-    }
-});
-
 router.post("/canonical-video-import", async (req, res) => {
     try {
         const body = getObjectBody(req.body);
