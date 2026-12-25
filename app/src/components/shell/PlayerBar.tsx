@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Link, Text, ToggleButton, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Dismiss20Regular, MusicNote224Regular, NavigationPlay20Filled, NavigationPlay20Regular, TextQuote20Filled, TextQuote20Regular, bundleIcon } from "@fluentui/react-icons";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { AudioPlayer } from "@/components/ui/AudioPlayer";
@@ -11,6 +12,7 @@ import { useHeightVariable } from "@/hooks/useHeightVariable";
 import { forcedColorsMedia } from "@/theme/materials";
 import { ChromeBackdrop } from "@/ultrablur/ChromeBackdrop";
 import { materialTokens } from "@/theme/theme";
+import { api } from "@/services/api";
 import type { TrackListItem } from "@/types/track-list";
 import { navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
@@ -108,6 +110,13 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
   const [currentTime, setCurrentTime] = useState(0);
   const seekRef = useRef<((seconds: number) => void) | null>(null);
   const togglePanel = (name: "lyrics" | "next") => setPanel((open) => (open === name ? null : name));
+  const { data: waveform } = useQuery({
+    queryKey: ["trackFileWaveform", fileId],
+    queryFn: ({ signal }) => api.getFileWaveform(fileId!, signal),
+    enabled: fileId !== undefined,
+    staleTime: Infinity,
+    retry: false,
+  });
   const albumId = track.album_id ?? track.album?.id ?? null;
   const albumTitle = track.album?.title ?? track.album_title ?? "";
   const coverUrl = mediaCoverSrc({ cover: track.cover_url ?? track.album_cover ?? track.album?.cover_id });
@@ -167,6 +176,7 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
           src={src}
           hlsSrc={hlsSrc}
           knownDuration={track.duration}
+          waveform={waveform?.levels}
           skip={{ onPrevious, onNext }}
           onEnded={onEnded}
           onPlaybackError={onPlaybackError}

@@ -1,8 +1,9 @@
-import React, { useRef, useState, useEffect, useCallback, useImperativeHandle, type MutableRefObject } from "react";
+import React, { useRef, useState, useEffect, useCallback, useImperativeHandle, useMemo, type MutableRefObject } from "react";
 import {
     Button,
     Text,
     makeStyles,
+    mergeClasses,
     tokens,
 } from "@fluentui/react-components";
 import {
@@ -36,6 +37,8 @@ interface AudioPlayerProps {
     /** Known total duration in seconds (e.g. from DB metadata).
      *  Used as display fallback until the audio element reports its own duration. */
     knownDuration?: number;
+    /** Loudness of equal parts, 0 to 1. The seek bar takes their shape. */
+    waveform?: number[];
     onEnded?: () => void;
     onPlaybackError?: () => void;
     autoPlay?: boolean;
@@ -98,6 +101,13 @@ const useStyles = makeStyles({
         position: "relative",
         overflow: "hidden",
     },
+    scrubberWaveform: {
+        height: "100%",
+        borderRadius: 0,
+        backgroundColor: tokens.colorNeutralStroke1,
+        maskSize: "100% 100%",
+        maskRepeat: "no-repeat",
+    },
     scrubberFill: {
         height: "100%",
         backgroundColor: tokens.colorBrandBackground,
@@ -123,10 +133,21 @@ const useStyles = makeStyles({
     },
 });
 
+/** One bar per part, mirrored around the middle. */
+function waveformMask(levels: number[]): string {
+    const bars = levels.map((level, index) => {
+        const height = Math.max(8, level * 100);
+        return `M${index * 3} ${(100 - height) / 2}h2v${height}h-2z`;
+    }).join("");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${levels.length * 3 - 1} 100" preserveAspectRatio="none"><path d="${bars}"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     src,
     hlsSrc,
     knownDuration,
+    waveform,
     onEnded,
     onPlaybackError,
     autoPlay = true,
@@ -183,6 +204,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         return drift <= acceptableDrift ? audioDuration : (knownDuration ?? 0);
     })();
 
+    const mask = useMemo(() => (waveform?.length ? waveformMask(waveform) : undefined), [waveform]);
     const progress = duration > 0
         ? Math.max(0, Math.min(100, (currentTime / duration) * 100))
         : 0;
@@ -438,14 +460,19 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 onPointerDown={handlePointerDown}
                 onKeyDown={handleSeekKeyDown}
             >
-                <div className={styles.scrubberTrack}>
+                <div
+                    className={mergeClasses(styles.scrubberTrack, mask && styles.scrubberWaveform)}
+                    style={mask ? { maskImage: mask } : undefined}
+                >
                     <div className={styles.scrubberFill} style={{ width: `${progress}%` }} />
                 </div>
-                <div
-                    className={styles.scrubberHandle}
-                    style={{ left: `${progress}%` }}
-                    aria-hidden="true"
-                />
+                {mask ? null : (
+                    <div
+                        className={styles.scrubberHandle}
+                        style={{ left: `${progress}%` }}
+                        aria-hidden="true"
+                    />
+                )}
             </div>
             <Text className={styles.timeText}>{formatDurationSeconds(duration)}</Text>
         </div>

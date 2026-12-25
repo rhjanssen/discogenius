@@ -8,6 +8,7 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 import express from "express";
 import type { TrackFileLyricsContract } from "../contracts/lyrics.js";
+import type { TrackFileWaveformContract } from "../contracts/waveform.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-file-stream-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
@@ -59,6 +60,23 @@ test("an ALAC file streams as it is, or as AAC for a browser that cannot decode 
   };
   assert.deepEqual(await convert("compatible=1"), { codec: "aac", seconds: 4 });
   assert.deepEqual(await convert("compatible=1&start=3"), { codec: "aac", seconds: 1 });
+});
+
+test("the waveform of a file follows its loudness", { skip: !hasFfmpeg }, async () => {
+  const waveformUrl = url.replace(/stream\/(\d+)$/u, "$1/waveform");
+  const levels = async () => (await (await fetch(waveformUrl)).json() as TrackFileWaveformContract).levels;
+  const steady = await levels();
+  assert.ok(steady.length >= 50 && steady.length <= 160, `${steady.length} parts`);
+  assert.ok(steady.every((level) => level > 0.9 && level <= 1), "a steady tone is as loud everywhere");
+
+  const original = fs.readFileSync(alacPath);
+  spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=4", "-af", "volume='if(lt(t,2),0.1,1)':eval=frame", "-c:a", "alac", alacPath]);
+  const rising = await levels();
+  assert.ok(rising[5] < 0.2, `the soft half is low: ${rising[5]}`);
+  assert.ok(rising.at(-5)! > 0.9, `the loud half is high: ${rising.at(-5)}`);
+  fs.writeFileSync(alacPath, original);
+
+  assert.equal((await fetch(waveformUrl.replace(/\d+\/waveform$/u, "999/waveform"))).status, 404);
 });
 
 test("the lyrics of a file come from its sidecar, in playing order and without LRC tags", async () => {
