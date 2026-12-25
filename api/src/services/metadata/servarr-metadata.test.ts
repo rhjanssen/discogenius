@@ -1311,3 +1311,103 @@ function creditedNames(): unknown[] {
     UNION ALL SELECT credited_name FROM TrackArtistCredits WHERE track_id = (SELECT id FROM Tracks WHERE mbid = 'pompeii-track')
   `).pluck().all();
 }
+
+test("unchanged tracks and credits avoid servarr:edition-tracks and servarr:release-group-credits write gates when album hash changes", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  db.prepare("INSERT OR REPLACE INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, 'Bastille', 'Bastille')").run(artistMbid);
+  const credits = [{ artistId: artistMbid, artistName: "Bastille", artistSortName: "Bastille", creditedName: "Bastille", joinPhrase: "" }];
+  const makePayload = (ratingCount: number, tracks: Array<{ Id: string; RecordingId: string; TrackPosition: number; TrackName: string }>) => ({
+    id: "lock-rg",
+    title: "Lock Album",
+    type: "Album",
+    secondarytypes: [] as string[],
+    rating: { Count: ratingCount, Value: 7 },
+    images: [] as unknown[],
+    artistid: artistMbid,
+    artists: [{ id: artistMbid, artistname: "Bastille", sortname: "Bastille" }],
+    ArtistCredits: credits,
+    Releases: [{
+      Id: "lock-ed-1",
+      Title: "Lock Album",
+      Status: "Official",
+      Country: ["GB"],
+      Label: [],
+      Media: [],
+      ArtistCredits: credits,
+      TrackCount: tracks.length,
+      Tracks: tracks.map((track) => ({
+        ...track,
+        ArtistId: artistMbid,
+        ArtistCredits: credits,
+        RecordingArtistCredits: credits,
+        TrackNumber: String(track.TrackPosition),
+        MediumNumber: 1,
+        DurationMs: 200000,
+      })),
+    }],
+  });
+  const baseTracks = [
+    { Id: "lock-trk-1", RecordingId: "lock-rec-1", TrackPosition: 1, TrackName: "One" },
+    { Id: "lock-trk-2", RecordingId: "lock-rec-2", TrackPosition: 2, TrackName: "Two" },
+  ];
+
+  fetchReturning(makePayload(1, baseTracks));
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("lock-rg", artistMbid);
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  fetchReturning(makePayload(2, baseTracks));
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("lock-rg", artistMbid);
+  const labels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(labels.filter((label) => label === "servarr:edition-tracks").length, 0, `unexpected edition-tracks lock: ${labels.join(", ")}`);
+  assert.equal(labels.filter((label) => label === "servarr:release-group-credits").length, 0, `unexpected release-group-credits lock: ${labels.join(", ")}`);
+
+  // Cross-edition track move still commits atomically without losing either row.
+  const swappedPayload = {
+    ...makePayload(3, [baseTracks[0]]),
+    Releases: [
+      {
+        ...makePayload(3, [baseTracks[0]]).Releases[0],
+        Id: "lock-ed-1",
+        Tracks: [{
+          ...baseTracks[0],
+          ArtistId: artistMbid,
+          ArtistCredits: credits,
+          RecordingArtistCredits: credits,
+          TrackNumber: "1",
+          MediumNumber: 1,
+          DurationMs: 200000,
+        }],
+      },
+      {
+        ...makePayload(3, [baseTracks[1]]).Releases[0],
+        Id: "lock-ed-2",
+        Title: "Lock Album Bonus",
+        Tracks: [{
+          ...baseTracks[1],
+          TrackPosition: 1,
+          ArtistId: artistMbid,
+          ArtistCredits: credits,
+          RecordingArtistCredits: credits,
+          TrackNumber: "1",
+          MediumNumber: 1,
+          DurationMs: 200000,
+        }],
+      },
+    ],
+  };
+  fetchReturning(swappedPayload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("lock-rg", artistMbid);
+  assert.deepEqual(
+    db.prepare("SELECT mbid, release_mbid, position FROM Tracks WHERE mbid IN ('lock-trk-1', 'lock-trk-2') ORDER BY mbid").all(),
+    [
+      { mbid: "lock-trk-1", release_mbid: "lock-ed-1", position: 1 },
+      { mbid: "lock-trk-2", release_mbid: "lock-ed-2", position: 1 },
+    ],
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});

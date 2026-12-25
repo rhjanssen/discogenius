@@ -1541,3 +1541,57 @@ test("the barcode says which edition a remix single is, whatever the titles say"
     assert.equal(result.acceptedTrackCount, 1);
   });
 });
+
+test("prepareIngest is read-only and skips unchanged re-ingestion matches while commitIngestMatch matches ingest parity", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-p', 'Bastille');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (1, 'group-p', 1, 'Wild World', 'artist-p');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+      VALUES (1, 'release-p', 1, 'Wild World', 'group-p', 'artist-p');
+      INSERT INTO Recordings (id, mbid, title, length_ms, isrcs) VALUES (1, 'rec-p1', 'Good Grief', 206000, '["GBUM71602700"]');
+      INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid)
+      VALUES (1, 'trk-p1', 1, 1, 1, 1, 'Good Grief', 206000, 'release-p', 'rec-p1');
+    `);
+    const service = new ProviderReleaseIngestionService(db);
+    const input = {
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release" as const, providerId: "rel-p", title: "Wild World", availability: "available" as const },
+      members: [trackMember({ providerId: "song-p1", title: "Good Grief", isrc: "GBUM71602700", durationMs: 206000, mediumPosition: 1, position: 1 })],
+    };
+
+    const before = JSON.stringify(db.prepare("SELECT * FROM ProviderItems").all());
+    const prepared = service.prepareIngest(input);
+    const after = JSON.stringify(db.prepare("SELECT * FROM ProviderItems").all());
+    assert.equal(after, before, "prepareIngest must not mutate ProviderItems");
+    assert.equal(prepared.skipMatchCommit, false);
+    assert.equal(prepared.writes.releaseItemNeedsUpsert, true);
+    assert.equal(prepared.writes.memberWritesToPersist.length, 1);
+
+    const releaseItemId = Number(db.prepare(
+      "INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability) VALUES ('tidal', 'release', 'rel-p', 'Wild World', 'available') RETURNING id",
+    ).pluck().get());
+    const trackItemId = Number(db.prepare(
+      "INSERT INTO ProviderItems (provider, entity_type, provider_id, title, isrc, duration_ms, availability) VALUES ('tidal', 'track', 'song-p1', 'Good Grief', 'GBUM71602700', 206000, 'available') RETURNING id",
+    ).pluck().get());
+    const committed = service.commitIngestMatch(prepared, releaseItemId, new Map([["track:song-p1", trackItemId]]));
+    assert.equal(committed.acceptedTrackCount, 1);
+    assert.ok(committed.releaseMatchId != null);
+
+    const replay = service.prepareIngest(input);
+    assert.equal(replay.skipMatchCommit, true);
+    assert.equal(replay.writes.releaseItemNeedsUpsert, false);
+    assert.equal(replay.writes.memberWritesToPersist.length, 0);
+    assert.equal(replay.writes.membersChanged, false);
+    assert.equal(replay.storedResult?.releaseMatchId, committed.releaseMatchId);
+    assert.equal(replay.storedResult?.acceptedTrackCount, 1);
+
+    const changed = service.prepareIngest({
+      ...input,
+      members: [trackMember({ providerId: "song-p1", title: "Good Grief", isrc: "GBUM71602700", durationMs: 215000, mediumPosition: 1, position: 1 })],
+    });
+    assert.equal(changed.skipMatchCommit, false);
+    assert.equal(changed.writes.matchFactsChanged, true);
+  });
+});

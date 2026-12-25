@@ -13,9 +13,10 @@ import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 import pLimit from "p-limit";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
-import {isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
+import {hasExistingRecordingRedirects, isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
 import { collectCatalogRedirects, followTrackRecordings, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 
 /** Servarr metadata-server rating (≈ Lidarr's RatingResource). */
 export interface ServarrMetadataRating {
@@ -1078,28 +1079,44 @@ export class ServarrMetadataService {
     // unit. Unrelated editions still yield admission separately. Stage every
     // connected edition before writing, so exchanges never expose temporary slots.
     const retainedTrackIds = new Set(trackEditions.keys());
+    const normalizeRecordingFacts = (track: LidarrTrack) => {
+      const isrcs = Array.isArray(track.Isrcs)
+        ? track.Isrcs
+        : Array.isArray(track.isrcs)
+          ? track.isrcs
+          : [];
+      const isrcJson = isrcs.length > 0 ? JSON.stringify(isrcs.map(String).filter(Boolean)) : null;
+      const rawTrack = track as LidarrTrack & { isVideo?: boolean; video?: boolean };
+      const isVideo = rawTrack.IsVideo === true || rawTrack.isVideo === true || rawTrack.video === true ? 1 : 0;
+      const disambiguation = typeof track.RecordingDisambiguation === "string"
+        && track.RecordingDisambiguation.trim() !== ""
+        ? track.RecordingDisambiguation.trim()
+        : null;
+      return { isrcJson, isVideo, disambiguation, ownerArtist: ownerArtistMbid || null };
+    };
     const insertCanonicalRecording = (track: LidarrTrack) => {
-        const isrcs = Array.isArray(track.Isrcs)
-          ? track.Isrcs
-          : Array.isArray(track.isrcs)
-            ? track.isrcs
-            : [];
-        const isrcJson = isrcs.length > 0 ? JSON.stringify(isrcs.map(String).filter(Boolean)) : null;
-        const rawTrack = track as LidarrTrack & { isVideo?: boolean; video?: boolean };
-        const isVideo = rawTrack.IsVideo === true || rawTrack.isVideo === true || rawTrack.video === true ? 1 : 0;
-        const disambiguation = typeof track.RecordingDisambiguation === "string"
-          && track.RecordingDisambiguation.trim() !== ""
-          ? track.RecordingDisambiguation.trim()
-          : null;
-        insertRecording.run(
-          track.RecordingId,
-          track.TrackName,
-          track.DurationMs,
-          disambiguation,
-          isrcJson,
-          isVideo,
-          ownerArtistMbid || null,
-        );
+      const { isrcJson, isVideo, disambiguation, ownerArtist } = normalizeRecordingFacts(track);
+      insertRecording.run(
+        track.RecordingId,
+        track.TrackName,
+        track.DurationMs,
+        disambiguation,
+        isrcJson,
+        isVideo,
+        ownerArtist,
+      );
+    };
+    const runInsertTrack = (release: LidarrRelease, track: LidarrTrack) => {
+      insertTrack.run(
+        track.Id,
+        release.Id,
+        track.RecordingId,
+        track.MediumNumber,
+        track.TrackPosition,
+        track.TrackNumber,
+        track.TrackName,
+        track.DurationMs,
+      );
     };
     const editionGroups = groupConnectedEditions(db, releases);
     // One connected edition group per transaction, same as chunk size 1.
@@ -1108,28 +1125,238 @@ export class ServarrMetadataService {
     // artist, and it must not stamp the release group complete.
     let preservedIdentityConflict = false;
     for (const editions of editionGroups) {
+      const groupTracks = editions.flatMap((release) => release.Tracks);
+      const releaseIds = editions.map((release) => release.Id);
+      const recordingMbids = [...new Set(groupTracks.map((track) => track.RecordingId))];
+      const trackMbids = [...new Set(groupTracks.map((track) => track.Id))];
+
+      // Diff recordings, tracks, redirects, and follow-ups outside the write
+      // gate so cold HDD SELECTs do not stall concurrent writers.
+      const storedRecordings = new Map<string, {
+        mbid: string;
+        title: string | null;
+        length_ms: number | null;
+        disambiguation: string | null;
+        isrcs: string | null;
+        is_video: number | null;
+        artist_mbid: string | null;
+      }>();
+      if (recordingMbids.length > 0) {
+        const rows = db.prepare(`
+          SELECT mbid, title, length_ms, disambiguation, isrcs, is_video, artist_mbid
+          FROM Recordings WHERE mbid IN ${SQL_JSON_LIST}
+        `).all(jsonList(recordingMbids)) as Array<{
+          mbid: string;
+          title: string | null;
+          length_ms: number | null;
+          disambiguation: string | null;
+          isrcs: string | null;
+          is_video: number | null;
+          artist_mbid: string | null;
+        }>;
+        for (const row of rows) storedRecordings.set(row.mbid, row);
+      }
+      const recordingsToWrite: LidarrTrack[] = [];
+      for (const track of groupTracks) {
+        const facts = normalizeRecordingFacts(track);
+        const stored = storedRecordings.get(track.RecordingId);
+        const nextDisambiguation = facts.disambiguation ?? stored?.disambiguation ?? null;
+        const nextIsrcs = facts.isrcJson ?? stored?.isrcs ?? null;
+        const nextIsVideo = facts.isVideo === 1 ? 1 : (stored?.is_video ?? 0);
+        const nextArtistMbid = stored?.artist_mbid ?? facts.ownerArtist;
+        const differs = !stored
+          || stored.title !== track.TrackName
+          || (stored.length_ms ?? null) !== (track.DurationMs ?? null)
+          || (stored.disambiguation ?? null) !== nextDisambiguation
+          || (stored.isrcs ?? null) !== nextIsrcs
+          || (facts.isVideo === 1 && stored.is_video !== 1)
+          || (stored.artist_mbid == null && facts.ownerArtist != null);
+        if (!differs) continue;
+        recordingsToWrite.push(track);
+        storedRecordings.set(track.RecordingId, {
+          mbid: track.RecordingId,
+          title: track.TrackName,
+          length_ms: track.DurationMs ?? null,
+          disambiguation: nextDisambiguation,
+          isrcs: nextIsrcs,
+          is_video: nextIsVideo,
+          artist_mbid: nextArtistMbid,
+        });
+      }
+
+      const redirectsNeeded = hasExistingRecordingRedirects(db, groupTracks);
+
+      const storedTracksByMbid = new Map<string, {
+        mbid: string;
+        release_mbid: string;
+        recording_mbid: string;
+        medium_position: number;
+        position: number;
+        number: string | null;
+        title: string | null;
+        length_ms: number | null;
+      }>();
+      const storedTracksByRelease = new Map<string, Array<{
+        mbid: string;
+        release_mbid: string;
+        recording_mbid: string;
+        medium_position: number;
+        position: number;
+        number: string | null;
+        title: string | null;
+        length_ms: number | null;
+      }>>();
+      if (releaseIds.length > 0) {
+        const rows = db.prepare(`
+          SELECT mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms
+          FROM Tracks WHERE release_mbid IN ${SQL_JSON_LIST}
+        `).all(jsonList(releaseIds)) as Array<{
+          mbid: string;
+          release_mbid: string;
+          recording_mbid: string;
+          medium_position: number;
+          position: number;
+          number: string | null;
+          title: string | null;
+          length_ms: number | null;
+        }>;
+        for (const row of rows) {
+          storedTracksByMbid.set(row.mbid, row);
+          const list = storedTracksByRelease.get(row.release_mbid) ?? [];
+          list.push(row);
+          storedTracksByRelease.set(row.release_mbid, list);
+        }
+      }
+      if (trackMbids.length > 0) {
+        const missingMbids = trackMbids.filter((mbid) => !storedTracksByMbid.has(mbid));
+        if (missingMbids.length > 0) {
+          const rows = db.prepare(`
+            SELECT mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms
+            FROM Tracks WHERE mbid IN ${SQL_JSON_LIST}
+          `).all(jsonList(missingMbids)) as Array<{
+            mbid: string;
+            release_mbid: string;
+            recording_mbid: string;
+            medium_position: number;
+            position: number;
+            number: string | null;
+            title: string | null;
+            length_ms: number | null;
+          }>;
+          for (const row of rows) storedTracksByMbid.set(row.mbid, row);
+        }
+      }
+
+      const editionsNeedingReconcile = new Set<string>();
+      const editionsNeedingPositionPrep = new Set<string>();
+      const releasesWithRecordingChange = new Set<string>();
+      const tracksToWrite: Array<{ release: LidarrRelease; track: LidarrTrack }> = [];
+      for (const release of editions) {
+        const storedForRelease = storedTracksByRelease.get(release.Id) ?? [];
+        const occupantBySlot = new Map(storedForRelease.map((row) => [`${row.medium_position}:${row.position}`, row] as const));
+        if (storedForRelease.some((row) => !retainedTrackIds.has(row.mbid))) {
+          editionsNeedingReconcile.add(release.Id);
+          editionsNeedingPositionPrep.add(release.Id);
+        }
+        for (const track of release.Tracks) {
+          const stored = storedTracksByMbid.get(track.Id);
+          const occupant = occupantBySlot.get(`${track.MediumNumber}:${track.TrackPosition}`);
+          if (
+            (stored && (stored.release_mbid !== release.Id || stored.medium_position !== track.MediumNumber || stored.position !== track.TrackPosition))
+            || (occupant && occupant.mbid !== track.Id)
+          ) {
+            editionsNeedingPositionPrep.add(release.Id);
+          }
+          if (stored && stored.recording_mbid !== track.RecordingId) {
+            releasesWithRecordingChange.add(release.Id);
+          }
+          const differs = !stored
+            || stored.release_mbid !== release.Id
+            || stored.medium_position !== track.MediumNumber
+            || stored.position !== track.TrackPosition
+            || stored.recording_mbid !== track.RecordingId
+            || (stored.number ?? null) !== (track.TrackNumber ?? null)
+            || (stored.title ?? null) !== (track.TrackName ?? null)
+            || (stored.length_ms ?? null) !== (track.DurationMs ?? null);
+          if (differs) tracksToWrite.push({ release, track });
+        }
+      }
+
+      const mismatchedFileReleases = releaseIds.length > 0
+        ? new Set(db.prepare(`
+            SELECT DISTINCT track.release_mbid
+            FROM Tracks track
+            JOIN TrackFiles file ON file.track_id = track.id
+            WHERE track.release_mbid IN ${SQL_JSON_LIST}
+              AND file.file_type = 'track' AND track.recording_id != file.recording_id
+          `).pluck().all(jsonList(releaseIds)) as string[])
+        : new Set<string>();
+      const mismatchedMatchReleases = releaseIds.length > 0
+        ? new Set(db.prepare(`
+            SELECT DISTINCT track.release_mbid
+            FROM Tracks track
+            JOIN ProviderTrackMatches match ON match.track_id = track.id
+            WHERE track.release_mbid IN ${SQL_JSON_LIST}
+              AND match.recording_id != track.recording_id
+          `).pluck().all(jsonList(releaseIds)) as string[])
+        : new Set<string>();
+
+      const needsAtomicEditionWrite = redirectsNeeded
+        || editionsNeedingReconcile.size > 0
+        || editionsNeedingPositionPrep.size > 0
+        || releasesWithRecordingChange.size > 0;
+      const hasFollowUpWork = mismatchedFileReleases.size > 0 || mismatchedMatchReleases.size > 0;
+      if (!needsAtomicEditionWrite && recordingsToWrite.length === 0 && tracksToWrite.length === 0 && !hasFollowUpWork) {
+        continue;
+      }
+
+      if (!needsAtomicEditionWrite) {
+        if (recordingsToWrite.length > 0) {
+          await runGatedChunkedWrite(recordingsToWrite, (track) => insertCanonicalRecording(track), 50, "servarr:edition-tracks");
+        }
+        if (tracksToWrite.length > 0) {
+          await runGatedChunkedWrite(tracksToWrite, ({ release, track }) => runInsertTrack(release, track), 50, "servarr:edition-tracks");
+        }
+        for (const releaseId of new Set([...mismatchedFileReleases, ...mismatchedMatchReleases])) {
+          await withSqliteWriteGate(() => {
+            db.transaction(() => {
+              if (mismatchedFileReleases.has(releaseId)) followTrackRecordings(db, "track.release_mbid", releaseId);
+              if (mismatchedMatchReleases.has(releaseId)) followMatchRecordings.run(releaseId);
+            })();
+          }, "servarr:edition-tracks");
+        }
+        continue;
+      }
+
       try {
         await withSqliteWriteGate(() => {
           db.transaction(() => {
-            for (const release of editions) for (const track of release.Tracks) insertCanonicalRecording(track);
-            reconcileRecordingRedirects(db, editions.flatMap(release => release.Tracks));
-            for (const release of editions) reconcileEditionTrackIdentities(db, release.Id, release.Tracks, retainedTrackIds);
-            for (const release of editions) prepareEditionTrackPositions(db, release.Id, release.Tracks, retainedTrackIds);
-            for (const release of editions) for (const track of release.Tracks) {
-              insertTrack.run(
-                track.Id,
-                release.Id,
-                track.RecordingId,
-                track.MediumNumber,
-                track.TrackPosition,
-                track.TrackNumber,
-                track.TrackName,
-                track.DurationMs,
-              );
+            for (const track of recordingsToWrite) insertCanonicalRecording(track);
+            if (redirectsNeeded) reconcileRecordingRedirects(db, groupTracks);
+            for (const release of editions) {
+              if (editionsNeedingReconcile.has(release.Id)) {
+                reconcileEditionTrackIdentities(db, release.Id, release.Tracks, retainedTrackIds);
+              }
             }
             for (const release of editions) {
-              followTrackRecordings(db, "track.release_mbid", release.Id);
-              followMatchRecordings.run(release.Id);
+              if (editionsNeedingPositionPrep.has(release.Id)) {
+                prepareEditionTrackPositions(db, release.Id, release.Tracks, retainedTrackIds);
+              }
+            }
+            for (const { release, track } of tracksToWrite) runInsertTrack(release, track);
+            for (const release of editions) {
+              const followFiles = redirectsNeeded
+                || editionsNeedingReconcile.has(release.Id)
+                || editionsNeedingPositionPrep.has(release.Id)
+                || releasesWithRecordingChange.has(release.Id)
+                || mismatchedFileReleases.has(release.Id);
+              const followMatches = redirectsNeeded
+                || editionsNeedingReconcile.has(release.Id)
+                || editionsNeedingPositionPrep.has(release.Id)
+                || releasesWithRecordingChange.has(release.Id)
+                || mismatchedMatchReleases.has(release.Id);
+              if (followFiles) followTrackRecordings(db, "track.release_mbid", release.Id);
+              if (followMatches) followMatchRecordings.run(release.Id);
             }
           })();
         }, "servarr:edition-tracks");
@@ -1159,91 +1386,268 @@ export class ServarrMetadataService {
    * it may be a fuller one.
    */
   private async writeArtistCredits(releaseGroupMbid: string, detail: LidarrReleaseGroupDetail, releases: LidarrRelease[]): Promise<void> {
-    const upsertCreditedArtist = db.prepare(`
-      INSERT INTO ArtistMetadata (mbid, name, sort_name, updated_at)
-      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(mbid) DO UPDATE SET
-        name = CASE
-          WHEN ? IS NOT NULL THEN ?
-          WHEN ArtistMetadata.name IS NULL OR TRIM(ArtistMetadata.name) = '' OR ArtistMetadata.name = ArtistMetadata.mbid
-            THEN CASE WHEN excluded.name = excluded.mbid THEN ArtistMetadata.name ELSE excluded.name END
-          ELSE ArtistMetadata.name
-        END,
-        sort_name = COALESCE(?, ArtistMetadata.sort_name),
-        updated_at = CURRENT_TIMESTAMP
-    `);
-    const selectCreditedArtist = db.prepare("SELECT id, name, sort_name FROM ArtistMetadata WHERE mbid = ? LIMIT 1");
-    const ensureCreditedArtist = (credit: CatalogTrackArtistCredit): number | null => {
-      const mbid = String(credit.artistId || "").trim();
-      const canonicalName = String(credit.artistName || "").trim() || null;
-      const canonicalSort = String(credit.artistSortName || "").trim() || null;
-      const creditedName = String(credit.creditedName || canonicalName || "").trim();
-      if (!mbid || (!canonicalName && !creditedName)) return null;
-      const stored = selectCreditedArtist.get(mbid) as { id: number; name: string | null; sort_name: string | null } | undefined;
-      const named = Boolean(stored?.name?.trim()) && stored?.name !== mbid;
-      if (stored && named && (canonicalName ?? stored.name) === stored.name && (canonicalSort ?? stored.sort_name) === stored.sort_name) {
-        return stored.id;
+    // Prepare and diff all credit targets outside the write gate so unchanged
+    // albums acquire zero writer locks and cold HDD SELECTs never stall peers.
+    const albumCredits = detail.ArtistCredits ?? [];
+    if (albumCredits.length > 0) {
+      const storedAlbumCredits = db.prepare(`
+        SELECT (
+          SELECT json_group_array(json_array(artist.mbid, credit.credited_name, credit.join_phrase) ORDER BY credit.ordinal)
+          FROM ReleaseGroupArtistCredits credit
+          JOIN ArtistMetadata artist ON artist.id = credit.artist_id
+          WHERE credit.release_group_id = Albums.id
+        )
+        FROM Albums WHERE mbid = ?
+      `).pluck().get(releaseGroupMbid) as string | undefined;
+      const incomingAlbumKey = JSON.stringify(albumCredits.map((credit) => [
+        credit.artistId,
+        credit.creditedName || credit.artistName,
+        credit.joinPhrase,
+      ]));
+      if (storedAlbumCredits && storedAlbumCredits !== incomingAlbumKey) {
+        await withSqliteWriteGate(
+          () => MusicBrainzArtistCreditService.storeAlbumCredits(releaseGroupMbid, albumCredits),
+          "servarr:release-group-credits",
+        );
       }
-      const seedName = canonicalName || creditedName;
-      upsertCreditedArtist.run(mbid, seedName, canonicalSort ?? seedName, canonicalName, canonicalName, canonicalSort);
-      return (selectCreditedArtist.get(mbid) as { id: number }).id;
-    };
-    const creditWriter = (table: "ReleaseArtistCredits" | "TrackArtistCredits" | "RecordingArtistCredits", ownerColumn: string) => {
-      const select = db.prepare(`SELECT artist_id, ordinal, credited_name, join_phrase, role FROM ${table} WHERE ${ownerColumn} = ? ORDER BY ordinal`).raw();
-      const remove = db.prepare(`DELETE FROM ${table} WHERE ${ownerColumn} = ?`);
-      const insert = db.prepare(`
-        INSERT INTO ${table} (${ownerColumn}, artist_id, ordinal, credited_name, join_phrase, role)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `);
-      return (ownerId: number, credits: CatalogTrackArtistCredit[], onlyFirstArtist = false) => {
-        const rows = credits.flatMap((credit, ordinal) => {
-          const artistId = ensureCreditedArtist(credit);
-          return artistId == null ? [] : [[
-            artistId, ordinal, String(credit.creditedName || credit.artistName).trim(), String(credit.joinPhrase ?? ""), null,
-          ]];
-        });
-        const stored = select.all(ownerId) as unknown[][];
-        if (JSON.stringify(stored) === JSON.stringify(rows)) return;
-        if (onlyFirstArtist && stored.length > 0 && stored[0][0] === rows[0]?.[0]) return;
-        remove.run(ownerId);
-        for (const row of rows) insert.run(ownerId, ...row);
-      };
-    };
-    const writeEditionCredits = creditWriter("ReleaseArtistCredits", "edition_id");
-    const writeTrackCredits = creditWriter("TrackArtistCredits", "track_id");
-    const writeRecordingCredits = creditWriter("RecordingArtistCredits", "recording_id");
+    }
 
     const artistNames = new Map((detail.artists ?? []).map((artist) => [artist.id, artist.artistname]));
-    const findEditionId = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ? LIMIT 1");
-    const findTrackRow = db.prepare("SELECT id, recording_id FROM Tracks WHERE mbid = ? LIMIT 1");
+    const editionMbids = [...new Set(releases
+      .filter((release) => Array.isArray(release.ArtistCredits) && release.ArtistCredits.length > 0)
+      .map((release) => release.Id))];
+    const editionIdByMbid = new Map<string, number>();
+    if (editionMbids.length > 0) {
+      const rows = db.prepare(`SELECT id, mbid FROM AlbumEditions WHERE mbid IN ${SQL_JSON_LIST}`)
+        .all(jsonList(editionMbids)) as Array<{ id: number; mbid: string }>;
+      for (const row of rows) editionIdByMbid.set(row.mbid, row.id);
+    }
 
-    // One credit target per item, so a boxset with many editions commits in
-    // bounded chunks. The content hash below stays the completion marker.
-    const creditWrites: Array<() => void> = [
-      () => MusicBrainzArtistCreditService.storeAlbumCredits(releaseGroupMbid, detail.ArtistCredits ?? []),
-    ];
+    const candidateTrackMbids: string[] = [];
+    for (const release of releases) for (const track of release.Tracks) {
+      const firstArtist = track.ArtistId ? artistNames.get(track.ArtistId) : undefined;
+      const hasTrackCredits = Boolean(track.ArtistCredits?.length) || Boolean(firstArtist);
+      const hasRecordingCredits = Boolean(track.RecordingArtistCredits?.length) || hasTrackCredits;
+      if (hasTrackCredits || hasRecordingCredits) candidateTrackMbids.push(track.Id);
+    }
+    const trackRowByMbid = new Map<string, { id: number; recording_id: number | null }>();
+    if (candidateTrackMbids.length > 0) {
+      const rows = db.prepare(`SELECT id, mbid, recording_id FROM Tracks WHERE mbid IN ${SQL_JSON_LIST}`)
+        .all(jsonList([...new Set(candidateTrackMbids)])) as Array<{ id: number; mbid: string; recording_id: number | null }>;
+      for (const row of rows) trackRowByMbid.set(row.mbid, { id: row.id, recording_id: row.recording_id });
+    }
+
+    type PendingCredit = { ownerId: number; credits: CatalogTrackArtistCredit[]; onlyFirstArtist: boolean };
+    const editionTargets: PendingCredit[] = [];
+    const trackTargets: PendingCredit[] = [];
+    const recordingTargetsById = new Map<number, PendingCredit>();
+    const artistMbids = new Set<string>();
+    const collectArtistMbids = (credits: readonly CatalogTrackArtistCredit[]) => {
+      for (const credit of credits) {
+        const mbid = String(credit.artistId || "").trim();
+        const canonicalName = String(credit.artistName || "").trim() || null;
+        const creditedName = String(credit.creditedName || canonicalName || "").trim();
+        if (mbid && (canonicalName || creditedName)) artistMbids.add(mbid);
+      }
+    };
     for (const release of releases) {
-      creditWrites.push(() => {
-        if (Array.isArray(release.ArtistCredits) && release.ArtistCredits.length > 0) {
-          const editionRow = findEditionId.get(release.Id) as { id: number } | undefined;
-          if (editionRow) writeEditionCredits(editionRow.id, release.ArtistCredits);
+      if (Array.isArray(release.ArtistCredits) && release.ArtistCredits.length > 0) {
+        const editionId = editionIdByMbid.get(release.Id);
+        if (editionId != null) {
+          editionTargets.push({ ownerId: editionId, credits: release.ArtistCredits, onlyFirstArtist: false });
+          collectArtistMbids(release.ArtistCredits);
         }
-      });
-      for (const track of release.Tracks) creditWrites.push(() => {
+      }
+      for (const track of release.Tracks) {
         const firstArtist = track.ArtistId ? artistNames.get(track.ArtistId) : undefined;
         const onlyFirstArtist = !track.ArtistCredits?.length && Boolean(firstArtist);
         const trackCredits = onlyFirstArtist
           ? [{ artistId: track.ArtistId!, artistName: firstArtist!, artistSortName: null, creditedName: firstArtist!, joinPhrase: "" }]
           : track.ArtistCredits ?? [];
         const recordingCredits = track.RecordingArtistCredits?.length ? track.RecordingArtistCredits : trackCredits;
-        if (!trackCredits.length && !recordingCredits.length) return;
-        const trackRow = findTrackRow.get(track.Id) as { id: number; recording_id: number | null } | undefined;
-        if (!trackRow) return;
-        if (trackCredits.length) writeTrackCredits(trackRow.id, trackCredits, onlyFirstArtist);
-        if (trackRow.recording_id != null) writeRecordingCredits(trackRow.recording_id, recordingCredits, onlyFirstArtist);
-      });
+        if (!trackCredits.length && !recordingCredits.length) continue;
+        const trackRow = trackRowByMbid.get(track.Id);
+        if (!trackRow) continue;
+        if (trackCredits.length) {
+          trackTargets.push({ ownerId: trackRow.id, credits: trackCredits, onlyFirstArtist });
+          collectArtistMbids(trackCredits);
+        }
+        if (trackRow.recording_id != null) {
+          const prev = recordingTargetsById.get(trackRow.recording_id);
+          if (!prev || prev.onlyFirstArtist || !onlyFirstArtist) {
+            recordingTargetsById.set(trackRow.recording_id, { ownerId: trackRow.recording_id, credits: recordingCredits, onlyFirstArtist });
+          }
+          collectArtistMbids(recordingCredits);
+        }
+      }
     }
-    await runGatedChunkedWrite(creditWrites, (write) => write(), 100, "servarr:release-group-credits");
+    const recordingTargets = [...recordingTargetsById.values()];
+    if (editionTargets.length === 0 && trackTargets.length === 0 && recordingTargets.length === 0) return;
+
+    const artistByMbid = new Map<string, { id: number; name: string | null; sort_name: string | null }>();
+    const artistMbidList = [...artistMbids];
+    if (artistMbidList.length > 0) {
+      const rows = db.prepare(`SELECT id, mbid, name, sort_name FROM ArtistMetadata WHERE mbid IN ${SQL_JSON_LIST}`)
+        .all(jsonList(artistMbidList)) as Array<{ id: number; mbid: string; name: string | null; sort_name: string | null }>;
+      for (const row of rows) artistByMbid.set(row.mbid, { id: row.id, name: row.name, sort_name: row.sort_name });
+    }
+
+    const simulatedArtists = new Map<string, { id: number | null; name: string | null; sort_name: string | null }>();
+    for (const [mbid, row] of artistByMbid) simulatedArtists.set(mbid, { ...row });
+    type ArtistUpsert = { mbid: string; seedName: string; canonicalName: string | null; canonicalSort: string | null };
+    const artistsToUpsert: ArtistUpsert[] = [];
+    const inspectArtist = (credit: CatalogTrackArtistCredit) => {
+      const mbid = String(credit.artistId || "").trim();
+      const canonicalName = String(credit.artistName || "").trim() || null;
+      const canonicalSort = String(credit.artistSortName || "").trim() || null;
+      const creditedName = String(credit.creditedName || canonicalName || "").trim();
+      if (!mbid || (!canonicalName && !creditedName)) return;
+      const stored = simulatedArtists.get(mbid);
+      const named = Boolean(stored?.name?.trim()) && stored?.name !== mbid;
+      if (stored && named && (canonicalName ?? stored.name) === stored.name && (canonicalSort ?? stored.sort_name) === stored.sort_name) {
+        return;
+      }
+      const seedName = canonicalName || creditedName;
+      artistsToUpsert.push({ mbid, seedName, canonicalName, canonicalSort });
+      const nextName = canonicalName != null
+        ? canonicalName
+        : (!stored || !named ? (seedName === mbid ? stored?.name ?? seedName : seedName) : stored.name);
+      simulatedArtists.set(mbid, {
+        id: stored?.id ?? null,
+        name: nextName,
+        sort_name: canonicalSort ?? stored?.sort_name ?? seedName,
+      });
+    };
+    for (const target of [...editionTargets, ...trackTargets, ...recordingTargets]) {
+      for (const credit of target.credits) inspectArtist(credit);
+    }
+
+    const loadStoredCreditMap = (
+      table: "ReleaseArtistCredits" | "TrackArtistCredits" | "RecordingArtistCredits",
+      ownerColumn: string,
+      targets: readonly PendingCredit[],
+    ): Map<number, unknown[][]> => {
+      const map = new Map<number, unknown[][]>();
+      if (targets.length === 0) return map;
+      const ownerIds = [...new Set(targets.map((target) => target.ownerId))];
+      const rows = db.prepare(`
+        SELECT ${ownerColumn}, artist_id, ordinal, credited_name, join_phrase, role
+        FROM ${table}
+        WHERE ${ownerColumn} IN ${SQL_JSON_LIST}
+        ORDER BY ${ownerColumn}, ordinal
+      `).raw().all(jsonList(ownerIds)) as unknown[][];
+      for (const row of rows) {
+        const ownerId = Number(row[0]);
+        const list = map.get(ownerId) ?? [];
+        list.push(row.slice(1));
+        map.set(ownerId, list);
+      }
+      return map;
+    };
+
+    const filterChangedTargets = (
+      targets: readonly PendingCredit[],
+      storedMap: ReadonlyMap<number, unknown[][]>,
+    ): PendingCredit[] => targets.filter((target) => {
+      const stored = storedMap.get(target.ownerId) ?? [];
+      let missingArtist = false;
+      const rows: unknown[][] = [];
+      target.credits.forEach((credit, ordinal) => {
+        const mbid = String(credit.artistId || "").trim();
+        const canonicalName = String(credit.artistName || "").trim() || null;
+        const creditedName = String(credit.creditedName || canonicalName || "").trim();
+        if (!mbid || (!canonicalName && !creditedName)) return;
+        const artist = artistByMbid.get(mbid);
+        if (!artist) {
+          missingArtist = true;
+          return;
+        }
+        rows.push([artist.id, ordinal, String(credit.creditedName || credit.artistName).trim(), String(credit.joinPhrase ?? ""), null]);
+      });
+      if (missingArtist) return true;
+      if (JSON.stringify(stored) === JSON.stringify(rows)) return false;
+      if (target.onlyFirstArtist && stored.length > 0 && stored[0][0] === rows[0]?.[0]) return false;
+      return true;
+    });
+
+    const changedEditions = filterChangedTargets(editionTargets, loadStoredCreditMap("ReleaseArtistCredits", "edition_id", editionTargets));
+    const changedTracks = filterChangedTargets(trackTargets, loadStoredCreditMap("TrackArtistCredits", "track_id", trackTargets));
+    const changedRecordings = filterChangedTargets(recordingTargets, loadStoredCreditMap("RecordingArtistCredits", "recording_id", recordingTargets));
+
+    if (artistsToUpsert.length === 0 && changedEditions.length === 0 && changedTracks.length === 0 && changedRecordings.length === 0) {
+      return;
+    }
+
+    if (artistsToUpsert.length > 0) {
+      const upsertCreditedArtist = db.prepare(`
+        INSERT INTO ArtistMetadata (mbid, name, sort_name, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(mbid) DO UPDATE SET
+          name = CASE
+            WHEN ? IS NOT NULL THEN ?
+            WHEN ArtistMetadata.name IS NULL OR TRIM(ArtistMetadata.name) = '' OR ArtistMetadata.name = ArtistMetadata.mbid
+              THEN CASE WHEN excluded.name = excluded.mbid THEN ArtistMetadata.name ELSE excluded.name END
+            ELSE ArtistMetadata.name
+          END,
+          sort_name = COALESCE(?, ArtistMetadata.sort_name),
+          updated_at = CURRENT_TIMESTAMP
+      `);
+      await runGatedChunkedWrite(artistsToUpsert, (artist) => {
+        upsertCreditedArtist.run(
+          artist.mbid,
+          artist.seedName,
+          artist.canonicalSort ?? artist.seedName,
+          artist.canonicalName,
+          artist.canonicalName,
+          artist.canonicalSort,
+        );
+      }, 50, "servarr:release-group-credits");
+      const missingMbids = [...new Set(artistsToUpsert.map((artist) => artist.mbid).filter((mbid) => !artistByMbid.has(mbid)))];
+      if (missingMbids.length > 0) {
+        const rows = db.prepare(`SELECT id, mbid, name, sort_name FROM ArtistMetadata WHERE mbid IN ${SQL_JSON_LIST}`)
+          .all(jsonList(missingMbids)) as Array<{ id: number; mbid: string; name: string | null; sort_name: string | null }>;
+        for (const row of rows) artistByMbid.set(row.mbid, { id: row.id, name: row.name, sort_name: row.sort_name });
+      }
+    }
+
+    const creditWriter = (table: "ReleaseArtistCredits" | "TrackArtistCredits" | "RecordingArtistCredits", ownerColumn: string) => {
+      const selectFirst = db.prepare(`SELECT artist_id FROM ${table} WHERE ${ownerColumn} = ? ORDER BY ordinal LIMIT 1`).pluck();
+      const remove = db.prepare(`DELETE FROM ${table} WHERE ${ownerColumn} = ?`);
+      const insert = db.prepare(`
+        INSERT INTO ${table} (${ownerColumn}, artist_id, ordinal, credited_name, join_phrase, role)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      return (target: PendingCredit) => {
+        const rows = target.credits.flatMap((credit, ordinal) => {
+          const mbid = String(credit.artistId || "").trim();
+          const canonicalName = String(credit.artistName || "").trim() || null;
+          const creditedName = String(credit.creditedName || canonicalName || "").trim();
+          if (!mbid || (!canonicalName && !creditedName)) return [];
+          const artist = artistByMbid.get(mbid);
+          return artist == null ? [] : [[
+            artist.id, ordinal, String(credit.creditedName || credit.artistName).trim(), String(credit.joinPhrase ?? ""), null,
+          ]];
+        });
+        if (target.onlyFirstArtist && rows.length > 0) {
+          const existingFirst = selectFirst.get(target.ownerId) as number | undefined;
+          if (existingFirst !== undefined && existingFirst === rows[0][0]) return;
+        }
+        remove.run(target.ownerId);
+        for (const row of rows) insert.run(target.ownerId, ...row);
+      };
+    };
+    const writeEditionCredits = creditWriter("ReleaseArtistCredits", "edition_id");
+    const writeTrackCredits = creditWriter("TrackArtistCredits", "track_id");
+    const writeRecordingCredits = creditWriter("RecordingArtistCredits", "recording_id");
+
+    const creditWrites: Array<() => void> = [
+      ...changedEditions.map((target) => () => writeEditionCredits(target)),
+      ...changedTracks.map((target) => () => writeTrackCredits(target)),
+      ...changedRecordings.map((target) => () => writeRecordingCredits(target)),
+    ];
+    if (creditWrites.length > 0) {
+      await runGatedChunkedWrite(creditWrites, (write) => write(), 100, "servarr:release-group-credits");
+    }
   }
 
   /**

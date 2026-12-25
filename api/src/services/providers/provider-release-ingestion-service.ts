@@ -26,6 +26,8 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "../music/provider-track-matcher.
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { imitatesEdition } from "../metadata/derivative-release.js";
 import { providerTrackComparableTitle } from "../mediafiles/import-matching-utils.js";
+import { expectedFactsForProviderTier } from "../providers/audio-facts.js";
+import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 
 const MIN_AMBIGUITY_MARGIN = 0.1;
 
@@ -146,6 +148,492 @@ interface CanonicalTrack {
   id: number;
   recordingId: number;
   target: MatchTargetTrack;
+}
+
+interface EditionMatchWrite {
+  decision: ProviderMatchDecision;
+  targetTrackIds: number[];
+  sourceMemberIds: number[];
+  trackMatches: ProviderTrackMatchInput[];
+}
+
+export interface StoredProviderItemRow {
+  id: number;
+  provider: string;
+  entity_type: string;
+  provider_id: string;
+  title: string | null;
+  version: string | null;
+  provider_type: string | null;
+  upc: string | null;
+  isrc: string | null;
+  duration_ms: number | null;
+  release_date: string | null;
+  explicit: number | null;
+  availability: string;
+  availability_reason: string | null;
+  checked_at: string | null;
+  provider_url: string | null;
+  cover_id: string | null;
+  artwork_url: string | null;
+  volume_count: number | null;
+  replay_gain: number | null;
+  peak: number | null;
+  bpm: number | null;
+  musical_key: string | null;
+  popularity: number | null;
+  video_quality: string | null;
+  copyright: string | null;
+}
+
+interface StoredProviderMemberRow {
+  id: number;
+  member_item_id: number;
+  medium_position: number;
+  position: number;
+  number: string | null;
+  contextual_title: string | null;
+  contextual_duration_ms: number | null;
+}
+
+export interface PreparedProviderMemberWrite {
+  itemKey: string;
+  member: ProviderReleaseMemberFacts;
+  existingItemId: number | null;
+  itemNeedsUpsert: boolean;
+  creditsChanged: boolean;
+  variantsChanged: boolean;
+}
+
+export interface PreparedProviderReleaseWrites {
+  provider: string;
+  release: ProviderItemFacts & { entityType: "release" };
+  releaseCredits?: readonly ProviderArtistCreditFacts[];
+  releaseAudioVariants?: readonly ProviderAudioVariantInput[];
+  memberVariantContext?: { provider?: string | null };
+  existingReleaseId: number | null;
+  releaseItemNeedsUpsert: boolean;
+  releaseCreditsChanged: boolean;
+  releaseVariantsChanged: boolean;
+  artistsToUpsert: Array<{ providerId: string; name: string }>;
+  existingArtistIds: Map<string, number>;
+  existingItemIds: Map<string, number>;
+  memberWritesToPersist: PreparedProviderMemberWrite[];
+  membersChanged: boolean;
+  sameMemberSlots: boolean;
+  matchFactsChanged: boolean;
+}
+
+export interface PreparedReleaseIngest {
+  input: ProviderReleaseIngestionInput;
+  decisionSource: ProviderMatchDecision["decisionSource"];
+  writes: PreparedProviderReleaseWrites;
+  targetEditionIds: number[];
+  upcEditionIds: number[];
+  skipMatchCommit: boolean;
+  storedResult: {
+    providerEditionItemId: number;
+    releaseMatchId: number | null;
+    acceptedTrackCount: number;
+  } | null;
+  precomputedMatches: Array<{ editionId: number; write: EditionMatchWrite | null }> | null;
+  preloadedEditions: Map<number, {
+    targets: CanonicalTrack[];
+    singleTitle: string | null;
+    imitates: boolean | null;
+  }>;
+}
+
+const RESTRICTED_AVAILABILITIES = new Set([
+  "unavailable",
+  "needs_cookies",
+  "no_longer_available",
+  "geography_restricted",
+  "entitlement_restricted",
+]);
+
+function nullableText(value: string | null | undefined): string | null {
+  const normalized = String(value ?? "").trim();
+  return normalized || null;
+}
+
+function effectiveProviderItemValues(stored: StoredProviderItemRow | undefined, facts: ProviderItemFacts) {
+  const incomingAvailability = nullableText(facts.availability) || "unknown";
+  const incomingReason = nullableText(facts.availabilityReason);
+  const incomingCheckedAt = nullableText(facts.checkedAt);
+  const keepRestricted = stored != null
+    && RESTRICTED_AVAILABILITIES.has(stored.availability)
+    && stored.availability_reason != null
+    && (incomingAvailability === "available" || incomingAvailability === "unknown")
+    && incomingReason == null
+    && facts.playable !== true;
+  return {
+    title: nullableText(facts.title) ?? stored?.title ?? null,
+    version: nullableText(facts.version) ?? stored?.version ?? null,
+    provider_type: nullableText(facts.providerType) ?? stored?.provider_type ?? null,
+    upc: nullableText(facts.upc) ?? stored?.upc ?? null,
+    isrc: nullableText(facts.isrc) ?? stored?.isrc ?? null,
+    duration_ms: facts.durationMs ?? stored?.duration_ms ?? null,
+    release_date: nullableText(facts.releaseDate) ?? stored?.release_date ?? null,
+    explicit: facts.explicit == null ? (stored?.explicit ?? null) : Number(facts.explicit),
+    availability: keepRestricted ? stored.availability : incomingAvailability,
+    availability_reason: keepRestricted ? stored.availability_reason : incomingReason,
+    // Keep stored checked_at when already populated unless availability changed.
+    clearsRestricted: stored != null
+      && RESTRICTED_AVAILABILITIES.has(stored.availability)
+      && stored.availability_reason != null
+      && !keepRestricted,
+    checked_at_missing: incomingCheckedAt != null && stored?.checked_at == null,
+    provider_url: nullableText(facts.providerUrl) ?? stored?.provider_url ?? null,
+    cover_id: nullableText(facts.coverId) ?? stored?.cover_id ?? null,
+    artwork_url: nullableText(facts.artworkUrl) ?? stored?.artwork_url ?? null,
+    volume_count: facts.volumeCount ?? stored?.volume_count ?? null,
+    replay_gain: facts.replayGain ?? stored?.replay_gain ?? null,
+    peak: facts.peak ?? stored?.peak ?? null,
+    bpm: facts.bpm ?? stored?.bpm ?? null,
+    musical_key: nullableText(facts.musicalKey) ?? stored?.musical_key ?? null,
+    popularity: facts.popularity ?? stored?.popularity ?? null,
+    video_quality: nullableText(facts.videoQuality) ?? stored?.video_quality ?? null,
+    copyright: nullableText(facts.copyright) ?? stored?.copyright ?? null,
+  };
+}
+
+function providerItemNeedsUpsert(stored: StoredProviderItemRow | undefined, facts: ProviderItemFacts): boolean {
+  if (!stored) return true;
+  const next = effectiveProviderItemValues(stored, facts);
+  return next.clearsRestricted
+    || next.checked_at_missing
+    || next.title !== stored.title
+    || next.version !== stored.version
+    || next.provider_type !== stored.provider_type
+    || next.upc !== stored.upc
+    || next.isrc !== stored.isrc
+    || next.duration_ms !== stored.duration_ms
+    || next.release_date !== stored.release_date
+    || next.explicit !== stored.explicit
+    || next.availability !== stored.availability
+    || next.availability_reason !== stored.availability_reason
+    || next.provider_url !== stored.provider_url
+    || next.cover_id !== stored.cover_id
+    || next.artwork_url !== stored.artwork_url
+    || next.volume_count !== stored.volume_count
+    || next.replay_gain !== stored.replay_gain
+    || next.peak !== stored.peak
+    || next.bpm !== stored.bpm
+    || next.musical_key !== stored.musical_key
+    || next.popularity !== stored.popularity
+    || next.video_quality !== stored.video_quality
+    || next.copyright !== stored.copyright;
+}
+
+function providerReleaseMatchFactsChanged(stored: StoredProviderItemRow | undefined, facts: ProviderItemFacts): boolean {
+  if (!stored) return true;
+  const next = effectiveProviderItemValues(stored, facts);
+  return next.title !== stored.title
+    || next.version !== stored.version
+    || next.upc !== stored.upc
+    || next.explicit !== stored.explicit
+    || next.availability !== stored.availability;
+}
+
+function providerTrackMatchFactsChanged(stored: StoredProviderItemRow | undefined, facts: ProviderItemFacts): boolean {
+  if (!stored) return true;
+  const next = effectiveProviderItemValues(stored, facts);
+  return next.title !== stored.title
+    || next.version !== stored.version
+    || next.isrc !== stored.isrc
+    || next.duration_ms !== stored.duration_ms
+    || next.explicit !== stored.explicit
+    || next.availability !== stored.availability;
+}
+
+const NOT_REPORTED_REASON = "Not reported by the latest provider refresh";
+
+function providerAudioVariantsDiffer(
+  storedRows: ReadonlyArray<unknown[]>,
+  variants: readonly ProviderAudioVariantInput[] | undefined,
+  context?: { provider?: string | null },
+): boolean {
+  if (!variants) return false;
+  const storedByKey = new Map(storedRows.map((row) => [String(row[0]), row] as const));
+  const wantedKeys = new Set<string>();
+  const capabilities = getProviderSessionCapabilities(context?.provider);
+  for (const variant of variants) {
+    wantedKeys.add(variant.variantKey);
+    const expectedFacts = expectedFactsForProviderTier(context?.provider, variant.variantKey, capabilities);
+    const desired = [
+      variant.variantKey,
+      variant.qualityClass,
+      nullableText(variant.codec) || expectedFacts?.codec || null,
+      nullableText(variant.container) || expectedFacts?.container || null,
+      variant.lossless == null
+        ? (expectedFacts?.lossless == null ? null : Number(expectedFacts.lossless))
+        : Number(variant.lossless),
+      variant.bitDepth ?? expectedFacts?.bitDepth ?? null,
+      variant.sampleRate ?? expectedFacts?.sampleRateHz ?? null,
+      variant.bitrate ?? expectedFacts?.bitrateKbps ?? null,
+      variant.channelCount ?? expectedFacts?.channelCount ?? null,
+      nullableText(variant.channelLayout) || expectedFacts?.channelLayout || null,
+      nullableText(variant.spatialFormat) || expectedFacts?.immersiveFormat || null,
+      nullableText(variant.providerQualityLabel),
+      nullableText(variant.availability) || "unknown",
+      nullableText(variant.availabilityReason),
+      nullableText(variant.verifiedAt),
+    ];
+    const stored = storedByKey.get(variant.variantKey);
+    if (!stored) return true;
+    for (let i = 0; i < desired.length; i += 1) {
+      if ((stored[i] ?? null) !== (desired[i] ?? null)) return true;
+    }
+  }
+  for (const row of storedRows) {
+    if (!wantedKeys.has(String(row[0])) && (row[13] ?? null) !== NOT_REPORTED_REASON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function providerCreditsDiffer(
+  storedRows: ReadonlyArray<unknown[]>,
+  credits: readonly ProviderArtistCreditFacts[] | undefined,
+  artistByProviderId: ReadonlyMap<string, StoredProviderItemRow>,
+): boolean {
+  if (!credits) return false;
+  const rows: unknown[][] = [];
+  for (const credit of [...credits].sort((left, right) => left.ordinal - right.ordinal)) {
+    const artist = artistByProviderId.get(credit.providerId);
+    if (!artist || artist.title !== credit.name) return true;
+    rows.push([
+      artist.id,
+      credit.ordinal,
+      credit.name,
+      credit.joinPhrase || "",
+      credit.normalizedRole || "other",
+      nullableText(credit.providerRole),
+    ]);
+  }
+  return JSON.stringify(storedRows) !== JSON.stringify(rows);
+}
+
+function loadProviderItemsByIds(
+  db: Database.Database,
+  provider: string,
+  entityType: ProviderItemFacts["entityType"],
+  providerIds: readonly string[],
+): Map<string, StoredProviderItemRow> {
+  const unique = [...new Set(providerIds.map((id) => nullableText(id)).filter((id): id is string => Boolean(id)))];
+  if (unique.length === 0) return new Map();
+  const rows = db.prepare(`
+    SELECT id, provider, entity_type, provider_id, title, version, provider_type, upc, isrc,
+      duration_ms, release_date, explicit, availability, availability_reason, checked_at,
+      provider_url, cover_id, artwork_url, volume_count, replay_gain, peak, bpm,
+      musical_key, popularity, video_quality, copyright
+    FROM ProviderItems
+    WHERE provider = ? AND entity_type = ? AND provider_id IN ${SQL_JSON_LIST}
+  `).all(provider, entityType, jsonList(unique)) as StoredProviderItemRow[];
+  return new Map(rows.map((row) => [row.provider_id, row] as const));
+}
+
+function loadStoredCreditsByItem(
+  db: Database.Database,
+  itemIds: readonly number[],
+): Map<number, unknown[][]> {
+  const unique = [...new Set(itemIds)];
+  const map = new Map<number, unknown[][]>();
+  if (unique.length === 0) return map;
+  const rows = db.prepare(`
+    SELECT item_id, artist_item_id, ordinal, credited_name, join_phrase, normalized_role, provider_role
+    FROM ProviderItemCredits
+    WHERE item_id IN ${SQL_JSON_LIST}
+    ORDER BY item_id, ordinal
+  `).raw().all(jsonList(unique)) as unknown[][];
+  for (const row of rows) {
+    const itemId = Number(row[0]);
+    const list = map.get(itemId) ?? [];
+    list.push(row.slice(1));
+    map.set(itemId, list);
+  }
+  return map;
+}
+
+function loadStoredVariantsByItem(
+  db: Database.Database,
+  itemIds: readonly number[],
+): Map<number, unknown[][]> {
+  const unique = [...new Set(itemIds)];
+  const map = new Map<number, unknown[][]>();
+  if (unique.length === 0) return map;
+  const rows = db.prepare(`
+    SELECT provider_item_id, variant_key, quality_class, codec, container, lossless,
+      bit_depth, sample_rate, bitrate, channel_count, channel_layout, spatial_format,
+      provider_quality_label, availability, availability_reason, verified_at
+    FROM ProviderItemAudioVariants
+    WHERE provider_item_id IN ${SQL_JSON_LIST}
+  `).raw().all(jsonList(unique)) as unknown[][];
+  for (const row of rows) {
+    const itemId = Number(row[0]);
+    const list = map.get(itemId) ?? [];
+    list.push(row.slice(1));
+    map.set(itemId, list);
+  }
+  return map;
+}
+
+/**
+ * Diff an incoming provider release (its artists, items, credits, audio
+ * variants, and member slots) against SQLite without taking the write gate.
+ */
+export function prepareProviderReleaseWrites(
+  db: Database.Database,
+  release: ProviderItemFacts & { entityType: "release" },
+  members: readonly ProviderReleaseMemberFacts[],
+  options: {
+    releaseCredits?: readonly ProviderArtistCreditFacts[];
+    releaseAudioVariants?: readonly ProviderAudioVariantInput[];
+    memberVariantContext?: { provider?: string | null };
+  } = {},
+): PreparedProviderReleaseWrites {
+  const provider = release.provider;
+  const existingRelease = loadProviderItemsByIds(db, provider, "release", [release.providerId]).get(release.providerId);
+  const trackIds = members.filter((m) => m.item.entityType === "track").map((m) => m.item.providerId);
+  const videoIds = members.filter((m) => m.item.entityType === "video").map((m) => m.item.providerId);
+  const existingTracks = loadProviderItemsByIds(db, provider, "track", trackIds);
+  const existingVideos = loadProviderItemsByIds(db, provider, "video", videoIds);
+  const existingItemByKey = new Map<string, StoredProviderItemRow>();
+  for (const [id, row] of existingTracks) existingItemByKey.set(`track:${id}`, row);
+  for (const [id, row] of existingVideos) existingItemByKey.set(`video:${id}`, row);
+
+  const artistProviderIds: string[] = [];
+  const collectArtistIds = (credits: readonly ProviderArtistCreditFacts[] | undefined) => {
+    if (!credits) return;
+    for (const credit of credits) artistProviderIds.push(credit.providerId);
+  };
+  collectArtistIds(options.releaseCredits);
+  for (const member of members) collectArtistIds(member.credits);
+  const existingArtists = loadProviderItemsByIds(db, provider, "artist", artistProviderIds);
+  const existingArtistIds = new Map<string, number>();
+  for (const [providerId, row] of existingArtists) existingArtistIds.set(providerId, row.id);
+
+  const artistsToUpsertMap = new Map<string, { providerId: string; name: string }>();
+  const collectArtistUpserts = (credits: readonly ProviderArtistCreditFacts[] | undefined) => {
+    if (!credits) return;
+    for (const credit of credits) {
+      const stored = existingArtists.get(credit.providerId);
+      if (!stored || stored.title !== credit.name) {
+        artistsToUpsertMap.set(credit.providerId, { providerId: credit.providerId, name: credit.name });
+      }
+    }
+  };
+  collectArtistUpserts(options.releaseCredits);
+  for (const member of members) collectArtistUpserts(member.credits);
+
+  const existingItemIds = new Map<string, number>();
+  for (const [key, row] of existingItemByKey) existingItemIds.set(key, row.id);
+  const allItemIds = [
+    ...(existingRelease ? [existingRelease.id] : []),
+    ...[...existingItemByKey.values()].map((entry) => entry.id),
+  ];
+  const storedCreditsByItem = loadStoredCreditsByItem(db, allItemIds);
+  const storedVariantsByItem = loadStoredVariantsByItem(db, allItemIds);
+
+  const releaseItemNeedsUpsert = providerItemNeedsUpsert(existingRelease, release);
+  const releaseCreditsChanged = options.releaseCredits
+    ? (!existingRelease || providerCreditsDiffer(storedCreditsByItem.get(existingRelease.id) ?? [], options.releaseCredits, existingArtists))
+    : false;
+  const releaseVariantsChanged = options.releaseAudioVariants
+    ? (!existingRelease || providerAudioVariantsDiffer(
+      storedVariantsByItem.get(existingRelease.id) ?? [],
+      options.releaseAudioVariants,
+      { provider },
+    ))
+    : false;
+
+  let matchFactsChanged = providerReleaseMatchFactsChanged(existingRelease, release) || releaseVariantsChanged;
+  const memberWritesToPersist: PreparedProviderMemberWrite[] = [];
+  const seenMemberKeys = new Set<string>();
+  for (const member of members) {
+    const itemKey = `${member.item.entityType}:${member.item.providerId}`;
+    const storedItem = existingItemByKey.get(itemKey);
+    const normalizedItem: ProviderItemFacts & { entityType: "track" | "video" } = { ...member.item, provider };
+    const itemNeedsUpsert = providerItemNeedsUpsert(storedItem, normalizedItem);
+    const creditsChanged = member.credits
+      ? (!storedItem || providerCreditsDiffer(storedCreditsByItem.get(storedItem.id) ?? [], member.credits, existingArtists))
+      : false;
+    const variantsChanged = member.audioVariants
+      ? (!storedItem || providerAudioVariantsDiffer(
+        storedVariantsByItem.get(storedItem.id) ?? [],
+        member.audioVariants,
+        options.memberVariantContext,
+      ))
+      : false;
+    if (providerTrackMatchFactsChanged(storedItem, normalizedItem) || variantsChanged) {
+      matchFactsChanged = true;
+    }
+    if (!seenMemberKeys.has(itemKey) && (itemNeedsUpsert || creditsChanged || variantsChanged)) {
+      seenMemberKeys.add(itemKey);
+      memberWritesToPersist.push({
+        itemKey,
+        member: { ...member, item: normalizedItem },
+        existingItemId: storedItem?.id ?? null,
+        itemNeedsUpsert,
+        creditsChanged,
+        variantsChanged,
+      });
+    }
+  }
+
+  let sameMemberSlots = false;
+  let membersChanged = true;
+  if (existingRelease) {
+    const storedMembers = db.prepare(`
+      SELECT id, member_item_id, medium_position, position, number, contextual_title, contextual_duration_ms
+      FROM ProviderEditionMembers
+      WHERE provider_edition_item_id = ?
+    `).all(existingRelease.id) as StoredProviderMemberRow[];
+    const storedByPosition = new Map(storedMembers.map((row) => [`${row.medium_position}:${row.position}`, row] as const));
+    if (storedMembers.length === members.length) {
+      sameMemberSlots = true;
+      membersChanged = false;
+      for (const member of members) {
+        const storedItem = existingItemByKey.get(`${member.item.entityType}:${member.item.providerId}`);
+        const current = storedByPosition.get(`${member.mediumPosition}:${member.position}`);
+        if (!storedItem || !current || current.member_item_id !== storedItem.id) {
+          sameMemberSlots = false;
+          membersChanged = true;
+          break;
+        }
+        const nextNumber = nullableText(member.number);
+        const nextTitle = nullableText(member.contextualTitle);
+        const nextDuration = member.contextualDurationMs ?? null;
+        if (current.contextual_title !== nextTitle || current.contextual_duration_ms !== nextDuration) {
+          matchFactsChanged = true;
+          membersChanged = true;
+        } else if (current.number !== nextNumber) {
+          membersChanged = true;
+        }
+      }
+    }
+  }
+
+  return {
+    provider,
+    release,
+    releaseCredits: options.releaseCredits,
+    releaseAudioVariants: options.releaseAudioVariants,
+    memberVariantContext: options.memberVariantContext,
+    existingReleaseId: existingRelease?.id ?? null,
+    releaseItemNeedsUpsert,
+    releaseCreditsChanged,
+    releaseVariantsChanged,
+    artistsToUpsert: [...artistsToUpsertMap.values()],
+    existingArtistIds,
+    existingItemIds,
+    memberWritesToPersist,
+    membersChanged,
+    sameMemberSlots,
+    matchFactsChanged,
+  };
 }
 
 type AudioSource = {
@@ -471,6 +959,242 @@ export class ProviderReleaseIngestionService {
     return { providerEditionItemId, ...(match ?? { releaseMatchId: null, acceptedTrackCount: 0 }) };
   }
 
+  /**
+   * Read-only preparation for ingesting a provider release outside the write
+   * gate: diffs items/credits/variants/members, checks whether existing
+   * matches are still current, and preloads/computes edition matching data.
+   */
+  prepareIngest(input: ProviderReleaseIngestionInput): PreparedReleaseIngest {
+    const decisionSource = input.decisionSource || "automatic";
+    const writes = prepareProviderReleaseWrites(this.db, input.release, input.members, {
+      releaseCredits: input.releaseCredits,
+      releaseAudioVariants: input.releaseAudioVariants,
+      memberVariantContext: undefined,
+    });
+    const upcNorm = normalizeBarcodeDigits(input.release.upc);
+    const upcEditionIds = upcNorm ? this.findEditionIdsByBarcode(upcNorm) : [];
+    const targetEditionIds = upcEditionIds.length > 0 ? upcEditionIds : [input.canonicalReleaseId];
+    const audioMemberCount = input.members.filter((member) => member.item.entityType === "track").length;
+
+    let skipMatchCommit = false;
+    let storedResult: PreparedReleaseIngest["storedResult"] = null;
+    let precomputedMatches: PreparedReleaseIngest["precomputedMatches"] = null;
+    const preloadedEditions = new Map<number, {
+      targets: CanonicalTrack[];
+      singleTitle: string | null;
+      imitates: boolean | null;
+    }>();
+
+    const releaseAndMembersUnchanged = writes.existingReleaseId != null
+      && writes.sameMemberSlots
+      && !writes.membersChanged
+      && !writes.releaseItemNeedsUpsert
+      && !writes.memberWritesToPersist.some((entry) => entry.itemNeedsUpsert || entry.creditsChanged);
+
+    if (writes.existingReleaseId != null && writes.sameMemberSlots && !writes.matchFactsChanged && decisionSource === "automatic") {
+      const replay = this.prepareStoredReplay(writes.existingReleaseId, {
+        canonicalEditionId: input.canonicalReleaseId,
+      });
+      if (replay && this.storedReplayIsCurrent(replay)
+        && this.dependentPlans(writes.existingReleaseId).every((plan) => plan.state !== "stale")) {
+        skipMatchCommit = true;
+        storedResult = this.storedMatch(writes.existingReleaseId, input.canonicalReleaseId);
+      }
+    }
+
+    if (!skipMatchCommit) {
+      if (releaseAndMembersUnchanged && writes.existingReleaseId != null) {
+        const storedMembers = this.db.prepare(`
+          SELECT member.id AS member_id, member.medium_position, member.position, member.number,
+            member.contextual_title, member.contextual_duration_ms,
+            item.provider_id, item.title, item.version, item.isrc, item.duration_ms, item.explicit, item.entity_type
+          FROM ProviderEditionMembers member
+          JOIN ProviderItems item ON item.id = member.member_item_id
+          WHERE member.provider_edition_item_id = ?
+            AND item.entity_type = 'track'
+          ORDER BY member.medium_position, member.position, member.id
+        `).all(writes.existingReleaseId) as Array<{
+          member_id: number;
+          medium_position: number;
+          position: number;
+          number: string | null;
+          contextual_title: string | null;
+          contextual_duration_ms: number | null;
+          provider_id: string;
+          title: string | null;
+          version: string | null;
+          isrc: string | null;
+          duration_ms: number | null;
+          explicit: number | null;
+        }>;
+        const audioSources: AudioSource[] = storedMembers.map((row) => ({
+          memberId: row.member_id,
+          member: {
+            item: {
+              provider: input.release.provider,
+              entityType: "track",
+              providerId: String(row.provider_id),
+              title: row.title,
+              version: row.version,
+              isrc: row.isrc,
+              durationMs: row.duration_ms,
+              explicit: row.explicit == null ? null : Boolean(row.explicit),
+            },
+            mediumPosition: Number(row.medium_position || 1),
+            position: Number(row.position || 0),
+            number: row.number,
+            contextualTitle: row.contextual_title,
+            contextualDurationMs: row.contextual_duration_ms,
+          },
+        }));
+        precomputedMatches = targetEditionIds.map((editionId) => ({
+          editionId,
+          write: this.buildEditionMatch({
+            providerEditionItemId: writes.existingReleaseId!,
+            editionId,
+            audioSources,
+            matcherVersion: input.matcherVersion,
+            decisionSource,
+          }),
+        }));
+      } else {
+        for (const editionId of targetEditionIds) {
+          const singleTitle = audioMemberCount === 1 && decisionSource !== "manual"
+            ? (upcEditionIds.includes(editionId) ? null : providerTrackComparableTitle(input.release))
+            : null;
+          const targets = this.loadCanonicalTracks(editionId, singleTitle != null);
+          const imitates = writes.existingReleaseId != null
+            && !writes.membersChanged
+            && !writes.releaseItemNeedsUpsert
+            && !writes.memberWritesToPersist.some((entry) => entry.itemNeedsUpsert || entry.creditsChanged)
+            && decisionSource !== "manual"
+            ? imitatesEdition(this.db, writes.existingReleaseId, editionId)
+            : null;
+          preloadedEditions.set(editionId, { targets, singleTitle, imitates });
+        }
+      }
+    }
+
+    return {
+      input,
+      decisionSource,
+      writes,
+      targetEditionIds,
+      upcEditionIds,
+      skipMatchCommit,
+      storedResult,
+      precomputedMatches,
+      preloadedEditions,
+    };
+  }
+
+  /**
+   * Commit membership and matches after item/credit/variant rows are stored.
+   * Caller holds the write gate and runs `replanMonitoredEditions` after
+   * releasing it so optimizer work never prolongs the ingestion lock.
+   */
+  commitIngestMatch(
+    prepared: PreparedReleaseIngest,
+    providerEditionItemId: number,
+    memberItemIdsByKey: ReadonlyMap<string, number>,
+  ): {
+    providerEditionItemId: number;
+    releaseMatchId: number | null;
+    acceptedTrackCount: number;
+    droppedEditions: MonitoredEditionRef[];
+  } {
+    if (prepared.skipMatchCommit && prepared.storedResult) {
+      return { ...prepared.storedResult, droppedEditions: [] };
+    }
+    const { input, decisionSource, writes } = prepared;
+    let droppedEditions: MonitoredEditionRef[] = [];
+    const result = this.db.transaction(() => {
+      if (prepared.precomputedMatches && !writes.membersChanged && writes.sameMemberSlots) {
+        droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+        const matched = prepared.precomputedMatches
+          .filter((entry): entry is { editionId: number; write: EditionMatchWrite } => entry.write != null)
+          .map(({ editionId, write }) => {
+            this.matches.replaceReleaseMatch({
+              providerEditionItemId,
+              editionId,
+              decision: write.decision,
+              targetTrackIds: new Set(write.targetTrackIds),
+              sourceMemberIds: new Set(write.sourceMemberIds),
+              trackMatches: write.trackMatches,
+            });
+            return editionId;
+          });
+        return matched.includes(input.canonicalReleaseId)
+          ? this.storedMatch(providerEditionItemId, input.canonicalReleaseId)
+          : { providerEditionItemId, releaseMatchId: null, acceptedTrackCount: 0 };
+      }
+
+      const memberInputs = input.members.map((member) => {
+        const key = `${member.item.entityType}:${member.item.providerId}`;
+        const memberItemId = memberItemIdsByKey.get(key);
+        if (memberItemId == null) {
+          throw new Error(`Missing ProviderItems.id for ${input.release.provider}:${key}`);
+        }
+        return {
+          member,
+          input: {
+            memberItemId,
+            mediumPosition: member.mediumPosition,
+            position: member.position,
+            number: member.number,
+            contextualTitle: member.contextualTitle,
+            contextualDurationMs: member.contextualDurationMs,
+          },
+        };
+      });
+
+      let memberIds: number[];
+      if (writes.sameMemberSlots && !writes.membersChanged) {
+        const byPosition = new Map((this.db.prepare(`
+          SELECT id, medium_position, position
+          FROM ProviderEditionMembers
+          WHERE provider_edition_item_id = ?
+        `).all(providerEditionItemId) as Array<{ id: number; medium_position: number; position: number }>)
+          .map((row) => [`${row.medium_position}:${row.position}`, row.id] as const));
+        memberIds = memberInputs.map(({ input: row }) => byPosition.get(`${row.mediumPosition}:${row.position}`)!);
+        droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+      } else {
+        if (!writes.sameMemberSlots) {
+          droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+        }
+        memberIds = this.catalog.replaceReleaseMembers(
+          providerEditionItemId,
+          memberInputs.map((entry) => entry.input),
+        );
+        if (writes.sameMemberSlots) {
+          droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+        }
+      }
+
+      const audioSources: AudioSource[] = memberInputs
+        .map(({ member }, index) => ({ member, memberId: memberIds[index] }))
+        .filter(({ member }) => member.item.entityType === "track");
+      const matched = prepared.targetEditionIds.filter((editionId) => {
+        const preloaded = prepared.preloadedEditions.get(editionId);
+        return this.matchAgainstEdition({
+          providerEditionItemId,
+          editionId,
+          audioSources,
+          matcherVersion: input.matcherVersion,
+          decisionSource,
+          preloadedTargets: preloaded?.targets,
+          preloadedSingleTitle: preloaded?.singleTitle,
+          precomputedImitates: preloaded?.imitates,
+        });
+      });
+
+      return matched.includes(input.canonicalReleaseId)
+        ? this.storedMatch(providerEditionItemId, input.canonicalReleaseId)
+        : { providerEditionItemId, releaseMatchId: null, acceptedTrackCount: 0 };
+    })();
+    return { ...result, droppedEditions };
+  }
+
   /** Editions whose barcode equals the provider UPC (after digit normalize). */
   private findEditionIdsByBarcode(normalizedUpc: string): number[] {
     if (!normalizedUpc) return [];
@@ -564,6 +1288,9 @@ export class ProviderReleaseIngestionService {
     audioSources: readonly AudioSource[];
     matcherVersion: number;
     decisionSource: ProviderMatchDecision["decisionSource"];
+    preloadedTargets?: CanonicalTrack[];
+    preloadedSingleTitle?: string | null;
+    precomputedImitates?: boolean | null;
   }): boolean {
     const write = this.buildEditionMatch(input);
     if (!write) return false;
@@ -595,18 +1322,22 @@ export class ProviderReleaseIngestionService {
     audioSources: readonly AudioSource[];
     matcherVersion: number;
     decisionSource: ProviderMatchDecision["decisionSource"];
-  }): {
-    decision: ProviderMatchDecision;
-    targetTrackIds: number[];
-    sourceMemberIds: number[];
-    trackMatches: ProviderTrackMatchInput[];
-  } | null {
+    preloadedTargets?: CanonicalTrack[];
+    preloadedSingleTitle?: string | null;
+    precomputedImitates?: boolean | null;
+  }): EditionMatchWrite | null {
     const singleTitle = input.audioSources.length === 1 && input.decisionSource !== "manual"
-      ? this.singleTitle(input.providerEditionItemId, input.editionId)
+      ? (input.preloadedSingleTitle !== undefined
+        ? input.preloadedSingleTitle
+        : this.singleTitle(input.providerEditionItemId, input.editionId))
       : null;
-    const targets = this.loadCanonicalTracks(input.editionId, singleTitle != null);
-    if (targets.length === 0 || input.audioSources.length === 0
-      || (input.decisionSource !== "manual" && imitatesEdition(this.db, input.providerEditionItemId, input.editionId))) {
+    const targets = input.preloadedTargets ?? this.loadCanonicalTracks(input.editionId, singleTitle != null);
+    const imitates = input.decisionSource !== "manual"
+      ? (input.precomputedImitates != null
+        ? input.precomputedImitates
+        : imitatesEdition(this.db, input.providerEditionItemId, input.editionId))
+      : false;
+    if (targets.length === 0 || input.audioSources.length === 0 || imitates) {
       return null;
     }
 

@@ -1019,3 +1019,88 @@ test("provider track rows carry through qualityTags for audio variants", () => {
   assert.deepEqual(row.qualityTags, ["dolby-atmos", "lossless", "lossy-stereo"]);
   assert.equal(row.quality, "LOSSLESS");
 });
+
+test("re-ingesting unchanged matched provider offers skips ingest and supplement write gates", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  const rgMbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const relMbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const recMbid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const trkMbid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Bastille')").run(artistMbid);
+  db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, 'Bad Blood')").run(rgMbid, artistMbid);
+  db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title) VALUES (?, ?, ?, 'Bad Blood')").run(relMbid, rgMbid, artistMbid);
+  db.prepare("INSERT INTO Recordings (mbid, title, length_ms, isrcs) VALUES (?, 'Pompeii', 214000, '[\"GBUM71207980\"]')").run(recMbid);
+  db.prepare("INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, title, length_ms) VALUES (?, ?, ?, 1, 1, 'Pompeii', 214000)").run(trkMbid, relMbid, recMbid);
+
+  const track = (copyright: string) => ({
+    provider_id: "tidal-pompeii",
+    title: "Pompeii",
+    duration: 214,
+    volume_number: 1,
+    track_number: 1,
+    isrc: "GBUM71207980",
+    copyright,
+    quality: "LOSSLESS",
+    artists: [{ id: "artist-1", name: "Bastille" }],
+  });
+
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "tidal-bad-blood", [track("(P) 2013 Virgin")], null, relMbid);
+  assert.equal(db.prepare("SELECT copyright FROM Recordings WHERE mbid = ?").pluck().get(recMbid), "(P) 2013 Virgin");
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "tidal-bad-blood", [track("(P) 2013 Virgin")], null, relMbid);
+  const unchangedLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(unchangedLabels.filter((label) => label.startsWith("provider-release-ingest:")).length, 0, `unexpected ingest locks: ${unchangedLabels.join(", ")}`);
+  assert.equal(unchangedLabels.filter((label) => label.startsWith("provider-release-supplements:")).length, 0, `unexpected supplement locks: ${unchangedLabels.join(", ")}`);
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "tidal-bad-blood", [track("(P) 2024 Virgin")], null, relMbid);
+  const copyrightLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(copyrightLabels.filter((label) => label.startsWith("provider-release-supplements:")).length, 1);
+  assert.equal(db.prepare("SELECT copyright FROM Recordings WHERE mbid = ?").pluck().get(recMbid), "(P) 2024 Virgin");
+});
+
+test("unmatched provider offers chunk large writes and skip write gates when unchanged", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const tracks = Array.from({ length: 60 }, (_, index) => ({
+    provider_id: `unmatched-trk-${index + 1}`,
+    title: `Track ${index + 1}`,
+    duration: 180,
+    volume_number: 1,
+    track_number: index + 1,
+    quality: "LOSSLESS",
+    artists: [{ id: "unmatched-artist-1", name: "Bakermat" }],
+  }));
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "unmatched-boxset", tracks, null, null);
+  const firstLabels = takeSqliteWriteLockLabels();
+
+  const chunkedWrites = firstLabels.filter((label) => label === "provider-release-unmatched:tidal");
+  assert.ok(chunkedWrites.length >= 4, `expected chunked unmatched writes for 60 tracks, got ${chunkedWrites.length}: ${firstLabels.join(", ")}`);
+  assert.equal(
+    Number(dbModule.db.prepare(`
+      SELECT COUNT(*) FROM ProviderEditionMembers member
+      JOIN ProviderItems release ON release.id = member.provider_edition_item_id
+      WHERE release.provider = 'tidal' AND release.provider_id = 'unmatched-boxset'
+    `).pluck().get()),
+    60,
+  );
+
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "unmatched-boxset", tracks, null, null);
+  const secondLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(secondLabels.filter((label) => label.startsWith("provider-release-unmatched:")).length, 0, `unexpected unmatched locks on replay: ${secondLabels.join(", ")}`);
+});

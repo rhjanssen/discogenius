@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import type {LidarrTrack} from "../metadata/servarr-metadata.js";
 import {collectCatalogRedirects,CatalogRowInUseError} from "./catalog-track-reconciliation.js";
 import {AcquisitionPlanInUseError, prepareAcquisitionPlanMutation} from "../music/acquisition-plan-ownership.js";
+import {jsonList, SQL_JSON_LIST} from "../../utils/sql-id-list.js";
 
 /** Every active-schema integer recording owner. Keep this list audited against
  * actual runtime foreign keys; no cascade may silently discard an owner. */
@@ -79,16 +80,56 @@ function relocateRecordingArtwork(db:Database.Database, old:{id:number;mbid:stri
     }
 }
 
+/** True when at least one incoming recording redirect references a stored recording row. */
+export function hasExistingRecordingRedirects(db:Database.Database, tracks:readonly LidarrTrack[]): boolean {
+    const redirects=collectCatalogRedirects(tracks).recordings;
+    if(redirects.size===0) return false;
+    return Boolean(db.prepare(`SELECT 1 FROM Recordings WHERE mbid IN ${SQL_JSON_LIST} LIMIT 1`).get(jsonList([...redirects.keys()])));
+}
+
+function activeCommandMatchesRecording(payload:unknown, oldMbid:string, oldIdText:string): boolean {
+    if(payload && typeof payload==='object'){
+        const record=payload as {canonicalRecordingId?:unknown;resolved?:{canonicalRecordingId?:unknown}};
+        if(record.canonicalRecordingId!=null && String(record.canonicalRecordingId)===oldIdText) return true;
+        if(record.resolved?.canonicalRecordingId!=null && String(record.resolved.canonicalRecordingId)===oldIdText) return true;
+    }
+    const stack:unknown[]=[payload];
+    while(stack.length>0){
+        const current=stack.pop();
+        if(typeof current==='string'){
+            if(current===oldMbid) return true;
+        }else if(Array.isArray(current)){
+            for(const entry of current) stack.push(entry);
+        }else if(current && typeof current==='object'){
+            for(const entry of Object.values(current as Record<string,unknown>)) stack.push(entry);
+        }
+    }
+    return false;
+}
+
 /** Target canonical facts must have been upserted in the SAME admitted write.
  * Uniqueness/decision collisions roll back, rather than choosing a losing owner.
  * This changes database identity only; physical tags remain a retag operation. */
 export function reconcileRecordingRedirects(db:Database.Database, tracks:readonly LidarrTrack[]): number {
     if(!db.inTransaction) throw new Error('Recording reconciliation requires an active transaction');
     const redirects=collectCatalogRedirects(tracks).recordings;
+    if(redirects.size===0) return 0;
     return db.transaction(()=>{
+        const existingOlds=db.prepare(`SELECT id,mbid,is_video,youtube_video_id FROM Recordings WHERE mbid IN ${SQL_JSON_LIST}`)
+            .all(jsonList([...redirects.keys()])) as Array<{id:number;mbid:string;is_video:number;youtube_video_id:string|null}>;
+        if(existingOlds.length===0) return 0;
+        const oldByMbid=new Map(existingOlds.map(row=>[row.mbid,row] as const));
+        const activeCommands=db.prepare(`SELECT id,payload FROM commands WHERE status IN ('queued','started')
+            AND name IN ('DownloadAlbum','DownloadTrack','DownloadVideo','ImportDownload')`).all() as Array<{id:number;payload:string}>;
+        const parsedCommands=activeCommands.map(row=>JSON.parse(row.payload));
+        // ArtistTopTracks has no index on recording_id, so scan it at most once per batch.
+        const topTrackRecordingIds=new Set(
+            db.prepare(`SELECT DISTINCT recording_id FROM ArtistTopTracks WHERE recording_id IN ${SQL_JSON_LIST}`)
+                .pluck().all(jsonList(existingOlds.map(row=>row.id))) as number[],
+        );
         let merged=0;
         for(const [oldMbid,newMbid] of redirects){
-            const old=db.prepare('SELECT id,mbid,is_video,youtube_video_id FROM Recordings WHERE mbid=?').get(oldMbid) as {id:number;mbid:string;is_video:number;youtube_video_id:string|null}|undefined;
+            const old=oldByMbid.get(oldMbid);
             if(!old) continue;
             const target=db.prepare('SELECT id,mbid,is_video,youtube_video_id FROM Recordings WHERE mbid=?').get(newMbid) as typeof old;
             if(!target) throw new Error(`Missing canonical recording redirect target ${newMbid}`);
@@ -104,11 +145,8 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
                 WHERE assignment.track_id IN (SELECT id FROM Tracks WHERE recording_id=? OR recording_mbid=?)
                 OR assignment.provider_track_match_id IN (SELECT id FROM ProviderTrackMatches WHERE recording_id=?)`).all(old.id,oldMbid,old.id) as {id:number}[]).map(row=>row.id);
             prepareAcquisitionPlanMutation(db,plans);
-            const snapshot=db.prepare(`SELECT id FROM commands WHERE status IN ('queued','started')
-                AND name IN ('DownloadAlbum','DownloadTrack','DownloadVideo','ImportDownload')
-                AND (? IN (SELECT value FROM json_tree(commands.payload) WHERE type='text')
-                  OR CAST(json_extract(payload,'$.canonicalRecordingId') AS TEXT)=?
-                  OR CAST(json_extract(payload,'$.resolved.canonicalRecordingId') AS TEXT)=?) LIMIT 1`).get(oldMbid,String(old.id),String(old.id));
+            const oldIdText=String(old.id);
+            const snapshot=parsedCommands.some(payload=>activeCommandMatchesRecording(payload,oldMbid,oldIdText));
             if(snapshot) throw new CatalogRowInUseError(`Recording ${oldMbid} has an executing media snapshot`);
             // Standalone requests need their durable request key reconciled too.
             // Preserve them intact until that admission path is implemented.
@@ -183,6 +221,7 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
             )`).run(old.id, oldMbid, target.id, newMbid);
             for(const [table,column] of RECORDING_OWNERS){
                 if(table==='Tracks') continue;
+                if(table==='ArtistTopTracks' && !topTrackRecordingIds.has(old.id)) continue;
                 db.prepare(`UPDATE "${table}" SET "${column}"=? WHERE "${column}"=?`).run(target.id,old.id);
             }
             for(const table of ['TrackFiles','MetadataFiles','LyricFiles','ExtraFiles']){
