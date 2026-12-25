@@ -14,7 +14,7 @@ export function playlistQueue(playlist: PlaylistDetailContract): TrackListItem[]
     artist_name: track.artistName,
     album_id: track.albumMbid,
     album_title: track.albumTitle,
-    cover_url: track.albumMbid ? `/media-cover/Albums/${track.albumMbid}/cover.jpg` : playlist.image,
+    cover_url: track.cover ?? playlist.image,
     musicbrainz_track_id: track.trackMbid,
     is_downloaded: track.state === "downloaded",
     preview_provider: playlist.provider === "discogenius" ? undefined : playlist.provider,

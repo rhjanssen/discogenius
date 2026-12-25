@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState, type MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Avatar,
   Text,
   makeStyles,
   mergeClasses,
@@ -10,11 +9,7 @@ import {
 } from "@fluentui/react-components";
 import {
   CheckmarkCircle16Regular,
-  MusicNote220Regular,
-  Play24Filled,
-  Stop24Regular,
   CheckmarkCircle16Filled,
-  Stop24Filled,
   Video24Regular,
   Video24Filled,
   bundleIcon
@@ -25,6 +20,8 @@ import { ExplicitBadge } from "@/components/ui/ExplicitBadge";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow, type ProviderQualityOffer } from "@/components/ui/ProviderQualityPill";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
+import { ArtistCell } from "@/components/tracks/ArtistCell";
+import { TrackCoverButton } from "@/components/tracks/TrackCoverButton";
 import { TrackNumberButton } from "@/components/TrackNumberButton";
 import { TrackRowActions } from "@/components/tracks/TrackRowActions";
 import { AppTooltip } from "@/components/ui/AppTooltip";
@@ -36,14 +33,12 @@ import { orderedQualityTags } from "@/utils/qualityTags";
 import { localFileQualityTooltip } from "@/utils/localQualityTooltip";
 import { ProviderMark } from "@/components/ui/ProviderMark";
 import { formatSourceProviderLabel, isProviderMarkSupported } from "@/utils/sourceProvider";
-import { mediaCoverSrc } from "@/utils/artwork";
 import { formatTrackPositionFrom, isMultiVolumeTrackList } from "@/utils/trackPosition";
 import type { TrackListItem } from "@/types/track-list";
 
 import { acquisitionPlanDisplayQuality } from "@/utils/acquisitionPlanDisplayQuality";
 
 const CheckmarkCircle16 = bundleIcon(CheckmarkCircle16Filled, CheckmarkCircle16Regular);
-const Stop24 = bundleIcon(Stop24Filled, Stop24Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
 
 type TrackNumbering = "track" | "index";
@@ -84,70 +79,11 @@ interface TrackListProps<T extends TrackListItem = TrackListItem> {
 }
 
 const useStyles = makeStyles({
-  // No display override here: these icons are bundleIcon pairs, and forcing
-  // `display` would reveal BOTH the filled and regular variants at once.
-  playIcon: {
-    fontSize: "20px",
-  },
   titleCell: {
     display: "flex",
     alignItems: "center",
     gap: tokens.spacingHorizontalS,
     minWidth: 0,
-  },
-  coverButton: {
-    position: "relative",
-    width: "40px",
-    height: "40px",
-    padding: 0,
-    border: 0,
-    borderRadius: tokens.borderRadiusSmall,
-    overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackground3,
-    color: tokens.colorNeutralForegroundInverted,
-    cursor: "pointer",
-    display: "block",
-    ":disabled": {
-      cursor: "default",
-    },
-    ":hover": {
-      "& [data-cover-play]": {
-        opacity: 1,
-      },
-      "& [data-cover-image]": {
-        filter: "brightness(0.62)",
-      },
-    },
-    ":focus-visible": {
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: "2px",
-      "& [data-cover-play]": {
-        opacity: 1,
-      },
-    },
-  },
-  coverFallback: {
-    width: "40px",
-    height: "40px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  coverPlayOverlay: {
-    position: "absolute",
-    inset: 0,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.48)",
-    color: tokens.colorNeutralForegroundInverted,
-    opacity: 0,
-    transitionProperty: "opacity",
-    transitionDuration: tokens.durationFaster,
-    transitionTimingFunction: tokens.curveEasyEase,
-  },
-  coverPlayOverlayActive: {
-    opacity: 1,
   },
   checkIcon: {
     color: tokens.colorPaletteGreenForeground1,
@@ -454,7 +390,6 @@ const TrackList = <T extends TrackListItem>({
   const navigate = useNavigate();
   const { playingTrackId, toggle: togglePlayback } = usePlayer();
   const [infoTrack, setInfoTrack] = useState<T | null>(null);
-  const [failedCoverUrls, setFailedCoverUrls] = useState<Set<string>>(new Set());
   const [trackFilesById, setTrackFilesById] = useState<Record<string, TrackFiles>>({});
   const [loadingTrackFileIds, setLoadingTrackFileIds] = useState<Set<string>>(new Set());
 
@@ -593,16 +528,6 @@ const TrackList = <T extends TrackListItem>({
     styles.artistJoinPhrase,
   ]);
 
-  const markCoverFailed = useCallback((url: string | null | undefined) => {
-    if (!url) return;
-    setFailedCoverUrls((previous) => {
-      if (previous.has(url)) return previous;
-      const next = new Set(previous);
-      next.add(url);
-      return next;
-    });
-  }, []);
-
   const renderTitle = useCallback((track: T) => {
     const displayAlbum = shouldShowAlbum(track, showAlbum, contextAlbumTitle)
       ? getAlbumTitle(track, contextAlbumTitle)
@@ -685,65 +610,6 @@ const TrackList = <T extends TrackListItem>({
     }));
   }, [contextAlbumTitle, contextArtistName, contextCover, togglePlayback, tracks]);
 
-  const renderCover = useCallback((track: T) => {
-    const isPlaying = playingTrackId === track.id;
-    const canPlay = isPlayableTrack(track);
-    const coverUrl = getAlbumArtworkUrl(track);
-    const renderableCoverUrl = coverUrl && !failedCoverUrls.has(coverUrl)
-      ? mediaCoverSrc({ cover: coverUrl })
-      : null;
-
-    return (
-      <button
-        type="button"
-        className={styles.coverButton}
-        aria-label={canPlay ? (isPlaying ? "Stop track" : "Play track") : undefined}
-        disabled={!canPlay}
-        onClick={canPlay
-          ? (event) => {
-            event.stopPropagation();
-            playFrom(track);
-          }
-          : undefined}
-      >
-        {renderableCoverUrl ? (
-          <img
-            src={renderableCoverUrl}
-            alt=""
-            className={dgCell.thumbnailSquare}
-            data-cover-image
-            onError={() => markCoverFailed(coverUrl)}
-          />
-        ) : (
-          <span className={styles.coverFallback}>
-            <Avatar icon={<MusicNote220Regular />} shape="square" size={40} />
-          </span>
-        )}
-        {canPlay ? (
-          <span
-            className={mergeClasses(styles.coverPlayOverlay, isPlaying ? styles.coverPlayOverlayActive : undefined)}
-            data-cover-play
-          >
-            {isPlaying
-              ? <Stop24 className={styles.playIcon} />
-              : <Play24Filled className={styles.playIcon} />}
-          </span>
-        ) : null}
-      </button>
-    );
-  }, [
-    dgCell.thumbnailSquare,
-    failedCoverUrls,
-    markCoverFailed,
-    playingTrackId,
-    styles.coverButton,
-    styles.coverFallback,
-    styles.coverPlayOverlay,
-    styles.coverPlayOverlayActive,
-    styles.playIcon,
-    playFrom,
-  ]);
-
   const columns = useMemo<DataGridColumn<T>[]>(() => {
     const trackColumns: DataGridColumn<T>[] = showCover
       ? [
@@ -752,7 +618,13 @@ const TrackList = <T extends TrackListItem>({
           header: "",
           width: "52px",
           media: true,
-          render: (track) => renderCover(track),
+          render: (track) => (
+            <TrackCoverButton
+              cover={getAlbumArtworkUrl(track)}
+              playing={playingTrackId === track.id}
+              onPlay={isPlayableTrack(track) ? () => playFrom(track) : undefined}
+            />
+          ),
         },
       ]
       : [
@@ -798,9 +670,11 @@ const TrackList = <T extends TrackListItem>({
         width: "minmax(0, 2fr)",
         minWidth: 768,
         render: (track) => (
-          <span className={mergeClasses(dgCell.subtitleText, styles.linkText)}>
-            {renderArtistCredits(track) || track.artist_name || "Unknown Artist"}
-          </span>
+          <ArtistCell artistMbid={track.artist_credits?.[0]?.id ?? track.artist_id} name={track.artist_name}>
+            <span className={mergeClasses(dgCell.subtitleText, styles.linkText)}>
+              {renderArtistCredits(track) || "Unknown Artist"}
+            </span>
+          </ArtistCell>
         ),
       });
     }
@@ -987,7 +861,6 @@ const TrackList = <T extends TrackListItem>({
     openTrackInfo,
     playingTrackId,
     renderArtistCredits,
-    renderCover,
     renderTitle,
     showAlbum,
     showArtist,

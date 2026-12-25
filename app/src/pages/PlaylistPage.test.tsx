@@ -13,7 +13,7 @@ import PlaylistPage from "./PlaylistPage";
 
 const track = (position: number, title: string, extra: Partial<PlaylistTrackContract>): PlaylistTrackContract => ({
   position, providerTrackId: `at-tidal-${position}`, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
-  duration: 200, state: "unknown", ...extra,
+  cover: null, duration: 200, state: "unknown", ...extra,
 });
 
 const mix: PlaylistDetailContract = {

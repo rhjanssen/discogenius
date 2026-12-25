@@ -31,6 +31,7 @@ import { getMaterialPalette, materialTokens } from "@/theme/theme";
 import { acrylicFillStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
 import {
   appBarHeightCssVariable,
+  pageMarginCssVariable,
   pageInsetTop,
   pageInsetTopDesktop,
   visuallyHiddenStyle,
@@ -236,22 +237,21 @@ const useStyles = makeStyles({
     marginBottom: tokens.spacingVerticalNone,
     marginLeft: "auto",
     marginRight: "auto",
-    // NavigationView page margins: 16 px compact, 24 px medium, 32 px expanded.
-    paddingLeft: `max(${tokens.spacingHorizontalL}, env(safe-area-inset-left))`,
-    paddingRight: `max(${tokens.spacingHorizontalL}, env(safe-area-inset-right))`,
+    // NavigationView page margins: 12 px compact, 24 px medium, 32 px expanded.
+    [pageMarginCssVariable]: `max(${tokens.spacingHorizontalM}, env(safe-area-inset-left), env(safe-area-inset-right))`,
+    paddingLeft: `var(${pageMarginCssVariable})`,
+    paddingRight: `var(${pageMarginCssVariable})`,
     paddingBottom: `max(${tokens.spacingVerticalM}, env(safe-area-inset-bottom))`,
     paddingTop: pageInsetTop,
     boxSizing: "border-box",
     width: "100%",
     overflowX: "clip",
     [breakpointMedia.medium]: {
-      paddingLeft: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-left))`,
-      paddingRight: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-right))`,
+      [pageMarginCssVariable]: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-left), env(safe-area-inset-right))`,
       paddingTop: pageInsetTopDesktop,
     },
     [breakpointMedia.expanded]: {
-      paddingLeft: tokens.spacingHorizontalXXXL,
-      paddingRight: tokens.spacingHorizontalXXXL,
+      [pageMarginCssVariable]: tokens.spacingHorizontalXXXL,
     },
   },
   authMain: {

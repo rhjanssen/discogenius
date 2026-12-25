@@ -19,13 +19,14 @@ import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js"
 import { getConfigSection } from "../config/config.js";
 import { cleanFileName } from "../config/naming.js";
 import { runRead } from "../database/read-workers.js";
-import { mediaCoverProxyUrl } from "../metadata/media-cover-service.js";
+import { albumCoverLocalUrl, mediaCoverProxyUrl } from "../metadata/media-cover-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderImportSource, ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
 import { recordingsCompatible } from "./coverage-identity.js";
 import { DISCOVER_PLAYLISTS } from "./discover-service.js";
 import { audioLibraries, findTrackOffer, queueTrackDownload } from "./track-download-service.js";
 
+const COVER_SIZE = 320;
 const SHELVES_FRESH_FOR_MS = 10 * 60 * 1000;
 const PLAYLIST_FOLDER = "Playlists";
 /** Playlists that Discogenius makes itself, next to those of the streaming services. */
@@ -58,6 +59,8 @@ type TrackRow = {
   duration: number;
   recording_id: number | null;
   requested: "track" | "artist" | null;
+  /** At the service or the Cover Art Archive. */
+  cover: string | null;
 };
 
 const withStatus = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -190,7 +193,7 @@ const hasFile = (alias: string) => `EXISTS (
  * title, version and length. MusicBrainz can have the same music more than
  * once; then the one you have goes first, and after that the one you want.
  */
-function findRecording(track: Omit<TrackRow, "recording_id" | "position" | "requested">, provider: string): number | null {
+function findRecording(track: Omit<TrackRow, "recording_id" | "position" | "requested" | "cover">, provider: string): number | null {
   const matched = db.prepare(`
     SELECT match.recording_id
     FROM ProviderItems item
@@ -260,7 +263,7 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
         isrc: null,
         duration: Math.round(track.durationMs / 1000),
       };
-      return { ...row, position: index + 1, recording_id: findRecording(row, key.provider), requested: null };
+      return { ...row, position: index + 1, recording_id: findRecording(row, key.provider), requested: null, cover: track.cover };
     });
   }
   if (key.provider === OWN_PLAYLISTS.id) {
@@ -275,9 +278,11 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
       duration: Math.round(track.durationMs / 1000),
       recording_id: track.recordingId,
       requested: null,
+      cover: null,
     }));
   }
-  const listed = await playlistProvider(key.provider).getTracksForImportSource({
+  const provider = playlistProvider(key.provider);
+  const listed = await provider.getTracksForImportSource({
     category: key.category,
     listId: key.category === "favorite-tracks" ? undefined : key.listId,
   });
@@ -297,7 +302,10 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
       isrc: track.isrc ?? null,
       duration: Math.round(track.duration),
     };
-    rows.push({ ...row, position: rows.length + 1, recording_id: findRecording(row, key.provider), requested: null });
+    const imageId = track.album.cover;
+    // Some services give an address, others an id to make one from.
+    const cover = imageId ? await provider.getArtworkUrl?.({ entityType: "album", imageId, size: COVER_SIZE }) ?? imageId : null;
+    rows.push({ ...row, position: rows.length + 1, recording_id: findRecording(row, key.provider), requested: null, cover });
   }
   return rows;
 }
@@ -348,6 +356,7 @@ function describeTrack(provider: string, track: TrackRow): PlaylistTrackContract
     albumTitle: album?.albumTitle ?? track.album_title,
     albumMbid: album?.albumMbid ?? null,
     trackMbid: album?.trackMbid ?? null,
+    cover: album ? albumCoverLocalUrl({ albumMbid: album.albumMbid }) : mediaCoverProxyUrl(track.cover),
     duration: track.duration || Math.round((album?.lengthMs ?? 0) / 1000),
     state: !album ? "unknown" : album.downloaded ? "downloaded" : album.monitored ? "wanted" : "available",
   };
@@ -450,8 +459,8 @@ export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDo
     db.prepare("DELETE FROM PlaylistTracks WHERE playlist_id = ?").run(id);
     const insert = db.prepare(`
       INSERT INTO PlaylistTracks
-        (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id, requested)
-      VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id, @requested)
+        (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id, requested, cover)
+      VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id, @requested, @cover)
     `);
     for (const track of tracks) insert.run({ ...track, requested: requested.get(track.provider_track_id) ?? null });
   })(), "playlists:follow");

@@ -25,7 +25,7 @@ const useStyles = makeStyles({
         borderBottomRightRadius: tokens.borderRadiusMedium,
     },
     text: {
-        color: tokens.colorNeutralForegroundInverted,
+        color: tokens.colorNeutralForegroundStaticInverted,
         fontSize: tokens.fontSizeBase200,
         fontWeight: tokens.fontWeightSemibold,
         textAlign: 'center',

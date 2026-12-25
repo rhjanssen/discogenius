@@ -12,7 +12,8 @@ import { useMutation } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { PlaylistDetailContract, PlaylistTrackContract, PlaylistTrackState } from "@contracts/playlists";
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
-import { TrackNumberButton } from "@/components/TrackNumberButton";
+import { ArtistCell } from "@/components/tracks/ArtistCell";
+import { TrackCoverButton } from "@/components/tracks/TrackCoverButton";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { EmptyState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
@@ -126,16 +127,19 @@ export function PlaylistTracks({ playlist, limit, virtualized }: PlaylistTracksP
     return null;
   };
 
+  const artistName = (track: PlaylistTrackContract) =>
+    track.artistMbid ? <Link className={styles.link} to={`/artist/${track.artistMbid}`}>{track.artistName}</Link> : track.artistName;
+
   const columns: DataGridColumn<PlaylistTrackContract>[] = [
     {
-      key: "position", header: "#", width: "44px", align: "center",
+      key: "position", header: "#", width: "44px", align: "center", hideBelowWidth: 768,
+      render: (track) => <Text size={200} className={styles.muted}>{track.position}</Text>,
+    },
+    {
+      key: "cover", header: "", width: "52px", media: true,
       render: (track) => {
         const id = playlistTrackId(playlist, track);
-        return (
-          <TrackNumberButton playing={playingTrackId === id} onPlay={() => toggle(id, playlistQueue(playlist))}>
-            {track.position}
-          </TrackNumberButton>
-        );
+        return <TrackCoverButton cover={track.cover} playing={playingTrackId === id} onPlay={() => toggle(id, playlistQueue(playlist))} />;
       },
     },
     {
@@ -143,11 +147,17 @@ export function PlaylistTracks({ playlist, limit, virtualized }: PlaylistTracksP
       render: (track) => (
         <div className={dgCell.nameStack}>
           <span className={dgCell.nameCell}>{track.title}</span>
-          <span className={dgCell.subtitleText}>
-            {track.artistMbid ? <Link className={styles.link} to={`/artist/${track.artistMbid}`}>{track.artistName}</Link> : track.artistName}
-          </span>
+          <span className={mergeClasses(dgCell.subtitleText, dgCell.showOnMobileOnly)}>{artistName(track)}</span>
           <div className={dgCell.mobileMetaLine}><span className={dgCell.mobileMetaText}>{describe(track)}</span></div>
         </div>
+      ),
+    },
+    {
+      key: "artist", header: "Artist", width: "minmax(0, 2fr)", hideBelowWidth: 768,
+      render: (track) => (
+        <ArtistCell artistMbid={track.artistMbid ?? (playlist.provider === "discogenius" ? track.providerArtistId : null)} name={track.artistName}>
+          <span className={dgCell.subtitleText}>{artistName(track)}</span>
+        </ArtistCell>
       ),
     },
     {

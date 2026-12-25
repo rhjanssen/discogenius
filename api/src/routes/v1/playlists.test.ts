@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, mock, test } from "node:test";
 import express from "express";
-import type { ProviderTrack, StreamingProvider } from "../../services/providers/streaming-provider.js";
+import type { ProviderArtworkRequest, ProviderTrack, StreamingProvider } from "../../services/providers/streaming-provider.js";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 import { seedAcceptedProviderTrackMatch, seedCanonicalAlbum } from "../../test-support/normalized-provider-fixtures.js";
 
@@ -14,6 +14,7 @@ const { default: playlistsRouter } = await import("./playlists.js");
 const { syncFollowedPlaylists } = await import("../../services/music/playlist-service.js");
 const { streamingProviderManager } = await import("../../services/providers/index.js");
 
+const { resolveMediaCoverProxyUrl } = await import("../../services/metadata/media-cover-service.js");
 const { updateConfig } = await import("../../services/config/config.js");
 
 const root = path.join(tempDir, "stereo");
@@ -41,6 +42,7 @@ streamingProviderManager.registerStreamingProvider({
     { category: "mix", label: "Mixes", requiresListSelection: true, lists: offered },
   ],
   getTracksForImportSource: async () => tracks(),
+  getArtworkUrl: async ({ imageId, size }: ProviderArtworkRequest) => `https://service.test/${imageId}/${size}.jpg`,
   getMediaUrl: (type: string, id: string) => `https://service.test/${type}/${id}`,
 } as unknown as StreamingProvider);
 
@@ -151,6 +153,9 @@ test("what others play and songs of artists near to yours are playlists too", as
     "a song counts once, an artist twice, and an artist you follow does not need adding",
   );
   assert.match(popular.image, /^\/media-cover-proxy\//);
+  assert.match(popular.tracks[0].cover, new RegExp(`^/media-cover/Albums/${ALBUM}/`), "a song of an album in the catalog shows that album");
+  assert.match(popular.tracks[2].cover, /^\/media-cover-proxy\//, "another one what the list has");
+  assert.equal(popular.tracks[1].cover, null);
   const { body: weekly } = await ask("discogenius/mix/discover-weekly");
   assert.deepEqual(weekly.tracks.map(({ title, artistName, duration }: any) => [title, artistName, duration]), [["People Are Strange", "The Doors", 132]], "not of an artist you follow already");
 
@@ -167,7 +172,7 @@ test("a playlist shows which tracks you have, and following it keeps them and wr
     listed("Skateaway", "dire straits"),
     listed("Something else", "Dire Straits"),
     listed("Solid Rock", "Dire Straits"),
-    listed("Unknown song", "Somebody"),
+    listed("Unknown song", "Somebody", { album: { providerId: "y", title: "Unknown", artist: { providerId: "", name: "Somebody" }, cover: "cover-id" } }),
     listed("A clip", "Dire Straits", { isVideo: true }),
   ];
   const expected = [["Skateaway", "downloaded"], ["Something else", "available"], ["Solid Rock", "unknown"], ["Unknown song", "unknown"]];
@@ -181,6 +186,8 @@ test("a playlist shows which tracks you have, and following it keeps them and wr
   const { body } = await ask(MIX, "PUT");
   assert.equal(body.followed, true);
   assert.deepEqual(states(body), expected);
+  const cover = resolveMediaCoverProxyUrl(body.tracks[3].cover);
+  assert.equal(cover, "https://service.test/cover-id/320.jpg", "the cover at the service, also of music that is not in the catalog");
   assert.equal(body.tracks[1].albumMbid, ALBUM, "the matcher knows this track under another title");
   assert.deepEqual((await ask("")).body.map((list: any) => [list.title, list.trackCount]), [["Rock/Mix", 4]]);
 
