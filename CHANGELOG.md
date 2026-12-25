@@ -16,6 +16,8 @@ All notable changes to this project are documented in this file.
   downloaded instead: the sound of a video, often with an intro and of another length.
 - Downloads and the pause button work right after a start. They waited for a clean-up of the download folder, which the
   daily housekeeping does as well.
+- The numbers per artist are counted before the database is locked for writing. On a slow disk that counting took over a
+  minute, and everything that wanted to save something waited for it.
 
 ## [2.45.0] - 2026-12-25
 

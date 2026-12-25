@@ -314,10 +314,13 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
   });
 }
 
-function readDatabaseChangeStamp(): string {
-  const changes = Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n || 0);
-  const dataVersion = Number(db.pragma("data_version", { simple: true }) ?? 0);
-  return `${dataVersion}:${changes}`;
+function readStoredStatistics(artistIds: readonly string[]): string {
+  const ids = JSON.stringify(artistIds);
+  return JSON.stringify(db.prepare(`
+    SELECT * FROM ArtistStatistics WHERE artist_mbid IN (SELECT value FROM json_each(?))
+    UNION
+    SELECT * FROM ArtistStatistics WHERE artist_metadata_id IN (SELECT value FROM json_each(?))
+  `).all(ids, ids));
 }
 
 export class ArtistStatisticsService {
@@ -422,19 +425,20 @@ export class ArtistStatisticsService {
       if (options?.yieldToEventLoop) {
         await options.yieldToEventLoop();
       }
-      const stampBefore = readDatabaseChangeStamp();
-      const computed = calculateArtistStatisticsChunk(ids);
-      if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
-      if (options?.isTimedOut?.()) break;
-      const persisted = await withSqliteWriteGate(
-        () => this.persistRows(
-          readDatabaseChangeStamp() === stampBefore
-            ? computed
-            : calculateArtistStatisticsChunk(ids),
-          false,
-        ),
-        "statistics:projection-batch",
-      );
+      // The rollup reads for seconds on a slow disk, so it stays outside the
+      // write gate. Somebody else may store newer numbers of the same artists
+      // in the meantime; then these are counted again instead of put over them.
+      let persisted: ArtistStatisticsRow[] | null = null;
+      while (!persisted) {
+        const storedBefore = readStoredStatistics(ids);
+        const computed = calculateArtistStatisticsChunk(ids);
+        if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+        if (options?.isTimedOut?.()) return rows;
+        persisted = await withSqliteWriteGate(
+          () => readStoredStatistics(ids) === storedBefore ? this.persistRows(computed, false) : null,
+          "statistics:projection-batch",
+        );
+      }
       rows.push(...persisted);
       await new Promise<void>(resolve => setImmediate(resolve));
     }
