@@ -11,6 +11,7 @@
  */
 import type Database from "better-sqlite3";
 import {
+  albumNamesOtherPerformance,
   resolveCoverageUnits,
   titleWithVersion,
   type CoverageOptions,
@@ -38,6 +39,8 @@ interface TrackRow {
   album_edition_id: number;
   length_ms: number | null;
   title: string;
+  medium_position: number;
+  position: number;
 }
 
 /** SQLite caps bound parameters; chunk so a large scope still runs as one pass. */
@@ -66,10 +69,6 @@ export function loadCoverageUnitsForRecordings(
   const ids = [...new Set(
     [...recordingIds].map(Number).filter((id) => Number.isFinite(id) && id > 0),
   )].sort((a, b) => a - b);
-
-  if (ids.length === 0) {
-    return { unitByRecording: new Map(), rejections: [] };
-  }
 
   const recordingRows: RecordingRow[] = [];
   const providerIsrcRows: ProviderIsrcRow[] = [];
@@ -104,7 +103,7 @@ export function loadCoverageUnitsForRecordings(
     // other than the one being curated. See CoverageRecording.observedLengthsMs.
     // The edition is there because an album is evidence too.
     trackRows.push(...db.prepare(`
-      SELECT recording_id, album_edition_id, length_ms, title
+      SELECT recording_id, album_edition_id, length_ms, title, medium_position, position
       FROM Tracks
       WHERE recording_id IN (${placeholders})
     `).all(...chunk) as TrackRow[]);
@@ -122,28 +121,38 @@ export function loadCoverageUnitsForRecordings(
   for (const row of providerIsrcRows) addIsrc(row.recording_id, row.isrc);
 
   const albumByEdition = new Map<number, number>();
+  const kindByEdition = new Map<number, NonNullable<CoverageRecording["foundOn"]>>();
   for (const chunk of chunked([...new Set(trackRows.map((row) => row.album_edition_id))])) {
     for (const row of db.prepare(`
-      SELECT edition.id, edition.release_group_id
+      SELECT edition.id, edition.release_group_id, album.title, album.primary_type, COALESCE(album.secondary_types, '') AS secondary_types
       FROM AlbumEditions edition
       JOIN Albums album ON album.id = edition.release_group_id
       WHERE edition.id IN (${chunk.map(() => "?").join(",")})
-        AND COALESCE(album.primary_type, '') <> 'Single'
-    `).all(...chunk) as Array<{ id: number; release_group_id: number }>) {
-      albumByEdition.set(row.id, row.release_group_id);
+    `).all(...chunk) as Array<{ id: number; release_group_id: number; title: string; primary_type: string | null; secondary_types: string }>) {
+      if (row.primary_type !== "Single") albumByEdition.set(row.id, row.release_group_id);
+      const isCollection = /"(?:Compilation|DJ-mix|Mixtape\/Street)"/.test(row.secondary_types);
+      kindByEdition.set(row.id, row.secondary_types.includes('"Live"') || (isCollection && albumNamesOtherPerformance(row.title)) ? "live album"
+        : isCollection ? "compilation" : "own release");
     }
   }
 
-  const occurrences = new Map<number, { lengths: Set<number>; editions: Set<number>; albums: Set<number>; titles: Set<string> }>();
+  const occurrences = new Map<number, { lengths: Set<number>; editions: Set<number>; albums: Set<number>; places: Set<string>; titles: Set<string> }>();
   for (const row of trackRows) {
-    const seen = occurrences.get(row.recording_id) ?? { lengths: new Set(), editions: new Set(), albums: new Set(), titles: new Set() };
+    const seen = occurrences.get(row.recording_id) ?? { lengths: new Set(), editions: new Set(), albums: new Set(), places: new Set(), titles: new Set() };
     occurrences.set(row.recording_id, seen);
     if (row.length_ms != null && row.length_ms > 0) seen.lengths.add(Number(row.length_ms));
     seen.editions.add(row.album_edition_id);
     seen.titles.add(row.title);
     const album = albumByEdition.get(row.album_edition_id);
-    if (album != null) seen.albums.add(album);
+    if (album == null) continue;
+    seen.albums.add(album);
+    seen.places.add(`${album} disc ${row.medium_position} track ${row.position}`);
   }
+
+  const foundOn = (recordingId: number): CoverageRecording["foundOn"] => {
+    const kinds = new Set([...occurrences.get(recordingId)?.editions ?? []].map((edition) => kindByEdition.get(edition)));
+    return (["own release", "live album", "compilation"] as const).find((kind) => kinds.has(kind));
+  };
 
   const recordings: CoverageRecording[] = recordingRows.map((row) => ({
     recordingId: row.id,
@@ -153,6 +162,8 @@ export function loadCoverageUnitsForRecordings(
     observedLengthsMs: [...occurrences.get(row.id)?.lengths ?? []],
     editionIds: [...occurrences.get(row.id)?.editions ?? []],
     albumIds: [...occurrences.get(row.id)?.albums ?? []],
+    albumPlaces: [...occurrences.get(row.id)?.places ?? []],
+    foundOn: foundOn(row.id),
     artists: JSON.parse(row.artists) as string[],
     // MusicBrainz keeps titles clean and puts "live" / "dolby atmos mix" in the
     // comment, so without this a live take and the studio one are one title at

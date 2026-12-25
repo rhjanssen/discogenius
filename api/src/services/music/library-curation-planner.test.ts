@@ -301,3 +301,33 @@ test("a clearly flatter master loses from another edition with the same music, a
     "the quality the library asks for comes first",
   );
 });
+
+test("original discography: a missing song comes with as few songs as possible that are there already", () => {
+  const compilation = { secondaryTypeRank: 3 };
+  const album = candidate(1, 101, [1, 2, 3, 4, 5, 6, 7, 8]);
+  const box = candidate(2, 201, [1, 2, 3, 4, 5, 6, 7, 8, 20, 21], compilation);
+  const small = [candidate(3, 301, [1, 20], compilation), candidate(4, 401, [2, 21], compilation)];
+  const others = Array.from({ length: 20 }, (_, i) => candidate(10 + i, 1000 + i, [100 + i], compilation));
+
+  for (const rest of [[], others]) {
+    const chosen = (policy: "original_discography" | "fewest_albums") =>
+      curateLibraryReleases([album, box, ...small, ...rest], true, policy).selectedEditionIds.filter((id) => id < 1000);
+    assert.deepEqual(chosen("original_discography"), [101, 301, 401]);
+    assert.deepEqual(chosen("fewest_albums"), [201]);
+  }
+});
+
+test("a second edition of an album goes when its extra songs are on a compilation that stays anyway", () => {
+  const album = candidate(1, 101, [1, 2, 3]);
+  const expanded = candidate(1, 102, [1, 2, 4]);
+  const rarities = candidate(2, 201, [4, 5], { secondaryTypeRank: 3 });
+  const result = curateLibraryReleases([album, expanded, rarities], true);
+  assert.deepEqual(result.selectedEditionIds, [101, 201]);
+  assert.equal(result.representativeEditionIdByReleaseGroup.get(1), 101);
+});
+
+test("of two editions with the same wanted songs the one without unwanted ones is kept", () => {
+  const plain = candidate(1, 101, [1, 2, 3]);
+  const withConcert = candidate(1, 100, [1, 2, 3], { unwantedUnitCount: 12, planQualityRank: -1 });
+  assert.deepEqual(curateLibraryReleases([withConcert, plain], true).selectedEditionIds, [101]);
+});

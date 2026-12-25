@@ -3,6 +3,7 @@ import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { getConfigSection } from "../config/config.js";
 import {
   comparePrimaryEditionCandidates,
+  makesEditionRedundant,
   markFlattenedMasters,
   curateLibraryReleases,
   DEFAULT_COMPILATION_POLICY,
@@ -624,10 +625,15 @@ export class LibraryCurationService {
         : sourceItemsByEdition.get(release.edition_id)?.keys();
       for (const recordingId of recordingIds ?? []) scopeRecordingIds.add(recordingId);
     }
-    const { unitByRecording: coverageUnitByRecording } =
+    const { unitByRecording: coverageUnitByRecording, unitsOfKind } =
       timer.phase("coverage-identity", () => loadCoverageUnitsForRecordings(this.db, scopeRecordingIds, {
         singleVersionsAreDuplicates: filtering.skip_single_versions === true,
       }));
+    const unwantedUnitIds = new Set([
+      ...(filtering.include_live === false ? unitsOfKind.live : []),
+      ...(filtering.include_demo === false ? unitsOfKind.demo : []),
+      ...(filtering.include_remix === false ? unitsOfKind.remix : []),
+    ]);
     const deliveredRecordingByItem = loadDeliveredRecordings(this.db, sourceItemsByEdition.values());
     const redundancyEnabled = filtering.enable_redundancy_filter !== false;
     const compilationPolicy = filtering.compilation_policy ?? DEFAULT_COMPILATION_POLICY;
@@ -661,11 +667,12 @@ export class LibraryCurationService {
         : sourceItems?.keys() ?? [];
       // A provider track matched to several recordings is one file, so an
       // edition is credited with the recording that file really holds.
-      const attainableUnitIds = mapRecordingsToCoverageUnits(
+      const deliveredUnitIds = mapRecordingsToCoverageUnits(
         [...wantedRecordingIds].map((recordingId) =>
           deliveredRecordingByItem.get(sourceItems?.get(recordingId) ?? 0) ?? recordingId),
         coverageUnitByRecording,
       );
+      const attainableUnitIds = new Set([...deliveredUnitIds].filter((unitId) => !unwantedUnitIds.has(unitId)));
       // Release status is Edition eligibility for *automatic* curation only.
       // An excluded Edition is skipped as a candidate here and nowhere else: it
       // stays in the database, stays on the Album page, and stays usable as
@@ -712,6 +719,7 @@ export class LibraryCurationService {
         releaseGroupId: release.release_group_id,
         editionId: release.edition_id,
         attainableUnitIds,
+        unwantedUnitCount: deliveredUnitIds.size - attainableUnitIds.size,
         statusRank: releaseStatusPreferenceRank(release.status),
         medium: mediumKind(release.media),
         preferredCountry: isPreferredCountry(release.country),
@@ -806,6 +814,11 @@ export class LibraryCurationService {
           scopeTypes: artistScopes,
         });
       }
+    }
+
+    if (redundancyEnabled) {
+      const followed = allScopedSelections.filter((selection) => followedIds.has(selection.libraryArtistId));
+      this.shareEditionsBetweenArtists(input.libraryId, followed, allCandidates, candidateScopes);
     }
 
     for (const row of staleFileEditions) {
@@ -1006,6 +1019,46 @@ export class LibraryCurationService {
           }))
         : null,
     };
+  }
+
+  /**
+   * Every artist on an album chooses an edition of it. Where the choice of one is contained in that of another,
+   * both take the latter.
+   */
+  private shareEditionsBetweenArtists(
+    libraryId: number,
+    selections: readonly ScopedCurationSelection[],
+    candidates: readonly CurationEditionCandidate[],
+    candidateScopes: ReadonlyMap<number, readonly LibraryReleaseScopeInput[]>,
+  ): void {
+    const candidateById = new Map(candidates.map((candidate) => [candidate.editionId, candidate]));
+    const passArtistIds = [...new Set(selections.map((selection) => selection.libraryArtistId))];
+    const claimedByOthers = this.db.prepare(`
+      SELECT DISTINCT monitored_edition.edition_id
+      FROM LibraryEditions monitored_edition
+      JOIN LibraryEditionScopes scope ON scope.library_edition_id = monitored_edition.id
+      WHERE monitored_edition.library_id = ? AND monitored_edition.edition_id IN ${SQL_JSON_LIST}
+        AND scope.library_artist_id NOT IN ${SQL_JSON_LIST}
+    `).pluck().all(libraryId, jsonList(candidates.map((candidate) => candidate.editionId)), jsonList(passArtistIds)) as number[];
+    const chosenByAlbum = new Map<number, Set<CurationEditionCandidate>>();
+    for (const editionId of [...selections.map((selection) => selection.editionId), ...claimedByOthers]) {
+      const candidate = candidateById.get(editionId)!;
+      const chosen = chosenByAlbum.get(candidate.releaseGroupId) ?? new Set();
+      chosenByAlbum.set(candidate.releaseGroupId, chosen.add(candidate));
+    }
+    for (const selection of selections) {
+      const chosen = candidateById.get(selection.editionId)!;
+      if (chosen.protected) continue;
+      const scopesOf = (editionId: number) => (candidateScopes.get(editionId) ?? [])
+        .filter((scope) => scope.libraryArtistId === selection.libraryArtistId);
+      const [shared] = [...chosenByAlbum.get(selection.releaseGroupId)!]
+        .filter((other) => makesEditionRedundant(other, chosen) && scopesOf(other.editionId).length > 0)
+        .sort((left, right) => right.attainableUnitIds.size - left.attainableUnitIds.size
+          || comparePrimaryEditionCandidates(left, right));
+      if (!shared) continue;
+      selection.editionId = shared.editionId;
+      selection.scopeTypes = scopesOf(shared.editionId).map((scope) => scope.scopeType);
+    }
   }
 
   /** Persist a decision. The caller holds the write gate. */

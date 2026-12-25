@@ -10,6 +10,9 @@ export interface CurationEditionCandidate {
   /** Acquisition units this Edition can actually deliver from a usable plan. */
   attainableUnitIds: ReadonlySet<number>;
 
+  /** Live songs, demos or remixes that come along while the user leaves those out. */
+  unwantedUnitCount?: number;
+
   /**
    * Rank by release status, higher is better: 2 Official, 1 any other enabled
    * status, 0 none set.
@@ -138,6 +141,7 @@ export function comparePrimaryEditionCandidates(
     || Number(Boolean(right.hasUsablePlan)) - Number(Boolean(left.hasUsablePlan))
     || Number(Boolean(right.albumTitleMatch)) - Number(Boolean(left.albumTitleMatch))
     || rightUnits.size - leftUnits.size
+    || (left.unwantedUnitCount ?? 0) - (right.unwantedUnitCount ?? 0)
     || (right.statusRank ?? 0) - (left.statusRank ?? 0)
     || (right.planExplicitPreferenceRank ?? 0) - (left.planExplicitPreferenceRank ?? 0)
     || (right.editionExplicitPreferenceRank ?? 0) - (left.editionExplicitPreferenceRank ?? 0)
@@ -250,6 +254,11 @@ function compareProductPriority(
     || (left.secondaryTypeRank ?? 0) - (right.secondaryTypeRank ?? 0);
 }
 
+/** What taking one more edition costs. Every song on it that is not wanted is a duplicate. */
+type EditionCost = (candidate: CurationEditionCandidate) => number;
+const ONE_EDITION: EditionCost = () => 1;
+const ITS_SONGS: EditionCost = (candidate) => candidate.attainableUnitIds.size + (candidate.unwantedUnitCount ?? 0);
+
 function compareSolutionQuality(
   left: CurationEditionCandidate[],
   right: CurationEditionCandidate[],
@@ -283,15 +292,18 @@ function compareSolutionQuality(
 function exactMinimumCover(
   pool: readonly CurationEditionCandidate[],
   wanted: ReadonlySet<number>,
+  costOf: EditionCost,
 ): CurationEditionCandidate[] | null {
   let best: CurationEditionCandidate[] | null = null;
+  let bestCost = Number.POSITIVE_INFINITY;
 
   const visit = (
     index: number,
     chosen: CurationEditionCandidate[],
+    cost: number,
     covered: Set<number>,
   ): void => {
-    if (best && chosen.length > best.length) return;
+    if (cost > bestCost) return;
 
     let complete = true;
     for (const unitId of wanted) {
@@ -302,8 +314,9 @@ function exactMinimumCover(
     }
 
     if (complete) {
-      if (!best || compareSolutionQuality(chosen, best) < 0) {
+      if (!best || cost < bestCost || compareSolutionQuality(chosen, best) < 0) {
         best = [...chosen];
+        bestCost = cost;
       }
       return;
     }
@@ -324,17 +337,18 @@ function exactMinimumCover(
     const withCandidateCoverage = new Set(covered);
     for (const u of candidate.attainableUnitIds) withCandidateCoverage.add(u);
 
-    visit(index + 1, [...chosen, candidate], withCandidateCoverage);
-    visit(index + 1, chosen, covered);
+    visit(index + 1, [...chosen, candidate], cost + costOf(candidate), withCandidateCoverage);
+    visit(index + 1, chosen, cost, covered);
   };
 
-  visit(0, [], new Set());
+  visit(0, [], 0, new Set());
   return best;
 }
 
 function deterministicGreedyCover(
   candidates: ReadonlyArray<CurationEditionCandidate>,
   wanted: ReadonlySet<number>,
+  costOf: EditionCost,
 ): CurationEditionCandidate[] {
   const selected: CurationEditionCandidate[] = [];
   const selectedIds = new Set<number>();
@@ -350,7 +364,8 @@ function deterministicGreedyCover(
       }))
       .filter(({ gain }) => gain > 0)
       .sort((left, right) =>
-        right.gain - left.gain
+        right.gain / costOf(right.candidate) - left.gain / costOf(left.candidate)
+        || right.gain - left.gain
         || (left.candidate.releaseTypeRank ?? 0) - (right.candidate.releaseTypeRank ?? 0)
         || (left.candidate.secondaryTypeRank ?? 0) - (right.candidate.secondaryTypeRank ?? 0)
         || Number(right.candidate.hasUsablePlan) - Number(left.candidate.hasUsablePlan)
@@ -372,13 +387,14 @@ function deterministicGreedyCover(
 function selectSupplementalCover(
   pool: readonly CurationEditionCandidate[],
   wanted: ReadonlySet<number>,
+  costOf: EditionCost,
 ): CurationEditionCandidate[] {
   if (pool.length === 0 || wanted.size === 0) return [];
   if (pool.length <= 20) {
-    const exact = exactMinimumCover(pool, wanted);
+    const exact = exactMinimumCover(pool, wanted, costOf);
     if (exact) return exact;
   }
-  return deterministicGreedyCover(pool, wanted);
+  return deterministicGreedyCover(pool, wanted, costOf);
 }
 
 function pruneRedundantEditions(
@@ -426,8 +442,11 @@ function pruneRedundantEditions(
   const covering = candidatesByUnit(selected);
   const removed = new Set<CurationEditionCandidate>();
   for (const candidate of removable) {
+    // An album that keeps another edition is not replaced, so there anything may have the songs.
+    const albumStays = selected.some((other) =>
+      other !== candidate && other.releaseGroupId === candidate.releaseGroupId && !removed.has(other));
     const redundant = [...candidate.attainableUnitIds].every((unitId) =>
-      [...covering.get(unitId)!].some((other) => other !== candidate && mayReplace(other, candidate)));
+      [...covering.get(unitId)!].some((other) => other !== candidate && (albumStays || mayReplace(other, candidate))));
     if (!redundant) continue;
     removed.add(candidate);
     for (const unitId of candidate.attainableUnitIds) covering.get(unitId)!.delete(candidate);
@@ -508,11 +527,12 @@ export function curateLibraryReleases(
     const tiers = compilationPolicy === "original_discography"
       ? [eligibleSupplemental.filter((c) => !isCompilation(c)), eligibleSupplemental.filter(isCompilation)]
       : [eligibleSupplemental];
+    const costOf = compilationPolicy === "original_discography" ? ITS_SONGS : ONE_EDITION;
     const stillWanted = new Set(novelSupplementalUnits);
     for (const tier of tiers) {
       const reachable = new Set([...stillWanted].filter((u) => tier.some((c) => c.attainableUnitIds.has(u))));
       const pool = tier.filter((c) => [...c.attainableUnitIds].some((u) => reachable.has(u)));
-      for (const s of selectSupplementalCover(pool, reachable)) {
+      for (const s of selectSupplementalCover(pool, reachable, costOf)) {
         selectedMap.set(s.editionId, s);
         for (const u of s.attainableUnitIds) stillWanted.delete(u);
       }
@@ -597,6 +617,14 @@ export function curateLibraryReleases(
     attainableUnitIds,
     decisions,
   };
+}
+
+/** One edition of an album that has everything the other has, and is the better of the two when they are equal. */
+export function makesEditionRedundant(other: CurationEditionCandidate, candidate: CurationEditionCandidate): boolean {
+  return other.releaseGroupId === candidate.releaseGroupId
+    && other.editionId !== candidate.editionId
+    && [...candidate.attainableUnitIds].every((unitId) => other.attainableUnitIds.has(unitId))
+    && (other.attainableUnitIds.size > candidate.attainableUnitIds.size || comparePrimaryEditionCandidates(other, candidate) < 0);
 }
 
 /**

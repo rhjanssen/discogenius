@@ -528,3 +528,90 @@ test("a song without a known length is not certain enough to delete a file for",
   const { unitByRecording } = resolveCoverageUnits(recordings, { unsureIsDifferent: true });
   assert.notEqual(unitByRecording.get(1), unitByRecording.get(2));
 });
+
+test("a hit on one collection after another is the song of the artist's own release", () => {
+  const on = (foundOn: CoverageRecording["foundOn"], extra: Partial<CoverageRecording> = {}): Partial<CoverageRecording> => ({ foundOn, ...extra });
+  const isSame = merged([
+    rec(1, "Mean Streak", 120000, on("own release")),
+    rec(2, "Mean Streak", 117000, on("compilation")),
+    rec(3, "Mean Streak (1998 remaster)", 124000, on("compilation")),
+    rec(4, "Mean Streak", 109000, on("compilation")),
+    rec(5, "Bossa Nova Baby", 126000, on("own release")),
+    rec(6, "Bossa Nova Baby (alternate)", 130000, on("compilation")),
+    rec(7, "Mean Streak", 125000, on("own release")),
+    rec(8, "Rock & Roll Juvenile", 168000, on("own release")),
+    rec(9, "Rock 'n' Roll Juvenile", 163000, on("compilation")),
+    rec(10, "Living Doll", 160000, on("own release")),
+    rec(11, "Living Doll", 165000, on("live album")),
+  ]);
+  assert.ok(isSame(1, 2), "a few seconds shorter");
+  assert.ok(isSame(3, 7), "the closest length counts");
+  assert.ok(!isSame(1, 7), "two own releases stay two songs");
+  assert.ok(!isSame(1, 4), "a tenth shorter is another version");
+  assert.ok(!isSame(5, 6), "a version that has a name");
+  assert.ok(!isSame(10, 11), "a concert");
+  assert.ok(isSame(8, 9), "two spellings");
+});
+
+test("without a release of its own a song on collections is one song", () => {
+  const isSame = merged([
+    rec(1, "Kaya", 148000, { foundOn: "compilation" }),
+    rec(2, "Kaya", 152000, { foundOn: "compilation" }),
+    rec(3, "Kaya", 155000, { foundOn: "compilation" }),
+    rec(4, "Kaya", 170000, { foundOn: "compilation" }),
+  ]);
+  assert.ok(isSame(1, 2) && isSame(2, 3));
+  assert.ok(!isSame(1, 4) && !isSame(3, 4));
+});
+
+test("no file is deleted because a collection has nearly the same length", () => {
+  const { unitByRecording } = resolveCoverageUnits([
+    rec(1, "Mean Streak", 120000, { foundOn: "own release" }),
+    rec(2, "Mean Streak", 117000, { foundOn: "compilation" }),
+  ], { unsureIsDifferent: true });
+  assert.notEqual(unitByRecording.get(1), unitByRecording.get(2));
+});
+
+test("one place on two editions of an album is one song, with a wrong length or another spelling", () => {
+  const cargo = (editionIds: number[], place: string): Partial<CoverageRecording> => ({ editionIds, albumIds: [7], albumPlaces: [place] });
+  const isSame = merged([
+    rec(1, "Settle Down My Boy", 210000, cargo([1], "7 disc 1 track 3")),
+    rec(2, "Settle Down My Boy", 250000, cargo([2], "7 disc 1 track 3")),
+    rec(3, "Wild Ones", 243000, cargo([1], "7 disc 1 track 6")),
+    rec(4, "The Wild Ones", 243000, cargo([2], "7 disc 1 track 6")),
+    rec(5, "Upstairs in My House", 200000, cargo([1], "7 disc 1 track 7")),
+    rec(6, "Upstairs in My House", 240000, cargo([2], "7 disc 2 track 1")),
+    rec(7, "High Wire", 180000, cargo([1], "7 disc 1 track 8")),
+    rec(8, "I Like To", 180000, cargo([2], "7 disc 1 track 8")),
+    rec(9, "It's a Mistake", 270000, cargo([1], "7 disc 1 track 9")),
+    rec(10, "It's a Mistake (live)", 272000, cargo([2], "7 disc 1 track 9")),
+  ]);
+  assert.ok(isSame(1, 2) && isSame(3, 4));
+  assert.ok(!isSame(5, 6), "another place");
+  assert.ok(!isSame(7, 8), "another song");
+  assert.ok(!isSame(9, 10), "another performance");
+});
+
+test("a unit is live, a demo or a remix when all of its recordings are", () => {
+  const { unitsOfKind } = resolveCoverageUnits([
+    rec(1, "Fire", 200000),
+    rec(2, "Fire (live)", 230000),
+    rec(3, "War", 210000, says("live, 1985-09-30: Los Angeles Memorial Coliseum")),
+    rec(4, "Fire (demo)", 180000),
+    rec(5, "Fire (Arthur Baker remix)", 390000),
+    rec(6, "Fire (2015 remaster)", 200500),
+    rec(7, "Live Forever", 276000),
+  ]);
+  assert.deepEqual([...unitsOfKind.live], [2, 3]);
+  assert.deepEqual([...unitsOfKind.demo], [4]);
+  assert.deepEqual([...unitsOfKind.remix], [5]);
+});
+
+test("a concert version that is as long as the studio version is another performance", () => {
+  const on = (editionId: number, foundOn: CoverageRecording["foundOn"]): Partial<CoverageRecording> =>
+    ({ editionIds: [editionId], albumIds: [7], foundOn });
+  const studio = rec(1, "Who Wants to Live Forever", 316000, on(1, "own release"));
+  const wembley = rec(2, "Who Wants to Live Forever", 316200, { ...on(2, "own release"), ...says("live, 1986-07-12: Wembley Stadium, London, UK") });
+  assert.ok(!merged([studio, wembley])(1, 2));
+  assert.ok(merged([{ ...studio, foundOn: "live album" }, { ...wembley, foundOn: "live album" }])(1, 2), "an edition of a live album that does not write it down");
+});
