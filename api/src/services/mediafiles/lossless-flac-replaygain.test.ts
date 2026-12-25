@@ -771,3 +771,41 @@ test("the library pass stops while the disk has less room than has to stay free"
   } as never);
   assert.match(description, /^Stopped, the next run goes on: .* GB free.*Converted 0 file\(s\).*0 failed/);
 });
+
+test("unrepairable decode failures mark TrackFiles damaged, keep the file, and leave lossless pending indexes", async () => {
+  const { migrateTrackFileByteFacts, LOSSLESS_SOURCE_PENDING_SQL } = await import("../../database/schema/track-file-byte-facts.js");
+  assert.equal(conversion.isUnrepairableDecodeError(new Error("ffmpeg alac decode failed (183): Invalid data found when processing input")), true);
+  assert.equal(conversion.isUnrepairableDecodeError(new Error("FLAC encode failed (1): No space left on device")), false);
+  assert.equal(conversion.isUnrepairableDecodeError(new Error("FLAC encode of track.m4a timed out")), false);
+
+  // Re-running migration upgrades legacy partial indexes that lacked damage_reason IS NULL.
+  db.exec("DROP INDEX IF EXISTS idx_track_files_lossless_source");
+  db.exec(`CREATE INDEX idx_track_files_lossless_source ON TrackFiles(id) WHERE file_type = 'track' AND library_slot = 'stereo' AND (codec IN ('ALAC', 'alac') OR LOWER(extension) IN ('wav', 'aif', 'aiff', 'wv', 'ape'))`);
+  migrateTrackFileByteFacts(db);
+  const indexSql = String(db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_track_files_lossless_source'").pluck().get() ?? "");
+  assert.match(indexSql, /damage_reason IS NULL/);
+
+  if (!hasTool("ffmpeg") || !hasTool("flac")) return;
+  const corruptPath = path.join(process.env.MUSIC_PATH!, "corrupt-alac.m4a");
+  tone(corruptPath, { frequency: 440, volume: 0.2, codec: ["-c:a", "alac"] });
+  // Truncate mid-stream so ffprobe still sees ALAC headers while full ffmpeg decode fails.
+  const originalBytes = fs.readFileSync(corruptPath);
+  fs.writeFileSync(corruptPath, originalBytes.subarray(0, Math.floor(originalBytes.length * 0.4)));
+  const fileSize = fs.statSync(corruptPath).size;
+  const fileId = Number(db.prepare(`
+    INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, codec, file_size, file_type, library_slot)
+    VALUES (?, 'corrupt-alac.m4a', 'corrupt-alac.m4a', ?, 'm4a', 'ALAC', ?, 'track', 'stereo')
+    RETURNING id
+  `).pluck().get(corruptPath, process.env.MUSIC_PATH, fileSize));
+  const pendingBefore = Number(db.prepare(`SELECT COUNT(*) FROM TrackFiles WHERE id = ? AND ${LOSSLESS_SOURCE_PENDING_SQL}`).pluck().get(fileId));
+  assert.equal(pendingBefore, 1);
+
+  const outcome = await conversion.convertLibraryLosslessFile(fileId, meta);
+  assert.equal(outcome.status, "damaged");
+  assert.equal(fs.existsSync(corruptPath), true, "damaged file must remain on disk");
+  const row = db.prepare("SELECT damage_reason, damaged_at FROM TrackFiles WHERE id = ?").get(fileId) as { damage_reason: string | null; damaged_at: string | null };
+  assert.match(String(row.damage_reason || ""), /ffmpeg alac decode failed/i);
+  assert.ok(row.damaged_at);
+  const pendingAfter = Number(db.prepare(`SELECT COUNT(*) FROM TrackFiles WHERE id = ? AND ${LOSSLESS_SOURCE_PENDING_SQL}`).pluck().get(fileId));
+  assert.equal(pendingAfter, 0);
+});

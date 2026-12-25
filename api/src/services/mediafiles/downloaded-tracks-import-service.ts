@@ -36,7 +36,7 @@ import { classifyNeutralAudio } from "../providers/provider-quality.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { addArtistOfChosenAlbum } from "../music/library-album-monitoring.js";
 import { evaluateAcquisitionDownload } from "../music/acquisition-download-command.js";
-import { ensurePlayableAudio } from "./audio-damage.js";
+import { ensurePlayableAudio, findVideoDamage } from "./audio-damage.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
 import { losslessStorageEnabled, repackStagedLosslessAsFlac, type CarriedReplayGain } from "./lossless-flac-encoder.js";
@@ -635,6 +635,31 @@ interface PreparedImportQuality {
     repackedToFlac?: boolean;
 }
 
+const VIDEO_IMPORT_EXTENSIONS = new Set([".mp4", ".mkv", ".mov", ".m4v", ".webm"]);
+
+async function verifyVideoWorkspace(
+    downloadPath: string,
+    isCancelled?: () => boolean,
+): Promise<void> {
+    const files = listWorkspaceFiles(downloadPath, VIDEO_IMPORT_EXTENSIONS);
+    let validCount = 0;
+    let firstDamage: string | null = null;
+    for (const filePath of files) {
+        if (isCancelled?.()) throw new ImportDownloadCancelledError("video verification");
+        const damage = await findVideoDamage(filePath);
+        if (damage) {
+            firstDamage ??= `Downloaded video ${path.basename(filePath)} is damaged and was not imported: ${damage}`;
+            console.warn(`[ImportDownload] ${path.basename(filePath)} is damaged and was not imported: ${damage}`);
+            fs.rmSync(filePath, { force: true });
+            continue;
+        }
+        validCount += 1;
+    }
+    if (files.length > 0 && validCount === 0) {
+        throw new Error(firstDamage ?? "No playable video files to import");
+    }
+}
+
 async function prepareWorkspaceForLibraryProfile(
     downloadPath: string,
     libraryId: number,
@@ -646,11 +671,13 @@ async function prepareWorkspaceForLibraryProfile(
     `).get(libraryId) as { quality_profile_id: number } | undefined;
     if (!library) throw new Error(`Import library ${libraryId} is unavailable`);
     const profile = new QualityProfileRepository(db).get(library.quality_profile_id);
+    const profileAllowsSpatial = profile.allowedQualities.has("spatial");
     const outcomes = new Map<string, PreparedImportQuality>();
 
     const files = listWorkspaceFiles(downloadPath, AUDIO_IMPORT_EXTENSIONS);
     const assessed: Array<{ filePath: string; decision: ImportQualityDecision }> = [];
     let damaged: string | null = null;
+    let spatialRejected: string | null = null;
     for (const filePath of files) {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
         const metrics = await parseAudioFile(filePath);
@@ -669,18 +696,22 @@ async function prepareWorkspaceForLibraryProfile(
         if (!metrics.codec || !normalizedQuality) {
             throw new Error(`Cannot verify audio quality for ${path.basename(filePath)} from its stream codec/profile`);
         }
-        assessed.push({
-            filePath,
-            decision: decideImportedQuality(profile, {
-                quality: normalizedQuality,
-                codec: metrics.codec,
-                extension: path.extname(filePath),
-                bitDepth: metrics.bitDepth,
-                sampleRate: metrics.sampleRate,
-                bitrate: metrics.bitrate,
-                spatialFormat: normalizedQuality === "spatial" ? legacyQuality : null,
-            }),
+        const decision = decideImportedQuality(profile, {
+            quality: normalizedQuality,
+            codec: metrics.codec,
+            extension: path.extname(filePath),
+            bitDepth: metrics.bitDepth,
+            sampleRate: metrics.sampleRate,
+            bitrate: metrics.bitrate,
+            spatialFormat: normalizedQuality === "spatial" ? legacyQuality : null,
         });
+        if (!profileAllowsSpatial && decision.sourceQuality === "spatial") {
+            spatialRejected ??= `Source ${path.basename(filePath)} is spatial audio and cannot be imported into ${profile.name}`;
+            console.warn(`[ImportDownload] ${spatialRejected}; skipping file`);
+            fs.rmSync(filePath, { force: true });
+            continue;
+        }
+        assessed.push({ filePath, decision });
     }
 
     /**
@@ -694,6 +725,7 @@ async function prepareWorkspaceForLibraryProfile(
      *
      * The gate itself stays. If *nothing* here satisfies the profile then the
      * download was wrong for this library, and that is a failure worth having.
+     * Spatial audio never fills a stereo-only library (rejected above).
      */
     const satisfying = assessed.filter(({ decision }) => decision.accepted && decision.importedQuality);
     const convertLossless = losslessStorageEnabled();
@@ -702,7 +734,7 @@ async function prepareWorkspaceForLibraryProfile(
         throw new Error(
             first
                 ? `Source ${path.basename(first.filePath)} does not satisfy ${profile.name}: ${first.decision.reason}`
-                : damaged ?? `No audio files to import for ${profile.name}`,
+                : spatialRejected ?? damaged ?? `No audio files to import for ${profile.name}`,
         );
     }
     for (let index = 0; index < assessed.length; index += 1) {
@@ -1540,7 +1572,15 @@ export class DownloadedTracksImportService {
                 }
             }
             await markImportLibraryMutationStarted(job.id);
-            if (type !== "video" && job.payload.libraryId != null) {
+            if (type === "video") {
+                options.updateState({
+                    progress: 10,
+                    description: "ImportDownload: verifying video file",
+                    statusMessage: "Verifying video file",
+                    state: "importing",
+                });
+                await verifyVideoWorkspace(downloadPath, options.isCancelled);
+            } else if (job.payload.libraryId != null) {
                 options.updateState({
                     progress: 10,
                     description: "ImportDownload: applying quality profile",

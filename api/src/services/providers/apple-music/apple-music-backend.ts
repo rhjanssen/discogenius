@@ -564,6 +564,24 @@ export interface AppleMusicBackendDeps {
   database?: import("better-sqlite3").Database;
 }
 
+// The Go binary reads config.yaml from its fixed working directory, so serialize
+// token sync + process execution to prevent concurrent downloads clobbering downloadPath.
+let appleConfigLock: Promise<void> = Promise.resolve();
+
+async function withAppleConfigLock<T>(work: () => Promise<T>): Promise<T> {
+  const previous = appleConfigLock;
+  let release!: () => void;
+  appleConfigLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
 export class AppleMusicBackend implements DownloadBackend {
   readonly id = "apple-music-downloader";
   readonly supportedProviders = ["apple-music"];
@@ -625,12 +643,6 @@ export class AppleMusicBackend implements DownloadBackend {
     if (!token) {
       throw new ProviderAuthError("apple-music", "Apple Music is not authenticated; sign in again");
     }
-    // Reuse the established auth — write the downloader's config.yaml from the
-    // same tokens our API client uses. The downloader reads config.yaml from its
-    // working directory and output folders from that config, so this must be
-    // job-specific rather than a fake CLI --output flag.
-    this.deps.syncToken(token, request.downloadPath);
-
     const providerIds = String(request.providerId || "")
       .split(";")
       .map((id) => id.trim())
@@ -639,18 +651,29 @@ export class AppleMusicBackend implements DownloadBackend {
       throw new Error("apple-music download requested without a provider ID");
     }
 
-    await this.preflight(request, { signal: options.signal });
-
-    await fs.promises.mkdir(request.downloadPath, { recursive: true });
-    for (let index = 0; index < providerIds.length; index++) {
+    await withAppleConfigLock(async () => {
       if (options.signal?.aborted) {
         throw new Error("Download aborted");
       }
-      await this.downloadOne(providerIds[index], request, options, {
-        completed: index,
-        total: providerIds.length,
-      });
-    }
+      // Reuse the established auth — write the downloader's config.yaml from the
+      // same tokens our API client uses. The downloader reads config.yaml from its
+      // working directory and output folders from that config, so this must be
+      // job-specific rather than a fake CLI --output flag.
+      this.deps.syncToken(token, request.downloadPath);
+
+      await this.preflight(request, { signal: options.signal });
+
+      await fs.promises.mkdir(request.downloadPath, { recursive: true });
+      for (let index = 0; index < providerIds.length; index++) {
+        if (options.signal?.aborted) {
+          throw new Error("Download aborted");
+        }
+        await this.downloadOne(providerIds[index], request, options, {
+          completed: index,
+          total: providerIds.length,
+        });
+      }
+    });
   }
 
   /**

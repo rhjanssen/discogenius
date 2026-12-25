@@ -19,6 +19,7 @@ const queueModule = await import("../commands/command-queue-manager.js");
 const routingModule = await import("../download/download-routing.js");
 const organizerModule = await import("./organizer.js");
 const tagServiceModule = await import("./audio-tag-service.js");
+const configModule = await import("../config/config.js");
 const importModule = await import("./downloaded-tracks-import-service.js");
 
 beforeEach(() => {
@@ -387,4 +388,135 @@ test("an import cancelled while a file is converted to FLAC is cancelled, not fa
     }),
     (error) => importModule.isImportDownloadCancelledError(error),
   );
+});
+
+test("stereo-only library import rejects spatial Atmos files even when stereo tracks succeed", {
+  skip: process.platform === "win32" ? "uses shell ffprobe shim to supply Dolby Atmos JOC stream profile" : false,
+}, async () => {
+  const providerId = "mixed-atmos-into-stereo";
+  const soloProviderId = "solo-atmos-into-stereo";
+  const downloadPath = routingModule.getDownloadWorkspacePath("album", providerId, "apple-music");
+  const soloDownloadPath = routingModule.getDownloadWorkspacePath("album", soloProviderId, "apple-music");
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-atmos-bin-"));
+  fs.mkdirSync(downloadPath, { recursive: true });
+  fs.mkdirSync(soloDownloadPath, { recursive: true });
+  const stereoFile = path.join(downloadPath, "01-stereo.flac");
+  const atmosFile = path.join(downloadPath, "02-atmos.m4a");
+  const soloAtmosFile = path.join(soloDownloadPath, "01-atmos.m4a");
+  const realFfmpeg = execFileSync("which", ["ffmpeg"]).toString().trim();
+  const realFfprobe = execFileSync("which", ["ffprobe"]).toString().trim();
+  execFileSync(realFfmpeg, ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=2:r=44100", "-ac", "2", "-c:a", "flac", stereoFile]);
+  execFileSync(realFfmpeg, ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=2:r=48000", "-ac", "6", "-c:a", "eac3", "-b:a", "448k", "-f", "mp4", atmosFile]);
+  fs.copyFileSync(atmosFile, soloAtmosFile);
+
+  const ffmpegShim = path.join(binDir, "ffmpeg");
+  const ffprobeShim = path.join(binDir, "ffprobe");
+  fs.writeFileSync(ffmpegShim, `#!/bin/sh\nexec "${realFfmpeg}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(ffprobeShim, [
+    "#!/bin/sh",
+    `out="$("${realFfprobe}" "$@")"`,
+    'status=$?',
+    'if [ $status -ne 0 ]; then exit $status; fi',
+    'case "$*" in',
+    '  *atmos.m4a*)',
+    `    printf '%s' "$out" | "${process.execPath}" -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(0,"utf8"));if(d.streams&&d.streams[0])d.streams[0].profile="Dolby Digital Plus + Dolby Atmos";process.stdout.write(JSON.stringify(d));'`,
+    '    ;;',
+    '  *)',
+    '    printf "%s" "$out"',
+    '    ;;',
+    'esac',
+    "",
+  ].join("\n"), { mode: 0o755 });
+
+  const previousFfmpegPath = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = binDir;
+  const { id: libraryId } = db.prepare("SELECT id FROM Libraries ORDER BY id LIMIT 1").get() as { id: number };
+  const originalOrganizeDownload = organizerModule.OrganizerService.organizeDownload;
+  const originalAudioTagApply = tagServiceModule.AudioTagService.apply;
+  let stagedAtOrganize: string[] = [];
+  (organizerModule.OrganizerService as any).organizeDownload = async (req: { downloadPath: string }) => {
+    stagedAtOrganize = fs.readdirSync(req.downloadPath).sort();
+    return {
+      processedTrackIds: ["t1"],
+      expectedTracks: 1,
+      totalTracksInStaging: stagedAtOrganize.length,
+      importedTrackFileIds: {},
+      trackGaps: [],
+    };
+  };
+  (tagServiceModule.AudioTagService as any).apply = async () => ({ missing: 0, errors: [], applied: 0, skipped: 0 });
+  try {
+    await importModule.DownloadedTracksImportService.process({
+      id: 94,
+      name: queueModule.CommandNames.ImportDownload,
+      payload: { type: "album", providerId, provider: "apple-music", path: downloadPath, libraryId },
+      status: "started",
+      progress: 0,
+      priority: 0,
+      attempts: 0,
+      created_at: new Date().toISOString(),
+    } as any, { updateState: () => {} });
+    assert.deepEqual(stagedAtOrganize, ["01-stereo.flac"], "spatial file must be deleted before organize");
+    assert.equal(fs.existsSync(atmosFile), false);
+
+    await assert.rejects(
+      importModule.DownloadedTracksImportService.process({
+        id: 96,
+        name: queueModule.CommandNames.ImportDownload,
+        payload: { type: "album", providerId: soloProviderId, provider: "apple-music", path: soloDownloadPath, libraryId },
+        status: "started",
+        progress: 0,
+        priority: 0,
+        attempts: 0,
+        created_at: new Date().toISOString(),
+      } as any, { updateState: () => {} }),
+      /spatial audio and cannot be imported/,
+    );
+    assert.equal(fs.existsSync(soloAtmosFile), false);
+  } finally {
+    if (previousFfmpegPath === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previousFfmpegPath;
+    (organizerModule.OrganizerService as any).organizeDownload = originalOrganizeDownload;
+    (tagServiceModule.AudioTagService as any).apply = originalAudioTagApply;
+    fs.rmSync(downloadPath, { recursive: true, force: true });
+    fs.rmSync(soloDownloadPath, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test("video import rejects truncated unreadable video files before organize", async () => {
+  const providerId = "corrupt-video-import";
+  const downloadPath = routingModule.getDownloadWorkspacePath("video", providerId, "youtube-music");
+  fs.mkdirSync(downloadPath, { recursive: true });
+  const badVideo = path.join(downloadPath, `${providerId}.mp4`);
+  fs.writeFileSync(badVideo, Buffer.from("not-a-valid-mp4-container"));
+
+  const previousIncludeVideos = configModule.Config.getFilteringConfig().include_videos;
+  configModule.updateConfig("filtering", { include_videos: true });
+  const originalOrganizeDownload = organizerModule.OrganizerService.organizeDownload;
+  let organized = false;
+  (organizerModule.OrganizerService as any).organizeDownload = async () => {
+    organized = true;
+    return { processedTrackIds: [], expectedTracks: 1, totalTracksInStaging: 0, importedTrackFileIds: {}, trackGaps: [] };
+  };
+  try {
+    await assert.rejects(
+      importModule.DownloadedTracksImportService.process({
+        id: 95,
+        name: queueModule.CommandNames.ImportDownload,
+        payload: { type: "video", providerId, provider: "youtube-music", path: downloadPath },
+        status: "started",
+        progress: 0,
+        priority: 0,
+        attempts: 0,
+        created_at: new Date().toISOString(),
+      } as any, { updateState: () => {} }),
+      /damaged and was not imported/,
+    );
+    assert.equal(organized, false);
+    assert.equal(fs.existsSync(badVideo), false);
+  } finally {
+    configModule.updateConfig("filtering", { include_videos: previousIncludeVideos });
+    (organizerModule.OrganizerService as any).organizeDownload = originalOrganizeDownload;
+    fs.rmSync(downloadPath, { recursive: true, force: true });
+  }
 });
