@@ -40,12 +40,15 @@ describe("PlayerProvider", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue();
     vi.spyOn(HTMLMediaElement.prototype, "load").mockReturnValue();
+    vi.spyOn(api, "getFileWaveform").mockResolvedValue({ levels: [] });
   });
 
   it("goes on with the next song of the list and closes after the last one", async () => {
     const { container } = render(
       <FluentProvider theme={webLightTheme}>
-        <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
       </FluentProvider>,
     );
     expect(screen.queryByRole("region", { name: "Player" })).not.toBeInTheDocument();
@@ -63,6 +66,23 @@ describe("PlayerProvider", () => {
     fireEvent.ended(container.querySelector("audio")!);
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("nothing"));
     expect(screen.queryByRole("region", { name: "Player" })).not.toBeInTheDocument();
+  });
+
+  it("gives the seek bar the shape of the song, and a plain line when it cannot be read", async () => {
+    vi.spyOn(api, "getFileWaveform").mockImplementation(async (fileId) => ({ levels: fileId === 2 ? [0.2, 1, 0.5] : [] }));
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
+      </FluentProvider>,
+    );
+    fireEvent.click(screen.getByText("Play the second song"));
+    const player = await screen.findByRole("region", { name: "Player" });
+    const bar = () => within(player).getByRole("slider", { name: "Seek audio" }).firstElementChild as HTMLElement;
+    await waitFor(() => expect(bar().style.maskImage).toContain("svg"));
+    fireEvent.click(within(player).getByRole("button", { name: "Next track" }));
+    await waitFor(() => expect(bar().style.maskImage).toBe(""));
   });
 
   it("shows the lyrics at the position of the song, moves to a line and plays on from the list", async () => {
@@ -140,7 +160,9 @@ describe("PlayerProvider", () => {
     vi.spyOn(api, "getTrackFiles").mockReturnValue(new Promise((resolve) => { load = resolve; }) as never);
     const { container } = render(
       <FluentProvider theme={webLightTheme}>
-        <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
       </FluentProvider>,
     );
     fireEvent.click(screen.getByText("Play the second song"));
@@ -160,7 +182,9 @@ describe("PlayerProvider", () => {
     vi.spyOn(api, "getTrackFiles").mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }) as never);
     const { container } = render(
       <FluentProvider theme={webLightTheme}>
-        <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
       </FluentProvider>,
     );
     fireEvent.click(screen.getByText("Play the second song"));
@@ -174,7 +198,9 @@ describe("PlayerProvider", () => {
   it("goes back to the previous song", async () => {
     render(
       <FluentProvider theme={webLightTheme}>
-        <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
       </FluentProvider>,
     );
     fireEvent.click(screen.getByText("Play the second song"));

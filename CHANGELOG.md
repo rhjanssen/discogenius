@@ -2,7 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.43.2] - Unreleased
+## [2.44.0] - 2026-12-25
+
+### Added
+
+- The seek bar of the player has the shape of the song: high where it is loud, low where it is quiet. This works for
+  songs in the library; previews keep the plain bar.
 
 ### Changed
 

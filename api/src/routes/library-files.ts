@@ -18,6 +18,8 @@ import { previewLibraryCleanup } from "../services/mediafiles/library-cleanup-pl
 import { readFileLyrics } from "../services/extras/lyrics/lyrics-resolver.js";
 import { lyricLines } from "../services/extras/lyrics/lyric-sidecar.js";
 import type { TrackFileLyricsContract } from "../contracts/lyrics.js";
+import type { TrackFileWaveformContract } from "../contracts/waveform.js";
+import { readWaveform } from "../services/mediafiles/waveform.js";
 import { libraryByteStreamPlan } from "../services/music/segmented-playback-cache.js";
 
 import { parseFileSelectionIds } from "../services/mediafiles/file-selection.js";
@@ -304,6 +306,25 @@ router.get("/:id/lyrics", async (req, res) => {
     res.json(body);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
+  }
+});
+
+router.get("/:id/waveform", async (req, res) => {
+  const file = findLibraryFileById(Number(req.params.id));
+  if (!file) return res.status(404).json({ detail: "File not found in library" });
+  const stopped = new AbortController();
+  res.once("close", () => stopped.abort());
+  try {
+    const body: TrackFileWaveformContract = {
+      levels: await readWaveform(resolveStoredLibraryPath({
+        filePath: file.file_path,
+        libraryRoot: file.library_root,
+        relativePath: file.relative_path,
+      }), stopped.signal),
+    };
+    res.json(body);
+  } catch (error: any) {
+    if (!stopped.signal.aborted) res.status(500).json({ detail: error.message });
   }
 });
 
