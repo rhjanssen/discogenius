@@ -150,3 +150,30 @@ test("video tagging prefers canonical RecordingArtistCredits over stale Recordin
   assert.deepEqual(tags.common.artists, ["Afrojack", "Bastille"]);
   assert.deepEqual(tags.common.musicbrainz_artistid, ["vid-cred-main", "vid-cred-guest"]);
 });
+
+test("video tagging never leaks provider title, release_date, or ISRC when canonical fields are null", {
+  skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+}, async () => {
+  const mediaPath = path.join(tempDir, "no-provider-leak-video.mp4");
+  const generated = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=10",
+    "-f", "lavfi", "-i", "sine=frequency=440", "-t", "0.2", "-c:v", "libx264", "-c:a", "aac", mediaPath],
+    { windowsHide: true, encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+
+  const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'video-tag-artist'").get() as { id: number };
+  const recording = db.prepare(`INSERT INTO Recordings (mbid, title, is_video, artist_metadata_id, release_date, isrcs)
+    VALUES ('video-no-leak', 'Canonical Video Title', 1, ?, NULL, '[]') RETURNING id`).get(artist.id) as { id: number };
+  const provider = db.prepare(`INSERT INTO ProviderItems (provider, entity_type, provider_id, title, release_date, isrc)
+    VALUES ('tidal', 'video', 'no-leak-id', 'Wrong Provider Video Title', '2099-12-31', 'BADVID000001') RETURNING id`).get() as { id: number };
+  const file = db.prepare(`INSERT INTO TrackFiles (artist_metadata_id, recording_id, provider_item_id, provider, provider_entity_type, provider_id,
+    file_path, relative_path, library_root, filename, extension, file_type)
+    VALUES (?, ?, ?, 'tidal', 'video', 'no-leak-id', ?, 'no-provider-leak-video.mp4', ?, 'no-provider-leak-video.mp4', 'mp4', 'video') RETURNING id`)
+    .get(artist.id, recording.id, provider.id, mediaPath, tempDir) as { id: number };
+
+  assert.deepEqual(await VideoTagService.apply([file.id]), { retagged: 1, skipped: 0, missing: 0, errors: [] });
+  const { parseFile } = await import("music-metadata");
+  const tags = await parseFile(mediaPath);
+  assert.equal(tags.common.title, "Canonical Video Title");
+  assert.equal(tags.common.date, undefined);
+  assert.equal(tags.common.isrc, undefined);
+});

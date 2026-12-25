@@ -186,8 +186,8 @@ dbModule.db.prepare(`
   assert.equal(byKey.get("date"), "2024-03-01");
   assert.equal(byKey.get("genre"), "Indie Rock; Alternative");
   assert.equal(byKey.get("label"), "Canonical Label");
-  assert.equal(byKey.get("barcode"), "987654321000");
-  assert.equal(byKey.get("isrc"), "TESTISRC1234");
+  assert.equal(byKey.get("barcode"), undefined, "provider UPC must not leak into tags when canonical barcode is missing");
+  assert.equal(byKey.get("isrc"), undefined, "provider ISRC must not leak into tags when canonical ISRCs are missing");
   assert.equal(byKey.get("copyright"), "(P) 2024 Canonical Recording");
   assert.equal(byKey.get("comment"), "Canonical review\ntext");
   assert.equal(byKey.get("provider_url"), undefined);
@@ -224,16 +224,81 @@ test("tag supplements use the file edition and omit ambiguous provider edition c
     VALUES (?, ?, 1, 1)`).run(edition.id, track.id);
   const barcode = () => audioTagServiceModule.AudioTagService.buildDesiredTagsForTrackFileIdsForTest([file.id])
     .find(tag => tag.key === "barcode")?.targetValue;
+  const copyright = () => audioTagServiceModule.AudioTagService.buildDesiredTagsForTrackFileIdsForTest([file.id])
+    .find(tag => tag.key === "copyright")?.targetValue;
   try {
-    assert.equal(barcode(), "987654321000", "an unmatched membership cannot change the file's edition context");
+    dbModule.db.prepare("UPDATE Recordings SET copyright = NULL WHERE mbid = 'recording-mbid-1'").run();
+    dbModule.db.prepare("UPDATE ProviderItems SET copyright = '(P) 2024 Provider Supplement' WHERE id = ?").run(track.id);
+    assert.equal(copyright(), "(P) 2024 Provider Supplement", "provider copyright remains an allowed supplement");
+    assert.equal(barcode(), undefined, "provider UPC must not leak into barcode tags");
     dbModule.db.prepare(`INSERT INTO ProviderEditionMatches
       (provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version)
       SELECT ?, id, 'exact', 'accepted', 'automatic', 1, 'test', 1 FROM AlbumEditions WHERE mbid = 'release-mbid-1'`)
       .run(edition.id);
     assert.equal(barcode(), undefined, "two plausible provider editions cannot supply an arbitrary barcode");
+    assert.equal(copyright(), "(P) 2024 Provider Supplement");
   } finally {
+    dbModule.db.prepare("UPDATE Recordings SET copyright = '(P) 2024 Canonical Recording' WHERE mbid = 'recording-mbid-1'").run();
+    dbModule.db.prepare("UPDATE ProviderItems SET copyright = NULL WHERE id = ?").run(track.id);
     dbModule.db.prepare("DELETE FROM ProviderItems WHERE id = ?").run(edition.id);
   }
+});
+
+test("solo canonical TrackArtistCredits beats stale Recordings.credits JSON without leaking provider title, ISRC, UPC, or duration", () => {
+  const { db } = dbModule;
+  const owner = db.prepare("INSERT INTO ArtistMetadata (mbid, name, sort_name) VALUES ('solo-owner-mbid', 'Bastille', 'Bastille') RETURNING id").get() as { id: number };
+  const wrong = db.prepare("INSERT INTO ArtistMetadata (mbid, name, sort_name) VALUES ('solo-wrong-mbid', 'Wrong Guest', 'Guest, Wrong') RETURNING id").get() as { id: number };
+  const rg = db.prepare("INSERT INTO Albums (mbid, artist_mbid, artist_metadata_id, title, primary_type) VALUES ('solo-rg', 'solo-owner-mbid', ?, 'Solo Album', 'Album') RETURNING id")
+    .get(owner.id) as { id: number };
+  const rel = db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, release_group_id, artist_mbid, artist_metadata_id, title, barcode) VALUES ('solo-rel', 'solo-rg', ?, 'solo-owner-mbid', ?, 'Solo Album', NULL) RETURNING id")
+    .get(rg.id, owner.id) as { id: number };
+  const staleCredits = JSON.stringify([
+    { id: "solo-owner-mbid", name: "Bastille", join_phrase: " feat. " },
+    { id: "solo-wrong-mbid", name: "Wrong Guest", join_phrase: "" },
+  ]);
+  const rec = db.prepare(`INSERT INTO Recordings (mbid, artist_mbid, artist_metadata_id, title, length_ms, isrcs, copyright, credits)
+    VALUES ('solo-rec', 'solo-owner-mbid', ?, 'Canonical Solo Track', NULL, NULL, NULL, ?) RETURNING id`)
+    .get(owner.id, staleCredits) as { id: number };
+  const trk = db.prepare(`INSERT INTO Tracks (mbid, release_mbid, album_edition_id, recording_mbid, recording_id, medium_position, position, title, length_ms)
+    VALUES ('solo-trk', 'solo-rel', ?, 'solo-rec', ?, 1, 1, 'Canonical Solo Track', NULL) RETURNING id`)
+    .get(rel.id, rec.id) as { id: number };
+  db.prepare("INSERT INTO TrackArtistCredits (track_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'Bastille', '')")
+    .run(trk.id, owner.id);
+  db.prepare("INSERT INTO ReleaseGroupArtistCredits (release_group_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'Bastille', '')")
+    .run(rg.id, owner.id);
+  void wrong;
+
+  const pRel = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, upc, copyright) VALUES ('tidal', 'release', 'solo-p-rel', 'Wrong Provider Album', '999999999999', '(P) Album Supplement') RETURNING id")
+    .get() as { id: number };
+  const pTrk = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, isrc, duration_ms, replay_gain, peak) VALUES ('tidal', 'track', 'solo-p-trk', 'Wrong Provider Track', 'BADISRC00001', 999000, -4.5, 0.91) RETURNING id")
+    .get() as { id: number };
+  db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (?, ?, 1, 1)").run(pRel.id, pTrk.id);
+  db.prepare("INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version) VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', 1)").run(pRel.id, rel.id);
+
+  const filePath = path.join(tempDir, "library", "Bastille", "Solo Album", "01.flac");
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, "audio");
+  const inserted = db.prepare(`INSERT INTO TrackFiles (
+    artist_metadata_id, release_group_id, album_edition_id, track_id, recording_id, provider_item_id,
+    canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid,
+    provider, provider_entity_type, provider_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, quality
+  ) VALUES (?, ?, ?, ?, ?, ?, 'solo-owner-mbid', 'solo-rg', 'solo-rel', 'solo-trk', 'solo-rec', 'tidal', 'track', 'solo-p-trk', 'stereo', ?, '01.flac', ?, '01.flac', 'flac', 'track', 'LOSSLESS')`)
+    .run(owner.id, rg.id, rel.id, trk.id, rec.id, pTrk.id, filePath, tempDir);
+
+  const tags = audioTagServiceModule.AudioTagService.buildDesiredTagsForTrackFileIdsForTest(
+    [Number(inserted.lastInsertRowid)],
+    { embed_replaygain: true },
+  );
+  const byKey = new Map(tags.map((tag) => [tag.key, tag.targetValue]));
+
+  assert.equal(byKey.get("artist"), "Bastille", "solo canonical credit must beat stale provider guest JSON");
+  assert.equal(byKey.get("artists"), "Bastille");
+  assert.equal(byKey.get("title"), "Canonical Solo Track", "provider title must not leak into tags");
+  assert.equal(byKey.get("isrc"), undefined, "provider ISRC must not leak into tags");
+  assert.equal(byKey.get("barcode"), undefined, "provider UPC must not leak into tags");
+  assert.equal(byKey.get("copyright"), "(P) Album Supplement", "provider copyright supplement still applies");
+  assert.equal(byKey.get("replaygain_track_gain"), "-4.50 dB", "provider replay gain supplement still applies");
+  assert.equal(byKey.get("replaygain_track_peak"), "0.910000", "provider peak supplement still applies");
 });
 
 test("retag reads the canonical medium format from active catalog payload casing", () => {

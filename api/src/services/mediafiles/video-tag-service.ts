@@ -10,6 +10,7 @@ import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relati
 import { getConfigSection } from "../config/config.js";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
+import { parseJsonStringList } from "../../utils/json.js";
 
 type VideoTagRow = {
   id: number;
@@ -42,17 +43,6 @@ function dottedExtension(extension: string | null | undefined): string {
   const raw = String(extension || "").trim().toLowerCase();
   if (!raw) return "";
   return raw.startsWith(".") ? raw : `.${raw}`;
-}
-
-function jsonNames(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((item) => (typeof item === "string" ? item.trim() : "")).filter((item) => item.length > 0);
-  } catch {
-    return [];
-  }
 }
 
 const MP4_FAMILY = new Set([".mp4", ".m4v", ".mov", ".m4a"]);
@@ -111,7 +101,7 @@ export function buildVideoManagedTags(row: VideoTagRow): ManagedTag[] {
 
   add("album", "Album", "album", row.album_title);
   add("date", "Date", "date", normalizedDate(row.release_date));
-  add("genre", "Genre", "genre", jsonNames(row.album_genres).join("; "));
+  add("genre", "Genre", "genre", parseJsonStringList(row.album_genres).join("; "));
   add("musicbrainz_recordingid", "MusicBrainz Recording ID", "MUSICBRAINZ_TRACKID", row.recording_mbid);
   add("musicbrainz_artistid", "MusicBrainz Artist ID", "MUSICBRAINZ_ARTISTID", artistMbids.join("; ") || row.artist_mbid);
   add("isrc", "ISRC", "ISRC", parseRecordingIsrcs(row.isrcs).join("; "));
@@ -150,15 +140,15 @@ export class VideoTagService {
         COALESCE(file.provider_id, provider_item.provider_id) AS provider_id,
         provider_item.provider_url,
         file.quality,
-        COALESCE(recording.title, provider_item.title) AS title,
-        CAST(COALESCE(recording.release_date, edition.date, provider_item.release_date) AS TEXT) AS release_date,
+        recording.title AS title,
+        CAST(COALESCE(recording.release_date, edition.date) AS TEXT) AS release_date,
         COALESCE(recording.copyright, provider_item.copyright) AS copyright,
         COALESCE(artist.name, artist_metadata.name) AS artist_name,
         COALESCE(file.canonical_artist_mbid, artist.mbid, artist_metadata.mbid) AS artist_mbid,
         recording.id AS recording_id,
         recording.mbid AS recording_mbid,
         recording.credits AS recording_credits,
-        COALESCE(NULLIF(recording.isrcs, '[]'), provider_item.isrc) AS isrcs,
+        NULLIF(recording.isrcs, '[]') AS isrcs,
         recording.youtube_video_id,
         COALESCE(edition.title, album.title) AS album_title,
         album.genres AS album_genres,

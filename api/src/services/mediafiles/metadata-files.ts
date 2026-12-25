@@ -14,6 +14,7 @@ import {
 } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
 import { MusicBrainzArtistCreditService, parseFallbackArtistCredits, toArtistCreditEntries } from "../metadata/musicbrainz-artist-credit-service.js";
+import { parseJsonStringList } from "../../utils/json.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 
 type VideoNfoRow = {
@@ -61,20 +62,6 @@ function xmlElement(name: string, value: unknown): string | null {
     return text ? `  <${name}>${escapeXml(text)}</${name}>` : null;
 }
 
-/** Parse Albums.genres / AlbumEditions.label / Recordings.isrcs JSON arrays. */
-function parseJsonStringList(raw: string | null | undefined): string[] {
-    if (!raw) return [];
-    try {
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        return parsed
-            .map((item) => (typeof item === "string" ? item.trim() : ""))
-            .filter((item) => item.length > 0);
-    } catch {
-        return [];
-    }
-}
-
 function xmlUniqueId(type: string, value: unknown, isDefault = false): string | null {
     const text = String(value ?? "").trim();
     if (!text) return null;
@@ -120,8 +107,8 @@ function textOrNull(...values: unknown[]): string | null {
 function loadVideoForNfo(provider: string, providerId: string): VideoNfoRow | undefined {
     return db.prepare(`
         SELECT
-            COALESCE(recording.title, item.title) AS title,
-            CAST(COALESCE(recording.release_date, item.release_date) AS TEXT) AS release_date,
+            recording.title AS title,
+            CAST(recording.release_date AS TEXT) AS release_date,
             recording.credits,
             recording.id AS recording_id,
             recording.mbid AS recording_mbid,
