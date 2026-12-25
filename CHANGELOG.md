@@ -25,6 +25,8 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- A file named "Flaws (acoustic version)" is no longer taken for the studio track "Flaws", or left out of its own album.
+  "(... version)" was removed from the title of every file, as Lidarr does, also where the album has a track by that name.
 - Refreshing an artist looks at the unmapped files of that artist again. It scanned the folder but left them waiting for
   the daily scan, also when the refresh brought the album they belong to.
 - Asking for a track without a connected service did nothing. The app now says to connect one first. It also says so when
