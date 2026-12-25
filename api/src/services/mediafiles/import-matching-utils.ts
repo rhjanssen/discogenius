@@ -1,26 +1,8 @@
+import levenshtein from "fast-levenshtein";
 
 /** Uppercase alphanumeric ISRC (shared by matchers / slot planners). */
 export function normalizeIsrc(value: unknown): string {
     return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
-}
-
-/** One row of the edit table is enough: matching a box set compares thousands of title pairs at a time. */
-function levenshteinDistance(a: string, b: string): number {
-    const row: number[] = [];
-    for (let j = 0; j <= a.length; j++) row.push(j);
-    for (let i = 1; i <= b.length; i++) {
-        const code = b.charCodeAt(i - 1);
-        let diagonal = i - 1;
-        let left = i;
-        row[0] = i;
-        for (let j = 1; j <= a.length; j++) {
-            const above = row[j];
-            left = a.charCodeAt(j - 1) === code ? diagonal : Math.min(diagonal, left, above) + 1;
-            row[j] = left;
-            diagonal = above;
-        }
-    }
-    return row[a.length];
 }
 
 export function stringSimilarity(s1: string, s2: string): number {
@@ -28,7 +10,7 @@ export function stringSimilarity(s1: string, s2: string): number {
     const shorter = s1.length > s2.length ? s2 : s1;
     if (longer.length === 0) return 0;
     if (s1 === s2) return 1;
-    return (longer.length - levenshteinDistance(longer, shorter)) / longer.length;
+    return (longer.length - levenshtein.get(longer, shorter)) / longer.length;
 }
 
 export function normalizeTitle(input: string): string {

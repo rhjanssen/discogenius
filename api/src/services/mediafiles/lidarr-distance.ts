@@ -1,3 +1,5 @@
+import levenshtein from "fast-levenshtein";
+
 /**
  * Port of Lidarr's track-import identification maths:
  * NzbDrone.Core/MediaFiles/TrackImport/Identification/{Distance,DistanceCalculator,Munkres}.cs
@@ -65,21 +67,8 @@ export function clean(input: string): string {
     return input.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function levenshtein(a: string, b: string): number {
-    if (a === b) return 0;
-    if (!a.length) return b.length;
-    if (!b.length) return a.length;
-    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= a.length; i++) {
-        const cur = [i];
-        for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-        prev = cur;
-    }
-    return prev[b.length];
-}
-
 export function levenshteinCoefficient(a: string, b: string): number {
-    return 1 - levenshtein(a, b) / Math.max(a.length, b.length);
+    return 1 - levenshtein.get(a, b) / Math.max(a.length, b.length);
 }
 
 export interface LocalTrackInfo {

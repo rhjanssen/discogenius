@@ -9,6 +9,9 @@ All notable changes to this project are documented in this file.
 - Refreshing an artist does nothing for what did not change. Every stored album of every service was written again and
   its download plan was made anew, and the credits of all its tracks were read again.
 - Matching a box set takes a fraction of the time, and the app no longer waits for it.
+- Refreshing an artist with thousands of albums, such as an orchestra, takes minutes instead of an hour. Every album of a
+  service was compared with the whole catalogue from scratch; meanwhile Apple Music and YouTube Music gave up waiting,
+  and every other task was held up too.
 - The size of an artist on disk is added up without opening every file record.
 - Labelling and renaming the whole library look up the files of one folder directly. They read every path in the library
   again for each album, cover and lyric file; an import did so for its sidecars.
