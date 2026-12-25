@@ -120,6 +120,25 @@ describe("PlayerProvider", () => {
     expect(await within(player).findByText("This song has no lyrics.")).toBeInTheDocument();
   });
 
+  it("gives only a real break in the lyrics a line of its own", async () => {
+    vi.spyOn(api, "getFileLyrics").mockResolvedValue({
+      synchronized: true,
+      lines: [{ time: 0, text: "" }, { time: 12, text: "Verse" }, { time: 15, text: "" }, { time: 17, text: "Chorus" }, { time: 30, text: "" }],
+    });
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>
+      </FluentProvider>,
+    );
+    fireEvent.click(screen.getByText("Play the second song"));
+    const player = await screen.findByRole("region", { name: "Player" });
+    fireEvent.click(within(player).getByRole("button", { name: "Lyrics" }));
+    const chorus = await within(player).findByRole("button", { name: "Chorus" });
+    expect([...chorus.parentElement!.children].map((line) => line.textContent)).toEqual(["♪", "Verse", "Chorus"]);
+  });
+
   it("starts the lyrics of the next song at the top", async () => {
     const scrolled: Array<number | undefined> = [];
     Element.prototype.scrollTo = function (options?: ScrollToOptions | number) { scrolled.push((options as ScrollToOptions).top); };
@@ -195,8 +214,8 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Player" })).not.toBeInTheDocument());
   });
 
-  it("goes back to the previous song", async () => {
-    render(
+  it("starts the song over, and goes to the previous one from its first seconds", async () => {
+    const { container } = render(
       <FluentProvider theme={webLightTheme}>
         <QueryClientProvider client={new QueryClient()}>
           <MemoryRouter><PlayerProvider><Page /></PlayerProvider></MemoryRouter>
@@ -204,8 +223,23 @@ describe("PlayerProvider", () => {
       </FluentProvider>,
     );
     fireEvent.click(screen.getByText("Play the second song"));
-    fireEvent.click(await screen.findByRole("button", { name: "Previous track" }));
+    const back = await screen.findByRole("button", { name: "Previous track" });
+    const audio = container.querySelector("audio")!;
+    const playTo = (seconds: number) => {
+      audio.currentTime = seconds;
+      fireEvent.timeUpdate(audio);
+    };
+    playTo(60);
+    fireEvent.click(back);
+    expect(audio.currentTime).toBe(0);
+    expect(screen.getByText("Song 2")).toBeInTheDocument();
+
+    playTo(2);
+    fireEvent.click(back);
     expect(await screen.findByText("Song 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Previous track" })).toBeDisabled();
+    playTo(2);
+    fireEvent.click(screen.getByRole("button", { name: "Previous track" }));
+    expect(audio.currentTime).toBe(0);
+    expect(screen.getByText("Song 1")).toBeInTheDocument();
   });
 });
