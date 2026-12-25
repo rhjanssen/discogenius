@@ -292,7 +292,7 @@ router.post("/:artistId/scan", async (req, res) => {
 
     // This route is the operator-initiated refresh, so it ignores freshness by
     // default. Omitting the flag used to mean forceUpdate=false, which made
-    // MatchArtistProviders complete successfully while skipping every provider
+    // the refresh complete successfully while skipping every provider
     // fetch — a refresh that looked like it ran and changed nothing. Scheduled
     // refreshes enqueue RefreshArtist directly and still honour staleness.
     const requested = (req.body as any)?.forceUpdate;

@@ -5,7 +5,6 @@ import { spawn } from 'child_process';
 import { db } from '../../database.js';
 import { streamingProviderManager } from "../providers/index.js";
 import { VIDEO_ALBUM_ASSOCIATION_KIND_SQL } from "../music/video-album-association.js";
-import { getLyricsForProviderMedia } from "../extras/lyrics/lyric-service.js";
 import { resolveFfmpegBinary } from "./audioUtils.js";
 import { mediaRewritePath } from "./media-file-rewrite.js";
 import {
@@ -461,20 +460,6 @@ export async function downloadVideoThumbnail(
         coverTypes: "cover",
         outputPath,
     });
-}
-
-/**
- * Get track lyrics including synchronized subtitles
- * @param trackId - Tidal track ID
- * @returns Lyrics object with text and subtitles (LRC format)
- */
-export async function getTrackLyrics(trackId: string, provider?: string | null): Promise<{
-    text: string;
-    subtitles: string;
-    provider: string;
-    matchType?: string;
-} | null> {
-    return getLyricsForProviderMedia(trackId, provider);
 }
 
 /** The catalogue writes an unknown date as year 1. */

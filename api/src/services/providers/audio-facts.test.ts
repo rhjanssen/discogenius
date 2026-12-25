@@ -10,11 +10,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  audioFactsLabel,
   expectedFactsForProviderTier,
   fidelityClassOf,
-  mergeAudioFacts,
-  presentationClassOf,
   type AudioFacts,
 } from "./audio-facts.js";
 
@@ -107,13 +104,11 @@ test("an unmapped provider or tier resolves to nothing rather than a guess", () 
 
 /* ── Fidelity and presentation are separate axes ────────────────────── */
 
-test("Dolby Atmos is a presentation, never a fidelity tier", () => {
+test("Dolby Atmos does not count as higher fidelity", () => {
   const atmos = facts("tidal", "spatial:atmos");
-  assert.equal(presentationClassOf(atmos), "immersive");
   assert.equal(fidelityClassOf(atmos), "lossy", "E-AC-3 is a lossy codec");
   // Which is the point: a profile can rank Atmos above 24-bit stereo without
   // claiming Atmos is higher fidelity than hi-res FLAC.
-  assert.equal(presentationClassOf(facts("tidal", "stereo:hires-lossless")), "stereo");
   assert.equal(fidelityClassOf(facts("tidal", "stereo:hires-lossless")), "hires-lossless");
 });
 
@@ -127,51 +122,6 @@ test("hi-res means better than CD on either axis", () => {
 
 test("fidelity is unknown when losslessness is unknown", () => {
   assert.equal(fidelityClassOf({ ...facts("deezer", "flac"), lossless: null }), null);
-});
-
-/* ── Labels state the expectation plainly ───────────────────────────── */
-
-test("a label reads as the technical description it is", () => {
-  assert.equal(
-    audioFactsLabel(facts("tidal", "stereo:hires-lossless")), "FLAC · 2.0 · 24-bit · 96 kHz");
-  assert.equal(audioFactsLabel(facts("tidal", "stereo:lossless")), "FLAC · 2.0 · 16-bit · 44.1 kHz");
-  assert.equal(audioFactsLabel(facts("apple-music", "stereo:lossy")), "AAC · 2.0 · 256 kbps");
-  assert.equal(
-    audioFactsLabel(facts("apple-music", "atmos")),
-    "Dolby Digital Plus · Dolby Atmos · 5.1 · 48 kHz · 768 kbps",
-  );
-});
-
-test("a probed file names the codec it actually is", () => {
-  const measured = mergeAudioFacts(facts("apple-music", "atmos"), {
-    confidence: "observed", evidenceSource: "file-probe", bitrateKbps: 448,
-  });
-  assert.equal(audioFactsLabel(measured), "E-AC-3 JOC · Dolby Atmos · 5.1 · 48 kHz · 448 kbps");
-});
-
-/* ── A download describes itself, and nothing else ──────────────────── */
-
-test("a probed file does not rewrite the offer it came from", () => {
-  // One album arriving at 24/48 must not make a provider's whole lossless tier
-  // hi-res; letting a download redefine a tier would make planning depend on
-  // acquisition order.
-  const measured = mergeAudioFacts(facts("apple-music", "stereo:lossless"), {
-    confidence: "observed", evidenceSource: "file-probe",
-    bitDepth: 24, sampleRateHz: 48000, bitrateKbps: 1411,
-  });
-  assert.equal(measured.confidence, "observed");
-  assert.equal(measured.bitDepth, 24, "the file is what it is");
-  assert.equal(
-    facts("apple-music", "stereo:lossless").bitDepth, 16,
-    "and the shared expectation is untouched",
-  );
-});
-
-test("an absent observed field leaves the expectation standing", () => {
-  const merged = mergeAudioFacts(facts("tidal", "stereo:lossless"), { bitrateKbps: 1000 });
-  assert.equal(merged.codec, "flac");
-  assert.equal(merged.bitDepth, 16);
-  assert.equal(merged.confidence, "expected", "a bare number is not an observation");
 });
 
 /* ── Reading an acquired file back as facts ─────────────────────────── */
@@ -202,7 +152,6 @@ test("plain E-AC-3 5.1 is multichannel, not immersive", async () => {
     codec: "eac3", channel_count: 6, channel_layout: "5.1", sample_rate: 48000, bitrate: 640,
   });
   assert.equal(surround.immersiveFormat, null);
-  assert.equal(presentationClassOf(surround), "multichannel");
 });
 
 test("immersive needs the file to say so", async () => {
@@ -213,7 +162,6 @@ test("immersive needs the file to say so", async () => {
   });
   assert.equal(declared.immersiveFormat, "dolby-atmos");
   assert.equal(declared.objectAudio, true);
-  assert.equal(presentationClassOf(declared), "immersive");
 
   // ...or the JOC profile, which is the Atmos-bearing extension.
   assert.equal(

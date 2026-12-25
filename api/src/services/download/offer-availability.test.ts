@@ -128,7 +128,7 @@ test.after(() => {
 });
 
 test("a track with a preview clip that the service does not play is not a download bug", async () => {
-  const { streamingProviderManager } = await import("../../providers/registry.js");
+  const { streamingProviderManager } = await import("../providers/registry.js");
   const apple = streamingProviderManager.getStreamingProvider("apple-music");
   const { getTrack, getPlaybackInfo } = apple;
   let playable = false;

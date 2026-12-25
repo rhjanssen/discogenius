@@ -5,7 +5,6 @@ import {
   classifyNeutralQuality,
   classifyNeutralSpatial,
   classifyNeutralVideo,
-  isNeutralSpatial,
   neutralVideoFromHeight,
   neutralVideoTagFromHeight,
   parseM3u8MaxHeight,
@@ -43,15 +42,12 @@ test("parseM3u8MaxHeight reads the longest RESOLUTION edge", () => {
 });
 
 test("configuredVideoMaxHeight maps settings tiers to pixel ceilings", async () => {
-  const { configuredVideoMaxHeight, selectBestVideoQualityAtOrBelow } = await import("./provider-quality.js");
+  const { configuredVideoMaxHeight } = await import("./provider-quality.js");
   assert.equal(configuredVideoMaxHeight("sd"), 480);
   assert.equal(configuredVideoMaxHeight("hd"), 720);
   assert.equal(configuredVideoMaxHeight("fhd"), 1080);
   assert.equal(configuredVideoMaxHeight("uhd"), 2160);
   assert.equal(configuredVideoMaxHeight(undefined), 2160);
-  assert.equal(selectBestVideoQualityAtOrBelow(["uhd", "fhd", "hd"], "hd"), "hd");
-  assert.equal(selectBestVideoQualityAtOrBelow(["uhd", "fhd"], "hd"), null);
-  assert.equal(selectBestVideoQualityAtOrBelow(["sd", "fhd", "hd"], "fhd"), "fhd");
 });
 
 test("shared heuristic classifies spatial formats", () => {
@@ -64,7 +60,6 @@ test("classifyNeutralQuality picks the best stereo tier and collects spatial", (
   const q = classifyNeutralQuality(["HIGH", "LOSSLESS", "DOLBY_ATMOS"]);
   assert.equal(q.audio, "lossless");
   assert.deepEqual(q.spatial, ["atmos"]);
-  assert.equal(isNeutralSpatial(q), true);
 });
 
 test("TIDAL mapping translates raw quality strings into the neutral model", () => {

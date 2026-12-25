@@ -13,7 +13,7 @@ import type { AcoustIdIdentificationResult } from "./acoustid-identification-ser
 
 const { tempDir } = prepareActiveSchemaEnv("unmapped-recheck");
 const { db, dbModule } = await openActiveSchemaDb();
-const { UnmappedFileRepository } = await import("../../repositories/mediafiles/UnmappedFileRepository.js");
+const { UnmappedFileRepository } = await import("./unmapped-file-repository.js");
 const { UnmappedFilesService } = await import("./unmapped-files.js");
 const { registerUnmappedMedia } = await import("./library-scan-root-review.js");
 const { catalogProviderRegistry } = await import("../catalog/index.js");

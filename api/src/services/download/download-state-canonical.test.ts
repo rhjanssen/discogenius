@@ -267,7 +267,7 @@ test("artist and release-group download stats use canonical slots, recordings, a
   insertTrackFile("track-1", "recording-1", "provider-track-1", "track-one.flac");
   insertVideoFile("video-recording-1", "provider-video-1", "track-one-video.mp4");
 
-  const partialAlbum = downloadState.getAlbumDownloadStats("release-group-1");
+  const partialAlbum = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(partialAlbum.totalTracks, 2);
   assert.equal(partialAlbum.downloadedTracks, 1);
   assert.equal(partialAlbum.isDownloaded, false);
@@ -276,12 +276,11 @@ test("artist and release-group download stats use canonical slots, recordings, a
   assert.equal(partialArtist.totalItems, 2);
   assert.equal(partialArtist.downloadedItems, 1);
   assert.equal(partialArtist.isDownloaded, false);
-  assert.equal(downloadState.countDownloadedManagedArtists(), 0);
 
   insertTrackFile("track-2", "recording-2", "provider-track-2", "track-two.flac");
   downloadState.invalidateAllDownloadState();
 
-  const completeAlbum = downloadState.getAlbumDownloadStats("release-group-1");
+  const completeAlbum = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(completeAlbum.totalTracks, 2);
   assert.equal(completeAlbum.downloadedTracks, 2);
   assert.equal(completeAlbum.isDownloaded, true);
@@ -290,7 +289,6 @@ test("artist and release-group download stats use canonical slots, recordings, a
   assert.equal(completeArtist.totalItems, 2);
   assert.equal(completeArtist.downloadedItems, 2);
   assert.equal(completeArtist.isDownloaded, true);
-  assert.equal(downloadState.countDownloadedManagedArtists(), 1);
 });
 
 test("legacy MBID shadows do not complete tracks without exact catalog links", () => {
@@ -332,8 +330,6 @@ test("legacy MBID shadows do not complete tracks without exact catalog links", (
     },
     { totalTracks: 2, downloadedTracks: 0, isDownloaded: false },
   );
-  assert.equal(downloadState.countDownloadedTracks(), 0);
-  assert.equal(downloadState.countDownloadedAlbums(), 0);
 });
 
 test("download completion follows enabled libraries and keeps their track identities separate", () => {
@@ -366,8 +362,6 @@ test("download completion follows enabled libraries and keeps their track identi
   );
   assert.equal(downloadState.getArtistDownloadStats("artist-mbid").totalItems, 1);
   assert.equal(downloadState.getArtistDownloadStats("artist-mbid").downloadedItems, 1);
-  assert.equal(downloadState.countDownloadedTracks(), 2);
-  assert.equal(downloadState.countDownloadedAlbums(), 1);
 
   writeFilteringConfig(true, false);
   const stereoAndSpatial = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1");
@@ -381,8 +375,6 @@ test("download completion follows enabled libraries and keeps their track identi
   );
   assert.equal(downloadState.getArtistDownloadStats("artist-mbid").totalItems, 2);
   assert.equal(downloadState.getArtistDownloadStats("artist-mbid").downloadedItems, 1);
-  assert.equal(downloadState.countDownloadedTracks(), 2);
-  assert.equal(downloadState.countDownloadedAlbums(), 1);
 });
 
 test("disabled video monitoring does not make an otherwise complete artist incomplete", () => {
@@ -435,8 +427,6 @@ test("audio completion ignores video recordings embedded in the selected release
     },
     { totalTracks: 2, downloadedTracks: 2, isDownloaded: true },
   );
-  assert.equal(downloadState.countDownloadedTracks(), 2);
-  assert.equal(downloadState.countDownloadedAlbums(), 1);
 
   // A malformed/legacy audio-file row linked to a canonical video must not
   // inflate any audio completion counter either.
@@ -444,8 +434,6 @@ test("audio completion ignores video recordings embedded in the selected release
   const afterLegacyRow = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1");
   assert.equal(afterLegacyRow?.totalTracks, 2);
   assert.equal(afterLegacyRow?.downloadedTracks, 2);
-  assert.equal(downloadState.countDownloadedTracks(), 2);
-  assert.equal(downloadState.countDownloadedAlbums(), 1);
 });
 
 test("completion lookups use the library-and-track covering index", () => {

@@ -11,8 +11,8 @@ Read `docs/STREAMING_PROVIDER_PLUGIN_CONTRACT.md` first. Core Discogenius (Music
 
 ## Contract
 
-- Implement `StreamingProvider` (`api/src/services/providers/streaming-provider.ts`; public types from `api/src/providers/types.ts`) plus a `ProviderManifest`. Availability, quality mapping, import sources, download, behind one interface.
-- Register in `api/src/providers/registry.ts` (compile-time). Order is the default preference.
+- Implement `StreamingProvider` (`api/src/services/providers/streaming-provider.ts`) plus a `ProviderManifest`. Availability, quality mapping, import sources, download, behind one interface.
+- Register in `api/src/services/providers/registry.ts` (compile-time). Order is the default preference.
 - Register a download backend; the adapter calls it. Apple Music is the fullest handshake+backend reference. TIDAL/`tiddl` is the most exercised download path and stays under `api/src/services/providers/tidal/`.
 
 ## Hard boundaries

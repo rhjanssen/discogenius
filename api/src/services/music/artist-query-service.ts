@@ -652,7 +652,7 @@ export class ArtistQueryService {
         ON rg.mbid = jq.ref_id
         OR rg.mbid = json_extract(jq.payload, '$.releaseGroupMbid')
       WHERE rg.artist_mbid = ?
-        AND jq.name IN ('RefreshAlbum', 'DownloadAlbum', 'ImportDownload')
+        AND jq.name IN ('DownloadAlbum', 'ImportDownload')
         AND jq.status IN ('queued', 'started')
     `).all(artistMbid) as any[];
 
@@ -709,16 +709,7 @@ export class ArtistQueryService {
         const jobs = Array.from(allJobs.values());
 
         return {
-            // Refresh & Scan is a queued workflow, not just its entry command.
-            // Keep the page busy while provider matching and the artist-scoped
-            // disk scan are still running so users cannot accidentally start a
-            // second overlapping workflow after RefreshArtist hands off.
-            scanning: jobs.some((job) =>
-                job.name === "RefreshArtist"
-                || job.name === "MatchArtistProviders"
-                || job.name === "RescanFolders"
-                || job.name === "RefreshAlbum"
-            ),
+            scanning: jobs.some((job) => job.name === "RefreshArtist" || job.name === "RescanFolders"),
             curating: jobs.some((job) => job.name === "CurateArtist"),
             downloading: jobs.some((job) => job.name.startsWith("Download") || job.name === "ImportDownload"),
             libraryScan: jobs.some((job) => job.name === "RescanFolders"),

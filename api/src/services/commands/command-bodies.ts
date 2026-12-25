@@ -6,8 +6,7 @@ export type ArtistWorkflowValue =
   | "refresh-scan"
   | "library-scan"
   | "curation"
-  | "monitoring-intake"
-  | "full-monitoring";
+  | "monitoring-intake";
 
 export type MonitoringPassWorkflowValue = "full-cycle" | "curation-cycle" | "root-scan-cycle";
 
@@ -246,35 +245,6 @@ export interface RefreshArtistCommand extends CommandBodyCommon {
   forceUpdate: boolean;
 }
 
-/**
- * Provider availability matching for one artist, run as its own queued unit
- * AFTER the metadata refresh. Carries the context the inline matching had so
- * the deferred step is faithful to the inline path. Later scan/curation phases
- * are selected by the workflow rather than being implicit in this command.
- */
-export interface MatchArtistProvidersCommand extends CommandBodyCommon {
-  artistId: string;
-  artistName: string;
-  /** Resolved MusicBrainz artist id, carried from the refresh so the match step
-   *  does not recompute it. */
-  artistMbid: string | null;
-  /** Computed PRE-intake by RefreshArtist: true = fetch + match provider offers;
-   *  false = just rebuild slot selections from stored offers. Passed through so
-   *  the deferred match keeps the same decision the inline path would have made
-   *  (the scan level changes once intake has run). */
-  shouldHydrateCatalog: boolean;
-  metadataChanged?: boolean;
-  isNewArtist?: boolean;
-  workflow: ArtistWorkflowValue;
-  scanLibrary: boolean;
-  forceUpdate: boolean;
-}
-
-export interface RefreshAlbumCommand extends CommandBodyCommon {
-  albumId: string;
-  forceUpdate?: boolean;
-}
-
 export interface RefreshMetadataCommand extends CommandBodyCommon {
   monitoringCycle?: MonitoringPassWorkflowValue;
 }
@@ -284,9 +254,6 @@ export interface ApplyCurationCommand extends CommandBodyCommon {
   monitoringCycle?: MonitoringPassWorkflowValue;
   providerPriorityRevision?: string;
 }
-
-/** Upgrade drain for jobs enqueued by 2.13.4. New preference writes never enqueue it. */
-export type ReplanAcquisitionCommand = CommandBodyCommon;
 
 export interface DownloadMissingCommand extends CommandBodyCommon {
   monitoringCycle?: MonitoringPassWorkflowValue;
@@ -334,14 +301,14 @@ export interface DownloadAlbumCommand extends CommandBodyCommon {
 export interface CurateArtistCommand extends CommandBodyCommon {
   artistId: string;
   artistName: string;
-  workflow?: Extract<ArtistWorkflowValue, "curation" | "monitoring-intake" | "full-monitoring">;
+  workflow?: Extract<ArtistWorkflowValue, "curation" | "monitoring-intake">;
 }
 
 export interface RescanFoldersCommand extends CommandBodyCommon {
   artistId?: string;
   artistIds?: string[];
   artistName?: string;
-  workflow?: Extract<ArtistWorkflowValue, "refresh-scan" | "library-scan" | "monitoring-intake" | "full-monitoring">;
+  workflow?: Extract<ArtistWorkflowValue, "refresh-scan" | "library-scan" | "monitoring-intake">;
   skipCuration?: boolean;
   skipMetadataBackfill?: boolean;
   trackUnmappedFiles?: boolean;
@@ -405,14 +372,6 @@ export interface RenameFilesCommand extends CommandBodyCommon {
 export interface RenameArtistCommand extends CommandBodyCommon {
   artistId?: string;
   artistIds?: string[];
-}
-
-export type BulkRefreshArtistCommand = CommandBodyCommon;
-
-export type DownloadMissingForceCommand = CommandBodyCommon;
-
-export interface RescanAllRootsCommand extends CommandBodyCommon {
-  addNewArtists?: boolean;
 }
 
 export type CheckHealthCommand = CommandBodyCommon;

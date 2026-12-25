@@ -1,4 +1,4 @@
-import { queueDownloadMissingPass, queueRescanFoldersPass } from "../services/commands/scheduler.js";
+import { queueRescanFoldersPass } from "../services/commands/scheduler.js";
 import { CommandPriority, CommandTrigger } from "../services/commands/command-trigger.js";
 import { Router } from "express";
 import fs from "fs";
@@ -8,10 +8,8 @@ import { promisify } from "util";
 import { db, withSqliteWriteGate } from "../database.js";
 import { findLibraryFileById, findTextLibraryFileByPath } from "../services/mediafiles/library-files-query-service.js";
 import { resolveStoredLibraryPath } from "../services/mediafiles/library-paths.js";
-import { queueArtistWorkflow } from "../services/music/artist-workflow.js";
 import {CommandNames} from "../services/commands/command-names.js";
 import {CommandQueueManager} from "../services/commands/command-queue-manager.js";
-import { RenameTrackFileService } from "../services/mediafiles/rename-track-file-service.js";
 import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { requiresBrowserCompatibleAudioStream, spawnBrowserCompatibleAudioTranscode } from "../services/mediafiles/audioUtils.js";
 import { isRequestValidationError, RequestValidationError, getObjectBody, getRequiredInteger, getOptionalBoolean, rejectUnknownKeys } from "../utils/request-validation.js";
@@ -179,34 +177,6 @@ router.post("/rename/library/apply", async (req, res) => {
     res.status(202).json({ commandId, previewCommandId });
   } catch (error: any) {
     res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: error.message });
-  }
-});
-
-/**
- * Resolve duplicate track files for one artist or album (one file per track per
- * library): unlinked copies are deleted, manual imports go to unmapped files,
- * ambiguous pairs are deleted and their artist's missing tracks are re-queued.
- * Scope is required so this never runs library-wide by accident.
- */
-router.post("/rename/resolve-duplicates", async (req, res) => {
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const artistId = typeof body.artistId === "string" ? body.artistId : undefined;
-    const albumId = typeof body.albumId === "string" ? body.albumId : undefined;
-    const editionId = typeof body.editionId === "string" ? body.editionId : undefined;
-    if (!artistId && !albumId && !editionId) {
-      return res.status(400).json({ detail: "artistId, albumId or editionId is required" });
-    }
-    const result = await RenameTrackFileService.resolveDuplicateTrackFiles({ artistId, albumId, editionId });
-    const queued = result.redownloadArtistIds.length > 0
-      ? await withSqliteWriteGate(
-        () => queueDownloadMissingPass({ trigger: CommandTrigger.Manual, artistIds: result.redownloadArtistIds }),
-        "rename:resolve-duplicates",
-      )
-      : null;
-    res.json({ ...result, queued });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
   }
 });
 
@@ -461,34 +431,6 @@ router.get("/stream/:id", async (req, res) => {
       res.end();
       return;
     }
-    res.status(500).json({ detail: error.message });
-  }
-});
-
-/**
- * POST /api/v1/mediaFile/scan/:artistId
- * Trigger a library scan for a specific artist.
- * Queues the local scan/import phase only.
- */
-router.post("/scan/:artistId", async (req, res) => {
-  try {
-    const { artistId } = req.params;
-    const artist = db.prepare("SELECT id, name FROM ArtistMetadata WHERE id = ?").get(artistId) as any;
-    if (!artist) {
-      return res.status(404).json({ detail: `Artist ${artistId} not found` });
-    }
-
-    // Through the write gate: a bare write failed with "database is locked"
-    // whenever a curation or refresh pass held the writer.
-    const commandId = await withSqliteWriteGate(() => queueArtistWorkflow({
-      artistId,
-      artistName: artist.name,
-      workflow: "library-scan",
-      trigger: CommandTrigger.Manual,
-    }), "route:library-files:artist-scan");
-
-    res.json({ success: true, commandId, message: `Library scan queued for ${artist.name}` });
-  } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
 });

@@ -1237,7 +1237,7 @@ test("active import blocks duplicate download for the same content id", () => {
 
 test("getTopPendingJobsByTypes perTypeLimit keeps a deep single-type backlog from starving other types", () => {
     // Intake-shaped backlog: many queued RefreshArtist ahead of a single
-    // MatchArtistProviders. Without the per-type cap the 20-row window is all
+    // CurateArtist. Without the per-type cap the 20-row window is all
     // RefreshArtist; with RefreshArtist concurrency-capped at 1 that idled the
     // other worker slots for the whole drain.
     for (let i = 0; i < 25; i += 1) {
@@ -1257,22 +1257,14 @@ test("getTopPendingJobsByTypes perTypeLimit keeps a deep single-type backlog fro
         );
     }
     queueModule.CommandQueueManager.push(
-        queueModule.CommandNames.MatchArtistProviders,
-        {
-            artistId: "starve-match-artist",
-            artistName: "Starve Match Artist",
-            artistMbid: "starve-match-artist",
-            shouldHydrateCatalog: true,
-            workflow: "monitoring-intake",
-            scanLibrary: false,
-            forceUpdate: false,
-        },
-        "starve-match-artist",
+        queueModule.CommandNames.CurateArtist,
+        { artistId: "starve-curate-artist", artistName: "Starve Curate Artist", workflow: "curation" },
+        "starve-curate-artist",
     );
 
     const types = [
         queueModule.CommandNames.RefreshArtist,
-        queueModule.CommandNames.MatchArtistProviders,
+        queueModule.CommandNames.CurateArtist,
     ] as const;
 
     // Documents the flat-window behavior the cap exists to fix.
@@ -1282,9 +1274,9 @@ test("getTopPendingJobsByTypes perTypeLimit keeps a deep single-type backlog fro
 
     const diverseWindow = queueModule.CommandQueueManager.getTopPendingJobsByTypes(types, 20, 5);
     assert.equal(diverseWindow.filter((job) => job.name === queueModule.CommandNames.RefreshArtist).length, 5);
-    assert.equal(diverseWindow.filter((job) => job.name === queueModule.CommandNames.MatchArtistProviders).length, 1);
+    assert.equal(diverseWindow.filter((job) => job.name === queueModule.CommandNames.CurateArtist).length, 1);
     // Global execution order still applies within the capped window: the
-    // earlier-queued RefreshArtist rows come before the later MatchArtistProviders.
+    // earlier-queued RefreshArtist rows come before the later CurateArtist.
     assert.equal(diverseWindow[0].name, queueModule.CommandNames.RefreshArtist);
 });
 

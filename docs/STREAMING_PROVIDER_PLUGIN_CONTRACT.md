@@ -98,30 +98,18 @@ refreshed, and email/password login is not used. See
   and organized outputs. For Discogenius, YouTube Music should validate the
   contract's lossy-audio/video axis rather than drive new schema.
 
-## 2.6 modularity target (planning)
+## Modularity
 
-Honest status: we have a **shared adapter contract** and per-provider folders,
-not installable plugins. Registration is compile-time.
+A shared adapter contract and a folder per service, compiled in. No installable
+plugins, like Lidarr's `Indexers/` and `Download/Clients/`.
 
-**Phase 1 (landed):** public surface at `api/src/providers/` — `streamingProviderManager`
-registry + shared types. Concrete adapters remain under
-`api/src/services/providers/<id>/`; `services/providers/index.ts` re-exports the
-public barrel for compatibility. Some core modules still import provider-private
-helpers (notably TIDAL/`tiddl` health).
+- Registry: `api/src/services/providers/registry.ts`. Order is the default preference.
+- Contract and types: `api/src/services/providers/streaming-provider.ts`.
+- `api/src/services/providers/index.ts` exports both; core code imports from there.
+- Adapter: `api/src/services/providers/<id>/`, with everything that is only about that service.
 
-Goal for 2.6 (see `docs/TASKS.md`, "Provider plugin modularity"): make each
-streaming service a separable module — logic **and** file tree — so core
-catalog/library/queue work without a given streamer. Prefer incremental moves
-toward `api/src/providers/<id>/` (or `plugins/<id>/`) with a single public entry
-(manifest + `StreamingProvider` + download-backend registration + diagnostics).
-Core may depend on the registry and shared DTOs only. Dynamic package loading
-is optional later; clear boundaries and zero core→private imports are the
-high-value bar.
-
-Lidarr parallel: `ThingiProvider` + per-implementation folders under
-`Indexers/` and `Download/Clients/` (still compiled in). Their `Plugins/`
-surface is a thinner install/version story — useful inspiration, not a
-requirement to copy .NET plugin hosts into Node for 2.6.
+Some core modules still import private helpers of a service (notably TIDAL and
+`tiddl` for health). Those are the boundary to clear, not the place of the files.
 
 References:
 

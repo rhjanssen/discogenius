@@ -40,7 +40,6 @@ Status: pending | in progress | decided | revisit
 - pending: `COALESCE(canonical, provider)` sweep in read services, tag builder, organizer. Provider values are match-time only.
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.
-- pending: provider plugin move. `api/src/providers` is a re-export; adapters still live under `services/providers/<id>/`. SoundCloud first if anything moves.
 - pending: Housekeeping progress/cancel if large catalogs block user commands too long.
 - pending: catalog mode-switch UX (optional "refresh monitored now"). Do not implement flush-on-switch.
 - pending: hand a followed playlist to Plex, which does not read `.m3u8` files

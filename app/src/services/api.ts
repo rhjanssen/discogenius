@@ -781,10 +781,10 @@ class ApiClient {
   }
 
   // Identification endpoints
-  async identifyUnmappedFiles(fileIds: number[], releaseGroupMbid: string) {
+  async identifyUnmappedFiles(fileIds: number[], releaseMbid: string): Promise<{ mappedTracks: Record<string, number> }> {
     return this.request('/unmapped/identify', {
       method: 'POST',
-      body: JSON.stringify({ fileIds, releaseGroupMbid }),
+      body: JSON.stringify({ fileIds, releaseMbid }),
     });
   }
 
@@ -915,10 +915,6 @@ class ApiClient {
       { timeoutMs: params?.timeoutMs ?? null, signal: params?.signal },
       parseAlbumsListResponseContract,
     );
-  }
-
-  async getAlbum<T = unknown>(albumId: string, options: RequestControlOptions = {}) {
-    return this.request<T>(`/v1/album/${albumId}`, options);
   }
 
   async getAlbumPage(albumId: string, options: RequestControlOptions = {}): Promise<AlbumPageContract> {

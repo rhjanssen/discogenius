@@ -31,7 +31,6 @@ const { ProviderReleaseIngestionService } = await import("../providers/provider-
 const { AcquisitionPlanningService } = await import("./acquisition-planning-service.js");
 const { AlbumCommandService } = await import("./album-command-service.js");
 const { DownloadMissingService } = await import("./download-missing-service.js");
-const { DownloadWaitQueue } = await import("../download/download-wait-queue.js");
 const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryReleaseSelectionService } = await import("./library-release-selection-service.js");
 
@@ -550,17 +549,6 @@ test("re-running Download Missing after a re-plan keeps one queue row per editio
     currentPlanIds,
     "waiting rows follow the current plan",
   );
-
-  // Legacy duplicates (rows queued before this fix) collapse to one per edition.
-  const oldDeluxe = before.find((row) => !rows.some((r) => r.id === row.id)) ?? before[0];
-  db.prepare(`
-    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, plan_id, provider, provider_id, slot, payload, queue_order)
-    SELECT 'legacy-dup', media_kind, command_name, plan_id, provider, provider_id, slot, payload, queue_order + 1000
-    FROM DownloadQueue WHERE id = ?
-  `).run(oldDeluxe.id);
-  assert.equal(DownloadWaitQueue.dedupeUnclaimedAlbums({ dryRun: true }), 1);
-  assert.equal(DownloadWaitQueue.dedupeUnclaimedAlbums(), 1);
-  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM DownloadQueue`).get() as { n: number }).n, 2);
 });
 
 test("switching a plan beneath one of several editions leaves the others alone", () => {

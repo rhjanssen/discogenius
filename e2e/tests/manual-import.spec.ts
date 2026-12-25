@@ -170,15 +170,7 @@ test.describe('Manual import flow', () => {
 
     await page.route('**/api/v1/unmapped/identify', async (route) => {
       await route.fulfill({
-        json: {
-          success: true,
-          mappedTracks: { 101: 'track-mbid-9001', 102: 'track-mbid-9002' },
-          matchedCount: 2,
-          totalFiles: 2,
-          averageCost: 8,
-          coverage: 1,
-          confidence: 0.91,
-        },
+        json: { mappedTracks: { 101: 9001, 102: 9002 } },
       });
     });
 

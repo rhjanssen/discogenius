@@ -16,7 +16,10 @@
 
 import levenshtein from "fast-levenshtein";
 import { readFileNames, type FolderIdentity } from "./loose-file-labels.js";
-import { getBestRelease, QUALIFIER_MISMATCH_PENALTY, shouldFingerprint, type LocalTrackInfo, type MbRelease } from "./lidarr-distance.js";
+import {
+    getBestRelease, mapReleaseTracks, QUALIFIER_MISMATCH_PENALTY, shouldFingerprint,
+    type LocalTrackInfo, type MbRelease, type MbTrack, type TrackMapping,
+} from "./lidarr-distance.js";
 
 export interface AutoImportFile {
     id: number;
@@ -379,9 +382,33 @@ function toMbRelease(c: AutoImportCandidateRelease): MbRelease {
         mediaCount: c.mediaCount ?? new Set(c.tracks.map((t) => t.mediumPosition)).size,
         mediaFormats: c.mediaFormats ?? [], countries: c.countries ?? [], labels: c.labels ?? [],
         disambiguation: c.disambiguation ?? null,
-        tracks: c.tracks.map((t) => ({ id: t.id, title: t.title, position: t.position, mediumPosition: t.mediumPosition,
-            durationMs: t.durationMs, recordingMbid: t.recordingMbid?.toLowerCase() ?? null })),
+        tracks: c.tracks.map(toMbTrack),
     };
+}
+
+function toMbTrack(track: AutoImportReleaseTrack): MbTrack {
+    return {
+        id: track.id, title: track.title, position: track.position, mediumPosition: track.mediumPosition,
+        durationMs: track.durationMs, recordingMbid: track.recordingMbid?.toLowerCase() ?? null,
+    };
+}
+
+/** CloseTrackMatch rejects single tracks; they stay in Unmapped. */
+function closeTrackMatches(mapping: TrackMapping): Array<{ unmappedFileId: number; trackId: number }> {
+    return mapping.mapping
+        .filter((m) => m.distance.normalized() <= TRACK_DISTANCE_THRESHOLD)
+        .map((m) => ({ unmappedFileId: m.local.id, trackId: m.track.id }));
+}
+
+/** Which track of an edition somebody chose each file is. */
+export function mapFilesToTracks(files: AutoImportFile[], tracks: AutoImportReleaseTrack[]): Array<{ unmappedFileId: number; trackId: number }> {
+    const mbTracks = tracks.map(toMbTrack);
+    const recordings = new Set(mbTracks.map((track) => track.recordingMbid));
+    const locals = files.map((file) => toLocal(file)).map((local) => (
+        // A recording that is not on this edition says nothing about which of its tracks this is.
+        { ...local, recordingMbid: recordings.has(local.recordingMbid) ? local.recordingMbid : null }
+    ));
+    return closeTrackMatches(mapReleaseTracks(locals, mbTracks));
 }
 
 /**
@@ -416,10 +443,7 @@ function planByDistance(
         return { decision: "review", needsEvidence: "online",
             reason: `Album match is not close enough: ${best.release.mbid} distance ${albumDistance.toFixed(3)} > ${ALBUM_DISTANCE_THRESHOLD} [${best.distance.reasons().join(", ")}]` };
     }
-    // CloseTrackMatch rejects single tracks; they stay in Unmapped.
-    const mappings = best.mapping.mapping
-        .filter((m) => m.distance.normalized() <= TRACK_DISTANCE_THRESHOLD)
-        .map((m) => ({ unmappedFileId: m.local.id, trackId: m.track.id }));
+    const mappings = closeTrackMatches(best.mapping);
     if (mappings.length === 0) return { decision: "review", reason: `No track of ${best.release.mbid} is close enough` };
     return { decision: "import", libraryId, editionId: best.release.id, mappings, via: "distance" };
 }

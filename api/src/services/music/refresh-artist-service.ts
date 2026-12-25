@@ -97,7 +97,7 @@ import {
     soundCloudOfferHasDownloadableMatch,
 } from "../providers/soundcloud/soundcloud-downloadability.js";
 import { syncVideoRelationsFromEditionMembership } from "./video-edition-relation-sync.js";
-import { yieldToEventLoop } from "../commands/command-context.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -126,7 +126,7 @@ export {
 /**
  * Albums processed between cooperative yields inside provider matching.
  *
- * MatchArtistProviders lost its lease and poison-failed under load. The
+ * A refresh lost its lease and poison-failed under load. The
  * heartbeat is a timer in the worker entry, so it only misses when the handler
  * holds the event loop — which long synchronous stretches over a large
  * discography do. Yielding periodically is the structural fix; lengthening the
@@ -410,7 +410,7 @@ export class RefreshArtistService {
                 created: false,
             });
         });
-        // Covers wait for MatchArtistProviders.precacheArtistMediaCovers().
+        // Covers wait for matchArtistProviders → precacheArtistMediaCovers().
         // Hitting Cover Art Archive here made local-MB RefreshArtist look
         // rate-limited: every scoped album (and every collaborator's albums)
         // paid CAA even though Postgres itself is unthrottled.
@@ -1430,15 +1430,6 @@ export class RefreshArtistService {
         if (artistMbid !== VARIOUS_ARTISTS_MBID) await refreshArtistBiography(artistId, options);
         await yieldToEventLoop();
 
-        // The RefreshArtist command path defers matching to a standalone
-        // MatchArtistProviders command (it enqueues one with the returned
-        // context). Direct callers (scheduler, bulk RefreshMetadata) keep the
-        // inline match so their single-job behaviour is unchanged.
-        if (options.deferProviderMatching !== true) {
-            await this.matchArtistProviders(artistId, artistMbid, options, shouldHydrateCatalog);
-            await withSqliteWriteGate(() => this.markArtistRefreshComplete(artistId), "refresh-artist:complete");
-        }
-
         console.log(`[RefreshArtistService] refreshArtist complete for ${artistId}`);
         return {
             artistMbid,
@@ -1450,9 +1441,7 @@ export class RefreshArtistService {
 
     /**
      * Commit the durable refresh watermark only after the provider-matching
-     * phase succeeds. Deferred command workflows call this from
-     * MatchArtistProviders; direct callers call it immediately after their
-     * inline match.
+     * phase succeeds.
      */
     static markArtistRefreshComplete(artistId: string): void {
         const metadataId = resolveArtistMetadataId(artistId);
@@ -1463,13 +1452,8 @@ export class RefreshArtistService {
     /**
      * Provider matching for an artist: resolve the provider's artist id, refresh
      * its music videos, pull its release offers, match each to a MusicBrainz
-     * release group, persist the offers, and select provider slots.
-     *
-     * Extracted verbatim from refreshArtist as the seam for a standalone
-     * MatchArtistProviders command that runs AFTER metadata refresh (keeps
-     * import-list/availability work separate from metadata refresh). Behaviour-
-     * preserving: same order, same writes, same logs. When the catalog was not
-     * (re)hydrated this just rebuilds slot selections from stored offers; when no
+     * release group, persist the offers, and select provider slots. Runs after
+     * the metadata refresh. When the catalog was not (re)hydrated this just rebuilds slot selections from stored offers; when no
      * providers are connected it is a no-op (a successful refresh still stamps
      * last_scanned after this method returns).
      */
@@ -2234,7 +2218,7 @@ export class RefreshArtistService {
     }
 
     /**
-     * Warm artist/album/video covers during MatchArtistProviders so page visits
+     * Warm artist/album/video covers during provider matching so page visits
      * serve config/media-cover cache. resolve*Artwork is idempotent when bytes
      * already exist; only missing (or preference-stale) entities hit the network.
      */

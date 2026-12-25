@@ -1,5 +1,5 @@
 /**
- * MatchArtistProviders must not starve its own heartbeat.
+ * Provider matching must not starve its own heartbeat.
  *
  * Under the 500-artist load it repeatedly lost its lease, retried, and
  * poison-failed after three attempts. The heartbeat is a `setInterval` in the
@@ -15,7 +15,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { yieldToEventLoop } from "../commands/command-context.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import {
   createMatchingYield,
   MATCHING_YIELD_INTERVAL,

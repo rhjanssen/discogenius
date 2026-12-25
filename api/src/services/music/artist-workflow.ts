@@ -8,8 +8,7 @@ export type ArtistWorkflow =
   | "refresh-scan"
   | "library-scan"
   | "curation"
-  | "monitoring-intake"
-  | "full-monitoring";
+  | "monitoring-intake";
 
 export const ARTIST_WORKFLOW_PRIORITY = {
   MONITORED_BATCH_BASE: -1,
@@ -73,19 +72,7 @@ const WORKFLOW_PHASES: Record<ArtistWorkflow, WorkflowPhases> = {
     curate: true,
     queueDownloads: true,
   },
-  "full-monitoring": {
-    monitorArtist: true,
-    refreshMetadata: true,
-    scanLibrary: true,
-    backfillMetadata: true,
-    curate: true,
-    queueDownloads: true,
-  },
 };
-
-export function isArtistWorkflow(value: unknown): value is ArtistWorkflow {
-  return typeof value === "string" && value in WORKFLOW_PHASES;
-}
 
 /**
  * Phases for a workflow, validated.
@@ -141,7 +128,6 @@ export function buildArtistWorkflowEntryJob(params: {
     case "metadata-refresh":
     case "refresh-scan":
     case "monitoring-intake":
-    case "full-monitoring":
       return {
         type: CommandNames.RefreshArtist,
         payload: buildRefreshArtistCommand({
@@ -215,7 +201,7 @@ export function queueArtistIntake(params: {
 export function buildRescanFoldersCommand(params: {
   artistId: string;
   artistName: string;
-  workflow: Extract<ArtistWorkflow, "refresh-scan" | "library-scan" | "monitoring-intake" | "full-monitoring">;
+  workflow: Extract<ArtistWorkflow, "refresh-scan" | "library-scan" | "monitoring-intake">;
   monitoringCycle?: RescanFoldersCommand["monitoringCycle"];
   filter?: RescanFoldersCommand["filter"];
 }) {
@@ -238,7 +224,7 @@ export function buildRescanFoldersCommand(params: {
 export function buildCurateArtistCommand(params: {
   artistId: string;
   artistName: string;
-  workflow: Extract<ArtistWorkflow, "curation" | "monitoring-intake" | "full-monitoring">;
+  workflow: Extract<ArtistWorkflow, "curation" | "monitoring-intake">;
   monitoringCycle?: RescanFoldersCommand["monitoringCycle"];
 }) {
   getArtistWorkflowPhases(params.workflow);
@@ -261,8 +247,6 @@ export function getArtistWorkflowLabel(workflow: unknown): string | null {
     case "curation":
       return "Curation";
     case "monitoring-intake":
-      return "Monitoring";
-    case "full-monitoring":
       return "Monitoring";
     default:
       return null;

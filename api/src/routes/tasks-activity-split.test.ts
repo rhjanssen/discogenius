@@ -225,11 +225,11 @@ test("DELETE /api/v1/command/:id cancels a download command through downloadProc
 });
 
 test("/api/tasks defaults to queued+started+completed+failed+cancelled and supports explicit status override", () => {
-    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "album-pending" }, "album-pending");
+    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "album-pending", artistName: "album-pending", workflow: "curation" }, "album-pending");
     const processingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshMetadata, { target: "library" });
     const completedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
-    const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.BulkRefreshArtist, {});
-    const cancelledId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RescanAllRoots, {});
+    const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshMetadata, {});
+    const cancelledId = queueModule.CommandQueueManager.push(queueModule.CommandNames.Housekeeping, {});
 
     queueModule.CommandQueueManager.markProcessing(processingId);
     queueModule.CommandQueueManager.complete(completedId);
@@ -279,7 +279,7 @@ test("/api/tasks defaults to queued+started+completed+failed+cancelled and suppo
 });
 
 test("/api/tasks rejects unsupported filters", () => {
-    queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "album-pending" }, "album-pending");
+    queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "album-pending", artistName: "album-pending", workflow: "curation" }, "album-pending");
 
     const tasksHandler = getGetHandler(tasksRouter as any, "/tasks");
 
@@ -303,7 +303,7 @@ test("/api/tasks rejects unsupported filters", () => {
 test("/api/activity defaults to completed+failed+cancelled and supports explicit status override", async () => {
     const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.ApplyCuration, { expectedArtists: 1 });
     const completedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
-    const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.BulkRefreshArtist, {});
+    const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshMetadata, {});
     const cancelledId = queueModule.CommandQueueManager.push(queueModule.CommandNames.ConfigPrune, {});
 
     queueModule.CommandQueueManager.complete(completedId);
@@ -364,7 +364,7 @@ test("/api/activity rejects unsupported filters", async () => {
 });
 
 test("/api/activity/events returns merged event log sorted newest-first with pagination metadata", async () => {
-    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "album-events" }, "album-events");
+    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "album-events", artistName: "album-events", workflow: "curation" }, "album-events");
     const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
     queueModule.CommandQueueManager.fail(failedId, "health failed");
 

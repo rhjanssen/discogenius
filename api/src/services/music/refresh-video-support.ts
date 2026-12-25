@@ -11,11 +11,8 @@ import {
 import {
     VIDEO_AUDIO_STUDIO_DURATION_MATCH_MS,
     VIDEO_DURATION_MATCH_MS,
-    catalogVideoDisplayTitle,
-    cleanVideoGroupTitle,
     extractVideoParentheticals,
     isMainVideoVariant,
-    isMarketingVideoParenthetical,
     normalizeVideoVariant,
     parseVideoVariant,
     type VideoVariant,
@@ -424,84 +421,3 @@ export function durationsWithinMs(
     return Math.abs(lengthMsA - lengthMsB) <= toleranceMs;
 }
 
-function sharedSignificantParenthetical(titleA: string, titleB: string): string | null {
-    const left = extractVideoParentheticals(titleA).filter((part) => !isMarketingVideoParenthetical(part));
-    const right = extractVideoParentheticals(titleB).filter((part) => !isMarketingVideoParenthetical(part));
-    for (const a of left) {
-        for (const b of right) {
-            if (normalizeVideoText(a) === normalizeVideoText(b)) {
-                return a.length >= b.length ? a : b;
-            }
-        }
-    }
-    return null;
-}
-
-function hasSignificantParenthetical(title: string): boolean {
-    return extractVideoParentheticals(title).some((part) => !isMarketingVideoParenthetical(part));
-}
-
-/**
- * Prefer a shared full display title once a video group is established.
- * Matching still strips marketing/`()` noise via {@link cleanVideoGroupTitle};
- * storage/UI keep venue/live/feat when providers agree (or one side carries it).
- */
-export function preferredMergedVideoTitle(titleA: string, titleB: string): string {
-    const displayA = catalogVideoDisplayTitle(titleA);
-    const displayB = catalogVideoDisplayTitle(titleB);
-    const cleanA = cleanVideoGroupTitle(titleA);
-    const cleanB = cleanVideoGroupTitle(titleB);
-    const clsA = videoVariantClass(titleA);
-    const clsB = videoVariantClass(titleB);
-
-    // When a lyric cut merges onto a bare/main slot, keep the lyric display
-    // title (variant wins as lyric; UI should still read as a lyric video).
-    if (clsA === "lyric" && isMainVideoVariant(clsB)) return displayA;
-    if (clsB === "lyric" && isMainVideoVariant(clsA)) return displayB;
-
-    // Bare "(Live)" twin with same cleaned core: prefer the unlabeled main title.
-    if (normalizeVideoText(cleanA) === normalizeVideoText(cleanB)) {
-        const bareLiveA = clsA === "live" && clsB === "video"
-            && !/\bperformance\b|\blive\s+(at|from)\b/i.test(displayA);
-        const bareLiveB = clsB === "live" && clsA === "video"
-            && !/\bperformance\b|\blive\s+(at|from)\b/i.test(displayB);
-        if (bareLiveA) return displayB;
-        if (bareLiveB) return displayA;
-    }
-
-    if (normalizeVideoText(cleanA) !== normalizeVideoText(cleanB)) {
-        if (cleanA && cleanB) {
-            return cleanA.length <= cleanB.length ? cleanA : cleanB;
-        }
-        return cleanA || cleanB || displayA || titleA;
-    }
-
-    const shared = sharedSignificantParenthetical(displayA, displayB);
-    if (shared) {
-        const withSharedA = displayA.toLowerCase().includes(shared.toLowerCase()) ? displayA : null;
-        const withSharedB = displayB.toLowerCase().includes(shared.toLowerCase()) ? displayB : null;
-        if (withSharedA && withSharedB) {
-            return withSharedA.length >= withSharedB.length ? withSharedA : withSharedB;
-        }
-        return withSharedA || withSharedB || displayA;
-    }
-
-    // Same core: prefer the fuller non-marketing form (e.g. Live At …) when
-    // only one offer carries it.
-    if (hasSignificantParenthetical(displayA) && !hasSignificantParenthetical(displayB)) {
-        return displayA;
-    }
-    if (hasSignificantParenthetical(displayB) && !hasSignificantParenthetical(displayA)) {
-        return displayB;
-    }
-
-    if (normalizeVideoText(displayA) === normalizeVideoText(displayB)) {
-        return displayA.length >= displayB.length ? displayA : displayB;
-    }
-
-    // Marketing-only difference → shorter clean group title.
-    if (cleanA && cleanB) {
-        return cleanA.length <= cleanB.length ? cleanA : cleanB;
-    }
-    return displayA || displayB || titleA;
-}

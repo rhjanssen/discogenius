@@ -24,7 +24,6 @@ import { tidalTrackAvailability } from "./tidal-availability.js";
 import { hasSpatialAudioQuality } from "../../../utils/spatial-audio.js";
 import fs from "fs";
 import path from "path";
-import { db } from "../../../database.js";
 import { syncTiddlSettings } from "./tiddl.js";
 import { downloadBackendRegistry } from "../../download/download-backend.js";
 import { TiddlBackend } from "./tiddl-backend.js";
@@ -35,61 +34,6 @@ import { providerNeedsReauth } from "../provider-auth-state.js";
 
 /** Per-request cap for the TIDAL lyrics endpoint (see #135). */
 export const TIDAL_LYRICS_REQUEST_TIMEOUT_MS = 10_000;
-
-export type TidalAlbumDownloadTrackInfo = {
-  title: string;
-  version?: string | null;
-  track_num: number | null;
-  volume_num: number | null;
-  artist_name?: string | null;
-};
-
-export function getTidalAlbumDownloadTrackInfo(providerIds: string[]): TidalAlbumDownloadTrackInfo[] {
-  const albumIds = providerIds.map((id) => String(id || "").trim()).filter(Boolean);
-  if (albumIds.length === 0) {
-    return [];
-  }
-
-  const values = albumIds.map(() => "(?, ?)").join(", ");
-  const params = albumIds.flatMap((albumId, index) => [albumId, index]);
-  const canonicalRows = db.prepare(`
-    WITH input_albums(provider_id, ord) AS (
-      VALUES ${values}
-    )
-    SELECT
-      track.title,
-      NULL AS version,
-      track.position AS track_num,
-      COALESCE(track.medium_position, 1) AS volume_num,
-      COALESCE(track_credit.credited_name, recording_artist.name, release_artist.name) AS artist_name,
-      input_albums.ord
-    FROM input_albums
-    JOIN ProviderItems provider_release
-      ON provider_release.provider = 'tidal'
-     AND provider_release.entity_type = 'release'
-     AND provider_release.provider_id = input_albums.provider_id
-    JOIN ProviderEditionMatches release_match
-      ON release_match.provider_edition_item_id = provider_release.id
-     AND release_match.match_state = 'accepted'
-    JOIN AlbumEditions release
-      ON release.id = release_match.edition_id
-    JOIN Tracks track
-      ON track.album_edition_id = release.id
-    LEFT JOIN Recordings recording
-      ON recording.id = track.recording_id
-    LEFT JOIN TrackArtistCredits track_credit
-      ON track_credit.track_id = track.id
-     AND track_credit.ordinal = 0
-    LEFT JOIN ArtistMetadata recording_artist
-      ON recording_artist.id = recording.artist_metadata_id
-    LEFT JOIN ArtistMetadata release_artist
-      ON release_artist.id = release.artist_metadata_id
-    WHERE recording.is_video = 0
-    ORDER BY input_albums.ord, track.medium_position, track.position, track.id
-  `).all(...params) as Array<TidalAlbumDownloadTrackInfo & { ord: number }>;
-
-  return canonicalRows.map(({ ord: _ord, ...row }) => row);
-}
 
 export class TidalProvider implements StreamingProvider {
   readonly id = "tidal";

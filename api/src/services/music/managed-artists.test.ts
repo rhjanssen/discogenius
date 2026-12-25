@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { selectVideoInVideoLibraries, seedLibraryArtistMonitoring } from "../../test-support/active-schema-fixture.js";
+import { seedLibraryArtistMonitoring } from "../../test-support/active-schema-fixture.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-managed-artists-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.managed-artists.test.db");
@@ -118,38 +118,4 @@ test("default artist monitoring scope always includes stereo and gates optional 
     }).map((library) => library.name),
     ["Stereo", "Video"],
   );
-});
-
-test("artist completion predicate uses canonical locks instead of provider catalog locks", () => {
-  dbModule.db.prepare(`
-    INSERT INTO ArtistMetadata (mbid, name)
-    VALUES
-      ('provider-locked-mbid', 'provider Locked'),
-      ('slot-locked-mbid', 'Slot Locked'),
-      ('video-locked-mbid', 'Video Locked')
-  `).run();
-
-  const releaseGroup = dbModule.db.prepare(`
-    INSERT INTO Albums (mbid, artist_mbid, title, primary_type)
-    VALUES (?, ?, ?, ?)
-    RETURNING id
-  `).get("slot-rg-mbid", "slot-locked-mbid", "Slot Album", "album") as { id: number };
-  const library = dbModule.db.prepare(`
-    SELECT id FROM Libraries WHERE name = 'Stereo'
-  `).get() as { id: number };
-  dbModule.db.prepare(`
-    INSERT INTO LibraryAlbums (
-      library_id, release_group_id, selection_mode, locked, reason, curation_version
-    ) VALUES (?, ?, 'manual', 1, 'test', 1)
-  `).run(library.id, releaseGroup.id);
-  dbModule.db.prepare(`
-    INSERT INTO Recordings (mbid, artist_mbid, title, is_video)
-    VALUES (?, ?, ?, 1)
-  `).run("video-locked-rec", "video-locked-mbid", "Locked Video");
-  const videoId = (dbModule.db.prepare("SELECT id FROM Recordings WHERE mbid = 'video-locked-rec'").get() as { id: number }).id;
-  selectVideoInVideoLibraries(dbModule.db, videoId);
-
-  const predicate = managedArtistsModule.buildArtistCompletionPredicate("a");
-  assert.match(predicate, /LibraryAlbums/);
-  assert.doesNotMatch(predicate, /ProviderAlbums/);
 });

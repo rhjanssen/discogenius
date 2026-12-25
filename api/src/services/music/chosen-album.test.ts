@@ -309,6 +309,7 @@ test("a chosen compilation by Various Artists is matched by title, without its o
   servarrMetadata.syncArtistReleaseGroups = (async (_artist: string, albums: string[]) => { hydrated.push(albums); }) as never;
   try {
     await RefreshArtistService.refreshArtist(VARIOUS_ARTISTS_MBID, { forceUpdate: true });
+    await RefreshArtistService.matchArtistProviders(VARIOUS_ARTISTS_MBID, VARIOUS_ARTISTS_MBID, { forceUpdate: true }, true);
     await CurationService.processAll(VARIOUS_ARTISTS_MBID);
   } finally {
     manager.getAllStreamingProviders = originals.all;

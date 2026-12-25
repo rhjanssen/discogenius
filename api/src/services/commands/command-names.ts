@@ -7,11 +7,8 @@
 
 export const CommandNames = {
     RefreshArtist: 'RefreshArtist',
-    MatchArtistProviders: 'MatchArtistProviders',
-    RefreshAlbum: 'RefreshAlbum',
     RefreshMetadata: 'RefreshMetadata',
     ApplyCuration: 'ApplyCuration',
-    ReplanAcquisition: 'ReplanAcquisition',
     DownloadMissing: 'DownloadMissing',
     CheckUpgrades: 'CheckUpgrades',
     Housekeeping: 'Housekeeping',
@@ -28,9 +25,6 @@ export const CommandNames = {
     RenameArtist: 'RenameArtist',
     RetagFiles: 'RetagFiles',
     RetagArtist: 'RetagArtist',
-    BulkRefreshArtist: 'BulkRefreshArtist',
-    DownloadMissingForce: 'DownloadMissingForce',
-    RescanAllRoots: 'RescanAllRoots',
     CheckHealth: 'CheckHealth',
     CompactDatabase: 'CompactDatabase',
     SendWeeklySummary: 'SendWeeklySummary',
@@ -65,7 +59,6 @@ export const DOWNLOAD_OR_IMPORT_COMMAND_NAMES = [
 
 export const ARTIST_WORKFLOW_COMMAND_NAMES = [
     CommandNames.RefreshArtist,
-    CommandNames.MatchArtistProviders,
     CommandNames.RescanFolders,
     CommandNames.CurateArtist,
 ] as const;
@@ -76,11 +69,8 @@ export const ARTIST_WORKFLOW_COMMAND_NAMES = [
  */
 export const NON_DOWNLOAD_COMMAND_NAMES = [
     CommandNames.RefreshArtist,
-    CommandNames.MatchArtistProviders,
-    CommandNames.RefreshAlbum,
     CommandNames.RefreshMetadata,
     CommandNames.ApplyCuration,
-    CommandNames.ReplanAcquisition,
     CommandNames.DownloadMissing,
     CommandNames.CheckUpgrades,
     CommandNames.Housekeeping,
@@ -92,9 +82,6 @@ export const NON_DOWNLOAD_COMMAND_NAMES = [
     CommandNames.RenameArtist,
     CommandNames.RetagFiles,
     CommandNames.RetagArtist,
-    CommandNames.BulkRefreshArtist,
-    CommandNames.DownloadMissingForce,
-    CommandNames.RescanAllRoots,
     CommandNames.CheckHealth,
     CommandNames.CompactDatabase,
     CommandNames.SendWeeklySummary,
@@ -126,9 +113,7 @@ export function isDownloadOrImportJobType(type: string): type is typeof DOWNLOAD
 /** Metadata hydration that can occupy every command worker for tens of minutes. */
 export const CATALOG_HYDRATION_COMMAND_NAMES = [
     CommandNames.RefreshArtist,
-    CommandNames.MatchArtistProviders,
     CommandNames.RefreshMetadata,
-    CommandNames.BulkRefreshArtist,
 ] as const;
 
 export function isCatalogHydrationCommand(type: string): boolean {

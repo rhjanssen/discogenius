@@ -4,7 +4,6 @@ import {
   findRelatedAudioRecordingForVideo,
   isLivePerformanceTitle,
   liveVenueSignaturesCompatible,
-  preferredMergedVideoTitle,
   recordingPerformanceTitle,
   videoAudioTitlesCompatible,
 } from "./refresh-video-support.js";
@@ -59,24 +58,6 @@ test("video→audio ISRC match ignores the 5s title duration gate", () => {
   );
   assert.equal(match?.id, 3);
   assert.equal(match?.method, "provider-video-isrc-recording");
-});
-
-test("preferredMergedVideoTitle keeps a shared live/venue parenthetical", () => {
-  assert.equal(
-    preferredMergedVideoTitle(
-      "Romeo & Juliet (Live At The Hammersmith Odeon)",
-      "Romeo & Juliet (Live At The Hammersmith Odeon) (Official Video)",
-    ),
-    "Romeo & Juliet (Live At The Hammersmith Odeon)",
-  );
-  assert.equal(
-    preferredMergedVideoTitle("Good Grief", "Good Grief (Live From O2)"),
-    "Good Grief (Live From O2)",
-  );
-  assert.equal(
-    preferredMergedVideoTitle("Oblivion (Lyric Video)", "Oblivion (Official Music Video)"),
-    "Oblivion (Lyric Video)",
-  );
 });
 
 test("main OMV prefers studio album audio over same-duration live bootleg", () => {

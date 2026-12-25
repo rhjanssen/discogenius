@@ -1,5 +1,4 @@
 import { db } from "../../database.js";
-import { buildArtistCompletionPredicate } from "../music/managed-artists.js";
 import { forwardCacheInvalidate } from "../commands/worker/command-worker-protocol.js";
 import { getEnabledDownloadLibrarySlots } from "./download-library-slots.js";
 import { buildTrackFileCompletionExistsPredicate } from "./track-file-completion.js";
@@ -112,14 +111,6 @@ export function invalidateMediaDownloadState(mediaId: string): void {
 
 export function invalidateAllDownloadState(): void {
   forwardCacheInvalidate("all");
-}
-
-export function getAlbumDownloadStatsMap(albumIds: Array<string | number>): Map<string, AlbumDownloadStats> {
-  return getReleaseGroupDownloadStatsMap(albumIds);
-}
-
-export function getAlbumDownloadStats(albumId: string | number): AlbumDownloadStats {
-  return getAlbumDownloadStatsMap([albumId]).get(String(albumId)) ?? toAlbumStats(String(albumId), 0, 0);
 }
 
 /**
@@ -380,98 +371,6 @@ export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Ma
 
 export function getArtistDownloadStats(artistId: string | number): ArtistDownloadStats {
   return getArtistDownloadStatsMap([artistId]).get(String(artistId)) ?? toArtistStats(String(artistId), 0, 0);
-}
-
-export function countDownloadedAlbums(): number {
-  const libraryClasses = getAudioLibraryClassFlags();
-  const row = db.prepare(`
-    SELECT COUNT(*) AS count
-    FROM (
-      SELECT
-        library_group.release_group_id,
-        library_group.library_id,
-        COUNT(DISTINCT track.id) AS total_tracks,
-        COUNT(DISTINCT CASE
-          WHEN ${buildTrackFileCompletionExistsPredicate("track", "library_group.library_id", "album_count_file")}
-          THEN track.id
-        END) AS downloaded_tracks
-      FROM LibraryAlbums library_group
-      JOIN Libraries library
-        ON library.id = library_group.library_id
-      JOIN quality_profiles quality_profile
-        ON quality_profile.id = library.quality_profile_id
-      JOIN LibraryEditions library_release
-        ON library_release.library_id = library_group.library_id
-      JOIN AlbumEditions release
-        ON release.id = library_release.edition_id
-       AND release.release_group_id = library_group.release_group_id
-      JOIN Tracks track
-        ON track.album_edition_id = release.id
-      LEFT JOIN Recordings recording
-        ON recording.id = track.recording_id
-      WHERE ${audioLibraryClassPredicate("library", "quality_profile")}
-        AND recording.is_video = 0
-      GROUP BY library_group.release_group_id, library_group.library_id
-    ) library_stats
-    WHERE total_tracks > 0
-      AND downloaded_tracks >= total_tracks
-  `).get(
-    libraryClasses.includeStereo,
-    libraryClasses.includeSpatial,
-  ) as { count: number } | undefined;
-
-  return Number(row?.count || 0);
-}
-
-export function countDownloadedTracks(): number {
-  const libraryClasses = getAudioLibraryClassFlags();
-  const row = db.prepare(`
-    SELECT COUNT(DISTINCT CAST(library_group.library_id AS TEXT) || ':' || CAST(track.id AS TEXT)) AS count
-    FROM LibraryAlbums library_group
-    JOIN Libraries library
-      ON library.id = library_group.library_id
-    JOIN quality_profiles quality_profile
-      ON quality_profile.id = library.quality_profile_id
-    JOIN LibraryEditions library_release
-      ON library_release.library_id = library_group.library_id
-    JOIN AlbumEditions release
-      ON release.id = library_release.edition_id
-     AND release.release_group_id = library_group.release_group_id
-    JOIN Tracks track
-      ON track.album_edition_id = release.id
-    LEFT JOIN Recordings recording
-      ON recording.id = track.recording_id
-    WHERE ${audioLibraryClassPredicate("library", "quality_profile")}
-      AND recording.is_video = 0
-      AND ${buildTrackFileCompletionExistsPredicate("track", "library_group.library_id", "track_count_file")}
-  `).get(
-    libraryClasses.includeStereo,
-    libraryClasses.includeSpatial,
-  ) as { count: number } | undefined;
-
-  return Number(row?.count || 0);
-}
-
-export function countDownloadedManagedArtists(): number {
-  const completionPredicate = buildArtistCompletionPredicate("a");
-  const rows = db.prepare(`
-    SELECT CAST(a.id AS TEXT) AS artist_id
-    FROM ArtistMetadata a
-    WHERE ${completionPredicate}
-  `).all() as Array<{ artist_id: string }>;
-  if (rows.length === 0) {
-    return 0;
-  }
-
-  const stats = getArtistDownloadStatsMap(rows.map((row) => row.artist_id));
-  let count = 0;
-  for (const row of rows) {
-    if (stats.get(String(row.artist_id))?.isDownloaded) {
-      count++;
-    }
-  }
-
-  return count;
 }
 
 export function updateAlbumDownloadStatus(albumId: string): void {

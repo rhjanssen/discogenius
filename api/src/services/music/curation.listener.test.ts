@@ -48,76 +48,6 @@ test("a worker that is writing does not lose the next step of the chain", async 
   assert.deepEqual(commands.map((command) => command.name), [commandNamesModule.CommandNames.CurateArtist]);
 });
 
-test("unchanged scheduled monitoring refresh still queues its disk scan", async () => {
-  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
-    artistId: "artist-1",
-    artistName: "Bastille",
-    workflow: "monitoring-intake",
-    scanLibrary: true,
-    metadataChanged: false,
-    isNewArtist: false,
-    trigger: 2,
-    priority: 4,
-  });
-
-  const commands = dbModule.db.prepare("SELECT name, priority FROM commands ORDER BY id").all() as Array<{ name: string; priority: number }>;
-  assert.deepEqual(commands.map((command) => command.name), [commandNamesModule.CommandNames.RescanFolders]);
-  assert.equal(commands[0]?.priority, 5);
-});
-
-test("scheduled monitoring context reaches the queued scan command", async () => {
-  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
-    artistId: "artist-1",
-    artistName: "Bastille",
-    workflow: "monitoring-intake",
-    monitoringCycle: "full-cycle",
-    scanLibrary: true,
-    metadataChanged: false,
-    isNewArtist: false,
-    trigger: 2,
-    priority: 0,
-  });
-
-  const command = dbModule.db.prepare("SELECT name, payload FROM commands ORDER BY id DESC LIMIT 1").get() as { name: string; payload: string };
-  assert.equal(command.name, commandNamesModule.CommandNames.RescanFolders);
-  assert.equal(JSON.parse(command.payload).monitoringCycle, "full-cycle");
-});
-
-test("changed scheduled monitoring refresh queues the per-artist rescan", async () => {
-  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
-    artistId: "artist-1",
-    artistName: "Bastille",
-    workflow: "monitoring-intake",
-    scanLibrary: true,
-    metadataChanged: true,
-    isNewArtist: false,
-    trigger: 2,
-    priority: 7,
-  });
-
-  const commands = dbModule.db.prepare("SELECT name, priority, payload FROM commands ORDER BY id").all() as Array<{ name: string; priority: number; payload: string }>;
-  assert.deepEqual(commands.map((command) => command.name), [commandNamesModule.CommandNames.RescanFolders]);
-  assert.equal(commands[0]?.priority, 8);
-  assert.equal(JSON.parse(commands[0].payload).filter, "matched");
-});
-
-test("manual refresh-scan rescans even when metadata is unchanged", async () => {
-  await emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
-    artistId: "artist-1",
-    artistName: "Bastille",
-    workflow: "refresh-scan",
-    scanLibrary: true,
-    metadataChanged: false,
-    isNewArtist: false,
-    trigger: 1,
-    priority: 0,
-  });
-
-  const commands = dbModule.db.prepare("SELECT name, payload FROM commands ORDER BY id").all() as Array<{ name: string; payload: string }>;
-  assert.deepEqual(commands.map((command) => command.name), [commandNamesModule.CommandNames.RescanFolders]);
-  assert.equal(JSON.parse(commands[0].payload).filter, "known");
-});
-
 test("artist scan completion advances curation priority", async () => {
   await emit(eventsModule.AppEvent.ARTIST_SCANNED, {
     artistId: "artist-1",
@@ -176,12 +106,12 @@ test("concurrent monitoring intake completions retain each artist scope", async 
   );
 });
 
-test("full monitoring leaves its terminal wanted check to the scheduler", async () => {
+test("a whole-library curation leaves its wanted check to the scheduler", async () => {
   await emit(eventsModule.AppEvent.ARTIST_CURATED, {
     commandId: 102,
     artistId: "artist-1",
     artistName: "Bastille",
-    workflow: "full-monitoring",
+    workflow: "curation",
     monitoringCycle: "full-cycle",
     trigger: 2,
     priority: 12,

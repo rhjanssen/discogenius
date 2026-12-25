@@ -10,15 +10,12 @@ export function resolveCommandNoProgressTimeoutMs(name: CommandName): number {
     const minute = 60_000;
     switch (name) {
         case CommandNames.RefreshArtist:
-        case CommandNames.MatchArtistProviders:
-        case CommandNames.RefreshAlbum:
         case CommandNames.ImportProviderArtists:
         case CommandNames.SeedVideo:
         case CommandNames.FindTrack:
             return 30 * minute;
 
         case CommandNames.RescanFolders:
-        case CommandNames.RescanAllRoots:
         case CommandNames.MoveArtist:
         case CommandNames.RenameFiles:
         case CommandNames.RenameArtist:

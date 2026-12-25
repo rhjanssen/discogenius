@@ -10,8 +10,8 @@ export { normalizeIsrc };
 
 /**
  * YouTube Music is a core video *catalog* source (same role as MusicBrainz),
- * not a download-plugin feature. MatchArtistProviders still lists it when
- * cookies are missing; RefreshArtist also ingests via syncYouTubeVideoCatalogForArtist.
+ * not a download-plugin feature. Provider matching still lists it when
+ * cookies are missing; an artist refresh also ingests via syncYouTubeVideoCatalogForArtist.
  * Downloading a YouTube video still needs browser headers/cookies.
  */
 export function isCoreVideoCatalogProvider(providerId: string): boolean {

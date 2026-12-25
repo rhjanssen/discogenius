@@ -69,7 +69,6 @@ export class ArtistPipelineService {
             hydrateAlbumTracks: options.hydrateAlbumTracks ?? (phases.curate || phases.backfillMetadata || phases.queueDownloads),
             forceUpdate: options.forceUpdate ?? false,
             trigger: options.trigger,
-            deferProviderMatching: true,
             progress: (event) => {
                 if (event.kind === "status") {
                     options.onProgress?.(10, event.message || "refreshing metadata");
@@ -192,7 +191,6 @@ export class ArtistPipelineService {
             monitoringCycle: options.monitoringCycle,
             trigger: options.trigger ?? CommandTrigger.Unspecified,
             priority: options.priority ?? 0,
-            handledInline: true,
         });
 
         // ---------------------------------------------------------------------

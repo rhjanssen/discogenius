@@ -924,36 +924,6 @@ export function stopMonitoring() {
 // Phase 1: Manual Command Queue Functions
 // ============================================================================
 
-export function queueBulkRefreshArtist(options: { trigger?: number } = {}) {
-    return CommandQueueManager.push(
-        CommandNames.BulkRefreshArtist,
-        {},
-        'bulk-refresh-artist',
-        10,  // manual trigger boost
-        options.trigger ?? CommandTrigger.Manual,
-    );
-}
-
-export function queueDownloadMissingForce(options: { trigger?: number } = {}) {
-    return CommandQueueManager.push(
-        CommandNames.DownloadMissingForce,
-        {},
-        'download-missing-force',
-        10,  // manual trigger boost
-        options.trigger ?? CommandTrigger.Manual,
-    );
-}
-
-export function queueRescanAllRoots(options: { trigger?: number } = {}) {
-    return CommandQueueManager.push(
-        CommandNames.RescanAllRoots,
-        { addNewArtists: false },
-        'rescan-all-roots',
-        10,  // manual trigger boost
-        options.trigger ?? CommandTrigger.Manual,
-    );
-}
-
 export function queueCheckHealth(options: { trigger?: number } = {}) {
     return CommandQueueManager.push(
         CommandNames.CheckHealth,

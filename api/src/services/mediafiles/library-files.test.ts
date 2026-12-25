@@ -1371,8 +1371,6 @@ test("upsertLibraryFile keeps stereo and spatial track rows separate for the sam
   assert.notEqual(stereoId, spatialId);
   assert.deepEqual(rows.map((row) => row.library_slot), ["spatial", "stereo"]);
   assert.deepEqual(new Set(rows.map((row) => row.file_path)).size, 2);
-  assert.equal(downloadStateModule.countDownloadedTracks(), 2);
-  assert.equal(downloadStateModule.countDownloadedAlbums(), 2);
 
   // Statistics are precomputed off the request path now, so refresh the cache
   // before reading the library snapshot (which no longer recomputes on demand).

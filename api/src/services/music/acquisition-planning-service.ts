@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { isOfferAvailabilityUsable, isYouTubeCookiesConfigured } from "../download/offer-availability.js";
 import type Database from "better-sqlite3";
 import { getConfigSection } from "../config/config.js";
-import { streamingProviderManager } from "../../providers/index.js";
+import { streamingProviderManager } from "../providers/index.js";
 import { createCurationPhaseTimer } from "./curation-profile.js";
 import {
   enumerateAcquisitionPlans,

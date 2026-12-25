@@ -1,15 +1,3 @@
-export function normalizeCoverageTitle(title: string): string {
-  return String(title || "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[''`´]/g, "")
-    .replace(/&/g, " and ")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .replace(/\s+/g, " ");
-}
-
 export function normalizeIsrcCode(value: string | null | undefined): string {
   return String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }

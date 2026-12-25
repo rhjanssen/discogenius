@@ -289,7 +289,7 @@ export async function probeOfferStreamability(target: OfferFailureTarget): Promi
   const entityType = normalizeOfferEntityType(target.entityType);
   if (entityType !== "track" && entityType !== "video") return "unavailable";
   try {
-    const { streamingProviderManager } = await import("../../providers/registry.js");
+    const { streamingProviderManager } = await import("../providers/registry.js");
     const provider = streamingProviderManager.getStreamingProvider(String(target.provider || "").trim().toLowerCase());
     if (entityType === "video") {
       if (!provider.getVideoPlaybackInfo) return "inconclusive";

@@ -16,14 +16,6 @@ export interface RefreshOptions {
     trigger?: number;
     forceAlbumUpdate?: boolean;
     /**
-     * When true, artist refresh performs metadata intake only and skips the inline
-     * provider-matching step, returning the context a caller needs to enqueue a
-     * standalone MatchArtistProviders command instead. Used by the RefreshArtist
-     * command path to decompose refresh and provider matching into separate
-     * queued units; direct callers leave it unset and keep inline matching.
-     */
-    deferProviderMatching?: boolean;
-    /**
      * Provider module that sourced the item being seeded/refreshed. Seeding a
      * cross-provider item (e.g. a video offer resolved to a non-default
      * provider) must query that provider's catalog, not the default one.
@@ -32,7 +24,6 @@ export interface RefreshOptions {
     progress?: (event: ArtistScanProgressEvent) => void;
 }
 
-/** What artist refresh hands back so a deferred MatchArtistProviders command is faithful to the inline path. */
 export interface ArtistRefreshResult {
     artistMbid: string | null;
     shouldHydrateCatalog: boolean;

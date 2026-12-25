@@ -549,20 +549,18 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
     ) {
       const refreshProgress = db.prepare(`
         SELECT
-          SUM(CASE WHEN status = 'started' AND name IN (?, ?) THEN 1 ELSE 0 END) AS started_refresh,
+          SUM(CASE WHEN status = 'started' AND name = ? THEN 1 ELSE 0 END) AS started_refresh,
           MIN(CASE
             WHEN status = 'queued'
              AND (retry_after IS NULL OR retry_after <= CURRENT_TIMESTAMP)
-             AND name NOT IN (?, ?)
+             AND name <> ?
             THEN created_at END
           ) AS oldest_non_refresh_created_at
         FROM commands
         WHERE status IN ('queued', 'started')
       `).get(
         CommandNames.RefreshArtist,
-        CommandNames.MatchArtistProviders,
         CommandNames.RefreshArtist,
-        CommandNames.MatchArtistProviders,
       ) as { started_refresh: number | null; oldest_non_refresh_created_at: string | null } | undefined;
       const startedRefresh = Number(refreshProgress?.started_refresh) || 0;
       const nonRefreshTimestamp = parseSqliteTimestamp(refreshProgress?.oldest_non_refresh_created_at ?? null);
