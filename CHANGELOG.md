@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.46.3] - 2026-12-25
+
+### Changed
+
+- On a compilation only the songs of the followed artist count. One duet on somebody else's greatest hits, or one track
+  in a DJ mix, brought in the whole release for the songs of others. It now only comes for a song of the artist that is
+  nowhere else. An artist's own DJ mixes stay complete.
+- A single or EP goes when a compilation that has to stay has all of its songs. Albums always stay.
+
 ## [2.46.2] - 2026-12-25
 
 ### Changed
