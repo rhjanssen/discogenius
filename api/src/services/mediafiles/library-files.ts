@@ -3650,7 +3650,27 @@ export class LibraryFilesService {
     ])];
   }
 
-  /** What unmonitored editions and renamed folders left in the artist's folder. */
+  /** Album folders with a registered cover or lyrics, and no music or video any more. */
+  private static albumFoldersWithoutMedia(artistId: string): Map<string, { directory: string; libraryRoot: string }> {
+    const artist = loadArtistMetadataIdentity(artistId);
+    const files = artist ? db.prepare(`
+      SELECT file_path, library_root FROM MetadataFiles
+      WHERE artist_id = @artist AND canonical_release_group_mbid IS NOT NULL
+      UNION ALL SELECT file_path, library_root FROM LyricFiles WHERE artist_id = @artist
+    `).all({ artist: artist.mbid }) as Array<{ file_path: string; library_root: string }> : [];
+    const folders = new Map<string, { directory: string; libraryRoot: string }>();
+    for (const file of files) {
+      const directory = path.dirname(resolveStoredLibraryPath({ filePath: file.file_path, libraryRoot: file.library_root }));
+      folders.set(normalizeResolvedPath(directory), { directory, libraryRoot: file.library_root });
+    }
+    for (const [key, { directory }] of folders) {
+      if (this.directoryHasTrackedMedia(directory) || !fs.existsSync(directory)
+        || fs.readdirSync(directory).some((name) => this.isMediaFile(name))) folders.delete(key);
+    }
+    return folders;
+  }
+
+  /** What unmonitored editions, renamed folders and deleted albums left in the artist's folder. */
   private static pruneArtistLeftovers(artistId: string): { deleted: number; missing: number; errors: number } {
     const total = { deleted: 0, missing: 0, errors: 0 };
     for (const { filePath, libraryRoot } of this.untrackedMediaInUnmonitoredEditionFolders(artistId)) {
@@ -3668,7 +3688,12 @@ export class LibraryFilesService {
       total.missing += wiped.missing;
       total.errors += wiped.errors;
     }
-    return total;
+    const sidecars = this.pruneLeftoversInEditionDirectories(this.albumFoldersWithoutMedia(artistId));
+    return {
+      deleted: total.deleted + sidecars.deleted,
+      missing: total.missing + sidecars.missing,
+      errors: total.errors + sidecars.errors,
+    };
   }
 
   /**

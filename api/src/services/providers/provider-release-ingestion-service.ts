@@ -19,11 +19,13 @@ import {
   type MatchProviderTrack,
   type MatchTargetTrack,
   type TrackMatchEvidence,
+  titleWithReleaseVersion,
 } from "../music/provider-track-matcher.js";
 import { replanMonitoredEditions, type MonitoredEditionRef } from "../music/acquisition-planning-service.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "../music/provider-track-matcher.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { imitatesEdition } from "../metadata/derivative-release.js";
+import { providerTrackComparableTitle } from "../mediafiles/import-matching-utils.js";
 
 const MIN_AMBIGUITY_MARGIN = 0.1;
 
@@ -178,7 +180,7 @@ function normalizeIsrcs(value: string | null): Set<string> {
  * Contextual fields win when present: a release can retitle or edit a track
  * relative to the standalone item.
  */
-function providerTrack(member: ProviderReleaseMemberFacts): MatchProviderTrack {
+function providerTrack(member: ProviderReleaseMemberFacts, singleTitle: string | null): MatchProviderTrack {
   const { item } = member;
   const durationMs = member.contextualDurationMs ?? item.durationMs;
   return {
@@ -189,6 +191,7 @@ function providerTrack(member: ProviderReleaseMemberFacts): MatchProviderTrack {
     trackNumber: member.position,
     volumeNumber: member.mediumPosition,
     durationSec: durationMs == null ? null : durationMs / 1000,
+    singleTitle,
   };
 }
 
@@ -476,7 +479,7 @@ export class ProviderReleaseIngestionService {
     `).all(normalizedUpc) as Array<{ id: number }>).map(row => row.id);
   }
 
-  private loadCanonicalTracks(editionId: number): CanonicalTrack[] {
+  private loadCanonicalTracks(editionId: number, forSingle: boolean): CanonicalTrack[] {
     const canonicalTracks = this.db.prepare(`
       SELECT
         track.id,
@@ -484,12 +487,15 @@ export class ProviderReleaseIngestionService {
         recording.mbid AS recording_mbid,
         recording.isrcs,
         recording.title AS recording_title,
+        recording.disambiguation,
+        edition.title AS edition_title,
         track.title,
         track.length_ms,
         track.position,
         track.medium_position
       FROM Tracks track
       JOIN Recordings recording ON recording.id = track.recording_id
+      JOIN AlbumEditions edition ON edition.id = track.album_edition_id
       WHERE track.album_edition_id = ? AND recording.is_video = 0
       ORDER BY track.medium_position, track.position, track.id
     `).all(editionId) as Array<{
@@ -498,6 +504,8 @@ export class ProviderReleaseIngestionService {
       recording_mbid: string;
       isrcs: string | null;
       recording_title: string | null;
+      disambiguation: string | null;
+      edition_title: string;
       title: string;
       length_ms: number | null;
       position: number;
@@ -525,7 +533,10 @@ export class ProviderReleaseIngestionService {
     return canonicalTracks.map((track) => {
       const seen = new Set([String(track.title || "").trim()]);
       const alternateTitles: string[] = [];
-      for (const name of [track.recording_title, ...(titlesByRecording.get(track.recording_id) ?? [])]) {
+      const namedVersions = forSingle
+        ? [titleWithReleaseVersion(track.title, track.edition_title), track.disambiguation && `${track.title} (${track.disambiguation})`]
+        : [];
+      for (const name of [track.recording_title, ...(titlesByRecording.get(track.recording_id) ?? []), ...namedVersions]) {
         const title = String(name || "").trim();
         if (!title || seen.has(title)) continue;
         seen.add(title);
@@ -567,6 +578,14 @@ export class ProviderReleaseIngestionService {
     return true;
   }
 
+  /** What a one-track release calls itself, unless its barcode already says that it is this edition. */
+  private singleTitle(providerEditionItemId: number, editionId: number): string | null {
+    const release = this.db.prepare("SELECT title, version, upc FROM ProviderItems WHERE id = ?")
+      .get(providerEditionItemId) as { title: string | null; version: string | null; upc: string | null };
+    const barcode = normalizeBarcodeDigits(release.upc);
+    return barcode && this.findEditionIdsByBarcode(barcode).includes(editionId) ? null : providerTrackComparableTitle(release);
+  }
+
   /**
    * Score one edition from stored member rows. No writes: the caller commits.
    */
@@ -582,7 +601,10 @@ export class ProviderReleaseIngestionService {
     sourceMemberIds: number[];
     trackMatches: ProviderTrackMatchInput[];
   } | null {
-    const targets = this.loadCanonicalTracks(input.editionId);
+    const singleTitle = input.audioSources.length === 1 && input.decisionSource !== "manual"
+      ? this.singleTitle(input.providerEditionItemId, input.editionId)
+      : null;
+    const targets = this.loadCanonicalTracks(input.editionId, singleTitle != null);
     if (targets.length === 0 || input.audioSources.length === 0
       || (input.decisionSource !== "manual" && imitatesEdition(this.db, input.providerEditionItemId, input.editionId))) {
       return null;
@@ -593,7 +615,7 @@ export class ProviderReleaseIngestionService {
       sourceIndex,
     }));
     const evidence = audioSources.map(({ member }) =>
-      targets.map((target) => describeTrackMatch(target.target, providerTrack(member))));
+      targets.map((target) => describeTrackMatch(target.target, providerTrack(member, singleTitle))));
 
     // Identity exclusivity per provider track: if any target hits via ISRC/MBID
     // (external_id), drop soft edges for that source so Munkres cannot also
