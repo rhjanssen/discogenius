@@ -80,6 +80,15 @@ function text(value: string | null | undefined): string | null {
   return normalized || null;
 }
 
+export interface ProviderArtistCreditFacts {
+  providerId: string;
+  name: string;
+  ordinal: number;
+  joinPhrase?: string;
+  normalizedRole?: ProviderCreditInput["normalizedRole"];
+  providerRole?: string | null;
+}
+
 export class ProviderCatalogRepository {
   constructor(private readonly db: Database.Database) {}
 
@@ -288,6 +297,20 @@ export class ProviderCatalogRepository {
       this.db.prepare("DELETE FROM ProviderItemCredits WHERE item_id = ?").run(itemId);
       for (const row of rows) insert.run(itemId, ...row);
     })();
+  }
+
+  /** The artists a service names on an album or track, each stored as an artist of that service. */
+  replaceArtistCredits(itemId: number, provider: string, credits: readonly ProviderArtistCreditFacts[]): void {
+    const known = this.db.prepare(`
+      SELECT id FROM ProviderItems
+      WHERE provider = ? AND entity_type = 'artist' AND provider_id = ? AND title = ?
+    `).pluck();
+    this.replaceCredits(itemId, credits.map(({ providerId, name, ...credit }) => ({
+      ...credit,
+      artistItemId: (known.get(provider, providerId, name) as number | undefined)
+        ?? this.upsertItem({ provider, entityType: "artist", providerId, title: name, availability: "unknown" }),
+      creditedName: name,
+    })));
   }
 
   /**

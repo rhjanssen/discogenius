@@ -2,8 +2,8 @@ import type Database from "better-sqlite3";
 import { invalidateAcquisitionPlans } from "../music/acquisition-plan-ownership.js";
 import {
   ProviderCatalogRepository,
+  type ProviderArtistCreditFacts,
   type ProviderAudioVariantInput,
-  type ProviderCreditInput,
   type ProviderItemFacts,
 } from "./provider-catalog-repository.js";
 import {
@@ -96,15 +96,6 @@ function tierAwareMargin(evidence: readonly TrackMatchEvidence[]): number {
     rivals.push(candidate);
   }
   return marginWithinTier(best, rivals);
-}
-
-export interface ProviderArtistCreditFacts {
-  providerId: string;
-  name: string;
-  ordinal: number;
-  joinPhrase?: string;
-  normalizedRole?: ProviderCreditInput["normalizedRole"];
-  providerRole?: string | null;
 }
 
 export interface ProviderReleaseMemberFacts {
@@ -354,10 +345,7 @@ export class ProviderReleaseIngestionService {
           { provider: input.release.provider });
       }
       if (input.releaseCredits) {
-        this.catalog.replaceCredits(
-          providerEditionItemId,
-          this.materializeCredits(input.release.provider, input.releaseCredits),
-        );
+        this.catalog.replaceArtistCredits(providerEditionItemId, input.release.provider, input.releaseCredits);
       }
       const decisionSource = input.decisionSource || "automatic";
 
@@ -367,10 +355,7 @@ export class ProviderReleaseIngestionService {
           provider: input.release.provider,
         });
         if (member.credits) {
-          this.catalog.replaceCredits(
-            memberItemId,
-            this.materializeCredits(input.release.provider, member.credits),
-          );
+          this.catalog.replaceArtistCredits(memberItemId, input.release.provider, member.credits);
         }
         if (member.audioVariants) {
           this.catalog.replaceAudioVariants(memberItemId, member.audioVariants);
@@ -978,8 +963,17 @@ export class ProviderReleaseIngestionService {
   commitStoredReplay(plan: StoredReplayPlan): StoredReplayCommit {
     const run = (): StoredReplayCommit => {
       const before = this.monitoredEditionsForRelease(plan.providerEditionItemId);
+      const outdate = this.db.prepare(`
+        UPDATE ProviderTrackMatches SET matcher_version = 0
+        WHERE decision_source = 'automatic' AND provider_edition_match_id IN (
+          SELECT id FROM ProviderEditionMatches WHERE provider_edition_item_id = ? AND edition_id = ?
+        )
+      `);
       for (const decision of plan.decisions) {
-        if (!decision.write) continue;
+        if (!decision.write) {
+          outdate.run(plan.providerEditionItemId, decision.editionId);
+          continue;
+        }
         this.matches.replaceReleaseMatch({
           providerEditionItemId: plan.providerEditionItemId,
           editionId: decision.editionId,
@@ -1105,35 +1099,5 @@ export class ProviderReleaseIngestionService {
     const plans = this.dependentPlans(providerEditionItemId);
     invalidateAcquisitionPlans(this.db, plans.map((plan) => plan.id));
     return plans;
-  }
-
-  private materializeCredits(
-    provider: string,
-    credits: readonly ProviderArtistCreditFacts[],
-  ): ProviderCreditInput[] {
-    const known = this.db.prepare(`
-      SELECT id FROM ProviderItems
-      WHERE provider = ? AND entity_type = 'artist' AND provider_id = ? AND title = ?
-    `).pluck();
-    return [...credits]
-      .sort((left, right) => left.ordinal - right.ordinal)
-      .map((credit) => {
-        const stored = known.get(provider, credit.providerId, credit.name) as number | undefined;
-        const artistItemId = stored ?? this.catalog.upsertItem({
-          provider,
-          entityType: "artist",
-          providerId: credit.providerId,
-          title: credit.name,
-          availability: "unknown",
-        });
-        return {
-          artistItemId,
-          ordinal: credit.ordinal,
-          creditedName: credit.name,
-          joinPhrase: credit.joinPhrase || "",
-          normalizedRole: credit.normalizedRole || "other",
-          providerRole: credit.providerRole,
-        };
-      });
   }
 }

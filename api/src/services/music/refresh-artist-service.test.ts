@@ -1837,6 +1837,71 @@ test("every refresh reads the artist's own albums at the service, but not the tr
   }
 });
 
+test("a match that was stored without its artist is looked up once, and leaves when somebody else made it", async () => {
+  const { db } = dbModule;
+  const artistMbid = "71717171-7171-4171-8171-717171717171";
+  const { PROVIDER_TRACK_MATCHER_VERSION } = await import("./provider-track-matcher.js");
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Real Singer') RETURNING id").get(artistMbid) as { id: number };
+  const rg = db.prepare(`
+    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type) VALUES ('nameless-rg', ?, ?, 'Hit', 'Single') RETURNING id
+  `).get(artist.id, artistMbid) as { id: number };
+  const edition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, status, media_count, track_count)
+    VALUES ('nameless-edition', ?, 'nameless-rg', ?, 'Hit', 'Official', 1, 1) RETURNING id
+  `).get(rg.id, artistMbid) as { id: number };
+  const recording = db.prepare("INSERT INTO Recordings (mbid, title, length_ms, artist_metadata_id) VALUES ('nameless-recording', 'Hit', 200000, ?) RETURNING id")
+    .get(artist.id) as { id: number };
+  const canonicalTrack = db.prepare(`
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position, length_ms)
+    VALUES ('nameless-track', ?, 'nameless-edition', ?, 'nameless-recording', 'Hit', 1, 1, 200000) RETURNING id
+  `).get(edition.id, recording.id) as { id: number };
+  const store = (id: string) => {
+    const release = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('nameless-provider', 'release', ?, 'Hit') RETURNING id").get(id) as { id: number };
+    const track = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms, availability) VALUES ('nameless-provider', 'track', ?, 'Hit', 200000, 'available') RETURNING id").get(`${id}-track`) as { id: number };
+    const member = db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position, contextual_title, contextual_duration_ms) VALUES (?, ?, 1, 1, 'Hit', 200000) RETURNING id").get(release.id, track.id) as { id: number };
+    const match = db.prepare(`
+      INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version)
+      VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', ?) RETURNING id
+    `).get(release.id, edition.id, PROVIDER_TRACK_MATCHER_VERSION) as { id: number };
+    db.prepare(`
+      INSERT INTO ProviderTrackMatches (provider_edition_match_id, provider_edition_member_id, provider_track_item_id, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version)
+      VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', ?)
+    `).run(match.id, member.id, track.id, canonicalTrack.id, recording.id, PROVIDER_TRACK_MATCHER_VERSION);
+  };
+  store("real");
+  store("cover");
+  const asked: string[] = [];
+  const provider = {
+    id: "nameless-provider",
+    name: "Nameless",
+    capabilities: { musicVideos: false },
+    search: async () => ({ artists: [], albums: [], tracks: [], videos: [] }),
+    getAlbum: async (id: string) => {
+      asked.push(id);
+      const name = id === "real" ? "Real Singer" : "Somebody Else";
+      return { providerId: id, title: "Hit", artist: { providerId: `artist-${id}`, name }, trackCount: 1, type: "SINGLE" };
+    },
+    getAlbumTracks: async () => { throw new Error("the tracks are stored"); },
+    searchReleaseGroup: async () => [],
+    getAuthStatus: async () => ({ connected: true, tokenExpired: false, refreshTokenExpired: false, hoursUntilExpiry: 24,
+      canAccessShell: true, canAccessLocalLibrary: false, remoteCatalogAvailable: true, canAuthenticate: true }),
+  } as any;
+  const manager = providersModule.streamingProviderManager as any;
+  const originalGetAll = manager.getAllStreamingProviders;
+  manager.getAllStreamingProviders = () => [provider];
+  try {
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+  } finally {
+    manager.getAllStreamingProviders = originalGetAll;
+  }
+  assert.deepEqual(asked.sort(), ["cover", "real"]);
+  assert.deepEqual(db.prepare(`
+    SELECT item.provider_id FROM ProviderEditionMatches match JOIN ProviderItems item ON item.id = match.provider_edition_item_id
+    WHERE match.edition_id = ? AND match.match_state = 'accepted'
+  `).pluck().all(edition.id), ["real"]);
+});
+
 test("Various Artists guard blocks wholesale album ingestion in upsertMusicBrainzArtist and servarrMetadata.syncArtist (#179)", async () => {
   const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
   const { catalogProviderRegistry } = await import("../catalog/index.js");
