@@ -800,6 +800,10 @@ function chooseTrackForFilename<T extends {
   return hits.length === 1 ? hits[0] : null;
 }
 
+function pathMbids(filePath: string): string[] {
+  return [...filePath.matchAll(/\{mbid-([0-9a-f-]{36})\}/gi)].map((match) => match[1]);
+}
+
 /** The edition already named in the file's folder, whether or not it is
  * monitored. Several tracks for one recording stay unresolved unless the
  * filename's disc and position pick one. A later mbid that is not an edition
@@ -809,7 +813,7 @@ function pathEditionTrackForPath(
   recordingMbid: string | null,
 ): { releaseMbid: string; releaseGroupMbid: string; trackMbid: string } | null {
   if (!recordingMbid) return null;
-  const mbids = [...filePath.matchAll(/\{mbid-([0-9a-f-]{36})\}/gi)].map((match) => match[1]);
+  const mbids = pathMbids(filePath);
   for (let index = mbids.length - 1; index >= 0; index -= 1) {
     const rows = db.prepare(`
       SELECT ae.mbid AS release_mbid, al.mbid AS release_group_mbid, t.mbid AS track_mbid,
@@ -3114,11 +3118,17 @@ export class LibraryFilesService {
   static restoreEditionLinkageFromPath(artistId: string): { rebound: number } {
     const artistMetadataId = resolveArtistMetadataId(artistId);
     if (artistMetadataId == null) return { rebound: 0 };
-    const rows = db.prepare(`
+    // A file in the folder of its own edition, which lists the recording once,
+    // is where it belongs. That is nearly every file, and the ids tell it
+    // without looking up two MBIDs per file.
+    const rows = (db.prepare(`
       SELECT
         id, file_path, canonical_release_group_mbid, canonical_release_mbid,
-        canonical_track_mbid, canonical_recording_mbid
-      FROM TrackFiles
+        canonical_track_mbid, canonical_recording_mbid,
+        (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(track.id) END FROM Tracks track
+          WHERE track.album_edition_id = file.album_edition_id
+            AND track.recording_id = file.recording_id) IS file.track_id AND track_id IS NOT NULL AS on_its_track
+      FROM TrackFiles file
       WHERE artist_metadata_id = ?
         AND file_type IN ('track', 'video')
         AND canonical_recording_mbid IS NOT NULL
@@ -3129,7 +3139,8 @@ export class LibraryFilesService {
       canonical_release_mbid: string | null;
       canonical_track_mbid: string | null;
       canonical_recording_mbid: string | null;
-    }>;
+      on_its_track: number;
+    }>).filter((row) => !row.on_its_track || pathMbids(row.file_path).at(-1)?.toLowerCase() !== row.canonical_release_mbid?.toLowerCase());
     if (rows.length === 0) return { rebound: 0 };
 
     let rebound = 0;
