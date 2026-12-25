@@ -30,8 +30,7 @@ const tags = new Map<string, { tags: Record<string, string>; durationSeconds: nu
 function makeService(): InstanceType<typeof UnmappedFilesService> {
   return new UnmappedFilesService(
     new UnmappedFileRepository(db),
-    async () => ({ recordingIds: [] }) as unknown as AcoustIdIdentificationResult,
-    async () => null,
+    async () => ({ candidates: [] }) as unknown as AcoustIdIdentificationResult,
     async (filePath) => tags.get(filePath) ?? { tags: {}, durationSeconds: null },
   );
 }
@@ -84,8 +83,7 @@ test("recheckExistingUnmappedFiles skips unchanged unmapped files when artist ca
   let parsedCount = 0;
   const service = new UnmappedFilesService(
     new UnmappedFileRepository(db),
-    async () => ({ recordingIds: [] }) as unknown as AcoustIdIdentificationResult,
-    async () => null,
+    async () => ({ candidates: [] }) as unknown as AcoustIdIdentificationResult,
     async () => {
       parsedCount++;
       return { tags: {}, durationSeconds: null };

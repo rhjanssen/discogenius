@@ -95,8 +95,7 @@ function service(): InstanceType<typeof UnmappedFilesService> {
     ]);
     return new UnmappedFilesService(
         new UnmappedFileRepository(db),
-        async () => ({ recordingIds: [] }) as unknown as AcoustIdIdentificationResult,
-        async () => null,
+        async () => ({ candidates: [] }) as unknown as AcoustIdIdentificationResult,
         async (filePath) => ({ tags: tags.get(filePath) ?? {}, durationSeconds: null }),
     );
 }
@@ -197,7 +196,6 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         new UnmappedFilesService(
             new UnmappedFileRepository(db),
             identify,
-            async () => null,
             async () => ({
                 durationSeconds: 232,
                 tags: {
@@ -215,21 +213,7 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         fingerprint: "fp",
         duration: 232,
         cached: false,
-        recordingIds: ["rec-other"],
-        candidates: [{
-            acoustId: "aid-other",
-            score: 0.99,
-            recording: {
-                id: "rec-other",
-                title: "Different Song",
-                artists: ["Taylor Swift"],
-                isrcs: [],
-                releaseTitles: [],
-                firstReleaseDate: null,
-                durationSeconds: 232,
-            },
-            durationDeltaSeconds: 0,
-        }],
+        candidates: [{ id: "rec-other", title: "Different Song", durationSeconds: 232, sources: 40 }],
         rejected: [],
     }));
     const mismatchReport = await mismatchService.autoImportByIds([3], { dryRun: false });
@@ -244,21 +228,7 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         fingerprint: "fp",
         duration: 232,
         cached: false,
-        recordingIds: ["rec-blank"],
-        candidates: [{
-            acoustId: "aid-1",
-            score: 0.99,
-            recording: {
-                id: "rec-blank",
-                title: "Blank Space",
-                artists: ["Taylor Swift"],
-                isrcs: [],
-                releaseTitles: [],
-                firstReleaseDate: null,
-                durationSeconds: 232,
-            },
-            durationDeltaSeconds: 0,
-        }],
+        candidates: [{ id: "rec-blank", title: "Blank Space", durationSeconds: 232, sources: 40 }],
         rejected: [],
     }));
     const matchReport = await matchService.autoImportByIds([3], { dryRun: true });
@@ -270,7 +240,6 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         fingerprint: "fp",
         duration: 232,
         cached: false,
-        recordingIds: [],
         candidates: [],
         rejected: [],
     }));

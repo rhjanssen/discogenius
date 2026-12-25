@@ -24,7 +24,7 @@ test("AcoustID lookup submits the documented single-fingerprint contract and pre
                 id: "acoustid-one",
                 score: 0.98,
                 recordings: [
-                  { id: "recording-one" },
+                  { id: "recording-one", title: "Pompeii", duration: 214.147, sources: 2507 },
                   { id: "recording-two" },
                   { id: "recording-one" },
                 ],
@@ -41,11 +41,14 @@ test("AcoustID lookup submits the documented single-fingerprint contract and pre
   assert.deepEqual(outcome.matches, [{
     id: "acoustid-one",
     score: 0.98,
-    recordingIds: ["recording-one", "recording-two"],
+    recordings: [
+      { id: "recording-one", title: "Pompeii", durationSeconds: 214, sources: 2507 },
+      { id: "recording-two", title: null, durationSeconds: null, sources: 1 },
+    ],
   }]);
   const params = new URLSearchParams(requestBody);
   assert.equal(params.get("client"), "test-client");
-  assert.equal(params.get("meta"), "recordingids");
+  assert.equal(params.get("meta"), "recordings sources");
   assert.equal(params.get("duration"), "181");
   assert.equal(params.get("fingerprint"), "fingerprint-data");
   assert.equal(params.has("batch"), false);
@@ -135,7 +138,7 @@ test("AcoustID lookup serializes concurrent requests and retries HTTP 429 with b
   );
   assert.equal(retried.status, "matched");
   assert.equal(calls, 2);
-  assert.equal(retried.matches[0]?.recordingIds[0], "rec-1");
+  assert.equal(retried.matches[0]?.recordings[0]?.id, "rec-1");
   assert.ok(timestamps[1] - timestamps[0] >= 10);
 
   // Concurrent uncached lookups are serialized by at least minIntervalMs

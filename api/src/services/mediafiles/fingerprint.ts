@@ -1,4 +1,3 @@
-import { db } from "../../database.js";
 import axios from 'axios';
 import fs from 'fs';
 import os from 'os';
@@ -10,29 +9,22 @@ import { resolveAcoustIdClientId } from '../config/provider-client-config.js';
 import { Config } from '../config/config.js';
 import { getDiscogeniusUserAgent } from '../config/user-agent.js';
 
-export interface MusicBrainzRecording {
+/** A recording as AcoustID knows it; it leaves title and length out for some. */
+export interface AcoustIdRecording {
     id: string;
-    title: string;
-    artists: string[];
-    artistCredits?: MusicBrainzArtistCredit[];
-    isrcs: string[];
-    releaseTitles: string[];
-    firstReleaseDate: string | null;
+    title: string | null;
     durationSeconds: number | null;
-}
-
-export interface MusicBrainzArtistCredit {
-    id: string;
-    name: string;
+    /** How many people sent this recording in for the fingerprint. A wrong one has a few, the right one thousands. */
+    sources: number;
 }
 
 export interface AcoustIdLookupResult {
     id: string;
     score: number | null;
-    recordingIds: string[];
+    recordings: AcoustIdRecording[];
 }
 
-export interface AcoustIdBatchInput {
+export interface AcoustIdInput {
     fingerprint: string;
     duration: number;
 }
@@ -147,24 +139,6 @@ export async function requestMusicBrainzJson<T = any>(url: string): Promise<T> {
         });
         return response.data as T;
     });
-}
-
-function mapMusicBrainzArtistCredits(rawCredits: unknown): MusicBrainzArtistCredit[] {
-    if (!Array.isArray(rawCredits)) {
-        return [];
-    }
-
-    return rawCredits
-        .map((credit: any) => {
-            const id = String(credit?.artist?.id || "").trim();
-            const name = String(credit?.name || credit?.artist?.name || "").trim();
-            if (!id || !name) {
-                return null;
-            }
-
-            return { id, name };
-        })
-        .filter(Boolean) as MusicBrainzArtistCredit[];
 }
 
 function findWingetFpcalcPath(): string {
@@ -346,22 +320,25 @@ export async function generateFingerprint(
 function mapAcoustIdResults(results: any[]): AcoustIdLookupResult[] {
     return results
         .map((result: any) => {
-            const id = String(result?.id || "").trim();
-            const recordingIds = new Set<string>();
-            if (Array.isArray(result?.recordings)) {
-                for (const recording of result.recordings) {
-                    const recordingId = String(recording?.id || "").trim();
-                    if (recordingId) recordingIds.add(recordingId);
-                }
+            const recordings = new Map<string, AcoustIdRecording>();
+            for (const recording of Array.isArray(result?.recordings) ? result.recordings : []) {
+                const id = String(recording?.id || "").trim();
+                if (!id || recordings.has(id)) continue;
+                const duration = Number(recording.duration);
+                recordings.set(id, {
+                    id,
+                    title: recording.title ? String(recording.title) : null,
+                    durationSeconds: duration > 0 ? Math.round(duration) : null,
+                    sources: Number(recording.sources) || 1,
+                });
             }
-
             return {
-                id,
+                id: String(result?.id || "").trim(),
                 score: typeof result?.score === "number" && Number.isFinite(result.score) ? result.score : null,
-                recordingIds: Array.from(recordingIds),
-            } satisfies AcoustIdLookupResult;
+                recordings: [...recordings.values()],
+            };
         })
-        .filter((result: AcoustIdLookupResult) => result.id || result.recordingIds.length > 0);
+        .filter((result) => result.id || result.recordings.length > 0);
 }
 
 function acoustIdCacheKey(fingerprint: string, duration: number, clientId: string): string {
@@ -389,7 +366,7 @@ export function clearAcoustIdLookupCacheForTest(): void {
 }
 
 export async function lookupAcoustIdDetailed(
-    input: AcoustIdBatchInput,
+    input: AcoustIdInput,
     options: AcoustIdLookupOptions = {},
 ): Promise<AcoustIdLookupOutcome> {
     const fingerprint = String(input.fingerprint || "").trim();
@@ -433,7 +410,7 @@ export async function lookupAcoustIdDetailed(
     const params = new URLSearchParams({
         client: clientId,
         format: "json",
-        meta: "recordingids",
+        meta: "recordings sources",
         duration: String(Math.round(duration)),
         fingerprint,
     });
@@ -518,150 +495,18 @@ export async function lookupAcoustIdDetailed(
     }
 }
 
-export async function lookupAcoustIdBatch(inputs: AcoustIdBatchInput[]): Promise<AcoustIdLookupResult[][]> {
-    if (inputs.length === 0) {
-        return [];
-    }
-
-    // The lookup-by-fingerprint endpoint accepts one fingerprint per request.
-    // A `batch` parameter exists on other AcoustID endpoints, but not this one.
-    // Run serially and stay below the documented three-requests/second limit.
-    const output: AcoustIdLookupResult[][] = [];
-    for (let index = 0; index < inputs.length; index += 1) {
-        if (index > 0) await delay(350);
-        const outcome = await lookupAcoustIdDetailed(inputs[index]);
-        if (outcome.status === "service_error") {
-            console.warn("[Fingerprint] AcoustID lookup failed:", outcome.error);
-        }
-        output.push(outcome.matches);
-    }
-    return output;
-}
-
-export async function lookupAcoustIdMatches(fingerprint: string, duration: number): Promise<AcoustIdLookupResult[]> {
-    const [matches] = await lookupAcoustIdBatch([{ fingerprint, duration }]);
-    return matches || [];
-}
-
-/**
- * Lookup AcoustID and retrieve corresponding MusicBrainz Recording IDs
- * @param fingerprint Chromaprint fingerprint
- * @param duration Duration in seconds
- * @returns Array of unique MusicBrainz IDs (MBIDs)
- */
-export async function lookupAcoustId(fingerprint: string, duration: number): Promise<string[]> {
-    const results = await lookupAcoustIdMatches(fingerprint, duration);
-    const mbids = new Set<string>();
-    for (const result of results) {
-        for (const recordingId of result.recordingIds) {
-            if (recordingId) {
-                mbids.add(recordingId);
-            }
-        }
-    }
-
-    return Array.from(mbids);
-}
-
-/**
- * The configured catalog source, when it is present and can answer directly.
- *
- * Every lookup below is a per-file question asked during import and retag. Sent
- * to musicbrainz.org they queue behind one global 1-request-per-second lock and,
- * across a real library, come back 503 — which is why importing files for
- * artists not already in the database resolved nothing. A local MusicBrainz
- * mirror answers all three from Postgres, so ask it first and keep the public
- * service as the fallback for deployments that have no local source.
- */
-async function activeCatalogSource(): Promise<import("../catalog/catalog-provider.js").CatalogProvider | null> {
+/** The recording MusicBrainz merged this one into, or the same id when it was not merged. Null when nobody answers. */
+export async function resolveMergedRecording(recordingId: string): Promise<string | null> {
     try {
         const { catalogProviderRegistry } = await import("../catalog/index.js");
-        return catalogProviderRegistry.getActive();
-    } catch {
-        return null;
-    }
-}
-
-export async function lookupMusicBrainzRecording(recordingId: string): Promise<MusicBrainzRecording | null> {
-    if (!recordingId) {
-        return null;
-    }
-
-    const known = db.prepare(`
-        SELECT recording.mbid, recording.title, recording.length_ms, artist.name AS artist
-        FROM Recordings recording LEFT JOIN ArtistMetadata artist ON artist.mbid = recording.artist_mbid
-        WHERE recording.mbid = ? AND recording.length_ms > 0
-    `).get(recordingId) as { mbid: string; title: string; length_ms: number; artist: string | null } | undefined;
-    if (known) {
-        const credits = known.artist ? [{ id: "", name: known.artist, joinPhrase: "" }] : [];
-        return {
-            id: known.mbid,
-            title: known.title,
-            artists: credits.map((credit) => credit.name),
-            artistCredits: credits,
-            isrcs: [],
-            releaseTitles: [],
-            firstReleaseDate: null,
-            durationSeconds: Math.round(known.length_ms / 1000),
-        };
-    }
-
-    const source = await activeCatalogSource();
-    if (typeof source?.getRecording === "function") {
-        try {
-            const recording = await source.getRecording(recordingId);
-            if (recording) {
-                const credits = recording.artistCredit
-                    ? [{ id: "", name: recording.artistCredit, joinPhrase: "" }]
-                    : [];
-                return {
-                    id: recording.mbid || recordingId,
-                    title: recording.title || "",
-                    artists: credits.map((credit) => credit.name),
-                    artistCredits: credits,
-                    isrcs: recording.isrcs || [],
-                    releaseTitles: [],
-                    firstReleaseDate: null,
-                    durationSeconds: recording.lengthMs == null ? null : Math.round(recording.lengthMs / 1000),
-                };
-            }
-        } catch (error: any) {
-            console.warn(`[Fingerprint] Catalog recording lookup failed for ${recordingId}; falling back to public MusicBrainz:`, error?.message || error);
-        }
-    }
-
-    const url = `https://musicbrainz.org/ws/2/recording/${encodeURIComponent(recordingId)}?fmt=json&inc=artist-credits+isrcs+releases`;
-
-    try {
-        const data = await requestMusicBrainzJson<any>(url) || {};
-        const artistCredits = mapMusicBrainzArtistCredits(data["artist-credit"]);
-        const artists = artistCredits.map((credit) => credit.name);
-        const releaseTitles = Array.isArray(data.releases)
-            ? data.releases
-                .map((release: any) => release?.title || null)
-                .filter(Boolean)
-            : [];
-        const durationSeconds = typeof data.length === "number" && Number.isFinite(data.length)
-            ? Math.round(data.length / 1000)
-            : null;
-
-        return {
-            id: String(data.id || recordingId),
-            title: data.title || "",
-            artists,
-            artistCredits,
-            isrcs: Array.isArray(data.isrcs) ? data.isrcs.filter(Boolean) : [],
-            releaseTitles,
-            firstReleaseDate: data["first-release-date"] || null,
-            durationSeconds,
-        };
+        const known = await catalogProviderRegistry.getActive().getRecording?.(recordingId);
+        if (known?.mbid) return known.mbid;
+        const url = `https://musicbrainz.org/ws/2/recording/${encodeURIComponent(recordingId)}?fmt=json`;
+        return (await requestMusicBrainzJson<{ id?: string }>(url)).id ?? null;
     } catch (error: any) {
-        const status = error?.response?.status;
-        if (status === 404) {
-            return null;
+        if (error?.response?.status !== 404) {
+            console.warn(`[Fingerprint] MusicBrainz lookup failed for ${recordingId}:`, error?.message || error);
         }
-
-        console.warn(`[Fingerprint] MusicBrainz lookup failed for ${recordingId}:`, error?.message || error);
         return null;
     }
 }

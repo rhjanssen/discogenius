@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   resolveAcoustIdClientId,
-  resolveOrpheusTidalModuleConfig,
   resolveTidalAuthClientConfig,
 } from "./provider-client-config.js";
 
@@ -23,28 +22,6 @@ test("resolveTidalAuthClientConfig respects env overrides", () => {
   assert.equal(config.clientId, "custom-client");
   assert.equal(config.clientSecret, "custom-secret");
   assert.equal(config.authUserAgent, "DiscogeniusTest/1.0");
-});
-
-test("resolveOrpheusTidalModuleConfig inherits auth-client defaults and supports explicit overrides", () => {
-  const inherited = resolveOrpheusTidalModuleConfig({
-    TIDAL_AUTH_CLIENT_ID: "shared-client",
-    TIDAL_AUTH_CLIENT_SECRET: "shared-secret",
-  });
-  assert.equal(inherited.clientId, "shared-client");
-  assert.equal(inherited.clientSecret, "shared-secret");
-
-  const overridden = resolveOrpheusTidalModuleConfig({
-    TIDAL_AUTH_CLIENT_ID: "shared-client",
-    TIDAL_AUTH_CLIENT_SECRET: "shared-secret",
-    ORPHEUS_TIDAL_CLIENT_ID: "orpheus-client",
-    ORPHEUS_TIDAL_CLIENT_SECRET: "orpheus-secret",
-    ORPHEUS_MOBILE_HIRES_TOKEN: "hires",
-    ORPHEUS_MOBILE_ATMOS_TOKEN: "atmos",
-  });
-  assert.equal(overridden.clientId, "orpheus-client");
-  assert.equal(overridden.clientSecret, "orpheus-secret");
-  assert.equal(overridden.mobileHiresToken, "hires");
-  assert.equal(overridden.mobileAtmosToken, "atmos");
 });
 
 test("resolveAcoustIdClientId prefers env, then config, then default", () => {

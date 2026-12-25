@@ -4,35 +4,13 @@ import {
   identifyAudioFileByAcoustId,
   verifyAudioFileRecording,
 } from "./acoustid-identification-service.js";
-import type { MusicBrainzRecording } from "./fingerprint.js";
+import type { AcoustIdRecording } from "./fingerprint.js";
 
-function recording(id: string, durationSeconds = 180): MusicBrainzRecording {
-  return {
-    id,
-    title: `Recording ${id}`,
-    artists: ["Bastille"],
-    isrcs: [],
-    releaseTitles: [],
-    firstReleaseDate: null,
-    durationSeconds,
-  };
+function recording(id: string, durationSeconds: number | null = 180, sources = 1): AcoustIdRecording {
+  return { id, title: `Recording ${id}`, durationSeconds, sources };
 }
 
-test("embedded MusicBrainz identity avoids unnecessary fingerprint and lookup work", async () => {
-  let called = false;
-  const result = await identifyAudioFileByAcoustId("ignored.flac", {
-    embeddedRecordingMbid: "embedded-recording",
-    dependencies: {
-      generateFingerprint: async () => {
-        called = true;
-        throw new Error("must not run");
-      },
-    },
-  });
-  assert.equal(result.status, "embedded_identity");
-  assert.deepEqual(result.recordingIds, ["embedded-recording"]);
-  assert.equal(called, false);
-});
+const ids = (candidates: AcoustIdRecording[]) => candidates.map((candidate) => candidate.id);
 
 test("AcoustID identification surfaces multiple valid MusicBrainz Recording candidates", async () => {
   const result = await identifyAudioFileByAcoustId("unknown.flac", {
@@ -44,15 +22,14 @@ test("AcoustID identification surfaces multiple valid MusicBrainz Recording cand
         matches: [{
           id: "acoustid",
           score: 0.97,
-          recordingIds: ["recording-one", "recording-two"],
+          recordings: [recording("recording-one"), recording("recording-two")],
         }],
       }),
-      lookupRecording: async (id) => recording(id),
     },
   });
   assert.equal(result.status, "ambiguous");
   assert.equal(result.cached, true);
-  assert.deepEqual(result.recordingIds, ["recording-one", "recording-two"]);
+  assert.deepEqual(ids(result.candidates), ["recording-one", "recording-two"]);
 });
 
 test("AcoustID identification filters low-score hits and sorts candidates by score descending", async () => {
@@ -63,16 +40,15 @@ test("AcoustID identification filters low-score hits and sorts candidates by sco
         status: "matched",
         cached: false,
         matches: [
-          { id: "low", score: 0.2, recordingIds: ["recording-low"] },
-          { id: "mid", score: 0.65, recordingIds: ["recording-mid"] },
-          { id: "high", score: 0.96, recordingIds: ["recording-high"] },
+          { id: "low", score: 0.2, recordings: [recording("recording-low")] },
+          { id: "mid", score: 0.65, recordings: [recording("recording-mid")] },
+          { id: "high", score: 0.96, recordings: [recording("recording-high")] },
         ],
       }),
-      lookupRecording: async (id) => recording(id),
     },
   });
   assert.equal(result.status, "ambiguous");
-  assert.deepEqual(result.recordingIds, ["recording-high", "recording-mid"]);
+  assert.deepEqual(ids(result.candidates), ["recording-high", "recording-mid"]);
 });
 
 test("AcoustID identification rejects duration mismatches instead of assigning them", async () => {
@@ -86,21 +62,19 @@ test("AcoustID identification rejects duration mismatches instead of assigning t
         matches: [{
           id: "acoustid",
           score: 0.99,
-          recordingIds: ["wrong-duration"],
+          recordings: [recording("wrong-duration", 220)],
         }],
       }),
-      lookupRecording: async () => recording("wrong-duration", 220),
     },
   });
   assert.equal(result.status, "duration_mismatch");
-  assert.deepEqual(result.recordingIds, []);
+  assert.deepEqual(ids(result.candidates), []);
   assert.match(result.rejected[0]?.reason || "", /differs by 40s/);
 });
 
 test("AcoustID identification keeps no-match and service failures distinct", async () => {
   const dependencies = {
     generateFingerprint: async () => ({ fingerprint: "fingerprint", duration: 180 }),
-    lookupRecording: async () => null,
   };
   const noMatch = await identifyAudioFileByAcoustId("unknown.flac", {
     dependencies: {
@@ -139,13 +113,7 @@ test("verifyAudioFileRecording handles match, MusicBrainz merge, confident misma
       fingerprint: "fp",
       duration: 180,
       cached: false,
-      recordingIds: ["rec-expected"],
-      candidates: [{
-        acoustId: "aid-1",
-        score: 0.99,
-        recording: recording("rec-expected", 180),
-        durationDeltaSeconds: 0,
-      }],
+      candidates: [recording("rec-expected", 180)],
       rejected: [],
     }),
   });
@@ -164,16 +132,10 @@ test("verifyAudioFileRecording handles match, MusicBrainz merge, confident misma
       fingerprint: "fp",
       duration: 180,
       cached: false,
-      recordingIds: ["rec-surviving"],
-      candidates: [{
-        acoustId: "aid-1",
-        score: 0.99,
-        recording: recording("rec-surviving", 180),
-        durationDeltaSeconds: 0,
-      }],
+      candidates: [recording("rec-surviving", 180)],
       rejected: [],
     }),
-    lookupRecording: async (id) => (id === oldMergedUuid ? recording("rec-surviving", 180) : null),
+    resolveMerged: async (id) => (id === oldMergedUuid ? "rec-surviving" : null),
   });
   assert.equal(merged.status, "verified");
   assert.equal(merged.matchedRecordingId, "rec-surviving");
@@ -189,16 +151,10 @@ test("verifyAudioFileRecording handles match, MusicBrainz merge, confident misma
       fingerprint: "fp",
       duration: 180,
       cached: false,
-      recordingIds: ["rec-other"],
-      candidates: [{
-        acoustId: "aid-2",
-        score: 0.98,
-        recording: { ...recording("rec-other", 180), title: "Wrong Song" },
-        durationDeltaSeconds: 0,
-      }],
+      candidates: [{ ...recording("rec-other", 180), title: "Wrong Song" }],
       rejected: [],
     }),
-    lookupRecording: async () => null,
+    resolveMerged: async () => null,
   });
   assert.equal(mismatch.status, "mismatch");
   assert.equal(mismatch.verified, false);
@@ -215,7 +171,6 @@ test("verifyAudioFileRecording handles match, MusicBrainz merge, confident misma
       fingerprint: "fp",
       duration: 180,
       cached: false,
-      recordingIds: [],
       candidates: [],
       rejected: [],
       error: "AcoustID returned HTTP 429",
@@ -225,16 +180,12 @@ test("verifyAudioFileRecording handles match, MusicBrainz merge, confident misma
   assert.equal(unverified.verified, false);
 });
 
-test("an unreachable MusicBrainz does not turn a matching fingerprint into a mismatch", async () => {
-  const verification = await verifyAudioFileRecording({
-    filePath: "track.flac",
-    expectedRecordingMbid: "rec-expected",
-    isConfigured: () => true,
-    identify: (filePath) => identifyAudioFileByAcoustId(filePath, { dependencies: {
-      generateFingerprint: async () => ({ duration: 180, fingerprint: "fp" }),
-      lookup: async () => ({ status: "matched", cached: false, matches: [{ id: "aid", score: 0.99, recordingIds: ["rec-expected", "rec-other"] }] }),
-      lookupRecording: async (id) => (id === "rec-other" ? recording("rec-other", 180) : null),
-    } }),
-  });
-  assert.equal(verification.status, "verified");
+test("a recording AcoustID has no length for still counts, and the one most people sent in comes first", async () => {
+  const result = await identifyAudioFileByAcoustId("track.flac", { dependencies: {
+    generateFingerprint: async () => ({ duration: 214, fingerprint: "fp" }),
+    lookup: async () => ({ status: "matched", cached: false, matches: [{ id: "aid", score: 0.97, recordings: [
+      recording("glee-cast", 214, 2), recording("chain-reaction", 236, 1), recording("no-length", null, 3), recording("bastille", 214, 2507),
+    ] }] }),
+  } });
+  assert.deepEqual(ids(result.candidates), ["bastille", "no-length", "glee-cast"]);
 });

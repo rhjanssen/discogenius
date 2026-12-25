@@ -100,34 +100,6 @@ function mostCommonNonEmpty(values: Array<string | null | undefined>): string | 
     return bestValue;
 }
 
-async function readEmbeddedMusicBrainzRecordingMbid(filePath: string): Promise<string | null> {
-    try {
-        const metadata = await mm.parseFile(filePath, { duration: false, skipCovers: true });
-        const common = metadata.common as unknown as Record<string, unknown>;
-        const commonValue = common.musicbrainz_recordingid ?? common.musicbrainz_trackid;
-        if (typeof commonValue === "string" && commonValue.trim()) {
-            return commonValue.trim();
-        }
-        for (const tags of Object.values(metadata.native || {})) {
-            for (const tag of tags || []) {
-                const normalizedId = String(tag.id || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-                if (
-                    normalizedId !== "musicbrainztrackid"
-                    && normalizedId !== "musicbrainzrecordingid"
-                ) {
-                    continue;
-                }
-                const value = Array.isArray(tag.value) ? tag.value[0] : tag.value;
-                const normalizedValue = String(value || "").trim();
-                if (normalizedValue) return normalizedValue;
-            }
-        }
-    } catch {
-        // An unreadable tag block is exactly when fingerprinting is useful.
-    }
-    return null;
-}
-
 /** Release groups the online lookup may add per folder, and how close their title must be. */
 const ONLINE_LOOKUP_MAX_GROUPS = 5;
 const ONLINE_LOOKUP_MAX_ARTISTS = 3;
@@ -168,7 +140,6 @@ export class UnmappedFilesService {
     constructor(
         private readonly repository: UnmappedFileRepository = unmappedFileRepository,
         private readonly identifyByAcoustId = identifyAudioFileByAcoustId,
-        private readonly readEmbeddedRecordingMbid = readEmbeddedMusicBrainzRecordingMbid,
         private readonly readTags: (filePath: string) => Promise<PlanningIdentity> = readIdentityTags,
     ) { }
 
@@ -181,86 +152,6 @@ export class UnmappedFilesService {
 
     getFile(id: number): UnmappedFile | undefined {
         return this.repository.findById(id);
-    }
-
-    async identifyFileByAcoustId(unmappedFileId: number): Promise<{
-        file: { id: number; path: string };
-        identification: AcoustIdIdentificationResult;
-        canonicalOccurrences: Array<{
-            recordingId: number;
-            recordingMbid: string;
-            recordingTitle: string;
-            trackId: number;
-            trackMbid: string;
-            trackTitle: string;
-            editionId: number;
-            releaseMbid: string;
-            editionTitle: string;
-            albumId: number;
-            releaseGroupMbid: string;
-            albumTitle: string;
-        }>;
-    }> {
-        const file = this.repository.findById(unmappedFileId);
-        if (!file) throw new Error("Unmapped file not found");
-        if (!fs.existsSync(file.file_path)) throw new Error("Unmapped file is missing from disk");
-        if (file.library_root === "videos") {
-            throw new Error("AcoustID identifies audio recordings, not video files");
-        }
-
-        const embeddedRecordingMbid = await this.readEmbeddedRecordingMbid(file.file_path);
-        const identification = await this.identifyByAcoustId(file.file_path, {
-            embeddedRecordingMbid,
-        });
-        const recordingIds = identification.recordingIds;
-        const canonicalOccurrences = recordingIds.length === 0
-            ? []
-            : db.prepare(`
-                SELECT
-                  recording.id AS recordingId,
-                  recording.mbid AS recordingMbid,
-                  recording.title AS recordingTitle,
-                  track.id AS trackId,
-                  track.mbid AS trackMbid,
-                  track.title AS trackTitle,
-                  edition.id AS editionId,
-                  edition.mbid AS releaseMbid,
-                  edition.title AS editionTitle,
-                  album.id AS albumId,
-                  album.mbid AS releaseGroupMbid,
-                  album.title AS albumTitle
-                FROM Recordings recording
-                JOIN Tracks track ON track.recording_id = recording.id
-                JOIN AlbumEditions edition ON edition.id = track.album_edition_id
-                JOIN Albums album ON album.id = edition.release_group_id
-                WHERE recording.mbid IN (${recordingIds.map(() => "?").join(",")})
-                ORDER BY
-                  recording.mbid,
-                  edition.date,
-                  edition.id,
-                  track.medium_position,
-                  track.position,
-                  track.id
-              `).all(...recordingIds) as Array<{
-                recordingId: number;
-                recordingMbid: string;
-                recordingTitle: string;
-                trackId: number;
-                trackMbid: string;
-                trackTitle: string;
-                editionId: number;
-                releaseMbid: string;
-                editionTitle: string;
-                albumId: number;
-                releaseGroupMbid: string;
-                albumTitle: string;
-              }>;
-
-        return {
-            file: { id: file.id, path: file.file_path },
-            identification,
-            canonicalOccurrences,
-        };
     }
 
     setIgnored(id: number, ignored: boolean): void {
@@ -1058,7 +949,7 @@ export class UnmappedFilesService {
                 try {
                     const result = await this.identifyByAcoustId(file.file_path, {});
                     fingerprintResultsByPath.set(file.file_path, result);
-                    if (result.recordingIds.length > 0) fingerprints.set(file.id, result.recordingIds);
+                    if (result.candidates.length > 0) fingerprints.set(file.id, result.candidates.map((candidate) => candidate.id));
                 } catch (error) {
                     console.warn(`[AutoImport] Fingerprint failed for ${file.file_path}:`, error);
                 }
