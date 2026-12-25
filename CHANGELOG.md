@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- On a phone, the artist and album of a track stay on one line, and a track you have shows the quality of your file
+  instead of what the service offers.
+
+### Fixed
+
+- Storing the number of listeners could keep other work from writing for several seconds on a slow disk.
+
 ## [2.49.0] - 2026-12-25
 
 ### Added
