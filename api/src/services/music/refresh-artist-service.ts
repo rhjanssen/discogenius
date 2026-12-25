@@ -3,6 +3,7 @@ import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import pLimit from "p-limit";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
+import { CONFIRMED_UNAVAILABLE_PREFIX } from "../download/offer-availability.js";
 import { CommandTrigger } from "../commands/command-trigger.js";
 import { getConfigSection } from "../config/config.js";
 import {
@@ -581,6 +582,7 @@ export class RefreshArtistService {
                     JOIN ProviderItems provider_item
                       ON provider_item.id = edition_match.provider_edition_item_id
                      AND provider_item.entity_type = 'release'
+                     AND provider_item.availability <> 'unavailable'
                     WHERE edition.release_group_mbid = rg.mbid
                       AND provider_item.provider = ?
                 )
@@ -798,7 +800,7 @@ export class RefreshArtistService {
               ON edition_match.edition_id = edition.id
              AND edition_match.match_state = 'accepted'
              AND edition_match.decision_source = 'automatic'
-            JOIN ProviderItems item ON item.id = edition_match.provider_edition_item_id AND item.provider = ?
+            JOIN ProviderItems item ON item.id = edition_match.provider_edition_item_id AND item.provider = ? AND item.availability <> 'unavailable'
             WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL}) AND rg.artist_mbid <> '${VARIOUS_ARTISTS_MBID}'
               AND NOT EXISTS (
                 SELECT 1 FROM ProviderItemCredits credit
@@ -853,7 +855,7 @@ export class RefreshArtistService {
         })();
     }
 
-    private static isMissingSoundCloudResourceError(error: unknown): boolean {
+    private static isGoneAtTheService(error: unknown): boolean {
         const status = Number((error as { status?: unknown } | null)?.status);
         return status === 404 || status === 410;
     }
@@ -1067,7 +1069,7 @@ export class RefreshArtistService {
                     acceptPlaylist(validated.album, validated.match);
                     retainedStoredOffer = true;
                 } catch (error) {
-                    if (this.isMissingSoundCloudResourceError(error)) {
+                    if (this.isGoneAtTheService(error)) {
                         this.markSoundCloudPlaylistOfferUnavailable(stored.provider_id, "missing");
                         continue;
                     }
@@ -1813,6 +1815,14 @@ export class RefreshArtistService {
                     );
                     await ingestProviderAlbums([{ ...providerAlbumToOfferRow(album, artistId), provider: provider.id }], new Map());
                 } catch (error) {
+                    if (this.isGoneAtTheService(error)) {
+                        await withSqliteWriteGate(() => db.prepare(`
+                            UPDATE ProviderItems
+                            SET availability = 'unavailable', availability_reason = ?, checked_at = ?, updated_at = CURRENT_TIMESTAMP
+                            WHERE provider = ? AND entity_type = 'release' AND provider_id = ?
+                        `).run(`${CONFIRMED_UNAVAILABLE_PREFIX}no longer on ${provider.name}`, new Date().toISOString(), provider.id, providerAlbumId), "provider-album-gone");
+                        continue;
+                    }
                     console.warn(`[RefreshArtistService] Failed to look up who made ${provider.name} album ${providerAlbumId}:`, error);
                 }
             }

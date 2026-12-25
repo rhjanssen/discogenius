@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- An album that a service took down kept its match: every refresh asked for it again, no replacement was searched, and
+  only a failed download showed that it was gone. It now counts as unavailable at once, until the service lists it again.
 - Storing the number of listeners could keep other work from writing for several seconds on a slow disk.
 
 ## [2.49.0] - 2026-12-25

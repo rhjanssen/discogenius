@@ -1952,7 +1952,7 @@ test("a barcode that comes with the tracks tells two albums of one name apart, a
   assert.equal(tracksRead, 1);
 });
 
-test("a match that was stored without its artist is looked up once, and leaves when somebody else made it", async () => {
+test("a match that was stored without its artist is looked up once, and leaves when somebody else made it or the service took it down", async () => {
   const { db } = dbModule;
   const artistMbid = "71717171-7171-4171-8171-717171717171";
   const { PROVIDER_TRACK_MATCHER_VERSION } = await import("./provider-track-matcher.js");
@@ -1985,6 +1985,7 @@ test("a match that was stored without its artist is looked up once, and leaves w
   };
   store("real");
   store("cover");
+  store("gone");
   const asked: string[] = [];
   const provider = {
     id: "nameless-provider",
@@ -1993,6 +1994,7 @@ test("a match that was stored without its artist is looked up once, and leaves w
     search: async () => ({ artists: [], albums: [], tracks: [], videos: [] }),
     getAlbum: async (id: string) => {
       asked.push(id);
+      if (id === "gone") throw Object.assign(new Error("request failed (404)"), { status: 404 });
       const name = id === "real" ? "Real Singer" : "Somebody Else";
       return { providerId: id, title: "Hit", artist: { providerId: `artist-${id}`, name }, trackCount: 1, type: "SINGLE" };
     },
@@ -2010,11 +2012,12 @@ test("a match that was stored without its artist is looked up once, and leaves w
   } finally {
     manager.getAllStreamingProviders = originalGetAll;
   }
-  assert.deepEqual(asked.sort(), ["cover", "real"]);
+  assert.deepEqual(asked.sort(), ["cover", "gone", "real"]);
   assert.deepEqual(db.prepare(`
     SELECT item.provider_id FROM ProviderEditionMatches match JOIN ProviderItems item ON item.id = match.provider_edition_item_id
-    WHERE match.edition_id = ? AND match.match_state = 'accepted'
+    WHERE match.edition_id = ? AND match.match_state = 'accepted' AND item.availability <> 'unavailable'
   `).pluck().all(edition.id), ["real"]);
+  assert.equal(db.prepare("SELECT availability FROM ProviderItems WHERE provider = 'nameless-provider' AND provider_id = 'gone'").pluck().get(), "unavailable");
 });
 
 test("Various Artists guard blocks wholesale album ingestion in upsertMusicBrainzArtist and servarrMetadata.syncArtist (#179)", async () => {
