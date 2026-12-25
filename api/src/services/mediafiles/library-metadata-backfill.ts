@@ -58,9 +58,6 @@ export interface MetadataFillOptions {
      * command, while scans may still repair missing sidecar files.
      */
     writeEmbeddedMediaMetadata?: boolean;
-    /** Ordinary disk reconciliation indexes existing lyric sidecars. Online
-     * lyric enrichment belongs to import or explicit artist metadata refresh. */
-    fetchMissingLyrics?: boolean;
     /** Report completed work within long sidecar passes to the command watchdog. */
     onProgress?: (message: string) => void;
 }
@@ -102,7 +99,7 @@ class LibraryMetadataBackfillService {
             options.onProgress,
             options.repairMissingOnly === true,
         );
-        await this.fillTrackMetadata(metadataIdKey, metadataConfig, result, options.onProgress, options.fetchMissingLyrics !== false);
+        await this.restoreLyrics(artist.mbid, metadataConfig, result);
         await this.fillVideoMetadata(metadataIdKey, metadataConfig, result, writeEmbeddedMediaMetadata, options.onProgress, options.repairMissingOnly === true);
 
         if (result.downloaded > 0 || result.failed > 0) {
@@ -621,22 +618,25 @@ class LibraryMetadataBackfillService {
         }
     }
 
-    private async fillTrackMetadata(
-        artistId: string,
-        metadataConfig: any,
-        result: MetadataFillResult,
-        onProgress?: (message: string) => void,
-        fetchMissingLyrics = true,
-    ) {
+    /**
+     * Put back lyric files that are gone. Everything else about lyrics belongs
+     * to import and ReconcileLyrics, which remembers the tracks it has done:
+     * finding out here would open every track of the artist on every scan.
+     */
+    private async restoreLyrics(artistMbid: string, metadataConfig: any, result: MetadataFillResult) {
         if (!metadataConfig.save_lyrics) return;
-        const fileIds = (db.prepare(`
-            SELECT id FROM TrackFiles WHERE artist_metadata_id = ? AND file_type = 'track'
-        `).all(artistId) as Array<{ id: number }>).map((row) => row.id);
-        if (fileIds.length === 0) return;
-        onProgress?.(`checking lyrics (${fileIds.length} tracks)`);
-        const lyrics = await TrackLyricsMaterializer.materializeForFileIds(fileIds, { fetch: fetchMissingLyrics });
+        const rows = db.prepare(`
+            SELECT track_file_id, file_path, relative_path, library_root
+            FROM LyricFiles WHERE artist_id = ? AND track_file_id IS NOT NULL
+        `).all(artistMbid) as Array<{
+            track_file_id: number; file_path: string; relative_path: string | null; library_root: string | null;
+        }>;
+        const gone = rows.filter((row) => !fs.existsSync(resolveStoredLibraryPath({
+            filePath: row.file_path, libraryRoot: row.library_root, relativePath: row.relative_path,
+        })));
+        const lyrics = await TrackLyricsMaterializer.materializeForFileIds(gone.map((row) => row.track_file_id), { fetch: false });
         result.downloaded += lyrics.saved;
-        result.skipped += fileIds.length - lyrics.saved;
+        result.skipped += rows.length - lyrics.saved;
     }
 
     private async fillVideoMetadata(

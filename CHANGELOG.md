@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.43.1] - 2026-12-25
+
+### Fixed
+
+- Queue and History show the quality of the download itself. They showed the best the service has of that album, so a
+  stereo download could read "Dolby Atmos". The first page of History also reads a tenth of the disk.
+- A library scan and an artist refresh no longer open every track. They read the lyrics tag of each file each time,
+  although the lyrics pass keeps track of that. A lyric file that is gone is still put back.
+- A scan checks in one go whether files are in the folder of their edition, instead of file by file.
+
 ## [2.43.0] - 2026-12-25
 
 ### Added

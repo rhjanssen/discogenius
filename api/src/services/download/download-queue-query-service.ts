@@ -16,6 +16,7 @@ import type {
   QueueStatusContract,
 } from "../../contracts/status.js";
 import { runRead } from "../database/read-workers.js";
+import { providerAudioQualityRank } from "../providers/provider-offer-ranking.js";
 import { downloadProcessor } from "./download-processor.js";
 import { downloadEvents } from "./download-events.js";
 import { DownloadWaitQueue } from "./download-wait-queue.js";
@@ -202,6 +203,18 @@ function resetTracksForImport(tracks?: QueueItemContract["tracks"]): QueueItemCo
   }));
 }
 
+/** The best quality among the tracks a download asks for. Its plan can be gone by the time it is history. */
+function resolveOfferedQuality(payload: Record<string, unknown> | undefined): string | null {
+  const provider = getOptionalString(payload?.provider);
+  const offers = Array.isArray(payload?.trackOffers) ? payload.trackOffers as Array<{ quality?: unknown }> : [];
+  return offers
+    .map((offer) => getOptionalString(offer?.quality))
+    .filter((quality): quality is string => Boolean(quality))
+    .reduce<string | null>((best, quality) => (
+      best && providerAudioQualityRank(provider, best) >= providerAudioQualityRank(provider, quality) ? best : quality
+    ), null);
+}
+
 /** What the download brings in, as the album page shows it. The service's album can also have other formats. */
 function resolvePlanQuality(acquisitionPlanId: number | null | undefined): string | null {
   if (!acquisitionPlanId) return null;
@@ -335,7 +348,8 @@ function resolveProviderItemMetadata(input: {
   provider?: string | null;
 }): QueueMetadata | null {
   const providerId = getOptionalString(input.providerId);
-  if (!providerId) {
+  const provider = getOptionalString(input.provider);
+  if (!providerId || !provider) {
     return null;
   }
 
@@ -405,7 +419,7 @@ function resolveProviderItemMetadata(input: {
       )
     WHERE provider_item.provider_id = ?
       AND provider_item.entity_type IN (${placeholders(entityTypes)})
-      AND (? IS NULL OR provider_item.provider = ?)
+      AND provider_item.provider = ?
       AND (
         track_match.id IS NULL
         OR NOT EXISTS (
@@ -433,8 +447,7 @@ function resolveProviderItemMetadata(input: {
   `).get(
     providerId,
     ...entityTypes,
-    input.provider || null,
-    input.provider || null,
+    provider,
   ) as {
     entity_type?: string | null;
     provider?: string | null;
@@ -1066,12 +1079,22 @@ export class DownloadQueueQueryService {
       ?? (job.payload?.resolved as Record<string, unknown> | undefined)?.albumTitle,
     );
     const acquisitionPlanId = getOptionalNumber(job.payload?.acquisitionPlanId);
-    let quality = getOptionalString(job.payload?.quality) ?? resolvePlanQuality(acquisitionPlanId);
+    let quality = getOptionalString(job.payload?.quality)
+      ?? resolveOfferedQuality(job.payload)
+      ?? resolvePlanQuality(acquisitionPlanId);
     const slot = getOptionalString(job.payload?.slot)
       ?? getOptionalString(job.payload?.librarySlot)
       ?? null;
     const tracks = resolveQueueItemTracks(job, downloadState, contentType);
 
+    // Point album items at the internal media-cover proxy — the same source the
+    // library grid, artist page and album page use — instead of the raw provider
+    // asset id from the payload. This keeps artwork handling in one place (the
+    // backend proxy fetches/caches/resizes) and gives the queue the resized UI
+    // image rather than a bare id the frontend can't render.
+    if (albumId && contentType === "album") {
+      cover = albumCoverLocalUrl({ albumMbid: albumId }) ?? cover;
+    }
     // The two resolvers below are heavy per-item joins. They only fill gaps, and
     // queued downloads already carry title/artist/cover in their payload (set at
     // enqueue time). When a full queue is polled, running them for every item is
@@ -1085,19 +1108,11 @@ export class DownloadQueueQueryService {
       provider: getOptionalString(job.payload?.provider),
       acquisitionPlanId,
     });
-    const providerItemMetadata = (!hasDisplayBasics || !cover) ? resolveProviderItemMetadata({
+    const providerItemMetadata = (!hasDisplayBasics || !cover || !quality) ? resolveProviderItemMetadata({
       contentType,
       providerId,
       provider: getOptionalString(job.payload?.provider),
     }) : null;
-    // Point album items at the internal media-cover proxy — the same source the
-    // library grid, artist page and album page use — instead of the raw provider
-    // asset id from the payload. This keeps artwork handling in one place (the
-    // backend proxy fetches/caches/resizes) and gives the queue the resized UI
-    // image rather than a bare id the frontend can't render.
-    if (albumId && contentType === "album") {
-      cover = albumCoverLocalUrl({ albumMbid: albumId }) ?? cover;
-    }
     if (canonicalMetadata || providerItemMetadata) {
       // Album metadata fills album_title/cover, not the row title of a track/video.
       if (contentType === "album") {

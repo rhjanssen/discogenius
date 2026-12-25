@@ -45,7 +45,6 @@ test("ordinary ConfigPrune keeps missing-only local repair", async () => {
       events.push("reconcile");
       assert.equal(options.repairMissingOnly,true);
       assert.equal(options.writeEmbeddedMediaMetadata,false);
-      assert.equal(options.fetchMissingLyrics,false);
       return {downloaded:0,failed:0,skipped:0};
     },
   });
@@ -64,7 +63,6 @@ test("artwork preference uses one library reconciliation with live detail and ho
       events.push("reconcile");
       assert.equal(options.repairMissingOnly,false);
       assert.equal(options.writeEmbeddedMediaMetadata,true);
-      assert.equal(options.fetchMissingLyrics,false);
       options.onProgress?.("The Example Artist - checking album sidecars (1/2)");
       return {downloaded:2,failed:0,skipped:4};
     },

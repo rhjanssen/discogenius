@@ -329,3 +329,24 @@ test("buffered backend warningMessage propagates to importPending and completed 
     processor.progressBuffer?.clear();
   }
 });
+
+test("history shows the quality a download asked for, not the best the service's album has", () => {
+  const atmos = Number(db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('tidal', 'release', 'also-in-atmos', 'Escape')
+  `).run().lastInsertRowid);
+  db.prepare(`
+    INSERT INTO ProviderItemAudioVariants (provider_item_id, variant_key, quality_class, spatial_format, provider_quality_label, availability)
+    VALUES (?, 'atmos', 'spatial', 'dolby_atmos', 'DOLBY_ATMOS', 'available')
+  `).run(atmos);
+  db.prepare(`
+    INSERT INTO commands (id, name, payload, status, progress, progress_phase, created_at, completed_at)
+    VALUES (97010, 'DownloadAlbum', ?, 'completed', 100, 'completed', datetime('now'), datetime('now'))
+  `).run(JSON.stringify({
+    provider: "tidal", providerId: "also-in-atmos", title: "Escape", artist: "Journey", type: "album", slot: "stereo",
+    trackOffers: [{ quality: "lossless" }, { quality: "hires-lossless" }, { quality: "lossless" }],
+    downloadState: { state: "completed", progress: 100, outcome: "ok" },
+  }));
+
+  const item = DownloadQueueQueryService.getQueueHistory({ limit: 50, offset: 0 }).items.find((entry) => entry.id === 97010);
+  assert.equal(item?.quality, "hires-lossless");
+});
