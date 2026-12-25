@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect } from "react";
 import { Button, Link, ProgressBar, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Dismiss20Regular, MusicNote224Regular } from "@fluentui/react-icons";
 import { useQuery } from "@tanstack/react-query";
