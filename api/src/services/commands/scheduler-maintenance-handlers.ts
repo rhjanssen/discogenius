@@ -70,7 +70,6 @@ export async function runConfigPruneMaintenance(
     const fillOptions: MetadataFillOptions = {
         repairMissingOnly: !refreshArtworkPreference,
         writeEmbeddedMediaMetadata: refreshArtworkPreference,
-        fetchMissingLyrics: false,
         onProgress: refreshArtworkPreference ? description => context.updateCommandDescription({
             description: `Applying selected artwork - ${description}`,
         }) : undefined,
