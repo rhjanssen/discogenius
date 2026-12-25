@@ -18,7 +18,8 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - Asking for a track without a connected service did nothing. The app now says to connect one first. It also says so when
-  a track or album has to be looked up at your services before it can download.
+  a track or album has to be looked up at your services before it can download, or when there is nothing to download
+  in what you selected.
 - System status listed the TIDAL downloader twice, and warned about a missing TIDAL sign-in also when you do not use TIDAL.
 - An address opened in a tab started at the place where another page had been scrolled to.
 
