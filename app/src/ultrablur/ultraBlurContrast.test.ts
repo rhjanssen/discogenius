@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acrylicRecipe, createDiscogeniusTheme, getMaterialPalette, accentColors, type MaterialFill } from "@/theme/theme";
+import { acrylicRecipe, createDiscogeniusTheme, getArtworkBrand, getMaterialPalette, accentColors, type MaterialFill } from "@/theme/theme";
 import { acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
 import type { UltraBlurColors } from "@/ultrablur/colors";
@@ -52,6 +52,7 @@ function worstContrast(textHex: string, backgrounds: RGB[]): number {
   return Math.min(...backgrounds.map((background) => contrast(text, background)));
 }
 
+const chroma = ({ r, g, b }: RGB) => Math.max(r, g, b) - Math.min(r, g, b);
 const lay = (fill: MaterialFill, bottom: RGB) => over(hexToRgb(fill.color), fill.alpha, bottom);
 
 const textTokens = [
@@ -128,6 +129,33 @@ describe("contrast over the worst-case UltraBlur", () => {
   }
 });
 
+describe("accent made from artwork", () => {
+  // Shadows, highlights, muted and loud colours that covers have given.
+  const covers = ["#2b0a0c", "#101830", "#4b3621", "#1c2b1a", "#5a1e5c", "#c83c2a", "#e0b040", "#8a8a90", "#3fae6a", "#ffe08a", "#0000ff", "#ffff00"];
+
+  for (const mode of ["light", "dark"] as const) {
+    it.each(covers)(`${mode}: fills, labels and text of %s`, (cover) => {
+      const theme = createDiscogeniusTheme(getArtworkBrand(cover), mode);
+      const palette = getMaterialPalette(mode);
+      const washes = ultraBlurWashExtremes(uniform(cover), mode === "dark");
+      const layers = [hexToRgb(palette.fillBase.color), ...washes].map((wash) => lay(palette.fillLayer, wash));
+      const surfaces = [...layers, ...layers.map((layer) => lay(palette.fillCard, layer))];
+
+      for (const token of ["colorBrandBackground", "colorBrandBackgroundHover", "colorBrandBackgroundPressed", "colorBrandBackgroundSelected", "colorCompoundBrandBackground"] as const) {
+        expect(worstContrast(theme[token], surfaces), `${token} on the page`).toBeGreaterThanOrEqual(WCAG_UI);
+        expect(worstContrast(theme.colorNeutralForegroundOnBrand, [hexToRgb(theme[token])]), `label on ${token}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+      expect(worstContrast(theme.colorBrandForeground1, surfaces), "accent text").toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+    });
+  }
+
+  it("keeps the colour of a cover whose shadows are nearly black", () => {
+    for (const mode of ["light", "dark"] as const) {
+      expect(chroma(hexToRgb(createDiscogeniusTheme(getArtworkBrand("#2b0a0c"), mode).colorBrandBackground))).toBeGreaterThanOrEqual(80);
+    }
+  });
+});
+
 /**
  * CSS filter functions as Chromium applies them to a backdrop-filter: in sRGB,
  * in order, clamped at the end (checked against rendered pixels in
@@ -164,7 +192,6 @@ function paneAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
   return lay(getMaterialPalette(mode).acrylicPaneLuminosity, backdrop);
 }
 
-const chroma = ({ r, g, b }: RGB) => Math.max(r, g, b) - Math.min(r, g, b);
 const neutralTextTokens = ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const;
 
 describe("contrast on Acrylic over any backdrop", () => {
