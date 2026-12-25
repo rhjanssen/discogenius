@@ -13,6 +13,14 @@ All notable changes to this project are documented in this file.
 - Labelling and renaming the whole library look up the files of one folder directly. They read every path in the library
   again for each album, cover and lyric file; an import did so for its sidecars.
 - Saving a cover beside the music no longer goes through every cover in the library, which stopped the app for seconds.
+- Search results use the whole width, so long album titles are cut off less.
+
+### Fixed
+
+- Asking for a track without a connected service did nothing. The app now says to connect one first. It also says so when
+  a track or album has to be looked up at your services before it can download.
+- System status listed the TIDAL downloader twice, and warned about a missing TIDAL sign-in also when you do not use TIDAL.
+- An address opened in a tab started at the place where another page had been scrolled to.
 
 ## [2.42.0] - 2026-12-25
 

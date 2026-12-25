@@ -305,7 +305,7 @@ const useStyles = makeStyles({
             outlineOffset: tokens.strokeWidthThin,
         },
         "@media (min-width: 640px)": {
-            gridTemplateColumns: "48px 2fr 1.5fr 1fr",
+            gridTemplateColumns: "48px 2fr 1.5fr",
             gap: tokens.spacingHorizontalM,
         },
     },
@@ -799,14 +799,6 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                             {artistName}
                         </Caption1>
                     </div>
-
-                    {!isVideo && (
-                        <div className={mergeClasses(styles.itemInfo, styles.mobileHidden)}>
-                            <Caption1 className={styles.rowSubText}>
-                                {/* Album placeholder if data available later */}
-                            </Caption1>
-                        </div>
-                    )}
                 </button>
 
                 {/* Duration/Year & Actions */}

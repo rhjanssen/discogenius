@@ -379,6 +379,7 @@ function useQueueStatusContextValue(): QueueStatusContextType {
           description: jobId === null
             ? response.message
             : options?.successDescription ?? "Download will start automatically",
+          variant: jobId === null ? "info" : "default",
         });
       }
       scheduleStatusRefresh(0);

@@ -12,23 +12,6 @@ export interface HealthCheckResult {
   details?: Record<string, unknown>;
 }
 
-export interface BackendCapabilitySnapshot {
-  name: "tiddl";
-  /** False when this runtime never downloads (DISCOGENIUS_DISABLE_DOWNLOADS=1). */
-  required: boolean;
-  status: HealthOverallStatus;
-  available: boolean;
-  ready: boolean;
-  capabilities: {
-    audio: boolean;
-    video: boolean;
-    spatialAudio: boolean;
-    highResAudio: boolean;
-  };
-  checks: HealthCheckResult[];
-  notes: string[];
-}
-
 function resolveExistingAncestor(targetPath: string): string | null {
   let current = path.resolve(targetPath);
 

@@ -14,12 +14,10 @@ import {
   checkCommandAvailability,
   checkWritablePath,
   rollupHealthStatus,
-  type BackendCapabilitySnapshot,
   type HealthCheckResult,
   type HealthOverallStatus,
 } from "../../utils/health.js";
 import {
-  getTiddlCapabilitySnapshot,
   getTiddlBinary,
   TIDDL_CONFIG_DIR,
 } from "../providers/tidal/tiddl.js";
@@ -79,9 +77,6 @@ export interface HealthDiagnosticsSnapshot {
     ffmpeg: HealthCheckResult;
     tiddl: HealthCheckResult;
   };
-  backends: {
-    tiddl: BackendCapabilitySnapshot;
-  };
   controls: {
     downloadQueue: ReturnType<typeof getDownloadQueueControlState> & { disabled: boolean };
   };
@@ -108,19 +103,9 @@ interface CachedCapabilities {
   expiresAtMs: number;
   ffmpeg: HealthCheckResult;
   tiddlCommand: HealthCheckResult;
-  tiddl: BackendCapabilitySnapshot;
 }
 
 let cachedCapabilities: CachedCapabilities | null = null;
-
-function flattenChecks(...groups: Array<HealthCheckResult[] | undefined>): HealthCheckResult[] {
-  return groups.reduce<HealthCheckResult[]>((acc, group) => {
-    if (group) {
-      acc.push(...group);
-    }
-    return acc;
-  }, []).filter((check) => check.status !== "ok");
-}
 
 function diagnosticFailure(scope: string, displayName: string, error: unknown): HealthCheckResult {
   return {
@@ -158,18 +143,6 @@ function disabledDownloadCheck(
   };
 }
 
-function markBackendDisabled(snapshot: BackendCapabilitySnapshot): BackendCapabilitySnapshot {
-  return {
-    ...snapshot,
-    required: false,
-    status: "healthy",
-    available: false,
-    ready: false,
-    checks: snapshot.checks.map((check) => disabledDownloadCheck(check.scope, check.scope, check.details)),
-    notes: ["Download processor is disabled for this runtime."],
-  };
-}
-
 function getCapabilities(downloadsDisabled: boolean): CachedCapabilities {
   const tiddlBinary = getTiddlBinary();
   const cacheKey = `${downloadsDisabled}:${tiddlBinary}:${process.env.PATH || ""}`;
@@ -195,15 +168,12 @@ function getCapabilities(downloadsDisabled: boolean): CachedCapabilities {
       "tiddl",
       () => checkCommandAvailability("tools.tiddl", tiddlBinary, "tiddl"),
     );
-  const rawTiddl = getTiddlCapabilitySnapshot();
-  const tiddl = downloadsDisabled ? markBackendDisabled(rawTiddl) : rawTiddl;
 
   cachedCapabilities = {
     cacheKey,
     expiresAtMs: Date.now() + CAPABILITY_CACHE_TTL_MS,
     ffmpeg,
     tiddlCommand,
-    tiddl,
   };
   return cachedCapabilities;
 }
@@ -1144,60 +1114,57 @@ export function collectHealthDiagnosticsSnapshot(
   const providerAuth = readProviderAuthRows();
   const providerAuthCheck = providerAuthCheckFrom(providerAuth);
 
-  const issues = flattenChecks(
-    [
-      configPathCheck,
-      databasePathCheck,
-      downloadPathCheck,
-      musicPathCheck,
-      spatialPathCheck,
-      videoPathCheck,
-      tiddlConfigCheck,
-      capabilities.ffmpeg,
-      capabilities.tiddlCommand,
-      schemaCheck,
-      walCheck,
-      storageCheck,
-      deepCheck,
-      commandQueueCheck,
-      scheduledTaskCheck,
-      importCheck,
-      providerAuthCheck,
-      safeCheck("downloads.offerBugs", "Download failures after a working preview", () => {
-        const row = db.prepare(
-          "SELECT COUNT(*) AS count FROM config WHERE key LIKE 'download.offer_bug.%'",
-        ).get() as { count: number };
-        const count = Number(row?.count) || 0;
+  const issues = [
+    configPathCheck,
+    databasePathCheck,
+    downloadPathCheck,
+    musicPathCheck,
+    spatialPathCheck,
+    videoPathCheck,
+    tiddlConfigCheck,
+    capabilities.ffmpeg,
+    capabilities.tiddlCommand,
+    schemaCheck,
+    walCheck,
+    storageCheck,
+    deepCheck,
+    commandQueueCheck,
+    scheduledTaskCheck,
+    importCheck,
+    providerAuthCheck,
+    safeCheck("downloads.offerBugs", "Download failures after a working preview", () => {
+      const row = db.prepare(
+        "SELECT COUNT(*) AS count FROM config WHERE key LIKE 'download.offer_bug.%'",
+      ).get() as { count: number };
+      const count = Number(row?.count) || 0;
+      return {
+        scope: "downloads.offerBugs",
+        status: count > 0 ? "warning" : "ok",
+        message: count > 0
+          ? `${count === 1 ? "One track plays" : `${count} tracks play`} as a preview, but the download keeps failing`
+          : "No track that plays fails to download",
+        details: { count },
+      };
+    }),
+    safeCheck("files.recovery", "File mutation recovery", () => {
+      const failures = db.prepare(`SELECT
+        (SELECT COUNT(*) FROM FileMutationJournal WHERE recovery_error IS NOT NULL) +
+        (SELECT COUNT(*) FROM LibraryCleanupJournal WHERE recovery_error IS NOT NULL) AS count,
+        (SELECT COUNT(*) FROM ArtworkMutationJournal WHERE recovery_error IS NOT NULL) AS images`).get() as { count: number; images: number };
+      if (failures.count === 0 && failures.images > 0) {
         return {
-          scope: "downloads.offerBugs",
-          status: count > 0 ? "warning" : "ok",
-          message: count > 0
-            ? `${count === 1 ? "One track plays" : `${count} tracks play`} as a preview, but the download keeps failing`
-            : "No track that plays fails to download",
-          details: { count },
+          scope: "files.recovery", status: "warning",
+          message: `${failures.images === 1 ? "One image in the library was" : `${failures.images} images in the library were`} changed while being replaced. Discogenius sorts this out when no import is running`,
+          details: { count: failures.images },
         };
-      }),
-      safeCheck("files.recovery", "File mutation recovery", () => {
-        const failures = db.prepare(`SELECT
-          (SELECT COUNT(*) FROM FileMutationJournal WHERE recovery_error IS NOT NULL) +
-          (SELECT COUNT(*) FROM LibraryCleanupJournal WHERE recovery_error IS NOT NULL) AS count,
-          (SELECT COUNT(*) FROM ArtworkMutationJournal WHERE recovery_error IS NOT NULL) AS images`).get() as { count: number; images: number };
-        if (failures.count === 0 && failures.images > 0) {
-          return {
-            scope: "files.recovery", status: "warning",
-            message: `${failures.images === 1 ? "One image in the library was" : `${failures.images} images in the library were`} changed while being replaced. Discogenius sorts this out when no import is running`,
-            details: { count: failures.images },
-          };
-        }
-        return {
-          scope: "files.recovery", status: failures.count > 0 ? "error" : "ok",
-          message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired. Tasks that change library files wait` : "No file change was cut short",
-          details: { count: failures.count },
-        };
-      }),
-    ],
-    capabilities.tiddl.checks,
-  );
+      }
+      return {
+        scope: "files.recovery", status: failures.count > 0 ? "error" : "ok",
+        message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired. Tasks that change library files wait` : "No file change was cut short",
+        details: { count: failures.count },
+      };
+    }),
+  ].filter((check) => check.status !== "ok");
 
   return {
     version: getCurrentAppReleaseInfo().version,
@@ -1220,9 +1187,6 @@ export function collectHealthDiagnosticsSnapshot(
     tools: {
       ffmpeg: capabilities.ffmpeg,
       tiddl: capabilities.tiddlCommand,
-    },
-    backends: {
-      tiddl: capabilities.tiddl,
     },
     controls: {
       downloadQueue: { ...getDownloadQueueControlState(), disabled: downloadsDisabled },
