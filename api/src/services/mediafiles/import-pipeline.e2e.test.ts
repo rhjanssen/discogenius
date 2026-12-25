@@ -169,6 +169,8 @@ function importJob(fixture: AlbumFixture, staging: string) {
     name: queueModule.CommandNames.ImportDownload,
     payload: {
       type: "album",
+      title: fixture.title,
+      artist: "Import Artist",
       providerId: fixture.providerId,
       provider: "tidal",
       path: staging,
@@ -519,7 +521,7 @@ test("an import files audio without lyric or supplement lookups and queues them 
     const payloads = queued.map((row) => JSON.parse(row.payload))
       .filter((payload) => payload.albumProviderIds?.includes(FOURTH.providerId));
     assert.equal(payloads.length, 1);
-    assert.ok(payloads[0].title, "the list of tasks says what this is for");
+    assert.equal(payloads[0].title, `${FOURTH.title} by Import Artist`);
     assert.deepEqual([...payloads[0].fileIds].sort((a: number, b: number) => a - b), rows.map((row) => row.id).sort((a, b) => a - b));
 
     await importModule.enrichImportedFiles(payloads[0]);
