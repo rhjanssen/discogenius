@@ -425,14 +425,14 @@ test("artist page top tracks prefer the selected plan provider over a newer alte
   assert.equal(topTracks[0].preview_provider_track_id, "provider-track-1");
 });
 
-test("popular tracks go by the popularity of the track list", async () => {
+test("popular tracks go by the popularity of their recording", async () => {
   const { artistId } = seedCanonicalArtistPage();
   const { db } = dbModule;
   db.prepare("UPDATE Recordings SET popularity = 30 WHERE id = 301").run();
   db.prepare(`
     INSERT INTO Recordings (
       id, foreign_recording_id, mbid, artist_mbid, title, length_ms, popularity, is_video, metadata_status
-    ) VALUES (302, 'recording-mbid-2', 'recording-mbid-2', 'artist-mbid-1', 'Provider Favorite', 190000, 10, 0, 'musicbrainz')
+    ) VALUES (302, 'recording-mbid-2', 'recording-mbid-2', 'artist-mbid-1', 'Provider Favorite', 190000, 80, 0, 'musicbrainz')
   `).run();
   db.prepare(`
     INSERT INTO Tracks (
@@ -440,7 +440,6 @@ test("popular tracks go by the popularity of the track list", async () => {
       medium_position, position, number, title, length_ms
     ) VALUES (402, 'track-mbid-2', 'recording-mbid-2', 'track-mbid-2', 'release-mbid-1', 'recording-mbid-2', 1, 2, '2', 'Provider Favorite', 190000)
   `).run();
-  db.prepare("UPDATE TrackLibraryIndex SET popularity = 80 WHERE track_id = 402").run();
 
   const page = await readArtistPage(artistId, { includeReleaseGroups: false, includeTracks: true, includeVideos: false });
   const tracks = (page?.rows || [])

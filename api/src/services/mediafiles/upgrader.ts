@@ -16,6 +16,7 @@ import { acquisitionProfileSlot, buildAcquisitionDownloadCommand, type Acquisiti
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 import { probeAudioStreamMetrics } from "./audioUtils.js";
 import { streamingProviderManager } from "../providers/index.js";
+import { comesFromAnotherArtist } from "../metadata/derivative-release.js";
 
 export type UpgradeDetail = {
     mediaId: string;
@@ -62,6 +63,7 @@ type UpgradeCandidateRow = {
     current_bit_depth: number | null;
     current_bitrate: number | null;
     current_sample_rate: number | null;
+    current_duration: number | null;
     file_path: string | null;
     relative_path: string | null;
     library_root: string | null;
@@ -140,6 +142,8 @@ type UpgradeContext = {
 
     selectTrackVariants: Database.Statement;
     selectAlbumStereoFallback: Database.Statement;
+    selectAcceptedSource: Database.Statement;
+    selectTrackLengths: Database.Statement;
 
     countProviderAlbumTracksStmt: Database.Statement;
     selectWaitingQueueStmt: Database.Statement;
@@ -408,6 +412,34 @@ function resolveWinningTrack(
     return null;
 }
 
+const OTHER_LENGTH_SECONDS = 5;
+const SAME_LENGTH_SECONDS = 3;
+
+/**
+ * Why a file is not the music of its track, or null. A file from a source that
+ * is still accepted for the recording is left alone, so a replacement is final.
+ */
+function describeOtherMusic(
+    row: UpgradeCandidateRow,
+    winningTrack: WinningTrackItem,
+    trackId: number | null,
+    recordingId: number | null,
+    editionId: number | null,
+    context: UpgradeContext,
+): string | null {
+    const sourceId = row.file_provider_item_id;
+    if (sourceId == null || sourceId === winningTrack.provider_item_id || recordingId == null || editionId == null) return null;
+    if (context.selectAcceptedSource.get(sourceId, recordingId)) return null;
+
+    const lengths = context.selectTrackLengths.get(winningTrack.provider_item_id, trackId) as { track: number; source: number } | undefined;
+    if (lengths && Number(row.current_duration) > 0
+        && Math.abs(Number(row.current_duration) - lengths.track) > OTHER_LENGTH_SECONDS
+        && Math.abs(lengths.source - lengths.track) <= SAME_LENGTH_SECONDS) {
+        return `Other music: the file lasts ${Math.round(Number(row.current_duration))} s, the track ${Math.round(lengths.track)} s`;
+    }
+    return comesFromAnotherArtist(db, sourceId, editionId) ? "Other music: the file comes from another artist's release" : null;
+}
+
 function resolveWinningVideo(
     row: UpgradeCandidateRow,
     recordingId: number | null,
@@ -521,6 +553,7 @@ export class UpgraderService {
             lf.bit_depth AS current_bit_depth,
             lf.bitrate AS current_bitrate,
             lf.sample_rate AS current_sample_rate,
+            lf.duration AS current_duration,
             lf.file_path AS file_path,
             lf.relative_path AS relative_path,
             lf.library_root AS library_root,
@@ -855,6 +888,16 @@ export class UpgraderService {
                   AND release_item.entity_type = 'release'
                   AND release_item.provider_id = CAST(? AS TEXT)
             `),
+            selectAcceptedSource: db.prepare(`
+                SELECT 1 FROM ProviderTrackMatches
+                WHERE provider_track_item_id = ? AND recording_id = ? AND match_state = 'accepted'
+                LIMIT 1
+            `),
+            selectTrackLengths: db.prepare(`
+                SELECT track.length_ms / 1000.0 AS track, source.duration_ms / 1000.0 AS source
+                FROM Tracks track JOIN ProviderItems source ON source.id = ?
+                WHERE track.id = ? AND track.length_ms > 0 AND source.duration_ms > 0
+            `),
             selectWaitingQueueStmt: db.prepare(`
                 SELECT id
                 FROM DownloadQueue
@@ -1184,6 +1227,19 @@ export class UpgraderService {
 
             // Only the quality setting decides a downconvert (handled above); a
             // provider offer below the file is no reason to touch it.
+            if (!evaluation.needsChange && qualityProfile.allowRedownloads
+                && (destination.slot === "spatial" ? spatialOffer : stereoOffer)) {
+                const otherMusic = describeOtherMusic(row, winningTrack, trackId, recordingId, editionId, resolverContext);
+                if (otherMusic) {
+                    evaluation = {
+                        ...evaluation,
+                        needsChange: true,
+                        direction: "upgrade",
+                        targetQuality: (destination.slot === "spatial" ? spatialOffer : stereoOffer)!.effective_quality ?? evaluation.targetQuality,
+                        reason: otherMusic,
+                    };
+                }
+            }
             if (evaluation.direction === "downgrade") continue;
 
             if (evaluation.needsChange) {

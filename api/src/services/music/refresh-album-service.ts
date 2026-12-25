@@ -420,12 +420,10 @@ export class RefreshAlbumService {
         db.prepare(`
             UPDATE Recordings SET
                 copyright = COALESCE(NULLIF(?, ''), copyright),
-                popularity = COALESCE(?, popularity),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         `).run(
             textOrNull(track?.copyright),
-            positiveNumberOrNull(track?.popularity),
             recordingId,
         );
     }
@@ -1100,7 +1098,6 @@ export class RefreshAlbumService {
                         peak: finiteNumberOrNull(currentTrack.peak),
                         bpm: finiteNumberOrNull(currentTrack.bpm),
                         musicalKey: textOrNull(currentTrack.musical_key),
-                        popularity: positiveNumberOrNull(currentTrack.popularity),
                         copyright: textOrNull(currentTrack.copyright),
                     },
                     mediumPosition: numbered ? Number(currentTrack.volume_number || 1) : 1,

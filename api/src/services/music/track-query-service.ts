@@ -513,10 +513,7 @@ function getTrackSelectSql(whereClause: string): string {
         WHERE library_group.release_group_id = release_group.id
       ), 0) AS monitored_lock,
       COALESCE(release.date, release_group.first_release_date) AS release_date,
-      MAX(
-        COALESCE(CAST(recording.popularity AS REAL), 0),
-        COALESCE(CAST(provider_track.popularity AS REAL), 0)
-      ) AS popularity,
+      COALESCE(recording.popularity, 0) AS popularity,
       track.updated_at AS last_scanned,
       track.updated_at AS created_at,
       track.updated_at AS updated_at,

@@ -130,6 +130,20 @@ test("a release that none of the album's artists made is not the album, unless i
   assert.equal(refused(["SIA"], 1), false, "a guest of the album");
   assert.equal(refused(["Gil Shaham & Orpheus Chamber Orchestra"], 2), false);
   assert.equal(refused([], 1), false, "the service names nobody");
+
+  db.exec(`
+    INSERT INTO ArtistMetadata (id, mbid, name, aliases) VALUES (5, 'mozart', 'Wolfgang Amadeus Mozart', '[{"name":"Mozart"}]'), (6, 'galway', 'James Galway', '[]');
+    INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (3, 'flute', 5, 'Flute Concertos', 'mozart');
+    INSERT INTO ReleaseGroupArtistCredits (release_group_id, artist_id, ordinal, credited_name) VALUES (3, 5, 0, 'Mozart'), (3, 6, 1, 'James Galway');
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid) VALUES (4, 'flute-1', 3, 'Flute Concertos', 'flute', 'mozart');
+    INSERT INTO Recordings (id, mbid, title, artist_metadata_id) VALUES (3, 'r3', 'Flute Concerto no. 1', 6);
+    INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name) VALUES (3, 6, 0, 'James Galway');
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position) VALUES ('t3', 4, 'flute-1', 3, 'r3', 'Flute Concerto no. 1', 1, 1);
+  `);
+  assert.equal(refused(["Mozart", "Patrick Gallois"], 4), true, "the composer next to another performer");
+  assert.equal(refused(["Mozart", "James Galway", "Academy of St Martin in the Fields"], 4), false);
+  assert.equal(refused(["Wolfgang Amadeus Mozart"], 4), false, "the composer alone says nothing about who plays");
+  assert.equal(refused(["Prokofiev", "Vadim Gluzman"], 2), false, "MusicBrainz credits these recordings to the composer too");
   assert.equal(refused(["Various Artists"], 1), false);
   assert.equal(refused(["Jag1"], 1, "886446712345"), false, "the barcode of the album");
   assert.equal(refused(["user-8812"], 1, null, "soundcloud"), false, "the account that uploaded it");

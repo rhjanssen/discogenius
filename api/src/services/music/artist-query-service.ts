@@ -675,7 +675,6 @@ export class ArtistQueryService {
              provider_item.video_quality AS quality,
              provider_item.cover_id AS asset_id,
              provider_item.provider_url,
-             provider_item.popularity,
              ROW_NUMBER() OVER (
                PARTITION BY video_match.recording_id
                ORDER BY
@@ -781,10 +780,7 @@ export class ArtistQueryService {
            EXISTS (SELECT 1 FROM LibraryVideos selected_video JOIN Libraries selected_video_library ON selected_video_library.id = selected_video.library_id AND selected_video_library.enabled = 1 WHERE selected_video.video_recording_id = recording.id) AS monitored,
            EXISTS (SELECT 1 FROM LibraryVideos selected_video JOIN Libraries selected_video_library ON selected_video_library.id = selected_video.library_id AND selected_video_library.enabled = 1 WHERE selected_video.video_recording_id = recording.id AND selected_video.selection_mode = 'manual') AS monitored_lock,
            recording.updated_at AS last_scanned,
-           MAX(
-             COALESCE(CAST(recording.popularity AS REAL), 0),
-             COALESCE(CAST(provider_item.popularity AS REAL), 0)
-           ) AS video_popularity,
+           COALESCE(recording.popularity, 0) AS video_popularity,
            CASE WHEN downloaded_video.recording_id IS NOT NULL THEN 1 ELSE 0 END AS is_downloaded
          FROM Recordings recording
          JOIN artist_videos av ON av.id = recording.id
@@ -793,7 +789,7 @@ export class ArtistQueryService {
           AND provider_item.rank = 1
          LEFT JOIN downloaded_videos downloaded_video
            ON downloaded_video.recording_id = recording.id
-         ORDER BY COALESCE(video_popularity, 0) DESC, (COALESCE(recording.release_date, provider_item.release_date) IS NULL) ASC, COALESCE(recording.release_date, provider_item.release_date) DESC, recording.title ASC, recording.id ASC
+         ORDER BY video_popularity DESC, (COALESCE(recording.release_date, provider_item.release_date) IS NULL) ASC, COALESCE(recording.release_date, provider_item.release_date) DESC, recording.title ASC, recording.id ASC
        `).all({
             artistMetadataId: (() => {
                 const mbid = String(artist.mbid || artistId);

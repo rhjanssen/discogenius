@@ -1,7 +1,7 @@
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { getConfigSection } from "../config/config.js";
-import type { CatalogArtistCreditReleaseGroup } from "../catalog/catalog-provider.js";
+import type { CatalogArtistCreditReleaseGroup, CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
 import { getMusicBrainzReleaseGroupIncludeDecision } from "./musicbrainz-release-group-filter.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 
@@ -587,6 +587,22 @@ export class MusicBrainzArtistCreditService {
     return result;
   }
 
+  static storeAlbumCredits(releaseGroupMbid: string, artistCredits: CatalogTrackArtistCredit[]): void {
+    const credits: MusicBrainzArtistCredit[] = artistCredits.map((credit) => ({
+      artistId: credit.artistId,
+      name: credit.creditedName || credit.artistName,
+      joinPhrase: credit.joinPhrase,
+      artistName: credit.artistName || null,
+      artistSortName: credit.artistSortName,
+    }));
+    const stored = db.prepare(`SELECT ${storedCreditKeySql("ReleaseGroupArtistCredits", "Albums.id")} FROM Albums WHERE mbid = ?`)
+      .pluck().get(releaseGroupMbid);
+    if (credits.length === 0 || !stored || stored === creditKey(credits)) return;
+    for (const credit of credits) ensureArtist(credit);
+    replaceAlbumArtists(releaseGroupMbid, credits);
+  }
+
+  /** Editions without a credit of their own take the album's. */
   static materializeIntegerCreditsForReleaseGroup(releaseGroupMbid: string): void {
     const releaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = ?")
       .get(releaseGroupMbid) as { id: number } | undefined;
@@ -604,68 +620,5 @@ export class MusicBrainzArtistCreditService {
           SELECT 1 FROM ReleaseArtistCredits existing WHERE existing.edition_id = e.id
         )
     `).run(releaseGroup.id);
-
-    const rgCredits = db.prepare(`
-      SELECT credit.artist_id, credit.ordinal, credit.credited_name, credit.join_phrase, credit.role,
-             artist.mbid AS artist_mbid, artist.name AS artist_name
-      FROM ReleaseGroupArtistCredits credit
-      JOIN ArtistMetadata artist ON artist.id = credit.artist_id
-      WHERE credit.release_group_id = ?
-      ORDER BY credit.ordinal ASC
-    `).all(releaseGroup.id) as Array<{
-      artist_id: number;
-      ordinal: number;
-      credited_name: string;
-      join_phrase: string;
-      role: string | null;
-      artist_mbid: string;
-      artist_name: string;
-    }>;
-
-    // A release-group credit is the album credit, never the track/recording
-    // credit. Only a single-artist release group seeds missing track/recording
-    // credits (with the artist's canonical MusicBrainz name).
-    if (rgCredits.length !== 1) return;
-    const single = rgCredits[0];
-    const normalizedMbid = String(single.artist_mbid || "").trim().toLowerCase();
-    const normalizedName = String(single.artist_name || "").trim();
-    if (
-      !normalizedName
-      || normalizedName.toLowerCase() === normalizedMbid
-      || normalizedMbid === "89ad4ac3-39f7-470e-963a-56509c546377"
-      || normalizedName.toLowerCase() === "various artists"
-    ) {
-      return;
-    }
-
-    // For a single-artist release group, seed only tracks/recordings that have
-    // no credit yet, and always use the artist's canonical MusicBrainz name
-    // (ArtistMetadata.name), never a release-group credited-as variant.
-    db.prepare(`
-      INSERT INTO RecordingArtistCredits (
-        recording_id, artist_id, ordinal, credited_name, join_phrase, role
-      )
-      SELECT DISTINCT r.id, ?, 0, ?, '', ?
-      FROM AlbumEditions e
-      JOIN Tracks t ON t.album_edition_id = e.id
-      JOIN Recordings r ON r.id = t.recording_id
-      WHERE e.release_group_id = ?
-        AND NOT EXISTS (
-          SELECT 1 FROM RecordingArtistCredits existing WHERE existing.recording_id = r.id
-        )
-    `).run(single.artist_id, normalizedName, single.role, releaseGroup.id);
-
-    db.prepare(`
-      INSERT INTO TrackArtistCredits (
-        track_id, artist_id, ordinal, credited_name, join_phrase, role
-      )
-      SELECT t.id, ?, 0, ?, '', ?
-      FROM AlbumEditions e
-      JOIN Tracks t ON t.album_edition_id = e.id
-      WHERE e.release_group_id = ?
-        AND NOT EXISTS (
-          SELECT 1 FROM TrackArtistCredits existing WHERE existing.track_id = t.id
-        )
-    `).run(single.artist_id, normalizedName, single.role, releaseGroup.id);
   }
 }

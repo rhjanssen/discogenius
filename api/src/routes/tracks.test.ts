@@ -292,7 +292,7 @@ test("GET tracks filters selected offers and keeps remote quality separate from 
   assert.equal(wrongProvider.body.items.length, 0);
 });
 
-test("GET monitored tracks pages popularity from the library index using the selected offer's popularity", async () => {
+test("GET monitored tracks pages popularity from the library index", async () => {
   insertCanonicalTrackFixture();
   const { db } = dbModule;
   insertTidalPlan();
@@ -304,6 +304,7 @@ test("GET monitored tracks pages popularity from the library index using the sel
     INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms)
     VALUES ('track-catalog-popular', 'release-mbid', 'recording-catalog-popular', 1, 2, '2', 'Catalog Popular Track', 180000)
   `).run();
+  db.prepare("UPDATE Recordings SET popularity = 90 WHERE id = (SELECT recording_id FROM Tracks WHERE mbid = 'track-mbid')").run();
   const { refreshTrackLibraryPopularity } = await import("../services/music/track-library-index-service.js");
   await refreshTrackLibraryPopularity('artist-mbid');
 

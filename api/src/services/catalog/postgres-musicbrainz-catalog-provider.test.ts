@@ -243,6 +243,38 @@ test("track artist credits come from the track's own artist credit, in bounded b
   } finally { await provider.dispose(); }
 });
 
+test("an album carries its own credit and those of its editions, tracks and recordings", async () => {
+  const provider = new PostgresMusicBrainzCatalogProvider({ connectionString: "postgresql://unused:unused@127.0.0.1:1/unused" });
+  const names: Record<number, Array<[string, string, string]>> = {
+    1: [["vic", "Vic Mensa", ""]],
+    2: [["vic", "Vic Mensa", " feat. "], ["ye", "Kanye West", ""]],
+  };
+  (provider as any).query = async (sql: string, values: unknown[]) => {
+    if (sql.includes("WHERE rg.gid = ANY")) return [{ id: 7, gid: "rg", name: "U Mad", secondary_types: [], artist_credit: 1 }];
+    if (sql.includes("JOIN track t ON")) return [{
+      rg_id: 7, edition_id: 1, release_gid: "release", release_name: "U Mad", medium_pos: 1, track_gid: "track", track_pos: 1,
+      track_name: "U Mad", recording_gid: "recording", recording_name: "U Mad", video: false, isrcs: null, old_track_ids: [], old_recording_ids: [],
+      release_credit: 1, track_credit: 2, recording_credit: 2,
+    }];
+    if (sql.includes("acn.artist_credit = ANY")) return (values[0] as number[]).flatMap((id) => names[id].map(([gid, name, join]) => (
+      { artist_credit: id, artist_gid: gid, artist_name: gid === "ye" ? "Ye" : name, artist_sort_name: null, name, join_phrase: join }
+    )));
+    return [];
+  };
+  const printed = (credits?: Array<{ artistName: string; creditedName: string; joinPhrase: string }>) => (
+    credits?.map((credit) => `${credit.creditedName}[${credit.artistName}]${credit.joinPhrase}`).join("")
+  );
+  try {
+    const [{ detail }] = await provider.getReleaseGroupDetails(["rg"]);
+    const [release] = detail.Releases;
+    assert.equal(detail.artistid, "vic");
+    assert.equal(printed(detail.ArtistCredits), "Vic Mensa[Vic Mensa]");
+    assert.equal(printed(release.ArtistCredits), "Vic Mensa[Vic Mensa]");
+    assert.equal(printed(release.Tracks[0].ArtistCredits), "Vic Mensa[Vic Mensa] feat. Kanye West[Ye]");
+    assert.equal(printed(release.Tracks[0].RecordingArtistCredits), "Vic Mensa[Vic Mensa] feat. Kanye West[Ye]");
+  } finally { await provider.dispose(); }
+});
+
 test("folksonomy genres keep only tags MusicBrainz recognises as genres", async () => {
   const provider = new PostgresMusicBrainzCatalogProvider({ connectionString: "postgresql://unused:unused@127.0.0.1:1/unused" });
   let tagSql = "";

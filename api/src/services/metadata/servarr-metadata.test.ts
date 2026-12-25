@@ -539,6 +539,42 @@ test("a changed album writes only the tracks, recordings and credits that change
   assert.deepEqual(db.prepare("SELECT name FROM CreditWrites").pluck().all(), ["Second (edit)", "Second (edit)"]);
 });
 
+test("a guessed track credit is replaced by the published one, without rewriting the tracks", async () => {
+  const { db } = dbModule;
+  resetCatalog();
+  const lead = { id: "artist-mbid", artistname: "Vic Mensa" };
+  const [release] = DOOM_DAYS_PAYLOAD.Releases;
+  const album = (track: object) => ({
+    ...DOOM_DAYS_PAYLOAD, artists: [lead], Releases: [{ ...release, Tracks: [{ ...release.Tracks[0], ...track }] }],
+  });
+  const storeGuess = () => {
+    db.prepare("INSERT OR IGNORE INTO ArtistMetadata (mbid, name) VALUES ('ye', 'Ye')").run();
+    for (const table of ["TrackArtistCredits", "RecordingArtistCredits"]) {
+      db.prepare(`UPDATE ${table} SET credited_name = 'Ye', artist_id = (SELECT id FROM ArtistMetadata WHERE mbid = 'ye')`).run();
+    }
+    db.prepare("UPDATE Albums SET content_hash = substr(content_hash, 1, instr(content_hash, ':') - 1)").run();
+    db.prepare("UPDATE Tracks SET title = 'untouched'").run();
+  };
+  const sync = async (track: object) => {
+    fetchReturning(album(track));
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+    return ["TrackArtistCredits", "RecordingArtistCredits"].map((table) => (
+      db.prepare(`SELECT credited_name || join_phrase FROM ${table} ORDER BY ordinal`).pluck().all().join("")
+    ));
+  };
+  const full = [
+    { artistId: "artist-mbid", artistName: "Vic Mensa", creditedName: "Vic Mensa", joinPhrase: " feat. " },
+    { artistId: "ye", artistName: "Ye", creditedName: "Kanye West", joinPhrase: "" },
+  ];
+
+  assert.deepEqual(await sync({ ArtistId: lead.id }), ["Vic Mensa", "Vic Mensa"]);
+  storeGuess();
+  assert.deepEqual(await sync({ ArtistId: lead.id }), ["Vic Mensa", "Vic Mensa"]);
+  assert.deepEqual(await sync({ ArtistId: lead.id, ArtistCredits: full }), ["Vic Mensa feat. Kanye West", "Vic Mensa feat. Kanye West"]);
+  assert.deepEqual(await sync({ ArtistId: lead.id }), ["Vic Mensa feat. Kanye West", "Vic Mensa feat. Kanye West"]);
+  assert.equal(db.prepare("SELECT title FROM Tracks").pluck().get(), "untouched");
+});
+
 test("syncReleaseGroup re-hydrates missing releases even when the hash matches", async () => {
   const { db } = dbModule;
   resetCatalog();
@@ -561,10 +597,12 @@ test("syncReleaseGroup persists recording ISRCs when the catalog source supplies
   fetchReturning({
     ...DOOM_DAYS_PAYLOAD,
     title: "Doom Days (ISRC)",
+    artists: [{ id: "artist-mbid", artistname: "Bastille" }],
     Releases: [{
       ...DOOM_DAYS_PAYLOAD.Releases[0],
       Tracks: [{
         ...DOOM_DAYS_PAYLOAD.Releases[0].Tracks[0],
+        ArtistId: "artist-mbid",
         Isrcs: ["GBUM71902200", "USUM70809583"],
         IsVideo: true,
       }],
@@ -1221,7 +1259,7 @@ const POMPEII_ALBUM = {
   artists: [{ id: "7808accb-6395-4b25-858c-678bbb73896b", artistname: "Bastille", sortname: "Bastille" }],
   Releases: [{
     Id: "bad-blood-gb", Title: "Bad Blood", Status: "Official", Country: ["GB"], Label: [], Media: [], TrackCount: 1,
-    Tracks: [{ Id: "pompeii-track", RecordingId: "pompeii", TrackName: "Pompeii", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 214000 }],
+    Tracks: [{ Id: "pompeii-track", ArtistId: "7808accb-6395-4b25-858c-678bbb73896b", RecordingId: "pompeii", TrackName: "Pompeii", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 214000 }],
   }],
 };
 
