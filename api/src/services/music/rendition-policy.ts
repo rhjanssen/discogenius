@@ -54,14 +54,6 @@ export function explicitnessForAutomaticAcquisition(
   return fact === "explicit" ? "explicit" : "clean";
 }
 
-/** A provider's nullable flag as a fact, preserving "not told" as unknown. */
-export function providerExplicitnessFromFlag(
-  flag: boolean | number | null | undefined,
-): ProviderExplicitness {
-  if (flag == null) return "unknown";
-  return Number(flag) === 1 ? "explicit" : "clean";
-}
-
 /**
  * Rendition markers as MusicBrainz actually writes them.
  *

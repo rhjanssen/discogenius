@@ -32,13 +32,6 @@ export const NEUTRAL_AUDIO_QUALITY_RANK: Record<NeutralAudioQuality, number> = {
   "hires-lossless": 2,
 };
 
-export const NEUTRAL_VIDEO_QUALITY_RANK: Record<NeutralVideoQuality, number> = {
-  sd: 0,
-  hd: 1,
-  fhd: 2,
-  uhd: 3,
-};
-
 export interface NeutralQuality {
   /** Best stereo tier the offer supports, if any. */
   audio?: NeutralAudioQuality | null;
@@ -143,27 +136,6 @@ export function configuredVideoMaxHeight(setting?: string | null): number {
   }
 }
 
-/**
- * Pick the best available video tier that does not exceed the configured max.
- * `available` may be empty; returns null when nothing fits.
- */
-export function selectBestVideoQualityAtOrBelow(
-  available: Iterable<NeutralVideoQuality | null | undefined>,
-  max: NeutralVideoQuality,
-): NeutralVideoQuality | null {
-  let best: NeutralVideoQuality | null = null;
-  const maxRank = NEUTRAL_VIDEO_QUALITY_RANK[max];
-  for (const tier of available) {
-    if (!tier) continue;
-    const rank = NEUTRAL_VIDEO_QUALITY_RANK[tier];
-    if (rank > maxRank) continue;
-    if (!best || rank > NEUTRAL_VIDEO_QUALITY_RANK[best]) {
-      best = tier;
-    }
-  }
-  return best;
-}
-
 const SPATIAL_360_MARKERS = ["360", "SONY_360", "360RA"];
 const ATMOS_MARKERS = ["ATMOS", "DOLBY"];
 const HIRES_MARKERS = ["HIRES", "HI_RES", "MASTER", "MQA", "MAX"];
@@ -219,7 +191,3 @@ export function classifyNeutralQuality(rawTags: Iterable<string | null | undefin
   return { audio, spatial: Array.from(spatial) };
 }
 
-/** Whether a neutral quality descriptor includes any spatial format. */
-export function isNeutralSpatial(quality: NeutralQuality): boolean {
-  return Boolean(quality.spatial && quality.spatial.length > 0);
-}

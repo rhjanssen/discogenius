@@ -11,10 +11,12 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let metadataFilesModule: typeof import("./metadata-files.js");
+let lyricService: typeof import("../extras/lyrics/lyric-service.js");
 
 before(async () => {
     dbModule = await import("../../database.js");
     metadataFilesModule = await import("./metadata-files.js");
+    lyricService = await import("../extras/lyrics/lyric-service.js");
     dbModule.initDatabase();
 });
 
@@ -310,7 +312,7 @@ dbModule.db.prepare(`
     assert.equal(dbModule.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderAlbums'").get(), undefined);
     assert.equal(dbModule.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ProviderMedia'").get(), undefined);
 
-    const lyrics = await metadataFilesModule.getTrackLyrics("spatial-track");
+    const lyrics = await lyricService.getLyricsForProviderMedia("spatial-track");
     assert.equal(lyrics?.subtitles, "[00:01.00]plain lyric");
     assert.equal(lyrics?.matchType, "shared_from_related_recording");
 
@@ -354,7 +356,7 @@ test("lyrics fall back across providers for the same canonical recording", async
     };
 
     try {
-        const lyrics = await metadataFilesModule.getTrackLyrics("apple-track-300", "apple-music");
+        const lyrics = await lyricService.getLyricsForProviderMedia("apple-track-300", "apple-music");
         assert.equal(lyrics?.subtitles, "[00:03.00]Provider-neutral synced lyric");
         assert.equal(lyrics?.provider, "tidal");
         assert.equal(lyrics?.matchType, "shared_from_related_recording");
@@ -402,7 +404,7 @@ test("lyrics lookup scopes equal provider track IDs to the requested provider", 
         appleLyricsPath,
     );
 
-    const lyrics = await metadataFilesModule.getTrackLyrics("300", "apple-music");
+    const lyrics = await lyricService.getLyricsForProviderMedia("300", "apple-music");
     assert.equal(lyrics?.subtitles, "[00:02.00]apple provider lyric");
     assert.equal(lyrics?.provider, "apple-music");
 });
@@ -435,7 +437,7 @@ test("timestamp-free legacy lrc content is reused as plain lyrics", async () => 
         legacyPath,
     );
 
-    const lyrics = await metadataFilesModule.getTrackLyrics("300", "tidal");
+    const lyrics = await lyricService.getLyricsForProviderMedia("300", "tidal");
     assert.equal(lyrics?.text, "Plain lyric without timestamps");
     assert.equal(lyrics?.subtitles, "");
 });

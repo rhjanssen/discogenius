@@ -21,7 +21,6 @@ import {
   editionRendition,
   explicitnessForAutomaticAcquisition,
   planEligibleForEdition,
-  providerExplicitnessFromFlag,
 } from "./rendition-policy.js";
 
 type Plan = { planKey: string; explicitContent: "explicit" | "clean" | "unknown" };
@@ -94,11 +93,6 @@ test("a title labels the Edition only when the marker stands alone", () => {
 /* ── What an absent provider flag means ─────────────────────────────── */
 
 test("an unmarked track is a track the provider is not calling explicit", () => {
-  assert.equal(providerExplicitnessFromFlag(null), "unknown");
-  assert.equal(providerExplicitnessFromFlag(undefined), "unknown");
-  assert.equal(providerExplicitnessFromFlag(0), "clean");
-  assert.equal(providerExplicitnessFromFlag(1), "explicit");
-  assert.equal(providerExplicitnessFromFlag(true), "explicit");
 
   // The fact stays tri-state; only policy collapses it.
   assert.equal(explicitnessForAutomaticAcquisition("unknown"), "clean");

@@ -287,33 +287,6 @@ export function buildManagedArtistPredicate(alias: string = "metadata", options:
   return `(${clauses.join("\n       OR ")})`;
 }
 
-export function buildArtistCompletionPredicate(alias: string = "metadata"): string {
-  return `(
-    ${buildLibraryArtistMonitoredExistsSql(alias)}
-    OR ${alias}.mbid IN (
-      SELECT release_group.artist_mbid
-      FROM LibraryAlbums library_group
-      JOIN Albums release_group
-        ON release_group.id = library_group.release_group_id
-      WHERE library_group.locked = 1
-    )
-    OR ${alias}.id IN (
-      SELECT recording.artist_metadata_id
-      FROM Recordings recording
-      WHERE recording.is_video = 1
-        AND recording.artist_metadata_id IS NOT NULL
-        AND recording.id IN (
-          SELECT selected_video.video_recording_id
-          FROM LibraryVideos selected_video
-          JOIN Libraries selected_video_library
-            ON selected_video_library.id = selected_video.library_id
-           AND selected_video_library.enabled = 1
-          WHERE selected_video.selection_mode = 'manual'
-        )
-    )
-  )`;
-}
-
 export function isArtistLibraryMonitored(artistId: string, libraryIds?: number[]): boolean {
   const metadataId = resolveArtistMetadataId(artistId);
   if (metadataId == null) return false;

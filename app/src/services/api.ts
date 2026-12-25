@@ -917,10 +917,6 @@ class ApiClient {
     );
   }
 
-  async getAlbum<T = unknown>(albumId: string, options: RequestControlOptions = {}) {
-    return this.request<T>(`/v1/album/${albumId}`, options);
-  }
-
   async getAlbumPage(albumId: string, options: RequestControlOptions = {}): Promise<AlbumPageContract> {
     return this.request(`/v1/album/${albumId}/page`, options, parseAlbumPageContract);
   }

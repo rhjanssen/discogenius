@@ -9,26 +9,6 @@ export const TIDAL_SESSION_RESPONSE_FIXTURE = {
   countryCode: "NL",
 };
 
-export const TIDAL_V1_ALBUM_RESPONSE_FIXTURE = {
-  id: 19249031,
-  title: "Bad Blood",
-  duration: 2630,
-  numberOfTracks: 12,
-  numberOfVideos: 0,
-  numberOfVolumes: 1,
-  releaseDate: "2013-03-04",
-  upc: "00602537312733",
-  audioQuality: "LOSSLESS",
-  explicit: false,
-  artist: {
-    id: 4781900,
-    name: "Bastille",
-  },
-  mediaMetadata: {
-    tags: ["LOSSLESS"],
-  },
-};
-
 export const TIDAL_OPENAPI_ALBUMS_RESPONSE_FIXTURE = {
   data: [
     {

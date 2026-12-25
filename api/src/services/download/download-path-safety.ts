@@ -39,6 +39,3 @@ export function assertPathInsideRoot(root: string, candidate: string): string {
     return resolvedCandidate;
 }
 
-export function safeProviderMediaFilename(providerId: unknown, extension: string): string {
-    return `${assertSafeDownloadResourceId(providerId)}${extension}`;
-}

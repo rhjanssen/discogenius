@@ -340,7 +340,7 @@ from. Same reason `foreign_release_id` keeps its name.
 
 ## Import & M4A
 - M4A stores tags fine (iTunes atoms). Atmos MP4 durations come from
-  `probeMediaDuration()` (ffprobe) because `music-metadata` fails on them.
+  `probeAudioStreamMetrics()` (ffprobe) because `music-metadata` fails on them.
 - A track stays "unknown" when `music-metadata` fails and the filename-title
   fuzzy match to a provider/MB recording also fails.
 

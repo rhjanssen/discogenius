@@ -158,20 +158,6 @@ export function getSelectedArtworkSource(entityId: string | number, coverEntity:
   return readArtworkSource({ entityId, coverEntity, coverType: normalizeMediaCoverType(coverType) }, getMediaCoverFolder(entityId, coverEntity));
 }
 
-function cachedSourceMatches(
-  entityId: string | number,
-  coverEntity: MediaCoverEntity,
-  coverType: string,
-  sourceUrl: string,
-): boolean {
-  try {
-    const marker = getSelectedArtworkSource(entityId, coverEntity, coverType);
-    return marker?.url === sourceUrl && marker?.preference === configuredArtworkPreference();
-  } catch {
-    return false;
-  }
-}
-
 function looksLikeProviderArtworkUrl(url: unknown): boolean {
   const lower = String(url || "").trim().toLowerCase();
   if (!lower) return false;
@@ -196,181 +182,12 @@ function looksLikeProviderArtworkUrl(url: unknown): boolean {
   );
 }
 
-function hasStoredCanonicalArtwork(
-  entityId: string | number,
-  coverEntity: "Album" | "Artist",
-  coverType: string,
-): boolean {
-  try {
-    const row = coverEntity === "Album"
-      ? db.prepare("SELECT images FROM Albums WHERE mbid = ?").get(String(entityId)) as { images?: string | null } | undefined
-      : db.prepare("SELECT images FROM ArtistMetadata WHERE mbid = ?").get(String(entityId)) as { images?: string | null } | undefined;
-    if (!row?.images) return false;
-    const images = JSON.parse(row.images);
-    if (!Array.isArray(images)) return false;
-    const acceptedTypes = new Set(canonicalArtworkCoverTypes(coverEntity, coverType));
-    return images.some((image) => {
-      if (!image || typeof image !== "object") return false;
-      if (isProviderFallbackImage(image as Record<string, any>)) return false;
-      return acceptedTypes.has(imageCoverType(image as ServarrMetadataImage))
-        && Boolean(imageUrl(image as ServarrMetadataImage));
-    });
-  } catch {
-    return false;
-  }
-}
-
-function storedProviderArtworkSource(
-  entityId: string | number,
-  coverEntity: "Album" | "Artist",
-  coverType: string,
-): string | null {
-  try {
-    const row = coverEntity === "Album"
-      ? db.prepare("SELECT images FROM Albums WHERE mbid = ?").get(String(entityId)) as { images?: string | null } | undefined
-      : db.prepare("SELECT images FROM ArtistMetadata WHERE mbid = ?").get(String(entityId)) as { images?: string | null } | undefined;
-    const images = row?.images ? JSON.parse(row.images) : [];
-    if (!Array.isArray(images)) return null;
-    for (const acceptedType of canonicalArtworkCoverTypes(coverEntity, coverType)) {
-      const match = images.find((image) => (
-        image
-        && typeof image === "object"
-        && isProviderFallbackImage(image as Record<string, any>)
-        && imageCoverType(image as ServarrMetadataImage) === acceptedType
-        && imageUrl(image as ServarrMetadataImage)
-      ));
-      if (match) {
-        return imageUrl(match as ServarrMetadataImage);
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function storedCanonicalArtworkSource(
-  entityId: string | number,
-  coverEntity: "Album" | "Artist",
-  coverType: string,
-): string | null {
-  try {
-    const row = coverEntity === "Album"
-      ? db.prepare("SELECT images FROM Albums WHERE mbid = ?").get(String(entityId)) as { images?: string | null } | undefined
-      : db.prepare("SELECT images FROM ArtistMetadata WHERE mbid = ?").get(String(entityId)) as { images?: string | null } | undefined;
-    const images = row?.images ? JSON.parse(row.images) : [];
-    if (!Array.isArray(images)) return null;
-    for (const acceptedType of canonicalArtworkCoverTypes(coverEntity, coverType)) {
-      const match = images.find((image) => (
-        image
-        && typeof image === "object"
-        && !isProviderFallbackImage(image as Record<string, any>)
-        && imageCoverType(image as ServarrMetadataImage) === acceptedType
-        && imageUrl(image as ServarrMetadataImage)
-      ));
-      if (match) {
-        return imageUrl(match as ServarrMetadataImage);
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Cache is "current" when the preference marker matches. Provider-fulfilled
- * files under a canonical preference are treated as stale once Servarr/CAA
- * imagery exists in the catalog, so the next refresh worker re-resolves instead
- * of locking the fallback in forever.
- */
-export function isArtworkPreferenceCacheCurrent(
-  entityId: string | number,
-  coverEntity: "Album" | "Artist",
-  coverType: string,
-): boolean {
-  try {
-    const marker = getSelectedArtworkSource(entityId, coverEntity, coverType);
-    const preference = configuredArtworkPreference();
-    if (marker?.preference !== preference) return false;
-
-    const fulfilledByProvider = marker?.fulfilledBy === "provider"
-      || (marker?.fulfilledBy == null && looksLikeProviderArtworkUrl(marker?.url));
-    const canonicalSource = storedCanonicalArtworkSource(entityId, coverEntity, coverType);
-    const normalizedCanonicalSource = normalizeArtworkUrl(canonicalSource);
-    const normalizedProviderSource = preference === "provider" && fulfilledByProvider
-      ? normalizeArtworkUrl(
-        directProviderArtworkSourceFromCandidates(
-          coverEntity === "Album"
-            ? loadAlbumProviderArtworkCandidates(String(entityId))
-            : loadArtistProviderArtworkCandidates(String(entityId)),
-          coverEntity === "Album" ? "album" : "artist",
-        ) || storedProviderArtworkSource(entityId, coverEntity, coverType),
-      )
-      : null;
-    if (
-      !fulfilledByProvider
-      && normalizedCanonicalSource
-      && normalizeArtworkUrl(marker?.url) !== normalizedCanonicalSource
-    ) {
-      return false;
-    }
-    if (
-      preference === "canonical"
-      && fulfilledByProvider
-      && hasStoredCanonicalArtwork(entityId, coverEntity, coverType)
-    ) {
-      return false;
-    }
-    if (
-      preference === "provider"
-      && fulfilledByProvider
-      && normalizedProviderSource
-      && normalizeArtworkUrl(marker?.url) !== normalizedProviderSource
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function getMediaCoverPath(entityId: string | number, coverEntity: MediaCoverEntity, coverType: string, extension: string, height?: number | null): string {
   return path.join(getMediaCoverFolder(entityId, coverEntity), filenameForCover(coverType, extension, height));
 }
 
 export function getMediaCoverUrl(entityId: string | number, coverEntity: MediaCoverEntity, coverType: string, extension: string, height?: number | null): string {
   return `${mediaCoverUrlFolder(entityId, coverEntity)}/${filenameForCover(coverType, extension, height)}`;
-}
-
-/**
- * True when local bytes exist and their source marker matches the source that
- * the catalog/provider currently advertises. This is intended for refresh
- * workers; UI response mapping must remain filesystem-free.
- */
-export function isMediaCoverSourceCacheCurrent(
-  entityId: string | number | null | undefined,
-  coverEntity: MediaCoverEntity,
-  coverType: string,
-  sourceUrl: string | null | undefined,
-): boolean {
-  const normalizedSource = normalizeArtworkUrl(sourceUrl);
-  if (
-    entityId == null
-    || String(entityId).trim() === ""
-    || !normalizedSource
-    || !existingMediaCover(entityId, coverEntity, coverType)
-  ) {
-    return false;
-  }
-  const source = getSelectedArtworkSource(entityId, coverEntity, coverType);
-  if (!source || !cachedSourceMatches(entityId, coverEntity, coverType, normalizedSource)) return false;
-  return hasCurrentArtworkProxies(
-    { entityId: String(entityId), coverEntity, coverType: normalizeMediaCoverType(coverType) },
-    getMediaCoverFolder(entityId, coverEntity), source,
-    coverEntity === "Video" ? MEDIA_COVER_VIDEO_HEIGHTS : MEDIA_COVER_DEFAULT_HEIGHTS,
-  );
 }
 
 function existingMediaCover(entityId: string | number | null | undefined, coverEntity: MediaCoverEntity, coverType: string): { path: string; url: string } | null {
@@ -645,28 +462,6 @@ export function prepareResizedMediaCovers(
   return derivatives;
 }
 
-/**
- * Return a JPEG buffer of `sourcePath` scaled so its height is at most
- * `maxHeight`, or null when the source is already within the cap (embed it
- * as-is) or cannot be decoded. Pure-JS (no native deps); used to cap embedded
- * cover art at a sane size without a network round trip.
- */
-export function renderCappedCoverBuffer(sourcePath: string, maxHeight: number): Buffer | null {
-  try {
-    const buffer = fs.readFileSync(sourcePath);
-    const extension = path.extname(sourcePath) || ".jpg";
-    const decoded = decodeImage(buffer, extension);
-    if (!decoded || decoded.height <= maxHeight) {
-      return null;
-    }
-    const [derivative] = prepareResizedMediaCovers(buffer, extension, [maxHeight]);
-    return derivative ? derivative.buffer : null;
-  } catch (error) {
-    console.warn("[MediaCoverService] Failed to render capped cover:", (error as Error).message);
-    return null;
-  }
-}
-
 export function getCoverArtArchiveReleaseGroupUrl(releaseGroupMbid: string | null | undefined): string | null {
   const mbid = String(releaseGroupMbid || "").trim();
   return mbid ? `https://coverartarchive.org/release-group/${mbid}/front` : null;
@@ -749,50 +544,6 @@ async function cacheMediaCover(options: CachedMediaCoverOptions): Promise<string
     return null;
   }
 }
-export function getMediaCoverFilePathFromUrl(value: unknown): string | null {
-  const text = String(value || "").trim();
-  if (!text.startsWith("/media-cover/")) {
-    return null;
-  }
-
-  const pathname = text.split(/[?#]/, 1)[0];
-  let parts: string[];
-  try {
-    parts = pathname.split("/").map((part) => decodeURIComponent(part));
-  } catch {
-    return null;
-  }
-  if (parts.length < 4) {
-    return null;
-  }
-
-  if (parts[2] === "Albums" && parts.length >= 5) {
-    const albumId = normalizeMediaCoverEntityId(parts[3]);
-    return albumId
-      ? resolveMediaCoverFilePath(resolveWithinMediaCoverRoot("Albums", albumId), parts[4])
-      : null;
-  }
-
-  if (parts[2] === "AlbumEditions" && parts.length >= 5) {
-    const editionId = normalizeMediaCoverEntityId(parts[3]);
-    return editionId
-      ? resolveMediaCoverFilePath(resolveWithinMediaCoverRoot("AlbumEditions", editionId), parts[4])
-      : null;
-  }
-
-  if (parts[2] === "Videos" && parts.length >= 5) {
-    const videoId = normalizeMediaCoverEntityId(parts[3]);
-    return videoId
-      ? resolveMediaCoverFilePath(resolveWithinMediaCoverRoot("Videos", videoId), parts[4])
-      : null;
-  }
-
-  const artistId = normalizeMediaCoverEntityId(parts[2]);
-  return artistId
-    ? resolveMediaCoverFilePath(resolveWithinMediaCoverRoot(artistId), parts[3])
-    : null;
-}
-
 /** Resolve the canonical scope encoded by a local display URL. The filename
  * identifies a role, never a promise that the file is a full-resolution master. */
 export function mediaCoverIdentityFromLocalUrl(value: unknown): {
@@ -812,79 +563,6 @@ export function mediaCoverIdentityFromLocalUrl(value: unknown): {
   if (!entityId || !/^[a-z0-9_-]+\.(jpg|jpeg|png|webp|gif)$/i.test(filename)) return null;
   const coverTypes = filename.replace(/\.[^.]+$/, "").replace(/-\d+$/, "").toLowerCase();
   return coverTypes ? { entityId, coverEntity, coverTypes } : null;
-}
-
-/** Durable selected origin, independent of disposable display files. */
-export function getCachedMediaCoverSourceUrlFromLocalUrl(value: unknown): string | null {
-  const identity = mediaCoverIdentityFromLocalUrl(value);
-  if (!identity) return null;
-  try { return normalizeArtworkUrl(getSelectedArtworkSource(identity.entityId, identity.coverEntity, identity.coverTypes)?.url); }
-  catch { return null; }
-}
-
-export function resolveMediaCoverFilePath(folder: string, filename: string): string | null {
-  const safeFilename = path.basename(String(filename || ""));
-  if (!safeFilename || safeFilename !== filename) {
-    return null;
-  }
-
-  const requested = path.join(folder, safeFilename);
-  const resizedMatch = safeFilename.match(/^(.+)-\d+\.[a-z0-9]+$/i);
-  try {
-    const stats = fs.statSync(requested);
-    if (stats.isFile() && stats.size > 0) {
-      if (resizedMatch) {
-        for (const extension of [".jpg", ".jpeg", ".png", ".webp", ".gif"]) {
-          const original = path.join(folder, `${resizedMatch[1]}${extension}`);
-          try {
-            const originalStats = fs.statSync(original);
-            if (originalStats.isFile() && originalStats.size > 0 && originalStats.size <= stats.size) {
-              return original;
-            }
-          } catch {
-            // try next original extension
-          }
-        }
-      }
-      return requested;
-    }
-  } catch {
-    // Try falling back from cover-250.jpg to cover.* as in route does.
-  }
-
-  if (!resizedMatch) {
-    // Stable aliases (`poster.jpg`, `cover.jpg`) have no plain file on disk —
-    // UI cache keeps only height derivatives. Resolve to the largest available.
-    const coverType = safeFilename.replace(/\.[a-z0-9]+$/i, "");
-    if (coverType) {
-      for (const height of MEDIA_COVER_DEFAULT_HEIGHTS) {
-        const resized = path.join(folder, `${coverType}-${height}.jpg`);
-        try {
-          const stats = fs.statSync(resized);
-          if (stats.isFile() && stats.size > 0) {
-            return resized;
-          }
-        } catch {
-          // try next height
-        }
-      }
-    }
-    return null;
-  }
-
-  for (const extension of [".jpg", ".jpeg", ".png", ".webp", ".gif"]) {
-    const fallback = path.join(folder, `${resizedMatch[1]}${extension}`);
-    try {
-      const stats = fs.statSync(fallback);
-      if (stats.isFile() && stats.size > 0) {
-        return fallback;
-      }
-    } catch {
-      // try next extension
-    }
-  }
-
-  return null;
 }
 
 function getSafeMediaCoverFilename(url: string): string {
@@ -1087,25 +765,6 @@ export function artworkSourceRevision(sourceUrl: string | null | undefined): str
   return normalizedSource
     ? crypto.createHash("sha256").update(normalizedSource).digest("hex").slice(0, 16)
     : null;
-}
-
-export function isMediaCoverRevisionCacheCurrent(
-  entityId: string | number | null | undefined,
-  coverEntity: MediaCoverEntity,
-  coverType: string,
-  requestedRevision: string | null | undefined,
-): boolean {
-  const revision = String(requestedRevision || "").trim().toLowerCase();
-  const normalizedEntityId = normalizeMediaCoverEntityId(entityId);
-  if (!normalizedEntityId || !/^[a-f0-9]{16}$/.test(revision)) {
-    return false;
-  }
-  try {
-    const marker = getSelectedArtworkSource(normalizedEntityId, coverEntity, coverType);
-    return artworkSourceRevision(marker?.url) === revision;
-  } catch {
-    return false;
-  }
 }
 
 function withArtworkPreference(

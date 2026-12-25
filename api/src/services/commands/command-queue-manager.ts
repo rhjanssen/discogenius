@@ -2050,14 +2050,6 @@ ${orderBy}
         appEvents.emit(AppEvent.QUEUE_CLEARED);
     }
 
-    static cleanCommands(typePattern: string = '%') {
-        db.prepare(`
-            DELETE FROM commands
-            WHERE name LIKE ? AND status IN ('completed', 'failed', 'cancelled')
-        `).run(typePattern);
-        appEvents.emit(AppEvent.QUEUE_CLEARED);
-    }
-
     static clearFinishedByTypes(types: string[], beforeCommandId?: number) {
         if (types.length === 0) {
             return;

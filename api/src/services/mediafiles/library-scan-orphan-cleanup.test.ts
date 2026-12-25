@@ -614,7 +614,7 @@ test("orphan removal invalidates the cached album download status (provider-link
   markedByEarlierScan();
 
   // Prime the album-stats cache: one of two tracks present.
-  const primed = downloadState.getAlbumDownloadStats("release-group-1");
+  const primed = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(primed.downloadedTracks, 1);
 
   await DiskScanService.scan({
@@ -628,7 +628,7 @@ test("orphan removal invalidates the cached album download status (provider-link
 
   // Without invalidation this returns the stale cached "1"; the fix must flip it
   // to 0 with NO manual invalidateAllDownloadState() call.
-  const afterScan = downloadState.getAlbumDownloadStats("release-group-1");
+  const afterScan = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(afterScan.downloadedTracks, 0);
 });
 
@@ -638,7 +638,7 @@ test("orphan removal invalidates status for a provider-free canonical-only row",
   insertMissingTrackFile("track-1", "recording-1", "track-one.flac", null);
   markedByEarlierScan();
 
-  const primed = downloadState.getAlbumDownloadStats("release-group-1");
+  const primed = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(primed.downloadedTracks, 1);
 
   await DiskScanService.scan({
@@ -649,7 +649,7 @@ test("orphan removal invalidates status for a provider-free canonical-only row",
 
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, 0);
 
-  const afterScan = downloadState.getAlbumDownloadStats("release-group-1");
+  const afterScan = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(afterScan.downloadedTracks, 0);
 });
 
