@@ -6,6 +6,7 @@ import { queueUpdateLibraryMetadata } from "../scheduler.js";
 import { CommandQueueManager } from "../command-queue-manager.js";
 import { CommandTrigger } from "../command-trigger.js";
 import { refreshListenerCounts } from "../../metadata/listener-count-service.js";
+import { dropImitatingReleases } from "../../music/matcher-replay-service.js";
 import { syncFollowedPlaylists } from "../../music/playlist-service.js";
 import type {CommandModel} from "../command-model.js";
 import type { CommandHandler } from "./handler-context.js";
@@ -29,6 +30,7 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
         description: 'Running housekeeping',
     });
     await refreshListenerCounts();
+    await dropImitatingReleases();
     await syncFollowedPlaylists();
     const isCancelled = () => CommandQueueManager.stopRequested(job.id);
     const summary = await runRuntimeMaintenance({

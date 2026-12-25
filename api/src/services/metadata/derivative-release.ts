@@ -74,10 +74,10 @@ function sameArtistName(left: string, right: string): boolean {
 /**
  * Whether none of the artists a service names is on this album, by the credits
  * of the album and of its recordings: a composer's album names its performers
- * there. Naming the composer next to other performers is another performance.
- * MusicBrainz credits a classical album to "composer; performers" and its
- * recordings to the performers alone. False when either side leaves its artists out, and for SoundCloud, which names
- * the account that uploaded it.
+ * there. MusicBrainz credits a classical album to "composer; performers" and its
+ * recordings to the performers alone, so naming the composer next to other
+ * performers is another performance. False when either side leaves its artists
+ * out, and for SoundCloud, which names the account that uploaded it.
  */
 export function isByAnotherArtist(
   db: Database.Database,

@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [2.49.0] - 2026-12-25
 
 ### Added
 
@@ -19,7 +19,9 @@ All notable changes to this project are documented in this file.
 - Top Tracks and sorting songs by popularity used old numbers of several services on different scales, which put a remix
   of "Pompeii" above "Pompeii". Songs now go by their number of listeners on ListenBrainz, as artists and albums already
   did, and are asked for at each refresh of the artist.
-- A classical album by other performers could stand in for yours when the service names the composer too.
+- A classical album by other performers could stand in for yours when the service names the composer too. Matches with
+  music by somebody else are now looked for every day instead of once after an update.
+- Searching the songs of a large library read every match from the disk to put them in order.
 - A pause you chose yourself no longer shows as a warning on the status page.
 
 ## [2.48.0] - 2026-12-25
