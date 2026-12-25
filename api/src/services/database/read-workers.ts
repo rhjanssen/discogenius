@@ -73,6 +73,32 @@ function dispatch(name: ReadName, args: unknown[]): Promise<unknown> {
   return long ? answer.finally(() => worker.thread.terminate()) : answer;
 }
 
+const running = new Map<string, { answer: Promise<unknown>; next?: Promise<unknown> }>();
+
+/**
+ * The same question at most twice: one that is being answered, and one that
+ * waits to see what changed since. Every open page asks again on each change
+ * and after a timeout, and on a busy disk those questions used to pile up
+ * until no page got an answer.
+ */
+function dispatchOnce(name: ReadName, args: unknown[]): Promise<unknown> {
+  const key = JSON.stringify([name, args]);
+  const current = running.get(key);
+  if (current) {
+    const again = () => start();
+    return current.next ??= current.answer.then(again, again);
+  }
+  return start();
+
+  function start(): Promise<unknown> {
+    const entry: { answer: Promise<unknown>; next?: Promise<unknown> } = { answer: dispatch(name, args) };
+    running.set(key, entry);
+    const finish = () => { if (!entry.next) running.delete(key); };
+    entry.answer.then(finish, finish);
+    return entry.answer;
+  }
+}
+
 /** Runs one of READ_QUERIES off this thread, or in place when no server started the workers (tests, scripts). */
 export async function runRead<Name extends ReadName>(
   name: Name,
@@ -82,7 +108,7 @@ export async function runRead<Name extends ReadName>(
     const { READ_QUERIES } = await import("./read-queries.js");
     return (READ_QUERIES[name] as (...values: unknown[]) => any)(...args);
   }
-  return dispatch(name, args) as Promise<Awaited<ReturnType<ReadQueries[Name]>>>;
+  return dispatchOnce(name, args) as Promise<Awaited<ReturnType<ReadQueries[Name]>>>;
 }
 
 export function startReadWorkers(): void {

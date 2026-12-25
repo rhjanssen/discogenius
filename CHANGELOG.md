@@ -18,9 +18,12 @@ All notable changes to this project are documented in this file.
 - Discover, and one playlist of Discogenius, open without making all other lists first. The menu no longer waits for the
   health check either. On a busy hard disk both took up to a minute.
 - Counting the tracks you have of the albums on a page reads half as much of the disk.
+- Albums and tracks are read in smaller steps, and the next step starts sooner while you scroll.
 
 ### Fixed
 
+- An open page no longer blocks the others on a busy server. It asked again at every change before the last answer was
+  there; those questions piled up, and with Tasks open an album list could take a minute.
 - Accent colours made from artwork are readable. In dark mode the progress of the player and other filled controls were
   nearly as dark as the page, and dark covers gave a grey accent instead of their own colour.
 - The text on a cover while its album is downloading was black on dark in dark mode.
