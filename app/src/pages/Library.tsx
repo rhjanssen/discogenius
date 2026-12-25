@@ -77,6 +77,7 @@ import {
   LibraryArtistsSelectionBar,
   useLibraryArtistColumns,
 } from "@/pages/library/LibraryArtistsTab";
+import { ScanLibraryButton } from "@/pages/library/LibraryTaskItems";
 import { LibraryToolbar } from "@/pages/library/LibraryToolbar";
 import type { LibraryTabKey } from "@/pages/library/libraryTabs";
 import { useLibraryFileMaintenance } from "@/pages/library/LibraryFileTools";
@@ -821,6 +822,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       >
         {importProvider ? "Import artists" : "Connect a service"}
       </Button>
+      <ScanLibraryButton />
     </>
   );
 
@@ -1195,7 +1197,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         <h1 className="visually-hidden">Library</h1>
         <EmptyState
           title="Your library is empty"
-          description="Search MusicBrainz for an artist to add, or import the artists you follow on a connected service."
+          description="Search for an artist to add, import the artists you follow on a connected service, or scan the music you already have."
           icon={<MusicNote224 />}
           minHeight="320px"
           actions={renderEmptyLibraryAction()}

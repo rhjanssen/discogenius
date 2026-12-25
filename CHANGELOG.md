@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [2.42.1] - Unreleased
 
+### Added
+
+- An empty library offers to scan the music folder, for who has music already.
+
 ### Changed
 
 - Refreshing an artist does nothing for what did not change. Every stored album of every service was written again and
