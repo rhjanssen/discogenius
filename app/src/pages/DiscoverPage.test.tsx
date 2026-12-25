@@ -23,10 +23,10 @@ const popularTracks: PlaylistDetailContract = {
   })),
 };
 
-function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContract, similar: SimilarArtistContract[] = [], shelves: { followed?: PlaylistContract[]; forYou?: PlaylistContract[]; unavailable?: string[] } = {}) {
+function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContract, similar: SimilarArtistContract[] | Promise<SimilarArtistContract[]> = [], shelves: { followed?: PlaylistContract[]; forYou?: PlaylistContract[]; unavailable?: string[] } = {}) {
   vi.spyOn(api, "getFollowedReleases").mockResolvedValue({ recent, upcoming: [] });
   vi.spyOn(api, "getPopularMusic").mockResolvedValue(popular);
-  vi.spyOn(api, "getSimilarArtists").mockResolvedValue({ artists: similar });
+  vi.spyOn(api, "getSimilarArtists").mockImplementation(async () => ({ artists: await similar }));
   vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue(shelves.followed ?? []);
   vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({ shelves: shelves.forYou ? [{ kind: "for-you", playlists: shelves.forYou }] : [], unavailable: shelves.unavailable ?? [] });
   vi.spyOn(api, "getPlaylist").mockResolvedValue(popularTracks);
@@ -48,10 +48,10 @@ it("adds an album or an artist only when you ask for it", async () => {
   }, [{ mbid: "c", name: "The Doors", followed: false, similarTo: ["Lynyrd Skynyrd", "Queen"] }]);
 
   const popular = await screen.findByRole("region", { name: "Popular albums" });
-  expect(within(popular).getByRole("link", { name: /Album 2/ })).toHaveAttribute("href", "/album/2");
+  expect(await within(popular).findByRole("link", { name: /Album 2/ })).toHaveAttribute("href", "/album/2");
   expect(monitorAlbum).not.toHaveBeenCalled();
   const recent = screen.getByRole("region", { name: "New from your artists" });
-  fireEvent.click(within(recent).getByRole("button", { name: /monitor/i }));
+  fireEvent.click(await within(recent).findByRole("button", { name: /monitor/i }));
   await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("1", { allLibraries: true }, true));
   fireEvent.click(within(popular).getByRole("button", { name: "Monitor Album 2" }));
   await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("2", { allLibraries: true }, true));
@@ -63,7 +63,7 @@ it("adds an album or an artist only when you ask for it", async () => {
   await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("a", expect.anything(), "Bakermat"));
 
   const suggested = await screen.findByRole("region", { name: "Artists you may like" });
-  expect(within(suggested).getByText("Like Lynyrd Skynyrd and Queen")).toBeInTheDocument();
+  expect(await within(suggested).findByText("Like Lynyrd Skynyrd and Queen")).toBeInTheDocument();
   fireEvent.click(within(suggested).getByRole("button", { name: "Monitor The Doors" }));
   await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("c", expect.anything(), "The Doors"));
 });
@@ -73,9 +73,9 @@ it("shows the playlists of every service together, and says which service did no
     followed: [{ ...mix, listId: "2", title: "Followed list", trackCount: 1 }], forYou: [mix], unavailable: ["Deezer"],
   });
   const following = await screen.findByRole("region", { name: "Playlists you follow" });
-  expect(within(following).getByText("TIDAL · 1 track")).toBeInTheDocument();
+  expect(await within(following).findByText("TIDAL · 1 track")).toBeInTheDocument();
   const forYou = await screen.findByRole("region", { name: "Made for you" });
-  expect(within(forYou).getByRole("link", { name: /My mix/ })).toHaveAttribute("href", "/playlists/tidal/mix/mix%3Aa%2Fb");
+  expect(await within(forYou).findByRole("link", { name: /My mix/ })).toHaveAttribute("href", "/playlists/tidal/mix/mix%3Aa%2Fb");
   expect(screen.getByText(/Deezer did not answer/)).toBeInTheDocument();
   expect(api.getPlaylist, "popular tracks come from ListenBrainz, which is switched off").not.toHaveBeenCalled();
 });
@@ -84,7 +84,7 @@ it("shows the first popular tracks, where you can monitor the artist", async () 
   const monitorArtist = vi.spyOn(api, "monitorArtist").mockResolvedValue(undefined);
   renderPage([], { enabled: true, freshReleases: [], albums: [], artists: [] });
   const popular = await screen.findByRole("region", { name: "Popular tracks" });
-  expect(within(popular).getByText("Song 10")).toBeInTheDocument();
+  expect(await within(popular).findByText("Song 10")).toBeInTheDocument();
   expect(within(popular).queryByText("Song 11")).toBeNull();
   fireEvent.click(within(popular).getByRole("button", { name: "Monitor Artist 2" }));
   await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith("artist-2", expect.anything(), "Artist 2"));
@@ -107,4 +107,15 @@ it("says why it is empty and tries again when you ask", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(api.getPopularMusic).toHaveBeenCalledTimes(2));
   expect(screen.getByText(/ListenBrainz could not be reached/)).toBeInTheDocument();
+});
+
+it("keeps the place of a list that is still loading, and gives it up when nothing comes", async () => {
+  let answer: (value: SimilarArtistContract[]) => void = () => {};
+  renderPage([album("1")], { enabled: false, freshReleases: null, albums: null, artists: null }, new Promise((resolve) => { answer = resolve; }));
+  await screen.findByRole("link", { name: /Album 1/ });
+  const suggested = screen.getByRole("region", { name: "Artists you may like" });
+  expect(within(suggested).getByLabelText("Loading cards")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Popular albums" }), "ListenBrainz is switched off").toBeNull();
+  answer([]);
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Artists you may like" })).toBeNull());
 });

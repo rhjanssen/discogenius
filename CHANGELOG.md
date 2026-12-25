@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- The Discover page jumped each time a list came in. Every list now keeps its place while it loads.
+
 ## [2.46.0] - 2026-12-25
 
 ### Changed
