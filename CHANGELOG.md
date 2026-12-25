@@ -15,6 +15,12 @@ All notable changes to this project are documented in this file.
   tags and previews waited, and looking albums up by barcode was skipped until the next refresh. Only searches wait now.
 - When Apple Music does not answer, Discover keeps its last known playlists instead of leaving them out for ten minutes.
 - An empty music file that a scan removed stayed in the list of unmapped files.
+- One track that Deezer does not deliver in your country no longer fails an album that is downloaded track by track.
+  The other tracks are kept, and the missing one is looked for elsewhere.
+- An album that is downloaded track by track goes on where it stopped after a pause or a restart. It started over, and
+  one track that by then came from another source made the import of the whole album fail.
+- YouTube Music has surround sound for some songs. Discogenius took that as the best quality, and then refused the whole
+  album because it is not stereo. It now takes the best stereo sound.
 
 ## [2.41.0] - 2026-12-25
 

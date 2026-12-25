@@ -310,14 +310,14 @@ export function classifyStreamripOutput(output: string): StreamripClassifiedErro
 /**
  * Streamrip's own words for "Deezer will not deliver this resource": API error
  * 800 (DataException, "no data") for a delisted release, a per-track
- * NonStreamableError from get_downloadable, or our bridge's missing media URL.
+ * NonStreamableError: logged for a track of an album, a traceback for a single one.
  * WrongLicense ("not available with your subscription") is the account tier,
  * not this resource, and stays an ordinary failure.
  */
 const DEEZER_CONTENT_UNAVAILABLE = [
   /\bDataException\b/u,
   /\berror getting downloadable data for track\b/iu,
-  /\bno media URL for this track\b/iu,
+  /\bNonStreamableError: /u,
 ];
 const DEEZER_ACCOUNT_LIMIT = /\bwith your subscription\b/iu;
 

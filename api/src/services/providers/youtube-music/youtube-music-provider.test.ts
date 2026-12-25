@@ -670,7 +670,7 @@ test("yt-dlp arguments use provider-ID filenames and select audio/video formats 
   // does not decide which, so forcing Opus decoded AAC and re-encoded it — a
   // second lossy generation that could only lose signal.
   assert.equal(audioArgs[audioArgs.indexOf("--audio-format") + 1], "best");
-  assert.equal(audioArgs[audioArgs.indexOf("--format") + 1], "bestaudio/best");
+  assert.equal(audioArgs[audioArgs.indexOf("--format") + 1], "bestaudio[audio_channels<=?2]/best[audio_channels<=?2]");
   assert.ok(!audioArgs.includes("--audio-quality"), "no re-encode quality to set");
   assert.ok(audioArgs.includes("--force-ipv4"));
   assert.equal(
@@ -714,10 +714,10 @@ test("a video comes in the preferred codec, after its resolution", () => {
 });
 
 test("yt-dlp Low format selector caps bitrate instead of taking Premium bestaudio", () => {
-  assert.equal(ytDlpLossyAudioFormat("low"), "bestaudio[abr<=160]/bestaudio[tbr<=160]/bestaudio");
-  assert.equal(ytDlpLossyAudioFormat("normal"), "bestaudio/best");
-  assert.equal(ytDlpLossyAudioFormat("high"), "bestaudio/best");
-  assert.equal(ytDlpLossyAudioFormat("max"), "bestaudio/best");
+  assert.equal(ytDlpLossyAudioFormat("low"), "bestaudio[abr<=160][audio_channels<=?2]/bestaudio[tbr<=160][audio_channels<=?2]/bestaudio[audio_channels<=?2]");
+  assert.equal(ytDlpLossyAudioFormat("normal"), "bestaudio[audio_channels<=?2]/best[audio_channels<=?2]");
+  assert.equal(ytDlpLossyAudioFormat("high"), "bestaudio[audio_channels<=?2]/best[audio_channels<=?2]");
+  assert.equal(ytDlpLossyAudioFormat("max"), "bestaudio[audio_channels<=?2]/best[audio_channels<=?2]");
 });
 
 test("yt-dlp album acquisition downloads exact selected tracks instead of a redirected album playlist", () => {

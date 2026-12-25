@@ -8,6 +8,7 @@ import test from "node:test";
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-timeout-test-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.timeout.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
+process.env.MUSIC_PATH = path.join(tempDir, "music");
 process.env.DISCOGENIUS_DOWNLOAD_SAME_OFFER_ATTEMPTS = "3";
 process.env.DISCOGENIUS_DOWNLOAD_SAME_OFFER_BACKOFF_MS = "0";
 

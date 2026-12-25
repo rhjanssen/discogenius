@@ -3222,6 +3222,11 @@ export class DownloadProcessor {
             offers.length,
         );
 
+        const finishedOffers = this.keepFinishedTracks(downloadPath, new Set(offers.map((offer) => offer.providerTrackId)));
+        for (const offer of offers) {
+            const trackIndex = finishedOffers.has(offer.providerTrackId) ? resolveDownloadTrackOfferIndex(tracks, offer) : -1;
+            if (trackIndex >= 0) tracks[trackIndex] = { ...tracks[trackIndex], status: "completed" };
+        }
         const unavailableOffers = new Map<string, string>();
         const failedOffers = new Map<string, string>();
         let firstFailedError: unknown = null;
@@ -3287,6 +3292,7 @@ export class DownloadProcessor {
                     subphaseTick: true,
                     tracks,
                 });
+                if (finishedOffers.has(offers[index].providerTrackId)) continue;
                 let offer = { ...offers[index] };
                 const tried = new Set<string>();
                 const ranked = listRankedTrackOffers({
@@ -3369,7 +3375,7 @@ export class DownloadProcessor {
                 }
 
                 let offer = { ...offers[offerIndex] };
-                if (unavailableOffers.has(offer.providerTrackId) || failedOffers.has(offer.providerTrackId)) {
+                if ([finishedOffers, unavailableOffers, failedOffers].some((offersDone) => offersDone.has(offer.providerTrackId))) {
                     continue;
                 }
                 const primaryOfferProvider = offer.provider || defaultProvider;
@@ -3680,6 +3686,18 @@ export class DownloadProcessor {
         } finally {
             clearInterval(checkCancelInterval);
         }
+    }
+
+    /** What an interrupted run finished. The rest goes: a half track, or one that has another source by now. */
+    private keepFinishedTracks(albumDownloadPath: string, wanted: ReadonlySet<string>): Set<string> {
+        const finished = new Set<string>();
+        for (const entry of fs.readdirSync(albumDownloadPath, { withFileTypes: true })) {
+            const { name, ext } = path.parse(entry.name);
+            if (entry.isFile() && !this.isAudioExtension(ext)) continue;
+            if (entry.isFile() && wanted.has(name)) finished.add(name);
+            else fs.rmSync(path.join(albumDownloadPath, entry.name), { recursive: true, force: true });
+        }
+        return finished;
     }
 
     private flattenTrackOfferWorkspace(
