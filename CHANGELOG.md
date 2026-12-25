@@ -16,7 +16,7 @@ All notable changes to this project are documented in this file.
 
 - An album by another artist with the same title no longer stands in for the real one: covers without "karaoke" or
   "tribute" in their name, and another orchestra or soloist playing the same work. The artists a service names must be
-  on the album in MusicBrainz, unless the barcode is the same. Matches made before are dropped once, at the first start.
+  on the album in MusicBrainz, unless the barcode is the same or all tracks of an album have the same length. Matches made before are dropped once, at the first start.
   Files that came from such an album stay, and are listed by `/api/v1/retag/derivative-sources`.
 - Every refresh reads the artist's own list of albums at a service. It was skipped for two months once any album of
   theirs had a match there, also one found by its barcode, so albums like Lou Reed's "Transformer" stayed unavailable.

@@ -111,9 +111,27 @@ export function isByAnotherArtist(
   return !credited.some((name) => [...names].some((artist) => sameArtistName(name, artist)));
 }
 
+/** From this many tracks, equal lengths on all of them say it is the same recording. */
+export const MIN_TRACKS_TO_COMPARE_LENGTHS = 4;
+/** Another performance of the same music is further off than this on at least one track. */
+const SAME_RECORDING_TOLERANCE_MS = 3_000;
+
+/** A cast album or soundtrack: the service names the performers and MusicBrainz the composer. */
+function hasSameTrackLengths(db: Database.Database, providerEditionItemId: number, editionId: number): boolean {
+  const lengths = db.prepare(`
+    SELECT COUNT(*) AS tracks, MAX(ABS(COALESCE(member.contextual_duration_ms, item.duration_ms) - track.length_ms)) AS difference
+    FROM ProviderEditionMembers member
+    JOIN ProviderItems item ON item.id = member.member_item_id
+    JOIN Tracks track ON track.album_edition_id = ? AND track.medium_position = member.medium_position AND track.position = member.position
+    WHERE member.provider_edition_item_id = ? AND track.length_ms > 0
+      AND COALESCE(member.contextual_duration_ms, item.duration_ms) > 0
+  `).get(editionId, providerEditionItemId) as { tracks: number; difference: number | null };
+  return lengths.tracks >= MIN_TRACKS_TO_COMPARE_LENGTHS && lengths.difference! <= SAME_RECORDING_TOLERANCE_MS;
+}
+
 /** Both sides of the comparison, for a query with an `item` (provider release) and an `edition`. */
 const COMPARISON_SQL = `
-  item.provider, item.title, item.version, edition.release_group_id,
+  item.id AS release_id, edition.id AS edition_id, item.provider, item.title, item.version, edition.release_group_id,
   (SELECT JSON_GROUP_ARRAY(DISTINCT credit.credited_name) FROM ProviderItemCredits credit
    WHERE credit.item_id = item.id OR credit.item_id IN (
      SELECT member_item_id FROM ProviderEditionMembers WHERE provider_edition_item_id = item.id
@@ -127,6 +145,8 @@ const COMPARISON_SQL = `
   (SELECT JSON_GROUP_ARRAY(track.title) FROM Tracks track WHERE track.album_edition_id = edition.id) AS track_titles`;
 
 interface ComparisonRow {
+  release_id: number;
+  edition_id: number;
   provider: string;
   title: string | null;
   version: string | null;
@@ -143,7 +163,8 @@ function markerOf(db: Database.Database, row: ComparisonRow): string | null {
   return derivativeMarker(
     { title: row.title, version: row.version, artistCredit: creditedNames.join(" ") },
     { title: row.canonical_title, artist: row.artist, trackTitles: JSON.parse(row.track_titles) as string[] },
-  ) ?? (!row.same_barcode && isByAnotherArtist(db, row.release_group_id, row.provider, creditedNames) ? "another artist" : null);
+  ) ?? (!row.same_barcode && isByAnotherArtist(db, row.release_group_id, row.provider, creditedNames)
+    && !hasSameTrackLengths(db, row.release_id, row.edition_id) ? "another artist" : null);
 }
 
 /** Whether a stored provider release only imitates this edition. */
@@ -156,7 +177,7 @@ export function imitatesEdition(db: Database.Database, providerEditionItemId: nu
 /** Provider releases in one window of ids that are matched to a release they only imitate. */
 export function readDerivativeMatches(db: Database.Database, after: number, to: number): Array<{ releaseId: number; matchId: number }> {
   return (db.prepare(`
-    SELECT item.id, edition_match.id AS match_id, ${COMPARISON_SQL}
+    SELECT edition_match.id AS match_id, ${COMPARISON_SQL}
     FROM ProviderItems item
     JOIN ProviderEditionMatches edition_match
       ON edition_match.provider_edition_item_id = item.id
@@ -164,9 +185,9 @@ export function readDerivativeMatches(db: Database.Database, after: number, to: 
      AND edition_match.decision_source = 'automatic'
     JOIN AlbumEditions edition ON edition.id = edition_match.edition_id
     WHERE item.id > ? AND item.id <= ? AND item.entity_type = 'release'
-  `).all(after, to) as Array<ComparisonRow & { id: number; match_id: number }>)
+  `).all(after, to) as Array<ComparisonRow & { match_id: number }>)
     .filter((row) => markerOf(db, row) !== null)
-    .map((row) => ({ releaseId: row.id, matchId: row.match_id }));
+    .map((row) => ({ releaseId: row.release_id, matchId: row.match_id }));
 }
 
 export interface DerivativeSourceFile {
@@ -180,14 +201,14 @@ export interface DerivativeSourceFile {
 /** On-disk files that were downloaded from such a release. Read-only. */
 export function listDerivativeSourceFiles(db: Database.Database): DerivativeSourceFile[] {
   const sources = db.prepare(`
-    SELECT item.id, item.provider_id, edition.id AS edition_id, ${COMPARISON_SQL}
+    SELECT item.provider_id, ${COMPARISON_SQL}
     FROM (
       SELECT DISTINCT member.provider_edition_item_id AS item_id, file.album_edition_id AS edition_id
       FROM TrackFiles file JOIN ProviderEditionMembers member ON member.member_item_id = file.provider_item_id
     ) source
     JOIN ProviderItems item ON item.id = source.item_id
     JOIN AlbumEditions edition ON edition.id = source.edition_id
-  `).all() as Array<ComparisonRow & { id: number; provider_id: string; edition_id: number }>;
+  `).all() as Array<ComparisonRow & { provider_id: string }>;
   const filePaths = db.prepare(`
     SELECT DISTINCT file.file_path
     FROM ProviderEditionMembers member JOIN TrackFiles file ON file.provider_item_id = member.member_item_id
@@ -195,7 +216,7 @@ export function listDerivativeSourceFiles(db: Database.Database): DerivativeSour
   `).pluck();
   return sources.flatMap((source) => {
     const marker = markerOf(db, source);
-    return marker === null ? [] : (filePaths.all(source.id, source.edition_id) as string[]).map((filePath) => ({
+    return marker === null ? [] : (filePaths.all(source.release_id, source.edition_id) as string[]).map((filePath) => ({
       filePath,
       provider: source.provider,
       providerId: source.provider_id,

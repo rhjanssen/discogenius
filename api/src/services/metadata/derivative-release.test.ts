@@ -133,5 +133,23 @@ test("a release that none of the album's artists made is not the album, unless i
   assert.equal(refused(["Various Artists"], 1), false);
   assert.equal(refused(["Jag1"], 1, "886446712345"), false, "the barcode of the album");
   assert.equal(refused(["user-8812"], 1, null, "soundcloud"), false, "the account that uploaded it");
+
+  db.exec(`
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid) VALUES (3, 'concertos-2', 2, 'Violin Concertos', 'concertos', 'prokofiev');
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position, length_ms)
+      SELECT 'c' || value, 3, 'concertos-2', 2, 'r2', 'Concerto', 1, value, 200000 FROM json_each('[1,2,3,4]');
+  `);
+  const withLengths = (names: string[], lengths: number[]) => {
+    const release = releaseBy("tidal", names, String(lengths));
+    lengths.forEach((length, index) => {
+      const track = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms) VALUES ('tidal', 'track', ?, 'Concerto', ?)")
+        .run(`${release}-${index}`, length).lastInsertRowid;
+      db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (?, ?, 1, ?)").run(release, track, index + 1);
+    });
+    return imitatesEdition(db, release, 3);
+  };
+  assert.equal(withLengths(["The Cast"], [201_000, 200_000, 199_000, 202_000]), false, "the same recording under the name of its performers");
+  assert.equal(withLengths(["The Cast"], [201_000, 200_000, 199_000, 205_000]), true, "another performance");
+  assert.equal(withLengths(["The Cast"], [201_000, 200_000, 199_000]), true, "too few tracks to tell");
   db.close();
 });

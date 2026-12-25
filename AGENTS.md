@@ -122,7 +122,8 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   plan's own track, not ambiguous provenance. A karaoke, tribute or cover version by
   somebody else never stands in for the real song, nor does any release whose
   credited artists are not on the album in MusicBrainz (`isByAnotherArtist`;
-  the album's barcode overrules it): automatic matches refuse it, and stored
+  the album's barcode overrules it, and so do four or more tracks that all
+  have the same length): automatic matches refuse it, and stored
   ones are dropped once by the local replay. An artist's own karaoke
   or tribute release does match. `listDerivativeSourceFiles` lists on-disk files
   from refused sources and deletes nothing. Provider album art

@@ -29,7 +29,7 @@ import {
     type MusicBrainzReleaseGroupForMatching,
     type ProviderReleaseGroupMatch,
 } from "../metadata/provider-release-group-matcher.js";
-import { isByAnotherArtist } from "../metadata/derivative-release.js";
+import { isByAnotherArtist, MIN_TRACKS_TO_COMPARE_LENGTHS } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { StreamingProvider, ProviderAlbum, ProviderVideo } from "../providers/streaming-provider.js";
@@ -692,7 +692,7 @@ export class RefreshArtistService {
                     continue;
                 }
                 const creditedNames = [album.artist_name, ...(album.artists ?? []).map((artist: { name?: string }) => artist.name)];
-                if (match.evidence.upcMatched !== true && isByAnotherArtist(db, releaseGroupIds.get(matchedMbid)!, provider.id, creditedNames)) {
+                if (match.evidence.upcMatched !== true && !(album.num_tracks >= MIN_TRACKS_TO_COMPARE_LENGTHS) && isByAnotherArtist(db, releaseGroupIds.get(matchedMbid)!, provider.id, creditedNames)) {
                     continue;
                 }
                 albumsByProviderId.set(providerAlbumId, album);
