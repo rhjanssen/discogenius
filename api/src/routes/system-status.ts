@@ -10,7 +10,7 @@ import { BACKUPS_DIR, backupFile, listBackups } from "../services/database/backu
 import { RETAINED_BACKUPS } from "../services/database/database-backup.js";
 import { cancelRestore, getRestoreRequest, requestRestore } from "../services/database/database-restore.js";
 import type { BackupsContract } from "../contracts/backups.js";
-import { UnmappedFileRepository } from "../repositories/mediafiles/UnmappedFileRepository.js";
+import { UnmappedFileRepository } from "../services/mediafiles/unmapped-file-repository.js";
 import type { NavBadgesContract } from "../contracts/system-status.js";
 import { runRead } from "../services/database/read-workers.js";
 import { SharedRead } from "../utils/shared-read.js";

@@ -1,5 +1,4 @@
 import Database from "better-sqlite3";
-import { BaseRepository } from "../base/BaseRepository.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 
 export interface UnmappedFile {
@@ -34,13 +33,11 @@ function mapRow(row: any): UnmappedFile {
     };
 }
 
-export class UnmappedFileRepository extends BaseRepository<UnmappedFile, number> {
-    constructor(db: Database.Database) {
-        super(db);
-    }
+export class UnmappedFileRepository {
+    constructor(private readonly db: Database.Database) { }
 
     findById(id: number): UnmappedFile | undefined {
-        const row = this.prepare("SELECT * FROM UnmappedFiles WHERE id = ?").get(id) as any;
+        const row = this.db.prepare("SELECT * FROM UnmappedFiles WHERE id = ?").get(id) as any;
         return row ? mapRow(row) : undefined;
     }
 
@@ -49,24 +46,24 @@ export class UnmappedFileRepository extends BaseRepository<UnmappedFile, number>
             ? `SELECT * FROM UnmappedFiles ORDER BY detected_artist ASC, detected_album ASC, filename ASC LIMIT ? OFFSET ?`
             : `SELECT * FROM UnmappedFiles ORDER BY detected_artist ASC, detected_album ASC, filename ASC`;
         const rows = (limit !== undefined
-            ? this.prepare(sql).all(limit, offset || 0)
-            : this.prepare(sql).all()) as any[];
+            ? this.db.prepare(sql).all(limit, offset || 0)
+            : this.db.prepare(sql).all()) as any[];
         return rows.map(mapRow);
     }
 
     findByIds(ids: number[]): UnmappedFile[] {
         if (ids.length === 0) return [];
-        const rows = this.prepare(`SELECT * FROM UnmappedFiles WHERE id IN ${SQL_JSON_LIST}`).all(jsonList(ids)) as any[];
+        const rows = this.db.prepare(`SELECT * FROM UnmappedFiles WHERE id IN ${SQL_JSON_LIST}`).all(jsonList(ids)) as any[];
         return rows.map(mapRow);
     }
 
     count(): number {
-        const result = this.prepare("SELECT COUNT(*) as count FROM UnmappedFiles").get() as { count: number };
+        const result = this.db.prepare("SELECT COUNT(*) as count FROM UnmappedFiles").get() as { count: number };
         return result.count;
     }
 
     setIgnored(id: number, ignored: boolean): void {
-        this.prepare(`
+        this.db.prepare(`
             UPDATE UnmappedFiles
             SET ignored = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
@@ -76,7 +73,7 @@ export class UnmappedFileRepository extends BaseRepository<UnmappedFile, number>
     setIgnoredByIds(ids: number[], ignored: boolean): void {
         if (ids.length === 0) return;
         const placeholders = ids.map(() => "?").join(",");
-        this.prepare(`
+        this.db.prepare(`
             UPDATE UnmappedFiles
             SET ignored = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id IN (${placeholders})
@@ -84,12 +81,12 @@ export class UnmappedFileRepository extends BaseRepository<UnmappedFile, number>
     }
 
     delete(id: number): void {
-        this.prepare("DELETE FROM UnmappedFiles WHERE id = ?").run(id);
+        this.db.prepare("DELETE FROM UnmappedFiles WHERE id = ?").run(id);
     }
 
     deleteByIds(ids: number[]): void {
         if (ids.length === 0) return;
         const placeholders = ids.map(() => "?").join(",");
-        this.prepare(`DELETE FROM UnmappedFiles WHERE id IN (${placeholders})`).run(...ids);
+        this.db.prepare(`DELETE FROM UnmappedFiles WHERE id IN (${placeholders})`).run(...ids);
     }
 }

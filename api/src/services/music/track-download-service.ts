@@ -1,5 +1,5 @@
 import { db } from "../../database.js";
-import { streamingProviderManager } from "../../providers/index.js";
+import { streamingProviderManager } from "../providers/index.js";
 import type { FindTrackCommand } from "../commands/command-bodies.js";
 import { CommandNames } from "../commands/command-names.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";

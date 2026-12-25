@@ -62,7 +62,7 @@ import {
     type FolderDescription,
     type FolderAutoImportPlan,
 } from "./folder-auto-import-plan.js";
-import { UnmappedFileRepository, type UnmappedFile } from "../../repositories/mediafiles/UnmappedFileRepository.js";
+import { UnmappedFileRepository, type UnmappedFile } from "./unmapped-file-repository.js";
 import {
     identifyAudioFileByAcoustId,
     verifyAudioFileRecording,

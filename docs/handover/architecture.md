@@ -110,9 +110,9 @@ gate. Release the permit before taking the gate. Never nest folder locks.
     with `ProviderCapabilities`/`ProviderManifest` at `:5`/`:44`.
   - Download backends register through `services/download/download-backend.ts`
     (`DownloadBackendRegistryClass`).
-  - The public barrel is `api/src/providers/`.
+  - Core code imports from `services/providers/index.ts`.
   - Registration is compile-time. Some core modules still import provider-private helpers
-    (contract doc, "2.6 modularity target").
+    (contract doc, "Modularity").
 - **Provider → canonical.** Provider resources live in `ProviderItems`. The only
   provider→canonical link is the typed match tables: `ProviderEditionMatches`,
   `ProviderTrackMatches`, `ProviderVideoMatches` and `ProviderArtistMatches`.

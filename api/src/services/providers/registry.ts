@@ -1,20 +1,14 @@
-import type { StreamingProvider } from "./types.js";
-import { tidalStreamingProvider } from "../services/providers/tidal/tidal-provider.js";
-import { appleMusicStreamingProvider } from "../services/providers/apple-music/apple-music-provider.js";
-import { deezerStreamingProvider } from "../services/providers/deezer/deezer-provider.js";
-import { soundcloudStreamingProvider } from "../services/providers/soundcloud/soundcloud-provider.js";
-import { youtubeMusicStreamingProvider } from "../services/providers/youtube-music/youtube-music-provider.js";
-import { Config } from "../services/config/config.js";
+import type { StreamingProvider } from "./streaming-provider.js";
+import { tidalStreamingProvider } from "./tidal/tidal-provider.js";
+import { appleMusicStreamingProvider } from "./apple-music/apple-music-provider.js";
+import { deezerStreamingProvider } from "./deezer/deezer-provider.js";
+import { soundcloudStreamingProvider } from "./soundcloud/soundcloud-provider.js";
+import { youtubeMusicStreamingProvider } from "./youtube-music/youtube-music-provider.js";
+import { Config } from "../config/config.js";
 
 const FALLBACK_DEFAULT_PROVIDER_ID = "tidal";
 
-/**
- * Compile-time streaming provider registry.
- *
- * Lives at `api/src/providers/` (2.6 modularity phase 1) so core code can depend
- * on registry + types without importing provider-private modules. Concrete
- * adapters remain under `services/providers/<id>/` until incremental moves.
- */
+/** The streaming services built into the app. */
 class StreamingProviderManager {
   private readonly providers = new Map<string, StreamingProvider>();
   private readonly registrationOrder: string[] = [];

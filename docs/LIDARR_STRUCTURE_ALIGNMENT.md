@@ -22,9 +22,9 @@ folders map.
 | `Download` | `services/download/` |
 | `History` | `services/commands/command-history.ts` |
 | `Configuration` / `Profiles` / `Qualities` | `services/config/` |
-| `Datastore` | `database.ts` + `repositories/` |
+| `Datastore` | `database.ts` |
 | `Extras` | `services/extras/` |
-| `Indexers` + `Download/Clients` + `ThingiProvider` | `services/providers/` today (adapters; a later move to `api/src/providers/<id>/` is still open — see `docs/TASKS.md` / plugin contract) |
+| `Indexers` + `Download/Clients` + `ThingiProvider` | `services/providers/` |
 
 ## Command Queue Layout
 
