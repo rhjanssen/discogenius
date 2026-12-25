@@ -170,7 +170,6 @@ test("Streamrip arguments select resource, output root and account quality witho
     providerId: "658386461",
     downloadPath: path.join(tempDir, "job"),
     quality: "LOSSLESS",
-    slot: "stereo",
   });
   assert.ok(args.includes("--no-progress"));
   assert.ok(args.includes("--no-db"));
@@ -196,7 +195,6 @@ test("Deezer Streamrip Settings ceiling wins over a lossless catalog tag", () =>
     providerId: "3103033041",
     downloadPath: path.join(tempDir, "ceiling-job"),
     quality: "LOSSLESS",
-    slot: "stereo",
   });
   // Tests default Settings to max, so a LOSSLESS offer still requests FLAC.
   assert.equal(args[args.indexOf("--quality") + 1], "2");

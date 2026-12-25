@@ -164,7 +164,7 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   { path: "refresh", run: refreshCatalog },
   { path: "search a provider for missing albums", run: () => {
     const nothing = { id: "tidal", searchReleaseGroup: async () => [] } as never;
-    return RefreshArtistService["searchCanonicalCollaborationOffers"](nothing, "plan-artist", false, undefined, undefined, true);
+    return RefreshArtistService["searchCanonicalCollaborationOffers"](nothing, "plan-artist", false);
   } },
   { path: "scan", run: () => DiskScanService.scan({ artistIds: [artistId], filter: "matched" }) },
   { path: "artist statistics", run: () => ArtistStatisticsService.refreshAsync([artistId]) },

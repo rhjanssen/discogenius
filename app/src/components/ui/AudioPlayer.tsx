@@ -7,14 +7,10 @@ import {
     tokens,
 } from "@fluentui/react-components";
 import {
-  Pause24Filled,
-  Play24Regular,
-  Play24Filled,
   Next24Filled,
-  Next24Regular,
+  Pause24Filled,
+  Play24Filled,
   Previous24Filled,
-  Previous24Regular,
-  bundleIcon
 } from "@fluentui/react-icons";
 // Audio playback only needs the standard HLS pipeline. The full hls.js build
 // pulled subtitle, alternate-audio, EME, and interstitial controllers into a
@@ -22,10 +18,6 @@ import {
 // that never opened the player.
 import Hls from "hls.js/dist/hls.light.mjs";
 import { formatDurationSeconds } from "@/utils/format";
-
-const Play24 = bundleIcon(Play24Filled, Play24Regular);
-const Next24 = bundleIcon(Next24Filled, Next24Regular);
-const Previous24 = bundleIcon(Previous24Filled, Previous24Regular);
 
 interface AudioPlayerProps {
     src: string;
@@ -58,15 +50,11 @@ const useStyles = makeStyles({
         width: "100%",
         minWidth: 0,
     },
-    playButton: {
+    transport: {
         flexShrink: 0,
         color: tokens.colorNeutralForeground1,
-        ":hover": {
-            color: tokens.colorNeutralForeground1,
-        },
-        ":active": {
-            color: tokens.colorBrandForeground2,
-        },
+        ":hover": { color: tokens.colorNeutralForeground2BrandHover },
+        ":active": { color: tokens.colorNeutralForeground2BrandPressed },
     },
     timeText: {
         fontSize: tokens.fontSizeBase200,
@@ -422,7 +410,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 <Button
                     appearance="subtle"
                     aria-label="Previous track"
-                    icon={<Previous24 />}
+                    className={styles.transport}
+                    icon={<Previous24Filled />}
                     disabled={!skip.onPrevious}
                     onClick={skip.onPrevious}
                 />
@@ -431,15 +420,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 appearance="subtle"
                 aria-label={isPlaying ? "Pause playback" : "Resume playback"}
                 data-testid={isPlaying ? "playback-pause" : "playback-resume"}
-                className={styles.playButton}
-                icon={isPlaying ? <Pause24Filled /> : <Play24 />}
+                className={styles.transport}
+                icon={isPlaying ? <Pause24Filled /> : <Play24Filled />}
                 onClick={handleTogglePlayback}
             />
             {skip ? (
                 <Button
                     appearance="subtle"
                     aria-label="Next track"
-                    icon={<Next24 />}
+                    className={styles.transport}
+                    icon={<Next24Filled />}
                     disabled={!skip.onNext}
                     onClick={skip.onNext}
                 />

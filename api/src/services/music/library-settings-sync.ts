@@ -188,6 +188,33 @@ function profileIdByName(db: Database.Database, name: string): number | null {
   return row?.id ?? null;
 }
 
+/** Following an artist reaches only the libraries that are on, so one that is turned on takes over who Stereo follows. */
+function switchLibrary(db: Database.Database, name: string, qualityProfileId: number, enabled: boolean): void {
+  const turnedOn = enabled && db.prepare("SELECT 1 FROM Libraries WHERE name = ? AND enabled = 0").get(name) !== undefined;
+  db.prepare(`
+    UPDATE Libraries SET quality_profile_id = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?
+  `).run(qualityProfileId, enabled ? 1 : 0, name);
+  if (!turnedOn) return;
+
+  const stereoArtists = `
+    FROM LibraryArtists stereo JOIN Libraries library ON library.id = stereo.library_id WHERE library.name = '${STEREO_LIBRARY_NAME}'
+  `;
+  db.prepare(`
+    DELETE FROM LibraryArtists
+    WHERE library_id = (SELECT id FROM Libraries WHERE name = ?)
+      AND library_origin IS NOT 'album'
+      AND artist_metadata_id NOT IN (SELECT stereo.artist_metadata_id ${stereoArtists})
+  `).run(name);
+  db.prepare(`
+    INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, credited_scope, path, library_origin, metadata_status)
+    SELECT (SELECT id FROM Libraries WHERE name = ?), stereo.artist_metadata_id, stereo.policy, stereo.credited_scope,
+      stereo.path, stereo.library_origin, stereo.metadata_status
+    ${stereoArtists} AND stereo.library_origin IS NOT 'album'
+    ON CONFLICT(library_id, artist_metadata_id) DO UPDATE SET
+      policy = excluded.policy, credited_scope = excluded.credited_scope, updated_at = CURRENT_TIMESTAMP
+  `).run(name);
+}
+
 /**
  * Apply Settings quality + spatial toggle onto the fixed Stereo / Spatial libraries.
  *
@@ -223,29 +250,9 @@ export function applyLibrarySettingsFromConfig(
     `).run(stereoProfileId, STEREO_LIBRARY_NAME);
   }
 
-  if (spatialProfileId != null) {
-    // Spatial has no quality ladder — only provider preference later. The
-    // Settings toggle solely decides whether Atmos planning is active.
-    db.prepare(`
-      UPDATE Libraries
-      SET
-        quality_profile_id = ?,
-        enabled = ?,
-        updated_at = CURRENT_TIMESTAMP
-      WHERE name = ?
-    `).run(spatialProfileId, input.includeSpatial ? 1 : 0, SPATIAL_LIBRARY_NAME);
-  }
-
-  if (videoProfileId != null) {
-    db.prepare(`
-      UPDATE Libraries
-      SET
-        quality_profile_id = ?,
-        enabled = ?,
-        updated_at = CURRENT_TIMESTAMP
-      WHERE name = ?
-    `).run(videoProfileId, includeVideos ? 1 : 0, VIDEO_LIBRARY_NAME);
-  }
+  // Spatial has no quality ladder — only provider preference later.
+  if (spatialProfileId != null) switchLibrary(db, SPATIAL_LIBRARY_NAME, spatialProfileId, input.includeSpatial);
+  if (videoProfileId != null) switchLibrary(db, VIDEO_LIBRARY_NAME, videoProfileId, includeVideos);
 
   return {
     stereoProfileId,

@@ -120,8 +120,10 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   process-lifetime failure, and it must not roll back the rest of the batch.
   A provider item that maps to the same recording on two editions is the
   plan's own track, not ambiguous provenance. A karaoke, tribute or cover version by
-  somebody else never stands in for the real song: automatic matches refuse it,
-  and stored ones are dropped once by the local replay. An artist's own karaoke
+  somebody else never stands in for the real song, nor does any release whose
+  credited artists are not on the album in MusicBrainz (`isByAnotherArtist`;
+  the album's barcode overrules it): automatic matches refuse it, and stored
+  ones are dropped once by the local replay. An artist's own karaoke
   or tribute release does match. `listDerivativeSourceFiles` lists on-disk files
   from refused sources and deletes nothing. Provider album art
   and the album provider id are used only when that provider item is this

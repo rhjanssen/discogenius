@@ -2,8 +2,9 @@ import type Database from "better-sqlite3";
 
 /**
  * A karaoke, tribute or cover version by somebody else never stands in for the
- * real song. A cover or tribute the artist made is a release like any other,
- * and a karaoke release belongs to the karaoke edition.
+ * real song, and neither does any other release that none of its artists made. A
+ * cover or tribute the artist made is a release like any other, and a karaoke
+ * release belongs to the karaoke edition.
  */
 
 const MARKERS = [
@@ -15,11 +16,6 @@ const MARKERS = [
   // Not "An Album: A Tribute to X", which is how an artist names a tribute of their own.
   { name: "tribute", pattern: /^(?:an? )?tribute to\b|[([][^)\]]*\btribute(?: to\b|\s*[)\]])|\s[-–—]\s.*\btribute to\b/, own: /\btribute\b/ },
 ] as const;
-
-/** One word of every marker, for a first pick in SQL. */
-const MARKER_WORDS_SQL = ["karaoke", "in the style of", "originally", "cover version", "tribute"]
-  .map((word) => `(item.title || ' ' || COALESCE(item.version, '')) LIKE '%${word}%'`)
-  .join(" OR ");
 
 interface ProviderReleaseNames {
   title?: string | null;
@@ -62,37 +58,97 @@ export function isDerivativeProviderRelease(release: ProviderReleaseNames, canon
   return derivativeMarker(release, canonical) !== null;
 }
 
+/** What the services write when they do not name an artist. */
+const NO_ARTIST = /^(?:unknown artist|various(?: artists)?|verschillende artiesten|verschiedene (?:interpreten|kunstler)|multi interpretes|artistes divers|artisti vari|vari(?:os|ous) artistas|varios artistas)$/;
+
+function nameWords(name: string | null | undefined): string {
+  return String(name || "").normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase()
+    .replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function sameArtistName(left: string, right: string): boolean {
+  return left.replaceAll(" ", "") === right.replaceAll(" ", "")
+    || ` ${left} `.includes(` ${right} `) || ` ${right} `.includes(` ${left} `);
+}
+
+/**
+ * Whether none of the artists a service names is on this album, by the credits
+ * of the album and of its recordings: a composer's album names its performers
+ * there. False when either side leaves its artists out, and for SoundCloud,
+ * which names the account that uploaded it.
+ */
+export function isByAnotherArtist(
+  db: Database.Database,
+  releaseGroupId: number,
+  provider: string,
+  creditedNames: ReadonlyArray<string | null | undefined>,
+): boolean {
+  if (provider === "soundcloud") return false;
+  const credited = [...new Set(creditedNames.map(nameWords))].filter((name) => name !== "" && !NO_ARTIST.test(name));
+  if (credited.length === 0) return false;
+  const artists = db.prepare(`
+    WITH credits (artist_id, credited_name) AS (
+      SELECT artist_metadata_id, NULL FROM Albums WHERE id = @releaseGroupId
+      UNION SELECT artist_id, credited_name FROM ReleaseGroupArtistCredits WHERE release_group_id = @releaseGroupId
+      UNION SELECT recording.artist_metadata_id, NULL
+        FROM AlbumEditions edition JOIN Tracks track ON track.album_edition_id = edition.id
+        JOIN Recordings recording ON recording.id = track.recording_id
+        WHERE edition.release_group_id = @releaseGroupId
+      UNION SELECT credit.artist_id, credit.credited_name
+        FROM AlbumEditions edition JOIN Tracks track ON track.album_edition_id = edition.id
+        JOIN RecordingArtistCredits credit ON credit.recording_id = track.recording_id
+        WHERE edition.release_group_id = @releaseGroupId
+    )
+    SELECT credits.credited_name, artist.name, artist.sort_name, artist.aliases
+    FROM credits JOIN ArtistMetadata artist ON artist.id = credits.artist_id
+  `).all({ releaseGroupId }) as Array<{ credited_name: string | null; name: string | null; sort_name: string | null; aliases: string | null }>;
+  const names = new Set(artists.flatMap((artist) => [
+    artist.credited_name, artist.name, artist.sort_name,
+    ...(JSON.parse(artist.aliases || "[]") as Array<string | { name?: string }>)
+      .map((alias) => typeof alias === "string" ? alias : alias.name),
+  ].map(nameWords).filter(Boolean)));
+  if (names.size === 0 || [...names].some((name) => NO_ARTIST.test(name))) return false;
+  return !credited.some((name) => [...names].some((artist) => sameArtistName(name, artist)));
+}
+
 /** Both sides of the comparison, for a query with an `item` (provider release) and an `edition`. */
 const COMPARISON_SQL = `
-  item.title, item.version,
-  (SELECT GROUP_CONCAT(credit.credited_name, ' ') FROM ProviderItemCredits credit
+  item.provider, item.title, item.version, edition.release_group_id,
+  (SELECT JSON_GROUP_ARRAY(DISTINCT credit.credited_name) FROM ProviderItemCredits credit
    WHERE credit.item_id = item.id OR credit.item_id IN (
      SELECT member_item_id FROM ProviderEditionMembers WHERE provider_edition_item_id = item.id
-   )) AS artist_credit,
+   )) AS credited_names,
+  EXISTS (SELECT 1 FROM AlbumEditions same_product
+   WHERE same_product.release_group_id = edition.release_group_id
+     AND item.upc <> '' AND LTRIM(same_product.barcode, '0') = LTRIM(item.upc, '0')) AS same_barcode,
   edition.title || ' ' || COALESCE(edition.disambiguation, '') AS canonical_title,
   (SELECT artist.name FROM Albums album JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
    WHERE album.id = edition.release_group_id) AS artist,
   (SELECT JSON_GROUP_ARRAY(track.title) FROM Tracks track WHERE track.album_edition_id = edition.id) AS track_titles`;
 
 interface ComparisonRow {
+  provider: string;
   title: string | null;
   version: string | null;
-  artist_credit: string | null;
+  release_group_id: number;
+  credited_names: string;
+  same_barcode: number;
   canonical_title: string;
   artist: string | null;
   track_titles: string;
 }
 
-function markerOf(row: ComparisonRow): string | null {
+function markerOf(db: Database.Database, row: ComparisonRow): string | null {
+  const creditedNames = JSON.parse(row.credited_names) as string[];
   return derivativeMarker(
-    { title: row.title, version: row.version, artistCredit: row.artist_credit },
+    { title: row.title, version: row.version, artistCredit: creditedNames.join(" ") },
     { title: row.canonical_title, artist: row.artist, trackTitles: JSON.parse(row.track_titles) as string[] },
-  );
+  ) ?? (!row.same_barcode && isByAnotherArtist(db, row.release_group_id, row.provider, creditedNames) ? "another artist" : null);
 }
 
 /** Whether a stored provider release only imitates this edition. */
 export function imitatesEdition(db: Database.Database, providerEditionItemId: number, editionId: number): boolean {
-  return markerOf(db.prepare(`
+  return markerOf(db, db.prepare(`
     SELECT ${COMPARISON_SQL} FROM ProviderItems item JOIN AlbumEditions edition ON edition.id = ? WHERE item.id = ?
   `).get(editionId, providerEditionItemId) as ComparisonRow) !== null;
 }
@@ -107,9 +163,9 @@ export function readDerivativeMatches(db: Database.Database, after: number, to: 
      AND edition_match.match_state = 'accepted'
      AND edition_match.decision_source = 'automatic'
     JOIN AlbumEditions edition ON edition.id = edition_match.edition_id
-    WHERE item.id > ? AND item.id <= ? AND item.entity_type = 'release' AND (${MARKER_WORDS_SQL})
+    WHERE item.id > ? AND item.id <= ? AND item.entity_type = 'release'
   `).all(after, to) as Array<ComparisonRow & { id: number; match_id: number }>)
-    .filter((row) => markerOf(row) !== null)
+    .filter((row) => markerOf(db, row) !== null)
     .map((row) => ({ releaseId: row.id, matchId: row.match_id }));
 }
 
@@ -123,23 +179,28 @@ export interface DerivativeSourceFile {
 
 /** On-disk files that were downloaded from such a release. Read-only. */
 export function listDerivativeSourceFiles(db: Database.Database): DerivativeSourceFile[] {
-  const rows = db.prepare(`
-    SELECT DISTINCT item.provider, item.provider_id, file.file_path, ${COMPARISON_SQL}
-    FROM ProviderItems item
-    JOIN ProviderEditionMembers member ON member.provider_edition_item_id = item.id
-    JOIN TrackFiles file ON file.provider_item_id = member.member_item_id
-    JOIN AlbumEditions edition ON edition.id = file.album_edition_id
-    WHERE item.entity_type = 'release' AND (${MARKER_WORDS_SQL})
-    ORDER BY file.file_path
-  `).all() as Array<ComparisonRow & { provider: string; provider_id: string; file_path: string }>;
-  return rows.flatMap((row) => {
-    const marker = markerOf(row);
-    return marker === null ? [] : [{
-      filePath: row.file_path,
-      provider: row.provider,
-      providerId: row.provider_id,
-      sourceTitle: row.title,
+  const sources = db.prepare(`
+    SELECT item.id, item.provider_id, edition.id AS edition_id, ${COMPARISON_SQL}
+    FROM (
+      SELECT DISTINCT member.provider_edition_item_id AS item_id, file.album_edition_id AS edition_id
+      FROM TrackFiles file JOIN ProviderEditionMembers member ON member.member_item_id = file.provider_item_id
+    ) source
+    JOIN ProviderItems item ON item.id = source.item_id
+    JOIN AlbumEditions edition ON edition.id = source.edition_id
+  `).all() as Array<ComparisonRow & { id: number; provider_id: string; edition_id: number }>;
+  const filePaths = db.prepare(`
+    SELECT DISTINCT file.file_path
+    FROM ProviderEditionMembers member JOIN TrackFiles file ON file.provider_item_id = member.member_item_id
+    WHERE member.provider_edition_item_id = ? AND file.album_edition_id = ?
+  `).pluck();
+  return sources.flatMap((source) => {
+    const marker = markerOf(db, source);
+    return marker === null ? [] : (filePaths.all(source.id, source.edition_id) as string[]).map((filePath) => ({
+      filePath,
+      provider: source.provider,
+      providerId: source.provider_id,
+      sourceTitle: source.title,
       marker,
-    }];
-  });
+    }));
+  }).sort((left, right) => left.filePath.localeCompare(right.filePath));
 }

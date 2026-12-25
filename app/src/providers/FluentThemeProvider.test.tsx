@@ -32,8 +32,9 @@ it("remembers the choices of this device, and uses the default for one it does n
   const show = () => render(<FluentThemeProvider><Choices /></FluentThemeProvider>);
 
   localStorage.setItem("discogenius-accent-color", "constructor");
+  localStorage.setItem("discogenius-artwork-colors", "pages");
   const first = show();
-  fireEvent.click(screen.getByText("orange pages"));
+  fireEvent.click(screen.getByText("orange both"));
   expect(screen.getByText("purple off")).toBeInTheDocument();
   first.unmount();
 

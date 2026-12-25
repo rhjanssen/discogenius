@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { Avatar, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { MusicNote220Regular, Play24Filled, Stop24Filled, Stop24Regular, bundleIcon } from "@fluentui/react-icons";
+import { MusicNote220Regular, Play24Filled, Stop24Filled } from "@fluentui/react-icons";
 import { useDataGridCellStyles } from "@/components/DataGrid";
 import { mediaCoverProxySrc } from "@/utils/artwork";
 
-const Stop24 = bundleIcon(Stop24Filled, Stop24Regular);
 
 const useStyles = makeStyles({
   button: {
@@ -92,7 +91,7 @@ export function TrackCoverButton({ cover, playing, onPlay }: { cover: string | n
       )}
       {onPlay ? (
         <span className={mergeClasses(styles.overlay, playing && styles.overlayActive)} data-cover-play>
-          {playing ? <Stop24 className={styles.playIcon} /> : <Play24Filled className={styles.playIcon} />}
+          {playing ? <Stop24Filled className={styles.playIcon} /> : <Play24Filled className={styles.playIcon} />}
         </span>
       ) : null}
     </button>

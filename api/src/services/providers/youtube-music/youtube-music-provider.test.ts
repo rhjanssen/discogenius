@@ -330,12 +330,6 @@ test("provider manifest is honest about lossy audio and delegates the catalog co
   assert.equal(results.albums[0].title, "Bad Blood");
   assert.equal((await provider.getLyrics(TRACK_ID))?.text, "I was left to my own devices");
 
-  const spatial = await provider.searchReleaseGroup({
-    artistName: "Bastille",
-    releaseGroupTitle: "Bad Blood",
-    slot: "spatial",
-  });
-  assert.deepEqual(spatial, []);
 });
 
 test("URL parsing preserves stable IDs across YouTube and YouTube Music hosts", () => {

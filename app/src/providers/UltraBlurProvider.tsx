@@ -13,15 +13,15 @@ interface UltraBlurProviderProps {
 /**
  * The artwork palette. Artwork pages claim the ambience while mounted
  * (`claimAmbience`). Without one it is that of what is playing, or `null`: then
- * the shell shows its plain base. Which of these apply is a setting.
+ * the shell shows its plain base. Which of the two apply is a setting.
  */
 export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
   const { artworkColors, isDarkMode, setBrandKeyColor } = useTheme();
   const [claims, setClaims] = useState(0);
   const [artworkUrl, setArtworkUrl] = useState<string | undefined>(undefined);
   const [playingUrl, setPlayingArtwork] = useState<string | undefined>(undefined);
-  const shownUrl = artworkColors === "off" ? undefined
-    : (claims > 0 && artworkUrl) || (artworkColors === "player" ? playingUrl : undefined);
+  const pageUrl = artworkColors === "both" || artworkColors === "page" ? claims > 0 && artworkUrl : undefined;
+  const shownUrl = pageUrl || (artworkColors === "both" || artworkColors === "playing" ? playingUrl : undefined);
   // Hero onLoad can seed a palette for the same URL while useUltraBlur is still
   // loading cover-250 (or holding the previous page). Prefer the hero sample so
   // video thumbnails don't keep an artist/album blue ambience.

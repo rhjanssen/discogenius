@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.45.0] - 2026-12-25
+
+### Changed
+
+- Pages without artwork of their own take the background of what is playing. That was off by default and hard to find.
+  Under Appearance the colours of the page and of what is playing are now two switches, both on.
+- Play, pause, previous and next are filled in the whole app, and take the accent colour under the mouse. Play was an
+  outline and pause was not.
+- Turning on Dolby Atmos no longer refreshes every artist. The Atmos editions come with the albums, so they are known.
+
+### Fixed
+
+- An album by another artist with the same title no longer stands in for the real one: covers without "karaoke" or
+  "tribute" in their name, and another orchestra or soloist playing the same work. The artists a service names must be
+  on the album in MusicBrainz, unless the barcode is the same. Matches made before are dropped once, at the first start.
+  Files that came from such an album stay, and are listed by `/api/v1/retag/derivative-sources`.
+- Every refresh reads the artist's own list of albums at a service. It was skipped for two months once any album of
+  theirs had a match there, also one found by its barcode, so albums like Lou Reed's "Transformer" stayed unavailable.
+- A library that is turned on follows the artists you already follow. Dolby Atmos stayed empty for all of them.
+- Two editions of an album that call a track the same, at the same length, count as one song also where MusicBrainz
+  writes the recordings differently ("You Sent Me Flying (Cherry)" and "You Sent Me Flying / Cherry", "Rumbleseat" and
+  "Rumble Seat"). Such an album was kept twice for one title.
+- A compilation leaves when an artist's own releases have all its songs, also when one of them is only on a single. The
+  single could not be replaced by a compilation and the compilation not by a single, so both stayed.
+- With stereo and Dolby Atmos both on, an album was searched for twice at every service with the same question.
+
 ## [2.44.0] - 2026-12-25
 
 ### Added

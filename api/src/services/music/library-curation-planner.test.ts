@@ -256,6 +256,17 @@ test("original discography: a compilation is only a gap filler", () => {
   assert.deepEqual([...result.attainableUnitIds].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
 });
 
+test("original discography: a compilation leaves when a single and other compilations have its songs", () => {
+  const compilation = { secondaryTypeRank: 3 };
+  const single = candidate(1, 101, [5], { releaseTypeRank: 2 });
+  const hits = candidate(2, 201, [5, 10, 11, 12], compilation);
+  const rarities = [candidate(3, 301, [10, 11, 20], compilation), candidate(4, 401, [12, 21], compilation)];
+  const others = Array.from({ length: 20 }, (_, i) => candidate(10 + i, 1000 + i, [100 + i], compilation));
+
+  const { selectedEditionIds } = curateLibraryReleases([single, hits, ...rarities, ...others], true, "original_discography");
+  assert.deepEqual(selectedEditionIds.filter((id) => id < 1000), [101, 301, 401]);
+});
+
 test("original discography is the default policy", () => {
   const single = candidate(2, 201, [5], { releaseTypeRank: 2 });
   const album = candidate(1, 101, [1, 2]);

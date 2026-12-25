@@ -7,7 +7,6 @@ import {
   Info24Regular,
   LockClosed24Regular,
   LockOpen24Regular,
-  Play24Regular,
   Stop24Filled,
   ArrowDownload24Filled,
   Eye24Filled,
@@ -26,7 +25,6 @@ const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
 const Info24 = bundleIcon(Info24Filled, Info24Regular);
 const LockClosed24 = bundleIcon(LockClosed24Filled, LockClosed24Regular);
 const LockOpen24 = bundleIcon(LockOpen24Filled, LockOpen24Regular);
-const Play24 = bundleIcon(Play24Filled, Play24Regular);
 
 interface TrackRowActionsProps {
   isPlaying?: boolean;
@@ -79,7 +77,7 @@ export function TrackRowActions({
           <Button
             appearance="subtle"
             aria-label={isPlaying ? "Stop track" : "Play track"}
-            icon={isPlaying ? <Stop24Filled /> : <Play24 />}
+            icon={isPlaying ? <Stop24Filled /> : <Play24Filled />}
             size="small"
             onClick={onPlay}
           />

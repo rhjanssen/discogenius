@@ -40,7 +40,7 @@ export function useArtworkBrandColor({
   }, [artworkUrl, setArtwork]);
 
   const resolvedBrandColor = useMemo(() => {
-    if (artworkColors === "off") {
+    if (artworkColors === "off" || artworkColors === "playing") {
       return null;
     }
 

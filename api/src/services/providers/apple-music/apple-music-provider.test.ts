@@ -252,18 +252,6 @@ test("artist albums returns all offers including spatial", async () => {
   assert.ok(spatial, "should include the Atmos album");
 });
 
-test("an Apple Atmos offer remains eligible for its separate stereo stream", async () => {
-  const { appleMusicOfferSupportsSlot } = await import("./apple-music-provider.js");
-  const album = (await getAppleArtistAlbums("1419227", opts()))
-    .find((candidate) => candidate.providerId === "1500000000");
-
-  assert.ok(album);
-  assert.deepEqual(album.qualityTags, ["hi-res-lossless", "atmos"]);
-  assert.equal(appleMusicOfferSupportsSlot(album, "stereo"), true);
-  assert.equal(appleMusicOfferSupportsSlot(album, "spatial"), true);
-  assert.equal(appleMusicOfferSupportsSlot(album, "video"), false);
-});
-
 test("search routes Apple result buckets into neutral search results", async () => {
   const results = await searchApple("bastille", ["artists", "albums", "tracks", "videos"], 10, opts());
   assert.equal(results.artists.length, 1);

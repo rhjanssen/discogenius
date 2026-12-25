@@ -148,6 +148,7 @@ export function loadCoverageUnitsForRecordings(
   const recordings: CoverageRecording[] = recordingRows.map((row) => ({
     recordingId: row.id,
     title: titleWithVersion(row.title ?? "", row.disambiguation, [...occurrences.get(row.id)?.titles ?? []]),
+    trackTitles: [...occurrences.get(row.id)?.titles ?? []],
     lengthMs: row.length_ms,
     observedLengthsMs: [...occurrences.get(row.id)?.lengths ?? []],
     editionIds: [...occurrences.get(row.id)?.editions ?? []],
