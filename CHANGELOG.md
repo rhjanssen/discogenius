@@ -9,6 +9,11 @@ All notable changes to this project are documented in this file.
 - Settings, Media management: how much disk space stays free (10 GB at first). With less, downloads and conversions to
   FLAC wait, the queue says so, and they go on by themselves when there is room again.
 
+### Fixed
+
+- Apple Music refuses all questions for a minute after too many. Looking albums up by barcode was then skipped until the
+  next refresh; now the refresh waits that minute.
+
 ## [2.41.0] - 2026-12-25
 
 ### Added

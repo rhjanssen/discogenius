@@ -1992,10 +1992,15 @@ test("the few searches a service allows go to the albums that no service has yet
 
   const searched: string[] = [];
   const lookedUp: string[] = [];
+  let busy = true;
   const provider = {
     id: "tidal",
     name: "TIDAL",
     getAlbumsByBarcode: async (barcodes: string[]) => {
+      if (busy) {
+        busy = false;
+        throw new ProviderRateLimitError("tidal", Date.now() + 100);
+      }
       lookedUp.push(...barcodes);
       return [{
         providerId: "by-barcode", title: "Older, found by its barcode", artist: { providerId: "1", name: "Owner" },
@@ -2013,5 +2018,5 @@ test("the few searches a service allows go to the albums that no service has yet
   assert.deepEqual(lookedUp.sort(), ["602445489220", "886448084877"], "a barcode with a typing error would make TIDAL refuse them all");
   assert.deepEqual(offers.albums.map((album: { provider_id: string }) => album.provider_id), ["by-barcode"]);
   assert.deepEqual(searched, ["Old, nowhere"], "the rest is for the next refresh");
-  assert.ok(Date.now() - start < 5_000, "the refresh does not wait for the limit");
+  assert.ok(Date.now() - start < 5_000, "the refresh does not wait before a search by title");
 });
