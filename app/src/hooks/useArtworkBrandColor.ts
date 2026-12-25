@@ -1,5 +1,4 @@
 import { useEffect, useMemo } from "react";
-import { dominantUltraBlurColor } from "@/providers/DynamicBrandProvider";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { useTheme } from "@/providers/themeContext";
 
@@ -49,7 +48,7 @@ export function useArtworkBrandColor({
     }
 
     if (deriveBrandFromArtwork && artworkUrl && colors) {
-      return dominantUltraBlurColor(colors);
+      return colors.accent;
     }
 
     return null;

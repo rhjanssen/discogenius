@@ -381,13 +381,14 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         colorBrandForeground2: brand[140],
         // WinUI's dark accent fill: light, with black text. Fluent web keeps it
         // dark (brand[70]), which disappears into an UltraBlur wash of the same hue.
-        colorBrandBackground: brand[120],
-        colorBrandBackgroundHover: brand[130],
+        // The first step that keeps 3:1 there: lighter ones turn a red into salmon.
+        colorBrandBackground: brand[110],
+        colorBrandBackgroundHover: brand[120],
         colorBrandBackgroundPressed: brand[110],
         colorBrandBackgroundSelected: brand[110],
         colorNeutralForegroundOnBrand: "#000000",
-        colorCompoundBrandBackground: brand[120],
-        colorCompoundBrandBackgroundHover: brand[130],
+        colorCompoundBrandBackground: brand[110],
+        colorCompoundBrandBackgroundHover: brand[120],
         colorCompoundBrandBackgroundPressed: brand[110],
         colorNeutralForeground3: "#C5C5C5",
         // Fluent web makes nested surfaces darker, which reads as black holes on
@@ -412,6 +413,20 @@ export function getArtworkBrand(hex: string): BrandVariants {
     const room = Math.max(1, Math.min(lightness, 100 - lightness));
     const vivid = Math.max(chroma, Math.min(VIVID_CHROMA, chroma * Math.max(1, VIVID_LIGHTNESS / room)));
     return getBrandTokensFromPalette(LCH_to_hex([VIVID_LIGHTNESS, vivid, hue]));
+}
+
+const artworkThemeCache = new Map<string, { light: Theme; dark: Theme }>();
+
+/** The themes with an artwork colour as accent; null when it is not a colour. */
+export function artworkThemes(keyColor: string): { light: Theme; dark: Theme } | null {
+    const hex = keyColor.startsWith("#") ? keyColor : `#${keyColor}`;
+    if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
+    const cached = artworkThemeCache.get(hex);
+    if (cached) return cached;
+    const brand = getArtworkBrand(hex);
+    const themes = { light: createDiscogeniusTheme(brand, "light"), dark: createDiscogeniusTheme(brand, "dark") };
+    artworkThemeCache.set(hex, themes);
+    return themes;
 }
 
 /** The accent colours a user can choose from: those of the logo. */

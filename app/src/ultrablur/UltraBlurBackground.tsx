@@ -2,7 +2,7 @@ import { makeStyles, tokens } from "@fluentui/react-components";
 import { reducedTransparencyMedia } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
-import { ULTRABLUR_FADE_MS } from "@/ultrablur/useUltraBlurLayers";
+import { ULTRABLUR_FADE_MS, type UltraBlurLayer } from "@/ultrablur/useUltraBlurLayers";
 
 const useStyles = makeStyles({
   base: {
@@ -17,8 +17,8 @@ const useStyles = makeStyles({
     position: "fixed",
     inset: 0,
     pointerEvents: "none",
-    backgroundSize: "cover",
-    backgroundPosition: "center",
+    // Stretched, or a tall window would only show the middle: one flat colour.
+    backgroundSize: "100% 100%",
     // Blur and the smoked dim are baked into the bitmap: no CSS filter here.
     transitionProperty: "opacity",
     transitionDuration: `${ULTRABLUR_FADE_MS}ms`,
@@ -43,9 +43,13 @@ const useStyles = makeStyles({
  */
 const rasterOnce = "linear-gradient(transparent, transparent)";
 
-/** The base layer: UltraBlur over the solid base, which only shows where UltraBlur is off. */
-export function UltraBlurBackground() {
-  const { layers } = useUltraBlurContext();
+/**
+ * The base layer: UltraBlur over the solid base, which only shows where UltraBlur is off.
+ * What covers the whole window, such as the full-screen player, brings its own layers.
+ */
+export function UltraBlurBackground({ layers: own }: { layers?: UltraBlurLayer[] }) {
+  const { layers: ofPage } = useUltraBlurContext();
+  const layers = own ?? ofPage;
   const styles = useStyles();
   return (
     <div className={styles.base} data-testid="app-base-layer" aria-hidden="true">

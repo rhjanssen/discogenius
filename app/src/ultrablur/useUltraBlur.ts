@@ -16,7 +16,7 @@ interface UseUltraBlurResult {
 // Cache for extracted colors to avoid re-processing.
 // Bump key prefix when extraction/bake algorithm changes so old muddy palettes
 // are not reused across a hot reload of the SPA shell.
-const COLOR_CACHE_VERSION = "ub8";
+const COLOR_CACHE_VERSION = "ub9";
 const colorCache = new Map<string, UltraBlurColors>();
 
 function cacheKey(imageUrl: string): string {

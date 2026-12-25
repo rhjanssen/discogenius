@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.47.0] - 2026-12-25
+
+### Added
+
+- A full-screen player: tap the player bar. On a phone the cover, title, seek bar and buttons fill the screen, with the
+  lyrics or what is next in place of the cover; on a wide screen they stand beside it. It takes the colours of the song
+  that plays, and the back button closes it.
+- Settings > Appearance: draw the seek bar as bars or as a curve.
+
+### Changed
+
+- On a phone the player bar is one row: cover, title, play and next. Tap it for the rest.
+- The background of a cover has its colours where the cover has them, is darker towards the corners in dark mode, and
+  calmer in light mode.
+- The accent colour is chosen apart from the background, so a small coloured detail can give a muted cover its accent.
+  Accents keep more of the cover's own colour; a red became salmon.
+
+### Fixed
+
+- A black-and-white cover got a bluish background.
+- An open page asked for its list and the library's counts again at every change. While the whole library is refreshed
+  that kept a slow server busy with the same questions for hours. It now rests ten times as long as the last answer
+  took. What you change yourself still shows at once.
+
 ## [2.46.4] - 2026-12-25
 
 ### Fixed

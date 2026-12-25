@@ -151,7 +151,8 @@ export function localFileQualityTooltip(file: LocalFileQualityProps | null | und
   return sourceLabel ? `${base} · Source: ${sourceLabel}` : base;
 }
 
-function describeLocalFileQuality(file: LocalFileQualityProps | null | undefined): string {
+/** What a file holds, without where it came from. */
+export function describeLocalFileQuality(file: LocalFileQualityProps | null | undefined): string {
   const quality = String(file?.quality || "").trim();
   const normalized = normalizeQualityTag(quality);
   const codec = formatCodecLabel(file?.codec);

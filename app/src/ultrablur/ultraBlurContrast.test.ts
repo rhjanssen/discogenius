@@ -31,7 +31,7 @@ function over(top: RGB, alpha: number, bottom: RGB): RGB {
   };
 }
 
-const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
+const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex, accent: hex });
 
 // Extreme artwork: blown-out white, crushed black, saturated primaries and
 // yellow (the brightest hue), plus mixed corners.
@@ -41,7 +41,7 @@ const palettes: Record<string, UltraBlurColors> = {
   yellow: uniform("#ffff00"),
   red: uniform("#ff0000"),
   blue: uniform("#0000ff"),
-  mixed: { topLeft: "#ffffff", topRight: "#000000", bottomLeft: "#ffff00", bottomRight: "#00ffff" },
+  mixed: { topLeft: "#ffffff", topRight: "#000000", bottomLeft: "#ffff00", bottomRight: "#00ffff", accent: null },
 };
 
 const themes = Object.entries(accentColors).flatMap(([accent, { brand }]) =>
