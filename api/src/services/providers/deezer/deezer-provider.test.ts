@@ -393,21 +393,29 @@ const NON_STREAMABLE_TRACEBACK = `
 ╰──────────────────────────────────────────────────────────────────────────────╯
 NonStreamableError: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.`;
 
-test("a traceback's source excerpt does not make Deezer unavailability look transient", async () => {
+const REGION_BLOCK_TRACEBACK = `
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ ❱ 187 │   │   │   raise NonStreamableError(                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+NonStreamableError: The requested track is not available. This may be due to your country/location.`;
+
+test("a single track that Deezer refuses ends as unavailable, whatever the reason", async () => {
   assert.deepEqual(
     classifyStreamripOutput(NON_STREAMABLE_TRACEBACK).map((error) => error.kind),
     ["quality"],
   );
   saveDeezerCredentials({ arl: "h".repeat(192) });
-  const backend = new StreamripDeezerBackend(deezerRunner(1, NON_STREAMABLE_TRACEBACK, { count: 0 }));
-  const error = await backend.download({
-    provider: "deezer",
-    entityType: "track",
-    providerId: "41462",
-    downloadPath: path.join(tempDir, "non-streamable"),
-  }, { onProgress: () => undefined }).then(() => null, (failure: unknown) => failure);
-  assert.ok(error instanceof ProviderUnavailableError, String(error));
-  assert.equal(error.entityType, "track");
+  for (const outputTail of [NON_STREAMABLE_TRACEBACK, REGION_BLOCK_TRACEBACK]) {
+    const backend = new StreamripDeezerBackend(deezerRunner(1, outputTail, { count: 0 }));
+    const error = await backend.download({
+      provider: "deezer",
+      entityType: "track",
+      providerId: "41462",
+      downloadPath: path.join(tempDir, "non-streamable"),
+    }, { onProgress: () => undefined }).then(() => null, (failure: unknown) => failure);
+    assert.ok(error instanceof ProviderUnavailableError, String(error));
+    assert.equal(error.entityType, "track");
+  }
 });
 
 test("a crash after a file was written still fails the track", async () => {

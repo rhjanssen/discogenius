@@ -15,6 +15,8 @@ All notable changes to this project are documented in this file.
   tags and previews waited, and looking albums up by barcode was skipped until the next refresh. Only searches wait now.
 - When Apple Music does not answer, Discover keeps its last known playlists instead of leaving them out for ten minutes.
 - An empty music file that a scan removed stayed in the list of unmapped files.
+- One track that Deezer does not deliver in your country no longer fails an album that is downloaded track by track.
+  The other tracks are kept, and the missing one is looked for elsewhere.
 
 ## [2.41.0] - 2026-12-25
 
