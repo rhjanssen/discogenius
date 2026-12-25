@@ -1,14 +1,13 @@
 import { useCallback, useRef, useState } from "react";
 import { api } from "@/services/api";
 import { useToast } from "@/hooks/useToast";
+import type { LocalFileQualityProps } from "@/utils/localQualityTooltip";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
 import { isLocalAudioLibraryFile, needsTranscode, rankLocalAudioFiles, selectTrackPlaybackSource } from "./trackPlaybackSource";
 
-interface PlayableTrackFile {
+interface PlayableTrackFile extends LocalFileQualityProps {
   id: number;
   file_type: string;
-  codec?: string | null;
-  quality?: string | null;
   extension?: string | null;
 }
 

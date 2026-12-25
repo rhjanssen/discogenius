@@ -21,7 +21,7 @@ import { seedUltraBlurColorCache } from "@/ultrablur/useUltraBlur";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { ULTRABLUR_FADE_MS } from "@/ultrablur/useUltraBlurLayers";
 
-const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
+const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex, accent: hex });
 const artistCover = "/media-cover/Artists/1/poster.jpg";
 const albumCover = "/media-cover/Albums/2/cover.jpg";
 const artistBake = "data:image/png;bake=#112233";

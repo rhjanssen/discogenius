@@ -8,7 +8,7 @@ import { useTheme } from "@/providers/themeContext";
 import { accentColors, type AccentColor } from "@/theme/theme";
 
 export function AppearanceSettingsSection() {
-    const { theme, setTheme, accentColor, setAccentColor, artworkColors, setArtworkColors } = useTheme();
+    const { theme, setTheme, accentColor, setAccentColor, artworkColors, setArtworkColors, seekBarShape, setSeekBarShape } = useTheme();
     const fromPage = artworkColors === "both" || artworkColors === "page";
     const fromPlaying = artworkColors === "both" || artworkColors === "playing";
     const setColours = (page: boolean, playing: boolean) =>
@@ -52,6 +52,13 @@ export function AppearanceSettingsSection() {
                     description="The background follows the player, on pages without colours of their own."
                     checked={fromPlaying}
                     onChange={(checked) => setColours(fromPage, checked)}
+                />
+                <SettingsSegments
+                    title="Seek bar"
+                    description="How the player draws the loudness of a song."
+                    value={seekBarShape}
+                    onChange={setSeekBarShape}
+                    options={[{ value: "bars", label: "Bars" }, { value: "curve", label: "Curve" }]}
                 />
             </SettingsCard>
         </SettingsSection>

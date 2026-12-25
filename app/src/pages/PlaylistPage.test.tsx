@@ -30,7 +30,7 @@ const mix: PlaylistDetailContract = {
 const toggle = vi.fn();
 const theme: ThemeProviderState = {
   theme: "light", setTheme: vi.fn(), isDarkMode: false, accentColor: "orange", setAccentColor: vi.fn(),
-  artworkColors: "both", setArtworkColors: vi.fn(), brandKeyColor: null, setBrandKeyColor: vi.fn(),
+  artworkColors: "both", setArtworkColors: vi.fn(), seekBarShape: "bars", setSeekBarShape: vi.fn(), brandKeyColor: null, setBrandKeyColor: vi.fn(),
 };
 const ultraBlur: UltraBlurContextValue = {
   colors: null, artworkUrl: undefined, layers: [], isLoading: false,

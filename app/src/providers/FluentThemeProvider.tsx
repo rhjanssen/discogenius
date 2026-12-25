@@ -1,42 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FluentProvider, createCSSRuleFromTheme } from "@fluentui/react-components";
-import type { Theme, BrandVariants } from "@fluentui/react-components";
 import {
     accentColors,
+    artworkThemes,
     buildMaterialCss,
     createDiscogeniusTheme,
     defaultAccentColor,
     discogeniusAccentKeys,
-    getArtworkBrand,
     getDiscogeniusAccentCssVariable,
     getDiscogeniusAccentTokens,
     type AccentColor,
 } from "@/theme/theme";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { ThemeProviderContext, artworkColorChoices, type ArtworkColors, type ThemeMode, type ThemeProviderState } from "@/providers/themeContext";
-
-/**
- * Cache generated brand ramps so we don't recalculate on every render.
- */
-const brandThemeCache = new Map<string, { light: Theme; dark: Theme }>();
-
-function buildBrandThemes(brand: BrandVariants): { light: Theme; dark: Theme } {
-    return {
-        light: createDiscogeniusTheme(brand, "light"),
-        dark: createDiscogeniusTheme(brand, "dark"),
-    };
-}
-
-function getOrCreateBrandThemes(keyColor: string): { light: Theme; dark: Theme } | null {
-    const hex = keyColor.startsWith("#") ? keyColor : `#${keyColor}`;
-    if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
-    const cached = brandThemeCache.get(hex);
-    if (cached) return cached;
-    const brand = getArtworkBrand(hex);
-    const themes = buildBrandThemes(brand);
-    brandThemeCache.set(hex, themes);
-    return themes;
-}
+import { ThemeProviderContext, artworkColorChoices, seekBarShapes, type ArtworkColors, type SeekBarShape, type ThemeMode, type ThemeProviderState } from "@/providers/themeContext";
 
 /** A choice kept on this device; one that this version does not know becomes the default. */
 function useStoredChoice<T extends string>(key: string, choices: readonly T[], fallback: T): [T, (value: T) => void] {
@@ -66,6 +42,7 @@ export function FluentThemeProvider({
     );
     const [accentColor, setAccentColor] = useStoredChoice("discogenius-accent-color", accentColorKeys, defaultAccentColor);
     const [artworkColors, setArtworkColors] = useStoredChoice<ArtworkColors>("discogenius-artwork-colors", artworkColorChoices, "both");
+    const [seekBarShape, setSeekBarShape] = useStoredChoice<SeekBarShape>("discogenius-seek-bar", seekBarShapes, "bars");
     const [brandKeyColor, setBrandKeyColorRaw] = useState<string | null>(null);
     const setBrandKeyColor = useCallback((c: string | null) => setBrandKeyColorRaw(c), []);
 
@@ -86,7 +63,7 @@ export function FluentThemeProvider({
     const fluentTheme = useMemo(() => {
         const baseTheme = createDiscogeniusTheme(accentColors[accentColor].brand, isDarkMode ? "dark" : "light");
         if (!brandKeyColor) return baseTheme;
-        const brandThemes = getOrCreateBrandThemes(brandKeyColor);
+        const brandThemes = artworkThemes(brandKeyColor);
         if (!brandThemes) return baseTheme;
         const dynamicTheme = isDarkMode ? brandThemes.dark : brandThemes.light;
         // Merge: use dynamic brand tokens on top of the base neutral tokens
@@ -104,6 +81,8 @@ export function FluentThemeProvider({
         setAccentColor,
         artworkColors,
         setArtworkColors,
+        seekBarShape,
+        setSeekBarShape,
         brandKeyColor,
         setBrandKeyColor,
     };

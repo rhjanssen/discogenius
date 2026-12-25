@@ -78,9 +78,9 @@ describe("Discogenius theme semantics", () => {
     expect(contrastRatio(theme.colorBrandForeground1, theme.colorNeutralBackground1)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each(["light", "dark"] as const)("keeps %s pressed filled brand darker than rest", (mode) => {
+  it.each(["light", "dark"] as const)("shows in %s that a filled button is pointed at and pressed", (mode) => {
     const theme = createDiscogeniusTheme(discogeniusOrangeTheme, mode);
-    expect(theme.colorBrandBackgroundPressed).not.toBe(theme.colorBrandBackground);
+    expect(theme.colorBrandBackgroundPressed).not.toBe(theme.colorBrandBackgroundHover);
     expect(theme.colorBrandBackgroundHover).not.toBe(theme.colorBrandBackground);
   });
 });

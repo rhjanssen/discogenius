@@ -8,7 +8,7 @@ vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({ renderUltraBlurDataUrl: (c
 beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] }); });
 afterEach(() => { vi.useRealTimers(); });
 
-const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex });
+const uniform = (hex: string): UltraBlurColors => ({ topLeft: hex, topRight: hex, bottomLeft: hex, bottomRight: hex, accent: hex });
 
 it("keeps artwork that arrives while the one before it is still fading in", () => {
   const { result, rerender } = renderHook(({ hex }) => useUltraBlurLayers(uniform(hex), true), { initialProps: { hex: "#000000" } });

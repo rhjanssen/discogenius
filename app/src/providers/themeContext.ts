@@ -7,6 +7,9 @@ export type ThemeMode = "light" | "dark" | "system";
 export const artworkColorChoices = ["both", "page", "playing", "off"] as const;
 export type ArtworkColors = typeof artworkColorChoices[number];
 
+export const seekBarShapes = ["bars", "curve"] as const;
+export type SeekBarShape = typeof seekBarShapes[number];
+
 export type ThemeProviderState = {
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
@@ -15,6 +18,9 @@ export type ThemeProviderState = {
   setAccentColor: (color: AccentColor) => void;
   artworkColors: ArtworkColors;
   setArtworkColors: (value: ArtworkColors) => void;
+  /** How the player draws the loudness of a song. */
+  seekBarShape: SeekBarShape;
+  setSeekBarShape: (value: SeekBarShape) => void;
   /** Dynamic brand accent color (hex). When set, overrides the chosen accent. */
   brandKeyColor: string | null;
   /** Set a dynamic brand color for the current page. Pass null to revert to default. */
