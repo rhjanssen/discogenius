@@ -1277,7 +1277,7 @@ export class RefreshAlbumService {
                 if (incomingCopyrightByRecording.size > 0) {
                     const storedCopyrights = new Map(
                         (db.prepare(`SELECT id, copyright FROM Recordings WHERE id IN ${SQL_JSON_LIST}`)
-                            .all(jsonList([...incomingCopyrightByRecording.keys()])) as Array<{ id: number; copyright: string | null }>)
+                            .all(jsonList(Array.from(incomingCopyrightByRecording.keys()))) as Array<{ id: number; copyright: string | null }>)
                             .map((row) => [row.id, row.copyright] as const),
                     );
                     const copyrightUpdates = [...incomingCopyrightByRecording.entries()]

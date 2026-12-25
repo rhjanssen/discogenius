@@ -1433,7 +1433,7 @@ export class ServarrMetadataService {
     const trackRowByMbid = new Map<string, { id: number; recording_id: number | null }>();
     if (candidateTrackMbids.length > 0) {
       const rows = db.prepare(`SELECT id, mbid, recording_id FROM Tracks WHERE mbid IN ${SQL_JSON_LIST}`)
-        .all(jsonList([...new Set(candidateTrackMbids)])) as Array<{ id: number; mbid: string; recording_id: number | null }>;
+        .all(jsonList(Array.from(new Set(candidateTrackMbids)))) as Array<{ id: number; mbid: string; recording_id: number | null }>;
       for (const row of rows) trackRowByMbid.set(row.mbid, { id: row.id, recording_id: row.recording_id });
     }
 

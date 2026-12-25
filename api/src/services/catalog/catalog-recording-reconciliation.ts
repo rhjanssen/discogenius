@@ -84,7 +84,7 @@ function relocateRecordingArtwork(db:Database.Database, old:{id:number;mbid:stri
 export function hasExistingRecordingRedirects(db:Database.Database, tracks:readonly LidarrTrack[]): boolean {
     const redirects=collectCatalogRedirects(tracks).recordings;
     if(redirects.size===0) return false;
-    return Boolean(db.prepare(`SELECT 1 FROM Recordings WHERE mbid IN ${SQL_JSON_LIST} LIMIT 1`).get(jsonList([...redirects.keys()])));
+    return Boolean(db.prepare(`SELECT 1 FROM Recordings WHERE mbid IN ${SQL_JSON_LIST} LIMIT 1`).get(jsonList(Array.from(redirects.keys()))));
 }
 
 function activeCommandMatchesRecording(payload:unknown, oldMbid:string, oldIdText:string): boolean {
@@ -116,7 +116,7 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
     if(redirects.size===0) return 0;
     return db.transaction(()=>{
         const existingOlds=db.prepare(`SELECT id,mbid,is_video,youtube_video_id FROM Recordings WHERE mbid IN ${SQL_JSON_LIST}`)
-            .all(jsonList([...redirects.keys()])) as Array<{id:number;mbid:string;is_video:number;youtube_video_id:string|null}>;
+            .all(jsonList(Array.from(redirects.keys()))) as Array<{id:number;mbid:string;is_video:number;youtube_video_id:string|null}>;
         if(existingOlds.length===0) return 0;
         const oldByMbid=new Map(existingOlds.map(row=>[row.mbid,row] as const));
         const activeCommands=db.prepare(`SELECT id,payload FROM commands WHERE status IN ('queued','started')
