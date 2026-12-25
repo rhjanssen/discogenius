@@ -93,6 +93,22 @@ test("Deezer follows artist-album and album-track pagination", async () => {
   assert.ok(tracks.every((item) => item.album.providerId === "658386461"));
 });
 
+test("Deezer looks albums up by barcode, and does not believe another album than the one asked for", async () => {
+  const answers: Record<string, unknown> = {
+    "/album/upc:012345678905": { ...album, upc: "12345678905" },
+    "/album/upc:602445489220": { ...album, id: 186830, upc: "803680452929" },
+    "/album/upc:886448084877": { error: { type: "DataException", message: "no data", code: 800 } },
+  };
+  const provider = new DeezerProvider(async (input: string) => ({
+    ok: true, status: 200, json: async () => answers[decodeURIComponent(new URL(input).pathname)],
+  }));
+  const albums = await provider.getAlbumsByBarcode(["886448084877", "602445489220", "012345678905"]);
+  assert.deepEqual(albums.map(({ providerId }) => providerId), ["658386461"]);
+
+  const busy = new DeezerProvider(async () => ({ ok: false, status: 503, json: async () => ({}) }));
+  await assert.rejects(busy.getAlbumsByBarcode(["012345678905"]));
+});
+
 test("Deezer exposes public preview, artwork and URL round trips", async () => {
   const provider = new DeezerProvider(fixtureFetch);
   assert.deepEqual(await provider.getPlaybackInfo("3103033041"), {

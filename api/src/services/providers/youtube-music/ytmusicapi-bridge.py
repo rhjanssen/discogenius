@@ -142,10 +142,6 @@ def get_artist_albums(api: YTMusic, artist_id: str) -> list[dict[str, Any]]:
 # a slow or rate-limited lookup degrades gracefully instead of failing a refresh.
 VIDEO_ENRICH_LIMIT = 40
 
-# ATV→OMV counterpart lookups (UI audio/video switcher) use get_watch_playlist.
-# Cap per album so artist-wide refreshes cannot issue unbounded watch calls.
-COUNTERPART_ENRICH_LIMIT = 40
-
 # YouTube Music catalog titles omit "(Official Lyric Video)" and similar cut
 # labels that still appear on youtube.com / oEmbed. Use oEmbed as secondary
 # title evidence so parseVideoVariant can classify lyric/live cuts. There is
@@ -269,43 +265,25 @@ def is_official_music_video_type(video_type: Any) -> bool:
     return "OMV" in normalized or "OFFICIAL_SOURCE_MUSIC" in normalized or "MUSIC_VIDEO" in normalized
 
 
-def get_track_counterparts(api: YTMusic, video_ids: Iterable[str]) -> dict[str, Any]:
-    """Resolve ATV→OMV pairs, or mark album tracks that are already OMV.
+def get_album(api: YTMusic, album_id: str) -> dict[str, Any]:
+    """An album with its songs, and the music video of each song that has one.
 
-    Some YouTube Music "albums" (especially singles) publish the official music
-    video itself as the album track. Those have no separate counterpart id —
-    the watch id is already OMV. Return that as a self-OMV counterpart so the
-    TypeScript layer can persist a video offer alongside the stereo track.
+    The album page links a song to its music video where there is one, and the
+    sound of a video has another length and often an intro. The album's own
+    playlist has the songs themselves.
     """
-    counterparts: dict[str, Any] = {}
-    seen: set[str] = set()
-    for raw_id in video_ids:
-        video_id = str(raw_id or "").strip()
-        if not video_id or video_id in seen:
-            continue
-        seen.add(video_id)
-        if len(seen) > COUNTERPART_ENRICH_LIMIT:
-            counterparts[video_id] = None
-            continue
-        try:
-            watch = api.get_watch_playlist(videoId=video_id, limit=1)
-            counterpart = extract_counterpart(watch, video_id)
-            if counterpart is not None:
-                counterparts[video_id] = counterpart
-                continue
-            match = extract_watch_track(watch, video_id)
-            video_type = (match or {}).get("videoType")
-            if is_official_music_video_type(video_type):
-                counterparts[video_id] = {
-                    "videoId": video_id,
-                    "videoType": video_type,
-                    "kind": "yt-self-omv",
-                }
-            else:
-                counterparts[video_id] = None
-        except Exception:
-            counterparts[video_id] = None
-    return {"counterparts": counterparts}
+    album = api.get_album(album_id)
+    tracks = album.get("tracks") or []
+    linked_to_video = [track for track in tracks if is_official_music_video_type(track.get("videoType"))]
+    if album.get("audioPlaylistId") and linked_to_video:
+        songs = api.get_playlist(album["audioPlaylistId"], limit=None).get("tracks") or []
+        for track in linked_to_video:
+            song = next((song for song in songs if (song.get("title"), song.get("duration_seconds")) == (track.get("title"), track.get("duration_seconds"))), None)
+            track["counterpart"] = {"videoId": track["videoId"], "videoType": track["videoType"]}
+            if song is not None and song.get("videoId"):
+                songs.remove(song)
+                track.update(videoId=song["videoId"], videoType=song.get("videoType"))
+    return album
 
 
 def enrich_videos(api: YTMusic, videos: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -531,7 +509,7 @@ def dispatch(api: YTMusic, operation: str, payload: dict[str, Any]) -> Any:
     if operation == "get_artist_videos":
         return get_artist_videos(api, require_text(payload, "id"))
     if operation == "get_album":
-        return api.get_album(require_text(payload, "id"))
+        return get_album(api, require_text(payload, "id"))
     if operation == "get_track":
         video_id = require_text(payload, "id")
         player = api.get_song(video_id)
@@ -553,11 +531,6 @@ def dispatch(api: YTMusic, operation: str, payload: dict[str, Any]) -> Any:
         except Exception:
             pass
         return player
-    if operation == "get_track_counterparts":
-        ids = payload.get("ids")
-        if not isinstance(ids, list):
-            raise ValueError("ids must be a JSON array of video ids")
-        return get_track_counterparts(api, [str(item) for item in ids])
     if operation == "get_video":
         player = api.get_song(require_text(payload, "id"))
         if isinstance(player, dict):
@@ -581,7 +554,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=(
         "search", "get_artist", "get_artist_albums", "get_artist_videos",
-        "get_album", "get_track", "get_track_counterparts", "get_video", "get_lyrics",
+        "get_album", "get_track", "get_video", "get_lyrics",
         "list_import_sources", "get_import_artists", "get_import_tracks",
     ))
     parser.add_argument("--headers")

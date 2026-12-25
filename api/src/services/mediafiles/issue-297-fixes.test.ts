@@ -93,33 +93,3 @@ test("retagUnderDiskAdmission persists file facts in chunked transactions under 
     AudioTagService.apply = originalApply;
   }
 });
-
-test("ArtistStatisticsService.refreshAsync computes stats before entering the SQLite write gate", async () => {
-  const { writeGateIsHeld } = await import("../commands/disk-admission.js");
-  const { ArtistStatisticsService } = await import("../music/artist-statistics-service.js");
-
-  const library = database.db.prepare("SELECT id FROM Libraries WHERE enabled = 1 ORDER BY id LIMIT 1").get() as { id: number };
-  const artistMetaId = Number(database.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('stats-artist-mbid', 'Stats Artist')").run().lastInsertRowid);
-  database.db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id) VALUES (?, ?)").run(library.id, artistMetaId);
-
-  const originalAll = database.db.prepare.bind(database.db);
-  let sawWriteGateDuringRead = false;
-  const origPrepare = database.db.prepare;
-  // Detect whether ArtistReleaseGroups/Albums read runs while write gate is held.
-  database.db.prepare = function patchedPrepare(sql: string) {
-    if (sql.includes("FROM ArtistReleaseGroups") || sql.includes("FROM Albums")) {
-      if (writeGateIsHeld()) {
-        sawWriteGateDuringRead = true;
-      }
-    }
-    return originalAll(sql);
-  } as typeof database.db.prepare;
-
-  try {
-    const rows = await ArtistStatisticsService.refreshAsync(["stats-artist-mbid"]);
-    assert.equal(rows.length, 1);
-    assert.equal(sawWriteGateDuringRead, false, "read-only statistics rollup must run outside the SQLite write gate");
-  } finally {
-    database.db.prepare = origPrepare;
-  }
-});

@@ -61,7 +61,7 @@ export interface RuntimeMaintenanceOptions {
   yieldToEventLoop?: () => Promise<void>;
 }
 
-const DEFAULT_ORPHAN_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const ORPHAN_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function isSameOrInside(candidate: string, root: string): boolean {
   const a = path.resolve(candidate);
@@ -102,15 +102,11 @@ function newestMtimeMsInTree(targetPath: string): number {
  *
  * - `job_<id>` folders belonging to completed/cancelled commands are removed immediately.
  * - Unreferenced / unknown orphans (e.g. from a hard crash) older than
- *   `orphanMaxAgeMs` (default 24 h) are deleted without asking.
+ *   24 hours are deleted without asking.
  */
-export function pruneOrphanDownloadFolders(options?: {
-  orphanMaxAgeMs?: number;
-  nowMs?: number;
-}): number {
+export function pruneOrphanDownloadFolders(): number {
   const stagingRoots = listAllowedStagingRoots();
-  const nowMs = options?.nowMs ?? Date.now();
-  const orphanMaxAgeMs = options?.orphanMaxAgeMs ?? DEFAULT_ORPHAN_STAGING_MAX_AGE_MS;
+  const nowMs = Date.now();
 
   const activeRows = db.prepare(`
     SELECT id, payload FROM commands
@@ -182,7 +178,7 @@ export function pruneOrphanDownloadFolders(options?: {
             const statusRow = commandStatusStmt.get(jobId) as { status?: string } | undefined;
             const isFinishedCommand = statusRow?.status === "completed" || statusRow?.status === "cancelled";
             const ageMs = nowMs - newestMtimeMsInTree(fullPath);
-            if (!isFinishedCommand && orphanMaxAgeMs > 0 && ageMs < orphanMaxAgeMs) {
+            if (!isFinishedCommand && ageMs < ORPHAN_STAGING_MAX_AGE_MS) {
               continue;
             }
             try {
@@ -202,7 +198,7 @@ export function pruneOrphanDownloadFolders(options?: {
               const remaining = fs.readdirSync(fullPath);
               if (remaining.length === 0) {
                 fs.rmdirSync(fullPath);
-              } else if (depth >= 2 && nowMs - newestMtimeMsInTree(fullPath) >= orphanMaxAgeMs) {
+              } else if (depth >= 2 && nowMs - newestMtimeMsInTree(fullPath) >= ORPHAN_STAGING_MAX_AGE_MS) {
                 fs.rmSync(fullPath, { recursive: true, force: true });
                 removed += 1;
                 removeEmptyParents(path.dirname(fullPath), stagingRoot);
@@ -214,7 +210,7 @@ export function pruneOrphanDownloadFolders(options?: {
         } else if (isLibraryStagingRoot && !isPathProtectedFromDeletion(fullPath)) {
           try {
             const stat = fs.statSync(fullPath);
-            if (nowMs - stat.mtimeMs >= orphanMaxAgeMs) {
+            if (nowMs - stat.mtimeMs >= ORPHAN_STAGING_MAX_AGE_MS) {
               fs.rmSync(fullPath, { force: true });
               removed += 1;
             }

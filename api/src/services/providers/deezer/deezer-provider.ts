@@ -27,6 +27,8 @@ import type { DeezerGwFetchLike } from "./deezer-gw-api.js";
 import { validateAndSaveDeezerArl } from "./deezer-arl-health.js";
 import { readProviderAuthPublic, recordProviderAuthFailure } from "../provider-auth-state.js";
 import {
+  DEEZER_NO_DATA,
+  DeezerApiError,
   deezerApiAllPages,
   deezerApiRequest,
   type DeezerFetchLike,
@@ -302,6 +304,20 @@ export class DeezerProvider implements StreamingProvider {
   async searchReleaseGroup(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]> {
     const result = await this.search(`${query.artistName} ${query.releaseGroupTitle}`, { types: ["albums"], limit: 25 });
     return result.albums;
+  }
+
+  async getAlbumsByBarcode(barcodes: string[]): Promise<ProviderAlbum[]> {
+    const albums: ProviderAlbum[] = [];
+    for (const barcode of barcodes) {
+      try {
+        const album = await this.getAlbum(`upc:${barcode}`);
+        // Deezer answers some codes it does not have with another album.
+        if (Number(album.upc) === Number(barcode)) albums.push(album);
+      } catch (error) {
+        if (!(error instanceof DeezerApiError && error.status === DEEZER_NO_DATA)) throw error;
+      }
+    }
+    return albums;
   }
 
   async getAlbum(id: string | number): Promise<ProviderAlbum> {

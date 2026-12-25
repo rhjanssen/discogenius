@@ -1973,19 +1973,6 @@ export class DownloadProcessor {
         this.startHeartbeatLoop();
         this.startImportAdmissionWatchdog();
 
-        // Clean up finished/aged staging orphans across library staging roots
-        // and the fallback download directory after recovery has claimed active
-        // jobs. Orphans older than 24 h are removed without asking.
-        try {
-            const { pruneOrphanDownloadFolders } = await import('../commands/runtime-maintenance.js');
-            const pruned = pruneOrphanDownloadFolders({ orphanMaxAgeMs: 24 * 60 * 60 * 1000 });
-            if (pruned > 0) {
-                console.log(`[DOWNLOAD-PROCESSOR] Boot staging cleanup removed ${pruned} orphaned folder(s)`);
-            }
-        } catch (error) {
-            console.warn('[DOWNLOAD-PROCESSOR] Boot staging cleanup failed:', error);
-        }
-
         // Initialize download backends with current settings
         try {
             await streamingProviderManager.syncProviderCredentials();

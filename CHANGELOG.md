@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.45.1] - 2026-12-25
+
+### Changed
+
+- YouTube Music answers for an album in one or two questions instead of one per track. It was the slowest part of
+  refreshing an artist: two minutes for 36 albums, where the other services need seconds.
+- The log no longer has seven lines for every list read from TIDAL. They were a third of all lines.
+
+### Fixed
+
+- An album at YouTube Music has its songs. Where a song has a music video, its page links to the video, and that was
+  downloaded instead: the sound of a video, often with an intro and of another length.
+- Albums at Deezer are recognised by their barcode, as at TIDAL and Apple Music. Deezer names it on the page of an album
+  only, where it was not kept, and it can be asked for an album by barcode too. That tells albums of one name apart:
+  Santana went from 46 albums at Deezer to 70, Johnny Cash from 151 to 198.
+- Downloads and the pause button work right after a start. They waited for a clean-up of the download folder, which the
+  daily housekeeping does as well.
+- The numbers per artist are counted before the database is locked for writing. On a slow disk that counting took over a
+  minute, and everything that wanted to save something waited for it.
+- An edition that is no longer chosen leaves the download queue too. It stayed there and could never start.
+
 ## [2.45.0] - 2026-12-25
 
 ### Changed

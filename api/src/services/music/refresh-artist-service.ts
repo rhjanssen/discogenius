@@ -32,7 +32,7 @@ import {
 import { isByAnotherArtist, MIN_TRACKS_TO_COMPARE_LENGTHS } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "../providers/index.js";
-import type { StreamingProvider, ProviderAlbum, ProviderVideo } from "../providers/streaming-provider.js";
+import type { StreamingProvider, ProviderAlbum, ProviderTrack, ProviderVideo } from "../providers/streaming-provider.js";
 import { ProviderRateLimitError, providerRequestState } from "../providers/provider-request-state.js";
 import { ProviderOfferReleaseLinkService } from "../metadata/provider-offer-release-link-service.js";
 import { isUntrustedTidalCatalogVideoQuality } from "../providers/tidal/tidal-quality.js";
@@ -1476,8 +1476,15 @@ export class RefreshArtistService {
                 ) AS duration,
                 member.position AS track_number,
                 member.medium_position AS volume_number,
+                release_item.upc,
                 track_item.updated_at AS updated_at,
-                track_item.availability
+                track_item.availability,
+                EXISTS (
+                  SELECT 1 FROM ProviderItems video_item
+                  WHERE video_item.provider = track_item.provider
+                    AND video_item.entity_type = 'video'
+                    AND video_item.provider_id = track_item.provider_id
+                ) AS is_music_video
             FROM ProviderItems release_item
             JOIN ProviderEditionMembers member
               ON member.provider_edition_item_id = release_item.id
@@ -1523,8 +1530,10 @@ export class RefreshArtistService {
                         duration: number | null;
                         track_number: number | null;
                         volume_number: number | null;
+                        upc: string | null;
                         updated_at: string | null;
                         availability: string;
+                        is_music_video: number;
                     }>;
                     if (materialized.length === 0) {
                         continue;
@@ -1535,10 +1544,17 @@ export class RefreshArtistService {
                     const isStale = materialized.some((row) => {
                         // It may play by now: a new album lists its tracks before the release day.
                         if (row.availability === "unavailable") return true;
+                        // YouTube Music named the video of a song as the song until 2.45.1.
+                        if (row.is_music_video) return true;
                         const updatedMs = this.normalizeTimestampMs(row.updated_at);
                         return updatedMs !== null && nowMs - updatedMs >= tracklistTtlMs;
                     });
                     if (isStale) {
+                        continue;
+                    }
+                    // Deezer names the barcode with the tracks, not in an artist's list of albums.
+                    album.upc ??= materialized[0].upc;
+                    if (!album.upc && provider.getAlbumsByBarcode) {
                         continue;
                     }
                     if (!Number.isFinite(numTracks) || numTracks <= 0) {
@@ -1582,7 +1598,7 @@ export class RefreshArtistService {
                 if (missingAlbums.length > 0) {
                     console.log(`[RefreshArtistService] Fetching tracklists for ${missingAlbums.length} albums from ${provider.name}...`);
                     reportPhase(`${provider.name}: fetching tracklists`);
-                    let bulkTracks: Map<string, any> | null = null;
+                    let bulkTracks: Map<string, ProviderTrack[]> | null = null;
                     if (provider.getAlbumTracksBulk) {
                         try {
                             bulkTracks = await this.retryOnRateLimit(
@@ -1610,6 +1626,7 @@ export class RefreshArtistService {
                                         );
                                     album._provider_tracks = rawTracks.map((t: any) => slotTrack(t));
                                     album._provider_raw_tracks = rawTracks;
+                                    album.upc ??= rawTracks[0]?.album?.upc;
                                 } catch (error) {
                                     console.warn(`[RefreshArtistService] Failed to fetch tracks for album ${album.provider_id}:`, error);
                                     album._provider_tracks = [];

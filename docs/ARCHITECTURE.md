@@ -157,9 +157,9 @@ each library root (`stereo`, `spatial`, `videos`) live on separate ZFS datasets:
   ReplayGain backfill reads files in place. Neither pass creates temp copies
   under `config/tmp/file-passes`.
 - **Crash safety at boot**: startup recovery resumes active/parked staging
-  workspaces and prunes finished jobs plus unreferenced staging orphans older
-  than 24 hours without prompting. `.discogenius-staging` is ignored by disk
-  scans.
+  workspaces. Housekeeping prunes finished jobs plus unreferenced staging
+  orphans older than 24 hours without prompting. `.discogenius-staging` is
+  ignored by disk scans.
 - `api/src/services/config/naming.ts` — Lidarr-compatible naming renderer.
   Supports Discogenius camelCase tokens plus Lidarr-style aliases (normalized
   space/underscore/dot/dash-insensitive), the `CleanTitle`/`TitleThe`/

@@ -1832,9 +1832,77 @@ test("every refresh reads the artist's own albums at the service, but not the tr
       .run(providerId);
     await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
     assert.equal(getAlbumTracksCalls, 1);
+
+    dbModule.db.prepare("UPDATE ProviderItems SET availability = 'available' WHERE provider = ?").run(providerId);
+    dbModule.db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES (?, 'video', 'deezer-track-1', 'Track 1')")
+      .run(providerId);
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    assert.equal(getAlbumTracksCalls, 2, "a track that is the music video is not the song, so the album is read again");
   } finally {
     manager.getAllStreamingProviders = originalGetAll;
   }
+});
+
+test("a barcode that comes with the tracks tells two albums of one name apart, and is read once", async () => {
+  const { db } = dbModule;
+  const artistMbid = "61616161-6161-4161-8161-616161616161";
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Namesake') RETURNING id").get(artistMbid) as { id: number };
+  const recording = db.prepare("INSERT INTO Recordings (mbid, title, length_ms, artist_metadata_id) VALUES ('namesake-recording', 'Song', 200000, ?) RETURNING id")
+    .get(artist.id) as { id: number };
+  for (const [name, barcode] of [["first", "886444593021"], ["second", "827969027226"]]) {
+    const rg = db.prepare(`
+      INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type, first_release_date)
+      VALUES (?, ?, ?, 'Namesake', 'Album', '1997') RETURNING id
+    `).get(`namesake-rg-${name}`, artist.id, artistMbid) as { id: number };
+    const edition = db.prepare(`
+      INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, status, date, media_count, track_count, barcode)
+      VALUES (?, ?, ?, ?, 'Namesake', 'Official', '1997', 1, 1, ?) RETURNING id
+    `).get(`namesake-edition-${name}`, rg.id, `namesake-rg-${name}`, artistMbid, barcode) as { id: number };
+    db.prepare(`
+      INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position, length_ms)
+      VALUES (?, ?, ?, ?, 'namesake-recording', 'Song', 1, 1, 200000)
+    `).run(`namesake-track-${name}`, edition.id, `namesake-edition-${name}`, recording.id);
+  }
+  const artistItem = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('namesake-provider', 'artist', 'n-artist', 'Namesake') RETURNING id").get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderArtistMatches (provider_artist_item_id, artist_id, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(artistItem.id, artist.id);
+  // Stored by an earlier version, which did not keep the barcode.
+  const release = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('namesake-provider', 'release', 'n-album', 'Namesake') RETURNING id").get() as { id: number };
+  const track = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms, availability) VALUES ('namesake-provider', 'track', 'n-track', 'Song', 200000, 'available') RETURNING id").get() as { id: number };
+  db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position, contextual_title, contextual_duration_ms) VALUES (?, ?, 1, 1, 'Song', 200000)")
+    .run(release.id, track.id);
+
+  let tracksRead = 0;
+  const album = { providerId: "n-album", title: "Namesake", artist: { providerId: "n-artist", name: "Namesake" }, releaseDate: "1997", trackCount: 1, type: "ALBUM", upc: null };
+  const provider = {
+    id: "namesake-provider",
+    name: "Namesake provider",
+    capabilities: { musicVideos: false },
+    getArtistAlbums: async () => [album],
+    getAlbumsByBarcode: async () => [],
+    getAlbumTracks: async () => {
+      tracksRead += 1;
+      return [{ providerId: "n-track", title: "Song", artist: album.artist, album: { ...album, upc: "827969027226" }, duration: 200, trackNumber: 1, volumeNumber: 1 }];
+    },
+    getAuthStatus: async () => ({ connected: true, tokenExpired: false, refreshTokenExpired: false, hoursUntilExpiry: 24,
+      canAccessShell: true, canAccessLocalLibrary: false, remoteCatalogAvailable: true, canAuthenticate: true }),
+  } as any;
+  const manager = providersModule.streamingProviderManager as any;
+  const originalGetAll = manager.getAllStreamingProviders;
+  manager.getAllStreamingProviders = () => [provider];
+  try {
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+  } finally {
+    manager.getAllStreamingProviders = originalGetAll;
+  }
+  assert.deepEqual(db.prepare(`
+    SELECT edition.mbid FROM ProviderEditionMatches match JOIN AlbumEditions edition ON edition.id = match.edition_id
+    WHERE match.provider_edition_item_id = ? AND match.match_state = 'accepted'
+  `).pluck().all(release.id), ["namesake-edition-second"]);
+  assert.equal(tracksRead, 1);
 });
 
 test("a match that was stored without its artist is looked up once, and leaves when somebody else made it", async () => {

@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 
+import Database from "better-sqlite3";
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-statistics-gate-"));
 process.env.DB_PATH = path.join(root, "test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = root;
@@ -11,6 +13,7 @@ const database = await import("../../database.js");
 database.initDatabase();
 const { db, withSqliteWriteGate, withSqliteWriteGateAsyncForTests } = database;
 const { ArtistStatisticsService } = await import("./artist-statistics-service.js");
+const { writeGateIsHeld } = await import("../commands/disk-admission.js");
 const { seedTestLibrary } = await import("../../test-support/library-fixtures.js");
 const libraryId = seedTestLibrary(db, { name: "Statistics test", rootPath: root });
 
@@ -35,7 +38,10 @@ for (const change of ["album", "deleted artist"] as const) test(`async statistic
   const ready = new Promise<void>(resolve => { acquired = resolve; });
   const blocker = withSqliteWriteGateAsyncForTests(async () => {
     acquired(); await new Promise<void>(resolve => { release = resolve; });
-    if (change === "album") db.prepare("INSERT INTO Albums(mbid,artist_mbid,title) VALUES('album-two','artist','Two')").run();
+    if (change === "album") {
+      db.prepare("INSERT INTO Albums(mbid,artist_mbid,title) VALUES('album-two','artist','Two')").run();
+      ArtistStatisticsService.refresh(["artist"]);
+    }
     else db.prepare("DELETE FROM ArtistMetadata WHERE id=?").run(id);
   }, "test:statistics-competing-writer");
   await ready;
@@ -52,6 +58,30 @@ for (const change of ["album", "deleted artist"] as const) test(`async statistic
       assert.equal((db.prepare("SELECT album_count FROM ArtistStatistics WHERE artist_metadata_id=?").get(id) as { album_count: number }).album_count, 2);
     } else { assert.deepEqual(rows, []); assert.equal((db.prepare("SELECT count(*) AS n FROM ArtistStatistics").get() as { n: number }).n, 0); }
   } finally { release(); await blocker; await work; }
+});
+
+test("statistics are counted before the write lock, also when something else in the database changed", async () => {
+  artist("artist"); artist("another");
+  let acquired!: () => void; let release!: () => void;
+  const ready = new Promise<void>(resolve => { acquired = resolve; });
+  const blocker = withSqliteWriteGateAsyncForTests(async () => {
+    acquired(); await new Promise<void>(resolve => { release = resolve; });
+    db.prepare("INSERT INTO Albums(mbid,artist_mbid,title) VALUES('other-album','another','Other')").run();
+  }, "test:statistics-other-writer");
+  await ready;
+  const work = ArtistStatisticsService.refreshAsync(["artist"]);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  const countedInTheLock: string[] = [];
+  const prepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: Database.Database, sql: string) {
+    if (/FROM Albums/i.test(sql) && writeGateIsHeld()) countedInTheLock.push(sql);
+    return prepare.call(this, sql);
+  } as typeof prepare;
+  try {
+    release(); await blocker;
+    assert.equal((await work).length, 1);
+    assert.deepEqual(countedInTheLock, []);
+  } finally { Database.prototype.prepare = prepare; }
 });
 
 test("full async statistics yields writer admission between bounded projection batches", async () => {

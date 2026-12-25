@@ -19,6 +19,8 @@ export type DeezerFetchLike = (
   json(): Promise<unknown>;
 }>;
 
+export const DEEZER_NO_DATA = 800;
+
 export class DeezerApiError extends Error {
   constructor(
     public readonly status: number,
@@ -92,7 +94,8 @@ export async function deezerApiRequest<T>(
       return deezerApiRequest<T>(endpoint, fetchImpl, attempt + 1);
     }
     const message = payload?.error?.message || `Deezer API request failed (${response.status}).`;
-    throw new DeezerApiError(response.status || payload?.error?.code || 500, message);
+    // Deezer answers its own errors with HTTP 200.
+    throw new DeezerApiError((response.ok ? payload?.error?.code : response.status) || 500, message);
   }
   return payload;
 }

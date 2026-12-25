@@ -351,7 +351,7 @@ test("same-dev import writes each album once with zero cross-dev copies, zero po
   assert.equal(afterTouch.file_hash, touchedRow.file_hash);
 });
 
-test("boot staging cleanup preserves active & recent (<24h) staging dirs and deletes finished & >24h orphans", () => {
+test("staging cleanup preserves active & recent (<24h) staging dirs and deletes finished & >24h orphans", () => {
   const stagingRoot = path.join(musicRoot, routingModule.LIBRARY_STAGING_DIR_NAME);
   const nowMs = Date.now();
   const twentyFiveHoursAgo = new Date(nowMs - 25 * 60 * 60 * 1000);
@@ -395,10 +395,7 @@ test("boot staging cleanup preserves active & recent (<24h) staging dirs and del
   fs.utimesSync(staleFile, twentyFiveHoursAgo, twentyFiveHoursAgo);
   fs.utimesSync(staleOrphanDir, twentyFiveHoursAgo, twentyFiveHoursAgo);
 
-  const removed = maintenanceModule.pruneOrphanDownloadFolders({
-    orphanMaxAgeMs: 24 * 60 * 60 * 1000,
-    nowMs,
-  });
+  const removed = maintenanceModule.pruneOrphanDownloadFolders();
 
   assert.ok(removed >= 2, `expected at least 2 removed folders (done + stale), got ${removed}`);
   assert.equal(fs.existsSync(activeDir), true, "active job staging folder must be preserved");
