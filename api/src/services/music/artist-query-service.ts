@@ -403,18 +403,6 @@ export function releaseGroupModuleRows(releaseGroupCards: any[]): any[] {
     return rows;
 }
 
-const duplicateProviderArtistPredicate = `NOT (
-    a.mbid IS NOT NULL
-    AND TRIM(CAST(a.mbid AS TEXT)) != ''
-    AND CAST(a.id AS TEXT) != CAST(a.mbid AS TEXT)
-    AND EXISTS (
-        SELECT 1
-        FROM ArtistMetadata canonical_artist
-        WHERE canonical_artist.mbid = a.mbid
-          AND CAST(canonical_artist.id AS TEXT) = CAST(canonical_artist.mbid AS TEXT)
-    )
-)`;
-
 // Credit shells with no library membership stay out of the library list.
 const unhydratedArtistShellPredicate = `NOT (
     a.name = CAST(a.mbid AS TEXT)
@@ -453,7 +441,6 @@ export class ArtistQueryService {
         if (monitoredFilter === false) {
             // Pause (policy none) still has a LibraryArtists row; unmonitor is absence.
             const where: string[] = [
-                duplicateProviderArtistPredicate,
                 unhydratedArtistShellPredicate,
                 `NOT ${managedArtistPredicate}`,
             ];
@@ -473,7 +460,6 @@ export class ArtistQueryService {
         a.picture,
         a.cover_image_url,
         a.popularity,
-        a.overview,
         a.type,
         NULL AS path,
         NULL AS last_scanned,
@@ -487,13 +473,8 @@ export class ArtistQueryService {
         } else {
             // Drive library artist queries from LibraryArtists so ArtistMetadata
             // credit rows (tens of thousands) are never scanned.
-            const where: string[] = [duplicateProviderArtistPredicate];
-            if (search) {
-                where.push("a.name LIKE ?");
-                const searchParam = `%${search}%`;
-                params.push(searchParam);
-            }
-            const whereClause = ` WHERE ${where.join(" AND ")}`;
+            const whereClause = search ? "WHERE a.name LIKE ?" : "";
+            if (search) params.push(`%${search}%`);
             query = `
       WITH managed AS (
         SELECT
@@ -514,7 +495,6 @@ export class ArtistQueryService {
         a.picture,
         a.cover_image_url,
         a.popularity,
-        a.overview,
         a.type,
         NULL AS path,
         managed.last_scanned,
