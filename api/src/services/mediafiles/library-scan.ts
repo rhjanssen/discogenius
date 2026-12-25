@@ -644,6 +644,7 @@ export class DiskScanService {
                 OR imported_quality IS NULL OR TRIM(imported_quality) = ''
                 OR codec IS NULL OR TRIM(codec) = ''
                 OR sample_rate < 8000
+                OR duration IS NULL
               )
             ORDER BY id
         `).all(artistId) as Array<{
