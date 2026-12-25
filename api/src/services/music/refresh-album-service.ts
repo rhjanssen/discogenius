@@ -10,7 +10,6 @@ import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderAlbum, ProviderTrack } from "../providers/streaming-provider.js";
 import { ProviderArtistIdentityService, type ProviderArtistIdentityInput } from "../metadata/provider-artist-identity-service.js";
 import { ProviderOfferReleaseLinkService } from "../metadata/provider-offer-release-link-service.js";
-import { ArtistTopTrackService } from "./artist-top-track-service.js";
 import {
     lookupProviderEditorialText,
     listReleaseGroupAlbumOfferCandidates,
@@ -775,12 +774,6 @@ export class RefreshAlbumService {
             }
         } else {
             console.log(`[RefreshAlbumService] Skipping review refresh for album ${albumId} (fresh)`);
-        }
-
-        // The ranking goes by the popularity of the tracks.
-        const canonicalLink = shouldRefreshTrackList ? this.getCanonicalAlbumLink(provider.id, albumId) : null;
-        if (canonicalLink?.releaseGroupMbid) {
-            await ArtistTopTrackService.rebuildForReleaseGroup(canonicalLink.releaseGroupMbid, "refresh-album:top-tracks");
         }
 
         console.log(`[RefreshAlbumService] refreshMetadata complete for ${albumId}`);

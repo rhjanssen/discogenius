@@ -1,5 +1,4 @@
 import { db, withSqliteWriteGate } from "../../database.js";
-import { streamingProviderManager } from "../providers/index.js";
 import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
 
 export const ARTIST_TOP_TRACK_LIMIT = 100;
@@ -79,23 +78,6 @@ export class ArtistTopTrackService {
     return { artists: artists.length, rows };
   }
 
-  static async rebuildForReleaseGroup(releaseGroupMbid: string, writeLabel: string): Promise<number> {
-    const artist = db.prepare(`
-      SELECT metadata.mbid AS artistId, metadata.mbid AS artistMbid
-      FROM Albums album
-      JOIN ArtistMetadata metadata
-        ON metadata.id = album.artist_metadata_id OR metadata.mbid = album.artist_mbid
-      WHERE album.mbid = ?
-      LIMIT 1
-    `).get(releaseGroupMbid) as { artistId?: string | number | null; artistMbid: string } | undefined;
-
-    if (!artist) {
-      return 0;
-    }
-
-    return this.rebuildForArtist(String(artist.artistId || artist.artistMbid), artist.artistMbid, writeLabel);
-  }
-
   /** Rank outside the writer gate: for a large discography the ranking query runs for seconds. */
   static async rebuildForArtist(artistId: string, artistMbid: string | null, writeLabel: string): Promise<number> {
     const identity = resolveArtistProjectionIdentity(artistId, artistMbid);
@@ -108,8 +90,7 @@ export class ArtistTopTrackService {
 
   private static rankTracks(identity: ArtistProjectionIdentity): RankedTrack[] {
     return db.prepare(`
-      WITH preferred_provider(id) AS (VALUES (@preferredProvider)),
-      artist_rgs(id) AS MATERIALIZED (
+      WITH artist_rgs(id) AS MATERIALIZED (
         SELECT album.id
         FROM Albums album
         WHERE album.artist_metadata_id = @artistMetadataId
@@ -149,47 +130,7 @@ export class ArtistTopTrackService {
           track.mbid AS track_mbid,
           track.recording_id,
           COALESCE(release.date, release_group.first_release_date) AS release_date,
-          COALESCE(
-            (
-              SELECT provider_score.popularity
-              FROM ProviderTrackMatches provider_match
-              JOIN ProviderEditionMembers provider_member
-                ON provider_member.id = provider_match.provider_edition_member_id
-              JOIN ProviderItems provider_score
-                ON provider_score.id = provider_member.member_item_id
-              WHERE recording.id IS NOT NULL
-                AND provider_match.recording_id = recording.id
-                AND provider_match.match_state = 'accepted'
-                AND provider_score.entity_type = 'track'
-                AND provider_score.popularity IS NOT NULL
-              ORDER BY
-                CASE WHEN provider_score.provider = (SELECT id FROM preferred_provider) THEN 0 ELSE 1 END,
-                provider_score.updated_at DESC,
-                provider_score.provider ASC,
-                provider_score.provider_id ASC
-              LIMIT 1
-            ),
-            (
-              SELECT provider_score.popularity
-              FROM ProviderTrackMatches provider_match
-              JOIN ProviderEditionMembers provider_member
-                ON provider_member.id = provider_match.provider_edition_member_id
-              JOIN ProviderItems provider_score
-                ON provider_score.id = provider_member.member_item_id
-              WHERE provider_match.track_id = track.id
-                AND provider_match.match_state = 'accepted'
-                AND provider_score.entity_type = 'track'
-                AND provider_score.popularity IS NOT NULL
-              ORDER BY
-                CASE WHEN provider_score.provider = (SELECT id FROM preferred_provider) THEN 0 ELSE 1 END,
-                provider_score.updated_at DESC,
-                provider_score.provider ASC,
-                provider_score.provider_id ASC
-              LIMIT 1
-            ),
-            recording.popularity,
-            0
-          ) AS popularity,
+          MAX(entry.popularity, COALESCE(recording.popularity, 0)) AS popularity,
           ROW_NUMBER() OVER (
             PARTITION BY COALESCE(track.recording_id, track.id)
             ORDER BY
@@ -197,8 +138,8 @@ export class ArtistTopTrackService {
               track.id ASC
           ) AS recording_rank
         FROM artist_releases
-        CROSS JOIN Tracks track INDEXED BY idx_tracks_album_release_position
-          ON track.album_edition_id = artist_releases.id
+        CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = artist_releases.id
+        JOIN Tracks track ON track.id = entry.track_id
         JOIN AlbumEditions release ON release.id = track.album_edition_id
         JOIN Albums release_group ON release_group.id = release.release_group_id
         LEFT JOIN Recordings recording ON recording.id = track.recording_id
@@ -230,7 +171,6 @@ export class ArtistTopTrackService {
     `).all({
       artistMetadataId: identity.artistMetadataId,
       artistMbid: identity.artistMbid,
-      preferredProvider: streamingProviderManager.getDefaultProviderId(),
       limit: ARTIST_TOP_TRACK_LIMIT,
     }) as RankedTrack[];
   }
