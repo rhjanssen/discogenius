@@ -57,19 +57,22 @@ export function getYtDlpBinary(): string {
   return process.env.YT_DLP_BIN?.trim() || "yt-dlp";
 }
 
+const STEREO = "[audio_channels<=?2]";
+
 /**
  * yt-dlp audio selector. YouTube (and SoundCloud via the same binary) only
  * serve lossy; Settings Low caps ~160 kbps so a Premium cookie session does
  * not silently pull the 256 kbps rung. Normal/High/Max keep bestaudio —
  * cookies decide ~128 vs ~256, and there is no lossless offer to request.
+ * Some songs also have a 5.1 rung with the highest bitrate; that is not stereo.
  */
 export function ytDlpLossyAudioFormat(
   configuredQuality: "low" | "normal" | "high" | "max" = configuredAudioQuality(),
 ): string {
   if (configuredQuality === "low") {
-    return "bestaudio[abr<=160]/bestaudio[tbr<=160]/bestaudio";
+    return ["bestaudio[abr<=160]", "bestaudio[tbr<=160]", "bestaudio"].map((format) => format + STEREO).join("/");
   }
-  return "bestaudio/best";
+  return `bestaudio${STEREO}/best${STEREO}`;
 }
 
 function stripAnsi(value: string): string {
