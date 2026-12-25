@@ -1275,7 +1275,10 @@ const QueueList = () => {
                                             )}
                                             {isDownloading && prog && (() => {
                                                 const catalogTotal = prog.tracks?.length || 0;
-                                                const total = catalogTotal > 0 ? catalogTotal : (prog.totalFiles ?? null);
+                                                const hasStagedFileTotal = typeof prog.totalFiles === "number" && prog.totalFiles > 0;
+                                                const total = isImporting && hasStagedFileTotal
+                                                    ? prog.totalFiles
+                                                    : (catalogTotal > 0 ? catalogTotal : (prog.totalFiles ?? null));
                                                 const progressView = formatProgressStatus({
                                                     progress: prog.progress,
                                                     current: prog.currentFileNum,

@@ -1,18 +1,7 @@
 import { useState } from "react";
-import {
-    Button,
-    Field,
-    Input,
-    Popover,
-    PopoverSurface,
-    PopoverTrigger,
-    Spinner,
-    Text,
-    makeStyles,
-    tokens,
-} from "@fluentui/react-components";
-import { Info16Regular } from "@fluentui/react-icons";
+import { Button, Field, Input, Spinner, Text, makeStyles } from "@fluentui/react-components";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsLabelWithHelp } from "@/components/settings/SettingsHelpPopover";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
 import { SettingsChoices, SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
@@ -25,43 +14,7 @@ type ConnectionTest = { status: "idle" | "testing" | "ok" | "error"; message?: s
 
 const useStyles = makeStyles({
     test: { alignSelf: "flex-start" },
-    labelRow: {
-        display: "inline-flex",
-        alignItems: "center",
-        gap: tokens.spacingHorizontalXXS,
-    },
-    helpButton: {
-        minWidth: "auto",
-        height: "20px",
-        padding: 0,
-        color: tokens.colorNeutralForeground3,
-    },
-    popover: {
-        maxWidth: "320px",
-        display: "flex",
-        flexDirection: "column",
-        gap: tokens.spacingVerticalXS,
-    },
 });
-
-function HelpPopover({ label, children }: { label: string; children: React.ReactNode }) {
-    const styles = useStyles();
-    return (
-        <Popover withArrow>
-            <PopoverTrigger disableButtonEnhancement>
-                <Button
-                    type="button"
-                    appearance="subtle"
-                    size="small"
-                    className={styles.helpButton}
-                    icon={<Info16Regular />}
-                    aria-label={label}
-                />
-            </PopoverTrigger>
-            <PopoverSurface className={styles.popover}>{children}</PopoverSurface>
-        </Popover>
-    );
-}
 
 export function MetadataSourceSettingsSection() {
     const styles = useStyles();
@@ -105,16 +58,13 @@ export function MetadataSourceSettingsSection() {
                                 <SettingsFields>
                                     <Field
                                         label={(
-                                            <span className={styles.labelRow}>
-                                                MusicBrainz host
-                                                <HelpPopover label="About MusicBrainz host">
-                                                    <Text size={200} weight="semibold">Local MusicBrainz database</Text>
-                                                    <Text size={200}>
-                                                        Enter the name or IP address of the computer running musicbrainz-docker.
-                                                        Avoid localhost when Discogenius runs inside Docker. Connects on ports 5432 and 5000.
-                                                    </Text>
-                                                </HelpPopover>
-                                            </span>
+                                            <SettingsLabelWithHelp label="MusicBrainz host" helpLabel="About MusicBrainz host">
+                                                <Text size={200} weight="semibold">Local MusicBrainz database</Text>
+                                                <Text size={200}>
+                                                    Enter the name or IP address of the computer running musicbrainz-docker.
+                                                    Avoid localhost when Discogenius runs inside Docker. Connects on ports 5432 and 5000.
+                                                </Text>
+                                            </SettingsLabelWithHelp>
                                         )}
                                         validationState={test.status === "ok" ? "success" : test.status === "error" ? "error" : "none"}
                                         validationMessage={test.message}

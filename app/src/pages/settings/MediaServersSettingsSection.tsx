@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MediaServer, MediaServerCheckContract, MediaServersConfigContract, MediaServersConfigUpdateContract } from "@contracts/config";
 import { SavedField } from "@/components/settings/SavedField";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsLabelWithHelp } from "@/components/settings/SettingsHelpPopover";
 import { SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { ErrorState } from "@/components/ui/ContentState";
@@ -119,10 +120,17 @@ function ComparisonField({ server, name, ready }: { server: MediaServer; name: s
     const running = start.isPending || last?.status === "running";
     return (
         <Field
-            label={`Albums in ${name}`}
+            label={(
+                <SettingsLabelWithHelp label={`Albums in ${name}`} helpLabel={`About ${name} compare and repair`}>
+                    <Text size={200} weight="semibold">{`Compare and repair in ${name}`}</Text>
+                    <Text size={200}>
+                        Compare checks albums by MusicBrainz ID and never modifies {name}.
+                        Repair only appears after a completed comparison so you can review duplicates before fixing them.
+                    </Text>
+                </SettingsLabelWithHelp>
+            )}
             validationState={start.isError || last?.status === "failed" ? "error" : "none"}
-            validationMessage={start.isError ? "The comparison could not be started." : last?.message
-                || `Compares the albums in ${name} with your library, by MusicBrainz ID. Comparing changes nothing.`}
+            validationMessage={start.isError ? "The comparison could not be started." : last?.message}
         >
             <div className={styles.buttons}>
                 <Button
@@ -173,7 +181,7 @@ function MediaServerCard({ definition, config, onSave }: {
         <SettingsCard>
             <SettingsToggle
                 title={`Update ${name}`}
-                description={`${name} hears within a minute which folders changed, and scans only those.`}
+                description={`Notifies ${name} within a minute about changed folders and syncs followed playlists via its API.`}
                 checked={enabled}
                 onChange={(checked) => void save({ [`${server}_enabled`]: checked })}
             />
