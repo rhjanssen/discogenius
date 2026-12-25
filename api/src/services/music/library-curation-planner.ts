@@ -389,6 +389,13 @@ function pruneRedundantEditions(
   const isRep = (c: CurationEditionCandidate): boolean =>
     initialRepresentatives.get(c.releaseGroupId)?.editionId === c.editionId;
 
+  // Original discography: any release of the artist's own replaces a
+  // compilation, a single too, and a compilation never replaces one of those.
+  const mayReplace = (other: CurationEditionCandidate, candidate: CurationEditionCandidate): boolean =>
+    policy === "original_discography" && isCompilation(other) !== isCompilation(candidate)
+      ? isCompilation(candidate)
+      : compareProductPriority(other, candidate) <= 0;
+
   const removable = selected
     .filter((c) => !c.protected)
     .sort((left, right) => {
@@ -420,10 +427,7 @@ function pruneRedundantEditions(
   const removed = new Set<CurationEditionCandidate>();
   for (const candidate of removable) {
     const redundant = [...candidate.attainableUnitIds].every((unitId) =>
-      [...covering.get(unitId)!].some((other) =>
-        other !== candidate
-        && compareProductPriority(other, candidate) <= 0
-        && !(policy === "original_discography" && isCompilation(other) && !isCompilation(candidate))));
+      [...covering.get(unitId)!].some((other) => other !== candidate && mayReplace(other, candidate)));
     if (!redundant) continue;
     removed.add(candidate);
     for (const unitId of candidate.attainableUnitIds) covering.get(unitId)!.delete(candidate);

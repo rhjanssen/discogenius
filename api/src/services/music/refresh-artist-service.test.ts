@@ -957,7 +957,7 @@ test("targeted collaboration search retries only unmatched releases unless force
 
   const first = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, false);
-  assert.equal(searches, 2, "stereo and spatial slots are searched on first discovery");
+  assert.equal(searches, 1, "one search finds stereo and spatial editions");
   assert.equal(first.albums.length, 1);
   assert.equal(first.matches.get("future-collaboration-offer")?.releaseGroup?.mbid, releaseGroupMbid);
 
@@ -975,12 +975,12 @@ test("targeted collaboration search retries only unmatched releases unless force
 
   const cached = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, false);
-  assert.equal(searches, 2);
+  assert.equal(searches, 1);
   assert.equal(cached.albums.length, 0);
 
   await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, true);
-  assert.equal(searches, 4, "force refresh rechecks both capability slots");
+  assert.equal(searches, 2, "force refresh searches again");
 
   const { ProviderRateLimitError } = await import("../providers/provider-request-state.js");
   provider.searchReleaseGroup = async () => {
@@ -989,7 +989,7 @@ test("targeted collaboration search retries only unmatched releases unless force
   };
   const deferred = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, true);
-  assert.equal(searches, 5, "a provider rate limit stops the rest of the search pass");
+  assert.equal(searches, 3, "a provider rate limit stops the rest of the search pass");
   assert.equal(deferred.albums.length, 0);
 });
 
@@ -1241,17 +1241,15 @@ test("RefreshArtist TIDAL lookup that receives 429 + retry after eventually succ
     ) VALUES (?, ?, ?, ?, 'credited')
   `).run(selectedArtist.id, selectedArtistMbid, releaseGroup.id, releaseGroupMbid);
 
-  let stereoAttempts = 0;
+  let attempts = 0;
   const provider = {
     id: "tidal",
     name: "TIDAL",
     capabilities: { musicVideos: true },
-    searchReleaseGroup: async (query: Record<string, unknown>) => {
-      if (query.slot === "stereo") {
-        stereoAttempts++;
-        if (stereoAttempts <= 3) {
-          throw new ProviderRateLimitError(provider.id, Date.now() + 10);
-        }
+    searchReleaseGroup: async () => {
+      attempts++;
+      if (attempts <= 3) {
+        throw new ProviderRateLimitError(provider.id, Date.now() + 10);
       }
       return [{
         providerId: "rate-limited-offer-1",
@@ -1268,7 +1266,7 @@ test("RefreshArtist TIDAL lookup that receives 429 + retry after eventually succ
   const result = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, true);
 
-  assert.equal(stereoAttempts, 4, "TIDAL retried past 3 immediate 429s after backoff and succeeded");
+  assert.equal(attempts, 4, "TIDAL retried past 3 immediate 429s after backoff and succeeded");
   assert.equal(result.albums.length, 1);
   assert.equal(result.matches.get("rate-limited-offer-1")?.releaseGroup?.mbid, releaseGroupMbid);
 });
@@ -1525,7 +1523,7 @@ test("RefreshArtist waits out realistic 60s rate-limit window using fake timers 
   }
 });
 
-test("disabled Video and Spatial libraries are skipped completely during RefreshArtist (#152)", async () => {
+test("a disabled Video library is skipped during RefreshArtist, and an album is searched once (#152)", async () => {
   // Explicitly ensure Video and Spatial libraries are disabled, while artist still has a LibraryArtists row for Video
   dbModule.db.prepare("UPDATE Libraries SET enabled = 0 WHERE name IN ('Spatial', 'Video')").run();
   dbModule.db.prepare("UPDATE Libraries SET enabled = 1 WHERE name = 'Stereo'").run();
@@ -1565,7 +1563,7 @@ test("disabled Video and Spatial libraries are skipped completely during Refresh
   `).run(artistRow.id, artistMbid, rg.id, rgMbid);
 
   let videoCalls = 0;
-  const searchedSlots: string[] = [];
+  const searchedTitles: string[] = [];
   const provider = {
     id: "disabled-lib-test-provider",
     name: "Disabled Lib Test Provider",
@@ -1576,8 +1574,8 @@ test("disabled Video and Spatial libraries are skipped completely during Refresh
       videoCalls++;
       return [];
     },
-    searchReleaseGroup: async (query: { slot: string }) => {
-      searchedSlots.push(query.slot);
+    searchReleaseGroup: async (query: { releaseGroupTitle: string }) => {
+      searchedTitles.push(query.releaseGroupTitle);
       return [];
     },
     getAuthStatus: async () => ({
@@ -1613,7 +1611,7 @@ test("disabled Video and Spatial libraries are skipped completely during Refresh
   }
 
   assert.equal(videoCalls, 0, "provider video fetch is completely skipped when Video library is disabled");
-  assert.deepEqual(searchedSlots, ["stereo"], "only stereo slot is searched when Spatial library is disabled");
+  assert.deepEqual(searchedTitles, ["Stereo Only Collab"], "stereo and spatial come from one search");
 });
 
 test("RefreshArtist fetches artist's own catalog before collaboration searches, emits collaboration progress heartbeats, and enforces negative-miss TTL (#152)", async () => {
@@ -1731,7 +1729,7 @@ test("RefreshArtist fetches artist's own catalog before collaboration searches, 
   }
 });
 
-test("RefreshArtist skips re-listing fresh provider album catalogs and reuses materialized tracklists even when summary trackCount is 0 (Deezer) (#152)", async () => {
+test("every refresh reads the artist's own albums at the service, but not the tracks it has, also when the list has no track count (Deezer) (#152)", async () => {
   const artistMbid = "91919191-9191-4191-8191-919191919191";
   const rgMbid = "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1";
   const editionMbid = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
@@ -1822,22 +1820,12 @@ test("RefreshArtist skips re-listing fresh provider album catalogs and reuses ma
   manager.getAllStreamingProviders = () => [provider];
 
   try {
-    // 1. Fresh catalog (2 days old, no recent release): getArtistAlbums is NOT called at all
     await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
-    assert.equal(listAlbumsCalls, 0, "fresh provider catalog is not re-listed on routine due refresh");
-    assert.equal(getAlbumTracksCalls, 0);
+    assert.equal(listAlbumsCalls, 1, "a match does not mean that the list was read: a barcode or another artist can bring one");
+    assert.equal(getAlbumTracksCalls, 0, "the tracks were read two days ago");
 
-    // 2. When catalog becomes stale (> 60 days old), getArtistAlbums IS called,
-    //    but fresh materialized tracklists are STILL reused even when summary trackCount is null/0
+    // A tracklist with a song that did not play is read again: it may play by now.
     const seventyDaysAgoIso = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString();
-    dbModule.db.prepare("UPDATE ProviderItems SET checked_at = ?, updated_at = ? WHERE id = ?")
-      .run(seventyDaysAgoIso, seventyDaysAgoIso, releaseItem.id);
-
-    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
-    assert.equal(listAlbumsCalls, 1, "stale provider catalog is re-listed");
-    assert.equal(getAlbumTracksCalls, 0, "materialized tracklist is reused even when summary trackCount is omitted (Deezer)");
-
-    // 3. A tracklist with a song that did not play is read again: it may play by now.
     dbModule.db.prepare("UPDATE ProviderItems SET checked_at = ?, updated_at = ? WHERE id = ?")
       .run(seventyDaysAgoIso, seventyDaysAgoIso, releaseItem.id);
     dbModule.db.prepare("UPDATE ProviderItems SET availability = 'unavailable' WHERE provider = ? AND provider_id = 'deezer-track-2'")
@@ -2014,6 +2002,6 @@ test("the few searches a service allows go to the albums that no service has yet
     .searchCanonicalCollaborationOffers(provider, artistMbid, false);
   assert.deepEqual(lookedUp.sort(), ["602445489220", "886448084877"], "a barcode with a typing error would make TIDAL refuse them all");
   assert.deepEqual(offers.albums.map((album: { provider_id: string }) => album.provider_id), ["by-barcode"]);
-  assert.deepEqual(searched, ["Old, nowhere"], "the rest is for the next refresh");
+  assert.deepEqual(searched, ["Their own, not on their page"], "the rest is for the next refresh");
   assert.ok(Date.now() - start < 5_000, "the refresh does not wait before a search by title");
 });

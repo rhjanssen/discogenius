@@ -21,7 +21,6 @@ import { tidalQualityMapping } from "./tidal-quality.js";
 import * as tidal from "./tidal.js";
 import { getBrowserPlaybackInfo, getVideoPlaybackInfo } from "./tidal-playback.js";
 import { tidalTrackAvailability } from "./tidal-availability.js";
-import { hasSpatialAudioQuality } from "../../../utils/spatial-audio.js";
 import fs from "fs";
 import path from "path";
 import { syncTiddlSettings } from "./tiddl.js";
@@ -234,14 +233,7 @@ export class TidalProvider implements StreamingProvider {
     const searchText = `${query.artistName} ${query.releaseGroupTitle}`.trim();
     const results = await tidal.searchTidal(searchText, ["ALBUMS"], 25, false);
     const items = Array.isArray(results) ? results : results.albums?.items || [];
-    const albums: ProviderAlbum[] = items.map((album: any) => this.mapAlbum(album));
-    if (query.slot === "spatial") {
-      return albums.filter((album) => this.isSpatialQuality(album.quality, album.qualityTags));
-    }
-    if (query.slot === "stereo") {
-      return albums.filter((album) => !this.isSpatialQuality(album.quality, album.qualityTags));
-    }
-    return albums;
+    return items.map((album: any) => this.mapAlbum(album));
   }
 
   async getAlbumsByBarcode(barcodes: string[]): Promise<ProviderAlbum[]> {
@@ -556,10 +548,6 @@ export class TidalProvider implements StreamingProvider {
 
   async syncCredentials(): Promise<void> {
     await syncStoredTidalTokenToDownloaders();
-  }
-
-  private isSpatialQuality(quality?: string | null, tags: string[] = []): boolean {
-    return hasSpatialAudioQuality([quality, ...tags]);
   }
 
   private uuidToPath(uuid: string | null | undefined): string | null {

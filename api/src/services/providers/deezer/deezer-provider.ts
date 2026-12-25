@@ -300,7 +300,6 @@ export class DeezerProvider implements StreamingProvider {
   }
 
   async searchReleaseGroup(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]> {
-    if (query.slot !== "stereo") return [];
     const result = await this.search(`${query.artistName} ${query.releaseGroupTitle}`, { types: ["albums"], limit: 25 });
     return result.albums;
   }

@@ -266,8 +266,8 @@ test("an album search during a refresh does not wait for TIDAL's search limit", 
   }, async () => {
     const start = Date.now();
     const search = () => new TidalProvider().searchReleaseGroup({
-      artistName: "Mike Oldfield", releaseGroupMbid: "rg", releaseGroupTitle: "Icon", slot: "stereo",
-    } as any);
+      artistName: "Mike Oldfield", releaseGroupMbid: "rg", releaseGroupTitle: "Icon",
+    });
     await assert.rejects(search, { name: "ProviderRateLimitError" });
     await assert.rejects(search, { name: "ProviderRateLimitError" });
     assert.equal(searches, 1, "TIDAL is not asked again before the time it named");

@@ -11,7 +11,7 @@ const LIGHT_THEME = {
   isDarkMode: false,
   accentColor: "orange",
   setAccentColor: () => undefined,
-  artworkColors: "pages",
+  artworkColors: "both",
   setArtworkColors: () => undefined,
   brandKeyColor: null,
   setBrandKeyColor: () => undefined,

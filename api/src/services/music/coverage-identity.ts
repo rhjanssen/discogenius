@@ -33,6 +33,8 @@
 export interface CoverageRecording {
   recordingId: number;
   title: string;
+  /** What its tracks are called: a recording "Song (Cherry)" can be the track "Song / Cherry". */
+  trackTitles?: readonly string[];
   lengthMs: number | null;
   /** Normalized on the way in; may come from the catalogue or provider evidence. */
   isrcs?: readonly string[];
@@ -443,6 +445,7 @@ type CompatibilityVerdict =
 interface RecordingFacts {
   recording: CoverageRecording;
   baseTitle: string;
+  trackTitles: string[];
   /** Performance-affecting qualifiers, sorted and joined for O(1) comparison. */
   versionKey: string;
   /** Null when neither is stated. */
@@ -464,6 +467,7 @@ function recordingFacts(recording: CoverageRecording, options: CoverageOptions =
   return {
     recording,
     baseTitle: version.baseTitle,
+    trackTitles: [...new Set((recording.trackTitles ?? []).map(normalizeText).filter(Boolean))],
     versionKey: [...performance].sort().join(","),
     channels: mono === stereo ? null : mono ? "mono" : "stereo",
     occasions: [occasion],
@@ -614,11 +618,20 @@ function lengthGap(left: CoverageRecording, right: CoverageRecording): number {
 
 /** How far a pressing's fades, gaps and speed move one album track: Dire Straits' "Single-Handed Sailor" runs 4:12 or 4:43. */
 const ALBUM_TWIN_LENGTH_RATIO = 0.12;
+/** Two editions of an album that agree on the track title and the length have one song there, whatever its recordings are called. */
+const SAME_TRACK_LENGTH_MS = 2000;
+
+function shareTrackTitle(left: RecordingFacts, right: RecordingFacts): boolean {
+  return left.trackTitles.some((title) => right.trackTitles.includes(title))
+    && lengthGap(left.recording, right.recording) <= SAME_TRACK_LENGTH_MS;
+}
 
 function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const a = left.recording;
   const b = right.recording;
-  if (otherArtist(left, right) || statementsConflict(left, right) || !titlesMatch(left.baseTitle, right.baseTitle)) return false;
+  const sameTrack = shareTrackTitle(left, right);
+  if (statementsConflict(left, right)) return false;
+  if (!sameTrack && (otherArtist(left, right) || !titlesMatch(left.baseTitle, right.baseTitle))) return false;
   const albums = new Set(a.albumIds);
   if (!b.albumIds?.some((id) => albums.has(id))) return false;
   const editions = new Set(a.editionIds);
@@ -628,11 +641,13 @@ function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   if (left.versionKey === right.versionKey) {
     return (gap === Number.POSITIVE_INFINITY && !left.unsureIsDifferent) || gap <= ALBUM_TWIN_LENGTH_RATIO * Math.max(...lengths);
   }
-  // One edition of a live album writes "(live)" after every title, the next does not.
+  // One edition of a live album writes "(live)" after every title, the next does not. Santana's "Whatever Happens
+  // (Sentient version)" is the track "Whatever Happens" on every edition of Sentient.
   const markers = (facts: RecordingFacts) => new Set(facts.versionKey.split(",").filter(Boolean));
   const [ours, theirs] = [markers(left), markers(right)];
   const onlyOccasion = [...ours, ...theirs]
-    .every((marker) => (ours.has(marker) && theirs.has(marker)) || OCCASION_QUALIFIERS.has(marker));
+    .every((marker) => (ours.has(marker) && theirs.has(marker)) || OCCASION_QUALIFIERS.has(marker)
+      || (sameTrack && marker === "version"));
   return onlyOccasion && gap < 1000;
 }
 
@@ -640,11 +655,14 @@ function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
 function albumTwins(facts: readonly RecordingFacts[]): Array<{ left: number; right: number; gapMs: number }> {
   const byAlbumTitle = new Map<string, RecordingFacts[]>();
   for (const fact of facts) {
-    for (const album of fact.baseTitle ? fact.recording.albumIds ?? [] : []) {
-      const key = `${album} ${titleBucketKey(fact.baseTitle)}`;
-      const list = byAlbumTitle.get(key);
-      if (list) list.push(fact);
-      else byAlbumTitle.set(key, [fact]);
+    const titles = new Set([fact.baseTitle, ...fact.trackTitles].filter(Boolean).map(titleBucketKey));
+    for (const album of fact.recording.albumIds ?? []) {
+      for (const title of titles) {
+        const key = `${album} ${title}`;
+        const list = byAlbumTitle.get(key);
+        if (list) list.push(fact);
+        else byAlbumTitle.set(key, [fact]);
+      }
     }
   }
   const twins: Array<{ left: number; right: number; gapMs: number }> = [];

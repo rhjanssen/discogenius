@@ -465,7 +465,6 @@ export interface ProviderReleaseGroupSearch {
   releaseGroupMbid?: string | null;
   releaseGroupTitle: string;
   releaseDate?: string | null;
-  slot: "stereo" | "spatial" | "video";
   preferredTrackCount?: number | null;
   preferredVolumeCount?: number | null;
   /** MusicBrainz primary type (album/ep/single/other/…). */

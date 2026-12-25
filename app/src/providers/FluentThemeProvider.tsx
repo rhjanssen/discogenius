@@ -65,7 +65,7 @@ export function FluentThemeProvider({
         () => (localStorage.getItem(storageKey) as ThemeMode) || defaultTheme
     );
     const [accentColor, setAccentColor] = useStoredChoice("discogenius-accent-color", accentColorKeys, defaultAccentColor);
-    const [artworkColors, setArtworkColors] = useStoredChoice<ArtworkColors>("discogenius-artwork-colors", artworkColorChoices, "pages");
+    const [artworkColors, setArtworkColors] = useStoredChoice<ArtworkColors>("discogenius-artwork-colors", artworkColorChoices, "both");
     const [brandKeyColor, setBrandKeyColorRaw] = useState<string | null>(null);
     const setBrandKeyColor = useCallback((c: string | null) => setBrandKeyColorRaw(c), []);
 

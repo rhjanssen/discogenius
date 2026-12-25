@@ -256,8 +256,8 @@ async function* imitatingReleaseIds(): AsyncGenerator<number> {
 /**
  * Bring every stored automatic match to the current matcher version, once per
  * version: matches written since are already current, so later starts have
- * nothing to look for. After that, once, drop the karaoke and tribute releases
- * that were matched before the matcher refused them.
+ * nothing to look for. After that, once, drop the releases by somebody else that
+ * were matched before the matcher refused them.
  */
 export async function runStoredMatcherReplay(inUseRetryMs = IN_USE_RETRY_MS): Promise<void> {
   const version = String(PROVIDER_TRACK_MATCHER_VERSION);
@@ -266,10 +266,10 @@ export async function runStoredMatcherReplay(inUseRetryMs = IN_USE_RETRY_MS): Pr
     await complete(COMPLETED_VERSION_KEY, version, "Matcher version up to which every stored automatic match was replayed");
     console.log(`[matcher-replay] ${replayed} provider release(s) replayed at matcher version ${version}`);
   }
-  if (!completed(IMITATIONS_DROPPED_KEY, "1")) {
+  if (!completed(IMITATIONS_DROPPED_KEY, "2")) {
     const dropped = await replayUntilDone(imitatingReleaseIds(), inUseRetryMs);
-    await complete(IMITATIONS_DROPPED_KEY, "1", "Karaoke and tribute releases no longer stand in for the real album");
-    console.log(`[matcher-replay] ${dropped} karaoke or tribute release(s) no longer stand in for the real album`);
+    await complete(IMITATIONS_DROPPED_KEY, "2", "Releases by somebody else no longer stand in for the real album");
+    console.log(`[matcher-replay] ${dropped} release(s) by somebody else no longer stand in for the real album`);
   }
 }
 

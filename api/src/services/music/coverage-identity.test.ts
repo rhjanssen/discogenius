@@ -301,6 +301,26 @@ test("one song on two editions of an album is one song, some seconds longer or n
   assert.equal(same(5, 6), true, "a length MusicBrainz does not know is no difference");
 });
 
+test("two editions that call a track the same have one song there, whatever the recordings are called", () => {
+  // Amy Winehouse, Frank: the remaster and the Dolby Atmos mix.
+  const flying = { trackTitles: ["You Sent Me Flying / Cherry"] };
+  const same = merged([
+    rec(1, "You Sent Me Flying (Cherry)", 410000, onAlbum([101], flying)),
+    rec(2, "You Sent Me Flying / Cherry", 410500, onAlbum([102], flying)),
+    rec(3, "You Sent Me Flying", 230000, onAlbum([103], flying)),
+    rec(4, "Rumbleseat", 180000, onAlbum([101], { trackTitles: ["Rumbleseat", "Rumble Seat"] })),
+    rec(5, "Rumble Seat", 179000, onAlbum([102], { trackTitles: ["Rumble Seat"] })),
+    rec(6, "Rumble Seat (instrumental)", 179000, onAlbum([103], { trackTitles: ["Rumble Seat"] })),
+    rec(7, "Whatever Happens (Sentient version)", 296000, onAlbum([101], { trackTitles: ["Whatever Happens"] })),
+    rec(8, "Whatever Happens", 296120, onAlbum([102], { trackTitles: ["Whatever Happens"], artists: ["Artist 2"] })),
+  ]);
+  assert.equal(same(1, 2), true);
+  assert.equal(same(2, 3), false, "another length is another cut");
+  assert.equal(same(4, 5), true);
+  assert.equal(same(5, 6), false, "the recording says it is another version");
+  assert.equal(same(7, 8), true, "named after the album it is on");
+});
+
 test("an album that has both versions itself says they differ", () => {
   // Brothers in Arms (40th anniversary): the studio album and a live disc, same titles.
   const same = merged([

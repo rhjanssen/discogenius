@@ -77,23 +77,6 @@ function resolveAppleCatalogArtwork(
     : fallbackUrl || null;
 }
 
-export function appleMusicOfferSupportsSlot(
-  album: Pick<ProviderAlbum, "quality" | "qualityTags">,
-  slot: ProviderReleaseGroupSearch["slot"],
-): boolean {
-  if (slot === "video") {
-    return false;
-  }
-
-  const tags = album.qualityTags?.length
-    ? album.qualityTags
-    : (album.quality ? [album.quality] : []);
-  const neutral = appleMusicQualityMapping.toNeutral(tags);
-  return slot === "spatial"
-    ? (neutral.spatial?.length ?? 0) > 0
-    : neutral.audio !== null;
-}
-
 export class AppleMusicProvider implements StreamingProvider {
   readonly id = "apple-music";
   readonly name = "Apple Music";
@@ -234,15 +217,7 @@ export class AppleMusicProvider implements StreamingProvider {
 
   async searchReleaseGroup(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]> {
     const searchText = `${query.artistName} ${query.releaseGroupTitle}`.trim();
-    const results = await searchApple(searchText, ["albums"], 25, this.apiOptions());
-    const albums = results.albums;
-    if (query.slot === "spatial" || query.slot === "stereo") {
-      // Apple exposes stereo and Atmos as separate streams of the same catalog
-      // resource. An Atmos-capable album therefore remains a valid candidate
-      // for the stereo slot when its traits also advertise a stereo tier.
-      return albums.filter((album) => appleMusicOfferSupportsSlot(album, query.slot));
-    }
-    return albums;
+    return (await searchApple(searchText, ["albums"], 25, this.apiOptions())).albums;
   }
 
   async getAlbumsByBarcode(barcodes: string[]): Promise<ProviderAlbum[]> {

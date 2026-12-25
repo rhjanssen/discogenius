@@ -388,8 +388,6 @@ export class SoundCloudProvider implements StreamingProvider {
   }
 
   async searchReleaseGroup(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]> {
-    if (query.slot !== "stereo") return [];
-
     const widePlaylistSearch = shouldWideSearchSoundCloudPlaylists(
       query.primaryType,
       query.secondaryTypes,

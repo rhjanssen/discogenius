@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
 import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { Play24Filled, Stop24Filled, Stop24Regular, bundleIcon } from "@fluentui/react-icons";
+import { Play24Filled, Stop24Filled } from "@fluentui/react-icons";
 
-const Stop24 = bundleIcon(Stop24Filled, Stop24Regular);
 
 const useStyles = makeStyles({
   numberButton: {
@@ -93,7 +92,7 @@ export function TrackNumberButton({ playing, onPlay, children }: { playing: bool
       <span className={styles.numberText} data-track-number>{children}</span>
       {onPlay ? (
         <span className={mergeClasses(styles.playOverlay, playing && styles.playOverlayActive)} data-track-play>
-          {playing ? <Stop24 className={styles.playIcon} /> : <Play24Filled className={styles.playIcon} />}
+          {playing ? <Stop24Filled className={styles.playIcon} /> : <Play24Filled className={styles.playIcon} />}
         </span>
       ) : null}
     </button>

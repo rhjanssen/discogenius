@@ -14,7 +14,6 @@ import { RefreshVideoService } from "./refresh-video-service.js";
 import { type RefreshOptions, type ArtistRefreshResult } from "./scan-types.js";
 import {
     ALBUM_HARD_REFRESH_DAYS,
-    shouldRefreshAlbum,
     shouldRefreshArtist,
     shouldRefreshVideos,
 } from "../config/refresh-policy.js";
@@ -30,6 +29,7 @@ import {
     type MusicBrainzReleaseGroupForMatching,
     type ProviderReleaseGroupMatch,
 } from "../metadata/provider-release-group-matcher.js";
+import { isByAnotherArtist } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { StreamingProvider, ProviderAlbum, ProviderVideo } from "../providers/streaming-provider.js";
@@ -187,38 +187,6 @@ export class RefreshArtistService {
         return Boolean(row);
     }
 
-    private static getEnabledAudioLibrarySlots(): Array<"stereo" | "spatial"> {
-        const rows = db.prepare(`
-            SELECT quality_profile.allowed_source_formats
-            FROM Libraries library
-            JOIN quality_profiles quality_profile
-              ON quality_profile.id = library.quality_profile_id
-            WHERE library.enabled = 1
-            ORDER BY library.id
-        `).all() as Array<{ allowed_source_formats: string | null }>;
-        let hasStereo = false;
-        let hasSpatial = false;
-        for (const row of rows) {
-            try {
-                const formats = JSON.parse(String(row.allowed_source_formats || "[]"));
-                if (!Array.isArray(formats)) continue;
-                for (const raw of formats) {
-                    const format = String(raw || "").trim().toLowerCase();
-                    if (format === "spatial") hasSpatial = true;
-                    if (format === "lossy" || format === "lossless" || format === "hires-lossless") {
-                        hasStereo = true;
-                    }
-                }
-            } catch {
-                // Ignore malformed quality profile format JSON.
-            }
-        }
-        const slots: Array<"stereo" | "spatial"> = [];
-        if (hasStereo) slots.push("stereo");
-        if (hasSpatial) slots.push("spatial");
-        return slots;
-    }
-
     private static normalizeTimestampMs(raw: string | null | undefined): number | null {
         if (!raw) return null;
         const trimmed = raw.trim();
@@ -228,45 +196,6 @@ export class RefreshArtistService {
             : trimmed;
         const parsed = Date.parse(normalized);
         return Number.isFinite(parsed) ? parsed : null;
-    }
-
-    private static shouldRefreshProviderArtistCatalog(
-        artistMbid: string | null,
-        providerId: string,
-    ): boolean {
-        if (!artistMbid) return true;
-        const row = db.prepare(`
-            SELECT
-                COUNT(DISTINCT release_item.id) AS matched_releases,
-                MIN(COALESCE(release_item.checked_at, release_item.updated_at)) AS oldest_scan,
-                MAX(album.first_release_date) AS latest_release_date
-            FROM Albums album
-            LEFT JOIN AlbumEditions edition
-              ON edition.release_group_id = album.id
-            LEFT JOIN ProviderEditionMatches release_match
-              ON release_match.edition_id = edition.id
-             AND release_match.match_state = 'accepted'
-            LEFT JOIN ProviderItems release_item
-              ON release_item.id = release_match.provider_edition_item_id
-             AND release_item.provider = ?
-             AND release_item.entity_type = 'release'
-            WHERE album.artist_mbid = ?
-        `).get(providerId, artistMbid) as {
-            matched_releases?: number;
-            oldest_scan?: string | null;
-            latest_release_date?: string | null;
-        } | undefined;
-
-        const matchedReleases = Number(row?.matched_releases || 0);
-        const oldestScanMs = this.normalizeTimestampMs(row?.oldest_scan ?? null);
-        if (matchedReleases === 0 || oldestScanMs === null) {
-            return true;
-        }
-
-        return shouldRefreshAlbum({
-            albumReleaseDate: row?.latest_release_date ?? null,
-            lastScanned: new Date(oldestScanMs).toISOString(),
-        });
     }
 
     private static artistAllowsCreditedScope(artistMbid: string): boolean {
@@ -580,22 +509,12 @@ export class RefreshArtistService {
         forceUpdate: boolean,
         reportPhase?: (message: string) => void,
         options?: RefreshOptions,
-        includePrimaryUnmatched = false,
         alreadyMatchedRgMbids?: ReadonlySet<string>,
     ): Promise<{ albums: any[]; matches: Map<string, ProviderReleaseGroupMatch> }> {
         if (!artistMbid || !provider.searchReleaseGroup) {
             return { albums: [], matches: new Map() };
         }
-        const slots = this.getEnabledAudioLibrarySlots();
-        if (slots.length === 0) {
-            return { albums: [], matches: new Map() };
-        }
         const includeCredited = this.artistAllowsCreditedScope(artistMbid);
-        // The page of the artist lists their own albums, but it can be the page of a namesake.
-        const includePrimary = includePrimaryUnmatched || provider.getAlbumsByBarcode !== undefined;
-        if (!includePrimary && !includeCredited) {
-            return { albums: [], matches: new Map() };
-        }
         const filtering = getConfigSection("filtering");
 
         const rawTargets = db.prepare(`
@@ -645,7 +564,6 @@ export class RefreshArtistService {
             FROM Albums rg
             LEFT JOIN ArtistMetadata owner ON owner.mbid = rg.artist_mbid
             WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
-              AND (? = 1 OR rg.artist_mbid != ?)
               AND (
                 ? = 1
                 OR NOT EXISTS (
@@ -678,8 +596,6 @@ export class RefreshArtistService {
             provider.id,
             artistMbid,
             includeCredited ? 1 : 0,
-            artistMbid,
-            includePrimary ? 1 : 0,
             artistMbid,
             forceUpdate ? 1 : 0,
             provider.id,
@@ -720,9 +636,6 @@ export class RefreshArtistService {
         });
         const now = Date.now();
         const mayBeSearched = (target: typeof rawTargets[number]) => {
-            if (!includePrimaryUnmatched && target.artist_mbid === artistMbid) {
-                return false;
-            }
             if (forceUpdate) {
                 return true;
             }
@@ -743,6 +656,7 @@ export class RefreshArtistService {
             servarrMetadata.getCachedReleaseGroupsForArtist(artistMbid)
                 .map((releaseGroup) => [releaseGroup.mbid, releaseGroup] as const),
         );
+        const releaseGroupIds = new Map(wantedTargets.map((target) => [target.mbid, target.id] as const));
         const albumsByProviderId = new Map<string, any>();
         const matches = new Map<string, ProviderReleaseGroupMatch>();
         const yieldSearch = createMatchingYield();
@@ -774,6 +688,10 @@ export class RefreshArtistService {
                 const match = albumMatches.get(providerAlbumId);
                 const matchedMbid = match?.releaseGroup?.mbid;
                 if (!match || match.status === "unmatched" || !matchedMbid || !wanted.has(matchedMbid)) {
+                    continue;
+                }
+                const creditedNames = [album.artist_name, ...(album.artists ?? []).map((artist: { name?: string }) => artist.name)];
+                if (match.evidence.upcMatched !== true && isByAnotherArtist(db, releaseGroupIds.get(matchedMbid)!, provider.id, creditedNames)) {
                     continue;
                 }
                 albumsByProviderId.set(providerAlbumId, album);
@@ -819,38 +737,35 @@ export class RefreshArtistService {
 
             let matchedTarget = false;
             let hadSearchError = false;
-            for (const slot of slots) {
-                try {
-                    const providerAlbums = await this.retryOnRateLimit(
-                        () => provider.searchReleaseGroup!({
-                            artistName: String(target.artist_name || ""),
-                            releaseGroupMbid: target.mbid,
-                            releaseGroupTitle: target.title,
-                            releaseDate: target.first_release_date || null,
-                            slot,
-                            preferredTrackCount: target.preferred_track_count || null,
-                            preferredVolumeCount: target.preferred_volume_count || null,
-                        }),
-                        {
-                            provider,
-                            action: `search canonical collaboration ${target.title} (${slot})`,
-                            options,
-                            maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
-                        },
-                    );
-                    matchedTarget = keepMatches(providerAlbums, [releaseGroup]).size > 0 || matchedTarget;
-                } catch (error) {
-                    if (error instanceof ProviderRateLimitError) {
-                        console.warn(`[RefreshArtistService] Deferring ${provider.name} collaboration searches: ${error.message}`);
-                        return { albums: Array.from(albumsByProviderId.values()), matches };
-                    }
-                    hadSearchError = true;
-                    console.warn(
-                        `[RefreshArtistService] Failed to search ${provider.name} for canonical collaboration ` +
-                        `${target.title} (${target.mbid}):`,
-                        error,
-                    );
+            try {
+                const providerAlbums = await this.retryOnRateLimit(
+                    () => provider.searchReleaseGroup!({
+                        artistName: String(target.artist_name || ""),
+                        releaseGroupMbid: target.mbid,
+                        releaseGroupTitle: target.title,
+                        releaseDate: target.first_release_date || null,
+                        preferredTrackCount: target.preferred_track_count || null,
+                        preferredVolumeCount: target.preferred_volume_count || null,
+                    }),
+                    {
+                        provider,
+                        action: `search canonical collaboration ${target.title}`,
+                        options,
+                        maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
+                    },
+                );
+                matchedTarget = keepMatches(providerAlbums, [releaseGroup]).size > 0;
+            } catch (error) {
+                if (error instanceof ProviderRateLimitError) {
+                    console.warn(`[RefreshArtistService] Deferring ${provider.name} collaboration searches: ${error.message}`);
+                    return { albums: Array.from(albumsByProviderId.values()), matches };
                 }
+                hadSearchError = true;
+                console.warn(
+                    `[RefreshArtistService] Failed to search ${provider.name} for canonical collaboration ` +
+                    `${target.title} (${target.mbid}):`,
+                    error,
+                );
             }
             if (!matchedTarget && !hadSearchError) {
                 await withSqliteWriteGate(() => db.prepare(`
@@ -1146,7 +1061,6 @@ export class RefreshArtistService {
                     releaseGroupMbid: target.mbid,
                     releaseGroupTitle: target.title,
                     releaseDate: target.first_release_date || null,
-                    slot: "stereo",
                     preferredTrackCount: target.preferred_track_count || preferredTracks.length,
                     primaryType: target.primary_type || null,
                     secondaryTypes,
@@ -1775,17 +1689,10 @@ export class RefreshArtistService {
             const providerArtistIds = isVariousArtists
                 ? []
                 : await resolveProviderArtistIds(provider, artistId, artistMbid);
-            const shouldFetchOwnCatalog =
-                providerArtistIds.length > 0 && (
-                    options.forceUpdate === true ||
-                    this.shouldRefreshProviderArtistCatalog(artistMbid, provider.id)
-                );
 
             let ownAlbums: any[] = [];
             let ownReleaseGroupMatches = new Map<string, ProviderReleaseGroupMatch>();
-            if (providerArtistIds.length > 0 && !shouldFetchOwnCatalog) {
-                console.log(`[RefreshArtistService] Skipping ${provider.name} album catalog listing for ${artistId} (fresh)`);
-            } else if (shouldFetchOwnCatalog) {
+            if (providerArtistIds.length > 0) {
                 try {
                     const providerAlbums: ProviderAlbum[] = [];
                     const seenProviderAlbumIds = new Set<string>();
@@ -1830,7 +1737,6 @@ export class RefreshArtistService {
                 options.forceUpdate === true,
                 reportPhase,
                 options,
-                isVariousArtists || (providerArtistIds.length > 0 && !shouldFetchOwnCatalog),
                 alreadyMatchedRgMbids,
             );
             if (providerArtistIds.length === 0 && collaborationOffers.albums.length === 0) {

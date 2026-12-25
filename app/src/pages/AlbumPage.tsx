@@ -23,9 +23,7 @@ import {
   ArrowDownload24Regular,
   Eye24Regular,
   MusicNote224Regular,
-  Play24Regular,
   Play24Filled,
-  Stop24Regular,
   Stop24Filled,
   ArrowDownload24Filled,
   Eye24Filled,
@@ -95,8 +93,6 @@ const Album24 = bundleIcon(Album24Filled, Album24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
-const Play24 = bundleIcon(Play24Filled, Play24Regular);
-const Stop24 = bundleIcon(Stop24Filled, Stop24Regular);
 
 function albumAssociatedVideoElementId(videoId: string): string {
   return `album-associated-video-${videoId}`;
@@ -1035,7 +1031,7 @@ const AlbumPage = () => {
     ...(firstLibraryTrack ? [{
       key: "play",
       label: isPlaying ? "Stop" : "Play",
-      icon: isPlaying ? <Stop24 /> : <Play24 />,
+      icon: isPlaying ? <Stop24Filled /> : <Play24Filled />,
       primary: !isPlaying,
       onClick: () => {
         const startId = isPlaying && playingTrackId ? playingTrackId : firstLibraryTrack.id;

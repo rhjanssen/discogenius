@@ -51,6 +51,18 @@ function createMinimalLibraryTables(db: Database.Database): void {
       FOREIGN KEY(metadata_profile_id) REFERENCES MetadataProfiles(id),
       FOREIGN KEY(quality_profile_id) REFERENCES quality_profiles(id)
     );
+    CREATE TABLE LibraryArtists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      library_id INTEGER NOT NULL,
+      artist_metadata_id INTEGER NOT NULL,
+      policy TEXT NOT NULL DEFAULT 'all',
+      credited_scope TEXT NOT NULL DEFAULT 'primary_only',
+      path TEXT,
+      library_origin TEXT NOT NULL DEFAULT 'user',
+      metadata_status TEXT,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(library_id, artist_metadata_id)
+    );
   `);
 }
 

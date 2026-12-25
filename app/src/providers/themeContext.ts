@@ -4,7 +4,7 @@ import type { AccentColor } from "@/theme/theme";
 export type ThemeMode = "light" | "dark" | "system";
 
 /** When the app takes the colours of artwork: never, on the page that shows it, or also of what is playing. */
-export const artworkColorChoices = ["off", "pages", "player"] as const;
+export const artworkColorChoices = ["both", "page", "playing", "off"] as const;
 export type ArtworkColors = typeof artworkColorChoices[number];
 
 export type ThemeProviderState = {

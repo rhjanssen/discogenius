@@ -275,15 +275,14 @@ const updateFilteringConfig = async (req: any, res: any) => {
   try {
     const updates = parseFilteringConfigUpdate(getObjectBody(req.body), getConfigSection("filtering"));
     const current = getConfigSection("filtering");
-    const kindAdded = (updates.include_spatial === true && !current.include_spatial)
-      || (updates.include_videos === true && !current.include_videos);
+    const videosAdded = updates.include_videos === true && !current.include_videos;
     const commandId = await runConfigUserWrite(() => {
       updateConfig("filtering", updates);
       // Spatial and Video library enabled flags follow their Settings toggles.
       syncLibrariesFromSettings(db);
       if (updates.credited_scope) applyCreditedScope(db, updates.credited_scope);
-      // A refresh only looks for the kinds of music that are on, so nothing is known yet of one just added.
-      return kindAdded
+      // A refresh asks for videos only when they are on. Dolby Atmos editions come with the albums, so those are known.
+      return videosAdded
         ? lookUpEveryArtistAgain()
         : queueCurationPass({ trigger: CommandTrigger.Manual });
     });
