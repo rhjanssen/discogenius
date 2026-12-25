@@ -452,30 +452,16 @@ export class OrganizerService {
           FROM Albums rg
           JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
           WHERE rg.mbid = ?
-          ORDER BY CASE WHEN CAST(a.id AS TEXT) = CAST(a.mbid AS TEXT) THEN 0 ELSE 1 END
-          LIMIT 1
         `).get(releaseGroupMbid) as any
       : null;
 
     if (!artist && fallbackArtistId) {
-      const directArtist = db.prepare(`
+      artist = db.prepare(`
         SELECT ${artistFolderSelect}
         FROM ArtistMetadata a
         WHERE a.id = ? OR a.mbid = ?
         LIMIT 1
       `).get(fallbackArtistId, fallbackArtistId) as any;
-
-      if (directArtist?.mbid) {
-        artist = db.prepare(`
-          SELECT ${artistFolderSelect}
-          FROM ArtistMetadata a
-          WHERE a.mbid = ?
-          ORDER BY CASE WHEN CAST(a.id AS TEXT) = CAST(a.mbid AS TEXT) THEN 0 ELSE 1 END
-          LIMIT 1
-        `).get(directArtist.mbid) as any;
-      } else {
-        artist = directArtist;
-      }
     }
 
     if (!artist?.name) {

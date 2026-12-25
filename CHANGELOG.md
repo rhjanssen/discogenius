@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.43.2] - Unreleased
+
+### Changed
+
+- The popular tracks of an artist go by the same popularity as the track list. They were calculated again from all
+  services after every refresh and up to three times per download, which was the heaviest question for the disk.
+
+### Fixed
+
+- The list of artists reads a third of what it did: it sorted all biographies along, and looked every artist up twice.
+
 ## [2.43.1] - 2026-12-25
 
 ### Fixed

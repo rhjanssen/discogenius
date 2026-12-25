@@ -53,7 +53,6 @@ import {
     RefreshAlbumService,
 } from "./refresh-album-service.js";
 import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
-import { ArtistTopTrackService } from "./artist-top-track-service.js";
 import { parseVideoVariant } from "./video-variant.js";
 import {
     isArtistLibraryMonitored,
@@ -1510,7 +1509,6 @@ export class RefreshArtistService {
                 }
                 await this.refreshProviderVideos(videoCatalogProviders, artistId, artistMbid, options);
             }
-            await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
             await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
             await this.precacheArtistMediaCovers(artistId, artistMbid);
             return;
@@ -1521,7 +1519,6 @@ export class RefreshArtistService {
                 `[RefreshArtistService] Skipping provider catalog hydration for ${artistId} ` +
                 `(no providers connected)`,
             );
-            await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
             await this.precacheArtistMediaCovers(artistId, artistMbid);
             return;
         }
@@ -1966,7 +1963,6 @@ export class RefreshArtistService {
 
         await this.replayStaleTrackMatches(artistMbid);
 
-        await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
         await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
         await this.precacheArtistMediaCovers(artistId, artistMbid);
     }

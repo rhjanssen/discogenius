@@ -151,11 +151,9 @@ router.get("/", async (req, res) => {
                         `SELECT current_artist.id, current_artist.mbid, current_artist.name,
                                 current_artist.disambiguation,
                                 current_artist.picture, current_artist.cover_image_url,
-                                artist_metadata.images AS canonical_images,
+                                current_artist.images,
                                 ${libraryArtistMonitoredSelectSql("current_artist")} AS monitor
                          FROM ArtistMetadata current_artist
-                         LEFT JOIN ArtistMetadata artist_metadata
-                           ON artist_metadata.mbid = current_artist.mbid
                          WHERE current_artist.id IN (${artistMarks})
                            AND (
                              current_artist.mbid IS NOT NULL
@@ -182,7 +180,7 @@ router.get("/", async (req, res) => {
                         subtitle: row.disambiguation || null,
                         picture: mapArtistArtworkToLocalUrl({
                             artistMbid: row.mbid,
-                            servarrMetadataData: imageContainerFromImagesColumn(row.canonical_images),
+                            servarrMetadataData: imageContainerFromImagesColumn(row.images),
                             providerCandidates: [
                                 { imageId: row.picture },
                                 { imageId: row.cover_image_url },
