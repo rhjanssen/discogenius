@@ -42,6 +42,7 @@ import {
 } from "./apple-music-backend.js";
 import { classifyDownloadFailure } from "../../download/download-failure-policy.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
+import { ProviderRequestState } from "../provider-request-state.js";
 import { ProviderAuthError } from "../provider-auth-error.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -366,6 +367,17 @@ test("provider exposes core capability descriptor and conforms to interface", as
   const neutral = provider.qualityMapping!.toNeutral(["atmos", "lossless"]);
   assert.equal(neutral.audio, "lossless");
   assert.deepEqual(neutral.spatial, ["atmos"]);
+});
+
+test("lists that Apple Music refuses for a while are not reported as lists that are not there", async () => {
+  await assert.rejects(
+    getAppleImportSources({
+      ...opts(),
+      requestState: new ProviderRequestState(),
+      fetchImpl: async (url) => url.includes("/me/recommendations") ? { ...await fixtureFetch(url), ok: false, status: 429 } : fixtureFetch(url),
+    }),
+    /request limit reached/,
+  );
 });
 
 test("Apple import sources expose library artists and playlists through the common contract", async () => {

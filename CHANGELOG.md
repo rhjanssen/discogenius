@@ -12,7 +12,8 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - Apple Music refuses all questions for a minute after too many. Looking albums up by barcode was then skipped until the
-  next refresh; now the refresh waits that minute.
+  next refresh; now the refresh waits that minute. Discover lost the playlists of Apple Music for ten minutes; now it
+  keeps the last known ones.
 
 ## [2.41.0] - 2026-12-25
 

@@ -6,6 +6,7 @@ import type {
   ProviderTrack,
 } from "../streaming-provider.js";
 import { summarizeFavorites } from "../favorites-summary.js";
+import { ProviderRateLimitError } from "../provider-request-state.js";
 import { appleMusicApiRequest, storefrontFor, type AppleMusicApiOptions } from "./apple-music-api.js";
 import { mapAppleArtist, mapAppleTrack, renderAppleArtwork } from "./apple-music-catalog.js";
 
@@ -259,6 +260,7 @@ export async function getAppleImportSources(options: AppleMusicApiOptions = {}):
       });
     }
   } catch (error) {
+    if (error instanceof ProviderRateLimitError) throw error;
     console.warn("[AppleMusicProvider] Failed to list library playlists for import:", error);
   }
 
@@ -281,6 +283,7 @@ export async function getAppleImportSources(options: AppleMusicApiOptions = {}):
       });
     }
   } catch (error) {
+    if (error instanceof ProviderRateLimitError) throw error;
     console.warn("[AppleMusicProvider] Failed to list Apple Music recommendations for import:", error);
   }
 
