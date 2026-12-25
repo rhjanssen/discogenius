@@ -246,7 +246,8 @@ async function* imitatingReleaseIds(): AsyncGenerator<number> {
     const matches = await runRead("derivativeMatches", after, after + 5_000);
     if (matches.length === 0) continue;
     await withSqliteWriteGate(() => db.prepare(`
-      UPDATE ProviderTrackMatches SET matcher_version = 0
+      UPDATE ProviderTrackMatches SET matcher_version = 0,
+        recording_id = COALESCE((SELECT track.recording_id FROM Tracks track WHERE track.id = track_id), recording_id)
       WHERE decision_source = 'automatic' AND provider_edition_match_id IN (SELECT value FROM json_each(?))
     `).run(JSON.stringify(matches.map((match) => match.matchId))), "matcher-replay:derivative");
     yield* new Set(matches.map((match) => match.releaseId));

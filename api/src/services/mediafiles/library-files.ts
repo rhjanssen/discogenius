@@ -4,6 +4,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, batchDelete, withSqliteWriteGate } from "../../database.js";
+import { followTrackRecordings } from "../catalog/catalog-track-reconciliation.js";
 import {
   Config,
   getConfigSection,
@@ -3118,6 +3119,7 @@ export class LibraryFilesService {
   static restoreEditionLinkageFromPath(artistId: string): { rebound: number } {
     const artistMetadataId = resolveArtistMetadataId(artistId);
     if (artistMetadataId == null) return { rebound: 0 };
+    followTrackRecordings(db, "file.artist_metadata_id", artistMetadataId);
     // A file in the folder of its own edition, which lists the recording once,
     // is where it belongs. That is nearly every file, and the ids tell it
     // without looking up two MBIDs per file.

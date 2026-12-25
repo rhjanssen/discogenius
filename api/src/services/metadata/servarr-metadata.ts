@@ -14,7 +14,7 @@ import pLimit from "p-limit";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 import {isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
-import { collectCatalogRedirects, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
+import { collectCatalogRedirects, followTrackRecordings, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
 
 /** Servarr metadata-server rating (≈ Lidarr's RatingResource). */
@@ -984,6 +984,13 @@ export class ServarrMetadataService {
         OR Tracks.length_ms IS NOT excluded.length_ms
     `);
 
+    const followMatchRecordings = db.prepare(`
+      UPDATE ProviderTrackMatches SET recording_id = track.recording_id, updated_at = CURRENT_TIMESTAMP
+      FROM Tracks track
+      WHERE track.release_mbid = ? AND ProviderTrackMatches.track_id = track.id
+        AND ProviderTrackMatches.recording_id != track.recording_id
+    `);
+
     const albumImages = mapServarrMetadataImages(detail.images || detail.Images);
     const rawDetail = detail as Record<string, any>;
     let overview = catalogOverview(rawDetail);
@@ -1102,6 +1109,10 @@ export class ServarrMetadataService {
                 track.TrackName,
                 track.DurationMs,
               );
+            }
+            for (const release of editions) {
+              followTrackRecordings(db, "track.release_mbid", release.Id);
+              followMatchRecordings.run(release.Id);
             }
           })();
         }, "servarr:edition-tracks");
