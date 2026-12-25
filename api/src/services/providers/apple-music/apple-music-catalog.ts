@@ -5,7 +5,7 @@ import {
   ProviderTrack,
   ProviderVideo,
 } from "../streaming-provider.js";
-import { appleMusicApiRequest, AppleMusicApiOptions, storefrontFor } from "./apple-music-api.js";
+import { appleMusicApiAllPages, appleMusicApiRequest, AppleMusicApiOptions, storefrontFor } from "./apple-music-api.js";
 import { appleVideoQualityTag } from "./apple-music-quality.js";
 import { appleVideoQualityFromAttributes } from "./apple-music-video-probe.js";
 
@@ -134,6 +134,14 @@ export function mapAppleArtist(resource: AppleResource): ProviderArtist {
   };
 }
 
+/** The artists of an album, song or video. Its own text names them where Apple only gives their ids. */
+function linkedArtists(resource: AppleResource, artistName: string | undefined): ProviderArtist[] {
+  const linked = resource.relationships?.artists?.data ?? [];
+  return linked.length === 0
+    ? [{ providerId: "", name: artistName || "Unknown Artist" }]
+    : linked.map((artist) => artist.attributes?.name || !artistName ? mapAppleArtist(artist) : { ...mapAppleArtist(artist), name: artistName });
+}
+
 export function mapAppleAlbum(resource: AppleResource): ProviderAlbum {
   const attrs = (resource.attributes ?? {}) as {
     name?: string;
@@ -150,10 +158,7 @@ export function mapAppleAlbum(resource: AppleResource): ProviderAlbum {
     copyright?: string;
   };
   const traits = audioTraits(resource.attributes);
-  const artistResource = resource.relationships?.artists?.data?.[0];
-  const artist: ProviderArtist = artistResource
-    ? mapAppleArtist(artistResource)
-    : { providerId: "", name: attrs.artistName || "Unknown Artist" };
+  const artists = linkedArtists(resource, attrs.artistName);
 
   let type: ProviderAlbum["type"] = "ALBUM";
   if (attrs.isSingle) type = "SINGLE";
@@ -161,7 +166,8 @@ export function mapAppleAlbum(resource: AppleResource): ProviderAlbum {
   return {
     providerId: resource.id,
     title: attrs.name || "Unknown Album",
-    artist,
+    artist: artists[0],
+    artists,
     cover: renderAppleArtworkOrigin(attrs.artwork),
     videoCover: extractAppleEditorialVideoUrl(resource.attributes as Record<string, unknown>),
     releaseDate: attrs.releaseDate || null,
@@ -196,23 +202,21 @@ export function mapAppleTrack(resource: AppleResource): ProviderTrack {
   };
   const traits = audioTraits(resource.attributes);
   const albumResource = resource.relationships?.albums?.data?.[0];
-  const artistResource = resource.relationships?.artists?.data?.[0];
-  const artist: ProviderArtist = artistResource
-    ? mapAppleArtist(artistResource)
-    : { providerId: "", name: attrs.artistName || "Unknown Artist" };
+  const artists = linkedArtists(resource, attrs.artistName);
 
   const album: ProviderAlbum = albumResource
     ? mapAppleAlbum(albumResource)
     : {
       providerId: "",
       title: attrs.albumName || "Unknown Album",
-      artist,
+      artist: artists[0],
     };
 
   return {
     providerId: resource.id,
     title: attrs.name || "Unknown Track",
-    artist,
+    artist: artists[0],
+    artists,
     album,
     duration: attrs.durationInMillis != null ? Math.round(attrs.durationInMillis / 1000) : 0,
     explicit: attrs.contentRating ? attrs.contentRating === "explicit" : null,
@@ -251,16 +255,14 @@ export function mapAppleVideo(resource: AppleResource): ProviderVideo {
     isrc?: string;
     has4K?: boolean;
   };
-  const artistResource = resource.relationships?.artists?.data?.[0];
+  const artists = linkedArtists(resource, attrs.artistName);
   const albumResource = resource.relationships?.albums?.data?.[0];
   const songResource = resource.relationships?.songs?.data?.[0];
-  const artist: ProviderArtist = artistResource
-    ? mapAppleArtist(artistResource)
-    : { providerId: "", name: attrs.artistName || "Unknown Artist" };
   return {
     providerId: resource.id,
     title: attrs.name || "Unknown Video",
-    artist,
+    artist: artists[0],
+    artists,
     duration: attrs.durationInMillis != null ? Math.round(attrs.durationInMillis / 1000) : null,
     releaseDate: attrs.releaseDate || null,
     cover: renderAppleArtworkOrigin(attrs.artwork, 1920, 1080),
@@ -294,26 +296,26 @@ export async function getAppleArtist(id: string, options: AppleMusicApiOptions =
 
 export async function getAppleArtistAlbums(id: string, options: AppleMusicApiOptions = {}): Promise<ProviderAlbum[]> {
   const sf = storefrontFor(options.token);
-  const res = await appleMusicApiRequest<AppleDataResponse>(
-    `/v1/catalog/${sf}/artists/${id}/albums?limit=100&extend=audioVariants`,
+  const albums = await appleMusicApiAllPages<AppleResource>(
+    `/v1/catalog/${sf}/artists/${id}/albums?limit=100&extend=audioVariants&include=artists`,
     options,
   );
-  return (res.data ?? []).map(mapAppleAlbum);
+  return albums.map(mapAppleAlbum);
 }
 
 export async function getAppleArtistVideos(id: string, options: AppleMusicApiOptions = {}): Promise<ProviderVideo[]> {
   const sf = storefrontFor(options.token);
-  const res = await appleMusicApiRequest<AppleDataResponse>(
-    `/v1/catalog/${sf}/artists/${id}/music-videos?limit=100&include=albums,songs`,
+  const videos = await appleMusicApiAllPages<AppleResource>(
+    `/v1/catalog/${sf}/artists/${id}/music-videos?limit=100&include=albums,songs,artists`,
     options,
   );
-  return (res.data ?? []).map(mapAppleVideo);
+  return videos.map(mapAppleVideo);
 }
 
 export async function getAppleAlbum(id: string, options: AppleMusicApiOptions = {}): Promise<ProviderAlbum> {
   const sf = storefrontFor(options.token);
   const res = await appleMusicApiRequest<AppleDataResponse>(
-    `/v1/catalog/${sf}/albums/${id}?extend=audioVariants,editorialVideo`,
+    `/v1/catalog/${sf}/albums/${id}?extend=audioVariants,editorialVideo&include=artists`,
     options,
   );
   const resource = first(res);
@@ -325,7 +327,7 @@ export async function getAppleAlbumsByBarcode(barcodes: string[], options: Apple
   const albums: ProviderAlbum[] = [];
   for (let start = 0; start < barcodes.length; start += 25) {
     const res = await appleMusicApiRequest<AppleDataResponse>(
-      `/v1/catalog/${storefrontFor(options.token)}/albums?filter%5Bupc%5D=${barcodes.slice(start, start + 25).join(",")}&extend=audioVariants,editorialVideo`,
+      `/v1/catalog/${storefrontFor(options.token)}/albums?filter%5Bupc%5D=${barcodes.slice(start, start + 25).join(",")}&extend=audioVariants,editorialVideo&include=artists`,
       options,
     );
     albums.push(...(res.data ?? []).map(mapAppleAlbum));
@@ -336,7 +338,7 @@ export async function getAppleAlbumsByBarcode(barcodes: string[], options: Apple
 export async function getAppleAlbumTracks(id: string, options: AppleMusicApiOptions = {}): Promise<ProviderTrack[]> {
   const sf = storefrontFor(options.token);
   const res = await appleMusicApiRequest<AppleDataResponse>(
-    `/v1/catalog/${sf}/albums/${id}/tracks?extend=audioVariants`,
+    `/v1/catalog/${sf}/albums/${id}/tracks?extend=audioVariants&include=artists`,
     options,
   );
   return (res.data ?? []).map(mapAppleTrack);
@@ -344,7 +346,7 @@ export async function getAppleAlbumTracks(id: string, options: AppleMusicApiOpti
 
 export async function getAppleTrack(id: string, options: AppleMusicApiOptions = {}): Promise<ProviderTrack> {
   const sf = storefrontFor(options.token);
-  const res = await appleMusicApiRequest<AppleDataResponse>(`/v1/catalog/${sf}/songs/${id}?extend=audioVariants`, options);
+  const res = await appleMusicApiRequest<AppleDataResponse>(`/v1/catalog/${sf}/songs/${id}?extend=audioVariants&include=artists`, options);
   const resource = first(res);
   if (!resource) throw new Error(`Apple Music track not found: ${id}`);
   return mapAppleTrack(resource);
@@ -353,7 +355,7 @@ export async function getAppleTrack(id: string, options: AppleMusicApiOptions = 
 export async function getAppleVideo(id: string, options: AppleMusicApiOptions = {}): Promise<ProviderVideo> {
   const sf = storefrontFor(options.token);
   const res = await appleMusicApiRequest<AppleDataResponse>(
-    `/v1/catalog/${sf}/music-videos/${id}?include=albums,songs`,
+    `/v1/catalog/${sf}/music-videos/${id}?include=albums,songs,artists`,
     options,
   );
   const resource = first(res);

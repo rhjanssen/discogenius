@@ -21,12 +21,10 @@ import {
 } from "../providers/soundcloud/soundcloud-downloadability.js";
 import {
     ProviderCatalogRepository,
+    type ProviderArtistCreditFacts,
     type ProviderAudioVariantInput,
 } from "../providers/provider-catalog-repository.js";
-import {
-    ProviderReleaseIngestionService,
-    type ProviderArtistCreditFacts,
-} from "../providers/provider-release-ingestion-service.js";
+import { ProviderReleaseIngestionService } from "../providers/provider-release-ingestion-service.js";
 import { RefreshVideoService } from "./refresh-video-service.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 
@@ -155,7 +153,7 @@ function finiteNumberOrNull(value: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null;
 }
 
-function providerCredits(value: unknown): ProviderArtistCreditFacts[] | undefined {
+export function providerCredits(value: unknown): ProviderArtistCreditFacts[] | undefined {
     if (!Array.isArray(value) || value.length === 0) return undefined;
     const credits: ProviderArtistCreditFacts[] = [];
     value.forEach((artist, ordinal) => {
@@ -1347,24 +1345,7 @@ export class RefreshAlbumService {
                 normalizedCatalog.replaceAudioVariants(normalizedReleaseItemId, releaseVariants, { provider: providerId });
             }
             if (releaseCredits) {
-                const artistIds = releaseCredits.map((credit) => normalizedCatalog.upsertItem({
-                    provider: providerId,
-                    entityType: "artist",
-                    providerId: credit.providerId,
-                    title: credit.name,
-                    availability: "unknown",
-                }));
-                normalizedCatalog.replaceCredits(
-                    normalizedReleaseItemId,
-                    releaseCredits.map((credit, index) => ({
-                        artistItemId: artistIds[index],
-                        ordinal: credit.ordinal,
-                        creditedName: credit.name,
-                        joinPhrase: credit.joinPhrase || "",
-                        normalizedRole: credit.normalizedRole,
-                        providerRole: credit.providerRole,
-                    })),
-                );
+                normalizedCatalog.replaceArtistCredits(normalizedReleaseItemId, providerId, releaseCredits);
             }
 
             this.storeCanonicalAlbumSupplements({

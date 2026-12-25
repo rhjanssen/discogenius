@@ -1490,3 +1490,24 @@ test("albums are looked up by barcode, twenty-five in one question", async () =>
   assert.deepEqual(asked.map(({ length }) => length), [25, 1]);
   assert.deepEqual(albums.map(({ title, upc }) => [title, upc]), [["Bad Blood", "00602537312733"]]);
 });
+
+test("every page of an artist's albums is read, with the names of all their artists", async () => {
+  const asked: string[] = [];
+  const album = (id: string, artists: object[]) => ({ id, type: "albums", attributes: { name: `Album ${id}`, artistName: "One & Two" }, relationships: { artists: { data: artists } } });
+  const albums = await getAppleArtistAlbums("5", {
+    token: TEST_TOKEN,
+    fetchImpl: async (url) => {
+      const { pathname, searchParams } = new URL(String(url));
+      asked.push(`${searchParams.get("offset") ?? 0} ${searchParams.get("limit")} ${searchParams.get("extend")} ${searchParams.get("include")}`);
+      const body = searchParams.get("offset") === "100"
+        ? { data: [album("2", [{ id: "9", type: "artists" }])] }
+        : { data: [album("1", [{ id: "9", type: "artists", attributes: { name: "One" } }, { id: "8", type: "artists", attributes: { name: "Two" } }])], next: `${pathname}?offset=100` };
+      return { ok: true, status: 200, json: async () => body };
+    },
+  });
+  assert.deepEqual(asked, ["0 100 audioVariants artists", "100 100 audioVariants artists"], "Apple's link to the next page forgets the rest");
+  assert.deepEqual(albums.map(({ title, artists }) => [title, artists?.map(({ providerId, name }) => [providerId, name])]), [
+    ["Album 1", [["9", "One"], ["8", "Two"]]],
+    ["Album 2", [["9", "One & Two"]]],
+  ]);
+});

@@ -72,6 +72,20 @@ export async function appleMusicApiRequest<T = unknown>(
   return (await response.json()) as T;
 }
 
+/** Every row of a list. Apple's link to the next page leaves out what was asked for, so that is added again. */
+export async function appleMusicApiAllPages<T>(endpoint: string, options: AppleMusicApiOptions = {}): Promise<T[]> {
+  const [path, asked = ""] = endpoint.split("?");
+  const params = new URLSearchParams(asked);
+  const rows: T[] = [];
+  for (;;) {
+    const page = await appleMusicApiRequest<{ data?: T[]; next?: string }>(`${path}?${params}`, options);
+    rows.push(...(page.data ?? []));
+    const offset = new URLSearchParams(page.next?.split("?")[1]).get("offset");
+    if (!offset || Number(offset) <= Number(params.get("offset") ?? 0)) return rows;
+    params.set("offset", offset);
+  }
+}
+
 export async function validateAppleMusicCredentials(
   token: AppleMusicAuthToken,
   options: Omit<AppleMusicApiOptions, "token"> = {},

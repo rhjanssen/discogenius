@@ -20,6 +20,10 @@ All notable changes to this project are documented in this file.
   Files that came from such an album stay, and are listed by `/api/v1/retag/derivative-sources`.
 - Every refresh reads the artist's own list of albums at a service. It was skipped for two months once any album of
   theirs had a match there, also one found by its barcode, so albums like Lou Reed's "Transformer" stayed unavailable.
+- Apple Music shows all albums and videos of an artist, not only the first hundred. David Guetta has 554 there.
+- Apple Music names the artists of an album and a track, so an album by somebody else is recognised there too. Matches
+  that were stored without an artist are looked up once, when their artist is refreshed.
+- A match that is refused at a later refresh is dropped then. It stayed until the next change of the matching rules.
 - A library that is turned on follows the artists you already follow. Dolby Atmos stayed empty for all of them.
 - Two editions of an album that call a track the same, at the same length, count as one song also where MusicBrainz
   writes the recordings differently ("You Sent Me Flying (Cherry)" and "You Sent Me Flying / Cherry", "Rumbleseat" and
