@@ -169,7 +169,7 @@ export function PlaylistTracks({ playlist, limit, virtualized }: PlaylistTracksP
       ),
     },
     {
-      key: "state", header: "Status", width: "190px", hideBelowWidth: 768,
+      key: "state", header: "Status", width: "152px", hideBelowWidth: 768,
       render: (track) => <Text size={200} className={mergeClasses(track.state !== "downloaded" && styles.muted)}>{describe(track)}</Text>,
     },
     {
