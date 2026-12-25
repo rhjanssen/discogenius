@@ -9,6 +9,7 @@ const mockRetryItem = vi.fn();
 let mockActivityItems: any[] = [];
 let mockHasMoreInFlight = false;
 let mockInFlightItems: any[] = [];
+let mockInFlightAnswered = true;
 let mockFeed = { isActivityInitialLoading: false, hasActivityRefreshError: false };
 
 vi.mock("@/hooks/useQueueStatus", () => ({
@@ -35,6 +36,7 @@ vi.mock("@/hooks/useActivityInFlightFeed", () => ({
     hasNextPage: mockHasMoreInFlight,
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
+    hasData: mockInFlightAnswered,
   }),
 }));
 
@@ -48,6 +50,7 @@ describe("CommandList retry eligibility", () => {
     mockActivityItems = [];
     mockInFlightItems = [];
     mockHasMoreInFlight = false;
+    mockInFlightAnswered = true;
     mockFeed = { isActivityInitialLoading: false, hasActivityRefreshError: false };
   });
 
@@ -59,6 +62,21 @@ describe("CommandList retry eligibility", () => {
     root = null;
     container = null;
     vi.restoreAllMocks();
+  });
+
+  it.each([[false, "Loading…"], [true, "Nothing is running."]])("says nothing runs only once that is known (%s)", (answered, text) => {
+    mockInFlightAnswered = answered;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <FluentProvider theme={webLightTheme}>
+          <MemoryRouter><CommandList /></MemoryRouter>
+        </FluentProvider>,
+      );
+    });
+    expect(container.querySelector("#active-commands")?.textContent).toContain(text);
   });
 
   it.each([

@@ -181,6 +181,7 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
         hasNextPage: hasMoreInFlightActivity,
         isFetchingNextPage: isLoadingMoreInFlightActivity,
         fetchNextPage: loadMoreInFlightActivity,
+        hasData: hasInFlightAnswer,
     } = useActivityInFlightFeed();
 
     const desktopAutoLoad = useBreakpoint() === "expanded";
@@ -423,7 +424,7 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                 ) : null}
                             </div>
                         ) : (
-                            <Text className={styles.activityIdleLine}>{showInitialLoadingState ? "Loading…" : "Nothing is running."}</Text>
+                            <Text className={styles.activityIdleLine}>{hasInFlightAnswer ? "Nothing is running." : "Loading…"}</Text>
                         )}
                     </SettingsSection>
 
