@@ -10,6 +10,7 @@ import {
     Field,
     Input,
     Select,
+    SpinButton,
     Text,
     makeStyles,
     tokens,
@@ -23,7 +24,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
-import { SettingsFields, SettingsGroup, SettingsToggle } from "@/components/settings/SettingsRow";
+import { SettingsFields, SettingsGroup, SettingsRow, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { useUserSettings } from "@/hooks/useUserSettings";
@@ -391,6 +392,7 @@ const useStyles = makeStyles({
             gap: tokens.spacingVerticalS,
         },
     },
+    gigabytes: { width: "112px" },
     modalFooterInput: {
         flex: 1,
         minWidth: 0,
@@ -680,6 +682,22 @@ export const NamingSettingsSection = ({
                         checked={pathSettings?.create_empty_artist_folders === true}
                         onChange={(create_empty_artist_folders) => void updatePathSettings({ create_empty_artist_folders })}
                     />
+                    <SettingsRow
+                        title="Free space to keep (GB)"
+                        description="With less free space than this, downloads and conversions to FLAC wait."
+                    >
+                        <SpinButton
+                            className={styles.gigabytes}
+                            aria-label="Free space to keep in GB"
+                            min={0}
+                            step={10}
+                            value={pathSettings?.minimum_free_space_gb ?? 0}
+                            onChange={(_, data) => {
+                                const next = data.value ?? Number(data.displayValue?.trim() || NaN);
+                                if (Number.isInteger(next) && next >= 0) void updatePathSettings({ minimum_free_space_gb: next });
+                            }}
+                        />
+                    </SettingsRow>
                 </SettingsCard>
             </SettingsGroup>
 

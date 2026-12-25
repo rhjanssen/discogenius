@@ -103,6 +103,7 @@ export interface PathConfig {
   create_empty_artist_folders?: boolean;
   /** separated | inline (linked when possible) | inline_only (skip orphan/separated downloads) */
   video_folder_layout?: "separated" | "inline" | "inline_only";
+  minimum_free_space_gb: number;
 }
 
 export interface NamingConfig {
@@ -353,6 +354,7 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
     video_path: "/library/music-videos",
     create_empty_artist_folders: false,
     video_folder_layout: "separated",
+    minimum_free_space_gb: 10,
   },
   naming: {
     artist_folder: "{Artist Name} {mbid-{Artist MbId}}",

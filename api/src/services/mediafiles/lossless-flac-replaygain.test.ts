@@ -756,3 +756,18 @@ test("lossless and unchecked FLAC count queries use their partial indexes", asyn
   assert.equal(typeof conversion.countLosslessSourceFiles(), "number");
   assert.equal(typeof conversion.countUncheckedFlacFiles(), "number");
 });
+
+test("the library pass stops while the disk has less room than has to stay free", async () => {
+  const { runConvertLossless } = await import("../commands/audio-file-maintenance.js");
+  const source = path.join(process.env.MUSIC_PATH!, "space.m4a");
+  fs.writeFileSync(source, "not read");
+  db.prepare(`INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, codec, file_size, file_type, library_slot)
+    VALUES (?, 'space.m4a', 'space.m4a', ?, 'm4a', 'ALAC', 8, 'track', 'stereo')`).run(source, process.env.MUSIC_PATH);
+  config.updateConfig("quality", { ...config.getConfigSection("quality"), lossless_storage: "flac" });
+  config.updateConfig("path", { ...config.getConfigSection("path"), minimum_free_space_gb: 1e9 });
+  let description = "";
+  await runConvertLossless({ id: 0 } as never, {
+    updateCommandDescription: (update: { description?: string }) => { description = update.description ?? description; },
+  } as never);
+  assert.match(description, /^Stopped, the next run goes on: .* GB free.*Converted 0 file\(s\).*0 failed/);
+});

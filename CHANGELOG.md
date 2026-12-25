@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.42.0] - Unreleased
+
+### Added
+
+- Settings, Media management: how much disk space stays free (10 GB at first). With less, downloads and conversions to
+  FLAC wait, the queue says so, and they go on by themselves when there is room again.
+
 ## [2.41.0] - 2026-12-25
 
 ### Added
