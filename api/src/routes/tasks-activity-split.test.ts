@@ -455,3 +455,56 @@ test("/api/status no longer exposes deprecated /tasks route", () => {
     const hasTasksRoute = (statusRouter as any).stack.some((entry: any) => entry.route?.path === "/tasks");
     assert.equal(hasTasksRoute, false);
 });
+
+test("GET /api/v1/command paginates and filters live jobs beyond 200 while reporting X-Live-Total-Count", async () => {
+    const commandRouter = (await import("./v1/command.js")).default;
+    const handler = getRouteHandler(commandRouter as any, "get", "/");
+    const ids: number[] = [];
+    for (let index = 0; index < 210; index += 1) {
+        ids.push(queueModule.CommandQueueManager.push(
+            queueModule.CommandNames.RefreshArtist,
+            {
+                artistId: `artist-${index}`,
+                artistName: `Artist ${index}`,
+                workflow: "metadata-refresh",
+                monitorArtist: false,
+                hydrateCatalog: true,
+                hydrateAlbumTracks: false,
+                scanLibrary: false,
+                forceUpdate: false,
+            },
+            `artist-${index}`,
+        ));
+    }
+    const otherId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
+
+    const headers = new Map<string, string>();
+    const makeRes = () => ({
+        statusCode: 200,
+        body: undefined as unknown,
+        setHeader(name: string, value: string) { headers.set(name, value); },
+        status(code: number) { this.statusCode = code; return this; },
+        json(payload: unknown) { this.body = payload; return this; },
+    });
+
+    const pageOne = makeRes();
+    await handler({ query: { type: "RefreshArtist", status: "queued" } }, pageOne);
+    assert.equal(pageOne.statusCode, 200);
+    assert.equal(headers.get("X-Live-Total-Count"), "210");
+    assert.equal((pageOne.body as unknown[]).length, 200);
+
+    const pageTwo = makeRes();
+    await handler({ query: { type: "RefreshArtist", status: "queued", liveLimit: "50", liveOffset: "200" } }, pageTwo);
+    assert.equal(pageTwo.statusCode, 200);
+    const tail = pageTwo.body as Array<{ id: number; type: string }>;
+    assert.equal(tail.length, 10);
+    assert.ok(tail.every((job) => job.type === "RefreshArtist"));
+    assert.ok(!tail.some((job) => job.id === otherId));
+    assert.deepEqual(tail.map((job) => job.id), ids.slice(200));
+
+    const unknownType = makeRes();
+    await handler({ query: { type: "DoesNotExist" } }, unknownType);
+    assert.equal(unknownType.statusCode, 200);
+    assert.equal(headers.get("X-Live-Total-Count"), "0");
+    assert.deepEqual(unknownType.body, []);
+});

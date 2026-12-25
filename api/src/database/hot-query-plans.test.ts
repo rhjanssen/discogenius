@@ -114,6 +114,8 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Counts every followed artist, one index row each." },
   { path: "library stats", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_album/,
     why: "Counts every monitored album, one index row each." },
+  { path: "library stats", table: "LibraryEditions", sql: /FROM LibraryEditions library_edition/,
+    why: "Walks monitored editions directly instead of probing unmonitored sibling editions." },
   { path: "library stats", table: "LibraryVideos", sql: /FROM LibraryVideos selected/,
     why: "Counts every monitored video." },
   { path: "missing editions", table: "Albums", sql: /FROM Albums album INDEXED BY idx_albums_release_date/,
@@ -403,4 +405,40 @@ test("the album that is labelled next is read by its folder, not from the whole 
   const byFolder = [...statements].filter((sql) => /SELECT lf\.id AS id, lf\.file_path/.test(sql));
   assert.equal(byFolder.length, 1);
   assert.match(explain(byFolder[0]).join("\n"), /SEARCH lf USING INDEX idx_track_files_normalized_path/);
+});
+
+test("ArtistTopTracks recording_id lookups use idx_artist_top_tracks_recording in fresh and runtime schemas", async () => {
+  const { createArtistTopTrackProjectionSchema } = await import("./schema/projections.js");
+  assert.match(
+    explain("SELECT DISTINCT recording_id FROM ArtistTopTracks WHERE recording_id IN (1, 2)").join("\n"),
+    /SEARCH ArtistTopTracks USING COVERING INDEX idx_artist_top_tracks_recording/,
+  );
+  const isolated = new Database(":memory:");
+  try {
+    isolated.exec(`
+      CREATE TABLE ArtistMetadata (id INTEGER PRIMARY KEY);
+      CREATE TABLE Tracks (id INTEGER PRIMARY KEY);
+      CREATE TABLE Recordings (id INTEGER PRIMARY KEY);
+    `);
+    createArtistTopTrackProjectionSchema(isolated);
+    const plan = (isolated.prepare("EXPLAIN QUERY PLAN SELECT DISTINCT recording_id FROM ArtistTopTracks WHERE recording_id IN (1, 2)").all() as Array<{ detail: string }>)
+      .map((row) => row.detail)
+      .join("\n");
+    assert.match(plan, /idx_artist_top_tracks_recording/);
+  } finally {
+    isolated.close();
+  }
+});
+
+test("library stats materializes audio libraries once and aggregates monitored_tracks in a single pass", async () => {
+  const statements = await captureStatements(() => {
+    readLibraryStats(db);
+  });
+  const statsSql = [...statements].find((sql) => /monitored_tracks/.test(sql));
+  assert.ok(statsSql);
+  const plan = explain(statsSql);
+  const audioLibraryMaterializations = plan.filter((line) => /MATERIALIZE audio_libraries/.test(line)).length;
+  const monitoredTrackScans = plan.filter((line) => /SCAN monitored_tracks/.test(line)).length;
+  assert.equal(audioLibraryMaterializations, 1);
+  assert.equal(monitoredTrackScans, 1);
 });
