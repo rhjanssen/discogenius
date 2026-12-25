@@ -584,3 +584,52 @@ test("hold budget fails tests by default at 250ms, supports per-label override w
     console.warn = actualWarn;
   }
 });
+
+test("dynamic entity-id write-lock labels fold into bounded SAB buckets without overflowing or leaking warnings", () => {
+  const actualNow = Date.now;
+  let now = 1_950_000_000_000;
+  Date.now = () => now;
+  const warnings: string[] = [];
+  const actualWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+  resetSqliteWriteMutexStatsForTests();
+  resetSqliteWriteHoldBudgetWarningsForTests();
+  setSqliteWriteHoldBudgetTestModeForTests(false);
+  try {
+    const providers = ["tidal", "deezer", "apple-music", "youtube-music"] as const;
+    for (let i = 0; i < 600; i += 1) {
+      const provider = providers[i % providers.length];
+      const albumId = provider === "youtube-music" ? `MPREb_release_${i}` : String(10_000 + i);
+      withSqliteWriteMutexSync(() => { now += 1; }, `rematch-stored-release:${provider}:${albumId}`);
+    }
+    withSqliteWriteMutexSync(() => { now += 300; }, "rematch-stored-release:tidal:999999");
+    withSqliteWriteMutexSync(() => { now += 300; }, "rematch-stored-release:tidal:888888");
+    withSqliteWriteMutexSync(() => { now += 1; }, "sync:5808597d-6de3-431e-8480-e78f32c3177e");
+    withSqliteWriteMutexSync(() => { now += 1; }, "sync:8e66ea2b-b57b-47d9-8df0-df4630aeb8e5");
+    withSqliteWriteMutexSync(() => { now += 1; }, "route:v1:album");
+    withSqliteWriteMutexSync(() => { now += 1; }, "batch:test:backlog");
+
+    const diag = sqliteWriteMutexDiagnostics();
+    const rematchEntries = diag.byLabel.filter((entry) => entry.label.startsWith("rematch-stored-release:"));
+    assert.deepEqual(
+      rematchEntries.map((entry) => [entry.label, entry.grants]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      [
+        ["rematch-stored-release:apple-music", 150],
+        ["rematch-stored-release:deezer", 150],
+        ["rematch-stored-release:tidal", 152],
+        ["rematch-stored-release:youtube-music", 150],
+      ],
+    );
+    assert.equal(diag.byLabel.find((entry) => entry.label === "sync:*")?.grants, 2);
+    assert.equal(diag.byLabel.find((entry) => entry.label === "route:v1:album")?.grants, 1);
+    assert.equal(diag.byLabel.find((entry) => entry.label === "batch:test:backlog")?.grants, 1);
+    assert.equal(diag.longestHoldLabel, "rematch-stored-release:tidal");
+    assert.equal(warnings.length, 1, "folded dynamic labels share one hourly budget warning cooldown");
+  } finally {
+    setSqliteWriteHoldBudgetTestModeForTests(null);
+    resetSqliteWriteHoldBudgetWarningsForTests();
+    resetSqliteWriteMutexStatsForTests();
+    Date.now = actualNow;
+    console.warn = actualWarn;
+  }
+});

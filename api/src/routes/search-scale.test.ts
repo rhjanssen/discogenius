@@ -10,6 +10,8 @@ const { db, dbModule } = await openActiveSchemaDb();
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const searchRouter = (await import("./search.js")).default;
+// Preload the read-query registry before the latency timer, matching server boot.
+await import("../services/database/read-queries.js");
 const { catalogProviderRegistry } = await import("../services/catalog/index.js");
 
 type SearchBody = { results: Record<"artists" | "albums" | "tracks" | "videos", Array<{ name: string; in_library: boolean }>> };

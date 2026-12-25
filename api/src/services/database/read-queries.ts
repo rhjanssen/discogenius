@@ -6,6 +6,7 @@ import { ArtistQueryService } from "../music/artist-query-service.js";
 import { readStaleReleases } from "../music/matcher-replay-service.js";
 import { listTracks } from "../music/track-query-service.js";
 import { listVideos } from "../music/video-query-service.js";
+import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
 import { getActivityEventsPage, getActivityPage, getCommandHistory } from "../commands/command-history.js";
 import { listFileHistory } from "../commands/history-events.js";
@@ -31,6 +32,8 @@ export const READ_QUERIES = {
   albumPage: AlbumQueryService.getAlbumPage.bind(AlbumQueryService),
   tracks: listTracks,
   videos: listVideos,
+  localSearch: runLocalSearch,
+  remoteSearchLocalStatus: resolveRemoteSearchLocalStatus,
   queuePage: DownloadQueueQueryService.getQueue.bind(DownloadQueueQueryService),
   queueHistory: DownloadQueueQueryService.getQueueHistory.bind(DownloadQueueQueryService),
   queueCounts: DownloadQueueQueryService.getQueueCounts.bind(DownloadQueueQueryService),

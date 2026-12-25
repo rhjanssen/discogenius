@@ -14,7 +14,7 @@ import {
 import { saveArtistPictures } from "./artist-pictures.js";
 import { embedVideoThumbnail, hasEmbeddedVideoThumbnail, writeVideoTags } from "./audioUtils.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
-import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
+import { LibraryFilesService } from "./library-files.js";
 import { AudioTagService } from "./audio-tag-service.js";
 import { TrackLyricsMaterializer } from "./track-lyrics-materializer.js";
 import { getCanonicalAlbumMetadata } from "../metadata/canonical-album-metadata.js";
@@ -1073,10 +1073,10 @@ class LibraryMetadataBackfillService {
     }) {
         const existingId = LibraryFilesService.findUnchangedTrackedAssetId(params);
         if (existingId != null) return existingId;
-        const fileStat = await readLibraryFileStat(params.filePath);
+        const prepared = await LibraryFilesService.prepareTrackedAssetWrite(params);
         return withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({
             ...params,
-            fileStat,
+            ...prepared,
             removeFromUnmapped: false,
         }), "metadata-backfill:file");
     }
