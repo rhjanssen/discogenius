@@ -228,7 +228,7 @@ export function albumDecisionView(
   if (replaced) {
     return {
       label: replaced.replacement_title
-        ? `Unmonitored by curation: replaced by ${replaced.replacement_title}`
+        ? `Unmonitored by curation: its songs are on ${replaced.replacement_title}`
         : "Unmonitored by curation",
       action: null,
     };

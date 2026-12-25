@@ -1732,7 +1732,13 @@ export class RefreshArtistService {
             reportPhase(`${provider.name}: finding the artist`);
             const providerArtistIds = isVariousArtists
                 ? []
-                : await resolveProviderArtistIds(provider, artistId, artistMbid);
+                : await this.retryOnRateLimit(
+                    () => resolveProviderArtistIds(provider, artistId, artistMbid),
+                    { provider, action: `find artist ${artistId}`, options },
+                ).catch((error) => {
+                    console.warn(`[RefreshArtistService] Failed to find ${artistId} on ${provider.name}:`, error);
+                    return [];
+                });
 
             let ownAlbums: any[] = [];
             let ownReleaseGroupMatches = new Map<string, ProviderReleaseGroupMatch>();
@@ -2003,11 +2009,14 @@ export class RefreshArtistService {
         }
 
         await Promise.all(providers.map(async (provider) => {
-            const providerArtistIds = await resolveProviderArtistIds(provider, artistId, artistMbid);
-            if (providerArtistIds.length === 0) {
-                return;
-            }
             try {
+                const providerArtistIds = await this.retryOnRateLimit(
+                    () => resolveProviderArtistIds(provider, artistId, artistMbid),
+                    { provider, action: `find artist ${artistId}`, options },
+                );
+                if (providerArtistIds.length === 0) {
+                    return;
+                }
                 await this.refreshProviderVideosForMatchedArtist(provider, providerArtistIds, artistId, options);
             } catch (err) {
                 console.warn(`[RefreshArtistService] Non-fatal error fetching videos on ${provider.name} for ${artistId}:`, err);
