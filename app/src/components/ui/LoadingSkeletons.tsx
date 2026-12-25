@@ -249,7 +249,6 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     minWidth: 0,
-    width: "100%",
     // Match useCardStyles `card` chrome (not a heavier custom glass mix).
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",

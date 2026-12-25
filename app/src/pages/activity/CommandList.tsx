@@ -125,8 +125,9 @@ function formatActivityDescription(job: ActivityJob, source: ActivitySource): st
         parts.push(description);
     }
 
-    if (source === "queued" && job.statusMessage) {
-        parts.push(job.statusMessage);
+    const statusMessage = job.statusMessage?.trim() ?? "";
+    if (statusMessage && (source === "queued" || (source === "running" && !parts.some((part) => part.includes(statusMessage))))) {
+        parts.push(statusMessage);
     }
 
     const reason = humanizeActivityReason(payload?.reason);
@@ -304,6 +305,10 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
             && !hasSupersedingSuccess(job);
         const description = formatActivityDescription(job, source);
 
+        const rawProgress = Number(job.progress);
+        const hasKnownProgress = source === "running" && Number.isFinite(rawProgress) && rawProgress > 0;
+        const clampedProgress = hasKnownProgress ? Math.min(100, rawProgress) : 0;
+
         return (
             <div key={`${source}-${String(job.id)}`} className={styles.activityItem}>
                 <div className={styles.activityLeading}>
@@ -325,8 +330,15 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                     {description}
                                 </Text>
                             ) : null}
-                            {source === "running" && Number(job.progress) > 0 ? (
-                                <ProgressBar value={Number(job.progress) / 100} aria-label={`Progress of ${job.name}`} />
+                            {hasKnownProgress ? (
+                                <div className={styles.activityProgressRow}>
+                                    <ProgressBar
+                                        className={styles.activityProgressBar}
+                                        value={clampedProgress / 100}
+                                        aria-label={`Progress of ${job.name}`}
+                                    />
+                                    <Text className={styles.activityProgressText}>{`${Math.round(clampedProgress)}%`}</Text>
+                                </div>
                             ) : null}
                             {currentError ? (
                                 <FailureNotice failure={job.failure} fallbackText={currentError} className={styles.activityErrorText} />
