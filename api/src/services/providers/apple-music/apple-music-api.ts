@@ -52,7 +52,9 @@ export async function appleMusicApiRequest<T = unknown>(
   }
   const doFetch = resolveFetch(options.fetchImpl);
   const state = options.requestState ?? providerRequestState();
-  const retryAt = state.retryAt("apple-music");
+  // Apple refuses searches long before it refuses anything else, and answers the rest meanwhile.
+  const lane = endpoint.includes("/search?") ? "apple-music:search" : "apple-music";
+  const retryAt = state.retryAt(lane);
   if (retryAt > Date.now()) throw new ProviderRateLimitError("apple-music", retryAt);
   const url = endpoint.startsWith("http") ? endpoint : `${APPLE_MUSIC_API_BASE}${endpoint}`;
   const response = await doFetch(url, { headers: await buildAppleMusicApiHeaders(token), signal: AbortSignal.timeout(30_000) });
@@ -62,7 +64,7 @@ export async function appleMusicApiRequest<T = unknown>(
     const seconds = header && /^\d+$/.test(header) ? Number(header) : NaN;
     const date = header ? Date.parse(header) : NaN;
     const deadline = Number.isFinite(seconds) ? now + Math.max(1, seconds) * 1000 : date > now ? date : now + 60_000;
-    throw new ProviderRateLimitError("apple-music", state.defer("apple-music", deadline));
+    throw new ProviderRateLimitError("apple-music", state.defer(lane, deadline));
   }
   if (!response.ok) {
     throw new AppleMusicApiError(response.status, `Apple Music API request failed (${response.status}) for ${endpoint}`);

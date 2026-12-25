@@ -11,9 +11,9 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
-- Apple Music refuses all questions for a minute after too many. Looking albums up by barcode was then skipped until the
-  next refresh; now the refresh waits that minute. Discover lost the playlists of Apple Music for ten minutes; now it
-  keeps the last known ones.
+- Apple Music allows few searches. After a refused one, Discogenius asked Apple nothing at all for a minute: track lists,
+  tags and previews waited, and looking albums up by barcode was skipped until the next refresh. Only searches wait now.
+- When Apple Music does not answer, Discover keeps its last known playlists instead of leaving them out for ten minutes.
 
 ## [2.41.0] - 2026-12-25
 
