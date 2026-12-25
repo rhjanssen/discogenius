@@ -8,6 +8,8 @@ All notable changes to this project are documented in this file.
 
 - An album that curation leaves out says on which albums its songs are. It named one album as the replacement, also when
   its songs were spread over several.
+- Turning on music videos looks up only the videos of the artists that are up to date. It refreshed every followed artist
+  completely, which takes a day for a library of 600 artists.
 
 ### Fixed
 

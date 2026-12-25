@@ -26,8 +26,6 @@ Status: pending | in progress | decided | revisit
 
 - pending: after the live check of "Compare" in Media servers, run it by itself after a large import, and offer
   "Repair" from the notification.
-- pending: turning on videos refreshes every followed artist completely. Looking up only the videos would take a
-  fraction of the time.
 - pending: the list of files that came from karaoke and tribute releases (`GET /retag/derivative-sources`) has no place
   in the interface.
 - pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
