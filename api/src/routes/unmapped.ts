@@ -234,25 +234,9 @@ router.post("/:id/action", async (req, res) => {
 router.post("/identify", async (req, res) => {
     try {
         const body = getObjectBody(req.body);
-        const entityType = typeof body.entityType === "string" ? body.entityType : undefined;
-
-        if (entityType === "video") {
-            return res.status(410).json({
-                error: "Provider-keyed video identification was removed; select a canonical MusicBrainz Recording",
-            });
-        }
-
         const fileIds = getRequiredIntegerArray(body, "fileIds");
-        // The identity of a release group is a MusicBrainz release-group MBID.
-        // `tidalAlbumId` is retained only as a backwards-compatible alias for
-        // older clients; identification is catalog-only and never provider-keyed.
-        const releaseGroupMbid = getRequiredIdentifier(
-            { value: body.releaseGroupMbid ?? body.albumId ?? body.tidalAlbumId },
-            "value",
-        );
-
-        const result = await unmappedFilesService.identifyAgainstAlbum(fileIds, releaseGroupMbid);
-        res.json({ success: true, ...result });
+        const releaseMbid = getRequiredIdentifier(body, "releaseMbid");
+        res.json({ mappedTracks: await unmappedFilesService.mapFilesToEdition(fileIds, releaseMbid) });
     } catch (error: any) {
         if (isRequestValidationError(error)) {
             return res.status(400).json({ error: error.message });

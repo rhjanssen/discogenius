@@ -121,8 +121,11 @@ export function totalTrackNumber(track: MbTrack, all: MbTrack[]): number {
     return track.position + all.filter((t) => t.mediumPosition < track.mediumPosition).length;
 }
 
-/** DistanceCalculator.TrackDistance (includeArtist = false, as in MapReleaseTracks). */
-export function trackDistance(local: LocalTrackInfo, mb: MbTrack, total: number): Distance {
+/**
+ * DistanceCalculator.TrackDistance (includeArtist = false, as in MapReleaseTracks).
+ * Lidarr ignores the disc number, which swaps "Intro" of disc 1 and disc 2.
+ */
+export function trackDistance(local: LocalTrackInfo, mb: MbTrack, total: number, severalDiscs = false): Distance {
     const dist = new Distance();
     const mbLength = (mb.durationMs ?? 0) / 1000;
     // An unknown local length is missing evidence, not a length of zero.
@@ -133,7 +136,8 @@ export function trackDistance(local: LocalTrackInfo, mb: MbTrack, total: number)
     }
     dist.add("track_title", trackTitleDistance(local.title ?? "", mb.title));
     if ((local.trackNumber ?? 0) > 0 && mb.position > 0) {
-        dist.addBool("track_index", local.trackNumber !== mb.position && local.trackNumber !== total);
+        const otherDisc = severalDiscs && (local.discNumber ?? 0) > 0 && local.discNumber !== mb.mediumPosition;
+        dist.addBool("track_index", (otherDisc || local.trackNumber !== mb.position) && local.trackNumber !== total);
     }
     if (local.recordingMbid) {
         dist.addBool("recording_id", local.recordingMbid !== mb.recordingMbid && !(mb.oldRecordingMbids ?? []).includes(local.recordingMbid));
@@ -150,7 +154,8 @@ export interface TrackMapping {
 
 /** IdentificationService.MapReleaseTracks: minimum-cost assignment (Munkres). */
 export function mapReleaseTracks(locals: LocalTrackInfo[], tracks: MbTrack[]): TrackMapping {
-    const distances = locals.map((local) => tracks.map((track) => trackDistance(local, track, totalTrackNumber(track, tracks))));
+    const severalDiscs = tracks.some((track) => track.mediumPosition !== tracks[0].mediumPosition);
+    const distances = locals.map((local) => tracks.map((track) => trackDistance(local, track, totalTrackNumber(track, tracks), severalDiscs)));
     const pairs = munkres(distances.map((row) => row.map((d) => d.normalized())));
     const mapping = pairs.map(([r, c]) => ({ local: locals[r], track: tracks[c], distance: distances[r][c] }));
     const usedLocal = new Set(pairs.map(([r]) => r)), usedTrack = new Set(pairs.map(([, c]) => c));

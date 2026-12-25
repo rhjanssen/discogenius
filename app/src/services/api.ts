@@ -781,10 +781,10 @@ class ApiClient {
   }
 
   // Identification endpoints
-  async identifyUnmappedFiles(fileIds: number[], releaseGroupMbid: string) {
+  async identifyUnmappedFiles(fileIds: number[], releaseMbid: string): Promise<{ mappedTracks: Record<string, number> }> {
     return this.request('/unmapped/identify', {
       method: 'POST',
-      body: JSON.stringify({ fileIds, releaseGroupMbid }),
+      body: JSON.stringify({ fileIds, releaseMbid }),
     });
   }
 
