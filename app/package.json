@@ -1,7 +1,7 @@
 {
   "name": "discogenius-web",
   "private": true,
-  "version": "2.42.2",
+  "version": "2.43.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
