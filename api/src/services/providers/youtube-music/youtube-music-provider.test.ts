@@ -141,7 +141,14 @@ class FixtureBridge implements YtMusicBridge {
       case "get_album":
         // ytmusicapi's get_album response does not consistently echo the
         // requested browseId; the adapter must retain the requested stable id.
-        result = { ...albumFixture, browseId: undefined };
+        result = {
+          ...albumFixture,
+          browseId: undefined,
+          tracks: albumFixture.tracks.map((track) => ({
+            ...track,
+            counterpart: track.videoId === TRACK_ID ? { videoId: VIDEO_ID, title: "Pompeii (Official Music Video)" } : null,
+          })),
+        };
         break;
       case "get_track":
         result = {
@@ -159,17 +166,6 @@ class FixtureBridge implements YtMusicBridge {
           },
         };
         break;
-      case "get_track_counterparts": {
-        const ids = Array.isArray(payload.ids) ? payload.ids.map(String) : [];
-        const counterparts: Record<string, unknown> = {};
-        for (const id of ids) {
-          counterparts[id] = id === TRACK_ID
-            ? { videoId: VIDEO_ID, title: "Pompeii (Official Music Video)" }
-            : null;
-        }
-        result = { counterparts };
-        break;
-      }
       case "get_video":
         result = {
           videoDetails: {
@@ -242,6 +238,7 @@ test("fixture-backed catalog maps search, album tracks, artists, and videos", as
   assert.equal(search.tracks[0].duration, 214);
   assert.equal(search.videos[0].providerId, VIDEO_ID);
 
+  const callsBefore = bridge.calls.length;
   const tracks = await catalog.getAlbumTracks(ALBUM_ID);
   assert.equal(tracks.length, 2);
   assert.equal(tracks[0].album.providerId, ALBUM_ID);
@@ -250,7 +247,7 @@ test("fixture-backed catalog maps search, album tracks, artists, and videos", as
   assert.equal(tracks[1].trackNumber, 2);
   assert.equal(tracks[1].duration, 241);
   assert.equal(tracks[1].counterpartVideoId ?? null, null);
-  assert.ok(bridge.calls.some((call) => call.operation === "get_track_counterparts"));
+  assert.deepEqual(bridge.calls.slice(callsBefore).map((call) => call.operation), ["get_album"]);
 
   const single = await catalog.getTrack(TRACK_ID);
   assert.equal(single.counterpartVideoId, VIDEO_ID);
@@ -263,25 +260,6 @@ test("fixture-backed catalog maps search, album tracks, artists, and videos", as
   const lyrics = await catalog.getLyrics(TRACK_ID);
   assert.equal(lyrics?.subtitles, "[00:00.00]I was left to my own devices");
   assert.equal(lyrics?.provider, "Source: LyricFind");
-});
-
-test("album track counterpart enrich keeps self-OMV video ids", async () => {
-  const bridge = new FixtureBridge();
-  const originalRequest = bridge.request.bind(bridge);
-  bridge.request = async <T,>(operation: import("./ytmusicapi-bridge.js").YtMusicBridgeOperation, payload: Record<string, unknown> = {}) => {
-    if (operation === "get_track_counterparts") {
-      const ids = Array.isArray(payload.ids) ? payload.ids.map(String) : [];
-      const counterparts: Record<string, unknown> = {};
-      for (const id of ids) {
-        counterparts[id] = { videoId: id, videoType: "MUSIC_VIDEO_TYPE_OMV", kind: "yt-self-omv" };
-      }
-      return { counterparts } as T;
-    }
-    return originalRequest<T>(operation, payload);
-  };
-  const catalog = new YouTubeMusicCatalog(bridge);
-  const tracks = await catalog.getAlbumTracks(ALBUM_ID);
-  assert.equal(tracks[0].counterpartVideoId, tracks[0].providerId);
 });
 
 test("authenticated import adapter exposes library, liked music, playlists, and discovery mixes", async () => {

@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.45.1] - 2026-12-25
+
+### Changed
+
+- YouTube Music answers for an album in one or two questions instead of one per track. It was the slowest part of
+  refreshing an artist: two minutes for 36 albums, where the other services need seconds.
+- The log no longer has seven lines for every list read from TIDAL. They were a third of all lines.
+
+### Fixed
+
+- An album at YouTube Music has its songs. Where a song has a music video, its page links to the video, and that was
+  downloaded instead: the sound of a video, often with an intro and of another length.
+- Downloads and the pause button work right after a start. They waited for a clean-up of the download folder, which the
+  daily housekeeping does as well.
+
 ## [2.45.0] - 2026-12-25
 
 ### Changed
