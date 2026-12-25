@@ -16,17 +16,20 @@ Stereo, spatial, and video are library roots. Spatial never fills stereo. A vide
 
 Wanted work is `LibraryAlbums` (the release group). Coverage is `LibraryEditions` (the releases you actually hold). Curation picks a representative edition and adds a supplemental only when it contributes recordings the representative cannot deliver. Unmonitored catalog editions never become folders.
 
-Two recordings are the same music (one coverage unit, `coverage-identity.ts`) when MusicBrainz says so by id or ISRC, or when the title, artist and version agree and the lengths do too. On two editions of one album the length may differ up to 12%, for fades and pressings ("Skateaway" 6:40 and 6:19). A recording without a length joins the only other one of that name. Live, acoustic, remix, demo, instrumental and similar versions are always their own music; Atmos and 5.1 mixes are not. What MusicBrainz writes in the comment counts as much as the title:
+Two recordings are the same music (one coverage unit, `coverage-identity.ts`) when MusicBrainz says so by id or ISRC, or when the title, artist and version agree and the lengths do too. On two editions of one album the length may differ up to 12%, for fades and pressings ("Skateaway" 6:40 and 6:19). A recording without a length joins the only other one of that name. Live, acoustic, remix, demo, instrumental and similar versions are always their own music; Atmos and 5.1 mixes are not. A word counts only where it names a version: "Song (live)" and "Song live from X", not "Who Wants to Live Forever". What MusicBrainz writes in the comment counts as much as the title:
 
 - **Concerts.** Another date, show or hall is another performance. A comment with only a concert's date ("1974-02-11, evening show: Oakland") is a live version.
 - **Remasters and new mixes.** A remaster and "original stereo studio mix" are the song. "2017 stereo remix" is a new mix, so another version. Of two remixes or edits, every word of the remixer's name counts.
 - **Mono and stereo** are two versions when MusicBrainz names both for that song; a recording that says neither is then the stereo one. Where it only ever says "mono" (Elvis Presley's first records), nothing is split.
 - **Named versions** ("Buddha version"), takes, vocals only, backing tracks and rehearsals are their own music.
+- **Rerecorded.** One track that says so is enough, also when other editions leave it out.
+- **Compilations.** MusicBrainz has a recording of its own for nearly every compilation a hit was put on. One that is found only there, says nothing about its version, and is within 5% in length is the song of the artist's own release (or, without one, of the most common compilation). Concerts, sessions and compilations of those are left out of this.
+- **One place on an album.** Two recordings with one title at the same disc and track number of two editions are one song within 25% in length: the catalogue has a wrong length there more often than another version. Within the usual length, "Wild Ones" and "The Wild Ones" are too.
 - **Artists.** Another artist's recording of the same title is another song. "Miles Davis" and "Miles Davis Quintet" are one here, and so is a recording of exactly the same length that a mix album credits to the DJ.
 
-Deciding about files is stricter (`unsureIsDifferent`): an unknown length, a mono recording without a stereo twin, or another credited artist is then different music, so the file stays.
+Deciding about files is stricter (`unsureIsDifferent`): an unknown length, a mono recording without a stereo twin, or another credited artist is then different music, so the file stays. The rules for compilations and for one place on an album do hold there (`sameSongAcrossReleases`), or curation would leave a compilation of which half the files stay. They do not hold when a hole in an album is filled from another recording.
 
- With `skip_single_versions` on, a shorter version that is only on a single counts as the song on the album. That option decides what is monitored only: file cleanup never uses it, so no file is removed because of it.
+With `skip_single_versions` on, a shorter version that is only on a single counts as the song on the album. That option decides what is monitored only: file cleanup never uses it, so no file is removed because of it.
 
 ## Runtime
 
@@ -78,6 +81,18 @@ The representative edition is the `LibraryEditions.representative` row (`selecte
 
 No `user_version` bump. `decision` on `LibraryAlbums` and `LibraryEditions`, plus `LibraryUserExclusions` and `LibraryCurationOutcomes`, are added in place (schema stays 46).
 
+## What is chosen: the song decides what, the release decides where
+
+The goal is every song that can be obtained once, with as few songs twice as possible.
+
+1. **What is wanted.** The type filter removes release groups, as in Lidarr. "Live", "Remixes" and "Demos" also decide per song: with Live off, a unit of which all recordings are live is not wanted, so no compilation or single is kept for it, and an edition without a bonus concert is preferred.
+2. **Where it comes from.** Albums first, then EPs and singles, in the original discography; one edition per album, and a second one only for songs that are nowhere else. What is still missing comes from compilations, chosen by the number of songs they bring (`ITS_SONGS`): two small albums win from a box of a hundred songs. "As few albums as possible" counts releases instead (`ONE_EDITION`).
+3. **Afterwards.** An extra edition or a compilation of which every song is on something else that is chosen goes. Artists who share an album share the edition that has what both chose.
+
+A song counts only when a service offers it. Files on disk of a song that no service offers any more do not make their edition chosen; they stay where they are.
+
+Measured on 25 December 2026 on a copy of a library with 610 followed artists, stereo: 100 of the artists went from 46,701 to 42,196 tracks (compilations from 19,002 to 15,373). Removing unmonitored files after a pass over all 610 would delete 413 files, move 500 and leave 382 that are on no chosen edition.
+
 ## Type policy
 
 Filter on the release group: album, EP, single, compilation, live, remix. Apply filters before solving coverage. Provider availability does not put a group in scope. A wanted album with no offer stays wanted and unavailable.
@@ -86,7 +101,7 @@ There is no album-level "monitor new tracks." Lidarr Album.Monitored is a boolea
 
 ## Dedup
 
-Compare recording sets across release groups. Keep the smallest set that covers the filtered discography. Keys: recording MBID, then ISRC, then title/duration/position. Artist-wide coverage (pick which groups to keep) is still open; per-edition set cover has shipped. See `docs/MATCHING_SET_COVER_DESIGN.md` and `docs/TASKS.md`.
+See "What is chosen" above for the choice between release groups, and `docs/MATCHING_SET_COVER_DESIGN.md` for the tracks within one edition.
 
 ## Queue
 
