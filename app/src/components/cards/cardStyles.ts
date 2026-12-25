@@ -3,6 +3,7 @@
  * Single source of truth for card visual design.
  */
 import { makeStyles, tokens } from "@fluentui/react-components";
+import { pageMarginCssVariable } from "@/components/ui/sharedLayoutStyles";
 import { onArtworkControlStyles } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 
@@ -307,37 +308,48 @@ export const useCardStyles = makeStyles({
     },
 });
 
-/**
- * The narrowest a card gets, by the width the page has beside the navigation
- * pane: three on a phone, six on Full HD, and more of the same size beyond.
- */
-const cardSizeStyles = {
-    "--dg-card-min": "clamp(104px, 60px + 12cqi, 236px)",
-    gap: "clamp(8px, 1cqi, 12px)",
+/** Cards in a row, by the width the page has beside the navigation pane. */
+const cardColumnSteps = { 520: 4, 780: 5, 1060: 6, 1480: 7, 1820: 8, 2200: 9, 2600: 10, 3000: 12 };
+const cardGap = tokens.spacingHorizontalM;
+const cardGapCompact = tokens.spacingHorizontalS;
+
+const cardColumnStyles = {
+    "--dg-card-columns": "3",
+    "--dg-card-gap": cardGapCompact,
+    gap: "var(--dg-card-gap)",
+    ...Object.fromEntries(Object.entries(cardColumnSteps).map(([width, columns]) => [
+        `@container (min-width: ${width}px)`,
+        { "--dg-card-columns": String(columns), "--dg-card-gap": columns > 4 ? cardGap : cardGapCompact },
+    ])),
 };
 
 /** Shared responsive grid layout for card lists */
 export const useGridStyles = makeStyles({
     grid: {
-        ...cardSizeStyles,
+        ...cardColumnStyles,
         display: "grid",
-        // Cards grow until one more fits, so a row is always full.
-        gridTemplateColumns: "repeat(auto-fill, minmax(var(--dg-card-min), 1fr))",
+        gridTemplateColumns: "repeat(var(--dg-card-columns), minmax(0, 1fr))",
         width: "100%",
     },
+    // As wide as the page with its margins, so the next card shows in the
+    // margin while every card is as wide as in the grid. A phone's margin is
+    // too narrow for that: there it cuts the third card.
     carousel: {
-        ...cardSizeStyles,
+        ...cardColumnStyles,
+        "--dg-card-columns": "2.6",
         display: "flex",
+        marginInline: `calc(-1 * var(${pageMarginCssVariable}, 0px))`,
+        paddingInline: `var(${pageMarginCssVariable}, 0px)`,
+        scrollPaddingInline: `var(${pageMarginCssVariable}, 0px)`,
         overflowX: "auto",
         scrollBehavior: "smooth",
         "@media (prefers-reduced-motion: reduce)": { scrollBehavior: "auto" },
         paddingBottom: tokens.spacingVerticalS,
         // Mandatory snapping would pull a long jump back to the nearest mounted card.
         scrollSnapType: "x proximity",
-        // Not stretched to fit: a card cut off at the edge shows that the row scrolls.
         "& > *": {
             scrollSnapAlign: "start",
-            width: "var(--dg-card-min)",
+            width: "calc((100cqi - (var(--dg-card-columns) - 1) * var(--dg-card-gap)) / var(--dg-card-columns))",
             flexShrink: 0,
         },
         // Hide scrollbar

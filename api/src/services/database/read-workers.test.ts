@@ -56,11 +56,28 @@ test("pages of an artist nobody follows are read without a write", async () => {
 test("the status of the queue does not wait for pages", async () => {
   await runRead("queueCounts");
   const finished: string[] = [];
-  const pages = Array.from({ length: 400 }, () => runRead("artists", { limit: 50, offset: 0 }).then(() => { finished.push("page"); }));
+  const pages = Array.from({ length: 400 }, (_, offset) => runRead("artists", { limit: 50, offset }).then(() => { finished.push("page"); }));
   await runRead("queueCounts").then(() => { finished.push("status"); });
   await Promise.all(pages);
   // In line with the pages it would be answered last. A busy machine may still run its thread late.
   assert.ok(finished.indexOf("status") < 350, `after ${finished.indexOf("status")} of 400 pages`);
+});
+
+test("asking the same again and again gives two answers: the running one and one with the changes", async () => {
+  const ask = () => runRead("artists", { limit: 7, offset: 0 });
+  const first = ask();
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('later-artist', 'Bakermat')").run();
+  db.prepare(`
+    INSERT INTO LibraryArtists (library_id, artist_metadata_id)
+    SELECT (SELECT MIN(id) FROM Libraries), id FROM ArtistMetadata WHERE mbid = 'later-artist'
+  `).run();
+  const later = await Promise.all(Array.from({ length: 50 }, ask));
+
+  assert.equal(new Set(later).size, 1, "one answer for all who asked in the meantime");
+  assert.ok(later[0].items.some((artist) => artist.name === "Bakermat"));
+  assert.notEqual(await first, later[0]);
+  assert.notEqual(await ask(), later[0], "nothing is kept");
+  db.prepare("DELETE FROM LibraryArtists WHERE artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE mbid = 'later-artist')").run();
 });
 
 test("a read that fails rejects its own caller only", async () => {

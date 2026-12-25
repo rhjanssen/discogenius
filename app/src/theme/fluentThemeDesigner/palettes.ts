@@ -148,6 +148,10 @@ export function hex_to_LCH(hex: string): Vec3 {
     return sRGB_to_LCH(hex_to_sRGB(hex));
 }
 
+export function LCH_to_hex(lch: Vec3): string {
+    return Lab_to_hex(snap_into_gamut(LCH_to_Lab(lch)));
+}
+
 function paletteShadesToHex(paletteShades: Vec3[]): string[] {
     return paletteShades.map(Lab_to_hex);
 }

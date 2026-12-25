@@ -27,6 +27,22 @@ test("changes during a slow read cause one more read, not one for each change", 
   assert.equal(finish.length, 2);
 });
 
+test("the latest answer does not wait for a new one", async () => {
+  const finish: Array<(value: string) => void> = [];
+  const shared = new SharedRead<string>(0, () => new Promise((resolve) => { finish.push(resolve); }));
+  const first = shared.latest();
+  finish[0]("old");
+  assert.equal(await first, "old");
+  await settled();
+
+  assert.equal(await shared.latest(), "old");
+  await settled();
+  assert.equal(finish.length, 2, "a new read has started");
+  finish[1]("new");
+  await settled();
+  assert.equal(await shared.latest(), "new");
+});
+
 test("a read that fails is tried again by the next caller", async () => {
   let reads = 0;
   const shared = new SharedRead(60_000, async () => {

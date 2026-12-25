@@ -3,6 +3,12 @@ import { tokens } from "@fluentui/react-components";
 /** Layout writes the measured app-bar height here for sticky page chrome. */
 export const appBarHeightCssVariable = "--dg-app-bar-height";
 
+/** The player bar writes its measured height here; absent while nothing plays. */
+export const playerHeightCssVariable = "--dg-player-height";
+
+/** Layout writes the page's side margin here, for rows that run to the page's edge. */
+export const pageMarginCssVariable = "--dg-page-margin";
+
 /** Layout owns page-top spacing. Desktop uses Fluent's large spacing token so
  * page content is visually separated from the elevated app bar. */
 export const pageInsetTop = tokens.spacingVerticalS;

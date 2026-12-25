@@ -16,7 +16,7 @@ export interface UseInfiniteScrollOptions {
     isLoading: boolean;
     /** Callback to load next page */
     onLoadMore: () => Promise<void>;
-    /** Optional: root margin for early trigger (default: "0px 0px 400px 0px") */
+    /** Optional: root margin for early trigger (default: "0px 0px 1200px 0px") */
     rootMargin?: string;
     /** Optional: whether this observer is active (default: true) */
     enabled?: boolean;
@@ -32,7 +32,7 @@ export const useInfiniteScroll = ({
     hasMore,
     isLoading,
     onLoadMore,
-    rootMargin = "0px 0px 400px 0px",
+    rootMargin = "0px 0px 1200px 0px",
     enabled = true,
 }: UseInfiniteScrollOptions) => {
     const isLoadingRef = useRef(isLoading);

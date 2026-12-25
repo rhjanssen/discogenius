@@ -443,7 +443,7 @@ test("completion lookups use the library-and-track covering index", () => {
     FROM Tracks track
     JOIN LibraryEditions library_release
       ON library_release.edition_id = track.album_edition_id
-    WHERE ${buildTrackFileCompletionExistsPredicate("track", "library_release.library_id", "plan_file")}
+    WHERE ${buildTrackFileCompletionExistsPredicate("track.id", "library_release.library_id", "plan_file")}
   `).all() as Array<{ detail: string }>;
   const details = plan.map((row) => row.detail).join("\n");
 

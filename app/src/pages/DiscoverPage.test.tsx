@@ -19,7 +19,7 @@ const popularTracks: PlaylistDetailContract = {
   providerName: "Discogenius", syncedAt: null, syncError: null, downloadMode: "off",
   tracks: Array.from({ length: 12 }, (_, index) => ({
     position: index + 1, providerTrackId: `recording-${index + 1}`, title: `Song ${index + 1}`, artistName: `Artist ${index + 1}`, providerArtistId: `artist-${index + 1}`,
-    artistMbid: null, albumTitle: "", albumMbid: null, trackMbid: null, duration: 0, state: "unknown" as const,
+    artistMbid: null, albumTitle: "", albumMbid: null, trackMbid: null, cover: null, duration: 0, state: "unknown" as const,
   })),
 };
 

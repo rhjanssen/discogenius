@@ -189,7 +189,6 @@ export const useActivityStyles = makeStyles({
         fontSize: tokens.fontSizeBase200,
         color: tokens.colorNeutralForeground2,
         whiteSpace: "nowrap",
-        textTransform: "lowercase",
     },
     downloadStatusPendingIcon: {
         color: tokens.colorNeutralForeground3,

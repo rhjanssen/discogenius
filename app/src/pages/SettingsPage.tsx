@@ -2,7 +2,7 @@ import { Fragment, type ComponentType } from "react";
 import { Link, Nav, NavItem, NavSectionHeader, Title1, makeStyles, tokens } from "@fluentui/react-components";
 import { ChevronLeft20Regular, ChevronRight20Regular } from "@fluentui/react-icons";
 import { Navigate, useParams } from "react-router-dom";
-import { appBarHeightCssVariable, pageInsetTopDesktop } from "@/components/ui/sharedLayoutStyles";
+import { appBarHeightCssVariable, pageInsetTopDesktop, playerHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
 import { breakpointMedia, useBreakpoint } from "@/hooks/useBreakpoint";
 import { useNavigateTo } from "@/hooks/useNavigateTo";
 import { materialTokens } from "@/theme/theme";
@@ -83,7 +83,7 @@ const useStyles = makeStyles({
             width: "220px",
             position: "sticky",
             top: `calc(var(${appBarHeightCssVariable}, 48px) + ${pageInsetTopDesktop})`,
-            maxHeight: `calc(100dvh - var(${appBarHeightCssVariable}, 48px) - ${pageInsetTopDesktop} - ${tokens.spacingVerticalM})`,
+            maxHeight: `calc(100dvh - var(${appBarHeightCssVariable}, 48px) - var(${playerHeightCssVariable}, 0px) - ${pageInsetTopDesktop} - ${tokens.spacingVerticalM})`,
             overflowY: "auto",
         },
     },

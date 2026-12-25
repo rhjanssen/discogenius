@@ -9,7 +9,7 @@ const useStyles = makeStyles({
     height: "18px",
     borderRadius: tokens.borderRadiusCircular,
     overflow: "hidden",
-    backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground} 20%, transparent)`,
+    backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackgroundStatic} 20%, transparent)`,
   },
   trackComplete: {
     backgroundColor: `color-mix(in srgb, ${tokens.colorPaletteGreenBackground3} 20%, transparent)`,
@@ -19,7 +19,7 @@ const useStyles = makeStyles({
     insetBlock: 0,
     left: 0,
     borderRadius: tokens.borderRadiusCircular,
-    backgroundColor: tokens.colorBrandBackground,
+    backgroundColor: tokens.colorBrandBackgroundStatic,
     transition: `width ${tokens.durationSlow} ${tokens.curveEasyEase}`,
   },
   fillComplete: {

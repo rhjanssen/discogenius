@@ -1737,6 +1737,7 @@ export class DownloadedTracksImportService {
             if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig) || metadataConfig.save_lyrics
                 || qualityConfig.embed_lyrics || organizeResult.albumVideoCover) {
                 await withSqliteWriteGate(() => CommandQueueManager.push(CommandNames.EnrichImportedFiles, {
+                    title: [resolved?.title ?? job.payload.title, resolved?.artist ?? job.payload.artist].filter(Boolean).join(" by "),
                     fileIds: importedFileIds,
                     provider,
                     albumProviderIds: type === "album" ? [providerId] : [],

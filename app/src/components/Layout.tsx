@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Button,
@@ -14,6 +14,7 @@ const logo = "/assets/images/logo.png";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { useNavBadges } from "@/hooks/useNavBadges";
 import { breakpointMedia, useBreakpoint } from "@/hooks/useBreakpoint";
+import { useHeightVariable } from "@/hooks/useHeightVariable";
 import GlobalSearch from "./GlobalSearch";
 import ScrollRestoration from "./ScrollRestoration";
 import { AppNavDrawer, AppNavRail } from "./AppNavDrawer";
@@ -31,6 +32,8 @@ import { getMaterialPalette, materialTokens } from "@/theme/theme";
 import { acrylicFillStyles, contentLayerStyles, forcedColorsMedia, useMaterialStaticStyles } from "@/theme/materials";
 import {
   appBarHeightCssVariable,
+  pageMarginCssVariable,
+  playerHeightCssVariable,
   pageInsetTop,
   pageInsetTopDesktop,
   visuallyHiddenStyle,
@@ -193,7 +196,7 @@ const useStyles = makeStyles({
   bodyShell: {
     display: "flex",
     alignItems: "stretch",
-    minHeight: `calc(100vh - var(${appBarHeightCssVariable}, 56px))`,
+    minHeight: `calc(100vh - var(${appBarHeightCssVariable}, 56px) - var(${playerHeightCssVariable}, 0px))`,
     width: "100%",
     minWidth: 0,
   },
@@ -227,6 +230,31 @@ const useStyles = makeStyles({
       [forcedColorsMedia]: { display: "none" },
     },
   },
+  // The same edge and corner where the content meets the player bar. Content
+  // scrolls beneath, so the cut-out shows the whole chrome and not only its fill.
+  playerEdge: {
+    position: "sticky",
+    bottom: `var(${playerHeightCssVariable}, 0px)`,
+    zIndex: 1,
+    height: tokens.borderRadiusXLarge,
+    marginTop: `calc(-1 * ${tokens.borderRadiusXLarge})`,
+    marginLeft: `calc(-1 * ${tokens.strokeWidthThin})`,
+    boxSizing: "border-box",
+    borderBottom: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
+    borderLeft: `${tokens.strokeWidthThin} solid ${materialTokens.strokeCard}`,
+    borderBottomLeftRadius: tokens.borderRadiusXLarge,
+    pointerEvents: "none",
+  },
+  playerCorner: {
+    position: "absolute",
+    left: `calc(-1 * ${tokens.strokeWidthThin})`,
+    bottom: `calc(-1 * ${tokens.strokeWidthThin})`,
+    width: tokens.borderRadiusXLarge,
+    height: tokens.borderRadiusXLarge,
+    isolation: "isolate",
+    maskImage: `radial-gradient(circle at 100% 0, transparent calc(${tokens.borderRadiusXLarge} - 0.5px), #000 ${tokens.borderRadiusXLarge})`,
+    [forcedColorsMedia]: { display: "none" },
+  },
   main: {
     flex: "1 1 auto",
     minWidth: 0,
@@ -236,22 +264,21 @@ const useStyles = makeStyles({
     marginBottom: tokens.spacingVerticalNone,
     marginLeft: "auto",
     marginRight: "auto",
-    // NavigationView page margins: 16 px compact, 24 px medium, 32 px expanded.
-    paddingLeft: `max(${tokens.spacingHorizontalL}, env(safe-area-inset-left))`,
-    paddingRight: `max(${tokens.spacingHorizontalL}, env(safe-area-inset-right))`,
+    // NavigationView page margins: 12 px compact, 24 px medium, 32 px expanded.
+    [pageMarginCssVariable]: `max(${tokens.spacingHorizontalM}, env(safe-area-inset-left), env(safe-area-inset-right))`,
+    paddingLeft: `var(${pageMarginCssVariable})`,
+    paddingRight: `var(${pageMarginCssVariable})`,
     paddingBottom: `max(${tokens.spacingVerticalM}, env(safe-area-inset-bottom))`,
     paddingTop: pageInsetTop,
     boxSizing: "border-box",
     width: "100%",
     overflowX: "clip",
     [breakpointMedia.medium]: {
-      paddingLeft: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-left))`,
-      paddingRight: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-right))`,
+      [pageMarginCssVariable]: `max(${tokens.spacingHorizontalXXL}, env(safe-area-inset-left), env(safe-area-inset-right))`,
       paddingTop: pageInsetTopDesktop,
     },
     [breakpointMedia.expanded]: {
-      paddingLeft: tokens.spacingHorizontalXXXL,
-      paddingRight: tokens.spacingHorizontalXXXL,
+      [pageMarginCssVariable]: tokens.spacingHorizontalXXXL,
     },
   },
   authMain: {
@@ -310,7 +337,8 @@ const Layout = () => {
   useMaterialStaticStyles();
   const styles = useStyles();
   const location = useLocation();
-  const appBarRef = useRef<HTMLElement | null>(null);
+  const appBarRef = useHeightVariable(appBarHeightCssVariable);
+  const playerBar = useContext(PlayerBarContext);
   const mainRef = useRef<HTMLElement | null>(null);
   const previousPathRef = useRef<string | null>(null);
   const [routeAnnouncement, setRouteAnnouncement] = useState("");
@@ -361,29 +389,6 @@ const Layout = () => {
       console.warn("Failed to update theme-color:", e);
     }
   }, [colors, isDarkMode]);
-
-  useEffect(() => {
-    const el = appBarRef.current;
-    if (!el) {
-      document.documentElement.style.removeProperty(appBarHeightCssVariable);
-      return;
-    }
-    const sync = () => {
-      document.documentElement.style.setProperty(appBarHeightCssVariable, `${el.offsetHeight}px`);
-    };
-    sync();
-    if (typeof ResizeObserver === "undefined") {
-      return () => {
-        document.documentElement.style.removeProperty(appBarHeightCssVariable);
-      };
-    }
-    const observer = new ResizeObserver(sync);
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      document.documentElement.style.removeProperty(appBarHeightCssVariable);
-    };
-  }, [isAuthRoute]);
 
   useEffect(() => {
     const label = routeLabel(location.pathname);
@@ -508,10 +513,15 @@ const Layout = () => {
                 <OfflineNotice />
                 <Outlet />
               </main>
-              <PlayerBarContext.Consumer>{(playerBar) => playerBar}</PlayerBarContext.Consumer>
+              {playerBar && paneBeside ? (
+                <div className={styles.playerEdge} aria-hidden="true">
+                  <div className={styles.playerCorner}><ChromeBackdrop /></div>
+                </div>
+              ) : null}
             </div>
           </div>
         )}
+        {isAuthRoute ? null : playerBar}
 
         <div className={styles.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">
           {routeAnnouncement}

@@ -34,6 +34,7 @@ export function createPlaylistSchema(db: Database.Database): void {
       duration INTEGER NOT NULL,
       recording_id INTEGER REFERENCES Recordings(id) ON DELETE SET NULL,
       requested TEXT CHECK(requested IN ('track', 'artist')),
+      cover TEXT,
       PRIMARY KEY (playlist_id, position)
     );
     CREATE INDEX IF NOT EXISTS idx_playlist_tracks_recording ON PlaylistTracks(recording_id);
@@ -44,4 +45,5 @@ export function createPlaylistSchema(db: Database.Database): void {
   };
   addColumn("Playlists", "download_mode", "TEXT NOT NULL DEFAULT 'off' CHECK(download_mode IN ('off', 'tracks', 'artists'))");
   addColumn("PlaylistTracks", "requested", "TEXT CHECK(requested IN ('track', 'artist'))");
+  addColumn("PlaylistTracks", "cover", "TEXT");
 }

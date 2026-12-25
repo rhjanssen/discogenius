@@ -442,6 +442,8 @@ export interface LibraryBulkActionCommand extends CommandBodyCommon {
 
 /** Network extras for files an import filed: exact TrackFiles ids plus the provider resources they came from. */
 export interface EnrichImportedFilesCommand extends CommandBodyCommon {
+  /** What was imported, for the list of tasks. */
+  title: string;
   fileIds: number[];
   provider: string;
   albumProviderIds: string[];

@@ -50,6 +50,12 @@ export function useDebouncedQueryInvalidation({
 
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
+      // Invalidating cancels a fetch that runs. With changes coming in faster
+      // than the server answers, no answer would ever arrive.
+      if (queryKeysRef.current.some((queryKey) => queryClient.isFetching({ queryKey }) > 0)) {
+        scheduleInvalidation();
+        return;
+      }
       for (const queryKey of queryKeysRef.current) {
         // invalidateQueries already refetches active queries; a follow-up
         // refetchQueries would cancel that in-flight fetch and start another.
