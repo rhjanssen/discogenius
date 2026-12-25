@@ -104,6 +104,8 @@ export interface CoverageOptions {
    * take two recordings for one song; a file may not be deleted for that.
    */
   unsureIsDifferent?: boolean;
+  /** With `unsureIsDifferent`: still count a hit on a compilation, or one place on an album, as one song, like curation. */
+  sameSongAcrossReleases?: boolean;
 }
 
 /** A kind of version somebody can leave out of the library. */
@@ -338,11 +340,14 @@ export function albumNamesOtherPerformance(title: string): boolean {
 /**
  * The title that says which version a recording is. MusicBrainz editors often
  * write "(live at the Royal Albert Hall)" on the tracks only, so where the
- * recording says nothing and all of its tracks do, theirs counts.
+ * recording says nothing and all of its tracks do, theirs counts. Nobody writes
+ * "(rerecorded)" by mistake, so one track is enough for that.
  */
 export function titleWithVersion(title: string, disambiguation: string | null, trackTitles: readonly string[]): string {
   const own = classifyRecordingVersion(title, disambiguation);
   if (disambiguation || own.qualifiers.size > 0 || trackTitles.length === 0) return title;
+  const rerecorded = trackTitles.find((trackTitle) => [...classifyRecordingVersion(trackTitle).qualifiers].some((qualifier) => /^re ?record/.test(qualifier)));
+  if (rerecorded) return rerecorded;
   const allSay = trackTitles.every((trackTitle) =>
     titlesMatch(classifyRecordingVersion(trackTitle).baseTitle, own.baseTitle) && namesOtherPerformance(trackTitle));
   return allSay ? trackTitles.reduce((longest, other) => (other.length > longest.length ? other : longest)) : title;
@@ -471,6 +476,7 @@ interface RecordingFacts {
   occasions: StatedOccasion[];
   artists: string[];
   unsureIsDifferent: boolean;
+  sameSongAcrossReleases: boolean;
 }
 
 function recordingFacts(recording: CoverageRecording, options: CoverageOptions = {}): RecordingFacts {
@@ -490,6 +496,7 @@ function recordingFacts(recording: CoverageRecording, options: CoverageOptions =
     occasions: [occasion],
     artists: (recording.artists ?? []).map(normalizeText).filter(Boolean),
     unsureIsDifferent: options.unsureIsDifferent === true,
+    sameSongAcrossReleases: options.sameSongAcrossReleases ?? !options.unsureIsDifferent,
   };
 }
 
@@ -656,7 +663,7 @@ function oneTitleHoldsOther(left: RecordingFacts, right: RecordingFacts): boolea
 function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const a = left.recording;
   const b = right.recording;
-  const samePlace = !left.unsureIsDifferent && b.albumPlaces?.some((place) => a.albumPlaces?.includes(place)) === true;
+  const samePlace = left.sameSongAcrossReleases && b.albumPlaces?.some((place) => a.albumPlaces?.includes(place)) === true;
   const sameTrack = shareTrackTitle(left, right)
     || (samePlace && lengthGap(a, b) <= SAME_TRACK_LENGTH_MS && oneTitleHoldsOther(left, right));
   if (statementsConflict(left, right)) return false;
@@ -992,7 +999,7 @@ export function resolveCoverageUnits(
     }
   }
 
-  if (!options.unsureIsDifferent) mergeCollectedSongs();
+  if (options.sameSongAcrossReleases ?? !options.unsureIsDifferent) mergeCollectedSongs();
 
   const unitByRecording = new Map<number, number>();
   for (const id of byId.keys()) unitByRecording.set(id, find(id));

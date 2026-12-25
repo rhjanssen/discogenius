@@ -172,7 +172,7 @@ class MonitoredMusic {
     const delivered = loadDeliveredRecordings(database, sources);
     const { unitByRecording } = loadCoverageUnitsForRecordings(database, [
       ...[...rows, ...files, ...tracks].flatMap((row) => row.recording_id ?? []), ...delivered.values(), ...[...matched.values()].flat(),
-    ], { unsureIsDifferent: true });
+    ], { unsureIsDifferent: true, sameSongAcrossReleases: true });
     this.unitOf = (row) => {
       const recordingId = delivered.get(row.provider_item_id ?? 0) ?? row.recording_id!;
       return unitByRecording.get(recordingId) ?? recordingId;
