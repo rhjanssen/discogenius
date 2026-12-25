@@ -9,9 +9,8 @@ import { MediaCard } from "@/components/cards/MediaCard";
 import { useGridStyles } from "@/components/cards/cardStyles";
 import { PlaylistTracks } from "@/components/PlaylistTracks";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
-import { CardGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { CardGridSkeleton, TrackListSkeleton } from "@/components/ui/LoadingSkeletons";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
@@ -65,118 +64,117 @@ function Section({ title, description, action, children }: { title: string; desc
   );
 }
 
-type AlbumRowProps = {
+type ShelfProps<Item> = {
   title: string;
   description?: string;
-  albums: DiscoverAlbumContract[] | null | undefined;
+  items: Item[] | null | undefined;
+  isLoading: boolean;
+  renderCard: (item: Item) => ReactNode;
 };
 
-function AlbumRow({ title, description, albums }: AlbumRowProps) {
+/** A row of cards. It holds its place while it loads, so the rows below stay where they are. */
+function Shelf<Item>({ title, description, items, isLoading, renderCard }: ShelfProps<Item>) {
   const gridStyles = useGridStyles();
   const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
+  if (!items?.length && !isLoading) return null;
+  return (
+    <Section title={title} description={description}>
+      {items?.length
+        ? <div ref={scrollRef} className={gridStyles.carousel}>{items.map(renderCard)}</div>
+        : <CardGridSkeleton cards={8} layout="carousel" />}
+    </Section>
+  );
+}
+
+type RowProps<Item> = Omit<ShelfProps<Item>, "renderCard">;
+
+function AlbumRow(props: RowProps<DiscoverAlbumContract>) {
   const monitor = useLibraryChange<DiscoverAlbumContract>(
     (album) => api.monitorAlbum(album.mbid, { allLibraries: true }, !album.monitored),
     (album) => `${album.title} is ${album.monitored ? "no longer" : "now"} monitored`,
   );
-  if (!albums?.length) return null;
   return (
-    <Section title={title} description={description}>
-      <div ref={scrollRef} className={gridStyles.carousel}>
-        {albums.map((album) => (
-          <MediaCard
-            key={album.mbid}
-            to={getAlbumPath(album.mbid)}
-            imageUrl={album.cover}
-            alt={album.title}
-            title={album.title}
-            subtitle={[album.releaseDate, album.artistName].filter(Boolean).join(" · ")}
-            monitored={album.monitored}
-            onMonitorToggle={() => monitor.mutate(album)}
-          />
-        ))}
-      </div>
-    </Section>
+    <Shelf
+      {...props}
+      renderCard={(album) => (
+        <MediaCard
+          key={album.mbid}
+          to={getAlbumPath(album.mbid)}
+          imageUrl={album.cover}
+          alt={album.title}
+          title={album.title}
+          subtitle={[album.releaseDate, album.artistName].filter(Boolean).join(" · ")}
+          monitored={album.monitored}
+          onMonitorToggle={() => monitor.mutate(album)}
+        />
+      )}
+    />
   );
 }
 
-type ArtistRowProps = {
-  title: string;
-  description: string;
-  artists: Array<DiscoverArtistContract | SimilarArtistContract> | null | undefined;
-};
-
-function ArtistRow({ title, description, artists }: ArtistRowProps) {
-  const gridStyles = useGridStyles();
-  const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
+function ArtistRow(props: RowProps<DiscoverArtistContract | SimilarArtistContract>) {
   const follow = useLibraryChange<DiscoverArtistContract>(
     (artist) => api.monitorArtist(artist.mbid, AUTOMATIC_ARTIST_LIBRARY_SCOPE, artist.name),
     (artist) => `${artist.name} is now monitored`,
   );
-  if (!artists?.length) return null;
   return (
-    <Section title={title} description={description}>
-      <div ref={scrollRef} className={gridStyles.carousel}>
-        {artists.map((artist) => (
-          <MediaCard
-            key={artist.mbid}
-            to={`/artist/${artist.mbid}`}
-            imageUrl={`/media-cover/${artist.mbid}/poster-250.jpg`}
-            placeholder={<Avatar name={artist.name} size={96} />}
-            alt={artist.name}
-            title={artist.name}
-            subtitle={"similarTo" in artist ? `Like ${artist.similarTo.join(" and ")}` : artist.followed ? "In your library" : undefined}
-            monitored={artist.followed}
-            onMonitorToggle={artist.followed ? undefined : () => follow.mutate(artist)}
-          />
-        ))}
-      </div>
-    </Section>
+    <Shelf
+      {...props}
+      renderCard={(artist) => (
+        <MediaCard
+          key={artist.mbid}
+          to={`/artist/${artist.mbid}`}
+          imageUrl={`/media-cover/${artist.mbid}/poster-250.jpg`}
+          placeholder={<Avatar name={artist.name} size={96} />}
+          alt={artist.name}
+          title={artist.name}
+          subtitle={"similarTo" in artist ? `Like ${artist.similarTo.join(" and ")}` : artist.followed ? "In your library" : undefined}
+          monitored={artist.followed}
+          onMonitorToggle={artist.followed ? undefined : () => follow.mutate(artist)}
+        />
+      )}
+    />
   );
 }
 
-type PlaylistRowProps = { title: string; description?: string; playlists: PlaylistContract[] | undefined };
-
-function PlaylistRow({ title, description, playlists }: PlaylistRowProps) {
-  const gridStyles = useGridStyles();
-  const scrollRef = useHorizontalScrollRestore(`discover:${title}`);
-  if (!playlists?.length) return null;
+function PlaylistRow(props: RowProps<PlaylistContract>) {
   return (
-    <Section title={title} description={description}>
-      <div ref={scrollRef} className={gridStyles.carousel}>
-        {playlists.map((playlist) => (
-          <MediaCard
-            key={getPlaylistPath(playlist)}
-            to={getPlaylistPath(playlist)}
-            imageUrl={providerArtworkThumbnailUrl(playlist.provider, playlist.image, 320) ?? null}
-            placeholder={playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />}
-            alt={playlist.title}
-            title={playlist.title}
-            subtitle={[
-              formatSourceProviderLabel(playlist.provider),
-              playlist.trackCount === null ? null : `${playlist.trackCount} ${playlist.trackCount === 1 ? "track" : "tracks"}`,
-            ].filter(Boolean).join(" · ")}
-          />
-        ))}
-      </div>
-    </Section>
+    <Shelf
+      {...props}
+      renderCard={(playlist) => (
+        <MediaCard
+          key={getPlaylistPath(playlist)}
+          to={getPlaylistPath(playlist)}
+          imageUrl={providerArtworkThumbnailUrl(playlist.provider, playlist.image, 320) ?? null}
+          placeholder={playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />}
+          alt={playlist.title}
+          title={playlist.title}
+          subtitle={[
+            formatSourceProviderLabel(playlist.provider),
+            playlist.trackCount === null ? null : `${playlist.trackCount} ${playlist.trackCount === 1 ? "track" : "tracks"}`,
+          ].filter(Boolean).join(" · ")}
+        />
+      )}
+    />
   );
 }
 
 /** What everybody plays; left out when it cannot be read, as the page says so already. */
-function PopularTracks() {
+function PopularTracks({ isEnabled, isLoading }: { isEnabled: boolean; isLoading: boolean }) {
   const navigate = useNavigate();
-  const { data } = useQuery({
+  const { data, isLoading: areTracksLoading } = useQuery({
     queryKey: ["playlists", POPULAR_TRACKS.provider, POPULAR_TRACKS.category, POPULAR_TRACKS.listId],
     queryFn: () => api.getPlaylist(POPULAR_TRACKS),
+    enabled: isEnabled,
   });
-  if (!data?.tracks.length) return null;
+  if (!data?.tracks.length && !isLoading && !areTracksLoading) return null;
   return (
     <Section
       title="Popular tracks"
       description="Most played this week on ListenBrainz."
       action={<Button appearance="subtle" onClick={() => navigate(getPlaylistPath(POPULAR_TRACKS))}>Show all</Button>}
     >
-      <PlaylistTracks playlist={data} limit={TRACKS_SHOWN} />
+      {data ? <PlaylistTracks playlist={data} limit={TRACKS_SHOWN} /> : <TrackListSkeleton rows={TRACKS_SHOWN} showCover showArtist actions={2} />}
     </Section>
   );
 }
@@ -189,7 +187,6 @@ export default function DiscoverPage() {
   const similar = useQuery({ queryKey: [DISCOVER_KEY, "similar-artists"], queryFn: () => api.getSimilarArtists(), staleTime: 0 });
   const following = useQuery({ queryKey: ["playlists", "followed"], queryFn: () => api.getFollowedPlaylists() });
   const available = useQuery({ queryKey: ["playlists", "available"], queryFn: () => api.getAvailablePlaylists() });
-  const showSkeleton = useDelayedVisible(followed.isLoading || popular.isLoading);
   const shelf = (kind: PlaylistShelfKind) => available.data?.shelves.find((candidate) => candidate.kind === kind)?.playlists;
   const silentServices = available.data?.unavailable ?? [];
 
@@ -213,19 +210,18 @@ export default function DiscoverPage() {
           actions={<Button onClick={() => { void following.refetch(); void available.refetch(); }}>Retry</Button>}
         />
       ) : null}
-      <PlaylistRow title="Playlists you follow" playlists={following.data} />
-      <PlaylistRow title="Mixes from your library" playlists={shelf("library")} />
-      <ArtistRow title="Artists you may like" description="Often played together with the artists you follow." artists={similar.data?.artists} />
-      <AlbumRow title="New from your artists" albums={followed.data?.recent} />
-      <AlbumRow title="Coming up" description="Announced by the artists you follow." albums={followed.data?.upcoming} />
-      <PlaylistRow title="Made for you" description="From what you play and follow." playlists={shelf("for-you")} />
-      {lists?.enabled ? <PopularTracks /> : null}
-      <AlbumRow title="Fresh releases" description="Released in the last two weeks, best-known artists first." albums={lists?.freshReleases} />
-      <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." albums={lists?.albums} />
-      <ArtistRow title="Popular artists" description="Most played this week on ListenBrainz." artists={lists?.artists} />
-      <PlaylistRow title="Your playlists" description="From your accounts at the streaming services." playlists={shelf("own")} />
-      <PlaylistRow title="Popular playlists" description="Picked by the streaming services." playlists={shelf("featured")} />
-      {isLoading && showSkeleton ? <CardGridSkeleton cards={6} /> : null}
+      <PlaylistRow title="Playlists you follow" items={following.data} isLoading={false} />
+      <PlaylistRow title="Mixes from your library" items={shelf("library")} isLoading={available.isLoading} />
+      <ArtistRow title="Artists you may like" description="Often played together with the artists you follow." items={similar.data?.artists} isLoading={similar.isLoading} />
+      <AlbumRow title="New from your artists" items={followed.data?.recent} isLoading={followed.isLoading} />
+      <AlbumRow title="Coming up" description="Announced by the artists you follow." items={followed.data?.upcoming} isLoading={followed.isLoading} />
+      <PlaylistRow title="Made for you" description="From what you play and follow." items={shelf("for-you")} isLoading={available.isLoading} />
+      <PopularTracks isEnabled={Boolean(lists?.enabled)} isLoading={popular.isLoading} />
+      <AlbumRow title="Fresh releases" description="Released in the last two weeks, best-known artists first." items={lists?.freshReleases} isLoading={popular.isLoading} />
+      <AlbumRow title="Popular albums" description="Most played this week on ListenBrainz." items={lists?.albums} isLoading={popular.isLoading} />
+      <ArtistRow title="Popular artists" description="Most played this week on ListenBrainz." items={lists?.artists} isLoading={popular.isLoading} />
+      <PlaylistRow title="Your playlists" description="From your accounts at the streaming services." items={shelf("own")} isLoading={available.isLoading} />
+      <PlaylistRow title="Popular playlists" description="Picked by the streaming services." items={shelf("featured")} isLoading={available.isLoading} />
       {popularFailed && !isEmpty ? (
         <MessageBar intent="warning">
           <MessageBarBody>ListenBrainz could not be reached, so some lists are missing. Discogenius tries again later.</MessageBarBody>

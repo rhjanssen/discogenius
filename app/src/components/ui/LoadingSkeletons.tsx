@@ -17,6 +17,7 @@ type DetailSkeletonInfo = "metadata" | "bio";
 interface CardGridSkeletonProps {
   cards?: number;
   thumbnailAspect?: ThumbnailAspect;
+  layout?: "grid" | "carousel";
   className?: string;
 }
 
@@ -164,8 +165,8 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusSmall,
   },
   tlCover: {
-    width: "36px",
-    height: "36px",
+    width: "40px",
+    height: "40px",
     borderRadius: tokens.borderRadiusSmall,
     flexShrink: 0,
   },
@@ -293,12 +294,12 @@ const useStyles = makeStyles({
     minWidth: 0,
   },
   mediaCardTitle: {
-    height: "16px",
+    height: tokens.lineHeightBase300,
     width: "78%",
     borderRadius: tokens.borderRadiusSmall,
   },
   mediaCardSubtitle: {
-    height: "12px",
+    height: tokens.lineHeightBase200,
     width: "60%",
     borderRadius: tokens.borderRadiusSmall,
   },
@@ -981,6 +982,7 @@ export function TrackListSkeleton({
 export function CardGridSkeleton({
   cards = 8,
   thumbnailAspect = "square",
+  layout = "grid",
   className,
 }: CardGridSkeletonProps) {
   const styles = useStyles();
@@ -990,7 +992,7 @@ export function CardGridSkeleton({
   return (
     <Skeleton
       animation="wave"
-      className={mergeClasses(gridStyles.grid, className)}
+      className={mergeClasses(gridStyles[layout], className)}
       aria-busy="true"
       aria-label="Loading cards"
     >
