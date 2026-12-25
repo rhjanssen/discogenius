@@ -348,6 +348,13 @@ function describeTitleDurationMatch(
     const durationKnown = targetDuration > 0 && providerDuration > 0;
     const durationDiff = durationKnown ? Math.abs(targetDuration - providerDuration) : Number.POSITIVE_INFINITY;
     const durationClose = durationKnown && durationDiff <= DURATION_GRACE_SEC;
+    // Paths 2 and 3 require runtimes to agree. The blended fallback scores on
+    // title and lets structure top it up, so without this veto a near-identical
+    // title outvotes any disagreement at all. It stands first because most pairs
+    // on a release end here, before any title is normalised.
+    if (durationKnown && durationDiff > GROSS_DURATION_MISMATCH_SEC) {
+        return { score: 0, method: "none" };
+    }
 
     const providerComparable = providerTrackComparableTitle(pt);
     const titleSim = stringSimilarity(
@@ -425,12 +432,6 @@ function describeTitleDurationMatch(
     //    cannot carry a match when the titles actively contradict — that avoids
     //    false coverage when two different songs share a slot and a coincidental
     //    runtime. A strong title with structural agreement still clears the bar.
-    // Duration gets a veto here, not just a bonus. Every path above requires
-    // runtimes to agree; this one scores on title and lets structure top it up,
-    // so without a veto a near-identical title outvotes any disagreement at all.
-    if (durationKnown && durationDiff > GROSS_DURATION_MISMATCH_SEC) {
-        return { score: 0, method: "none" };
-    }
     const structuralBonus = versionsOk ? (positionAligned ? 0.15 : 0) + (durationClose ? 0.1 : 0) : 0;
     const blended = Math.min(1, titleSim * 0.75 + structuralBonus);
     // Conflicting significant versions can still share enough base-title text to

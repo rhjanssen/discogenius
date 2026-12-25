@@ -3374,7 +3374,7 @@ export class LibraryFilesService {
     });
   }
 
-  private static directoryHasTrackedMedia(directory: string, includeSubdirectories = false): boolean {
+  static directoryHasTrackedMedia(directory: string, includeSubdirectories = false): boolean {
     const caseInsensitive = process.platform === "win32" || isCaseInsensitivePath(directory);
     const normalizedDir = normalizeComparablePath(directory, caseInsensitive);
     if (!normalizedDir) return false;

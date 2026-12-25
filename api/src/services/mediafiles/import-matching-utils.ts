@@ -4,35 +4,30 @@ export function normalizeIsrc(value: unknown): string {
     return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
 }
 
+/** One row of the edit table is enough: matching a box set compares thousands of title pairs at a time. */
 function levenshteinDistance(a: string, b: string): number {
-    if (a.length === 0) return b.length;
-    if (b.length === 0) return a.length;
-    const matrix = [];
-    for (let i = 0; i <= b.length; i++) {
-        matrix[i] = [i];
-    }
-    for (let j = 0; j <= a.length; j++) {
-        matrix[0][j] = j;
-    }
+    const row: number[] = [];
+    for (let j = 0; j <= a.length; j++) row.push(j);
     for (let i = 1; i <= b.length; i++) {
+        const code = b.charCodeAt(i - 1);
+        let diagonal = i - 1;
+        let left = i;
+        row[0] = i;
         for (let j = 1; j <= a.length; j++) {
-            if (b.charAt(i - 1) === a.charAt(j - 1)) {
-                matrix[i][j] = matrix[i - 1][j - 1];
-            } else {
-                matrix[i][j] = Math.min(
-                    matrix[i - 1][j - 1] + 1,
-                    Math.min(matrix[i][j - 1] + 1, matrix[i - 1][j] + 1)
-                );
-            }
+            const above = row[j];
+            left = a.charCodeAt(j - 1) === code ? diagonal : Math.min(diagonal, left, above) + 1;
+            row[j] = left;
+            diagonal = above;
         }
     }
-    return matrix[b.length][a.length];
+    return row[a.length];
 }
 
 export function stringSimilarity(s1: string, s2: string): number {
     const longer = s1.length > s2.length ? s1 : s2;
     const shorter = s1.length > s2.length ? s2 : s1;
     if (longer.length === 0) return 0;
+    if (s1 === s2) return 1;
     return (longer.length - levenshteinDistance(longer, shorter)) / longer.length;
 }
 

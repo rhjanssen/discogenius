@@ -120,8 +120,6 @@ export interface ProviderReleaseMemberFacts {
 
 export interface StoredReplayDecision {
   editionId: number;
-  acceptedTrackCount: number;
-  ambiguousTrackCount: number;
   write: {
     decision: ProviderMatchDecision;
     targetTrackIds: number[];
@@ -134,13 +132,9 @@ export interface StoredReplayPlan {
   providerEditionItemId: number;
   matcherVersion: number;
   decisions: StoredReplayDecision[];
-  acceptedTrackCount: number;
-  ambiguousTrackCount: number;
 }
 
 export interface StoredReplayCommit {
-  acceptedTrackCount: number;
-  ambiguousTrackCount: number;
   retired: number;
   replan: MonitoredEditionRef[];
 }
@@ -875,23 +869,9 @@ export class ProviderReleaseIngestionService {
         matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
         decisionSource: "automatic",
       });
-      return {
-        editionId,
-        acceptedTrackCount: built.acceptedTrackCount,
-        ambiguousTrackCount: built.ambiguousTrackCount,
-        write: built.write,
-      };
+      return { editionId, write: built.write };
     });
-    const canonical = options?.canonicalEditionId == null
-      ? decisions[0]
-      : decisions.find((decision) => decision.editionId === options.canonicalEditionId);
-    return {
-      providerEditionItemId,
-      matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
-      decisions,
-      acceptedTrackCount: canonical?.acceptedTrackCount ?? 0,
-      ambiguousTrackCount: canonical?.ambiguousTrackCount ?? 0,
-    };
+    return { providerEditionItemId, matcherVersion: PROVIDER_TRACK_MATCHER_VERSION, decisions };
   }
 
   /**
@@ -953,6 +933,24 @@ export class ProviderReleaseIngestionService {
       if (proposed.join("\u0002") !== actual.join("\u0002")) return false;
     }
     return true;
+  }
+
+  /** True when committing this replay would rewrite exactly what is stored, so there is nothing to do. */
+  storedReplayIsCurrent(plan: StoredReplayPlan): boolean {
+    if (!this.storedReplayAssignmentsUnchanged(plan) || this.staleAutomaticMatchIds(plan).length > 0) return false;
+    const stored = this.db.prepare(`
+      SELECT source_track_count, target_track_count
+      FROM ProviderEditionMatches
+      WHERE provider_edition_item_id = ? AND edition_id = ?
+        AND (match_state = 'accepted' OR decision_source = 'manual')
+    `);
+    return plan.decisions.every(({ editionId, write }) => {
+      if (!write) return true;
+      const counts = stored.get(plan.providerEditionItemId, editionId) as
+        { source_track_count: number; target_track_count: number } | undefined;
+      return counts?.source_track_count === write.sourceMemberIds.length
+        && counts.target_track_count === write.targetTrackIds.length;
+    });
   }
 
   /** Automatic matches of decided editions that a version bump would touch. */
@@ -1036,12 +1034,7 @@ export class ProviderReleaseIngestionService {
         seen.add(key);
         replan.push(edition);
       }
-      return {
-        acceptedTrackCount: plan.acceptedTrackCount,
-        ambiguousTrackCount: plan.ambiguousTrackCount,
-        retired,
-        replan,
-      };
+      return { retired, replan };
     };
     return this.db.transaction(run)();
   }

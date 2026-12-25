@@ -846,11 +846,12 @@ export class ServarrMetadataService {
     const existing = db.prepare(`
       SELECT
         rg.content_hash AS contentHash,
+        rg.relationship_credits_hash AS creditsHash,
         EXISTS(SELECT 1 FROM AlbumEditions ar WHERE ar.release_group_mbid = rg.mbid) AS hasReleases,
         EXISTS(SELECT 1 FROM ArtistMetadata owner WHERE owner.mbid = ? AND owner.name = owner.mbid) AS ownerUnnamed
       FROM Albums rg
       WHERE rg.mbid = ?
-    `).get(ownerArtistMbid, releaseGroupMbid) as { contentHash?: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
+    `).get(ownerArtistMbid, releaseGroupMbid) as { contentHash?: string | null; creditsHash: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
     if (existing?.contentHash && existing.contentHash === contentHash && existing.hasReleases && !existing.ownerUnnamed) {
       // Older completion markers may precede an interrupted track chunk. Check
       // exact catalogue track identities, using the indexed edition boundary,
@@ -867,10 +868,7 @@ export class ServarrMetadataService {
         });
       });
       if (complete) {
-        await this.refreshRelationshipCredits(
-          releases.flatMap((release) => release.Tracks.map((track) => track.RecordingId)),
-          releases.map((release) => release.Id),
-        );
+        await this.refreshRelationshipCredits(releaseGroupMbid, releases, existing.creditsHash);
         return;
       }
     }
@@ -1247,28 +1245,35 @@ export class ServarrMetadataService {
         }
       })();
     }, "servarr:release-group-complete");
-    await this.refreshRelationshipCredits(
-      releases.flatMap((release) => release.Tracks.map((track) => track.RecordingId)),
-      releases.map((release) => release.Id),
-    );
+    await this.refreshRelationshipCredits(releaseGroupMbid, releases, null);
   }
 
   /**
    * Mirror providers supply relationship credits. A WS provider does not, and
    * that absence must not delete credits already stored. A mirror error is
    * logged and skipped so one relationship read cannot fail the artist.
+   * `appliedHash` names the credits already stored for an unchanged tracklist.
    */
-  private async refreshRelationshipCredits(recordingMbids: string[], releaseMbids: string[]): Promise<void> {
-    const recordings = recordingMbids.map((mbid) => String(mbid || "").trim()).filter(Boolean);
-    const releases = releaseMbids.map((mbid) => String(mbid || "").trim()).filter(Boolean);
-    if (recordings.length === 0 && releases.length === 0) return;
+  private async refreshRelationshipCredits(
+    releaseGroupMbid: string,
+    editions: Array<{ Id: string; Tracks: Array<{ RecordingId: string }> }>,
+    appliedHash: string | null,
+  ): Promise<void> {
+    if (editions.length === 0) return;
     const { catalogProviderRegistry } = await import("../catalog/index.js");
     const provider = catalogProviderRegistry.getActive();
     if (typeof provider.getRelationshipBundle !== "function") return;
     try {
-      const bundle = await provider.getRelationshipBundle(recordings, releases);
+      const bundle = await provider.getRelationshipBundle(
+        editions.flatMap((edition) => edition.Tracks.map((track) => track.RecordingId)),
+        editions.map((edition) => edition.Id),
+      );
+      const hash = bundle && computeContentHash(bundle);
+      if (!hash || hash === appliedHash) return;
       const { applyRelationshipRefreshAsync } = await import("./relationship-credit-store.js");
       await applyRelationshipRefreshAsync(bundle);
+      await withSqliteWriteGate(() => db.prepare("UPDATE Albums SET relationship_credits_hash = ? WHERE mbid = ?")
+        .run(hash, releaseGroupMbid), "servarr:relationship-credits");
     } catch (error) {
       console.warn(`[Catalog] Relationship credits were not refreshed: ${error instanceof Error ? error.message : error}`);
     }

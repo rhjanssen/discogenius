@@ -25,6 +25,8 @@ export function createArtworkStateSchema(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_artwork_library_links_metadata
       ON ArtworkLibraryLinks(metadata_file_id);
+    CREATE INDEX IF NOT EXISTS idx_artwork_library_links_path
+      ON ArtworkLibraryLinks(file_path);
     CREATE TABLE IF NOT EXISTS ArtworkProxyVariants (
       cover_entity TEXT NOT NULL,
       entity_id TEXT NOT NULL,

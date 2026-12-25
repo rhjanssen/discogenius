@@ -2,17 +2,17 @@ import type Database from "better-sqlite3";
 
 /**
  * Picard relationship credits (composer, performer, work, …). Additive tables
- * and one Recordings column. user_version stays 46 so a queued RetagArtist is
+ * and one column on Recordings and on Albums. user_version stays 46 so a queued RetagArtist is
  * not reset. artist_mbid is plain text: these people are not monitored artists.
  */
 export function createRelationshipCreditSchema(db: Database.Database): void {
-  const recordings = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Recordings'").get();
-  if (recordings) {
-    const columns = new Set(
-      (db.prepare("PRAGMA table_info(Recordings)").all() as Array<{ name: string }>).map((column) => column.name),
-    );
-    if (!columns.has("relationship_credits_at")) {
-      db.exec("ALTER TABLE Recordings ADD COLUMN relationship_credits_at TEXT");
+  for (const [table, column] of [
+    ["Recordings", "relationship_credits_at"],
+    ["Albums", "relationship_credits_hash"],
+  ]) {
+    const columns = db.prepare("SELECT name FROM pragma_table_info(?)").pluck().all(table) as string[];
+    if (columns.length > 0 && !columns.includes(column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
     }
   }
   db.exec(`

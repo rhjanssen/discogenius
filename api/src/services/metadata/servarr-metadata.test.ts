@@ -178,6 +178,41 @@ test("artist hydration persists each bounded catalogue batch before fetching the
   } finally { catalogProviderRegistry.getActive = original; }
 });
 
+test("an unchanged album compares its stored credits only when the catalogue's credits changed", async () => {
+  resetCatalog();
+  const { db } = dbModule;
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const original = catalogProviderRegistry.getActive;
+  let composer = "Dan Smith";
+  catalogProviderRegistry.getActive = () => ({
+    getReleaseGroupDetails: async () => [{ releaseGroupMbid: "rg-skip", detail: { ...DOOM_DAYS_PAYLOAD, artistid: "artist-mbid" } }],
+    getRelationshipBundle: async (recordings: string[], releases: string[]) => ({
+      queriedRecordingMbids: recordings,
+      queriedReleaseMbids: releases,
+      credits: [{
+        scope: "recording", entityMbid: "rec-1", role: "composer", attribute: "",
+        artistMbid: "composer-mbid", creditedName: composer, sortName: null, order: 0, mediumPosition: null,
+      }],
+      works: [],
+    }),
+  }) as any;
+  const refresh = () => servarrMetadataModule.servarrMetadata.syncArtistReleaseGroups("artist-mbid", ["rg-skip"]);
+  const stored = () => db.prepare("SELECT credited_name FROM CatalogRelationshipCredits").pluck().all();
+  try {
+    await refresh();
+    assert.deepEqual(stored(), ["Dan Smith"]);
+    // A comparison would put the catalogue's name back, so a name that stays shows none was made.
+    db.prepare("UPDATE CatalogRelationshipCredits SET credited_name = 'Marked'").run();
+    await refresh();
+    assert.deepEqual(stored(), ["Marked"]);
+    composer = "Daniel Smith";
+    await refresh();
+    assert.deepEqual(stored(), ["Daniel Smith"]);
+  } finally {
+    catalogProviderRegistry.getActive = original;
+  }
+});
+
 test("syncArtistReleaseGroups reports progress for each batch so long hydrations emit work", async () => {
   resetCatalog();
   const { catalogProviderRegistry } = await import("../catalog/index.js");

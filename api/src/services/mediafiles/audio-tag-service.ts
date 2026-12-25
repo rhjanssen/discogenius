@@ -23,6 +23,7 @@ import { embedAudioCover, compareEmbeddedAudioCover, type CoverImageInfo, type E
 import { resolveUsableAlbumCover } from "./album-cover-repair.js";
 import { metadataWriteFailureKind } from "./tag-write-failure.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
+import { comparablePathColumnSql, directorySqlPrefixBounds } from "./path-utils.js";
 import type { ResolvedLyrics } from "../extras/lyrics/lyric-service.js";
 import { cleanProviderText } from "./metadata-files.js";
 import { resolveFileLyrics } from "../extras/lyrics/lyrics-resolver.js";
@@ -1632,10 +1633,6 @@ function albumFolderKey(filePath: string): string {
   return index <= 0 ? normalized : normalized.slice(0, index);
 }
 
-function escapeLike(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
-}
-
 export class AudioTagService {
   private static buildScope(options: RetagScopeOptions = {}): {
     where: string[];
@@ -1803,18 +1800,19 @@ export class AudioTagService {
     `).get(...scope.params, commandId, generation, commandId, generation) as { file_path: string } | undefined;
     if (!first?.file_path) return null;
     const folder = albumFolderKey(first.file_path);
-    const pattern = `${escapeLike(folder)}/%`;
+    const column = comparablePathColumnSql("lf.file_path");
+    const below = directorySqlPrefixBounds(folder);
     const rows = db.prepare(`
       SELECT lf.id AS id, lf.file_path AS file_path
       FROM TrackFiles lf
       WHERE ${where}
-        AND lf.file_path LIKE ? ESCAPE '\\'
+        ${below ? `AND ${column} >= ? AND ${column} < ?` : ""}
         AND NOT EXISTS (
           SELECT 1 FROM CommandFileWork work
           WHERE work.command_id = ? AND work.generation = ? AND work.track_file_id = lf.id
         )
       ORDER BY lf.file_path
-    `).all(...scope.params, pattern, commandId, generation) as Array<{ id: number; file_path: string }>;
+    `).all(...scope.params, ...(below ? [below.lower, below.upper] : []), commandId, generation) as Array<{ id: number; file_path: string }>;
     const ids = rows.filter(row => albumFolderKey(row.file_path) === folder).map(row => row.id);
     return ids.length > 0 ? { folder, ids } : null;
   }
