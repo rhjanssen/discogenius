@@ -21,7 +21,7 @@ test("metadata refresh commands do not expose recursive credited artist expansio
   assert.equal("expandCreditedArtists" in payload, false);
 });
 
-test("unmonitored artist intake reuses metadata refresh without collaborator snowballing", () => {
+test("an artist added from files on disk is refreshed and its folders are looked at again, without being followed", () => {
   const originalAddJob = CommandQueueManager.push;
   let queued: { type?: string; payload?: Record<string, unknown> } = {};
   CommandQueueManager.push = ((type: string, payload: Record<string, unknown>) => {
@@ -41,7 +41,7 @@ test("unmonitored artist intake reuses metadata refresh without collaborator sno
     assert.equal(queued.type, "RefreshArtist");
     assert.equal(queued.payload?.monitorArtist, false);
     assert.equal(queued.payload?.hydrateCatalog, true);
-    assert.equal(queued.payload?.scanLibrary, false);
+    assert.equal(queued.payload?.scanLibrary, true);
     assert.equal("expandCreditedArtists" in (queued.payload ?? {}), false);
     assert.equal("scanDepth" in (queued.payload ?? {}), false);
   } finally {

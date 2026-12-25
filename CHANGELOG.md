@@ -6,7 +6,8 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
-- An empty library offers to scan the music folder, for who has music already.
+- An empty library offers to scan the music folder, for who has music already. Folders that could not be placed before
+  the artist was known are looked at again once it is; that took a second scan, a day later.
 
 ### Changed
 

@@ -204,7 +204,7 @@ export function queueArtistIntake(params: {
   return queueArtistWorkflow({
     artistId: params.artistId,
     artistName: params.artistName,
-    workflow: params.monitored ? "monitoring-intake" : "metadata-refresh",
+    workflow: params.monitored ? "monitoring-intake" : "refresh-scan",
     forceUpdate: params.forceUpdate,
     monitoringCycle: params.monitoringCycle,
     priority: params.priority,
