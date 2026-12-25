@@ -538,7 +538,7 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         return `${payload.title} by ${payload.artist}`;
     }
 
-    if (!providerId) return payload.title || job.name;
+    if (!providerId) return payload.title || commandTitle(job.name, payload);
 
     try {
         if (job.name === "DownloadAlbum") {
@@ -570,7 +570,7 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         // ignore lookup failures
     }
 
-    return payload.title || job.name;
+    return payload.title || commandTitle(job.name, payload);
 };
 
 const parseSqliteDate = (value: unknown) => {

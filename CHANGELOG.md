@@ -24,7 +24,8 @@ All notable changes to this project are documented in this file.
 - Accent colours made from artwork are readable. In dark mode the progress of the player and other filled controls were
   nearly as dark as the page, and dark covers gave a grey accent instead of their own colour.
 - The text on a cover while its album is downloading was black on dark in dark mode.
-- Tasks no longer says that nothing is running before that is known.
+- Tasks no longer says that nothing is running before that is known, and names the album whose new files are being
+  completed instead of an internal name.
 
 ## [2.42.2] - 2026-12-25
 
