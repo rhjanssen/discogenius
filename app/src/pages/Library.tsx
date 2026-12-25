@@ -1197,7 +1197,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         <h1 className="visually-hidden">Library</h1>
         <EmptyState
           title="Your library is empty"
-          description="Search for an artist to add, import the artists you follow on a connected service, or scan the music you already have."
+          description="Search for an artist to add, import the artists you follow on a connected service, or scan the music you already have. Files it recognises are renamed and tagged."
           icon={<MusicNote224 />}
           minHeight="320px"
           actions={renderEmptyLibraryAction()}
