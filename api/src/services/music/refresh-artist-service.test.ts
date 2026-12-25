@@ -1935,10 +1935,7 @@ test("RefreshArtist respects primary_only credited_scope and skips hydrating exc
   };
 
   try {
-    await refreshServiceModule.RefreshArtistService.refreshArtist(artistMbid, {
-      forceUpdate: true,
-      deferProviderMatching: true,
-    });
+    await refreshServiceModule.RefreshArtistService.refreshArtist(artistMbid, { forceUpdate: true });
   } finally {
     (refreshServiceModule.RefreshArtistService as any).refreshArtistMetadata = originalRefreshMeta;
     servarrMetadata.syncArtist = originalSyncArtist;

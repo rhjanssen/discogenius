@@ -105,7 +105,6 @@ The primary pipeline is:
 
 ```text
 RefreshArtist
-→ MatchArtistProviders
 → RescanFolders
 → CurateArtist
 → Artist-scoped DownloadMissing

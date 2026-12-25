@@ -389,8 +389,7 @@ function normalizeRefreshArtistPayload(
     const hydrateCatalog = payload.hydrateCatalog ?? true;
     const scanLibrary = payload.scanLibrary
         ?? (payload.workflow === "refresh-scan"
-            || payload.workflow === "monitoring-intake"
-            || payload.workflow === "full-monitoring");
+            || payload.workflow === "monitoring-intake");
     return {
         artistId: String(payload.artistId ?? ""),
         artistName: String(payload.artistName ?? ""),

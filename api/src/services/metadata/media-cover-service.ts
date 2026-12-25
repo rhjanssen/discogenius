@@ -1581,7 +1581,7 @@ export function videoCoverLocalUrl(
  * `images` column) to its local /media-cover URL. Image selection and any
  * provider-fallback artwork are resolved and persisted into `images` at
  * refresh/match time (see resolveAlbumArtwork / persistResolvedFallbackArtwork),
- * so a page read never re-derives a cover from raw provider data. MatchArtistProviders
+ * so a page read never re-derives a cover from raw provider data. Provider matching
  * warms monitored edition covers plus one release-group cover (the representative
  * edition) into config/media-cover; the delivery route only serves those local files.
  */

@@ -22,7 +22,6 @@ const {
 const { listSystemTasks } = await import("./system-task-service.js");
 const { updateConfig } = await import("../config/config.js");
 const { NON_DOWNLOAD_COMMAND_NAMES } = await import("./command-names.js");
-const { commandExecutors } = await import("./executors/registry.js");
 
 test("every scheduled task has a description and can be run now", () => {
   const scheduled = listSystemTasks().filter((task) => task.kind === "scheduled");
@@ -55,7 +54,6 @@ test("command registry exposes canonical command and task metadata", () => {
   assert.equal(retagArtist.diskScope, "folder");
   assert.equal(getCommandDefinition("ImportDownload").diskScope, "folder");
   assert.equal(databaseBackup.isTypeExclusive, true);
-  assert.ok(commandExecutors.BackupDatabase);
   assert.ok(NON_DOWNLOAD_COMMAND_NAMES.includes("BackupDatabase"));
 
   const monitoringCycle = findSystemTaskDefinitionByCommandName("MonitoringCycle");
@@ -69,9 +67,6 @@ test("command registry exposes canonical command and task metadata", () => {
   assert.equal(findSystemTaskDefinitionByCommandName("BackupDatabase")?.kind, "scheduled");
 
   assert.ok(PENDING_ACTIVITY_COMMAND_NAMES.includes("RefreshArtist"));
-  assert.ok(PENDING_ACTIVITY_COMMAND_NAMES.includes("ReplanAcquisition"));
-  assert.ok(commandExecutors.ReplanAcquisition);
-  assert.ok(NON_DOWNLOAD_COMMAND_NAMES.includes("ReplanAcquisition"));
   assert.ok(getCommandTypesForQueueCategory("downloads").includes("ImportDownload"));
   assert.ok(getCommandTypesForQueueCategory("other").includes("CheckHealth"));
 

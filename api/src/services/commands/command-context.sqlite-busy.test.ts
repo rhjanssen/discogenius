@@ -39,7 +39,7 @@ function sqliteBusy(): Error {
 
 test("an owned acquisition plan defers metadata work without failing or spending retry attempts", async () => {
     const { mapJob } = await import("./command-history.js");
-    const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { releaseGroupMbid: "album" } as never);
+    const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "artist", artistName: "Artist" });
     for (let turn = 0; turn < 4; turn++) {
         const worker = `plan-owner-${turn}`;
         const job = queueModule.CommandQueueManager.claimForExecution(id, worker, 60_000, new Date(Date.now() + turn * 61_000));
@@ -68,19 +68,19 @@ test("owned-plan deferral preserves the no-replay rule for file mutations", asyn
 });
 
 test("a RefreshArtist blocked by an owned plan is deferred through the executor and not logged as failed", async () => {
-    const { commandExecutors } = await import("./executors/registry.js");
+    const commandHandlers = (await import("./handlers/registry.js")).commandHandlers as Record<string, unknown>;
     const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshArtist, { artistName: "Bastille" } as never);
     const job = queueModule.CommandQueueManager.claimForExecution(id, "refresh-owner", 60_000);
     assert.ok(job);
-    const executor = commandExecutors[job.name];
+    const handler = commandHandlers[job.name];
     const consoleError = console.error;
     const errors: unknown[][] = [];
-    commandExecutors[job.name] = { execute: async () => { throw new AcquisitionPlanInUseError(11); } };
+    commandHandlers[job.name] = async () => { throw new AcquisitionPlanInUseError(11); };
     console.error = (...args: unknown[]) => { errors.push(args); };
     try {
         await contextModule.executeCommand(job);
     } finally {
-        commandExecutors[job.name] = executor;
+        commandHandlers[job.name] = handler;
         console.error = consoleError;
     }
     const row = dbModule.db.prepare("SELECT status,attempt,error,blocked_reason FROM commands WHERE id=?").get(id) as {
@@ -136,19 +136,19 @@ test("SQLITE_BUSY still fails rename/retag so a partial filesystem mutation is n
 
 test("completed monitoring jobs await a competing writer before queuing their terminal pass", async () => {
     const scheduler = await import("./scheduler.js");
-    const { commandExecutors } = await import("./executors/registry.js");
+    const commandHandlers = (await import("./handlers/registry.js")).commandHandlers as Record<string, unknown>;
     dbModule.db.prepare("DELETE FROM monitoring_runtime_state").run();
     dbModule.db.prepare("DELETE FROM runtime_controls").run();
     const id = scheduler.queueMonitoringCyclePass({ trigger: 2 });
     const job = queueModule.CommandQueueManager.claimForExecution(id, "chain-test", 60_000);
     assert.ok(job);
-    const executor = commandExecutors[job.name];
+    const handler = commandHandlers[job.name];
     const complete = queueModule.CommandQueueManager.complete;
     const unrelatedContext = new AsyncResource("competing-chain-writer");
     let competing: Promise<void> | undefined;
     let writerEntered = false;
     let timerRan = false;
-    commandExecutors[job.name] = { execute: async () => {} };
+    commandHandlers[job.name] = async () => {};
     queueModule.CommandQueueManager.complete = (...args) => {
         const result = complete.apply(queueModule.CommandQueueManager, args);
         // Queue an unrelated writer immediately after outcome persistence.
@@ -168,7 +168,7 @@ test("completed monitoring jobs await a competing writer before queuing their te
         assert.equal(queueModule.CommandQueueManager.getTopPendingJobsByTypes(
             [queueModule.CommandNames.DownloadMissing], 10).length, 1);
     } finally {
-        commandExecutors[job.name] = executor;
+        commandHandlers[job.name] = handler;
         queueModule.CommandQueueManager.complete = complete;
         await competing;
         unrelatedContext.emitDestroy();

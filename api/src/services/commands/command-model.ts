@@ -6,7 +6,6 @@
 import { CommandNames, type CommandName } from "./command-names.js";
 import type {
     ApplyCurationCommand,
-    ReplanAcquisitionCommand,
     BulkRefreshArtistCommand,
     CheckHealthCommand,
     BackupDatabaseCommand,
@@ -29,9 +28,7 @@ import type {
     ImportProviderArtistsCommand,
     ImportUnmappedFilesCommand,
     LibraryBulkActionCommand,
-    MatchArtistProvidersCommand,
     MoveArtistCommand,
-    RefreshAlbumCommand,
     RefreshArtistCommand,
     RefreshMetadataCommand,
     RenameArtistCommand,
@@ -53,11 +50,8 @@ export type CommandStatus = 'queued' | 'started' | 'completed' | 'failed' | 'can
 
 export interface CommandBodyMap {
     [CommandNames.RefreshArtist]: RefreshArtistCommand;
-    [CommandNames.MatchArtistProviders]: MatchArtistProvidersCommand;
-    [CommandNames.RefreshAlbum]: RefreshAlbumCommand;
     [CommandNames.RefreshMetadata]: RefreshMetadataCommand;
     [CommandNames.ApplyCuration]: ApplyCurationCommand;
-    [CommandNames.ReplanAcquisition]: ReplanAcquisitionCommand;
     [CommandNames.DownloadMissing]: DownloadMissingCommand;
     [CommandNames.CheckUpgrades]: CheckUpgradesCommand;
     [CommandNames.Housekeeping]: HousekeepingCommand;

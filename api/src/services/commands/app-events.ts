@@ -75,7 +75,6 @@ export interface ArtistRefreshCompleteEventPayload {
     isNewArtist: boolean;
     trigger: number;
     priority: number;
-    handledInline?: boolean;
 }
 
 // Raised when a disk scan completes.

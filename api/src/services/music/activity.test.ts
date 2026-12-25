@@ -39,9 +39,9 @@ after(() => {
 });
 
 test("activity page supports pagination and category/status filters", () => {
-    const refreshAlbumId = queueModule.CommandQueueManager.push(
-        queueModule.CommandNames.RefreshAlbum,
-        { albumId: "album-1" },
+    const curateArtistId = queueModule.CommandQueueManager.push(
+        queueModule.CommandNames.CurateArtist,
+        { artistId: "album-1", artistName: "album-1", workflow: "curation" },
         "album-1",
     );
     const applyCurationId = queueModule.CommandQueueManager.push(
@@ -78,7 +78,7 @@ test("activity page supports pagination and category/status filters", () => {
     assert.equal(pendingScans.total, 2);
     assert.deepEqual(
         pendingScans.items.map((item) => item.id),
-        [refreshAlbumId, applyCurationId],
+        [curateArtistId, applyCurationId],
     );
     assert.deepEqual(
         pendingScans.items.map((item) => item.queuePosition),
@@ -108,7 +108,7 @@ test("activity page supports pagination and category/status filters", () => {
 });
 
 test("activity summary returns command-surface counts without download queue duplication", () => {
-    queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "album-2" }, "album-2");
+    queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "album-2", artistName: "album-2", workflow: "curation" }, "album-2");
 
     const metadataId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshMetadata, { target: "all" });
     queueModule.CommandQueueManager.markProcessing(metadataId);
@@ -131,9 +131,9 @@ test("activity summary returns command-surface counts without download queue dup
 });
 
 test("activity page computes absolute pending queue positions without scanning the full page set", () => {
-    queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "qp-1" }, "qp-1");
-    queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "qp-2" }, "qp-2");
-    const pendingThirdId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "qp-3" }, "qp-3");
+    queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "qp-1", artistName: "qp-1", workflow: "curation" }, "qp-1");
+    queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "qp-2", artistName: "qp-2", workflow: "curation" }, "qp-2");
+    const pendingThirdId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "qp-3", artistName: "qp-3", workflow: "curation" }, "qp-3");
     const completedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
     queueModule.CommandQueueManager.complete(completedId);
 
@@ -293,7 +293,7 @@ test("activity descriptions resolve download jobs from canonical provider items 
 });
 
 test("activity events page merges task and history events with deterministic newest-first ordering", () => {
-    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "events-album" }, "events-album");
+    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "events-album", artistName: "events-album", workflow: "curation" }, "events-album");
     const completedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
     queueModule.CommandQueueManager.complete(completedId);
 
@@ -329,7 +329,7 @@ test("activity events page merges task and history events with deterministic new
 });
 
 test("activity events page pagination returns limit/offset/hasMore consistently", () => {
-    const taskId = queueModule.CommandQueueManager.push(queueModule.CommandNames.RefreshAlbum, { albumId: "events-pagination" }, "events-pagination");
+    const taskId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "events-pagination", artistName: "events-pagination", workflow: "curation" }, "events-pagination");
     const historyOneId = historyEventsModule.recordHistoryEvent({
         eventType: historyEventsModule.HISTORY_EVENT_TYPES.TrackFileImported,
         sourceTitle: "Imported A",
@@ -365,8 +365,8 @@ test("activity events page pagination returns limit/offset/hasMore consistently"
 
 test("activity page surfaces started tasks ahead of >100 newer queued tasks on default /queue/tasks query (#172)", () => {
     const startedId = queueModule.CommandQueueManager.push(
-        queueModule.CommandNames.RefreshAlbum,
-        { albumId: "album-started" },
+        queueModule.CommandNames.CurateArtist,
+        { artistId: "album-started", artistName: "album-started", workflow: "curation" },
         "album-started",
     );
     queueModule.CommandQueueManager.markProcessing(startedId);
@@ -375,8 +375,8 @@ test("activity page surfaces started tasks ahead of >100 newer queued tasks on d
 
     for (let i = 0; i < 105; i++) {
         const queuedId = queueModule.CommandQueueManager.push(
-            queueModule.CommandNames.RefreshAlbum,
-            { albumId: `album-queued-${i}` },
+            queueModule.CommandNames.CurateArtist,
+            { artistId: `album-queued-${i}`, artistName: `album-queued-${i}`, workflow: "curation" },
             `album-queued-${i}`,
         );
         const sec = String(i % 60).padStart(2, "0");

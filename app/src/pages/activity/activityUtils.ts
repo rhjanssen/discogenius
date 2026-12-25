@@ -118,7 +118,6 @@ export function formatJobDescription(job: JobLike): string {
             return desc || "Imported files from a completed download";
         }
         case "RefreshArtist":
-        case "MatchArtistProviders":
         case "CurateArtist":
         case "RescanFolders": {
             if (type === "RescanFolders" && payload?.addNewArtists) {
@@ -143,11 +142,8 @@ export function formatJobDescription(job: JobLike): string {
             }
             return detail || "Managed library task";
         }
-        case "RefreshAlbum":
-            return title ? joinSubject(title, artist) : stripLabel("Album", desc);
         case "RefreshMetadata":
         case "ApplyCuration":
-        case "ReplanAcquisition":
         case "DownloadMissing":
         case "CheckUpgrades": {
             const workflowDescription = splitWorkflowDescription(desc);
@@ -162,7 +158,6 @@ export function formatJobDescription(job: JobLike): string {
 
             if (type === "RefreshMetadata") return desc || "MusicBrainz metadata and what the services have";
             if (type === "ApplyCuration") return desc || "Release monitoring and inclusion rules";
-            if (type === "ReplanAcquisition") return desc || "Applying the current order of services";
             if (type === "DownloadMissing") return summarizeQueuedDownloads(desc) || "Monitored library items";
             return desc || "Quality profile upgrades";
         }
@@ -230,7 +225,6 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
                 'RefreshArtist',
                 'RefreshMetadata',
                 'RescanFolders',
-                'RefreshAlbum',
                 'MoveArtist',
                 'RenameArtist',
                 'RenameFiles',
@@ -243,7 +237,6 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
         case 'curation':
             return [
                 'ApplyCuration',
-                'ReplanAcquisition',
                 'CurateArtist',
             ].includes(type);
         default:
@@ -263,7 +256,7 @@ export function getActivityTypeIcon(job: any) {
         }
         return createElement(ArrowDownload24Regular, { style: iconStyle });
     }
-    if (type === 'RefreshArtist' || type === 'RefreshAlbum') {
+    if (type === 'RefreshArtist') {
         return createElement(FolderSearch24Regular, { style: iconStyle });
     }
     if (type === 'RescanFolders') {
@@ -277,7 +270,7 @@ export function getActivityTypeIcon(job: any) {
     if (type === 'ConfigPrune') {
         return createElement(Settings24Regular, { style: iconStyle });
     }
-    if (type === 'ApplyCuration' || type === 'ReplanAcquisition' || type === 'CurateArtist') {
+    if (type === 'ApplyCuration' || type === 'CurateArtist') {
         return createElement(ArrowSortDownLines24Regular, { style: iconStyle });
     }
     return createElement(ArrowSync24Regular, { style: iconStyle });
