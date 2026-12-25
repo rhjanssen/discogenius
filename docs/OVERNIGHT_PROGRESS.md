@@ -36,6 +36,9 @@ Work of 24 and 25 December 2026 on Robert's machine. Earlier lists are in the gi
 | YouTube Music takes songs instead of the sound of videos; Deezer barcodes are kept (2.45.1) | #475 |
 | Missing albums in the order people listen to them; a remix single is not the song (2.45.2) | #476, #477 |
 | Curation counts songs instead of releases; files follow it (2.46.0, 2.46.1) | #478, #479 |
+| Turning on videos looks up only the videos; a compilation counts for the artist's own songs only (2.46.2 to 2.46.4) | #481, #482, #483 |
+| A full-screen player, colours chosen per cover, pages that spare a slow server (2.47.0) | #484 |
+| Background tasks can be paused; file passes stop between files (2.48.0) | #485 |
 
 ## Findings
 
@@ -73,3 +76,5 @@ Work of 24 and 25 December 2026 on Robert's machine. Earlier lists are in the gi
   took 100 artists from 46,701 to 42,196 tracks. A third of the rest is one song that MusicBrainz lists again for each compilation.
 - **A clean-up must use the rule of the choice.** Twice now curation left an edition while the clean-up saw its files as other music.
 - **The server.** Lidarr read every file of the same library day and night; with it and 14 other apps stopped a disk answers in 32 ms, was 174.
+- **What the curation leaves.** On a copy with all 610 artists 22,039 editions are chosen, and 617 of them (2.8%) hold no recording that
+  no other chosen edition has: mostly a studio album that is in a box as well.
