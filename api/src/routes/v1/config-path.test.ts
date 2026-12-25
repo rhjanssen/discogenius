@@ -80,3 +80,11 @@ test("a path set by its environment variable is reported as an override and cann
   const read = await call("get");
   assert.deepEqual(read.body.env_overrides, {});
 });
+
+test("the free space to keep is saved, and less than nothing is refused", async () => {
+  assert.equal((await call("post", { minimum_free_space_gb: 250 })).statusCode, 200);
+  assert.equal(getConfigSection("path").minimum_free_space_gb, 250);
+
+  assert.equal((await call("post", { minimum_free_space_gb: -1 })).statusCode, 400);
+  assert.equal(getConfigSection("path").minimum_free_space_gb, 250);
+});

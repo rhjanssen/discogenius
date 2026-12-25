@@ -134,6 +134,39 @@ test('a full durable import backlog stops new download claims', async () => {
     }
 });
 
+test('downloads wait while the disk has less room than has to stay free', async () => {
+    const { getConfigSection, updateConfig } = await import('../config/config.js');
+    const keepFree = (minimum_free_space_gb: number) =>
+        updateConfig('path', { ...getConfigSection('path'), music_path: tempDir, minimum_free_space_gb });
+    const wait = DownloadWaitQueue.enqueue({
+        refKey: 'space', mediaKind: 'track', commandName: CommandNames.DownloadTrack,
+        provider: 'space', providerId: 'space', payload: { provider: 'space', providerId: 'space' }, notify: false,
+    });
+    const processor = new DownloadProcessor() as any;
+    processor.scheduleNext = () => {};
+    const started: number[] = [];
+    processor.dispatchDownloadPhase = (job: { id: number }) => {
+        started.push(job.id);
+        processor.activeDownloads.set(job.id, { provider: 'space' });
+    };
+    try {
+        keepFree(1e9);
+        await processor.processQueue();
+        assert.deepEqual(started, []);
+        assert.equal(DownloadWaitQueue.get(wait.id)?.command_id, null);
+        assert.match(processor.getStatus().waitMessage, /wait for disk space.*1000000000 GB has to stay free/);
+        keepFree(0);
+        await processor.processQueue();
+        assert.equal(started.length, 1);
+        assert.equal(processor.getStatus().waitMessage, undefined);
+    } finally {
+        processor.suspended = true;
+        clearTimeout(processor.retryWakeTimer);
+        db.prepare('DELETE FROM DownloadQueue').run();
+        resetRows();
+    }
+});
+
 test('a provider runs as many downloads side by side as its downloader allows', async () => {
     const { downloadBackendRegistry } = await import('./download-backend.js');
     const backend = { capabilities: ['stereo' as const], async download() {} };
@@ -888,7 +921,7 @@ test('failed worker recovery clears stale activity and the watchdog retries befo
         await proxy.recoverAndRestart('worker exited');
         assert.equal(proxy.getStatus().processing, false);
         assert.deepEqual(proxy.getStatus().activeDownloadIds, []);
-        assert.match(proxy.getStatus().recoveryMessage, /restarting/);
+        assert.match(proxy.getStatus().waitMessage, /restarting/);
         assert.equal(starts, 0);
         assert.equal(CommandQueueManager.get(id)?.worker_id, 'download-attempt:dead');
         CommandQueueManager.recoverOwnedCommand = recover;
@@ -896,7 +929,7 @@ test('failed worker recovery clears stale activity and the watchdog retries befo
         await proxy.restartInFlight;
         assert.equal(starts, 1);
         assert.equal(CommandQueueManager.get(id)?.status, 'queued');
-        assert.equal(proxy.getStatus().recoveryMessage, undefined);
+        assert.equal(proxy.getStatus().waitMessage, undefined);
     } finally { CommandQueueManager.recoverOwnedCommand = recover; }
 });
 

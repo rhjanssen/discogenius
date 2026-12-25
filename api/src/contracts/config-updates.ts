@@ -94,6 +94,7 @@ const PATH_UPDATE_KEYS = [
   "video_path",
   "create_empty_artist_folders",
   "video_folder_layout",
+  "minimum_free_space_gb",
 ] as const satisfies readonly (keyof PathConfigContract)[];
 
 const NAMING_UPDATE_KEYS = [
@@ -269,6 +270,9 @@ export function parsePathConfigUpdate(
     if (!path.isAbsolute(next)) {
       throw new RequestValidationError(`${key} must be an absolute path`);
     }
+  }
+  if (updates.minimum_free_space_gb !== undefined && updates.minimum_free_space_gb < 0) {
+    throw new RequestValidationError("minimum_free_space_gb cannot be less than 0");
   }
   return updates;
 }
