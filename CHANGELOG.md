@@ -13,6 +13,8 @@ All notable changes to this project are documented in this file.
 
 - Refreshing an artist does nothing for what did not change. Every stored album of every service was written again and
   its download plan was made anew, and the credits of all its tracks were read again.
+- When MusicBrainz changed one thing about an album, such as a vote, only that is written. All tracks, recordings and
+  credits of all its editions were written again, which held up the rest of the app for seconds on a hard disk.
 - Matching a box set takes a fraction of the time, and the app no longer waits for it.
 - Refreshing an artist with thousands of albums, such as an orchestra, takes minutes instead of an hour. Every album of a
   service was compared with the whole catalogue from scratch; meanwhile Apple Music and YouTube Music gave up waiting,
