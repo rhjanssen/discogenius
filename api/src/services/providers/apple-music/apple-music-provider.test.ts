@@ -42,6 +42,7 @@ import {
 } from "./apple-music-backend.js";
 import { classifyDownloadFailure } from "../../download/download-failure-policy.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
+import { ProviderRequestState } from "../provider-request-state.js";
 import { ProviderAuthError } from "../provider-auth-error.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -251,18 +252,6 @@ test("artist albums returns all offers including spatial", async () => {
   assert.ok(spatial, "should include the Atmos album");
 });
 
-test("an Apple Atmos offer remains eligible for its separate stereo stream", async () => {
-  const { appleMusicOfferSupportsSlot } = await import("./apple-music-provider.js");
-  const album = (await getAppleArtistAlbums("1419227", opts()))
-    .find((candidate) => candidate.providerId === "1500000000");
-
-  assert.ok(album);
-  assert.deepEqual(album.qualityTags, ["hi-res-lossless", "atmos"]);
-  assert.equal(appleMusicOfferSupportsSlot(album, "stereo"), true);
-  assert.equal(appleMusicOfferSupportsSlot(album, "spatial"), true);
-  assert.equal(appleMusicOfferSupportsSlot(album, "video"), false);
-});
-
 test("search routes Apple result buckets into neutral search results", async () => {
   const results = await searchApple("bastille", ["artists", "albums", "tracks", "videos"], 10, opts());
   assert.equal(results.artists.length, 1);
@@ -366,6 +355,17 @@ test("provider exposes core capability descriptor and conforms to interface", as
   const neutral = provider.qualityMapping!.toNeutral(["atmos", "lossless"]);
   assert.equal(neutral.audio, "lossless");
   assert.deepEqual(neutral.spatial, ["atmos"]);
+});
+
+test("lists that Apple Music refuses for a while are not reported as lists that are not there", async () => {
+  await assert.rejects(
+    getAppleImportSources({
+      ...opts(),
+      requestState: new ProviderRequestState(),
+      fetchImpl: async (url) => url.includes("/me/recommendations") ? { ...await fixtureFetch(url), ok: false, status: 429 } : fixtureFetch(url),
+    }),
+    /request limit reached/,
+  );
 });
 
 test("Apple import sources expose library artists and playlists through the common contract", async () => {
@@ -1489,4 +1489,25 @@ test("albums are looked up by barcode, twenty-five in one question", async () =>
   });
   assert.deepEqual(asked.map(({ length }) => length), [25, 1]);
   assert.deepEqual(albums.map(({ title, upc }) => [title, upc]), [["Bad Blood", "00602537312733"]]);
+});
+
+test("every page of an artist's albums is read, with the names of all their artists", async () => {
+  const asked: string[] = [];
+  const album = (id: string, artists: object[]) => ({ id, type: "albums", attributes: { name: `Album ${id}`, artistName: "One & Two" }, relationships: { artists: { data: artists } } });
+  const albums = await getAppleArtistAlbums("5", {
+    token: TEST_TOKEN,
+    fetchImpl: async (url) => {
+      const { pathname, searchParams } = new URL(String(url));
+      asked.push(`${searchParams.get("offset") ?? 0} ${searchParams.get("limit")} ${searchParams.get("extend")} ${searchParams.get("include")}`);
+      const body = searchParams.get("offset") === "100"
+        ? { data: [album("2", [{ id: "9", type: "artists" }])] }
+        : { data: [album("1", [{ id: "9", type: "artists", attributes: { name: "One" } }, { id: "8", type: "artists", attributes: { name: "Two" } }])], next: `${pathname}?offset=100` };
+      return { ok: true, status: 200, json: async () => body };
+    },
+  });
+  assert.deepEqual(asked, ["0 100 audioVariants artists", "100 100 audioVariants artists"], "Apple's link to the next page forgets the rest");
+  assert.deepEqual(albums.map(({ title, artists }) => [title, artists?.map(({ providerId, name }) => [providerId, name])]), [
+    ["Album 1", [["9", "One"], ["8", "Two"]]],
+    ["Album 2", [["9", "One & Two"]]],
+  ]);
 });

@@ -23,6 +23,7 @@ import { parseMissingEditionsResponseContract, type MissingEditionsResponseContr
 import { parseAuthStatusContract } from '@contracts/auth';
 import type { AppReleaseInfoContract } from '@contracts/release';
 import { parseTrackFileLyricsContract, type TrackFileLyricsContract } from '@contracts/lyrics';
+import { parseTrackFileWaveformContract, type TrackFileWaveformContract } from '@contracts/waveform';
 import { parseFileHistoryResponseContract, type FileHistoryResponseContract } from '@contracts/history';
 import { parseAppReleaseInfoContract } from '@contracts/release';
 import type {
@@ -781,10 +782,10 @@ class ApiClient {
   }
 
   // Identification endpoints
-  async identifyUnmappedFiles(fileIds: number[], releaseGroupMbid: string) {
+  async identifyUnmappedFiles(fileIds: number[], releaseMbid: string): Promise<{ mappedTracks: Record<string, number> }> {
     return this.request('/unmapped/identify', {
       method: 'POST',
-      body: JSON.stringify({ fileIds, releaseGroupMbid }),
+      body: JSON.stringify({ fileIds, releaseMbid }),
     });
   }
 
@@ -915,10 +916,6 @@ class ApiClient {
       { timeoutMs: params?.timeoutMs ?? null, signal: params?.signal },
       parseAlbumsListResponseContract,
     );
-  }
-
-  async getAlbum<T = unknown>(albumId: string, options: RequestControlOptions = {}) {
-    return this.request<T>(`/v1/album/${albumId}`, options);
   }
 
   async getAlbumPage(albumId: string, options: RequestControlOptions = {}): Promise<AlbumPageContract> {
@@ -1274,6 +1271,10 @@ class ApiClient {
 
   getFileLyrics(fileId: number): Promise<TrackFileLyricsContract> {
     return this.request(`/v1/mediaFile/${fileId}/lyrics`, {}, parseTrackFileLyricsContract);
+  }
+
+  getFileWaveform(fileId: number, signal?: AbortSignal): Promise<TrackFileWaveformContract> {
+    return this.request(`/v1/mediaFile/${fileId}/waveform`, { signal }, parseTrackFileWaveformContract);
   }
 
   async getFileContent(filePath: string): Promise<string> {

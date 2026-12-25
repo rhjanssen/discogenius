@@ -54,6 +54,13 @@ export interface MatchProviderTrack {
     trackNumber: number | null;
     volumeNumber: number | null;
     durationSec: number | null;
+    /**
+     * The release's title and version when this is its only track, and nothing but
+     * titles and lengths ties the two releases together. The services often write
+     * "(… Remix)" on the single and not on its track, and being first of one track
+     * is no evidence of being the same recording.
+     */
+    singleTitle?: string | null;
 }
 
 export interface TrackMatchOptions {
@@ -245,6 +252,19 @@ const DURATION_GRACE_SEC = 10;
  */
 const GROSS_DURATION_MISMATCH_SEC = 60;
 
+/** One recording, measured twice. Two performances of a song are rarely this close. */
+const SAME_RECORDING_SEC = 2;
+
+/** Names of the ordinary song: which cut or mix it is, not another performance or remix. */
+const ORDINARY_CUT_WORDS = new Set([
+    "album", "single", "radio", "original", "main", "standard", "full", "short", "long", "clean", "explicit",
+    "edit", "edited", "version", "mix", "mono", "stereo", "lp", "ep", "7", "12", "inch",
+]);
+
+function namesOrdinaryCut(versionSignature: string): boolean {
+    return versionSignature === "" || versionSignature.split(" ").every((word) => ORDINARY_CUT_WORDS.has(word));
+}
+
 /** Provider tracks scoring at or above this are treated as the same recording. */
 export const TRACK_MATCH_THRESHOLD = 0.55;
 
@@ -277,8 +297,10 @@ export const TRACK_MATCH_THRESHOLD = 0.55;
  *    runtime inside the 10s grace (multi-disc "Intro", deluxe twins). A
  *    duplicate listing of a single track still matches. See
  *    provider-release-ingestion-service.
+ * 6: a single that is a remix, live or acoustic version, by its track or by its
+ *    own title, is no longer the plain song. See MatchProviderTrack.singleTitle.
  */
-export const PROVIDER_TRACK_MATCHER_VERSION = 5;
+export const PROVIDER_TRACK_MATCHER_VERSION = 6;
 
 function normalizeIsrc(value: string | null | undefined): string {
     return String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -294,6 +316,19 @@ function uniqueTargetTitles(target: MatchTargetTrack): string[] {
         titles.push(title);
     }
     return titles.length > 0 ? titles : [String(target.title || "")];
+}
+
+function providerComparableTitle(pt: MatchProviderTrack): string {
+    const title = providerTrackComparableTitle(pt);
+    return pt.singleTitle ? titleWithReleaseVersion(title, pt.singleTitle) : title;
+}
+
+/** "Runaway" on the release "Runaway (Weird Genius Remix)" is that remix. */
+export function titleWithReleaseVersion(title: string, releaseTitle: string): string {
+    return versionQualifierSignature(title) === "" && versionQualifierSignature(releaseTitle) !== ""
+        && baseComparableTitle(title) === baseComparableTitle(releaseTitle)
+        ? releaseTitle
+        : title;
 }
 
 function betterTrackEvidence(candidate: TrackMatchEvidence, incumbent: TrackMatchEvidence): boolean {
@@ -348,8 +383,15 @@ function describeTitleDurationMatch(
     const durationKnown = targetDuration > 0 && providerDuration > 0;
     const durationDiff = durationKnown ? Math.abs(targetDuration - providerDuration) : Number.POSITIVE_INFINITY;
     const durationClose = durationKnown && durationDiff <= DURATION_GRACE_SEC;
+    // Paths 2 and 3 require runtimes to agree. The blended fallback scores on
+    // title and lets structure top it up, so without this veto a near-identical
+    // title outvotes any disagreement at all. It stands first because most pairs
+    // on a release end here, before any title is normalised.
+    if (durationKnown && durationDiff > GROSS_DURATION_MISMATCH_SEC) {
+        return { score: 0, method: "none" };
+    }
 
-    const providerComparable = providerTrackComparableTitle(pt);
+    const providerComparable = providerComparableTitle(pt);
     const titleSim = stringSimilarity(
         normalizeComparableText(target.title),
         normalizeComparableText(providerComparable),
@@ -370,9 +412,14 @@ function describeTitleDurationMatch(
     // cases occupy the same slot with a close duration; a track combined in
     // from another release does not get to claim a variant title on duration
     // alone, because live/edit cuts routinely share the studio runtime.
-    const oneSidedVersion = !versionsOk
-        && (versionQualifierSignature(target.title) === "") !== (versionQualifierSignature(providerComparable) === "");
-    const oneSidedStructurallyConfirmed = oneSidedVersion && positionAligned && durationClose;
+    // A single has no slot to speak of: there the provider may not claim a remix
+    // or performance, and one that only MusicBrainz names has to be as long.
+    const providerVersion = versionQualifierSignature(providerComparable);
+    const targetVersion = versionQualifierSignature(target.title);
+    const oneSidedVersion = !versionsOk && (targetVersion === "") !== (providerVersion === "");
+    const ordinaryCuts = namesOrdinaryCut(providerVersion) && namesOrdinaryCut(targetVersion);
+    const versionConfirmedBySlot = !versionsOk && positionAligned && durationClose && (ordinaryCuts || (oneSidedVersion
+        && (pt.singleTitle == null || (namesOrdinaryCut(providerVersion) && durationDiff <= SAME_RECORDING_SEC))));
 
     // 2. Structural-first acceptance. Streaming providers give exact track
     //    positions and durations, so a same-slot match is decisive even when
@@ -387,7 +434,7 @@ function describeTitleDurationMatch(
     //    the standard-album song "The Spirit" (136s, pos 1) on a source_subset
     //    match — base titles agree and slots align, but the recording is wrong.
     const durationOk = !durationKnown || durationClose;
-    if ((versionsOk || oneSidedStructurallyConfirmed) && positionAligned && baseMatch && durationOk) {
+    if ((versionsOk || versionConfirmedBySlot) && positionAligned && baseMatch && durationOk) {
         return { score: 0.95, method: "medium_position_duration" };
     }
     if (versionsOk && positionAligned && durationClose && titleSim >= 0.55) {
@@ -425,13 +472,8 @@ function describeTitleDurationMatch(
     //    cannot carry a match when the titles actively contradict — that avoids
     //    false coverage when two different songs share a slot and a coincidental
     //    runtime. A strong title with structural agreement still clears the bar.
-    // Duration gets a veto here, not just a bonus. Every path above requires
-    // runtimes to agree; this one scores on title and lets structure top it up,
-    // so without a veto a near-identical title outvotes any disagreement at all.
-    if (durationKnown && durationDiff > GROSS_DURATION_MISMATCH_SEC) {
-        return { score: 0, method: "none" };
-    }
-    const structuralBonus = versionsOk ? (positionAligned ? 0.15 : 0) + (durationClose ? 0.1 : 0) : 0;
+    const slotCounts = positionAligned && (pt.singleTitle == null || durationClose);
+    const structuralBonus = versionsOk ? (slotCounts ? 0.15 : 0) + (durationClose ? 0.1 : 0) : 0;
     const blended = Math.min(1, titleSim * 0.75 + structuralBonus);
     // Conflicting significant versions can still share enough base-title text to
     // drift over the threshold; hold them just under it so they never count as

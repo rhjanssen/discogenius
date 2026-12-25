@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 
-const setting = vi.hoisted(() => ({ artworkColors: "pages" }));
+const setting = vi.hoisted(() => ({ artworkColors: "both" }));
 
 vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({
   renderUltraBlurDataUrl: (colors: UltraBlurColors) => `data:image/png;bake=${colors.topLeft}`,
@@ -92,7 +92,7 @@ function mockReducedMotion(reduce: boolean) {
 
 describe("UltraBlur ambience", () => {
   beforeEach(() => {
-    setting.artworkColors = "pages";
+    setting.artworkColors = "both";
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
     mockReducedMotion(false);
     seedUltraBlurColorCache(artistCover, uniform("#112233"));
@@ -105,13 +105,6 @@ describe("UltraBlur ambience", () => {
     vi.unstubAllGlobals();
   });
 
-  it("leaves the plain base on a page without artwork, also while music plays", () => {
-    renderApp("/library");
-    act(() => play(albumCover));
-    advance(ULTRABLUR_FADE_MS + 100);
-    expect(layers()).toEqual([]);
-  });
-
   it("takes no colours at all when that is switched off", () => {
     setting.artworkColors = "off";
     renderApp("/artist");
@@ -120,9 +113,9 @@ describe("UltraBlur ambience", () => {
     expect(layers()).toEqual([]);
   });
 
-  it("with the player: what is playing colours other pages, a page with artwork keeps its own", () => {
-    setting.artworkColors = "player";
+  it("lets what is playing colour other pages, and a page with artwork keep its own", () => {
     renderApp("/library");
+    expect(layers()).toEqual([]);
     act(() => play(albumCover));
     advance(ULTRABLUR_FADE_MS + 100);
     expect(layers()).toEqual([[albumBake, "1"]]);
@@ -135,6 +128,21 @@ describe("UltraBlur ambience", () => {
     act(() => play(undefined));
     advance(ULTRABLUR_FADE_MS + 100);
     expect(layers()).toEqual([]);
+  });
+
+  it("takes the colours of the page only, or of what is playing only", () => {
+    setting.artworkColors = "page";
+    renderApp("/library");
+    act(() => play(albumCover));
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([]);
+    cleanup();
+
+    setting.artworkColors = "playing";
+    renderApp("/artist");
+    act(() => play(albumCover));
+    advance(ULTRABLUR_FADE_MS + 100);
+    expect(layers()).toEqual([[albumBake, "1"]]);
   });
 
   it("crossfades from one palette to the next without anything in between", () => {

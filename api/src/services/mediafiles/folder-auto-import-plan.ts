@@ -14,8 +14,12 @@
  * Anything else is "review" with a reason; nothing is imported partially.
  */
 
+import levenshtein from "fast-levenshtein";
 import { readFileNames, type FolderIdentity } from "./loose-file-labels.js";
-import { getBestRelease, shouldFingerprint, type LocalTrackInfo, type MbRelease } from "./lidarr-distance.js";
+import {
+    getBestRelease, mapReleaseTracks, QUALIFIER_MISMATCH_PENALTY, shouldFingerprint,
+    type LocalTrackInfo, type MbRelease, type MbTrack, type TrackMapping,
+} from "./lidarr-distance.js";
 
 export interface AutoImportFile {
     id: number;
@@ -308,27 +312,9 @@ function stripQualifiers(value: string): string {
     return value.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
 }
 
-function levenshtein(a: string, b: string): number {
-    if (a === b) return 0;
-    if (!a.length) return b.length;
-    if (!b.length) return a.length;
-    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= a.length; i++) {
-        const cur = [i];
-        for (let j = 1; j <= b.length; j++) {
-            cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-        }
-        prev = cur;
-    }
-    return prev[b.length];
-}
-
-/** Cost of matching only after dropping a qualifier that differs ("(voice memo)" vs "(guitar/vocal)"). */
-export const QUALIFIER_MISMATCH_PENALTY = 0.1;
-
 function ratio(a: string, b: string): number {
     if (!a || !b) return 1;
-    return levenshtein(a, b) / Math.max(a.length, b.length);
+    return levenshtein.get(a, b) / Math.max(a.length, b.length);
 }
 
 /**
@@ -396,9 +382,33 @@ function toMbRelease(c: AutoImportCandidateRelease): MbRelease {
         mediaCount: c.mediaCount ?? new Set(c.tracks.map((t) => t.mediumPosition)).size,
         mediaFormats: c.mediaFormats ?? [], countries: c.countries ?? [], labels: c.labels ?? [],
         disambiguation: c.disambiguation ?? null,
-        tracks: c.tracks.map((t) => ({ id: t.id, title: t.title, position: t.position, mediumPosition: t.mediumPosition,
-            durationMs: t.durationMs, recordingMbid: t.recordingMbid?.toLowerCase() ?? null })),
+        tracks: c.tracks.map(toMbTrack),
     };
+}
+
+function toMbTrack(track: AutoImportReleaseTrack): MbTrack {
+    return {
+        id: track.id, title: track.title, position: track.position, mediumPosition: track.mediumPosition,
+        durationMs: track.durationMs, recordingMbid: track.recordingMbid?.toLowerCase() ?? null,
+    };
+}
+
+/** CloseTrackMatch rejects single tracks; they stay in Unmapped. */
+function closeTrackMatches(mapping: TrackMapping): Array<{ unmappedFileId: number; trackId: number }> {
+    return mapping.mapping
+        .filter((m) => m.distance.normalized() <= TRACK_DISTANCE_THRESHOLD)
+        .map((m) => ({ unmappedFileId: m.local.id, trackId: m.track.id }));
+}
+
+/** Which track of an edition somebody chose each file is. */
+export function mapFilesToTracks(files: AutoImportFile[], tracks: AutoImportReleaseTrack[]): Array<{ unmappedFileId: number; trackId: number }> {
+    const mbTracks = tracks.map(toMbTrack);
+    const recordings = new Set(mbTracks.map((track) => track.recordingMbid));
+    const locals = files.map((file) => toLocal(file)).map((local) => (
+        // A recording that is not on this edition says nothing about which of its tracks this is.
+        { ...local, recordingMbid: recordings.has(local.recordingMbid) ? local.recordingMbid : null }
+    ));
+    return closeTrackMatches(mapReleaseTracks(locals, mbTracks));
 }
 
 /**
@@ -433,10 +443,7 @@ function planByDistance(
         return { decision: "review", needsEvidence: "online",
             reason: `Album match is not close enough: ${best.release.mbid} distance ${albumDistance.toFixed(3)} > ${ALBUM_DISTANCE_THRESHOLD} [${best.distance.reasons().join(", ")}]` };
     }
-    // CloseTrackMatch rejects single tracks; they stay in Unmapped.
-    const mappings = best.mapping.mapping
-        .filter((m) => m.distance.normalized() <= TRACK_DISTANCE_THRESHOLD)
-        .map((m) => ({ unmappedFileId: m.local.id, trackId: m.track.id }));
+    const mappings = closeTrackMatches(best.mapping);
     if (mappings.length === 0) return { decision: "review", reason: `No track of ${best.release.mbid} is close enough` };
     return { decision: "import", libraryId, editionId: best.release.id, mappings, via: "distance" };
 }

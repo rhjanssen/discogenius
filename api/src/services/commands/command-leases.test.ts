@@ -580,15 +580,14 @@ test("stale Artist completion events cannot chain a replacement execution", asyn
     );
     claim(id, "artist-attempt-new", new Date("2026-01-01T00:00:00.200Z"), 100);
 
-    eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_REFRESH_COMPLETE, {
+    eventsModule.appEvents.emit(eventsModule.AppEvent.ARTIST_SCANNED, {
         commandId: id,
         workerId: "artist-attempt-old",
         artistId: "artist-1",
         artistName: "Artist",
         workflow: "monitoring-intake",
-        scanLibrary: true,
-        metadataChanged: true,
-        isNewArtist: false,
+        skipCuration: false,
+        skipMetadataBackfill: false,
         trigger: 2,
         priority: 0,
     });

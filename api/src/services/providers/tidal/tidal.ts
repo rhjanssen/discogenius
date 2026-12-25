@@ -723,15 +723,11 @@ async function tidalApiRequestPaginated(endpoint: string, limit: number = 100) {
   let totalNumberOfItems = 0;
   let pageCount = 0;
 
-  console.log(`[TidalPaginated] Starting pagination for: ${endpoint} (limit=${limit})`);
-
   while (true) {
     pageCount++;
     const url = new URL(`${TIDAL_API_BASE}${endpoint}`);
     url.searchParams.set('limit', limit.toString());
     url.searchParams.set('offset', offset.toString());
-
-    console.log(`[TidalPaginated] Fetching page ${pageCount}: offset=${offset}, limit=${limit}`);
 
     const response = await tidalRawRequest("", url.toString(), {}, url.toString());
 
@@ -744,7 +740,6 @@ async function tidalApiRequestPaginated(endpoint: string, limit: number = 100) {
     const data = await response.json() as any;
 
     if (!data || !data.items) {
-      console.log(`[TidalPaginated] No items in response, stopping`);
       break;
     }
 
@@ -754,26 +749,20 @@ async function tidalApiRequestPaginated(endpoint: string, limit: number = 100) {
     // Check if we have the total count from API
     if (data.totalNumberOfItems !== undefined && totalNumberOfItems === 0) {
       totalNumberOfItems = data.totalNumberOfItems;
-      console.log(`[TidalPaginated] API reports totalNumberOfItems: ${totalNumberOfItems}`);
     }
-
-    console.log(`[TidalPaginated] Page ${pageCount}: received ${itemsReceived} items, total so far: ${allItems.length}`);
 
     // Stop if we got no items
     if (itemsReceived === 0) {
-      console.log(`[TidalPaginated] Received 0 items, stopping`);
       break;
     }
 
     // Stop if we have all items based on totalNumberOfItems
     if (totalNumberOfItems > 0 && allItems.length >= totalNumberOfItems) {
-      console.log(`[TidalPaginated] Reached totalNumberOfItems (${totalNumberOfItems}), stopping`);
       break;
     }
 
     // Stop if we got fewer items than the limit (last page) - only if we don't have a totalNumberOfItems
     if (totalNumberOfItems === 0 && itemsReceived < limit) {
-      console.log(`[TidalPaginated] Received fewer items than limit (${itemsReceived} < ${limit}), stopping`);
       break;
     }
 
@@ -786,7 +775,6 @@ async function tidalApiRequestPaginated(endpoint: string, limit: number = 100) {
     }
   }
 
-  console.log(`[TidalPaginated] Finished: ${allItems.length} total items in ${pageCount} pages`);
   return { items: allItems, totalNumberOfItems: allItems.length };
 }
 

@@ -14,7 +14,7 @@ import pLimit from "p-limit";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 import {isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
-import { collectCatalogRedirects, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
+import { collectCatalogRedirects, followTrackRecordings, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
 
 /** Servarr metadata-server rating (≈ Lidarr's RatingResource). */
@@ -846,11 +846,12 @@ export class ServarrMetadataService {
     const existing = db.prepare(`
       SELECT
         rg.content_hash AS contentHash,
+        rg.relationship_credits_hash AS creditsHash,
         EXISTS(SELECT 1 FROM AlbumEditions ar WHERE ar.release_group_mbid = rg.mbid) AS hasReleases,
         EXISTS(SELECT 1 FROM ArtistMetadata owner WHERE owner.mbid = ? AND owner.name = owner.mbid) AS ownerUnnamed
       FROM Albums rg
       WHERE rg.mbid = ?
-    `).get(ownerArtistMbid, releaseGroupMbid) as { contentHash?: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
+    `).get(ownerArtistMbid, releaseGroupMbid) as { contentHash?: string | null; creditsHash: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
     if (existing?.contentHash && existing.contentHash === contentHash && existing.hasReleases && !existing.ownerUnnamed) {
       // Older completion markers may precede an interrupted track chunk. Check
       // exact catalogue track identities, using the indexed edition boundary,
@@ -867,10 +868,7 @@ export class ServarrMetadataService {
         });
       });
       if (complete) {
-        await this.refreshRelationshipCredits(
-          releases.flatMap((release) => release.Tracks.map((track) => track.RecordingId)),
-          releases.map((release) => release.Id),
-        );
+        await this.refreshRelationshipCredits(releaseGroupMbid, releases, existing.creditsHash);
         return;
       }
     }
@@ -957,6 +955,12 @@ export class ServarrMetadataService {
         is_video = CASE WHEN excluded.is_video = 1 THEN 1 ELSE Recordings.is_video END,
         artist_mbid = COALESCE(Recordings.artist_mbid, excluded.artist_mbid),
         updated_at = CURRENT_TIMESTAMP
+      WHERE Recordings.title IS NOT excluded.title
+        OR Recordings.length_ms IS NOT excluded.length_ms
+        OR Recordings.disambiguation IS NOT COALESCE(excluded.disambiguation, Recordings.disambiguation)
+        OR Recordings.isrcs IS NOT COALESCE(excluded.isrcs, Recordings.isrcs)
+        OR (excluded.is_video = 1 AND Recordings.is_video IS NOT 1)
+        OR (Recordings.artist_mbid IS NULL AND excluded.artist_mbid IS NOT NULL)
     `);
 
     const insertTrack = db.prepare(`
@@ -971,6 +975,20 @@ export class ServarrMetadataService {
         title = excluded.title,
         length_ms = excluded.length_ms,
         updated_at = CURRENT_TIMESTAMP
+      WHERE Tracks.release_mbid IS NOT excluded.release_mbid
+        OR Tracks.medium_position IS NOT excluded.medium_position
+        OR Tracks.position IS NOT excluded.position
+        OR Tracks.recording_mbid IS NOT excluded.recording_mbid
+        OR Tracks.number IS NOT excluded.number
+        OR Tracks.title IS NOT excluded.title
+        OR Tracks.length_ms IS NOT excluded.length_ms
+    `);
+
+    const followMatchRecordings = db.prepare(`
+      UPDATE ProviderTrackMatches SET recording_id = track.recording_id, updated_at = CURRENT_TIMESTAMP
+      FROM Tracks track
+      WHERE track.release_mbid = ? AND ProviderTrackMatches.track_id = track.id
+        AND ProviderTrackMatches.recording_id != track.recording_id
     `);
 
     const albumImages = mapServarrMetadataImages(detail.images || detail.Images);
@@ -1092,6 +1110,10 @@ export class ServarrMetadataService {
                 track.DurationMs,
               );
             }
+            for (const release of editions) {
+              followTrackRecordings(db, "track.release_mbid", release.Id);
+              followMatchRecordings.run(release.Id);
+            }
           })();
         }, "servarr:edition-tracks");
       } catch (error) {
@@ -1114,39 +1136,47 @@ export class ServarrMetadataService {
         sort_name = COALESCE(?, ArtistMetadata.sort_name),
         updated_at = CURRENT_TIMESTAMP
     `);
-    const selectArtistIdByMbid = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ? LIMIT 1");
+    const selectCreditedArtist = db.prepare("SELECT id, name, sort_name FROM ArtistMetadata WHERE mbid = ? LIMIT 1");
     const ensureCreditedArtist = (credit: CatalogTrackArtistCredit): number | null => {
       const mbid = String(credit.artistId || "").trim();
       const canonicalName = String(credit.artistName || "").trim() || null;
       const canonicalSort = String(credit.artistSortName || "").trim() || null;
       const creditedName = String(credit.creditedName || canonicalName || "").trim();
       if (!mbid || (!canonicalName && !creditedName)) return null;
+      const stored = selectCreditedArtist.get(mbid) as { id: number; name: string | null; sort_name: string | null } | undefined;
+      const named = Boolean(stored?.name?.trim()) && stored?.name !== mbid;
+      if (stored && named && (canonicalName ?? stored.name) === stored.name && (canonicalSort ?? stored.sort_name) === stored.sort_name) {
+        return stored.id;
+      }
       const seedName = canonicalName || creditedName;
       upsertCreditedArtist.run(mbid, seedName, canonicalSort ?? seedName, canonicalName, canonicalName, canonicalSort);
-      const row = selectArtistIdByMbid.get(mbid) as { id: number } | undefined;
-      return row?.id ?? null;
+      return (selectCreditedArtist.get(mbid) as { id: number }).id;
     };
+    const creditWriter = (table: "ReleaseArtistCredits" | "TrackArtistCredits" | "RecordingArtistCredits", ownerColumn: string) => {
+      const select = db.prepare(`SELECT artist_id, ordinal, credited_name, join_phrase, role FROM ${table} WHERE ${ownerColumn} = ? ORDER BY ordinal`).raw();
+      const remove = db.prepare(`DELETE FROM ${table} WHERE ${ownerColumn} = ?`);
+      const insert = db.prepare(`
+        INSERT INTO ${table} (${ownerColumn}, artist_id, ordinal, credited_name, join_phrase, role)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      return (ownerId: number, credits: CatalogTrackArtistCredit[]) => {
+        const rows = credits.flatMap((credit, ordinal) => {
+          const artistId = ensureCreditedArtist(credit);
+          return artistId == null ? [] : [[
+            artistId, ordinal, String(credit.creditedName || credit.artistName).trim(), String(credit.joinPhrase ?? ""), null,
+          ]];
+        });
+        if (JSON.stringify(select.all(ownerId)) === JSON.stringify(rows)) return;
+        remove.run(ownerId);
+        for (const row of rows) insert.run(ownerId, ...row);
+      };
+    };
+    const writeEditionCredits = creditWriter("ReleaseArtistCredits", "edition_id");
+    const writeTrackCredits = creditWriter("TrackArtistCredits", "track_id");
+    const writeRecordingCredits = creditWriter("RecordingArtistCredits", "recording_id");
 
     const findEditionId = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ? LIMIT 1");
-    const deleteEditionCredits = db.prepare("DELETE FROM ReleaseArtistCredits WHERE edition_id = ?");
-    const insertEditionCredit = db.prepare(`
-      INSERT INTO ReleaseArtistCredits (
-        edition_id, artist_id, ordinal, credited_name, join_phrase, role
-      ) VALUES (?, ?, ?, ?, ?, NULL)
-    `);
     const findTrackRow = db.prepare("SELECT id, recording_id FROM Tracks WHERE mbid = ? LIMIT 1");
-    const deleteTrackCredits = db.prepare("DELETE FROM TrackArtistCredits WHERE track_id = ?");
-    const insertTrackCredit = db.prepare(`
-      INSERT INTO TrackArtistCredits (
-        track_id, artist_id, ordinal, credited_name, join_phrase, role
-      ) VALUES (?, ?, ?, ?, ?, NULL)
-    `);
-    const deleteRecordingCredits = db.prepare("DELETE FROM RecordingArtistCredits WHERE recording_id = ?");
-    const insertRecordingCredit = db.prepare(`
-      INSERT INTO RecordingArtistCredits (
-        recording_id, artist_id, ordinal, credited_name, join_phrase, role
-      ) VALUES (?, ?, ?, ?, ?, NULL)
-    `);
 
     // One credit target per item, so a boxset with many editions commits in
     // bounded chunks. The content hash below stays the completion marker.
@@ -1182,20 +1212,7 @@ export class ServarrMetadataService {
       creditWrites.push(() => {
         if (Array.isArray(release.ArtistCredits) && release.ArtistCredits.length > 0) {
           const editionRow = findEditionId.get(release.Id) as { id: number } | undefined;
-          if (editionRow) {
-            deleteEditionCredits.run(editionRow.id);
-            release.ArtistCredits.forEach((credit, ordinal) => {
-              const artistId = ensureCreditedArtist(credit);
-              if (artistId == null) return;
-              insertEditionCredit.run(
-                editionRow.id,
-                artistId,
-                ordinal,
-                String(credit.creditedName || credit.artistName).trim(),
-                String(credit.joinPhrase ?? ""),
-              );
-            });
-          }
+          if (editionRow) writeEditionCredits(editionRow.id, release.ArtistCredits);
         }
       });
       for (const track of release.Tracks) creditWrites.push(() => {
@@ -1208,34 +1225,8 @@ export class ServarrMetadataService {
         if (!trackCredits && !recordingCredits) return;
         const trackRow = findTrackRow.get(track.Id) as { id: number; recording_id: number | null } | undefined;
         if (!trackRow) return;
-        if (trackCredits) {
-          deleteTrackCredits.run(trackRow.id);
-          trackCredits.forEach((credit, ordinal) => {
-            const artistId = ensureCreditedArtist(credit);
-            if (artistId == null) return;
-            insertTrackCredit.run(
-              trackRow.id,
-              artistId,
-              ordinal,
-              String(credit.creditedName || credit.artistName).trim(),
-              String(credit.joinPhrase ?? ""),
-            );
-          });
-        }
-        if (recordingCredits && trackRow.recording_id != null) {
-          deleteRecordingCredits.run(trackRow.recording_id);
-          recordingCredits.forEach((credit, ordinal) => {
-            const artistId = ensureCreditedArtist(credit);
-            if (artistId == null) return;
-            insertRecordingCredit.run(
-              trackRow.recording_id,
-              artistId,
-              ordinal,
-              String(credit.creditedName || credit.artistName).trim(),
-              String(credit.joinPhrase ?? ""),
-            );
-          });
-        }
+        if (trackCredits) writeTrackCredits(trackRow.id, trackCredits);
+        if (recordingCredits && trackRow.recording_id != null) writeRecordingCredits(trackRow.recording_id, recordingCredits);
       });
     }
     await runGatedChunkedWrite(creditWrites, (write) => write(), 100, "servarr:release-group-credits");
@@ -1247,28 +1238,35 @@ export class ServarrMetadataService {
         }
       })();
     }, "servarr:release-group-complete");
-    await this.refreshRelationshipCredits(
-      releases.flatMap((release) => release.Tracks.map((track) => track.RecordingId)),
-      releases.map((release) => release.Id),
-    );
+    await this.refreshRelationshipCredits(releaseGroupMbid, releases, null);
   }
 
   /**
    * Mirror providers supply relationship credits. A WS provider does not, and
    * that absence must not delete credits already stored. A mirror error is
    * logged and skipped so one relationship read cannot fail the artist.
+   * `appliedHash` names the credits already stored for an unchanged tracklist.
    */
-  private async refreshRelationshipCredits(recordingMbids: string[], releaseMbids: string[]): Promise<void> {
-    const recordings = recordingMbids.map((mbid) => String(mbid || "").trim()).filter(Boolean);
-    const releases = releaseMbids.map((mbid) => String(mbid || "").trim()).filter(Boolean);
-    if (recordings.length === 0 && releases.length === 0) return;
+  private async refreshRelationshipCredits(
+    releaseGroupMbid: string,
+    editions: Array<{ Id: string; Tracks: Array<{ RecordingId: string }> }>,
+    appliedHash: string | null,
+  ): Promise<void> {
+    if (editions.length === 0) return;
     const { catalogProviderRegistry } = await import("../catalog/index.js");
     const provider = catalogProviderRegistry.getActive();
     if (typeof provider.getRelationshipBundle !== "function") return;
     try {
-      const bundle = await provider.getRelationshipBundle(recordings, releases);
+      const bundle = await provider.getRelationshipBundle(
+        editions.flatMap((edition) => edition.Tracks.map((track) => track.RecordingId)),
+        editions.map((edition) => edition.Id),
+      );
+      const hash = bundle && computeContentHash(bundle);
+      if (!hash || hash === appliedHash) return;
       const { applyRelationshipRefreshAsync } = await import("./relationship-credit-store.js");
       await applyRelationshipRefreshAsync(bundle);
+      await withSqliteWriteGate(() => db.prepare("UPDATE Albums SET relationship_credits_hash = ? WHERE mbid = ?")
+        .run(hash, releaseGroupMbid), "servarr:relationship-credits");
     } catch (error) {
       console.warn(`[Catalog] Relationship credits were not refreshed: ${error instanceof Error ? error.message : error}`);
     }

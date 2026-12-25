@@ -2,12 +2,13 @@ import { getEnabledDownloadLibrarySlots } from "../../services/download/download
 import { CommandTrigger } from "../../services/commands/command-trigger.js";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import express, { Request, Response, Router } from 'express';
-import {AnyCommandBody, CommandStatus} from "../../services/commands/command-model.js";
-import {NON_DOWNLOAD_COMMAND_NAMES, CommandNames, CommandName} from "../../services/commands/command-names.js";
+import {CommandStatus} from "../../services/commands/command-model.js";
+import {NON_DOWNLOAD_COMMAND_NAMES, CommandNames} from "../../services/commands/command-names.js";
 import {CommandQueueManager} from "../../services/commands/command-queue-manager.js";
 import { downloadProcessor } from '../../services/download/download-processor.js';
 import { downloadEvents } from '../../services/download/download-events.js';
 import { authMiddleware } from '../../middleware/auth.js';
+import { aggregateProviderAuthStatus } from '../auth.js';
 import { buildStreamingMediaUrl, getDefaultStreamingSource, parseStreamingUrl, type DownloadMediaType } from '../../services/download/download-routing.js';
 import { assertSafeDownloadResourceId } from '../../services/download/download-path-safety.js';
 import { runRead } from "../../services/database/read-workers.js";
@@ -29,7 +30,6 @@ import {
   getObjectBody,
   getOptionalIdentifier,
   getOptionalInteger,
-  getRequiredIdentifier,
   isRequestValidationError,
 } from '../../utils/request-validation.js';
 
@@ -210,6 +210,10 @@ router.post('/', async (req: Request, res: Response) => {
     };
 
     if (contentType === 'track' && !resolvedProviderId && releaseGroupMbid && (canonicalTrackMbid || canonicalRecordingMbid)) {
+      const { connected } = await aggregateProviderAuthStatus(streamingProviderManager.getAllStreamingProviders());
+      if (!connected) {
+        return res.status(409).json({ error: 'no service connected', message: 'Connect a streaming service first.' });
+      }
       const track = { releaseGroupMbid, canonicalTrackMbid, canonicalRecordingMbid };
       const commandId = await runQueueUserWrite(() => CommandQueueManager.push(
         CommandNames.FindTrack,
@@ -581,23 +585,6 @@ router.post('/prune', async (req, res) => {
   }
 });
 
-/**
- * POST /api/v1/queue/dedupe
- * Drop waiting whole-album rows that repeat another row for the same release
- * group and slot. Body: { dryRun?: boolean }
- */
-router.post('/dedupe', async (req, res) => {
-  try {
-    const dryRun = req.body?.dryRun === true;
-    const removed = await runQueueUserWrite(() => DownloadWaitQueue.dedupeUnclaimedAlbums({ dryRun }));
-    if (!dryRun) DownloadQueueQueryService.invalidateSnapshots();
-    res.json({ dryRun, removed });
-  } catch (error: any) {
-    console.error('[QUEUE-API] Error deduping queue:', error);
-    res.status(queueMutationHttpStatus(error)).json({ error: 'Failed to dedupe queue', message: error.message });
-  }
-});
-
 router.post('/clear-completed', async (req: Request, res: Response) => {
   try {
     const body = getObjectBody(req.body ?? {});
@@ -762,32 +749,6 @@ router.get('/tasks', (req: Request, res: Response) => {
     offset: page.offset,
     hasMore: page.hasMore,
   });
-});
-
-/**
- * POST /api/v1/queue/tasks/add (or POST /api/v1/queue/tasks)
- * Add non-download task to queue
- */
-router.post(['/tasks/add', '/tasks'], async (req: Request, res: Response) => {
-  try {
-    const body = getObjectBody(req.body);
-    const type = getRequiredIdentifier(body, 'type');
-    if (!allowedJobTypes.has(type)) {
-      return res.status(400).json({ error: 'Unsupported job type' });
-    }
-
-    const payload = getObjectBody(body.payload, 'payload must be a JSON object');
-    const priority = getOptionalInteger(body, 'priority') ?? 0;
-    const refId = getOptionalIdentifier(body, 'ref_id');
-
-    const id = await runQueueUserWrite(() => CommandQueueManager.push(type as CommandName, payload as AnyCommandBody, refId, priority));
-    res.json({ id, message: 'Task added' });
-  } catch (error: any) {
-    if (isRequestValidationError(error)) {
-      return res.status(400).json({ error: error.message });
-    }
-    res.status(queueMutationHttpStatus(error)).json({ error: error.message });
-  }
 });
 
 /**

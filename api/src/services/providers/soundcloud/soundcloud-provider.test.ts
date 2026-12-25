@@ -698,7 +698,6 @@ test("SoundCloud mixtape search matches covering fan playlists as supersets", as
   const offers = await provider.searchReleaseGroup({
     artistName: "Bastille",
     releaseGroupTitle: "Other People's Heartache",
-    slot: "stereo",
     primaryType: "EP",
     secondaryTypes: ["Mixtape/Street"],
     preferredTrackCount: 7,
@@ -732,7 +731,6 @@ test("SoundCloud mixtape search rejects DRM-only official shells", async () => {
   const offers = await provider.searchReleaseGroup({
     artistName: "Bastille",
     releaseGroupTitle: "Other People's Heartache",
-    slot: "stereo",
     primaryType: "EP",
     secondaryTypes: ["Mixtape/Street"],
     preferredTrackCount: 7,
@@ -762,7 +760,6 @@ test("SoundCloud official album search does not query fan playlists", async () =
   const offers = await provider.searchReleaseGroup({
     artistName: "Bastille",
     releaseGroupTitle: "Ampersand",
-    slot: "stereo",
     primaryType: "Album",
     secondaryTypes: [],
     preferredTrackCount: 2,

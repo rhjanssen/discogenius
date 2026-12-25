@@ -36,10 +36,10 @@ function appleAlac(file: string, lyrics: string | null): void {
 function seedTrackFile(filePath: string, editionId: number, n: number): number {
   const artistId = (db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get("artist-lyr") as { id: number }).id;
   return Number(db.prepare(`
-    INSERT INTO TrackFiles (artist_metadata_id, album_edition_id, file_path, filename, relative_path, library_root,
+    INSERT INTO TrackFiles (library_id, artist_metadata_id, album_edition_id, file_path, filename, relative_path, library_root,
       extension, codec, file_size, duration, file_type, library_slot, quality, canonical_track_mbid,
       canonical_recording_mbid, canonical_release_mbid, canonical_release_group_mbid, canonical_artist_mbid)
-    VALUES (?, ?, ?, ?, ?, ?, 'm4a', 'ALAC', ?, 1, 'track', 'stereo', 'LOSSLESS', ?, ?, 'rel-lyr', 'rg-lyr', 'artist-lyr')
+    VALUES ((SELECT MIN(id) FROM Libraries), ?, ?, ?, ?, ?, ?, 'm4a', 'ALAC', ?, 1, 'track', 'stereo', 'LOSSLESS', ?, ?, 'rel-lyr', 'rg-lyr', 'artist-lyr')
   `).run(artistId, editionId, filePath, path.basename(filePath), path.relative(process.env.MUSIC_PATH!, filePath),
     process.env.MUSIC_PATH, fs.statSync(filePath).size, `track-lyr-${n}`, `rec-lyr-${n}`).lastInsertRowid);
 }
@@ -90,6 +90,19 @@ test("lyrics sidecars follow save-lyrics: written from the embedded tag, removed
   const again = await runPass();
   assert.equal(again.written, 0, "a second pass writes nothing");
   assert.deepEqual(indexedLyrics(), [plainSidecar, syncedSidecar]);
+
+  const { libraryMetadataBackfillService } = await import("./library-metadata-backfill.js");
+  const artistId = (db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get("artist-lyr") as { id: number }).id;
+  fs.unlinkSync(plainSidecar);
+  await libraryMetadataBackfillService.fillMissingMetadataFiles(String(artistId), { repairMissingOnly: true, writeEmbeddedMediaMetadata: false });
+  assert.equal(fs.readFileSync(plainSidecar, "utf8"), "First line\nSecond line\n", "a scan puts back a lyric file that is gone");
+  db.prepare("DELETE FROM LyricFiles WHERE file_path = ?").run(syncedSidecar);
+  fs.unlinkSync(syncedSidecar);
+  await libraryMetadataBackfillService.fillMissingMetadataFiles(String(artistId), { repairMissingOnly: true, writeEmbeddedMediaMetadata: false });
+  assert.equal(fs.existsSync(syncedSidecar), false, "a scan does not open tracks to look for lyrics");
+  db.prepare("UPDATE TrackFiles SET lyrics_state = NULL").run();
+  await runPass();
+  assert.deepEqual(indexedLyrics(), [plainSidecar, syncedSidecar], "the lyrics pass does");
 
   const orphan = none.replace(/\.m4a$/, ".lrc");
   fs.writeFileSync(orphan, "[00:01.00]Stray sidecar\n");

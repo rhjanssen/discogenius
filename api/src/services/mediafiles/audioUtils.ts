@@ -2,7 +2,6 @@ import * as mm from 'music-metadata';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import path from 'path';
-import axios from 'axios';
 import { type Readable } from 'stream';
 import { Config } from '../config/config.js';
 import { execFile, spawn, type ChildProcessByStdio } from 'child_process';
@@ -11,7 +10,6 @@ import pLimit from 'p-limit';
 import { withMediaFileLock } from './media-file-lock.js';
 import { fsyncDirectory, mediaRewritePath, rewriteMediaCopy, runMediaRewrite } from './media-file-rewrite.js';
 import { generateFingerprint } from './fingerprint.js';
-import { resolveAcoustIdClientId } from '../config/provider-client-config.js';
 import { observedFactsFromFile } from '../providers/audio-facts.js';
 import {
     clearMediaTagsWithTagLib,
@@ -88,38 +86,6 @@ export function getMetadataRewriteContainerArgs(filePath: string): string[] {
     }
 
     return ['-movflags', 'use_metadata_tags', '-f', 'mp4'];
-}
-
-/**
- * Read a media file's duration (seconds) with ffprobe. Used as a fallback when
- * music-metadata can't parse the container/codec — notably TIDAL Dolby Atmos
- * MP4s (E-AC-3/JOC) — so unmapped-file discovery still gets a duration. Returns
- * null if ffprobe is unavailable (e.g. a bare-metal host without ffmpeg) or the
- * probe fails.
- */
-export async function probeMediaDuration(filePath: string): Promise<number | null> {
-    const ffprobeBin = resolveFfprobeBinary();
-
-    return new Promise((resolve) => {
-        execFile(
-            ffprobeBin,
-            ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', filePath],
-            { windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 15_000 },
-            (error, stdout) => {
-                if (error || !stdout) {
-                    resolve(null);
-                    return;
-                }
-                try {
-                    const parsed = JSON.parse(stdout);
-                    const duration = Number(parsed?.format?.duration);
-                    resolve(Number.isFinite(duration) && duration > 0 ? duration : null);
-                } catch {
-                    resolve(null);
-                }
-            },
-        );
-    });
 }
 
 export interface AudioMetrics {
@@ -409,25 +375,6 @@ export function deriveVideoQuality(metrics: AudioMetrics): string | null {
     if (effectiveHeight >= 1080 || width >= 1900) return "FHD";
     if (effectiveHeight >= 720 || width >= 1200) return "HD";
     return "SD";
-}
-
-export async function lookupAcoustId(fingerprint: string, duration: number): Promise<string | null> {
-    const apiKey = resolveAcoustIdClientId({
-        env: process.env,
-        appConfig: Config.getAppConfig(),
-    });
-    if (!apiKey) return null;
-
-    try {
-        const url = `https://api.acoustid.org/v2/lookup?client=${apiKey}&meta=recordings&duration=${Math.floor(duration)}&fingerprint=${fingerprint}`;
-        const response = await axios.get(url);
-        if (response.data && response.data.results && response.data.results.length > 0) {
-            return response.data.results[0].id;
-        }
-    } catch (e) {
-        console.warn('AcoustID lookup failed', e);
-    }
-    return null;
 }
 
 export function buildMetadataWriteArgs(

@@ -600,3 +600,27 @@ test("housekeeping leaves the files of an artist who is not followed alone", asy
     updateConfig("monitoring", { remove_unmonitored_files: false });
   }
 });
+
+test("a cover and lyrics leave an album folder that has no music any more", () => {
+  seedArtist();
+  const folder = path.join(tempDir, "Prune Artist", "Gone Album (2014)");
+  const kept = path.join(tempDir, "Prune Artist", "Not Scanned Yet (2015)");
+  for (const directory of [folder, kept]) {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "cover.jpg"), "cover");
+    db.prepare(`
+      INSERT INTO MetadataFiles (artist_id, canonical_release_group_mbid, relative_path, file_path, library_root, extension, type, file_type)
+      VALUES ('artist-mbid', 'rg-gone', ?, ?, ?, 'jpg', 'AlbumImage', 'cover')
+    `).run(path.relative(tempDir, path.join(directory, "cover.jpg")), path.join(directory, "cover.jpg"), tempDir);
+  }
+  fs.writeFileSync(path.join(folder, "01 - Song.lrc"), "words");
+  fs.writeFileSync(path.join(kept, "01 - Song.flac"), "music without a row");
+  fs.writeFileSync(path.join(tempDir, "Prune Artist", "folder.jpg"), "artist");
+
+  LibraryFilesService.pruneUnmonitoredFiles("artist-mbid");
+
+  assert.equal(fs.existsSync(folder), false);
+  assert.deepEqual(fs.readdirSync(kept).sort(), ["01 - Song.flac", "cover.jpg"]);
+  assert.equal(fs.existsSync(path.join(tempDir, "Prune Artist", "folder.jpg")), true);
+  assert.deepEqual(db.prepare("SELECT file_path FROM MetadataFiles").pluck().all(), [path.join(kept, "cover.jpg")]);
+});

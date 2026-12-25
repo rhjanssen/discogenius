@@ -13,7 +13,7 @@ import PlaylistPage from "./PlaylistPage";
 
 const track = (position: number, title: string, extra: Partial<PlaylistTrackContract>): PlaylistTrackContract => ({
   position, providerTrackId: `at-tidal-${position}`, title, artistName: "Bakermat", providerArtistId: "77", artistMbid: null, albumTitle: "Album", albumMbid: null, trackMbid: null,
-  duration: 200, state: "unknown", ...extra,
+  cover: null, duration: 200, state: "unknown", ...extra,
 });
 
 const mix: PlaylistDetailContract = {
@@ -30,7 +30,7 @@ const mix: PlaylistDetailContract = {
 const toggle = vi.fn();
 const theme: ThemeProviderState = {
   theme: "light", setTheme: vi.fn(), isDarkMode: false, accentColor: "orange", setAccentColor: vi.fn(),
-  artworkColors: "pages", setArtworkColors: vi.fn(), brandKeyColor: null, setBrandKeyColor: vi.fn(),
+  artworkColors: "both", setArtworkColors: vi.fn(), brandKeyColor: null, setBrandKeyColor: vi.fn(),
 };
 const ultraBlur: UltraBlurContextValue = {
   colors: null, artworkUrl: undefined, layers: [], isLoading: false,

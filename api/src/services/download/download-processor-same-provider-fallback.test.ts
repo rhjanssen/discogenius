@@ -9,6 +9,7 @@ import { ProviderUnavailableError } from "./provider-unavailable-error.js";
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-same-provider-fallback-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.same-provider-fallback.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
+process.env.MUSIC_PATH = path.join(tempDir, "music");
 process.env.DISCOGENIUS_DOWNLOAD_SAME_OFFER_ATTEMPTS = "1";
 process.env.DISCOGENIUS_DOWNLOAD_SAME_OFFER_BACKOFF_MS = "0";
 
@@ -17,7 +18,7 @@ databaseModule.initDatabase();
 const { db } = databaseModule;
 const { DownloadProcessor } = await import("./download-processor.js");
 const { downloadBackendRegistry } = await import("./download-backend.js");
-const { streamingProviderManager } = await import("../../providers/index.js");
+const { streamingProviderManager } = await import("../providers/index.js");
 const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
 
 function registerProvider(id: string): void {
@@ -380,6 +381,45 @@ test("downloadAlbumTrackOffers fails clearly when all tracks are unavailable (#9
         return true;
       },
     );
+  } finally {
+    clearInterval(processor.progressFlushTimer);
+    processor.progressBuffer?.clear();
+  }
+});
+
+test("an interrupted album goes on where it stopped, without a file from a source it no longer uses", async () => {
+  const offers = [["apple-track-1", 1], ["apple-track-2", 2]].map(([providerTrackId, n]) => ({
+    provider: "apple-music", providerTrackId: String(providerTrackId), title: `Track ${n}`,
+    canonicalTrackMbid: `track-apple-${n}`, canonicalRecordingMbid: `rec-apple-${n}`,
+  }));
+  const payload = {
+    provider: "apple-music", providerId: "apple-album-1", type: "album", acquisitionMode: "trackOffers",
+    title: "Collected", artist: "Massive Attack", trackOffers: offers,
+  };
+  const asked: string[] = [];
+  let folder = "";
+  downloadBackendRegistry.register({
+    id: "apple-music-downloader",
+    supportedProviders: ["apple-music"],
+    capabilities: ["stereo"],
+    async preflight() {},
+    async download(request) {
+      asked.push(request.providerId);
+      folder = path.dirname(request.downloadPath);
+      if (asked.length === 2) throw Object.assign(new Error("Download cancelled"), { name: "AbortError" });
+      fs.writeFileSync(path.join(request.downloadPath, "Song.m4a"), request.providerId);
+    },
+  });
+  const processor = new DownloadProcessor() as any;
+  processor.persistDownloadState = () => undefined;
+  db.prepare("INSERT INTO commands (id, name, payload, status, worker_id) VALUES (92003, 'DownloadAlbum', ?, 'started', 'same-provider-test')")
+    .run(JSON.stringify(payload));
+  try {
+    await assert.rejects(processor.downloadAlbumTrackOffers(92003, payload, entryFor("apple-music")), /cancelled/);
+    fs.writeFileSync(path.join(folder, "apple-track-old.m4a"), "from another source");
+    await processor.downloadAlbumTrackOffers(92003, payload, entryFor("apple-music"));
+    assert.deepEqual(asked, ["apple-track-1", "apple-track-2", "apple-track-2"]);
+    assert.deepEqual(fs.readdirSync(folder).sort(), ["apple-track-1.m4a", "apple-track-2.m4a"]);
   } finally {
     clearInterval(processor.progressFlushTimer);
     processor.progressBuffer?.clear();

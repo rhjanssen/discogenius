@@ -126,6 +126,15 @@ test("rebind leaves a linked file on its edition instead of remapping it onto th
   assert.equal(rebound.track_id, siblingTrack.id);
   assert.equal(rebound.canonical_release_mbid, "rel-bbx-sibling");
   assert.equal(rebound.canonical_track_mbid, "t-mmxxiii-sibling");
+
+  db.prepare("INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES ('rec-relinked', 'Pompeii MMXXIII', 'artist-mbid', 0)").run();
+  db.prepare("UPDATE Tracks SET recording_mbid = 'rec-relinked' WHERE id = ?").run(siblingTrack.id);
+  db.prepare("UPDATE TrackFiles SET recording_id = (SELECT id FROM Recordings WHERE mbid = 'rec-mmxxiii') WHERE file_path = ?").run(filePath);
+  libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  assert.deepEqual(db.prepare(`
+    SELECT track_id, canonical_recording_mbid, (SELECT mbid FROM Recordings WHERE id = recording_id) AS recording
+    FROM TrackFiles WHERE file_path = ?
+  `).get(filePath), { track_id: siblingTrack.id, canonical_recording_mbid: "rec-relinked", recording: "rec-relinked" });
 });
 
 test("rebind does not move a linked file onto a monitored provider edition named only by identity", () => {

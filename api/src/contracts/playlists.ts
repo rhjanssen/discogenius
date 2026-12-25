@@ -52,6 +52,8 @@ export interface PlaylistTrackContract {
   albumTitle: string;
   albumMbid: string | null;
   trackMbid: string | null;
+  /** At our own address, also of a track that is not in the catalog. */
+  cover: string | null;
   duration: number;
   state: PlaylistTrackState;
 }
@@ -117,6 +119,7 @@ export function parsePlaylistDetailContract(value: unknown): PlaylistDetailContr
         albumTitle: expectString(row.albumTitle, `${label}.albumTitle`),
         albumMbid: expectNullableString(row.albumMbid, `${label}.albumMbid`) ?? null,
         trackMbid: expectNullableString(row.trackMbid, `${label}.trackMbid`) ?? null,
+        cover: expectNullableString(row.cover, `${label}.cover`) ?? null,
         duration: expectNumber(row.duration, `${label}.duration`),
         state: expectOneOf(row.state, PLAYLIST_TRACK_STATES, `${label}.state`),
       };

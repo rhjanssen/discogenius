@@ -93,12 +93,21 @@ test("lightweight diagnostics expose schema, WAL, storage, queue, and configured
   assert.equal(snapshot.subsystems.database.deep.status, "ok");
 });
 
-test("a runtime with downloads disabled reports the tiddl backend as not required", () => {
-  const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
-
-  assert.equal(snapshot.backends.tiddl.required, false);
-  assert.equal(snapshot.backends.tiddl.available, false);
-  assert.equal(snapshot.backends.tiddl.status, "healthy");
+test("without TIDAL, a missing downloader is one problem and its sign-in is none", () => {
+  const saved = { disabled: process.env.DISCOGENIUS_DISABLE_DOWNLOADS, binary: process.env.TIDDL_BIN };
+  delete process.env.DISCOGENIUS_DISABLE_DOWNLOADS;
+  process.env.TIDDL_BIN = "tiddl-is-not-installed";
+  try {
+    healthModule.clearHealthCapabilityCache();
+    const messages = healthModule.collectHealthDiagnosticsSnapshot().issues.map((issue) => issue.message);
+    assert.deepEqual(messages.filter((message) => message.includes("tiddl") && !message.includes("directory")), ["tiddl is not available on PATH"]);
+  } finally {
+    if (saved.disabled === undefined) delete process.env.DISCOGENIUS_DISABLE_DOWNLOADS;
+    else process.env.DISCOGENIUS_DISABLE_DOWNLOADS = saved.disabled;
+    if (saved.binary === undefined) delete process.env.TIDDL_BIN;
+    else process.env.TIDDL_BIN = saved.binary;
+    healthModule.clearHealthCapabilityCache();
+  }
 });
 
 test("runtime diagnostics retain bounded API latency percentiles and exclude streams", () => {

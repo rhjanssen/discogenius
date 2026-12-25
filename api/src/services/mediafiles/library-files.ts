@@ -4,6 +4,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, batchDelete, withSqliteWriteGate } from "../../database.js";
+import { followTrackRecordings } from "../catalog/catalog-track-reconciliation.js";
 import {
   Config,
   getConfigSection,
@@ -800,6 +801,10 @@ function chooseTrackForFilename<T extends {
   return hits.length === 1 ? hits[0] : null;
 }
 
+function pathMbids(filePath: string): string[] {
+  return [...filePath.matchAll(/\{mbid-([0-9a-f-]{36})\}/gi)].map((match) => match[1]);
+}
+
 /** The edition already named in the file's folder, whether or not it is
  * monitored. Several tracks for one recording stay unresolved unless the
  * filename's disc and position pick one. A later mbid that is not an edition
@@ -809,7 +814,7 @@ function pathEditionTrackForPath(
   recordingMbid: string | null,
 ): { releaseMbid: string; releaseGroupMbid: string; trackMbid: string } | null {
   if (!recordingMbid) return null;
-  const mbids = [...filePath.matchAll(/\{mbid-([0-9a-f-]{36})\}/gi)].map((match) => match[1]);
+  const mbids = pathMbids(filePath);
   for (let index = mbids.length - 1; index >= 0; index -= 1) {
     const rows = db.prepare(`
       SELECT ae.mbid AS release_mbid, al.mbid AS release_group_mbid, t.mbid AS track_mbid,
@@ -3114,11 +3119,18 @@ export class LibraryFilesService {
   static restoreEditionLinkageFromPath(artistId: string): { rebound: number } {
     const artistMetadataId = resolveArtistMetadataId(artistId);
     if (artistMetadataId == null) return { rebound: 0 };
-    const rows = db.prepare(`
+    followTrackRecordings(db, "file.artist_metadata_id", artistMetadataId);
+    // A file in the folder of its own edition, which lists the recording once,
+    // is where it belongs. That is nearly every file, and the ids tell it
+    // without looking up two MBIDs per file.
+    const rows = (db.prepare(`
       SELECT
         id, file_path, canonical_release_group_mbid, canonical_release_mbid,
-        canonical_track_mbid, canonical_recording_mbid
-      FROM TrackFiles
+        canonical_track_mbid, canonical_recording_mbid,
+        (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(track.id) END FROM Tracks track
+          WHERE track.album_edition_id = file.album_edition_id
+            AND track.recording_id = file.recording_id) IS file.track_id AND track_id IS NOT NULL AS on_its_track
+      FROM TrackFiles file
       WHERE artist_metadata_id = ?
         AND file_type IN ('track', 'video')
         AND canonical_recording_mbid IS NOT NULL
@@ -3129,7 +3141,8 @@ export class LibraryFilesService {
       canonical_release_mbid: string | null;
       canonical_track_mbid: string | null;
       canonical_recording_mbid: string | null;
-    }>;
+      on_its_track: number;
+    }>).filter((row) => !row.on_its_track || pathMbids(row.file_path).at(-1)?.toLowerCase() !== row.canonical_release_mbid?.toLowerCase());
     if (rows.length === 0) return { rebound: 0 };
 
     let rebound = 0;
@@ -3374,7 +3387,7 @@ export class LibraryFilesService {
     });
   }
 
-  private static directoryHasTrackedMedia(directory: string, includeSubdirectories = false): boolean {
+  static directoryHasTrackedMedia(directory: string, includeSubdirectories = false): boolean {
     const caseInsensitive = process.platform === "win32" || isCaseInsensitivePath(directory);
     const normalizedDir = normalizeComparablePath(directory, caseInsensitive);
     if (!normalizedDir) return false;
@@ -3637,7 +3650,27 @@ export class LibraryFilesService {
     ])];
   }
 
-  /** What unmonitored editions and renamed folders left in the artist's folder. */
+  /** Album folders with a registered cover or lyrics, and no music or video any more. */
+  private static albumFoldersWithoutMedia(artistId: string): Map<string, { directory: string; libraryRoot: string }> {
+    const artist = loadArtistMetadataIdentity(artistId);
+    const files = artist ? db.prepare(`
+      SELECT file_path, library_root FROM MetadataFiles
+      WHERE artist_id = @artist AND canonical_release_group_mbid IS NOT NULL
+      UNION ALL SELECT file_path, library_root FROM LyricFiles WHERE artist_id = @artist
+    `).all({ artist: artist.mbid }) as Array<{ file_path: string; library_root: string }> : [];
+    const folders = new Map<string, { directory: string; libraryRoot: string }>();
+    for (const file of files) {
+      const directory = path.dirname(resolveStoredLibraryPath({ filePath: file.file_path, libraryRoot: file.library_root }));
+      folders.set(normalizeResolvedPath(directory), { directory, libraryRoot: file.library_root });
+    }
+    for (const [key, { directory }] of folders) {
+      if (this.directoryHasTrackedMedia(directory) || !fs.existsSync(directory)
+        || fs.readdirSync(directory).some((name) => this.isMediaFile(name))) folders.delete(key);
+    }
+    return folders;
+  }
+
+  /** What unmonitored editions, renamed folders and deleted albums left in the artist's folder. */
   private static pruneArtistLeftovers(artistId: string): { deleted: number; missing: number; errors: number } {
     const total = { deleted: 0, missing: 0, errors: 0 };
     for (const { filePath, libraryRoot } of this.untrackedMediaInUnmonitoredEditionFolders(artistId)) {
@@ -3655,7 +3688,12 @@ export class LibraryFilesService {
       total.missing += wiped.missing;
       total.errors += wiped.errors;
     }
-    return total;
+    const sidecars = this.pruneLeftoversInEditionDirectories(this.albumFoldersWithoutMedia(artistId));
+    return {
+      deleted: total.deleted + sidecars.deleted,
+      missing: total.missing + sidecars.missing,
+      errors: total.errors + sidecars.errors,
+    };
   }
 
   /**

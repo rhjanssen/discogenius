@@ -71,9 +71,6 @@ Manual operator commands (via `POST /api/v1/command`, also surfaced through
 
 | Command | Purpose | Exclusivity |
 | --- | --- | --- |
-| `BulkRefreshArtist` | Refresh metadata for all monitored artists | Type-exclusive |
-| `DownloadMissingForce` | Queue a missing-download pass for monitored media | Type-exclusive |
-| `RescanAllRoots` | Full disk scan for all enabled root folders | Type-exclusive |
 | `CheckHealth` | Runtime/writable-path/tool/backend diagnostics | Globally exclusive |
 | `CompactDatabase` | Rewrites the file without the catalog of artists nobody follows; VACUUM when a quarter of the file is free, or when started by hand | Globally exclusive |
 | `CleanupTempFiles` | Remove orphaned staging files | Globally exclusive |
@@ -160,9 +157,9 @@ each library root (`stereo`, `spatial`, `videos`) live on separate ZFS datasets:
   ReplayGain backfill reads files in place. Neither pass creates temp copies
   under `config/tmp/file-passes`.
 - **Crash safety at boot**: startup recovery resumes active/parked staging
-  workspaces and prunes finished jobs plus unreferenced staging orphans older
-  than 24 hours without prompting. `.discogenius-staging` is ignored by disk
-  scans.
+  workspaces. Housekeeping prunes finished jobs plus unreferenced staging
+  orphans older than 24 hours without prompting. `.discogenius-staging` is
+  ignored by disk scans.
 - `api/src/services/config/naming.ts` — Lidarr-compatible naming renderer.
   Supports Discogenius camelCase tokens plus Lidarr-style aliases (normalized
   space/underscore/dot/dash-insensitive), the `CleanTitle`/`TitleThe`/

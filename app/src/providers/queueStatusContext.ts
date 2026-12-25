@@ -13,7 +13,7 @@ export type QueueStatusContextType = {
   stats: QueueStatsSummary;
   isPaused: boolean;
   downloadsDisabled: boolean;
-  recoveryMessage?: string;
+  waitMessage?: string;
   progressByJobId: Map<number, DownloadProgress>;
   progressByProviderId: Map<string, DownloadProgress>;
   getProgress: (jobId: number) => DownloadProgress | undefined;

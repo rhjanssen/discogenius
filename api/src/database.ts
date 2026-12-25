@@ -537,6 +537,7 @@ const RETIRED_INDEXES = [
   "idx_provider_items_type", "idx_provider_release_members_release", "idx_track_files_path",
   "idx_provider_audio_variants_item", "idx_provider_track_matches_item", "idx_tracks_album_release_mbid",
   "idx_library_releases_library", "idx_acquisition_tracks_plan", "idx_download_queue_album_id",
+  "idx_track_files_canonical_artist",
 ];
 
 /**
@@ -548,6 +549,8 @@ function ensureLibraryLookupIndexes(): void {
   db.exec(RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index};`).join("\n"));
   db.exec("DROP TABLE IF EXISTS MediaCoverProxyCache");
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_track_files_artist_size
+      ON TrackFiles(canonical_artist_mbid, file_type, file_size);
     CREATE INDEX IF NOT EXISTS idx_track_files_videos
       ON TrackFiles(recording_id, id) WHERE file_type = 'video';
     CREATE INDEX IF NOT EXISTS idx_track_files_root_labels
@@ -720,6 +723,15 @@ const DOWNLOAD_QUEUE_CUTOVER_KEY = "download_queue.wait_table_cutover";
  */
 function ensureDownloadQueueSchema(): void {
   createDownloadQueueSchema(db, { ifNotExists: true });
+  // A download of an edition that is no longer chosen can never start.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS trg_library_editions_waiting_download_delete
+    AFTER DELETE ON LibraryEditions
+    BEGIN
+      DELETE FROM DownloadQueue
+      WHERE library_id = OLD.library_id AND edition_id = OLD.edition_id AND command_id IS NULL;
+    END;
+  `);
 
   const alreadyCutOver = db.prepare(`
     SELECT 1 AS present FROM config WHERE key = ?
@@ -967,7 +979,7 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
 
   // Library file indexes
   schemaDb.exec(`CREATE INDEX idx_track_files_needs_rename ON TrackFiles(needs_rename)`);
-  schemaDb.exec(`CREATE INDEX idx_track_files_canonical_artist ON TrackFiles(canonical_artist_mbid)`);
+  schemaDb.exec(`CREATE INDEX idx_track_files_artist_size ON TrackFiles(canonical_artist_mbid, file_type, file_size)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_release_group ON TrackFiles(canonical_release_group_mbid, library_slot)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_canonical_release ON TrackFiles(canonical_release_mbid)`);
   schemaDb.exec(`CREATE INDEX idx_track_files_provider_resource ON TrackFiles(provider, provider_entity_type, provider_id)`);

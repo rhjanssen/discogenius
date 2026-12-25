@@ -1,7 +1,8 @@
 import { isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import {CommandQueueManager, type CommandModel} from "./command-queue-manager.js";
-import { commandExecutors } from "./executors/registry.js";
-import type { CommandHandlerContext } from "./handlers/handler-context.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
+import { commandHandlers } from "./handlers/registry.js";
+import type { CommandHandler, CommandHandlerContext } from "./handlers/handler-context.js";
 import { isInfrastructureRetrySafe } from "./command-liveness-policy.js";
 import { queueNextMonitoringPass } from "./scheduler.js";
 import { normalizeUnclassifiedRemoteError } from "../../utils/remote-operation-error.js";
@@ -43,7 +44,6 @@ export function resolveArtistLabel(job: CommandModel): string {
     const workflow = String(job.payload?.workflow || "").trim();
     switch (workflow) {
         case 'monitoring-intake':
-        case 'full-monitoring':
             return '';
         case 'refresh-scan':
             return '';
@@ -67,7 +67,6 @@ export function formatWorkflowCommandLabel(job: CommandModel, fallback: string):
 
     switch (workflow) {
         case 'monitoring-intake':
-        case 'full-monitoring':
             return `Monitoring ${subject}`;
         case 'refresh-scan':
             return `Refreshing ${subject}`;
@@ -82,18 +81,6 @@ export function formatWorkflowCommandLabel(job: CommandModel, fallback: string):
     }
 }
 
-/**
- * Cooperative yield: hand the single Node event loop back to pending I/O
- * (HTTP requests, SSE, timers) between heavy work units. better-sqlite3 is
- * synchronous, so a long inline batch (e.g. scanning 50 artists) would
- * otherwise monopolize the loop and starve the API. On a worker thread this
- * yields the *worker's* loop (so its own progress emits / cancel checks fire),
- * while the main thread is already free regardless.
- */
-export function yieldToEventLoop(): Promise<void> {
-    return new Promise(resolve => setImmediate(resolve));
-}
-
 /** Build the per-command handler context (progress helpers + cooperative yield). */
 export function buildHandlerContext(): CommandHandlerContext {
     return {
@@ -101,7 +88,7 @@ export function buildHandlerContext(): CommandHandlerContext {
         formatArtistPhaseDescription: (job, phase, fallback) => formatArtistPhaseDescription(job, phase, fallback),
         formatWorkflowCommandLabel: (job, fallback) => formatWorkflowCommandLabel(job, fallback),
         resolveArtistLabel: (job) => resolveArtistLabel(job),
-        yieldToEventLoop: () => yieldToEventLoop(),
+        yieldToEventLoop,
     };
 }
 
@@ -178,9 +165,9 @@ export async function executeCommand(job: CommandModel): Promise<void> {
     console.log(`[Queue] Processing Command #${job.id}: ${job.name}`);
     let handlerError: unknown = null;
     try {
-        const executor = commandExecutors[job.name];
-        if (executor) {
-            await executor.execute(job, buildHandlerContext());
+        const handler = (commandHandlers as Partial<Record<string, CommandHandler>>)[job.name];
+        if (handler) {
+            await handler(job, buildHandlerContext());
         } else {
             console.warn(`CommandExecutor picked up unhandled command: ${job.name}`);
         }

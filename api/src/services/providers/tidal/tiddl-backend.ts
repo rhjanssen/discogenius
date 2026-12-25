@@ -20,8 +20,6 @@ import {
 import { isSpatialAudioQuality } from "../../../utils/spatial-audio.js";
 import { adoptTiddlRefreshedToken, prepareTidalTokenForDownloader } from "./tidal-auth.js";
 
-export { TIDDL_CONFIG_DIR, TIDDL_AUTH_FILE, getTiddlCapabilitySnapshot } from "./tiddl.js";
-
 function stripAnsi(text: string): string {
     return text
         // OSC sequences (Rich emits OSC-8 hyperlinks around file paths),

@@ -20,6 +20,7 @@ import {
 } from "../mediafiles/replaygain-backfill.js";
 import { countPendingLyricsFiles, listPendingLyricsFileIds, lyricsStateKey, reconcileLyricsBatch } from "../mediafiles/lyrics-reconcile.js";
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
+import { freeSpaceShortage } from "../mediafiles/free-space.js";
 import { filePassWorkerCount, PassProgress, runPool } from "../mediafiles/file-pass-pool.js";
 import { hasPendingImportHandoff } from "./import-admission.js";
 
@@ -92,6 +93,7 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   let recompressed = 0;
   let skipped = 0;
   let savedBytes = 0;
+  let shortage: string | null = null;
   const failures: string[] = [];
   const report = () => context.updateCommandDescription({
     progress: progress.percent(),
@@ -102,6 +104,9 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   const convertFile = async (id: number) => {
     await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("Lossless storage pass cancelled");
+    // A snapshot keeps the old file, so a conversion can cost as much room as a download.
+    shortage ??= await freeSpaceShortage();
+    if (shortage) return;
     try {
       const outcome = await convertLibraryLosslessFile(id, meta, { isCancelled: () => cancelled(job) });
       if (outcome.status === "skipped") {
@@ -127,7 +132,8 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
 
   context.updateCommandDescription({
     progress: 100,
-    description: `Converted ${converted} file(s) to FLAC, recompressed ${recompressed} FLAC file(s) at level 8 `
+    description: (shortage ? `Stopped, the next run goes on: ${shortage} ` : "")
+      + `Converted ${converted} file(s) to FLAC, recompressed ${recompressed} FLAC file(s) at level 8 `
       + `(${gib(savedBytes)} saved), ${skipped} left as is, ${failures.length} failed; ${progress.summary()}`
       + (failures.length > 0 ? ` (first: ${failures[0]})` : ""),
   });

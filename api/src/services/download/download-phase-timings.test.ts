@@ -13,7 +13,7 @@ databaseModule.initDatabase();
 const { db } = databaseModule;
 const { DownloadProcessor } = await import("./download-processor.js");
 const { downloadBackendRegistry } = await import("./download-backend.js");
-const { streamingProviderManager } = await import("../../providers/index.js");
+const { streamingProviderManager } = await import("../providers/index.js");
 const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
 const { mapJob } = await import("../commands/command-history.js");
 const organizerModule = await import("../mediafiles/organizer.js");

@@ -14,7 +14,6 @@ import { RefreshVideoService } from "./refresh-video-service.js";
 import { type RefreshOptions, type ArtistRefreshResult } from "./scan-types.js";
 import {
     ALBUM_HARD_REFRESH_DAYS,
-    shouldRefreshAlbum,
     shouldRefreshArtist,
     shouldRefreshVideos,
 } from "../config/refresh-policy.js";
@@ -30,9 +29,10 @@ import {
     type MusicBrainzReleaseGroupForMatching,
     type ProviderReleaseGroupMatch,
 } from "../metadata/provider-release-group-matcher.js";
+import { isByAnotherArtist, MIN_TRACKS_TO_COMPARE_LENGTHS } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "../providers/index.js";
-import type { StreamingProvider, ProviderAlbum, ProviderVideo } from "../providers/streaming-provider.js";
+import type { StreamingProvider, ProviderAlbum, ProviderTrack, ProviderVideo } from "../providers/streaming-provider.js";
 import { ProviderRateLimitError, providerRequestState } from "../providers/provider-request-state.js";
 import { ProviderOfferReleaseLinkService } from "../metadata/provider-offer-release-link-service.js";
 import { isUntrustedTidalCatalogVideoQuality } from "../providers/tidal/tidal-quality.js";
@@ -49,11 +49,11 @@ import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-c
 import { ProviderCatalogRepository } from "../providers/provider-catalog-repository.js";
 import {
     providerAudioVariants,
+    providerCredits,
     providerTrackToTrackMetadataRow,
     RefreshAlbumService,
 } from "./refresh-album-service.js";
 import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
-import { ArtistTopTrackService } from "./artist-top-track-service.js";
 import { parseVideoVariant } from "./video-variant.js";
 import {
     isArtistLibraryMonitored,
@@ -97,7 +97,7 @@ import {
     soundCloudOfferHasDownloadableMatch,
 } from "../providers/soundcloud/soundcloud-downloadability.js";
 import { syncVideoRelationsFromEditionMembership } from "./video-edition-relation-sync.js";
-import { yieldToEventLoop } from "../commands/command-context.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -126,7 +126,7 @@ export {
 /**
  * Albums processed between cooperative yields inside provider matching.
  *
- * MatchArtistProviders lost its lease and poison-failed under load. The
+ * A refresh lost its lease and poison-failed under load. The
  * heartbeat is a timer in the worker entry, so it only misses when the handler
  * holds the event loop — which long synchronous stretches over a large
  * discography do. Yielding periodically is the structural fix; lengthening the
@@ -188,38 +188,6 @@ export class RefreshArtistService {
         return Boolean(row);
     }
 
-    private static getEnabledAudioLibrarySlots(): Array<"stereo" | "spatial"> {
-        const rows = db.prepare(`
-            SELECT quality_profile.allowed_source_formats
-            FROM Libraries library
-            JOIN quality_profiles quality_profile
-              ON quality_profile.id = library.quality_profile_id
-            WHERE library.enabled = 1
-            ORDER BY library.id
-        `).all() as Array<{ allowed_source_formats: string | null }>;
-        let hasStereo = false;
-        let hasSpatial = false;
-        for (const row of rows) {
-            try {
-                const formats = JSON.parse(String(row.allowed_source_formats || "[]"));
-                if (!Array.isArray(formats)) continue;
-                for (const raw of formats) {
-                    const format = String(raw || "").trim().toLowerCase();
-                    if (format === "spatial") hasSpatial = true;
-                    if (format === "lossy" || format === "lossless" || format === "hires-lossless") {
-                        hasStereo = true;
-                    }
-                }
-            } catch {
-                // Ignore malformed quality profile format JSON.
-            }
-        }
-        const slots: Array<"stereo" | "spatial"> = [];
-        if (hasStereo) slots.push("stereo");
-        if (hasSpatial) slots.push("spatial");
-        return slots;
-    }
-
     private static normalizeTimestampMs(raw: string | null | undefined): number | null {
         if (!raw) return null;
         const trimmed = raw.trim();
@@ -229,45 +197,6 @@ export class RefreshArtistService {
             : trimmed;
         const parsed = Date.parse(normalized);
         return Number.isFinite(parsed) ? parsed : null;
-    }
-
-    private static shouldRefreshProviderArtistCatalog(
-        artistMbid: string | null,
-        providerId: string,
-    ): boolean {
-        if (!artistMbid) return true;
-        const row = db.prepare(`
-            SELECT
-                COUNT(DISTINCT release_item.id) AS matched_releases,
-                MIN(COALESCE(release_item.checked_at, release_item.updated_at)) AS oldest_scan,
-                MAX(album.first_release_date) AS latest_release_date
-            FROM Albums album
-            LEFT JOIN AlbumEditions edition
-              ON edition.release_group_id = album.id
-            LEFT JOIN ProviderEditionMatches release_match
-              ON release_match.edition_id = edition.id
-             AND release_match.match_state = 'accepted'
-            LEFT JOIN ProviderItems release_item
-              ON release_item.id = release_match.provider_edition_item_id
-             AND release_item.provider = ?
-             AND release_item.entity_type = 'release'
-            WHERE album.artist_mbid = ?
-        `).get(providerId, artistMbid) as {
-            matched_releases?: number;
-            oldest_scan?: string | null;
-            latest_release_date?: string | null;
-        } | undefined;
-
-        const matchedReleases = Number(row?.matched_releases || 0);
-        const oldestScanMs = this.normalizeTimestampMs(row?.oldest_scan ?? null);
-        if (matchedReleases === 0 || oldestScanMs === null) {
-            return true;
-        }
-
-        return shouldRefreshAlbum({
-            albumReleaseDate: row?.latest_release_date ?? null,
-            lastScanned: new Date(oldestScanMs).toISOString(),
-        });
     }
 
     private static artistAllowsCreditedScope(artistMbid: string): boolean {
@@ -410,7 +339,7 @@ export class RefreshArtistService {
                 created: false,
             });
         });
-        // Covers wait for MatchArtistProviders.precacheArtistMediaCovers().
+        // Covers wait for matchArtistProviders → precacheArtistMediaCovers().
         // Hitting Cover Art Archive here made local-MB RefreshArtist look
         // rate-limited: every scoped album (and every collaborator's albums)
         // paid CAA even though Postgres itself is unthrottled.
@@ -581,22 +510,12 @@ export class RefreshArtistService {
         forceUpdate: boolean,
         reportPhase?: (message: string) => void,
         options?: RefreshOptions,
-        includePrimaryUnmatched = false,
         alreadyMatchedRgMbids?: ReadonlySet<string>,
     ): Promise<{ albums: any[]; matches: Map<string, ProviderReleaseGroupMatch> }> {
         if (!artistMbid || !provider.searchReleaseGroup) {
             return { albums: [], matches: new Map() };
         }
-        const slots = this.getEnabledAudioLibrarySlots();
-        if (slots.length === 0) {
-            return { albums: [], matches: new Map() };
-        }
         const includeCredited = this.artistAllowsCreditedScope(artistMbid);
-        // The page of the artist lists their own albums, but it can be the page of a namesake.
-        const includePrimary = includePrimaryUnmatched || provider.getAlbumsByBarcode !== undefined;
-        if (!includePrimary && !includeCredited) {
-            return { albums: [], matches: new Map() };
-        }
         const filtering = getConfigSection("filtering");
 
         const rawTargets = db.prepare(`
@@ -646,7 +565,6 @@ export class RefreshArtistService {
             FROM Albums rg
             LEFT JOIN ArtistMetadata owner ON owner.mbid = rg.artist_mbid
             WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
-              AND (? = 1 OR rg.artist_mbid != ?)
               AND (
                 ? = 1
                 OR NOT EXISTS (
@@ -679,8 +597,6 @@ export class RefreshArtistService {
             provider.id,
             artistMbid,
             includeCredited ? 1 : 0,
-            artistMbid,
-            includePrimary ? 1 : 0,
             artistMbid,
             forceUpdate ? 1 : 0,
             provider.id,
@@ -721,9 +637,6 @@ export class RefreshArtistService {
         });
         const now = Date.now();
         const mayBeSearched = (target: typeof rawTargets[number]) => {
-            if (!includePrimaryUnmatched && target.artist_mbid === artistMbid) {
-                return false;
-            }
             if (forceUpdate) {
                 return true;
             }
@@ -744,6 +657,7 @@ export class RefreshArtistService {
             servarrMetadata.getCachedReleaseGroupsForArtist(artistMbid)
                 .map((releaseGroup) => [releaseGroup.mbid, releaseGroup] as const),
         );
+        const releaseGroupIds = new Map(wantedTargets.map((target) => [target.mbid, target.id] as const));
         const albumsByProviderId = new Map<string, any>();
         const matches = new Map<string, ProviderReleaseGroupMatch>();
         const yieldSearch = createMatchingYield();
@@ -777,6 +691,10 @@ export class RefreshArtistService {
                 if (!match || match.status === "unmatched" || !matchedMbid || !wanted.has(matchedMbid)) {
                     continue;
                 }
+                const creditedNames = [album.artist_name, ...(album.artists ?? []).map((artist: { name?: string }) => artist.name)];
+                if (match.evidence.upcMatched !== true && !(album.num_tracks >= MIN_TRACKS_TO_COMPARE_LENGTHS) && isByAnotherArtist(db, releaseGroupIds.get(matchedMbid)!, provider.id, creditedNames)) {
+                    continue;
+                }
                 albumsByProviderId.set(providerAlbumId, album);
                 matches.set(providerAlbumId, match);
                 found.add(matchedMbid);
@@ -792,7 +710,11 @@ export class RefreshArtistService {
         if (provider.getAlbumsByBarcode && barcodes.length > 0) {
             reportPhase?.(`${provider.name}: looking up ${barcodes.length} barcodes`);
             try {
-                foundByBarcode = keepMatches(await provider.getAlbumsByBarcode(barcodes), wantedReleaseGroups);
+                const albums = await this.retryOnRateLimit(
+                    () => provider.getAlbumsByBarcode!(barcodes),
+                    { provider, action: "look up barcodes" },
+                );
+                foundByBarcode = keepMatches(albums, wantedReleaseGroups);
             } catch (error) {
                 console.warn(`[RefreshArtistService] ${provider.name} could not look up barcodes for ${artistMbid}:`, error);
             }
@@ -816,38 +738,35 @@ export class RefreshArtistService {
 
             let matchedTarget = false;
             let hadSearchError = false;
-            for (const slot of slots) {
-                try {
-                    const providerAlbums = await this.retryOnRateLimit(
-                        () => provider.searchReleaseGroup!({
-                            artistName: String(target.artist_name || ""),
-                            releaseGroupMbid: target.mbid,
-                            releaseGroupTitle: target.title,
-                            releaseDate: target.first_release_date || null,
-                            slot,
-                            preferredTrackCount: target.preferred_track_count || null,
-                            preferredVolumeCount: target.preferred_volume_count || null,
-                        }),
-                        {
-                            provider,
-                            action: `search canonical collaboration ${target.title} (${slot})`,
-                            options,
-                            maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
-                        },
-                    );
-                    matchedTarget = keepMatches(providerAlbums, [releaseGroup]).size > 0 || matchedTarget;
-                } catch (error) {
-                    if (error instanceof ProviderRateLimitError) {
-                        console.warn(`[RefreshArtistService] Deferring ${provider.name} collaboration searches: ${error.message}`);
-                        return { albums: Array.from(albumsByProviderId.values()), matches };
-                    }
-                    hadSearchError = true;
-                    console.warn(
-                        `[RefreshArtistService] Failed to search ${provider.name} for canonical collaboration ` +
-                        `${target.title} (${target.mbid}):`,
-                        error,
-                    );
+            try {
+                const providerAlbums = await this.retryOnRateLimit(
+                    () => provider.searchReleaseGroup!({
+                        artistName: String(target.artist_name || ""),
+                        releaseGroupMbid: target.mbid,
+                        releaseGroupTitle: target.title,
+                        releaseDate: target.first_release_date || null,
+                        preferredTrackCount: target.preferred_track_count || null,
+                        preferredVolumeCount: target.preferred_volume_count || null,
+                    }),
+                    {
+                        provider,
+                        action: `search canonical collaboration ${target.title}`,
+                        options,
+                        maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
+                    },
+                );
+                matchedTarget = keepMatches(providerAlbums, [releaseGroup]).size > 0;
+            } catch (error) {
+                if (error instanceof ProviderRateLimitError) {
+                    console.warn(`[RefreshArtistService] Deferring ${provider.name} collaboration searches: ${error.message}`);
+                    return { albums: Array.from(albumsByProviderId.values()), matches };
                 }
+                hadSearchError = true;
+                console.warn(
+                    `[RefreshArtistService] Failed to search ${provider.name} for canonical collaboration ` +
+                    `${target.title} (${target.mbid}):`,
+                    error,
+                );
             }
             if (!matchedTarget && !hadSearchError) {
                 await withSqliteWriteGate(() => db.prepare(`
@@ -861,6 +780,28 @@ export class RefreshArtistService {
             albums: Array.from(albumsByProviderId.values()),
             matches,
         };
+    }
+
+    /** Matches of releases that were stored without their artists, so nobody could tell whether they made this album. */
+    private static matchedReleasesWithoutArtist(providerId: string, artistMbid: string | null): string[] {
+        if (!artistMbid || providerId === "soundcloud") return [];
+        return db.prepare(`
+            SELECT DISTINCT item.provider_id
+            FROM Albums rg
+            JOIN AlbumEditions edition ON edition.release_group_id = rg.id
+            JOIN ProviderEditionMatches edition_match
+              ON edition_match.edition_id = edition.id
+             AND edition_match.match_state = 'accepted'
+             AND edition_match.decision_source = 'automatic'
+            JOIN ProviderItems item ON item.id = edition_match.provider_edition_item_id AND item.provider = ?
+            WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL}) AND rg.artist_mbid <> '${VARIOUS_ARTISTS_MBID}'
+              AND NOT EXISTS (
+                SELECT 1 FROM ProviderItemCredits credit
+                WHERE credit.credited_name <> 'Unknown Artist' AND (credit.item_id = item.id OR credit.item_id IN (
+                  SELECT member_item_id FROM ProviderEditionMembers WHERE provider_edition_item_id = item.id
+                ))
+              )
+        `).pluck().all(providerId, artistMbid, 1, artistMbid) as string[];
     }
 
     private static markSoundCloudPlaylistOfferUnavailable(
@@ -1143,7 +1084,6 @@ export class RefreshArtistService {
                     releaseGroupMbid: target.mbid,
                     releaseGroupTitle: target.title,
                     releaseDate: target.first_release_date || null,
-                    slot: "stereo",
                     preferredTrackCount: target.preferred_track_count || preferredTracks.length,
                     primaryType: target.primary_type || null,
                     secondaryTypes,
@@ -1231,6 +1171,10 @@ export class RefreshArtistService {
                 ]);
                 if (variants.length > 0) {
                     normalizedCatalog.replaceAudioVariants(itemId, variants, { provider: providerId });
+                }
+                const credits = providerCredits(album.artists);
+                if (credits) {
+                    normalizedCatalog.replaceArtistCredits(itemId, providerId, credits);
                 }
         }, 50, `provider-album-offers:${providerId}`);
         // Acquire artwork after slot selection in precacheArtistMediaCovers().
@@ -1426,15 +1370,6 @@ export class RefreshArtistService {
         if (artistMbid !== VARIOUS_ARTISTS_MBID) await refreshArtistBiography(artistId, options);
         await yieldToEventLoop();
 
-        // The RefreshArtist command path defers matching to a standalone
-        // MatchArtistProviders command (it enqueues one with the returned
-        // context). Direct callers (scheduler, bulk RefreshMetadata) keep the
-        // inline match so their single-job behaviour is unchanged.
-        if (options.deferProviderMatching !== true) {
-            await this.matchArtistProviders(artistId, artistMbid, options, shouldHydrateCatalog);
-            await withSqliteWriteGate(() => this.markArtistRefreshComplete(artistId), "refresh-artist:complete");
-        }
-
         console.log(`[RefreshArtistService] refreshArtist complete for ${artistId}`);
         return {
             artistMbid,
@@ -1446,9 +1381,7 @@ export class RefreshArtistService {
 
     /**
      * Commit the durable refresh watermark only after the provider-matching
-     * phase succeeds. Deferred command workflows call this from
-     * MatchArtistProviders; direct callers call it immediately after their
-     * inline match.
+     * phase succeeds.
      */
     static markArtistRefreshComplete(artistId: string): void {
         const metadataId = resolveArtistMetadataId(artistId);
@@ -1459,13 +1392,8 @@ export class RefreshArtistService {
     /**
      * Provider matching for an artist: resolve the provider's artist id, refresh
      * its music videos, pull its release offers, match each to a MusicBrainz
-     * release group, persist the offers, and select provider slots.
-     *
-     * Extracted verbatim from refreshArtist as the seam for a standalone
-     * MatchArtistProviders command that runs AFTER metadata refresh (keeps
-     * import-list/availability work separate from metadata refresh). Behaviour-
-     * preserving: same order, same writes, same logs. When the catalog was not
-     * (re)hydrated this just rebuilds slot selections from stored offers; when no
+     * release group, persist the offers, and select provider slots. Runs after
+     * the metadata refresh. When the catalog was not (re)hydrated this just rebuilds slot selections from stored offers; when no
      * providers are connected it is a no-op (a successful refresh still stamps
      * last_scanned after this method returns).
      */
@@ -1522,7 +1450,6 @@ export class RefreshArtistService {
                 }
                 await this.refreshProviderVideos(videoCatalogProviders, artistId, artistMbid, options);
             }
-            await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
             await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
             await this.precacheArtistMediaCovers(artistId, artistMbid);
             return;
@@ -1533,7 +1460,6 @@ export class RefreshArtistService {
                 `[RefreshArtistService] Skipping provider catalog hydration for ${artistId} ` +
                 `(no providers connected)`,
             );
-            await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
             await this.precacheArtistMediaCovers(artistId, artistMbid);
             return;
         }
@@ -1550,8 +1476,15 @@ export class RefreshArtistService {
                 ) AS duration,
                 member.position AS track_number,
                 member.medium_position AS volume_number,
+                release_item.upc,
                 track_item.updated_at AS updated_at,
-                track_item.availability
+                track_item.availability,
+                EXISTS (
+                  SELECT 1 FROM ProviderItems video_item
+                  WHERE video_item.provider = track_item.provider
+                    AND video_item.entity_type = 'video'
+                    AND video_item.provider_id = track_item.provider_id
+                ) AS is_music_video
             FROM ProviderItems release_item
             JOIN ProviderEditionMembers member
               ON member.provider_edition_item_id = release_item.id
@@ -1597,8 +1530,10 @@ export class RefreshArtistService {
                         duration: number | null;
                         track_number: number | null;
                         volume_number: number | null;
+                        upc: string | null;
                         updated_at: string | null;
                         availability: string;
+                        is_music_video: number;
                     }>;
                     if (materialized.length === 0) {
                         continue;
@@ -1609,10 +1544,17 @@ export class RefreshArtistService {
                     const isStale = materialized.some((row) => {
                         // It may play by now: a new album lists its tracks before the release day.
                         if (row.availability === "unavailable") return true;
+                        // YouTube Music named the video of a song as the song until 2.45.1.
+                        if (row.is_music_video) return true;
                         const updatedMs = this.normalizeTimestampMs(row.updated_at);
                         return updatedMs !== null && nowMs - updatedMs >= tracklistTtlMs;
                     });
                     if (isStale) {
+                        continue;
+                    }
+                    // Deezer names the barcode with the tracks, not in an artist's list of albums.
+                    album.upc ??= materialized[0].upc;
+                    if (!album.upc && provider.getAlbumsByBarcode) {
                         continue;
                     }
                     if (!Number.isFinite(numTracks) || numTracks <= 0) {
@@ -1656,7 +1598,7 @@ export class RefreshArtistService {
                 if (missingAlbums.length > 0) {
                     console.log(`[RefreshArtistService] Fetching tracklists for ${missingAlbums.length} albums from ${provider.name}...`);
                     reportPhase(`${provider.name}: fetching tracklists`);
-                    let bulkTracks: Map<string, any> | null = null;
+                    let bulkTracks: Map<string, ProviderTrack[]> | null = null;
                     if (provider.getAlbumTracksBulk) {
                         try {
                             bulkTracks = await this.retryOnRateLimit(
@@ -1684,6 +1626,7 @@ export class RefreshArtistService {
                                         );
                                     album._provider_tracks = rawTracks.map((t: any) => slotTrack(t));
                                     album._provider_raw_tracks = rawTracks;
+                                    album.upc ??= rawTracks[0]?.album?.upc;
                                 } catch (error) {
                                     console.warn(`[RefreshArtistService] Failed to fetch tracks for album ${album.provider_id}:`, error);
                                     album._provider_tracks = [];
@@ -1790,17 +1733,10 @@ export class RefreshArtistService {
             const providerArtistIds = isVariousArtists
                 ? []
                 : await resolveProviderArtistIds(provider, artistId, artistMbid);
-            const shouldFetchOwnCatalog =
-                providerArtistIds.length > 0 && (
-                    options.forceUpdate === true ||
-                    this.shouldRefreshProviderArtistCatalog(artistMbid, provider.id)
-                );
 
             let ownAlbums: any[] = [];
             let ownReleaseGroupMatches = new Map<string, ProviderReleaseGroupMatch>();
-            if (providerArtistIds.length > 0 && !shouldFetchOwnCatalog) {
-                console.log(`[RefreshArtistService] Skipping ${provider.name} album catalog listing for ${artistId} (fresh)`);
-            } else if (shouldFetchOwnCatalog) {
+            if (providerArtistIds.length > 0) {
                 try {
                     const providerAlbums: ProviderAlbum[] = [];
                     const seenProviderAlbumIds = new Set<string>();
@@ -1845,14 +1781,8 @@ export class RefreshArtistService {
                 options.forceUpdate === true,
                 reportPhase,
                 options,
-                isVariousArtists || (providerArtistIds.length > 0 && !shouldFetchOwnCatalog),
                 alreadyMatchedRgMbids,
             );
-            if (providerArtistIds.length === 0 && collaborationOffers.albums.length === 0) {
-                console.log(`[RefreshArtistService] Skipping catalog hydration on ${provider.name} for ${artistId} (no provider artist match)`);
-                return;
-            }
-
             if (collaborationOffers.albums.length > 0) {
                 const ownAlbumIds = new Set(ownAlbums.map((album) => String(album.provider_id)));
                 const newCollaborationAlbums = collaborationOffers.albums
@@ -1865,6 +1795,23 @@ export class RefreshArtistService {
                         console.warn(`[RefreshArtistService] Failed to ingest collaboration albums on ${provider.name} for ${artistId}:`, error);
                     }
                 }
+            }
+
+            for (const providerAlbumId of this.matchedReleasesWithoutArtist(provider.id, artistMbid)) {
+                try {
+                    const album = await this.retryOnRateLimit(
+                        () => provider.getAlbum(providerAlbumId),
+                        { provider, action: `look up who made album ${providerAlbumId}`, options },
+                    );
+                    await ingestProviderAlbums([{ ...providerAlbumToOfferRow(album, artistId), provider: provider.id }], new Map());
+                } catch (error) {
+                    console.warn(`[RefreshArtistService] Failed to look up who made ${provider.name} album ${providerAlbumId}:`, error);
+                }
+            }
+
+            if (providerArtistIds.length === 0 && collaborationOffers.albums.length === 0) {
+                console.log(`[RefreshArtistService] Skipping catalog hydration on ${provider.name} for ${artistId} (no provider artist match)`);
+                return;
             }
 
             if (shouldRefreshArtistVideos && providerArtistIds.length > 0 && !isCoreVideoCatalogProvider(provider.id)) {
@@ -1978,7 +1925,6 @@ export class RefreshArtistService {
 
         await this.replayStaleTrackMatches(artistMbid);
 
-        await ArtistTopTrackService.rebuildForArtist(artistId, artistMbid, "refresh-artist:top-tracks");
         await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
         await this.precacheArtistMediaCovers(artistId, artistMbid);
     }
@@ -2230,7 +2176,7 @@ export class RefreshArtistService {
     }
 
     /**
-     * Warm artist/album/video covers during MatchArtistProviders so page visits
+     * Warm artist/album/video covers during provider matching so page visits
      * serve config/media-cover cache. resolve*Artwork is idempotent when bytes
      * already exist; only missing (or preference-stale) entities hit the network.
      */

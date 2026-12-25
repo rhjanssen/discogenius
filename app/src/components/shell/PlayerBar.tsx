@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Link, Text, ToggleButton, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Dismiss20Regular, MusicNote224Regular, NavigationPlay20Filled, NavigationPlay20Regular, TextQuote20Filled, TextQuote20Regular, bundleIcon } from "@fluentui/react-icons";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { AudioPlayer } from "@/components/ui/AudioPlayer";
 import { LyricsPanel, UpNextPanel } from "./PlayerPanels";
+import { playerHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
 import { breakpointMedia } from "@/hooks/useBreakpoint";
+import { useHeightVariable } from "@/hooks/useHeightVariable";
 import { forcedColorsMedia } from "@/theme/materials";
 import { ChromeBackdrop } from "@/ultrablur/ChromeBackdrop";
 import { materialTokens } from "@/theme/theme";
+import { api } from "@/services/api";
 import type { TrackListItem } from "@/types/track-list";
 import { navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
@@ -27,17 +31,16 @@ const useStyles = makeStyles({
     gridTemplateAreas: '"panel panel" "track actions" "controls controls"',
     alignItems: "center",
     columnGap: tokens.spacingHorizontalM,
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
+    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
     paddingBottom: `max(${tokens.spacingVerticalS}, env(safe-area-inset-bottom))`,
     [breakpointMedia.medium]: {
-      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr) auto",
+      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr) minmax(max-content, 1fr)",
       gridTemplateAreas: '"panel panel panel" "track controls actions"',
-      paddingLeft: tokens.spacingHorizontalXXL,
-      paddingRight: tokens.spacingHorizontalXXL,
     },
   },
   backdrop: {
-    borderTop: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
+    // Beside the navigation pane the content draws the edge (Layout).
+    [breakpointMedia.compactOnly]: { borderTop: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}` },
     [forcedColorsMedia]: { backgroundColor: "Canvas", borderTop: "1px solid CanvasText" },
   },
   track: {
@@ -53,6 +56,7 @@ const useStyles = makeStyles({
     flexShrink: 0,
     borderRadius: tokens.borderRadiusMedium,
     objectFit: "cover",
+    [breakpointMedia.medium]: { width: "56px", height: "56px" },
   },
   coverFallback: {
     display: "flex",
@@ -71,7 +75,7 @@ const useStyles = makeStyles({
   },
   artist: { color: tokens.colorNeutralForeground2, maxWidth: "100%" },
   controls: { gridArea: "controls", minWidth: 0 },
-  actions: { gridArea: "actions", display: "flex", alignItems: "center", gap: tokens.spacingHorizontalXS },
+  actions: { gridArea: "actions", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: tokens.spacingHorizontalXS },
   panel: {
     gridArea: "panel",
     maxHeight: "min(50vh, 420px)",
@@ -99,12 +103,20 @@ export interface PlayerBarProps {
 
 export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevious, onNext, onEnded, onPlaybackError, onClose }: PlayerBarProps) {
   const styles = useStyles();
+  const rootRef = useHeightVariable(playerHeightCssVariable);
   const navigate = useNavigate();
   const { setPlayingArtwork } = useUltraBlurContext();
   const [panel, setPanel] = useState<"lyrics" | "next" | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const seekRef = useRef<((seconds: number) => void) | null>(null);
   const togglePanel = (name: "lyrics" | "next") => setPanel((open) => (open === name ? null : name));
+  const { data: waveform } = useQuery({
+    queryKey: ["trackFileWaveform", fileId],
+    queryFn: ({ signal }) => api.getFileWaveform(fileId!, signal),
+    enabled: fileId !== undefined,
+    staleTime: Infinity,
+    retry: false,
+  });
   const albumId = track.album_id ?? track.album?.id ?? null;
   const albumTitle = track.album?.title ?? track.album_title ?? "";
   const coverUrl = mediaCoverSrc({ cover: track.cover_url ?? track.album_cover ?? track.album?.cover_id });
@@ -137,7 +149,7 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
   }, [onNext, onPrevious]);
 
   return (
-    <section className={styles.root} aria-label="Player">
+    <section ref={rootRef} className={styles.root} aria-label="Player">
       <ChromeBackdrop className={styles.backdrop} />
       {panel ? (
         <div className={styles.panel}>
@@ -164,6 +176,7 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
           src={src}
           hlsSrc={hlsSrc}
           knownDuration={track.duration}
+          waveform={waveform?.levels}
           skip={{ onPrevious, onNext }}
           onEnded={onEnded}
           onPlaybackError={onPlaybackError}

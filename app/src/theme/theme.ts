@@ -1,5 +1,6 @@
 import { createLightTheme, createDarkTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
+import { getBrandTokensFromPalette, hex_to_LCH, LCH_to_hex } from "@/theme/fluentThemeDesigner";
 import { hexToRgb, rgba } from "@/ultrablur/color";
 
 export const discogeniusLogoColor = {
@@ -378,6 +379,16 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         ...states,
         colorBrandForeground1: brand[130],
         colorBrandForeground2: brand[140],
+        // WinUI's dark accent fill: light, with black text. Fluent web keeps it
+        // dark (brand[70]), which disappears into an UltraBlur wash of the same hue.
+        colorBrandBackground: brand[120],
+        colorBrandBackgroundHover: brand[130],
+        colorBrandBackgroundPressed: brand[110],
+        colorBrandBackgroundSelected: brand[110],
+        colorNeutralForegroundOnBrand: "#000000",
+        colorCompoundBrandBackground: brand[120],
+        colorCompoundBrandBackgroundHover: brand[130],
+        colorCompoundBrandBackgroundPressed: brand[110],
         colorNeutralForeground3: "#C5C5C5",
         // Fluent web makes nested surfaces darker, which reads as black holes on
         // UltraBlur. WinUI makes them lighter: its card and subtle fills.
@@ -386,6 +397,21 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         colorNeutralBackground6: rgba("#FFFFFF", 0.12),
         colorNeutralBackgroundDisabled: rgba("#FFFFFF", 0.04),
     };
+}
+
+const VIVID_LIGHTNESS = 50;
+const VIVID_CHROMA = 60;
+
+/**
+ * The accent ramp of an artwork colour. A shadow or a highlight of a colour has
+ * little chroma left, which makes every step of its ramp grey: it is taken back
+ * to mid lightness first, with the chroma it would have there.
+ */
+export function getArtworkBrand(hex: string): BrandVariants {
+    const [lightness, chroma, hue] = hex_to_LCH(hex);
+    const room = Math.max(1, Math.min(lightness, 100 - lightness));
+    const vivid = Math.max(chroma, Math.min(VIVID_CHROMA, chroma * Math.max(1, VIVID_LIGHTNESS / room)));
+    return getBrandTokensFromPalette(LCH_to_hex([VIVID_LIGHTNESS, vivid, hue]));
 }
 
 /** The accent colours a user can choose from: those of the logo. */

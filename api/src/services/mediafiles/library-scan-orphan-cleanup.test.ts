@@ -98,6 +98,8 @@ test("a scan names a file without tags after its file name, says what it cannot 
   fs.writeFileSync(empty, "");
   const yesterday = new Date(Date.now() - 86_400_000);
   fs.utimesSync(empty, yesterday, yesterday);
+  db.prepare(`INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, file_size)
+    VALUES (?, 'Rattler.flac', ?, '11 - Rattler.flac', 'flac', 0)`).run(empty, root);
   const beingWritten = path.join(folder, "12 - Arriving.flac");
   fs.writeFileSync(beingWritten, "");
   const musicPath = Config.getMusicPath;
@@ -612,7 +614,7 @@ test("orphan removal invalidates the cached album download status (provider-link
   markedByEarlierScan();
 
   // Prime the album-stats cache: one of two tracks present.
-  const primed = downloadState.getAlbumDownloadStats("release-group-1");
+  const primed = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(primed.downloadedTracks, 1);
 
   await DiskScanService.scan({
@@ -626,7 +628,7 @@ test("orphan removal invalidates the cached album download status (provider-link
 
   // Without invalidation this returns the stale cached "1"; the fix must flip it
   // to 0 with NO manual invalidateAllDownloadState() call.
-  const afterScan = downloadState.getAlbumDownloadStats("release-group-1");
+  const afterScan = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(afterScan.downloadedTracks, 0);
 });
 
@@ -636,7 +638,7 @@ test("orphan removal invalidates status for a provider-free canonical-only row",
   insertMissingTrackFile("track-1", "recording-1", "track-one.flac", null);
   markedByEarlierScan();
 
-  const primed = downloadState.getAlbumDownloadStats("release-group-1");
+  const primed = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(primed.downloadedTracks, 1);
 
   await DiskScanService.scan({
@@ -647,7 +649,7 @@ test("orphan removal invalidates status for a provider-free canonical-only row",
 
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, 0);
 
-  const afterScan = downloadState.getAlbumDownloadStats("release-group-1");
+  const afterScan = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(afterScan.downloadedTracks, 0);
 });
 

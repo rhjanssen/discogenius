@@ -112,12 +112,6 @@ export function catalogVideoDisplayTitle(title: string | null | undefined): stri
   return cleaned || raw;
 }
 
-export function isMarketingVideoParenthetical(text: string): boolean {
-  return /\b(official(?:\s+music)?\s*video|music\s*video|lyric(?:s)?(?:\s+video)?|audio|visuali[sz]er)\b/i.test(
-    String(text || ""),
-  );
-}
-
 export function extractVideoParentheticals(title: string): string[] {
   return [...String(title || "").matchAll(/\(([^)]+)\)|\[([^\]]+)\]/g)]
     .map((match) => String(match[1] || match[2] || "").trim())

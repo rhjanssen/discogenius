@@ -290,7 +290,6 @@ export class YouTubeMusicProvider implements StreamingProvider {
   }
 
   async searchReleaseGroup(query: ProviderReleaseGroupSearch): Promise<ProviderAlbum[]> {
-    if (query.slot !== "stereo") return [];
     const results = await this.catalog.search(`${query.artistName} ${query.releaseGroupTitle}`.trim(), {
       limit: 25,
       types: ["albums"],

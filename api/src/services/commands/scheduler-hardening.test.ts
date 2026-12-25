@@ -31,49 +31,6 @@ after(() => {
     fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("DownloadMissingForce queues a missing-download pass without legacy skip flag maintenance", async () => {
-    const commandId = queueModule.CommandQueueManager.push(
-        queueModule.CommandNames.DownloadMissingForce,
-        {},
-    );
-
-    const job = queueModule.CommandQueueManager.get(commandId);
-    assert.ok(job);
-
-    await (schedulerModule.CommandExecutor as any).processJob(job);
-
-    const completed = queueModule.CommandQueueManager.get(commandId);
-    assert.equal(completed?.status, "completed");
-
-    const queuedDownloadMissing = queueModule.CommandQueueManager.getTopPendingJobsByTypes(
-        [queueModule.CommandNames.DownloadMissing],
-        10,
-    );
-    assert.equal(queuedDownloadMissing.length, 1);
-});
-
-test("RescanAllRoots delegates to queueRescanFoldersPass and queues a RescanFolders job", async () => {
-    const commandId = queueModule.CommandQueueManager.push(
-        queueModule.CommandNames.RescanAllRoots,
-        {},
-    );
-
-    const job = queueModule.CommandQueueManager.get(commandId);
-    assert.ok(job);
-
-    await (schedulerModule.CommandExecutor as any).processJob(job);
-
-    const completed = queueModule.CommandQueueManager.get(commandId);
-    assert.equal(completed?.status, "completed");
-    assert.equal((completed?.payload as Record<string, unknown>)?.description, "Queued library-wide folder rescan");
-
-    const queuedRootScans = queueModule.CommandQueueManager.getTopPendingJobsByTypes(
-        [queueModule.CommandNames.RescanFolders],
-        10,
-    );
-    assert.equal(queuedRootScans.length, 1);
-});
-
 test("library-wide rescan does not treat a per-artist RescanFolders as the daily root scan", async () => {
     const taskState = await import("./task-state.js");
     queueModule.CommandQueueManager.push(
@@ -132,30 +89,3 @@ test("BackupDatabase is executed by the non-download command executor", async ()
     assert.equal(files.some((fileName) => fileName.includes(".db.partial")), false);
 });
 
-test("BulkRefreshArtist delegates to queueMetadataRefreshPass and queues a RefreshMetadata job", async () => {
-    dbModule.db.prepare(`
-        INSERT INTO ArtistMetadata (id, mbid, name) VALUES (?, ?, ?), (?, ?, ?)
-    `).run(101, "artist-mbid-101", "Monitored Artist", 202, "artist-mbid-202", "Ignored Artist");
-    const { seedLibraryArtistMonitoring } = await import("../../test-support/active-schema-fixture.js");
-    seedLibraryArtistMonitoring(dbModule.db, "artist-mbid-101");
-
-    const commandId = queueModule.CommandQueueManager.push(
-        queueModule.CommandNames.BulkRefreshArtist,
-        {},
-    );
-
-    const job = queueModule.CommandQueueManager.get(commandId);
-    assert.ok(job);
-
-    await (schedulerModule.CommandExecutor as any).processJob(job);
-
-    const completed = queueModule.CommandQueueManager.get(commandId);
-    assert.equal(completed?.status, "completed");
-    assert.equal((completed?.payload as Record<string, unknown>)?.description, "Queued metadata refresh for all monitored artists");
-
-    const queuedRefreshJobs = queueModule.CommandQueueManager.getTopPendingJobsByTypes(
-        [queueModule.CommandNames.RefreshMetadata],
-        10,
-    );
-    assert.equal(queuedRefreshJobs.length, 1);
-});

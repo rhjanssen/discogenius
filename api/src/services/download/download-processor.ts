@@ -27,6 +27,7 @@ import {
     listStrandedImportHandoffs,
     type ImportPendingHandoff,
 } from "../commands/import-admission.js";
+import { freeSpaceShortage } from "../mediafiles/free-space.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { getConfigSection, Config } from '../config/config.js';
 import { downloadEvents } from './download-events.js';
@@ -475,6 +476,7 @@ const MAX_RETRY_ATTEMPTS = readIntEnv('DISCOGENIUS_DOWNLOAD_MAX_RETRY_ATTEMPTS',
 const BUSY_LOG_THROTTLE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_BUSY_LOG_THROTTLE_MS', 30_000, 0);
 const MAX_CONCURRENT_IMPORTS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_IMPORTS', 2, 1);
 const MAX_CONCURRENT_DOWNLOADS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS', 3, 1);
+const FREE_SPACE_RECHECK_MS = 60_000;
 const MAX_PENDING_IMPORTS = readIntEnv('DISCOGENIUS_MAX_PENDING_IMPORTS', 12, 1);
 const DOWNLOAD_LEASE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_LEASE_MS', 90_000, 1_000);
 /** How long shutdown waits for running imports to finish. A killed import is
@@ -773,6 +775,7 @@ const PROGRESS_WRITE_INTERVAL_MS = 1_000;
 
 export class DownloadProcessor {
     private isPaused: boolean = process.env.DISCOGENIUS_START_PAUSED === '1';
+    private spaceShortage: string | null = null;
     private stopHeartbeat?: () => Promise<void>;
     private lastBusyLogAt: number = 0;
     private queueEventsSubscribed: boolean = false;
@@ -848,11 +851,12 @@ export class DownloadProcessor {
               AND name IN (${DOWNLOAD_COMMAND_NAMES.map(() => '?').join(',')})
               AND julianday(retry_after) > julianday('now')
         `).get(...DOWNLOAD_COMMAND_NAMES) as { delay: number | null };
-        if (next.delay == null) return;
+        const delay = Math.min(next.delay ?? Infinity, this.spaceShortage ? FREE_SPACE_RECHECK_MS : Infinity);
+        if (delay === Infinity) return;
         this.retryWakeTimer = setTimeout(() => {
             this.retryWakeTimer = undefined;
             this.scheduleNext();
-        }, Math.min(2_147_483_647, Math.max(1, Math.ceil(next.delay))));
+        }, Math.min(2_147_483_647, Math.max(1, Math.ceil(delay))));
         this.retryWakeTimer.unref();
     }
 
@@ -1969,19 +1973,6 @@ export class DownloadProcessor {
         this.startHeartbeatLoop();
         this.startImportAdmissionWatchdog();
 
-        // Clean up finished/aged staging orphans across library staging roots
-        // and the fallback download directory after recovery has claimed active
-        // jobs. Orphans older than 24 h are removed without asking.
-        try {
-            const { pruneOrphanDownloadFolders } = await import('../commands/runtime-maintenance.js');
-            const pruned = pruneOrphanDownloadFolders({ orphanMaxAgeMs: 24 * 60 * 60 * 1000 });
-            if (pruned > 0) {
-                console.log(`[DOWNLOAD-PROCESSOR] Boot staging cleanup removed ${pruned} orphaned folder(s)`);
-            }
-        } catch (error) {
-            console.warn('[DOWNLOAD-PROCESSOR] Boot staging cleanup failed:', error);
-        }
-
         // Initialize download backends with current settings
         try {
             await streamingProviderManager.syncProviderCredentials();
@@ -2110,6 +2101,11 @@ export class DownloadProcessor {
 
         if (importHandoffs.length >= MAX_PENDING_IMPORTS) return;
         if (this.admissionVerificationRunning) return;
+
+        const shortage = await freeSpaceShortage();
+        if (shortage && !this.spaceShortage) console.warn(`[DOWNLOAD-PROCESSOR] Downloads wait for disk space: ${shortage}`);
+        this.spaceShortage = shortage;
+        if (shortage || await this.stopAdmissionIfHalted()) return;
 
         while (this.activeDownloads.size < MAX_CONCURRENT_DOWNLOADS) {
             const fullProviders = new Set(providersNeedingReauth().map((provider) => provider.toLowerCase()));
@@ -3213,6 +3209,11 @@ export class DownloadProcessor {
             offers.length,
         );
 
+        const finishedOffers = this.keepFinishedTracks(downloadPath, new Set(offers.map((offer) => offer.providerTrackId)));
+        for (const offer of offers) {
+            const trackIndex = finishedOffers.has(offer.providerTrackId) ? resolveDownloadTrackOfferIndex(tracks, offer) : -1;
+            if (trackIndex >= 0) tracks[trackIndex] = { ...tracks[trackIndex], status: "completed" };
+        }
         const unavailableOffers = new Map<string, string>();
         const failedOffers = new Map<string, string>();
         let firstFailedError: unknown = null;
@@ -3278,6 +3279,7 @@ export class DownloadProcessor {
                     subphaseTick: true,
                     tracks,
                 });
+                if (finishedOffers.has(offers[index].providerTrackId)) continue;
                 let offer = { ...offers[index] };
                 const tried = new Set<string>();
                 const ranked = listRankedTrackOffers({
@@ -3360,7 +3362,7 @@ export class DownloadProcessor {
                 }
 
                 let offer = { ...offers[offerIndex] };
-                if (unavailableOffers.has(offer.providerTrackId) || failedOffers.has(offer.providerTrackId)) {
+                if ([finishedOffers, unavailableOffers, failedOffers].some((offersDone) => offersDone.has(offer.providerTrackId))) {
                     continue;
                 }
                 const primaryOfferProvider = offer.provider || defaultProvider;
@@ -3673,6 +3675,18 @@ export class DownloadProcessor {
         }
     }
 
+    /** What an interrupted run finished. The rest goes: a half track, or one that has another source by now. */
+    private keepFinishedTracks(albumDownloadPath: string, wanted: ReadonlySet<string>): Set<string> {
+        const finished = new Set<string>();
+        for (const entry of fs.readdirSync(albumDownloadPath, { withFileTypes: true })) {
+            const { name, ext } = path.parse(entry.name);
+            if (entry.isFile() && !this.isAudioExtension(ext)) continue;
+            if (entry.isFile() && wanted.has(name)) finished.add(name);
+            else fs.rmSync(path.join(albumDownloadPath, entry.name), { recursive: true, force: true });
+        }
+        return finished;
+    }
+
     private flattenTrackOfferWorkspace(
         trackDownloadPath: string,
         albumDownloadPath: string,
@@ -3853,6 +3867,7 @@ export class DownloadProcessor {
         activeDownloadIds: number[];
         activeImports: number;
         activeImportIds: number[];
+        waitMessage?: string;
     } {
         // currentJobId/currentProviderId/currentType describe the first active
         // download slot for backward-compatible status display; use
@@ -3868,11 +3883,12 @@ export class DownloadProcessor {
             activeDownloadIds: Array.from(this.activeDownloads.keys()),
             activeImports: this.activeImports.size,
             activeImportIds: Array.from(this.activeImports.keys()),
+            ...(this.spaceShortage ? { waitMessage: `Downloads wait for disk space. ${this.spaceShortage}` } : {}),
         };
     }
 }
 
-type DownloadProcessorStatus = ReturnType<DownloadProcessor['getStatus']> & { recoveryMessage?: string };
+type DownloadProcessorStatus = ReturnType<DownloadProcessor['getStatus']>;
 
 type DownloadWorkerRequestKind = 'initialize' | 'processQueue' | 'pause' | 'suspend' | 'resume' | 'cancelJob';
 
@@ -4107,7 +4123,7 @@ export class DownloadProcessorWorkerProxy {
     getStatus(): DownloadProcessorStatus {
         return {
             ...this.status,
-            ...(this.recoveryReason ? { recoveryMessage: 'Downloads are restarting. Queued items will resume automatically.' } : {}),
+            ...(this.recoveryReason ? { waitMessage: 'Downloads are restarting. Queued items will resume automatically.' } : {}),
             activeDownloadIds: [...this.status.activeDownloadIds],
             activeImportIds: [...this.status.activeImportIds],
         };

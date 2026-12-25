@@ -507,7 +507,7 @@ const QueueList = () => {
     const {
         getProgress,
         progressByJobId,
-        recoveryMessage,
+        waitMessage,
         retryItem,
         deleteItem,
         reorderItems,
@@ -1095,7 +1095,7 @@ const QueueList = () => {
 
     return (
         <div className={styles.tabSection}>
-            {recoveryMessage && <MessageBar intent="warning"><MessageBarBody>{recoveryMessage}</MessageBarBody></MessageBar>}
+            {waitMessage && <MessageBar intent="warning"><MessageBarBody>{waitMessage}</MessageBarBody></MessageBar>}
             {hasQueueRows ? (
                 <section className={styles.queueSection} aria-label="Download queue">
                     {isSelectionMode && hasPendingReorderUi ? (

@@ -44,7 +44,7 @@ import videosRouter from "./routes/v1/video.js";
 import { closeAppLogging, initAppLogging } from "./services/config/app-logger.js";
 import { getConfigSection, CONFIG_DIR, REPO_ROOT } from "./services/config/config.js";
 import { downloadProcessor } from "./services/download/download-processor.js";
-import { queueRescanAllRoots, queueUpdateLibraryMetadata, startMonitoring } from "./services/commands/scheduler.js";
+import { queueRescanFoldersPass, queueUpdateLibraryMetadata, startMonitoring } from "./services/commands/scheduler.js";
 import {
   startRuntimeDiagnostics,
   trackRuntimeRequest,
@@ -424,7 +424,7 @@ const server = app.listen(port, () => {
         try {
           await CommandExecutor.start();
           if (startedFromBackup()) {
-            await withSqliteWriteGate(() => queueRescanAllRoots({ trigger: CommandTrigger.Scheduled }), "server:startup");
+            await withSqliteWriteGate(() => queueRescanFoldersPass({ trigger: CommandTrigger.Scheduled, addNewArtists: true, filter: "none" }), "server:startup");
           }
           if (ArtistTopTrackService.countMissingMonitoredArtists() > 0) {
             await withSqliteWriteGate(() => queueUpdateLibraryMetadata({ trigger: CommandTrigger.Scheduled }), "server:startup");

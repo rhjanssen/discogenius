@@ -2,6 +2,7 @@ import { retrySqliteBusyAsync, withSqliteWriteGate } from "../../database.js";
 import { RefreshArtistService } from "./refresh-artist-service.js";
 import { DiskScanService, type ScanResult } from "../mediafiles/library-scan.js";
 import { PhaseTimer, type PhaseTimings } from "../commands/phase-timer.js";
+import { UnmappedFilesService } from "../mediafiles/unmapped-files.js";
 import { parseScanFileFilter } from "../mediafiles/scan-file-filter.js";
 import { CurationService } from "./curation-service.js";
 import { DownloadMissingService, type DownloadMissingResult } from "./download-missing-service.js";
@@ -68,7 +69,6 @@ export class ArtistPipelineService {
             hydrateAlbumTracks: options.hydrateAlbumTracks ?? (phases.curate || phases.backfillMetadata || phases.queueDownloads),
             forceUpdate: options.forceUpdate ?? false,
             trigger: options.trigger,
-            deferProviderMatching: true,
             progress: (event) => {
                 if (event.kind === "status") {
                     options.onProgress?.(10, event.message || "refreshing metadata");
@@ -191,7 +191,6 @@ export class ArtistPipelineService {
             monitoringCycle: options.monitoringCycle,
             trigger: options.trigger ?? CommandTrigger.Unspecified,
             priority: options.priority ?? 0,
-            handledInline: true,
         });
 
         // ---------------------------------------------------------------------
@@ -216,6 +215,7 @@ export class ArtistPipelineService {
                 },
             }));
             timer.merge(scanResult.phaseTimings);
+            await timer.time("recheckUnmappedMs", () => new UnmappedFilesService().recheckExistingUnmappedFiles({ artistIds: [artistId] }));
 
             if (!options.skipMetadataBackfill) {
                 options.onProgress?.(72, "backfilling metadata files");

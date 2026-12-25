@@ -113,13 +113,6 @@ function libraryIdForRoot(root: string): number | null {
   return owners.length === 1 ? owners[0].id : null;
 }
 
-function trackedAudioInDirectory(directory: string): number {
-  const prefix = `${directory}${directory.endsWith("/") || directory.endsWith("\\") ? "" : path.sep}`;
-  const escaped = prefix.replace(/[\\%_]/g, "\\$&");
-  const row = db.prepare("SELECT COUNT(*) AS n FROM TrackFiles WHERE file_path LIKE ? ESCAPE '\\'").get(`${escaped}%`) as { n: number };
-  return Number(row.n || 0);
-}
-
 function sidecarFileIdentity(file: string): string {
   const stat = fs.lstatSync(file, { bigint: true });
   if (!stat.isFile()) throw new Error(`Sidecar changed to a non-file: ${file}`);
@@ -825,14 +818,15 @@ export class RenameTrackFileService {
 
           const audioProof = tableName === "TrackFiles" && dbConflict && fsConflict
             ? await proveAudioDuplicate(decoded.id, dbConflict.id, resolvedFilePath, expectedPath) : null;
-          const sourceDirTrackCount = tableName === "TrackFiles" ? 1 : trackedAudioInDirectory(path.dirname(row.file_path));
+          const staysWithAudio = tableName !== "TrackFiles"
+            && LibraryFilesService.directoryHasTrackedMedia(path.dirname(row.file_path), true);
           const bytesMatch = tableName !== "TrackFiles" && fsConflict
             ? await sidecarContentsMatch(resolvedFilePath, expectedPath)
             : false;
           // A cover left in an empty edition folder is the same bytes as the
           // cover already beside the audio, even when the row still names the
           // old edition. Different lyric text is not deleted here.
-          const identicalLeftover = tableName !== "TrackFiles" && fsConflict && sourceDirTrackCount === 0 && bytesMatch;
+          const identicalLeftover = tableName !== "TrackFiles" && fsConflict && !staysWithAudio && bytesMatch;
           if (audioProof || (duplicateOfSameScope && fsConflict && bytesMatch) || identicalLeftover) {
             pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, null);
             const stagedPath = await FileMutationJournal.move(pendingIntent);
@@ -899,7 +893,7 @@ export class RenameTrackFileService {
           // audio, park it beside the kept lyric under a numbered name so the
           // rename can finish without dropping either transcription.
           if (tableName === "LyricFiles" && duplicateOfSameScope && fsConflict
-            && !bytesMatch && sourceDirTrackCount === 0) {
+            && !bytesMatch && !staysWithAudio) {
             const extensionWithDot = path.extname(expectedPath);
             const stem = expectedPath.slice(0, -extensionWithDot.length);
             let alternate = "";
@@ -950,7 +944,7 @@ export class RenameTrackFileService {
           // Audio that would overwrite a different file stays a conflict.
           // A sidecar that still sits with its audio is left there. Moving it
           // would strip the cover or lyrics from the folder the tracks use.
-          if (tableName !== "TrackFiles" && sourceDirTrackCount > 0) {
+          if (staysWithAudio) {
             dbUpdates.push({
               sql: `UPDATE ${tableName} SET expected_path = ?, needs_rename = 0 WHERE ${idCol} = ?`,
               args: [row.file_path, decoded.id],

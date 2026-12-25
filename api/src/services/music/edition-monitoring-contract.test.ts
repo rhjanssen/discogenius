@@ -31,7 +31,6 @@ const { ProviderReleaseIngestionService } = await import("../providers/provider-
 const { AcquisitionPlanningService } = await import("./acquisition-planning-service.js");
 const { AlbumCommandService } = await import("./album-command-service.js");
 const { DownloadMissingService } = await import("./download-missing-service.js");
-const { DownloadWaitQueue } = await import("../download/download-wait-queue.js");
 const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryReleaseSelectionService } = await import("./library-release-selection-service.js");
 
@@ -550,17 +549,6 @@ test("re-running Download Missing after a re-plan keeps one queue row per editio
     currentPlanIds,
     "waiting rows follow the current plan",
   );
-
-  // Legacy duplicates (rows queued before this fix) collapse to one per edition.
-  const oldDeluxe = before.find((row) => !rows.some((r) => r.id === row.id)) ?? before[0];
-  db.prepare(`
-    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, plan_id, provider, provider_id, slot, payload, queue_order)
-    SELECT 'legacy-dup', media_kind, command_name, plan_id, provider, provider_id, slot, payload, queue_order + 1000
-    FROM DownloadQueue WHERE id = ?
-  `).run(oldDeluxe.id);
-  assert.equal(DownloadWaitQueue.dedupeUnclaimedAlbums({ dryRun: true }), 1);
-  assert.equal(DownloadWaitQueue.dedupeUnclaimedAlbums(), 1);
-  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM DownloadQueue`).get() as { n: number }).n, 2);
 });
 
 test("switching a plan beneath one of several editions leaves the others alone", () => {
@@ -627,6 +615,48 @@ test("removing one edition keeps the others; removing the Primary promotes deter
     true,
     "the remaining edition is promoted rather than left with no Primary",
   );
+});
+
+test("an edition that leaves the library takes its waiting download along, and only that one", async () => {
+  seedCatalog();
+  ingestProviders();
+  planEverything();
+  db.prepare("DELETE FROM DownloadQueue").run();
+  const service = new LibraryReleaseSelectionService(db);
+  service.selectRelease({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID });
+  service.selectRelease({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: STANDARD_EDITION_ID, mode: "additive" });
+  await DownloadMissingService.queueMonitoredItems();
+  const waiting = () => db.prepare("SELECT edition_id FROM DownloadQueue ORDER BY edition_id").pluck().all();
+  assert.deepEqual(waiting(), [STANDARD_EDITION_ID, DELUXE_EDITION_ID]);
+
+  service.removeEdition({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID });
+  assert.deepEqual(waiting(), [STANDARD_EDITION_ID]);
+});
+
+test("the most played missing album waits first, and one that just came out goes before all", async () => {
+  seedCatalog();
+  ingestProviders();
+  planEverything();
+  const service = new LibraryReleaseSelectionService(db);
+  service.selectRelease({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID });
+  service.selectRelease({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: STANDARD_EDITION_ID, mode: "additive" });
+  db.exec(`
+    INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title, primary_type, first_release_date, popularity)
+    VALUES (2, 'e1000000-0000-4000-8000-0000000000a2', 1, '${ARTIST_MBID}', 'Other', 'Album', '2010-01-01', 500);
+    UPDATE Albums SET first_release_date = '2019-06-14', popularity = 10 WHERE id = 1;
+    UPDATE AlbumEditions SET release_group_id = 2, release_group_mbid = 'e1000000-0000-4000-8000-0000000000a2' WHERE id = ${DELUXE_EDITION_ID};
+    INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (${LIBRARY_ID}, 2, 'auto', 1);
+  `);
+  const waiting = () => db.prepare("SELECT edition_id FROM DownloadQueue ORDER BY queue_order").pluck().all();
+
+  db.prepare("DELETE FROM DownloadQueue").run();
+  await DownloadMissingService.queueMonitoredItems();
+  assert.deepEqual(waiting(), [DELUXE_EDITION_ID, STANDARD_EDITION_ID]);
+
+  db.prepare("DELETE FROM DownloadQueue WHERE edition_id = ?").run(STANDARD_EDITION_ID);
+  db.prepare("UPDATE Albums SET first_release_date = date('now', '-3 days') WHERE id = 1").run();
+  await DownloadMissingService.queueMonitoredItems();
+  assert.deepEqual(waiting(), [STANDARD_EDITION_ID, DELUXE_EDITION_ID]);
 });
 
 test("removing the last edition unmonitors the album but keeps its plans and files", () => {

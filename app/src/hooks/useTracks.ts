@@ -28,7 +28,7 @@ type UseTracksOptions = {
   enabled?: boolean;
 };
 
-const TRACKS_PAGE_SIZE = 50;
+const TRACKS_PAGE_SIZE = 30;
 const TRACKS_GLOBAL_EVENTS = [
   "artist.scanned",
   "artist.refresh.complete",

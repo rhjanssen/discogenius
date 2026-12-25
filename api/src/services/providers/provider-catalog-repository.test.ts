@@ -209,3 +209,24 @@ test("variants missing from a refresh are retired without deleting their provena
     ]);
   });
 });
+
+test("the same facts a second time write nothing, and a changed fact writes only that", async () => {
+  await fixture((db, repository) => {
+    const album = repository.upsertItem({ provider: "tidal", entityType: "release", providerId: "album" });
+    const track = repository.upsertItem({ provider: "tidal", entityType: "track", providerId: "song" });
+    const artist = repository.upsertItem({ provider: "tidal", entityType: "artist", providerId: "singer" });
+    const store = (title: string) => {
+      const before = db.prepare("SELECT total_changes()").pluck().get() as number;
+      repository.replaceReleaseMembers(album, [{ memberItemId: track, mediumPosition: 1, position: 1, number: "1", contextualTitle: title }]);
+      repository.replaceCredits(track, [{ artistItemId: artist, ordinal: 0, creditedName: "Singer", normalizedRole: "primary" }]);
+      const ids = repository.replaceAudioVariants(track, [{ variantKey: "LOSSLESS", qualityClass: "lossless", availability: "available" }]);
+      return { ids, written: (db.prepare("SELECT total_changes()").pluck().get() as number) - before };
+    };
+
+    const first = store("Song");
+    assert.equal(first.written, 3);
+    assert.deepEqual(store("Song"), { ids: first.ids, written: 0 });
+    assert.deepEqual(store("Song (live)"), { ids: first.ids, written: 1 });
+    assert.equal(db.prepare("SELECT contextual_title FROM ProviderEditionMembers").pluck().get(), "Song (live)");
+  });
+});

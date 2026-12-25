@@ -93,6 +93,22 @@ test("Deezer follows artist-album and album-track pagination", async () => {
   assert.ok(tracks.every((item) => item.album.providerId === "658386461"));
 });
 
+test("Deezer looks albums up by barcode, and does not believe another album than the one asked for", async () => {
+  const answers: Record<string, unknown> = {
+    "/album/upc:012345678905": { ...album, upc: "12345678905" },
+    "/album/upc:602445489220": { ...album, id: 186830, upc: "803680452929" },
+    "/album/upc:886448084877": { error: { type: "DataException", message: "no data", code: 800 } },
+  };
+  const provider = new DeezerProvider(async (input: string) => ({
+    ok: true, status: 200, json: async () => answers[decodeURIComponent(new URL(input).pathname)],
+  }));
+  const albums = await provider.getAlbumsByBarcode(["886448084877", "602445489220", "012345678905"]);
+  assert.deepEqual(albums.map(({ providerId }) => providerId), ["658386461"]);
+
+  const busy = new DeezerProvider(async () => ({ ok: false, status: 503, json: async () => ({}) }));
+  await assert.rejects(busy.getAlbumsByBarcode(["012345678905"]));
+});
+
 test("Deezer exposes public preview, artwork and URL round trips", async () => {
   const provider = new DeezerProvider(fixtureFetch);
   assert.deepEqual(await provider.getPlaybackInfo("3103033041"), {
@@ -170,7 +186,6 @@ test("Streamrip arguments select resource, output root and account quality witho
     providerId: "658386461",
     downloadPath: path.join(tempDir, "job"),
     quality: "LOSSLESS",
-    slot: "stereo",
   });
   assert.ok(args.includes("--no-progress"));
   assert.ok(args.includes("--no-db"));
@@ -196,7 +211,6 @@ test("Deezer Streamrip Settings ceiling wins over a lossless catalog tag", () =>
     providerId: "3103033041",
     downloadPath: path.join(tempDir, "ceiling-job"),
     quality: "LOSSLESS",
-    slot: "stereo",
   });
   // Tests default Settings to max, so a LOSSLESS offer still requests FLAC.
   assert.equal(args[args.indexOf("--quality") + 1], "2");
@@ -393,21 +407,29 @@ const NON_STREAMABLE_TRACEBACK = `
 ╰──────────────────────────────────────────────────────────────────────────────╯
 NonStreamableError: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.`;
 
-test("a traceback's source excerpt does not make Deezer unavailability look transient", async () => {
+const REGION_BLOCK_TRACEBACK = `
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ ❱ 187 │   │   │   raise NonStreamableError(                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+NonStreamableError: The requested track is not available. This may be due to your country/location.`;
+
+test("a single track that Deezer refuses ends as unavailable, whatever the reason", async () => {
   assert.deepEqual(
     classifyStreamripOutput(NON_STREAMABLE_TRACEBACK).map((error) => error.kind),
     ["quality"],
   );
   saveDeezerCredentials({ arl: "h".repeat(192) });
-  const backend = new StreamripDeezerBackend(deezerRunner(1, NON_STREAMABLE_TRACEBACK, { count: 0 }));
-  const error = await backend.download({
-    provider: "deezer",
-    entityType: "track",
-    providerId: "41462",
-    downloadPath: path.join(tempDir, "non-streamable"),
-  }, { onProgress: () => undefined }).then(() => null, (failure: unknown) => failure);
-  assert.ok(error instanceof ProviderUnavailableError, String(error));
-  assert.equal(error.entityType, "track");
+  for (const outputTail of [NON_STREAMABLE_TRACEBACK, REGION_BLOCK_TRACEBACK]) {
+    const backend = new StreamripDeezerBackend(deezerRunner(1, outputTail, { count: 0 }));
+    const error = await backend.download({
+      provider: "deezer",
+      entityType: "track",
+      providerId: "41462",
+      downloadPath: path.join(tempDir, "non-streamable"),
+    }, { onProgress: () => undefined }).then(() => null, (failure: unknown) => failure);
+    assert.ok(error instanceof ProviderUnavailableError, String(error));
+    assert.equal(error.entityType, "track");
+  }
 });
 
 test("a crash after a file was written still fails the track", async () => {

@@ -4,7 +4,6 @@ import { withSqliteWriteGate } from "../database.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { UnmappedFilesService } from "../services/mediafiles/unmapped-files.js";
-import { moveToUnmapped } from "../services/mediafiles/duplicate-track-files.js";
 import {
     getEnumValue,
     getObjectBody,
@@ -145,24 +144,6 @@ router.post("/canonical-import", async (req, res) => {
     }
 });
 
-router.post("/canonical/acoustid", async (req, res) => {
-    try {
-        const body = getObjectBody(req.body);
-        rejectUnknownKeys(body, ["unmappedFileId"]);
-        const result = await unmappedFilesService.identifyFileByAcoustId(
-            getRequiredInteger(body, "unmappedFileId"),
-        );
-        res.json(result);
-    } catch (error: any) {
-        if (isRequestValidationError(error)) {
-            return res.status(400).json({ error: error.message });
-        }
-        const message = error?.message || "AcoustID identification failed";
-        const status = /not found|missing from disk/i.test(message) ? 404 : 422;
-        res.status(status).json({ error: message });
-    }
-});
-
 router.post("/canonical-video-import", async (req, res) => {
     try {
         const body = getObjectBody(req.body);
@@ -253,25 +234,9 @@ router.post("/:id/action", async (req, res) => {
 router.post("/identify", async (req, res) => {
     try {
         const body = getObjectBody(req.body);
-        const entityType = typeof body.entityType === "string" ? body.entityType : undefined;
-
-        if (entityType === "video") {
-            return res.status(410).json({
-                error: "Provider-keyed video identification was removed; select a canonical MusicBrainz Recording",
-            });
-        }
-
         const fileIds = getRequiredIntegerArray(body, "fileIds");
-        // The identity of a release group is a MusicBrainz release-group MBID.
-        // `tidalAlbumId` is retained only as a backwards-compatible alias for
-        // older clients; identification is catalog-only and never provider-keyed.
-        const releaseGroupMbid = getRequiredIdentifier(
-            { value: body.releaseGroupMbid ?? body.albumId ?? body.tidalAlbumId },
-            "value",
-        );
-
-        const result = await unmappedFilesService.identifyAgainstAlbum(fileIds, releaseGroupMbid);
-        res.json({ success: true, ...result });
+        const releaseMbid = getRequiredIdentifier(body, "releaseMbid");
+        res.json({ mappedTracks: await unmappedFilesService.mapFilesToEdition(fileIds, releaseMbid) });
     } catch (error: any) {
         if (isRequestValidationError(error)) {
             return res.status(400).json({ error: error.message });
@@ -307,33 +272,6 @@ router.post("/auto-import", async (req, res) => {
         console.error("[Unmapped API] Error auto-importing files:", error);
         res.status(500).json({ error: error.message || "Failed to auto-import files" });
     }
-});
-
-/**
- * POST /api/unmapped/unlink
- * Release linked track files back to unmapped so they can be re-matched. Only
- * the database link changes; the files stay where they are (reversible).
- */
-router.post("/unlink", async (req, res) => {
-    try {
-        const body = getObjectBody(req.body);
-        const ids = getRequiredIntegerArray(body, "trackFileIds");
-        const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : "Unlinked for re-matching";
-        const unlinked = await withSqliteWriteGate(() => ids.filter((id) => moveToUnmapped(id, reason)), "route:unmapped");
-        res.json({ unlinked });
-    } catch (error: any) {
-        res.status(400).json({ error: error.message || "Failed to unlink track files" });
-    }
-});
-
-/**
- * POST /api/unmapped/bulk-map
- * Provider-keyed bulk mapping was retired in favor of typed canonical imports.
- */
-router.post("/bulk-map", (_req, res) => {
-    res.status(410).json({
-        error: "Provider-keyed manual import was removed; use canonical MusicBrainz import",
-    });
 });
 
 router.post("/delete/preview", (req, res) => {

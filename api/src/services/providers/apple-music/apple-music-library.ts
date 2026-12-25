@@ -6,7 +6,8 @@ import type {
   ProviderTrack,
 } from "../streaming-provider.js";
 import { summarizeFavorites } from "../favorites-summary.js";
-import { appleMusicApiRequest, storefrontFor, type AppleMusicApiOptions } from "./apple-music-api.js";
+import { ProviderRateLimitError } from "../provider-request-state.js";
+import { appleMusicApiAllPages, appleMusicApiRequest, storefrontFor, type AppleMusicApiOptions } from "./apple-music-api.js";
 import { mapAppleArtist, mapAppleTrack, renderAppleArtwork } from "./apple-music-catalog.js";
 
 interface AppleResource<A = Record<string, unknown>> {
@@ -17,43 +18,10 @@ interface AppleResource<A = Record<string, unknown>> {
   relationships?: Record<string, { data?: AppleResource[] }>;
 }
 
-interface AppleDataResponse<A = Record<string, unknown>> {
-  data?: AppleResource<A>[];
-  next?: string;
-}
-
 interface AppleArtwork {
   url?: string;
   width?: number;
   height?: number;
-}
-
-function nextEndpoint(next: string | undefined): string | null {
-  const value = String(next || "").trim();
-  if (!value) {
-    return null;
-  }
-  if (value.startsWith("http") || value.startsWith("/")) {
-    return value;
-  }
-  return `/${value.replace(/^\/+/, "")}`;
-}
-
-async function fetchAllPages<A>(
-  firstEndpoint: string,
-  options: AppleMusicApiOptions,
-  maxPages = 20,
-): Promise<AppleResource<A>[]> {
-  const rows: AppleResource<A>[] = [];
-  let endpoint: string | null = firstEndpoint;
-  let pages = 0;
-  while (endpoint && pages < maxPages) {
-    const response = await appleMusicApiRequest<AppleDataResponse<A>>(endpoint, options);
-    rows.push(...(response.data ?? []));
-    endpoint = nextEndpoint(response.next);
-    pages += 1;
-  }
-  return rows;
 }
 
 function resourceCatalogRelationship(resource: AppleResource): AppleResource | null {
@@ -248,7 +216,7 @@ export async function getAppleImportSources(options: AppleMusicApiOptions = {}):
   ];
 
   try {
-    const playlists = await fetchAllPages<Record<string, unknown>>("/v1/me/library/playlists?limit=100", options, 10);
+    const playlists = await appleMusicApiAllPages<AppleResource>("/v1/me/library/playlists?limit=100", options);
     if (playlists.length > 0) {
       sources.push({
         category: "playlist",
@@ -259,6 +227,7 @@ export async function getAppleImportSources(options: AppleMusicApiOptions = {}):
       });
     }
   } catch (error) {
+    if (error instanceof ProviderRateLimitError) throw error;
     console.warn("[AppleMusicProvider] Failed to list library playlists for import:", error);
   }
 
@@ -281,6 +250,7 @@ export async function getAppleImportSources(options: AppleMusicApiOptions = {}):
       });
     }
   } catch (error) {
+    if (error instanceof ProviderRateLimitError) throw error;
     console.warn("[AppleMusicProvider] Failed to list Apple Music recommendations for import:", error);
   }
 
@@ -292,7 +262,7 @@ export async function getAppleArtistsForImportSource(
   options: AppleMusicApiOptions = {},
 ): Promise<ProviderArtist[]> {
   if (selection.category === "library-artists") {
-    const artists = await fetchAllPages<Record<string, unknown>>("/v1/me/library/artists?limit=100&include=catalog", options);
+    const artists = await appleMusicApiAllPages<AppleResource>("/v1/me/library/artists?limit=100&include=catalog", options);
     return uniqueArtists(artists.map(mapLibraryArtist));
   }
 
@@ -316,5 +286,5 @@ export async function getAppleTracksForImportSource(
   } else {
     throw new Error(`Apple Music does not support import source: ${selection.category}`);
   }
-  return (await fetchAllPages<Record<string, unknown>>(endpoint, options)).map(mapListTrack);
+  return (await appleMusicApiAllPages<AppleResource>(endpoint, options)).map(mapListTrack);
 }

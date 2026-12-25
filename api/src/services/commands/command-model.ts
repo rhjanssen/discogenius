@@ -6,8 +6,6 @@
 import { CommandNames, type CommandName } from "./command-names.js";
 import type {
     ApplyCurationCommand,
-    ReplanAcquisitionCommand,
-    BulkRefreshArtistCommand,
     CheckHealthCommand,
     BackupDatabaseCommand,
     CheckUpgradesCommand,
@@ -19,7 +17,6 @@ import type {
     CurateArtistCommand,
     DownloadAlbumCommand,
     DownloadMissingCommand,
-    DownloadMissingForceCommand,
     DownloadTrackCommand,
     DownloadVideoCommand,
     HousekeepingCommand,
@@ -29,14 +26,11 @@ import type {
     ImportProviderArtistsCommand,
     ImportUnmappedFilesCommand,
     LibraryBulkActionCommand,
-    MatchArtistProvidersCommand,
     MoveArtistCommand,
-    RefreshAlbumCommand,
     RefreshArtistCommand,
     RefreshMetadataCommand,
     RenameArtistCommand,
     RenameFilesCommand,
-    RescanAllRootsCommand,
     RescanFoldersCommand,
     RetagArtistCommand,
     RetagFilesCommand,
@@ -53,11 +47,8 @@ export type CommandStatus = 'queued' | 'started' | 'completed' | 'failed' | 'can
 
 export interface CommandBodyMap {
     [CommandNames.RefreshArtist]: RefreshArtistCommand;
-    [CommandNames.MatchArtistProviders]: MatchArtistProvidersCommand;
-    [CommandNames.RefreshAlbum]: RefreshAlbumCommand;
     [CommandNames.RefreshMetadata]: RefreshMetadataCommand;
     [CommandNames.ApplyCuration]: ApplyCurationCommand;
-    [CommandNames.ReplanAcquisition]: ReplanAcquisitionCommand;
     [CommandNames.DownloadMissing]: DownloadMissingCommand;
     [CommandNames.CheckUpgrades]: CheckUpgradesCommand;
     [CommandNames.Housekeeping]: HousekeepingCommand;
@@ -75,9 +66,6 @@ export interface CommandBodyMap {
     [CommandNames.RenameArtist]: RenameArtistCommand;
     [CommandNames.RetagFiles]: RetagFilesCommand;
     [CommandNames.RetagArtist]: RetagArtistCommand;
-    [CommandNames.BulkRefreshArtist]: BulkRefreshArtistCommand;
-    [CommandNames.DownloadMissingForce]: DownloadMissingForceCommand;
-    [CommandNames.RescanAllRoots]: RescanAllRootsCommand;
     [CommandNames.CheckHealth]: CheckHealthCommand;
     [CommandNames.CompactDatabase]: CompactDatabaseCommand;
     [CommandNames.SendWeeklySummary]: SendWeeklySummaryCommand;

@@ -425,17 +425,10 @@ test("artist page top tracks prefer the selected plan provider over a newer alte
   assert.equal(topTracks[0].preview_provider_track_id, "provider-track-1");
 });
 
-test("artist top tracks prefer the default provider popularity and fall back to another provider", async () => {
+test("popular tracks go by the popularity of the track list", async () => {
   const { artistId } = seedCanonicalArtistPage();
   const { db } = dbModule;
-
-  db.prepare("UPDATE Recordings SET popularity = 99 WHERE id = 301").run();
-  db.prepare("UPDATE ProviderItems SET popularity = 5 WHERE provider = 'tidal' AND provider_id = 'provider-track-1'").run();
-  db.prepare(`
-    INSERT INTO ProviderItems (
-      provider, entity_type, provider_id, title, popularity
-    ) VALUES ('apple-music', 'track', 'apple-track-1', 'Canonical Track', 90)
-  `).run();
+  db.prepare("UPDATE Recordings SET popularity = 30 WHERE id = 301").run();
   db.prepare(`
     INSERT INTO Recordings (
       id, foreign_recording_id, mbid, artist_mbid, title, length_ms, popularity, is_video, metadata_status
@@ -447,84 +440,13 @@ test("artist top tracks prefer the default provider popularity and fall back to 
       medium_position, position, number, title, length_ms
     ) VALUES (402, 'track-mbid-2', 'recording-mbid-2', 'track-mbid-2', 'release-mbid-1', 'recording-mbid-2', 1, 2, '2', 'Provider Favorite', 190000)
   `).run();
-  db.prepare(`
-    INSERT INTO ProviderItems (
-      provider, entity_type, provider_id, title, popularity
-    ) VALUES ('tidal', 'track', 'provider-track-2', 'Provider Favorite', 80)
-  `).run();
+  db.prepare("UPDATE TrackLibraryIndex SET popularity = 80 WHERE track_id = 402").run();
 
-  // Provider popularity is only visible through an accepted typed track match.
-  // Link the extra tidal offer to Provider Favorite (recording 302) via the
-  // existing tidal release, and give the apple offer its own accepted chain to
-  // Canonical Track (recording 301) so the cross-provider fallback can resolve.
-  const linkProviderTrack = (
-    providerTrackProviderId: string,
-    provider: string,
-    releaseProviderId: string,
-    editionId: number,
-    canonicalTrackId: number,
-    canonicalRecordingId: number,
-    position: number,
-  ) => {
-    const providerTrack = db.prepare(
-      "SELECT id FROM ProviderItems WHERE provider = ? AND entity_type = 'track' AND provider_id = ?",
-    ).get(provider, providerTrackProviderId) as { id: number };
-    let providerRelease = db.prepare(
-      "SELECT id FROM ProviderItems WHERE provider = ? AND entity_type = 'release' AND provider_id = ?",
-    ).get(provider, releaseProviderId) as { id: number } | undefined;
-    if (!providerRelease) {
-      providerRelease = db.prepare(`
-        INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
-        VALUES (?, 'release', ?, 'Canonical Album') RETURNING id
-      `).get(provider, releaseProviderId) as { id: number };
-    }
-    let releaseMatch = db.prepare(
-      "SELECT id FROM ProviderEditionMatches WHERE provider_edition_item_id = ? AND edition_id = ?",
-    ).get(providerRelease.id, editionId) as { id: number } | undefined;
-    if (!releaseMatch) {
-      releaseMatch = db.prepare(`
-        INSERT INTO ProviderEditionMatches (
-          provider_edition_item_id, edition_id, relation, match_state,
-          decision_source, confidence, method, matcher_version
-        ) VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', 1) RETURNING id
-      `).get(providerRelease.id, editionId) as { id: number };
-    }
-    const member = db.prepare(`
-      INSERT INTO ProviderEditionMembers (
-        provider_edition_item_id, member_item_id, medium_position, position
-      ) VALUES (?, ?, 1, ?) RETURNING id
-    `).get(providerRelease.id, providerTrack.id, position) as { id: number };
-    db.prepare(`
-      INSERT INTO ProviderTrackMatches (
-        provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id,
-        recording_id, match_state, decision_source, confidence, method, matcher_version
-      ) VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', 1)
-    `).run(providerTrack.id, member.id, releaseMatch.id, canonicalTrackId, canonicalRecordingId);
-  };
-  linkProviderTrack("provider-track-2", "tidal", "provider-album-1", 201, 402, 302, 2);
-  linkProviderTrack("apple-track-1", "apple-music", "apple-album-1", 201, 401, 301, 1);
-
-  const loadTopTracks = async () => {
-    const page = await readArtistPage(artistId, {
-      includeReleaseGroups: false,
-      includeTracks: true,
-      includeVideos: false,
-    });
-    return (page?.rows || [])
-      .flatMap((row: any) => row.modules || [])
-      .find((module: any) => module.title === "Top Tracks")?.items || [];
-  };
-
-  const defaultProviderTracks = await loadTopTracks();
-  assert.equal(defaultProviderTracks[0].title, "Provider Favorite");
-  assert.equal(defaultProviderTracks[0].popularity, 80);
-  assert.equal(defaultProviderTracks.find((track: any) => track.title === "Canonical Track")?.popularity, 5);
-
-  db.prepare("UPDATE ProviderItems SET popularity = NULL WHERE provider = 'tidal' AND provider_id = 'provider-track-1'").run();
-  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, "artist-mbid-1", "test:top-tracks");
-  const fallbackProviderTracks = await loadTopTracks();
-  assert.equal(fallbackProviderTracks[0].title, "Canonical Track");
-  assert.equal(fallbackProviderTracks[0].popularity, 90);
+  const page = await readArtistPage(artistId, { includeReleaseGroups: false, includeTracks: true, includeVideos: false });
+  const tracks = (page?.rows || [])
+    .flatMap((row: any) => row.modules || [])
+    .find((module: any) => module.title === "Top Tracks")?.items || [];
+  assert.deepEqual(tracks.map((track: any) => [track.title, track.popularity]), [["Provider Favorite", 80], ["Canonical Track", 30]]);
 });
 
 test("artist top-track projection returns the indexed top 100 recordings", async () => {
@@ -797,14 +719,14 @@ test("artist activity tracks canonical queued work and ignores provider catalog 
   );
 });
 
-test("artist activity keeps Refresh & Scan busy through provider matching and its disk scan", () => {
+test("artist activity keeps Refresh & Scan busy through the refresh and its disk scan", () => {
   const { artistId } = seedCanonicalArtistPage();
   const { db } = dbModule;
 
   db.prepare(`
     INSERT INTO commands (name, ref_id, payload, status)
     VALUES
-      ('MatchArtistProviders', ?, '{"workflow":"refresh-scan"}', 'started'),
+      ('RefreshArtist', ?, '{"workflow":"refresh-scan"}', 'started'),
       ('RescanFolders', ?, '{"artistIds":["artist-mbid-1"],"workflow":"refresh-scan"}', 'queued')
   `).run(artistId, artistId);
 
@@ -815,9 +737,9 @@ test("artist activity keeps Refresh & Scan busy through provider matching and it
   assert.deepEqual(
     activity.jobs
       .map((job) => job.type)
-      .filter((type) => type === "MatchArtistProviders" || type === "RescanFolders")
+      .filter((type) => type === "RefreshArtist" || type === "RescanFolders")
       .sort(),
-    ["MatchArtistProviders", "RescanFolders"],
+    ["RefreshArtist", "RescanFolders"],
   );
 });
 

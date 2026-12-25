@@ -353,7 +353,6 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
     const [isLoadingTracks, setIsLoadingTracks] = useState(false);
     const [selectedFiles, setSelectedFiles] = useState<Record<number, boolean>>({});
     const [mappedTracks, setMappedTracks] = useState<Record<number, string>>({});
-    const [decisionRejections, setDecisionRejections] = useState<string[]>([]);
 
     const handleSelectMatch = useCallback(async (result: any, releaseMbidOverride?: string) => {
         setSelectedMatch(result);
@@ -361,7 +360,6 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
         if (isVideoImport) {
             if (!initialFile) return;
             setMappedTracks({ [initialFile.id]: getResultId(result) });
-            setDecisionRejections([]);
             return;
         }
 
@@ -415,23 +413,13 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
                 return;
             }
 
-            const response = await api.identifyUnmappedFiles(
+            const { mappedTracks: found } = await api.identifyUnmappedFiles(
                 targetFiles.map((file) => file.id),
                 activeReleaseMbid
-            ) as any;
-
-            const idByMbid = new Map<string, string>(
-                tracks.map((track: any) => [String(track.mbid), String(track.id)] as [string, string]),
             );
-            const canonicalMappings: Record<number, string> = {};
-            for (const [fileId, trackMbid] of Object.entries(
-                response?.success && response.mappedTracks ? response.mappedTracks : {},
-            )) {
-                const trackId = idByMbid.get(String(trackMbid));
-                if (trackId) canonicalMappings[Number(fileId)] = trackId;
-            }
-            setMappedTracks(canonicalMappings);
-            setDecisionRejections(Array.isArray(response?.rejections) ? response.rejections : []);
+            setMappedTracks(Object.fromEntries(
+                Object.entries(found).map(([fileId, trackId]) => [Number(fileId), String(trackId)]),
+            ));
         } catch (error: any) {
             toast({ title: 'Failed to fetch or map tracks', description: error.message, variant: 'destructive' });
         } finally {
@@ -473,7 +461,6 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
         setSelectedReleaseId(null);
         setHasSearched(false);
         setMappedTracks({});
-        setDecisionRejections([]);
         setSelectedFiles(initialSelected);
 
         if (initialMatch) {
@@ -738,21 +725,11 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
                                             setSelectedMatch(null);
                                             setAlbumTracks([]);
                                             setMappedTracks({});
-                                            setDecisionRejections([]);
                                         }}
                                     >
                                         Change match
                                     </Button>
                                 </div>
-                                {decisionRejections.length > 0 ? (
-                                    <div className={styles.localFilePanel}>
-                                        <Text weight="semibold">Automatic import rejected</Text>
-                                        <Text size={200} className={styles.secondaryText}>
-                                            {decisionRejections.join(' ')}
-                                        </Text>
-                                    </div>
-                                ) : null}
-
                                  <div className={styles.destinationPanel}>
                                      <div className={styles.destinationField}>
                                          <Label htmlFor="manual-import-library" weight="semibold" size="small">Library</Label>

@@ -32,7 +32,7 @@ test("a long root scan schedules its next pass from completion and survives hist
     const snapshot = scheduler.getScheduledTaskSnapshots().find(row => row.key === "root-scan")!;
     assert.equal(snapshot.lastQueuedAt, old, "queue time keeps its original meaning");
     assert.equal(Date.parse(snapshot.nextRunAt!), Date.parse(completed.replace(" ", "T") + "Z") + 24 * 60 * 60 * 1000);
-    queue.CommandQueueManager.cleanCommands("RescanFolders");
+    queue.CommandQueueManager.clearFinishedByTypes(["RescanFolders"]);
     await scheduler.pollScheduledTasks();
     assert.equal(queue.CommandQueueManager.getTopPendingJobsByTypes([queue.CommandNames.RescanFolders], 10).length, 0);
     database.dbModule.closeDatabase(); database.dbModule.initDatabase();

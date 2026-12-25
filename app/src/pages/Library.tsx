@@ -77,6 +77,7 @@ import {
   LibraryArtistsSelectionBar,
   useLibraryArtistColumns,
 } from "@/pages/library/LibraryArtistsTab";
+import { ScanLibraryButton } from "@/pages/library/LibraryTaskItems";
 import { LibraryToolbar } from "@/pages/library/LibraryToolbar";
 import type { LibraryTabKey } from "@/pages/library/libraryTabs";
 import { useLibraryFileMaintenance } from "@/pages/library/LibraryFileTools";
@@ -520,6 +521,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No monitored library memberships",
         description: "Monitor the artist in a library before changing its policy or removing it.",
+        variant: "info",
       });
       return;
     }
@@ -559,6 +561,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No downloadable albums selected",
         description: "All selected albums are already downloaded.",
+        variant: "info",
       });
       albumSelection.clearSelection();
       return;
@@ -614,6 +617,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No downloadable tracks selected",
         description: "Selected tracks are already downloaded or not found on a connected service yet.",
+        variant: "info",
       });
       trackSelection.clearSelection();
       return;
@@ -654,6 +658,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No downloadable videos selected",
         description: "Selected videos are already downloaded or not available from a connected service.",
+        variant: "info",
       });
       videoSelection.clearSelection();
       return;
@@ -817,6 +822,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       >
         {importProvider ? "Import artists" : "Connect a service"}
       </Button>
+      <ScanLibraryButton />
     </>
   );
 
@@ -1191,7 +1197,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         <h1 className="visually-hidden">Library</h1>
         <EmptyState
           title="Your library is empty"
-          description="Search MusicBrainz for an artist to add, or import the artists you follow on a connected service."
+          description="Search for an artist to add, import the artists you follow on a connected service, or scan the music you already have. Files it recognises are renamed and tagged."
           icon={<MusicNote224 />}
           minHeight="320px"
           actions={renderEmptyLibraryAction()}

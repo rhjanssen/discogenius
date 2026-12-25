@@ -5,6 +5,7 @@ import {
   type ProviderSessionCapabilities,
 } from "./audio-facts.js";
 import { getProviderSessionCapabilities } from "./provider-session-capabilities.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 
 export type ProviderEntityType = "artist" | "release" | "track" | "video";
 
@@ -77,6 +78,15 @@ export interface ProviderAudioVariantInput {
 function text(value: string | null | undefined): string | null {
   const normalized = String(value ?? "").trim();
   return normalized || null;
+}
+
+export interface ProviderArtistCreditFacts {
+  providerId: string;
+  name: string;
+  ordinal: number;
+  joinPhrase?: string;
+  normalizedRole?: ProviderCreditInput["normalizedRole"];
+  providerRole?: string | null;
 }
 
 export class ProviderCatalogRepository {
@@ -214,11 +224,11 @@ export class ProviderCatalogRepository {
       const retainedIds = new Set<number>();
       const update = this.db.prepare(`
         UPDATE ProviderEditionMembers
-        SET number = ?,
-            contextual_title = ?,
-            contextual_duration_ms = ?,
+        SET number = @number,
+            contextual_title = @title,
+            contextual_duration_ms = @durationMs,
             updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
+        WHERE id = @id AND (number IS NOT @number OR contextual_title IS NOT @title OR contextual_duration_ms IS NOT @durationMs)
       `);
       const remove = this.db.prepare("DELETE FROM ProviderEditionMembers WHERE id = ?");
       const itemExists = this.db.prepare("SELECT 1 AS ok FROM ProviderItems WHERE id = ?");
@@ -234,12 +244,12 @@ export class ProviderCatalogRepository {
         const key = `${member.mediumPosition}:${member.position}`;
         const current = existingByPosition.get(key);
         if (current && current.member_item_id === member.memberItemId) {
-          update.run(
-            text(member.number),
-            text(member.contextualTitle),
-            member.contextualDurationMs ?? null,
-            current.id,
-          );
+          update.run({
+            id: current.id,
+            number: text(member.number),
+            title: text(member.contextualTitle),
+            durationMs: member.contextualDurationMs ?? null,
+          });
           retainedIds.add(current.id);
           return current.id;
         }
@@ -270,20 +280,37 @@ export class ProviderCatalogRepository {
         normalized_role, provider_role
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
+    const rows = [...credits].sort((left, right) => left.ordinal - right.ordinal).map((credit) => [
+      credit.artistItemId,
+      credit.ordinal,
+      credit.creditedName,
+      credit.joinPhrase || "",
+      credit.normalizedRole || "other",
+      text(credit.providerRole),
+    ]);
+    const stored = this.db.prepare(`
+      SELECT artist_item_id, ordinal, credited_name, join_phrase, normalized_role, provider_role
+      FROM ProviderItemCredits WHERE item_id = ? ORDER BY ordinal
+    `).raw().all(itemId);
+    if (JSON.stringify(stored) === JSON.stringify(rows)) return;
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM ProviderItemCredits WHERE item_id = ?").run(itemId);
-      for (const credit of [...credits].sort((left, right) => left.ordinal - right.ordinal)) {
-        insert.run(
-          itemId,
-          credit.artistItemId,
-          credit.ordinal,
-          credit.creditedName,
-          credit.joinPhrase || "",
-          credit.normalizedRole || "other",
-          text(credit.providerRole),
-        );
-      }
+      for (const row of rows) insert.run(itemId, ...row);
     })();
+  }
+
+  /** The artists a service names on an album or track, each stored as an artist of that service. */
+  replaceArtistCredits(itemId: number, provider: string, credits: readonly ProviderArtistCreditFacts[]): void {
+    const known = this.db.prepare(`
+      SELECT id FROM ProviderItems
+      WHERE provider = ? AND entity_type = 'artist' AND provider_id = ? AND title = ?
+    `).pluck();
+    this.replaceCredits(itemId, credits.map(({ providerId, name, ...credit }) => ({
+      ...credit,
+      artistItemId: (known.get(provider, providerId, name) as number | undefined)
+        ?? this.upsertItem({ provider, entityType: "artist", providerId, title: name, availability: "unknown" }),
+      creditedName: name,
+    })));
   }
 
   /**
@@ -329,21 +356,36 @@ export class ProviderCatalogRepository {
         availability_reason = excluded.availability_reason,
         verified_at = excluded.verified_at,
         updated_at = CURRENT_TIMESTAMP
-      RETURNING id
+      WHERE ProviderItemAudioVariants.quality_class IS NOT excluded.quality_class
+        OR ProviderItemAudioVariants.codec IS NOT excluded.codec
+        OR ProviderItemAudioVariants.container IS NOT excluded.container
+        OR ProviderItemAudioVariants.lossless IS NOT excluded.lossless
+        OR ProviderItemAudioVariants.bit_depth IS NOT excluded.bit_depth
+        OR ProviderItemAudioVariants.sample_rate IS NOT excluded.sample_rate
+        OR ProviderItemAudioVariants.bitrate IS NOT excluded.bitrate
+        OR ProviderItemAudioVariants.channel_count IS NOT excluded.channel_count
+        OR ProviderItemAudioVariants.channel_layout IS NOT excluded.channel_layout
+        OR ProviderItemAudioVariants.spatial_format IS NOT excluded.spatial_format
+        OR ProviderItemAudioVariants.provider_quality_label IS NOT excluded.provider_quality_label
+        OR ProviderItemAudioVariants.availability IS NOT excluded.availability
+        OR ProviderItemAudioVariants.availability_reason IS NOT excluded.availability_reason
+        OR ProviderItemAudioVariants.verified_at IS NOT excluded.verified_at
     `);
+    const selectId = this.db.prepare("SELECT id FROM ProviderItemAudioVariants WHERE provider_item_id = ? AND variant_key = ?");
     return this.db.transaction(() => {
       // Variant ids are durable provenance. Acquisition plans and imported files
       // retain the exact source row, so deleting and recreating an unchanged tier
-      // both breaks identity and violates the plan foreign key. Retire the old
-      // snapshot first, then reactivate/upsert everything the provider reports.
+      // both breaks identity and violates the plan foreign key. Retire what the
+      // provider no longer reports, then upsert the rest.
       this.db.prepare(`
         UPDATE ProviderItemAudioVariants
         SET availability = 'unavailable',
             availability_reason = 'Not reported by the latest provider refresh',
             verified_at = CURRENT_TIMESTAMP,
             updated_at = CURRENT_TIMESTAMP
-        WHERE provider_item_id = ?
-      `).run(providerItemId);
+        WHERE provider_item_id = ? AND variant_key NOT IN ${SQL_JSON_LIST}
+          AND availability_reason IS NOT 'Not reported by the latest provider refresh'
+      `).run(providerItemId, jsonList(variants.map((variant) => variant.variantKey)));
       return variants.map((variant) => {
         const expectedFacts = expectedFactsForProviderTier(
           context?.provider,
@@ -352,7 +394,7 @@ export class ProviderCatalogRepository {
           // callers holding only a provider id still get the right expectation.
           context?.capabilities ?? getProviderSessionCapabilities(context?.provider),
         );
-        return (insert.get(
+        insert.run(
         providerItemId,
         variant.variantKey,
         variant.qualityClass,
@@ -371,7 +413,8 @@ export class ProviderCatalogRepository {
         text(variant.availability) || "unknown",
         text(variant.availabilityReason),
         text(variant.verifiedAt),
-        ) as { id: number }).id;
+        );
+        return (selectId.get(providerItemId, variant.variantKey) as { id: number }).id;
       });
     })();
   }

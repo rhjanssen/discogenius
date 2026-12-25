@@ -26,9 +26,8 @@ Status: pending | in progress | decided | revisit
 
 - pending: after the live check of "Compare" in Media servers, run it by itself after a large import, and offer
   "Repair" from the notification.
-- pending: turning on videos or Dolby Atmos refreshes every followed artist completely. Looking up only the new
-  kind would take a fraction of the time.
-- pending: with stereo and spatial both on, a title search at TIDAL sends the same question twice.
+- pending: turning on videos refreshes every followed artist completely. Looking up only the videos would take a
+  fraction of the time.
 - pending: the list of files that came from karaoke and tribute releases (`GET /retag/derivative-sources`) has no place
   in the interface.
 - pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
@@ -40,7 +39,6 @@ Status: pending | in progress | decided | revisit
 - pending: `COALESCE(canonical, provider)` sweep in read services, tag builder, organizer. Provider values are match-time only.
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.
-- pending: provider plugin move. `api/src/providers` is a re-export; adapters still live under `services/providers/<id>/`. SoundCloud first if anything moves.
 - pending: Housekeeping progress/cancel if large catalogs block user commands too long.
 - pending: catalog mode-switch UX (optional "refresh monitored now"). Do not implement flush-on-switch.
 - pending: hand a followed playlist to Plex, which does not read `.m3u8` files

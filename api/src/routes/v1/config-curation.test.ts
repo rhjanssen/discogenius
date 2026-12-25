@@ -30,7 +30,7 @@ async function save(body: Record<string, unknown>): Promise<Array<{ name: string
   return commands.map(({ name, payload }) => ({ name, artists: JSON.parse(payload).artistIds?.length ?? 0 }));
 }
 
-test("turning on music videos or Dolby Atmos looks them up for every artist, other changes only curate", async () => {
+test("turning on music videos looks them up for every artist, other changes only curate", async () => {
   const artist = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-1', 'Bastille')").run().lastInsertRowid;
   const checkedToday = () => dbModule.db.prepare("UPDATE LibraryArtists SET metadata_last_checked_at = CURRENT_TIMESTAMP").run();
   dbModule.db.prepare(`
@@ -44,7 +44,31 @@ test("turning on music videos or Dolby Atmos looks them up for every artist, oth
   assert.deepEqual(await save({ include_videos: true }), lookUp);
   checkedToday();
   assert.deepEqual(await save({ include_videos: true, include_live: true }), curate);
-  assert.deepEqual(await save({ include_spatial: true }), lookUp);
-  checkedToday();
+  assert.deepEqual(await save({ include_spatial: true }), curate);
   assert.deepEqual(await save({ include_spatial: false, include_videos: false }), curate);
+});
+
+test("a library that is turned on follows the same artists as Stereo", async () => {
+  const { db } = dbModule;
+  await save({ include_spatial: false, include_videos: false });
+  db.prepare("DELETE FROM LibraryArtists").run();
+  const follow = (name: string, library: string, policy: string, origin = "user") => {
+    db.prepare("INSERT OR IGNORE INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(name, name);
+    db.prepare(`
+      INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, library_origin)
+      SELECT library.id, artist.id, ?, ? FROM Libraries library, ArtistMetadata artist WHERE library.name = ? AND artist.mbid = ?
+    `).run(policy, origin, library, name);
+  };
+  follow("Bakermat", "Stereo", "all");
+  follow("Toto", "Stereo", "none");
+  follow("Only one album", "Stereo", "none", "album");
+  follow("Toto", "Spatial", "all");
+  follow("Unfollowed while Spatial was off", "Spatial", "all");
+
+  await save({ include_spatial: true });
+  assert.deepEqual(db.prepare(`
+    SELECT artist.name, member.policy FROM LibraryArtists member
+    JOIN Libraries library ON library.id = member.library_id AND library.name = 'Spatial'
+    JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id ORDER BY artist.name
+  `).all(), [{ name: "Bakermat", policy: "all" }, { name: "Toto", policy: "none" }]);
 });

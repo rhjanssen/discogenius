@@ -333,7 +333,7 @@ function collectDescriptionLookupIds(
             artistIds.add(refId);
         }
 
-        if (job.name === CommandNames.RefreshAlbum || job.name === CommandNames.DownloadAlbum) {
+        if (job.name === CommandNames.DownloadAlbum) {
             albumIds.add(refId);
         }
 
@@ -438,20 +438,6 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         return workflowLabel || "Artist refresh";
     }
 
-    if (jobType === "RefreshAlbum") {
-        if (payload.albumTitle && payload.artistName) {
-            return `${formatAlbumTitle(payload.albumTitle, payload.albumVersion)} by ${payload.artistName}`;
-        }
-        if (providerId) {
-            const cached = resolveAlbumLookup(String(providerId), context);
-            if (cached?.title) {
-                const albumTitle = formatAlbumTitle(cached.title, cached.version);
-                return cached.artistName ? `${albumTitle} by ${cached.artistName}` : albumTitle;
-            }
-        }
-        return "Unknown Album";
-    }
-
     if (jobType === "RefreshMetadata") {
         return payload.expectedArtists
             ? `Metadata refresh for ${payload.expectedArtists} managed artist(s)`
@@ -507,10 +493,6 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         return "Applying audio retag plan";
     }
 
-    if (jobType === "BulkRefreshArtist") {
-        return "Queueing metadata refresh for all monitored artists";
-    }
-
     if (jobType === "CheckHealth") {
         return "Check Health";
     }
@@ -556,7 +538,7 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         return `${payload.title} by ${payload.artist}`;
     }
 
-    if (!providerId) return payload.title || job.name;
+    if (!providerId) return payload.title || commandTitle(job.name, payload);
 
     try {
         if (job.name === "DownloadAlbum") {
@@ -588,7 +570,7 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         // ignore lookup failures
     }
 
-    return payload.title || job.name;
+    return payload.title || commandTitle(job.name, payload);
 };
 
 const parseSqliteDate = (value: unknown) => {

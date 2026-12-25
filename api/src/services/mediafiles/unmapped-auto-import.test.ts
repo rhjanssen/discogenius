@@ -13,7 +13,7 @@ import type { AcoustIdIdentificationResult } from "./acoustid-identification-ser
 
 const { tempDir } = prepareActiveSchemaEnv("unmapped-auto-import");
 const { db, dbModule } = await openActiveSchemaDb();
-const { UnmappedFileRepository } = await import("../../repositories/mediafiles/UnmappedFileRepository.js");
+const { UnmappedFileRepository } = await import("./unmapped-file-repository.js");
 const { UnmappedFilesService } = await import("./unmapped-files.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
@@ -95,8 +95,7 @@ function service(): InstanceType<typeof UnmappedFilesService> {
     ]);
     return new UnmappedFilesService(
         new UnmappedFileRepository(db),
-        async () => ({ recordingIds: [] }) as unknown as AcoustIdIdentificationResult,
-        async () => null,
+        async () => ({ candidates: [] }) as unknown as AcoustIdIdentificationResult,
         async (filePath) => ({ tags: tags.get(filePath) ?? {}, durationSeconds: null }),
     );
 }
@@ -128,6 +127,38 @@ test("dry-run reports the import and does not touch the file or queue it", async
     assert.deepEqual(fs.readFileSync(incoming), before);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM commands").get() as { n: number }).n, 0);
     assert.equal((db.prepare("SELECT reason FROM UnmappedFiles WHERE id = 1").get() as { reason: string | null }).reason, null);
+});
+
+test("files are matched to an edition somebody chose by name, disc and number", async () => {
+    seed();
+    const titles = ["Intro", "7 Rings"];
+    [1, 2].forEach((disc) => titles.forEach((title, index) => {
+        const id = disc * 10 + index;
+        db.prepare("INSERT INTO Recordings (id, mbid, title, length_ms) VALUES (?, ?, ?, 200000)").run(id, `rec-${id}`, title);
+        db.prepare(`
+            INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title, length_ms)
+            VALUES (?, ?, 11, ?, ?, ?, ?, ?, ?, 200000)
+        `).run(id, `track-${id}`, BOOTLEG, id, `rec-${id}`, disc, index + 2, title);
+    }));
+    const folder = path.join(tempDir, "Taylor Swift", "Box");
+    const names = ["2-02 Intro.flac", "2-03 7 Rings.flac", "1-02 Intro.flac", "1-03 7 Rings.flac"];
+    names.forEach((name, index) => db.prepare(`
+        INSERT INTO UnmappedFiles (id, file_path, relative_path, library_root, filename, extension, duration)
+        VALUES (?, ?, ?, 'music', ?, 'flac', 200)
+    `).run(100 + index, path.join(folder, name), name, name));
+
+    assert.deepEqual(await service().mapFilesToEdition([100, 101, 102, 103], BOOTLEG), { 100: 20, 101: 21, 102: 10, 103: 11 });
+});
+
+test("a file tagged with a recording of another edition still finds its track", async () => {
+    seed();
+    const tagged = new UnmappedFilesService(
+        new UnmappedFileRepository(db),
+        async () => ({ candidates: [] }) as unknown as AcoustIdIdentificationResult,
+        async () => ({ tags: { TITLE: "Blank Space", MUSICBRAINZ_TRACKID: "rec-of-the-single" }, durationSeconds: 232 }),
+    );
+    assert.deepEqual(await tagged.mapFilesToEdition([1], DELUXE), { 1: 1000 });
+    await assert.rejects(tagged.mapFilesToEdition([1], "no-such-edition"), /not in the catalog/);
 });
 
 test("queuing an auto-import does not delete an existing copy of the recording", async () => {
@@ -197,7 +228,6 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         new UnmappedFilesService(
             new UnmappedFileRepository(db),
             identify,
-            async () => null,
             async () => ({
                 durationSeconds: 232,
                 tags: {
@@ -215,21 +245,7 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         fingerprint: "fp",
         duration: 232,
         cached: false,
-        recordingIds: ["rec-other"],
-        candidates: [{
-            acoustId: "aid-other",
-            score: 0.99,
-            recording: {
-                id: "rec-other",
-                title: "Different Song",
-                artists: ["Taylor Swift"],
-                isrcs: [],
-                releaseTitles: [],
-                firstReleaseDate: null,
-                durationSeconds: 232,
-            },
-            durationDeltaSeconds: 0,
-        }],
+        candidates: [{ id: "rec-other", title: "Different Song", durationSeconds: 232, sources: 40 }],
         rejected: [],
     }));
     const mismatchReport = await mismatchService.autoImportByIds([3], { dryRun: false });
@@ -244,21 +260,7 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         fingerprint: "fp",
         duration: 232,
         cached: false,
-        recordingIds: ["rec-blank"],
-        candidates: [{
-            acoustId: "aid-1",
-            score: 0.99,
-            recording: {
-                id: "rec-blank",
-                title: "Blank Space",
-                artists: ["Taylor Swift"],
-                isrcs: [],
-                releaseTitles: [],
-                firstReleaseDate: null,
-                durationSeconds: 232,
-            },
-            durationDeltaSeconds: 0,
-        }],
+        candidates: [{ id: "rec-blank", title: "Blank Space", durationSeconds: 232, sources: 40 }],
         rejected: [],
     }));
     const matchReport = await matchService.autoImportByIds([3], { dryRun: true });
@@ -270,7 +272,6 @@ test("folder auto-import verifies AcoustID recording even when tags match, holdi
         fingerprint: "fp",
         duration: 232,
         cached: false,
-        recordingIds: [],
         candidates: [],
         rejected: [],
     }));

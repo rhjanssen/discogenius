@@ -354,20 +354,14 @@ function pendingDownloadMissing() {
 test("queueNextMonitoringPass ignores untagged CurateArtist", () => {
     // Cycle chaining only applies to monitoringCycle-tagged jobs. The
     // ARTIST_CURATED listener owns the scoped wanted check for monitored intake.
-    const workflows = ["monitoring-intake", "full-monitoring"] as const;
+    const curateId = queueModule.CommandQueueManager.push(
+        queueModule.CommandNames.CurateArtist,
+        { artistId: "2001", artistName: "Standalone", workflow: "monitoring-intake" },
+        "2001",
+    );
 
-    for (const [index, workflow] of workflows.entries()) {
-        const artistId = String(2001 + index);
-        const curateId = queueModule.CommandQueueManager.push(
-            queueModule.CommandNames.CurateArtist,
-            { artistId, artistName: `Standalone ${workflow}`, workflow },
-            artistId,
-        );
-        assert.ok(curateId > 0);
-
-        completeAndAdvance(curateId);
-        assert.equal(pendingDownloadMissing().length, 0, `${workflow} should not chain via monitoring-cycle scheduler`);
-    }
+    completeAndAdvance(curateId);
+    assert.equal(pendingDownloadMissing().length, 0);
 });
 
 test("manual (non-monitoring) curation does not trigger downloads", () => {

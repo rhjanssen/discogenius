@@ -26,6 +26,9 @@ function readStoredPositions(): Record<string, number> {
         out[key] = value;
       }
     }
+    // The first entry of every document has the key "default". Only a reload shows that same page again.
+    const [opened] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    if (opened?.type === "navigate") delete out.default;
     return out;
   } catch {
     return {};

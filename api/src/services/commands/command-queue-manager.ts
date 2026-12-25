@@ -389,8 +389,7 @@ function normalizeRefreshArtistPayload(
     const hydrateCatalog = payload.hydrateCatalog ?? true;
     const scanLibrary = payload.scanLibrary
         ?? (payload.workflow === "refresh-scan"
-            || payload.workflow === "monitoring-intake"
-            || payload.workflow === "full-monitoring");
+            || payload.workflow === "monitoring-intake");
     return {
         artistId: String(payload.artistId ?? ""),
         artistName: String(payload.artistName ?? ""),
@@ -2048,14 +2047,6 @@ ${orderBy}
 
     static clearCompleted() {
         db.prepare("DELETE FROM commands WHERE status IN ('completed', 'cancelled')").run();
-        appEvents.emit(AppEvent.QUEUE_CLEARED);
-    }
-
-    static cleanCommands(typePattern: string = '%') {
-        db.prepare(`
-            DELETE FROM commands
-            WHERE name LIKE ? AND status IN ('completed', 'failed', 'cancelled')
-        `).run(typePattern);
         appEvents.emit(AppEvent.QUEUE_CLEARED);
     }
 

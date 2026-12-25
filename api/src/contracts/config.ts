@@ -134,6 +134,8 @@ export interface PathConfigContract {
   video_path: string;
   create_empty_artist_folders?: boolean;
   video_folder_layout?: VideoFolderLayoutValue;
+  /** Downloads and conversions wait when a folder has less room than this. */
+  minimum_free_space_gb: number;
 }
 
 export const LIBRARY_PATH_ENV_VARIABLES = {
@@ -486,6 +488,7 @@ export function parsePathConfigContract(value: unknown): PathConfigContract {
     video_folder_layout: record.video_folder_layout !== undefined
       ? expectOneOf(record.video_folder_layout, VIDEO_FOLDER_LAYOUT_VALUES, "path.video_folder_layout")
       : undefined,
+    minimum_free_space_gb: expectNumber(record.minimum_free_space_gb, "path.minimum_free_space_gb"),
   };
 }
 

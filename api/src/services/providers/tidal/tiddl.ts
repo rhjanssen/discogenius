@@ -4,12 +4,6 @@ import { fileURLToPath } from "url";
 import { threadId } from "node:worker_threads";
 import { getConfigSection, CONFIG_DIR } from "../../config/config.js";
 import { resolveTidalAuthClientConfig } from "../../config/provider-client-config.js";
-import {
-    checkCommandAvailability,
-    checkWritablePath,
-    rollupHealthStatus,
-    type BackendCapabilitySnapshot,
-} from "../../../utils/health.js";
 
 // tiddl resolves its app directory from TIDDL_PATH (default ~/.tiddl). We keep
 // every TIDAL plugin artifact together under config/providers/tidal/ so each
@@ -299,49 +293,4 @@ export function syncTiddlSettings(): void {
     ];
 
     replaceTiddlFile(TIDDL_CONFIG_FILE, lines.join("\n"));
-}
-
-export function getTiddlCapabilitySnapshot(): BackendCapabilitySnapshot {
-    const configDirCheck = checkWritablePath("tiddl.config", TIDDL_CONFIG_DIR, {
-        kind: "dir",
-        displayName: "tiddl config directory",
-    });
-
-    const commandCheck = checkCommandAvailability("tiddl.command", getTiddlBinary(), "tiddl");
-
-    const auth = readTiddlAuth();
-    const authCheck = auth?.token
-        ? {
-            scope: "tiddl.auth",
-            status: "ok" as const,
-            message: "tiddl authentication is present",
-            details: { path: TIDDL_AUTH_FILE },
-        }
-        : {
-            scope: "tiddl.auth",
-            status: "warning" as const,
-            message: "tiddl authentication is not present",
-            details: { path: TIDDL_AUTH_FILE },
-        };
-
-    const checks = [configDirCheck, commandCheck, authCheck];
-    const status = rollupHealthStatus(checks);
-    const available = !checks.some((check) => check.status === "error");
-    const ready = available && Boolean(auth?.token);
-
-    return {
-        name: "tiddl",
-        required: true,
-        status,
-        available,
-        ready,
-        capabilities: {
-            audio: true,
-            video: true,
-            spatialAudio: true,
-            highResAudio: true,
-        },
-        checks,
-        notes: !auth?.token ? ["Connect your TIDAL account to enable downloads."] : [],
-    };
 }

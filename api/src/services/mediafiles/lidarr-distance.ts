@@ -1,3 +1,6 @@
+import levenshtein from "fast-levenshtein";
+import { namesOtherPerformance } from "../music/coverage-identity.js";
+
 /**
  * Port of Lidarr's track-import identification maths:
  * NzbDrone.Core/MediaFiles/TrackImport/Identification/{Distance,DistanceCalculator,Munkres}.cs
@@ -32,10 +35,7 @@ export class Distance {
         if (diff > 0) for (let i = 0; i < diff; i++) this.add(key, 1); else this.add(key, 0);
     }
     addString(key: string, value: string | null | undefined, target: string | null | undefined): void {
-        const v = clean(value ?? ""), t = clean(target ?? "");
-        if (!v && t) this.add(key, 1);
-        else if (!v && !t) this.add(key, 0);
-        else this.add(key, 1 - levenshteinCoefficient(v, t));
+        this.add(key, stringDistance(value ?? "", target ?? ""));
     }
     addBool(key: string, expr: boolean): void { this.add(key, expr ? 1 : 0); }
     addEquality(key: string, value: string, options: string[]): void { this.add(key, options.includes(value) ? 0 : 1); }
@@ -65,21 +65,9 @@ export function clean(input: string): string {
     return input.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function levenshtein(a: string, b: string): number {
-    if (a === b) return 0;
-    if (!a.length) return b.length;
-    if (!b.length) return a.length;
-    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= a.length; i++) {
-        const cur = [i];
-        for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-        prev = cur;
-    }
-    return prev[b.length];
-}
-
-export function levenshteinCoefficient(a: string, b: string): number {
-    return 1 - levenshtein(a, b) / Math.max(a.length, b.length);
+function stringDistance(value: string, target: string): number {
+    const v = clean(value), t = clean(target);
+    return v || t ? levenshtein.get(v, t) / Math.max(v.length, t.length) : 0;
 }
 
 export interface LocalTrackInfo {
@@ -133,8 +121,11 @@ export function totalTrackNumber(track: MbTrack, all: MbTrack[]): number {
     return track.position + all.filter((t) => t.mediumPosition < track.mediumPosition).length;
 }
 
-/** DistanceCalculator.TrackDistance (includeArtist = false, as in MapReleaseTracks). */
-export function trackDistance(local: LocalTrackInfo, mb: MbTrack, total: number): Distance {
+/**
+ * DistanceCalculator.TrackDistance (includeArtist = false, as in MapReleaseTracks).
+ * Lidarr ignores the disc number, which swaps "Intro" of disc 1 and disc 2.
+ */
+export function trackDistance(local: LocalTrackInfo, mb: MbTrack, total: number, severalDiscs = false): Distance {
     const dist = new Distance();
     const mbLength = (mb.durationMs ?? 0) / 1000;
     // An unknown local length is missing evidence, not a length of zero.
@@ -143,9 +134,10 @@ export function trackDistance(local: LocalTrackInfo, mb: MbTrack, total: number)
     if (local.durationSeconds != null && mbLength > 0) {
         dist.addRatio("track_length", Math.abs(local.durationSeconds - mbLength) - 10, 30);
     }
-    dist.addString("track_title", cleanTrackTitle(local.title ?? ""), mb.title);
+    dist.add("track_title", trackTitleDistance(local.title ?? "", mb.title));
     if ((local.trackNumber ?? 0) > 0 && mb.position > 0) {
-        dist.addBool("track_index", local.trackNumber !== mb.position && local.trackNumber !== total);
+        const otherDisc = severalDiscs && (local.discNumber ?? 0) > 0 && local.discNumber !== mb.mediumPosition;
+        dist.addBool("track_index", (otherDisc || local.trackNumber !== mb.position) && local.trackNumber !== total);
     }
     if (local.recordingMbid) {
         dist.addBool("recording_id", local.recordingMbid !== mb.recordingMbid && !(mb.oldRecordingMbids ?? []).includes(local.recordingMbid));
@@ -162,7 +154,8 @@ export interface TrackMapping {
 
 /** IdentificationService.MapReleaseTracks: minimum-cost assignment (Munkres). */
 export function mapReleaseTracks(locals: LocalTrackInfo[], tracks: MbTrack[]): TrackMapping {
-    const distances = locals.map((local) => tracks.map((track) => trackDistance(local, track, totalTrackNumber(track, tracks))));
+    const severalDiscs = tracks.some((track) => track.mediumPosition !== tracks[0].mediumPosition);
+    const distances = locals.map((local) => tracks.map((track) => trackDistance(local, track, totalTrackNumber(track, tracks), severalDiscs)));
     const pairs = munkres(distances.map((row) => row.map((d) => d.normalized())));
     const mapping = pairs.map(([r, c]) => ({ local: locals[r], track: tracks[c], distance: distances[r][c] }));
     const usedLocal = new Set(pairs.map(([r]) => r)), usedTrack = new Set(pairs.map(([, c]) => c));
@@ -276,15 +269,24 @@ export function shouldFingerprint(best: BestRelease): boolean {
     return best.distance.normalized() > 0.15 || best.mapping.localExtra.length > 0 || best.mapping.mbExtra.length > 0 || worst > 0.40;
 }
 
-/** Lidarr Parser.CommonTagRegex: MusicBrainz never has "feat." or edition text in a track title. */
-const COMMON_TAG_REGEX = [
-  /(\[|\()*\b((featuring|feat.|feat|ft|ft.|produced by)\s{1}){1}\s*.*(\]|\))*/gi,
-  /(?:\(|\[)(?:[^([]*)(?:version|limited|deluxe|single|clean|album|special|bonus|promo|remaster(ed)?)(?:[^)\]]*)(?:\)|\])/gi,
-];
+/** Lidarr Parser.CommonTagRegex. */
+const GUEST_CREDIT = /(\[|\()*\b((featuring|feat.|feat|ft|ft.|produced by)\s{1}){1}\s*.*(\]|\))*/gi;
+const EDITION_TEXT = /(?:\(|\[)(?:[^([]*)(?:version|limited|deluxe|single|clean|album|special|bonus|promo|remaster(ed)?)(?:[^)\]]*)(?:\)|\])/gi;
 
-/** Lidarr Parser.CleanTrackTitle (ParsedTrackInfo.CleanTitle). */
-export function cleanTrackTitle(title: string): string {
-  let out = title;
-  for (const regex of COMMON_TAG_REGEX) out = out.replace(regex, "").trim();
-  return out;
+/** Cost of matching only after dropping a qualifier that differs ("(voice memo)" vs "(guitar/vocal)"). */
+export const QUALIFIER_MISMATCH_PENALTY = 0.1;
+
+/**
+ * MusicBrainz never has guests in a track title and seldom edition text. Lidarr
+ * always drops both from the file's title, which makes a studio track of "Flaws
+ * (acoustic version)", also next to a track with exactly that title. Edition
+ * text is dropped only when that fits better, and never when it names another
+ * performance.
+ */
+function trackTitleDistance(localTitle: string, mbTitle: string): number {
+  const title = localTitle.replace(GUEST_CREDIT, "").trim();
+  const asWritten = stringDistance(title, mbTitle);
+  const plain = title.replace(EDITION_TEXT, "").trim();
+  if (plain === title || namesOtherPerformance(title)) return asWritten;
+  return Math.min(asWritten, stringDistance(plain, mbTitle) + QUALIFIER_MISMATCH_PENALTY);
 }

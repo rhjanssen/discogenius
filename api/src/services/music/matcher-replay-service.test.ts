@@ -268,6 +268,8 @@ test("a karaoke release matched long ago no longer stands in for the album, and 
   db.prepare("UPDATE AlbumEditions SET title = 'Karaoke 802' WHERE id = 802").run();
   db.prepare("UPDATE ProviderTrackMatches SET matcher_version = ? WHERE provider_edition_match_id IN (8010, 8020)").run(PROVIDER_TRACK_MATCHER_VERSION);
   db.prepare("DELETE FROM config WHERE key = 'matcher_replay.imitations_dropped'").run();
+  db.prepare("INSERT INTO Recordings (id, mbid, title) VALUES (8101, 'rec-relinked', 'Song')").run();
+  db.prepare("UPDATE Tracks SET recording_mbid = 'rec-relinked' WHERE id = 8100").run();
 
   await runStoredMatcherReplay(1);
 
@@ -402,7 +404,7 @@ test("artist rematch defers an in-use release and commits its neighbour", async 
   `).run(JSON.stringify({ acquisitionPlanId: 9001 }));
   const { RefreshAlbumService } = await import("./refresh-album-service.js");
 
-  assert.equal(await RefreshAlbumService.rematchStoredProviderRelease("tidal", "release-900"), null);
+  assert.equal(await RefreshAlbumService.rematchStoredProviderRelease("tidal", "release-900"), false);
   assert.equal(matcherVersion(900), 4);
   assert.ok(await RefreshAlbumService.rematchStoredProviderRelease("tidal", "release-910"));
   assert.equal(matcherVersion(910), PROVIDER_TRACK_MATCHER_VERSION);
@@ -411,4 +413,31 @@ test("artist rematch defers an in-use release and commits its neighbour", async 
   db.prepare("DELETE FROM commands WHERE json_extract(payload, '$.acquisitionPlanId') = 9001").run();
   assert.ok(await RefreshAlbumService.rematchStoredProviderRelease("tidal", "release-900"));
   assert.equal(matcherVersion(900), PROVIDER_TRACK_MATCHER_VERSION);
+});
+
+test("a refresh writes nothing for a release that still matches the same, and notices a new track on the edition", async () => {
+  seedRelease({
+    editionId: 95,
+    releaseItemId: 950,
+    tracks: [{ trackId: 950, title: "Same", position: 1, itemId: 1950, providerTrackId: "same" }],
+  });
+  const { RefreshAlbumService } = await import("./refresh-album-service.js");
+  const rematch = () => RefreshAlbumService.rematchStoredProviderRelease("tidal", "release-950");
+  const changes = () => db.prepare("SELECT total_changes()").pluck().get();
+  assert.equal(await rematch(), true, "an old matcher version is brought up to date");
+
+  const before = changes();
+  assert.equal(await rematch(), false);
+  assert.equal(changes(), before);
+
+  db.prepare("INSERT INTO Recordings (id, mbid, title, length_ms, is_video) VALUES (951, 'rec-951', 'Bonus', 90000, 0)").run();
+  db.prepare(`
+    INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid)
+    VALUES (951, 'track-951', 95, 951, 1, 2, 'Bonus', 90000, 'rel-95', 'rec-951')
+  `).run();
+  assert.equal(await rematch(), true);
+  assert.deepEqual(
+    db.prepare("SELECT relation, target_track_count FROM ProviderEditionMatches WHERE id = 950").get(),
+    { relation: "source_subset", target_track_count: 2 },
+  );
 });

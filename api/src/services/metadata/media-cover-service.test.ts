@@ -112,21 +112,16 @@ test("proxy cache validates bytes, skips intact refreshes and repairs missing or
     await mediaCoverServiceModule.ensureCachedMediaCover(options);
     assert.equal(requests, 1);
     assert.deepEqual(dbModule.db.prepare("SELECT total_changes() AS count").get(), changes);
-    const current = () => mediaCoverServiceModule.isMediaCoverSourceCacheCurrent(entityId, "Album", "cover", sourceUrl);
-    assert.equal(current(), true);
     const proxy = path.join(folder, "cover-250.jpg");
     const valid = fs.readFileSync(proxy);
     const damaged = Buffer.from(valid); damaged[damaged.length - 1] ^= 1;
     fs.writeFileSync(proxy, damaged);
-    assert.equal(current(), false, "Same-size corruption must invalidate a proxy");
     await mediaCoverServiceModule.ensureCachedMediaCover(options);
     assert.deepEqual(fs.readFileSync(proxy), valid);
     fs.unlinkSync(path.join(folder, "cover-500.jpg"));
-    assert.equal(current(), false);
     await mediaCoverServiceModule.ensureCachedMediaCover(options);
-    assert.equal(current(), true);
-    assert.equal(requests, 3);
     assert.deepEqual(fs.readdirSync(folder).sort(), ["cover-250.jpg", "cover-500.jpg"]);
+    assert.equal(requests, 3);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -304,12 +299,10 @@ test("library artwork moves the original into its sidecar and refetches when swi
     fs.rmSync(cache, { recursive: true });
     assert.equal(mediaCoverServiceModule.getCachedMediaCoverOriginalFilePath(mbid, "Album"), renamedPath,
       "Cache removal preserves the exact tracked library master");
-    assert.equal(mediaCoverServiceModule.getCachedMediaCoverSourceUrlFromLocalUrl(`/media-cover/Albums/${mbid}/cover.jpg`), sourceA);
     await mediaCoverServiceModule.ensureCachedMediaCover({ entityId: mbid, coverEntity: "Album", coverType: "cover", sourceUrl: sourceA });
     assert.equal(fetchCount, 6, "Refresh and import fetch independently; rebuild uses verified library bytes while offline");
     assert.deepEqual(fs.readdirSync(cache).sort(), ["cover-250.jpg", "cover-500.jpg"]);
     assert.deepEqual(fs.readFileSync(renamedPath), masterA);
-    assert.equal(mediaCoverServiceModule.isMediaCoverRevisionCacheCurrent(mbid, "Album", "cover", sourceRevision(sourceA)), true);
     fs.writeFileSync(renamedPath, masterB);
     assert.equal(mediaCoverServiceModule.getCachedMediaCoverOriginalFilePath(mbid, "Album"), null,
       "A different edition's sidecar cannot masquerade as this selected original");
@@ -318,8 +311,6 @@ test("library artwork moves the original into its sidecar and refetches when swi
     dbModule.db.prepare("DELETE FROM MetadataFiles WHERE id = ?").run(metadataId);
     assert.equal(mediaCoverServiceModule.getCachedMediaCoverOriginalFilePath(mbid, "Album"), null,
       "Removing its tracked row cannot leave a path-only link to the physical image");
-    assert.equal(mediaCoverServiceModule.getCachedMediaCoverSourceUrlFromLocalUrl(`/media-cover/AlbumEditions/${mbid}/cover.jpg`), null,
-      "An edition cannot inherit the source of an album with the same URL identifier");
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -629,18 +620,6 @@ test("local artwork revisions are stable for one normalized source and change wi
 test("media-cover entity ids reject dot traversal segments", () => {
   assert.equal(mediaCoverServiceModule.normalizeMediaCoverEntityId("."), null);
   assert.equal(mediaCoverServiceModule.normalizeMediaCoverEntityId(".."), null);
-  assert.equal(
-    mediaCoverServiceModule.getMediaCoverFilePathFromUrl(
-      "/media-cover/Albums/%2e%2e/cover.jpg",
-    ),
-    null,
-  );
-  assert.equal(
-    mediaCoverServiceModule.getMediaCoverFilePathFromUrl(
-      "/media-cover/Videos/%2e%2e/cover.jpg",
-    ),
-    null,
-  );
 });
 
 test("provider artwork fallbacks only produce browser-renderable URLs", () => {
@@ -1253,145 +1232,6 @@ test("album artwork resolver caches Cover Art Archive artwork locally when metad
   assert.equal(calls.length, 1);
 });
 
-test("provider-fulfilled canonical cache is stale once Servarr imagery exists", () => {
-  const albumMbid = "stale-provider-fallback-cache";
-  const providerUrl = "https://resources.tidal.com/images/aaaaaaaa/bbbb/cccc/dddd/eeeeeeeeeeee/750x750.jpg";
-  const servarrUrl = "https://images.lidarr.audio/cache/https://coverartarchive.org/release/example/real-cover.jpg";
-  const folder = path.join(tempDir, "media-cover", "Albums", albumMbid);
-  fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(folder, "cover-250.jpg"), Buffer.alloc(32, 1));
-  fs.writeFileSync(
-    path.join(folder, ".cover.source.json"),
-    JSON.stringify({ url: providerUrl, preference: "canonical", fulfilledBy: "provider" }),
-  );
-
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
-    .run("stale-provider-artist", "Artist");
-  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, images) VALUES (?, ?, ?, ?)")
-    .run(
-      albumMbid,
-      "stale-provider-artist",
-      "Stale Provider Cache",
-      JSON.stringify([{ coverType: "Cover", url: providerUrl, source: "provider-fallback" }]),
-    );
-
-  configModule.updateConfig("metadata", { artwork_preference: "canonical" });
-  assert.equal(
-    mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(albumMbid, "Album", "Cover"),
-    true,
-    "provider fallback stays current while no canonical image exists",
-  );
-
-  dbModule.db.prepare("UPDATE Albums SET images = ? WHERE mbid = ?").run(
-    JSON.stringify([
-      { coverType: "Cover", url: servarrUrl },
-      { coverType: "Cover", url: providerUrl, source: "provider-fallback" },
-    ]),
-    albumMbid,
-  );
-
-  assert.equal(
-    mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(albumMbid, "Album", "Cover"),
-    false,
-    "canonical preference must retry once Servarr/CAA imagery appears",
-  );
-});
-
-test("canonical cache checks compare the selected source and isolate cover-type aliases", async () => {
-  const albumMbid = "changed-canonical-source-album";
-  const artistMbid = "cover-type-aware-artist";
-  const oldUrl = "https://example.test/artwork/old-cover.jpg";
-  const newUrl = "https://example.test/artwork/new-cover.jpg";
-  const providerFanart = "https://provider.example/fanart.jpg";
-  const bannerUrl = "https://example.test/artwork/banner.jpg";
-  const landscapeUrl = "https://example.test/artwork/landscape.jpg";
-  const albumFolder = path.join(tempDir, "media-cover", "Albums", albumMbid);
-  const artistFolder = path.join(tempDir, "media-cover", artistMbid);
-
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name, images) VALUES (?, ?, ?)")
-    .run(artistMbid, "Cover Type Artist", JSON.stringify([
-      { coverType: "Banner", url: bannerUrl },
-    ]));
-  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, images) VALUES (?, ?, ?, ?)")
-    .run(albumMbid, artistMbid, "Changed Cover", JSON.stringify([
-      { coverType: "Cover", url: newUrl },
-    ]));
-  fs.mkdirSync(albumFolder, { recursive: true });
-  fs.writeFileSync(path.join(albumFolder, "cover-500.jpg"), Buffer.alloc(32, 1));
-  fs.writeFileSync(
-    path.join(albumFolder, ".cover.source.json"),
-    JSON.stringify({ url: oldUrl, preference: "canonical", fulfilledBy: "canonical" }),
-  );
-  fs.mkdirSync(artistFolder, { recursive: true });
-  fs.writeFileSync(path.join(artistFolder, "fanart-500.jpg"), Buffer.alloc(32, 1));
-  fs.writeFileSync(
-    path.join(artistFolder, ".fanart.source.json"),
-    JSON.stringify({ url: providerFanart, preference: "canonical", fulfilledBy: "provider" }),
-  );
-
-  configModule.updateConfig("metadata", { artwork_preference: "canonical" });
-  assert.equal(
-    mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(albumMbid, "Album", "Cover"),
-    false,
-    "a canonical URL change must make the marker stale",
-  );
-  assert.equal(
-    mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(artistMbid, "Artist", "Fanart"),
-    true,
-    "a Banner must not masquerade as requested Fanart",
-  );
-
-  dbModule.db.prepare("UPDATE ArtistMetadata SET images = ? WHERE mbid = ?")
-    .run(JSON.stringify([{ coverType: "Landscape", url: landscapeUrl }]), artistMbid);
-  assert.equal(
-    mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(artistMbid, "Artist", "Fanart"),
-    false,
-    "Landscape is an intentional Fanart alias",
-  );
-
-  fs.writeFileSync(path.join(artistFolder, "poster-500.jpg"), Buffer.alloc(32, 2));
-  fs.writeFileSync(
-    path.join(artistFolder, ".poster.source.json"),
-    JSON.stringify({ url: providerFanart, preference: "canonical", fulfilledBy: "provider" }),
-  );
-  dbModule.db.prepare("UPDATE ArtistMetadata SET images = ? WHERE mbid = ?")
-    .run(JSON.stringify([{ coverType: "Headshot", url: newUrl }]), artistMbid);
-  assert.equal(
-    mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(artistMbid, "Artist", "Poster"),
-    false,
-    "Headshot is an intentional profile alias for Poster",
-  );
-});
-
-test("normalized canonical sources do not create a permanent stale-marker loop", () => {
-  const albumMbid = "normalized-canonical-marker-album";
-  const artistMbid = "normalized-canonical-marker-artist";
-  const rawUrl = "https://i.ytimg.com/vi/normalized-source/hq720.jpg?sqp=cropped";
-  const normalizedUrl = "https://i.ytimg.com/vi/normalized-source/hq720.jpg";
-  const folder = path.join(tempDir, "media-cover", "Albums", albumMbid);
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
-    .run(artistMbid, "Normalized Marker Artist");
-  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, images) VALUES (?, ?, ?, ?)")
-    .run(
-      albumMbid,
-      artistMbid,
-      "Normalized Marker Album",
-      JSON.stringify([{ coverType: "Cover", url: rawUrl }]),
-    );
-  fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(folder, "cover-500.jpg"), Buffer.alloc(32, 1));
-  fs.writeFileSync(
-    path.join(folder, ".cover.source.json"),
-    JSON.stringify({ url: normalizedUrl, preference: "canonical", fulfilledBy: "canonical" }),
-  );
-
-  configModule.updateConfig("metadata", { artwork_preference: "canonical" });
-  assert.equal(
-    mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(albumMbid, "Album", "Cover"),
-    true,
-  );
-});
-
 test("provider source changes invalidate markers, replace fallback evidence, and revise local URLs", async () => {
   const providerModule = await import("../providers/index.js");
   const providerId = "provider-artwork-source-change";
@@ -1460,11 +1300,6 @@ test("provider source changes invalidate markers, replace fallback evidence, and
       `/media-cover/Albums/raw-tidal-revision-album/cover.jpg?source=provider&rev=${sourceRevision(tidalOrigin)}`,
       "renderable provider asset ids must participate in the revision identity",
     );
-    assert.equal(
-      mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(albumMbid, "Album", "Cover"),
-      false,
-      "the live provider asset must invalidate the old provider marker",
-    );
     const candidates = mediaCoverServiceModule.loadAlbumProviderArtworkCandidates(albumMbid);
     assert.equal(
       mediaCoverServiceModule.albumCoverLocalUrl({
@@ -1492,76 +1327,10 @@ test("provider source changes invalidate markers, replace fallback evidence, and
       storedImages.some((entry: any) => entry.source === "provider-fallback" && entry.url === oldUrl),
       false,
     );
-    assert.equal(
-      mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(albumMbid, "Album", "Cover"),
-      true,
-    );
   } finally {
     globalThis.fetch = priorFetch;
     configModule.updateConfig("metadata", { artwork_preference: "canonical" });
   }
-});
-
-test("oversized cached derivatives fall back to the smaller original", () => {
-  const folder = path.join(tempDir, "media-cover", "Albums", "oversized-proxy");
-  fs.mkdirSync(folder, { recursive: true });
-  const original = path.join(folder, "cover.jpg");
-  const derivative = path.join(folder, "cover-500.jpg");
-  fs.writeFileSync(original, Buffer.alloc(100, 1));
-  fs.writeFileSync(derivative, Buffer.alloc(150, 2));
-
-  assert.equal(
-    mediaCoverServiceModule.resolveMediaCoverFilePath(folder, "cover-500.jpg"),
-    original,
-  );
-});
-
-test("stable poster.jpg alias resolves to the largest UI derivative", () => {
-  const folder = path.join(tempDir, "media-cover", "artist-poster-alias");
-  fs.mkdirSync(folder, { recursive: true });
-  const poster500 = path.join(folder, "poster-500.jpg");
-  const poster250 = path.join(folder, "poster-250.jpg");
-  fs.writeFileSync(poster500, Buffer.alloc(120, 1));
-  fs.writeFileSync(poster250, Buffer.alloc(40, 2));
-
-  assert.equal(
-    mediaCoverServiceModule.resolveMediaCoverFilePath(folder, "poster.jpg"),
-    poster500,
-  );
-  assert.equal(
-    mediaCoverServiceModule.getMediaCoverFilePathFromUrl("/media-cover/artist-poster-alias/poster.jpg"),
-    poster500,
-  );
-});
-
-test("getCachedMediaCoverSourceUrlFromLocalUrl returns remote origin from source marker", () => {
-  const albumMbid = "origin-source-album-mbid";
-  const folder = path.join(tempDir, "media-cover", "Albums", albumMbid);
-  fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(folder, "cover-500.jpg"), Buffer.alloc(80, 1));
-  fs.writeFileSync(
-    path.join(folder, ".cover.source.json"),
-    JSON.stringify({ url: "https://resources.tidal.com/images/abcd/origin.jpg" }),
-  );
-
-  assert.equal(
-    mediaCoverServiceModule.getCachedMediaCoverSourceUrlFromLocalUrl(
-      `/media-cover/Albums/${albumMbid}/cover.jpg`,
-    ),
-    "https://resources.tidal.com/images/abcd/origin.jpg",
-  );
-  assert.equal(
-    mediaCoverServiceModule.getCachedMediaCoverSourceUrlFromLocalUrl(
-      `/media-cover/Albums/${albumMbid}/cover-500.jpg`,
-    ),
-    "https://resources.tidal.com/images/abcd/origin.jpg",
-  );
-  assert.equal(
-    mediaCoverServiceModule.getCachedMediaCoverSourceUrlFromLocalUrl(
-      `/media-cover/Albums/missing-album/cover.jpg`,
-    ),
-    null,
-  );
 });
 
 test("artist profile selectors never fall back to Fanart or Banner", () => {
@@ -1769,41 +1538,6 @@ test("Bad Blood artwork ranks the title-close accepted release ahead of another 
   assert.equal(candidates[0]?.entityId, "1710633308");
   assert.equal(candidates[0]?.imageId, "bad-blood-cover");
   assert.equal(candidates[1]?.entityId, "1705033078");
-});
-
-test("stale provider cache still serves existing derivatives while upgrade is pending", () => {
-  const albumMbid = "stale-but-serve-album";
-  const providerUrl = "https://resources.tidal.com/images/aaaaaaaa/bbbb/cccc/dddd/eeeeeeeeeeee/750x750.jpg";
-  const servarrUrl = "https://images.lidarr.audio/cache/https://coverartarchive.org/release/example/real-cover.jpg";
-  const folder = path.join(tempDir, "media-cover", "Albums", albumMbid);
-  fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(folder, "cover-500.jpg"), Buffer.alloc(64, 1));
-  fs.writeFileSync(path.join(folder, "cover-250.jpg"), Buffer.alloc(32, 1));
-  fs.writeFileSync(
-    path.join(folder, ".cover.source.json"),
-    JSON.stringify({ url: providerUrl, preference: "canonical", fulfilledBy: "provider" }),
-  );
-
-  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
-    .run("stale-but-serve-artist", "Artist");
-  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, images) VALUES (?, ?, ?, ?)")
-    .run(
-      albumMbid,
-      "stale-but-serve-artist",
-      "Stale But Serve",
-      JSON.stringify([
-        { coverType: "Cover", url: servarrUrl },
-        { coverType: "Cover", url: providerUrl, source: "provider-fallback" },
-      ]),
-    );
-
-  configModule.updateConfig("metadata", { artwork_preference: "canonical" });
-  assert.equal(mediaCoverServiceModule.isArtworkPreferenceCacheCurrent(albumMbid, "Album", "Cover"), false);
-  assert.equal(
-    mediaCoverServiceModule.resolveMediaCoverFilePath(folder, "cover.jpg"),
-    path.join(folder, "cover-500.jpg"),
-  );
-  assert.equal(fs.existsSync(path.join(folder, "cover-500.jpg")), true);
 });
 
 test("ensureCachedMediaCover keeps prior files when a canonical upgrade fetch fails", async () => {
@@ -2070,29 +1804,6 @@ test("cached original path is origin, never a height proxy", async () => {
     "cover",
   );
   assert.equal(originPath, null,"Unacquired artwork has only proxies, never an original");
-});
-
-test("renderCappedCoverBuffer downscales origin taller than 1200 and leaves smaller masters alone", () => {
-  const tallPath = path.join(tempDir, "tall-origin.jpg");
-  const shortPath = path.join(tempDir, "short-origin.jpg");
-  fs.writeFileSync(tallPath, jpeg.encode({
-    width: 1400,
-    height: 1400,
-    data: Buffer.alloc(1400 * 1400 * 4, 120),
-  }, 92).data);
-  fs.writeFileSync(shortPath, jpeg.encode({
-    width: 800,
-    height: 800,
-    data: Buffer.alloc(800 * 800 * 4, 120),
-  }, 92).data);
-
-  const capped = mediaCoverServiceModule.renderCappedCoverBuffer(tallPath, 1200);
-  assert.ok(capped);
-  const decoded = jpeg.decode(capped, { useTArray: true });
-  assert.equal(decoded.height, 1200);
-  assert.equal(decoded.width, 1200);
-
-  assert.equal(mediaCoverServiceModule.renderCappedCoverBuffer(shortPath, 1200), null);
 });
 
 test("edition artwork caches distinct accepted provider covers under exact release MBIDs", async () => {

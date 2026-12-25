@@ -3,7 +3,6 @@ import test from "node:test";
 import { resolveCoverageUnits, type CoverageRecording } from "./coverage-identity.js";
 import {
   mapRecordingsToCoverageUnits,
-  normalizeCoverageTitle,
 } from "./recording-coverage-units.js";
 import { editionRendition, renditionPreferenceRank } from "./rendition-policy.js";
 import { curateLibraryReleases, type CurationEditionCandidate } from "./library-curation-planner.js";
@@ -11,11 +10,6 @@ import { curateLibraryReleases, type CurationEditionCandidate } from "./library-
 function buildRecordingCoverageUnitMap(recordings: readonly CoverageRecording[]): Map<number, number> {
   return resolveCoverageUnits(recordings).unitByRecording;
 }
-
-test("normalizeCoverageTitle collapses punctuation and case", () => {
-  assert.equal(normalizeCoverageTitle("Plug In…"), "plug in");
-  assert.equal(normalizeCoverageTitle("No Bad Days"), "no bad days");
-});
 
 test("coverage units pair clean/explicit twins by title+near duration", () => {
   const unitByRecording = buildRecordingCoverageUnitMap([

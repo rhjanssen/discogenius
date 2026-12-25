@@ -71,22 +71,6 @@ export function offeredImportShortfall(options: {
     && options.processedCount < options.trackOfferCount;
 }
 
-/**
- * A short hybrid or YouTube import keeps the tracks that landed. The gap is
- * recorded per offer and only those tracks stay wanted. Failing the job would
- * mark the album failed after the files were already organized.
- */
-export function shouldHardFailIncompleteAlbumImport(options: {
-  type?: string;
-  acquisitionMode?: string | null;
-  provider?: string;
-  processedCount: number;
-  trackOfferCount: number;
-}): boolean {
-  void offeredImportShortfall(options);
-  return false;
-}
-
 async function rememberImportTouchedFiles(commandId: number, fileIds: readonly number[]): Promise<void> {
     const ids = Array.from(new Set(
         fileIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0),
@@ -1753,6 +1737,7 @@ export class DownloadedTracksImportService {
             if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig) || metadataConfig.save_lyrics
                 || qualityConfig.embed_lyrics || organizeResult.albumVideoCover) {
                 await withSqliteWriteGate(() => CommandQueueManager.push(CommandNames.EnrichImportedFiles, {
+                    title: [resolved?.title ?? job.payload.title, resolved?.artist ?? job.payload.artist].filter(Boolean).join(" by "),
                     fileIds: importedFileIds,
                     provider,
                     albumProviderIds: type === "album" ? [providerId] : [],

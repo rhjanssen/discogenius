@@ -957,7 +957,7 @@ test("targeted collaboration search retries only unmatched releases unless force
 
   const first = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, false);
-  assert.equal(searches, 2, "stereo and spatial slots are searched on first discovery");
+  assert.equal(searches, 1, "one search finds stereo and spatial editions");
   assert.equal(first.albums.length, 1);
   assert.equal(first.matches.get("future-collaboration-offer")?.releaseGroup?.mbid, releaseGroupMbid);
 
@@ -975,12 +975,12 @@ test("targeted collaboration search retries only unmatched releases unless force
 
   const cached = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, false);
-  assert.equal(searches, 2);
+  assert.equal(searches, 1);
   assert.equal(cached.albums.length, 0);
 
   await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, true);
-  assert.equal(searches, 4, "force refresh rechecks both capability slots");
+  assert.equal(searches, 2, "force refresh searches again");
 
   const { ProviderRateLimitError } = await import("../providers/provider-request-state.js");
   provider.searchReleaseGroup = async () => {
@@ -989,7 +989,7 @@ test("targeted collaboration search retries only unmatched releases unless force
   };
   const deferred = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, true);
-  assert.equal(searches, 5, "a provider rate limit stops the rest of the search pass");
+  assert.equal(searches, 3, "a provider rate limit stops the rest of the search pass");
   assert.equal(deferred.albums.length, 0);
 });
 
@@ -1241,17 +1241,15 @@ test("RefreshArtist TIDAL lookup that receives 429 + retry after eventually succ
     ) VALUES (?, ?, ?, ?, 'credited')
   `).run(selectedArtist.id, selectedArtistMbid, releaseGroup.id, releaseGroupMbid);
 
-  let stereoAttempts = 0;
+  let attempts = 0;
   const provider = {
     id: "tidal",
     name: "TIDAL",
     capabilities: { musicVideos: true },
-    searchReleaseGroup: async (query: Record<string, unknown>) => {
-      if (query.slot === "stereo") {
-        stereoAttempts++;
-        if (stereoAttempts <= 3) {
-          throw new ProviderRateLimitError(provider.id, Date.now() + 10);
-        }
+    searchReleaseGroup: async () => {
+      attempts++;
+      if (attempts <= 3) {
+        throw new ProviderRateLimitError(provider.id, Date.now() + 10);
       }
       return [{
         providerId: "rate-limited-offer-1",
@@ -1268,7 +1266,7 @@ test("RefreshArtist TIDAL lookup that receives 429 + retry after eventually succ
   const result = await (refreshServiceModule.RefreshArtistService as any)
     .searchCanonicalCollaborationOffers(provider, selectedArtistMbid, true);
 
-  assert.equal(stereoAttempts, 4, "TIDAL retried past 3 immediate 429s after backoff and succeeded");
+  assert.equal(attempts, 4, "TIDAL retried past 3 immediate 429s after backoff and succeeded");
   assert.equal(result.albums.length, 1);
   assert.equal(result.matches.get("rate-limited-offer-1")?.releaseGroup?.mbid, releaseGroupMbid);
 });
@@ -1525,7 +1523,7 @@ test("RefreshArtist waits out realistic 60s rate-limit window using fake timers 
   }
 });
 
-test("disabled Video and Spatial libraries are skipped completely during RefreshArtist (#152)", async () => {
+test("a disabled Video library is skipped during RefreshArtist, and an album is searched once (#152)", async () => {
   // Explicitly ensure Video and Spatial libraries are disabled, while artist still has a LibraryArtists row for Video
   dbModule.db.prepare("UPDATE Libraries SET enabled = 0 WHERE name IN ('Spatial', 'Video')").run();
   dbModule.db.prepare("UPDATE Libraries SET enabled = 1 WHERE name = 'Stereo'").run();
@@ -1565,7 +1563,7 @@ test("disabled Video and Spatial libraries are skipped completely during Refresh
   `).run(artistRow.id, artistMbid, rg.id, rgMbid);
 
   let videoCalls = 0;
-  const searchedSlots: string[] = [];
+  const searchedTitles: string[] = [];
   const provider = {
     id: "disabled-lib-test-provider",
     name: "Disabled Lib Test Provider",
@@ -1576,8 +1574,8 @@ test("disabled Video and Spatial libraries are skipped completely during Refresh
       videoCalls++;
       return [];
     },
-    searchReleaseGroup: async (query: { slot: string }) => {
-      searchedSlots.push(query.slot);
+    searchReleaseGroup: async (query: { releaseGroupTitle: string }) => {
+      searchedTitles.push(query.releaseGroupTitle);
       return [];
     },
     getAuthStatus: async () => ({
@@ -1613,7 +1611,7 @@ test("disabled Video and Spatial libraries are skipped completely during Refresh
   }
 
   assert.equal(videoCalls, 0, "provider video fetch is completely skipped when Video library is disabled");
-  assert.deepEqual(searchedSlots, ["stereo"], "only stereo slot is searched when Spatial library is disabled");
+  assert.deepEqual(searchedTitles, ["Stereo Only Collab"], "stereo and spatial come from one search");
 });
 
 test("RefreshArtist fetches artist's own catalog before collaboration searches, emits collaboration progress heartbeats, and enforces negative-miss TTL (#152)", async () => {
@@ -1731,7 +1729,7 @@ test("RefreshArtist fetches artist's own catalog before collaboration searches, 
   }
 });
 
-test("RefreshArtist skips re-listing fresh provider album catalogs and reuses materialized tracklists even when summary trackCount is 0 (Deezer) (#152)", async () => {
+test("every refresh reads the artist's own albums at the service, but not the tracks it has, also when the list has no track count (Deezer) (#152)", async () => {
   const artistMbid = "91919191-9191-4191-8191-919191919191";
   const rgMbid = "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1";
   const editionMbid = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
@@ -1822,31 +1820,154 @@ test("RefreshArtist skips re-listing fresh provider album catalogs and reuses ma
   manager.getAllStreamingProviders = () => [provider];
 
   try {
-    // 1. Fresh catalog (2 days old, no recent release): getArtistAlbums is NOT called at all
     await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
-    assert.equal(listAlbumsCalls, 0, "fresh provider catalog is not re-listed on routine due refresh");
-    assert.equal(getAlbumTracksCalls, 0);
+    assert.equal(listAlbumsCalls, 1, "a match does not mean that the list was read: a barcode or another artist can bring one");
+    assert.equal(getAlbumTracksCalls, 0, "the tracks were read two days ago");
 
-    // 2. When catalog becomes stale (> 60 days old), getArtistAlbums IS called,
-    //    but fresh materialized tracklists are STILL reused even when summary trackCount is null/0
+    // A tracklist with a song that did not play is read again: it may play by now.
     const seventyDaysAgoIso = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString();
-    dbModule.db.prepare("UPDATE ProviderItems SET checked_at = ?, updated_at = ? WHERE id = ?")
-      .run(seventyDaysAgoIso, seventyDaysAgoIso, releaseItem.id);
-
-    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
-    assert.equal(listAlbumsCalls, 1, "stale provider catalog is re-listed");
-    assert.equal(getAlbumTracksCalls, 0, "materialized tracklist is reused even when summary trackCount is omitted (Deezer)");
-
-    // 3. A tracklist with a song that did not play is read again: it may play by now.
     dbModule.db.prepare("UPDATE ProviderItems SET checked_at = ?, updated_at = ? WHERE id = ?")
       .run(seventyDaysAgoIso, seventyDaysAgoIso, releaseItem.id);
     dbModule.db.prepare("UPDATE ProviderItems SET availability = 'unavailable' WHERE provider = ? AND provider_id = 'deezer-track-2'")
       .run(providerId);
     await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
     assert.equal(getAlbumTracksCalls, 1);
+
+    dbModule.db.prepare("UPDATE ProviderItems SET availability = 'available' WHERE provider = ?").run(providerId);
+    dbModule.db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES (?, 'video', 'deezer-track-1', 'Track 1')")
+      .run(providerId);
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    assert.equal(getAlbumTracksCalls, 2, "a track that is the music video is not the song, so the album is read again");
   } finally {
     manager.getAllStreamingProviders = originalGetAll;
   }
+});
+
+test("a barcode that comes with the tracks tells two albums of one name apart, and is read once", async () => {
+  const { db } = dbModule;
+  const artistMbid = "61616161-6161-4161-8161-616161616161";
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Namesake') RETURNING id").get(artistMbid) as { id: number };
+  const recording = db.prepare("INSERT INTO Recordings (mbid, title, length_ms, artist_metadata_id) VALUES ('namesake-recording', 'Song', 200000, ?) RETURNING id")
+    .get(artist.id) as { id: number };
+  for (const [name, barcode] of [["first", "886444593021"], ["second", "827969027226"]]) {
+    const rg = db.prepare(`
+      INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type, first_release_date)
+      VALUES (?, ?, ?, 'Namesake', 'Album', '1997') RETURNING id
+    `).get(`namesake-rg-${name}`, artist.id, artistMbid) as { id: number };
+    const edition = db.prepare(`
+      INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, status, date, media_count, track_count, barcode)
+      VALUES (?, ?, ?, ?, 'Namesake', 'Official', '1997', 1, 1, ?) RETURNING id
+    `).get(`namesake-edition-${name}`, rg.id, `namesake-rg-${name}`, artistMbid, barcode) as { id: number };
+    db.prepare(`
+      INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position, length_ms)
+      VALUES (?, ?, ?, ?, 'namesake-recording', 'Song', 1, 1, 200000)
+    `).run(`namesake-track-${name}`, edition.id, `namesake-edition-${name}`, recording.id);
+  }
+  const artistItem = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('namesake-provider', 'artist', 'n-artist', 'Namesake') RETURNING id").get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderArtistMatches (provider_artist_item_id, artist_id, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(artistItem.id, artist.id);
+  // Stored by an earlier version, which did not keep the barcode.
+  const release = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('namesake-provider', 'release', 'n-album', 'Namesake') RETURNING id").get() as { id: number };
+  const track = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms, availability) VALUES ('namesake-provider', 'track', 'n-track', 'Song', 200000, 'available') RETURNING id").get() as { id: number };
+  db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position, contextual_title, contextual_duration_ms) VALUES (?, ?, 1, 1, 'Song', 200000)")
+    .run(release.id, track.id);
+
+  let tracksRead = 0;
+  const album = { providerId: "n-album", title: "Namesake", artist: { providerId: "n-artist", name: "Namesake" }, releaseDate: "1997", trackCount: 1, type: "ALBUM", upc: null };
+  const provider = {
+    id: "namesake-provider",
+    name: "Namesake provider",
+    capabilities: { musicVideos: false },
+    getArtistAlbums: async () => [album],
+    getAlbumsByBarcode: async () => [],
+    getAlbumTracks: async () => {
+      tracksRead += 1;
+      return [{ providerId: "n-track", title: "Song", artist: album.artist, album: { ...album, upc: "827969027226" }, duration: 200, trackNumber: 1, volumeNumber: 1 }];
+    },
+    getAuthStatus: async () => ({ connected: true, tokenExpired: false, refreshTokenExpired: false, hoursUntilExpiry: 24,
+      canAccessShell: true, canAccessLocalLibrary: false, remoteCatalogAvailable: true, canAuthenticate: true }),
+  } as any;
+  const manager = providersModule.streamingProviderManager as any;
+  const originalGetAll = manager.getAllStreamingProviders;
+  manager.getAllStreamingProviders = () => [provider];
+  try {
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+  } finally {
+    manager.getAllStreamingProviders = originalGetAll;
+  }
+  assert.deepEqual(db.prepare(`
+    SELECT edition.mbid FROM ProviderEditionMatches match JOIN AlbumEditions edition ON edition.id = match.edition_id
+    WHERE match.provider_edition_item_id = ? AND match.match_state = 'accepted'
+  `).pluck().all(release.id), ["namesake-edition-second"]);
+  assert.equal(tracksRead, 1);
+});
+
+test("a match that was stored without its artist is looked up once, and leaves when somebody else made it", async () => {
+  const { db } = dbModule;
+  const artistMbid = "71717171-7171-4171-8171-717171717171";
+  const { PROVIDER_TRACK_MATCHER_VERSION } = await import("./provider-track-matcher.js");
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Real Singer') RETURNING id").get(artistMbid) as { id: number };
+  const rg = db.prepare(`
+    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type) VALUES ('nameless-rg', ?, ?, 'Hit', 'Single') RETURNING id
+  `).get(artist.id, artistMbid) as { id: number };
+  const edition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, status, media_count, track_count)
+    VALUES ('nameless-edition', ?, 'nameless-rg', ?, 'Hit', 'Official', 1, 1) RETURNING id
+  `).get(rg.id, artistMbid) as { id: number };
+  const recording = db.prepare("INSERT INTO Recordings (mbid, title, length_ms, artist_metadata_id) VALUES ('nameless-recording', 'Hit', 200000, ?) RETURNING id")
+    .get(artist.id) as { id: number };
+  const canonicalTrack = db.prepare(`
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position, length_ms)
+    VALUES ('nameless-track', ?, 'nameless-edition', ?, 'nameless-recording', 'Hit', 1, 1, 200000) RETURNING id
+  `).get(edition.id, recording.id) as { id: number };
+  const store = (id: string) => {
+    const release = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('nameless-provider', 'release', ?, 'Hit') RETURNING id").get(id) as { id: number };
+    const track = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms, availability) VALUES ('nameless-provider', 'track', ?, 'Hit', 200000, 'available') RETURNING id").get(`${id}-track`) as { id: number };
+    const member = db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position, contextual_title, contextual_duration_ms) VALUES (?, ?, 1, 1, 'Hit', 200000) RETURNING id").get(release.id, track.id) as { id: number };
+    const match = db.prepare(`
+      INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version)
+      VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', ?) RETURNING id
+    `).get(release.id, edition.id, PROVIDER_TRACK_MATCHER_VERSION) as { id: number };
+    db.prepare(`
+      INSERT INTO ProviderTrackMatches (provider_edition_match_id, provider_edition_member_id, provider_track_item_id, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version)
+      VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', ?)
+    `).run(match.id, member.id, track.id, canonicalTrack.id, recording.id, PROVIDER_TRACK_MATCHER_VERSION);
+  };
+  store("real");
+  store("cover");
+  const asked: string[] = [];
+  const provider = {
+    id: "nameless-provider",
+    name: "Nameless",
+    capabilities: { musicVideos: false },
+    search: async () => ({ artists: [], albums: [], tracks: [], videos: [] }),
+    getAlbum: async (id: string) => {
+      asked.push(id);
+      const name = id === "real" ? "Real Singer" : "Somebody Else";
+      return { providerId: id, title: "Hit", artist: { providerId: `artist-${id}`, name }, trackCount: 1, type: "SINGLE" };
+    },
+    getAlbumTracks: async () => { throw new Error("the tracks are stored"); },
+    searchReleaseGroup: async () => [],
+    getAuthStatus: async () => ({ connected: true, tokenExpired: false, refreshTokenExpired: false, hoursUntilExpiry: 24,
+      canAccessShell: true, canAccessLocalLibrary: false, remoteCatalogAvailable: true, canAuthenticate: true }),
+  } as any;
+  const manager = providersModule.streamingProviderManager as any;
+  const originalGetAll = manager.getAllStreamingProviders;
+  manager.getAllStreamingProviders = () => [provider];
+  try {
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+  } finally {
+    manager.getAllStreamingProviders = originalGetAll;
+  }
+  assert.deepEqual(asked.sort(), ["cover", "real"]);
+  assert.deepEqual(db.prepare(`
+    SELECT item.provider_id FROM ProviderEditionMatches match JOIN ProviderItems item ON item.id = match.provider_edition_item_id
+    WHERE match.edition_id = ? AND match.match_state = 'accepted'
+  `).pluck().all(edition.id), ["real"]);
 });
 
 test("Various Artists guard blocks wholesale album ingestion in upsertMusicBrainzArtist and servarrMetadata.syncArtist (#179)", async () => {
@@ -1935,10 +2056,7 @@ test("RefreshArtist respects primary_only credited_scope and skips hydrating exc
   };
 
   try {
-    await refreshServiceModule.RefreshArtistService.refreshArtist(artistMbid, {
-      forceUpdate: true,
-      deferProviderMatching: true,
-    });
+    await refreshServiceModule.RefreshArtistService.refreshArtist(artistMbid, { forceUpdate: true });
   } finally {
     (refreshServiceModule.RefreshArtistService as any).refreshArtistMetadata = originalRefreshMeta;
     servarrMetadata.syncArtist = originalSyncArtist;
@@ -1992,10 +2110,15 @@ test("the few searches a service allows go to the albums that no service has yet
 
   const searched: string[] = [];
   const lookedUp: string[] = [];
+  let busy = true;
   const provider = {
     id: "tidal",
     name: "TIDAL",
     getAlbumsByBarcode: async (barcodes: string[]) => {
+      if (busy) {
+        busy = false;
+        throw new ProviderRateLimitError("tidal", Date.now() + 100);
+      }
       lookedUp.push(...barcodes);
       return [{
         providerId: "by-barcode", title: "Older, found by its barcode", artist: { providerId: "1", name: "Owner" },
@@ -2012,6 +2135,6 @@ test("the few searches a service allows go to the albums that no service has yet
     .searchCanonicalCollaborationOffers(provider, artistMbid, false);
   assert.deepEqual(lookedUp.sort(), ["602445489220", "886448084877"], "a barcode with a typing error would make TIDAL refuse them all");
   assert.deepEqual(offers.albums.map((album: { provider_id: string }) => album.provider_id), ["by-barcode"]);
-  assert.deepEqual(searched, ["Old, nowhere"], "the rest is for the next refresh");
-  assert.ok(Date.now() - start < 5_000, "the refresh does not wait for the limit");
+  assert.deepEqual(searched, ["Their own, not on their page"], "the rest is for the next refresh");
+  assert.ok(Date.now() - start < 5_000, "the refresh does not wait before a search by title");
 });

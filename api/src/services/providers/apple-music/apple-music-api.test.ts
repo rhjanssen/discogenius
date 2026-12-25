@@ -37,6 +37,21 @@ test("Apple Retry-After cooldown is shared across workers and prevents another H
   } finally { await worker.terminate(); }
 });
 
+test("a refused search leaves the other questions to Apple open", async () => {
+  const requestState = new ProviderRequestState();
+  const asked: string[] = [];
+  const fetchImpl: FetchLike = async (url) => {
+    asked.push(new URL(url).pathname);
+    const refused = url.includes("/search?");
+    return { ok: !refused, status: refused ? 429 : 200, json: async () => ({}) };
+  };
+  const ask = (endpoint: string) => appleMusicApiRequest(endpoint, { token, fetchImpl, requestState });
+  await assert.rejects(ask("/v1/catalog/us/search?term=a&types=albums"), ProviderRateLimitError);
+  await ask("/v1/catalog/us/albums/1/tracks");
+  await assert.rejects(ask("/v1/catalog/us/search?term=b&types=albums"), ProviderRateLimitError);
+  assert.deepEqual(asked, ["/v1/catalog/us/search", "/v1/catalog/us/albums/1/tracks"], "no second search during the wait");
+});
+
 test("Apple parses HTTP-date Retry-After and uses a bounded default when it is absent", async () => {
   for (const value of [new Date(Date.now() + 180_000).toUTCString(), null, "invalid"]) {
     const state = new ProviderRequestState();

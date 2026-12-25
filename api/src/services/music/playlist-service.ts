@@ -19,13 +19,15 @@ import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js"
 import { getConfigSection } from "../config/config.js";
 import { cleanFileName } from "../config/naming.js";
 import { runRead } from "../database/read-workers.js";
-import { mediaCoverProxyUrl } from "../metadata/media-cover-service.js";
+import { albumCoverLocalUrl, mediaCoverProxyUrl } from "../metadata/media-cover-service.js";
 import { streamingProviderManager } from "../providers/index.js";
-import type { ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
+import type { ProviderImportSource, ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
+import { SharedRead } from "../../utils/shared-read.js";
 import { recordingsCompatible } from "./coverage-identity.js";
 import { DISCOVER_PLAYLISTS } from "./discover-service.js";
 import { audioLibraries, findTrackOffer, queueTrackDownload } from "./track-download-service.js";
 
+const COVER_SIZE = 320;
 const SHELVES_FRESH_FOR_MS = 10 * 60 * 1000;
 const PLAYLIST_FOLDER = "Playlists";
 /** Playlists that Discogenius makes itself, next to those of the streaming services. */
@@ -58,6 +60,8 @@ type TrackRow = {
   duration: number;
   recording_id: number | null;
   requested: "track" | "artist" | null;
+  /** At the service or the Cover Art Archive. */
+  cover: string | null;
 };
 
 const withStatus = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -80,13 +84,18 @@ function findFollowed({ provider, category, listId }: PlaylistKey): PlaylistRow 
 type OfferedPlaylist = Omit<PlaylistContract, "followed"> & { shelf: PlaylistShelfKind };
 const playlistsByProvider = new Map<string, { playlists: OfferedPlaylist[]; staleAt: number }>();
 
-/** A list that is still being made is left out, unless it is the one asked for. */
+/** Looking at every artist takes long, and the lists change once a week. */
+const libraryMixes = new SharedRead(SHELVES_FRESH_FOR_MS, () => runRead("libraryMixes"));
+
+/** All of our own lists, without those still being made; or only the one asked for, which is waited for. */
 async function ownPlaylists(asked?: string): Promise<OfferedPlaylist[]> {
   const own = { provider: OWN_PLAYLISTS.id, category: "mix" } as const;
-  const mixes = (await runRead("libraryMixes")).map((mix): OfferedPlaylist => ({ ...own, ...mix, trackCount: null, shelf: "library" }));
+  const lists = asked ? DISCOVER_PLAYLISTS.filter(({ listId }) => listId === asked) : DISCOVER_PLAYLISTS;
+  const mixes = asked && lists.length ? []
+    : (await libraryMixes.latest()).map((mix): OfferedPlaylist => ({ ...own, ...mix, trackCount: null, shelf: "library" }));
   if (!getConfigSection("metadata").enable_discovery) return mixes;
-  const discovered = await Promise.all(DISCOVER_PLAYLISTS.map(async ({ listId, title, shelf, read }): Promise<OfferedPlaylist[]> => {
-    const tracks = await read(listId === asked);
+  const discovered = await Promise.all(lists.map(async ({ listId, title, shelf, read }): Promise<OfferedPlaylist[]> => {
+    const tracks = await read(asked !== undefined);
     return tracks?.length
       ? [{ ...own, listId, title, shelf, image: tracks.find(({ cover }) => cover)?.cover ?? null, trackCount: tracks.length }]
       : [];
@@ -101,7 +110,13 @@ const cardImage = ({ provider, image }: { provider: string; image: string | null
 async function providerPlaylists(provider: StreamingProvider): Promise<OfferedPlaylist[]> {
   const known = playlistsByProvider.get(provider.id);
   if (known && known.staleAt > Date.now()) return known.playlists;
-  const sources = await provider.listImportSources?.() ?? [];
+  let sources: ProviderImportSource[];
+  try {
+    sources = await provider.listImportSources?.() ?? [];
+  } catch (error) {
+    if (known) return known.playlists;
+    throw error;
+  }
   const playlists = sources.flatMap(({ category, label, lists = [], summary }): OfferedPlaylist[] => {
     if (category === "favorite-tracks") {
       if (summary?.itemCount === 0) return [];
@@ -184,7 +199,7 @@ const hasFile = (alias: string) => `EXISTS (
  * title, version and length. MusicBrainz can have the same music more than
  * once; then the one you have goes first, and after that the one you want.
  */
-function findRecording(track: Omit<TrackRow, "recording_id" | "position" | "requested">, provider: string): number | null {
+function findRecording(track: Omit<TrackRow, "recording_id" | "position" | "requested" | "cover">, provider: string): number | null {
   const matched = db.prepare(`
     SELECT match.recording_id
     FROM ProviderItems item
@@ -254,7 +269,7 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
         isrc: null,
         duration: Math.round(track.durationMs / 1000),
       };
-      return { ...row, position: index + 1, recording_id: findRecording(row, key.provider), requested: null };
+      return { ...row, position: index + 1, recording_id: findRecording(row, key.provider), requested: null, cover: track.cover };
     });
   }
   if (key.provider === OWN_PLAYLISTS.id) {
@@ -269,9 +284,11 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
       duration: Math.round(track.durationMs / 1000),
       recording_id: track.recordingId,
       requested: null,
+      cover: null,
     }));
   }
-  const listed = await playlistProvider(key.provider).getTracksForImportSource({
+  const provider = playlistProvider(key.provider);
+  const listed = await provider.getTracksForImportSource({
     category: key.category,
     listId: key.category === "favorite-tracks" ? undefined : key.listId,
   });
@@ -291,7 +308,10 @@ async function readTracks(key: PlaylistKey): Promise<TrackRow[]> {
       isrc: track.isrc ?? null,
       duration: Math.round(track.duration),
     };
-    rows.push({ ...row, position: rows.length + 1, recording_id: findRecording(row, key.provider), requested: null });
+    const imageId = track.album.cover;
+    // Some services give an address, others an id to make one from.
+    const cover = imageId ? await provider.getArtworkUrl?.({ entityType: "album", imageId, size: COVER_SIZE }) ?? imageId : null;
+    rows.push({ ...row, position: rows.length + 1, recording_id: findRecording(row, key.provider), requested: null, cover });
   }
   return rows;
 }
@@ -342,6 +362,7 @@ function describeTrack(provider: string, track: TrackRow): PlaylistTrackContract
     albumTitle: album?.albumTitle ?? track.album_title,
     albumMbid: album?.albumMbid ?? null,
     trackMbid: album?.trackMbid ?? null,
+    cover: album ? albumCoverLocalUrl({ albumMbid: album.albumMbid }) : mediaCoverProxyUrl(track.cover),
     duration: track.duration || Math.round((album?.lengthMs ?? 0) / 1000),
     state: !album ? "unknown" : album.downloaded ? "downloaded" : album.monitored ? "wanted" : "available",
   };
@@ -444,8 +465,8 @@ export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDo
     db.prepare("DELETE FROM PlaylistTracks WHERE playlist_id = ?").run(id);
     const insert = db.prepare(`
       INSERT INTO PlaylistTracks
-        (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id, requested)
-      VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id, @requested)
+        (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id, requested, cover)
+      VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id, @requested, @cover)
     `);
     for (const track of tracks) insert.run({ ...track, requested: requested.get(track.provider_track_id) ?? null });
   })(), "playlists:follow");

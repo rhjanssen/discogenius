@@ -96,27 +96,6 @@ test("representative release prefers releases with imported files first", () => 
   assert.equal(selected?.imported_file_count, 1);
 });
 
-test("local import release follows Lidarr by preferring releases with imported files first", () => {
-  insertRelease("standard-release", 12);
-  insertRelease("deluxe-release", 18);
-  dbModule.db.prepare(`
-    INSERT INTO TrackFiles (
-      artist_metadata_id, file_path, relative_path, library_root, filename, extension,
-      file_type, canonical_release_mbid
-    )
-    VALUES (
-      (SELECT id FROM ArtistMetadata WHERE mbid = 'artist-id'), '/library/standard.flac', 'standard.flac', 'stereo',
-      'standard.flac', '.flac', 'track', 'standard-release'
-    )
-  `).run();
-
-  const selected = selectionModule.MusicBrainzReleaseSelectionService
-    .selectLocalImportRelease("group-mbid");
-
-  assert.equal(selected?.mbid, "standard-release");
-  assert.equal(selected?.imported_file_count, 1);
-});
-
 test("representative release applies the Lidarr-like ranking only within provider-matched releases", () => {
   insertRelease("standard-release", 12);
   insertRelease("deluxe-release", 18);

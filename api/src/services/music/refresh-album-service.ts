@@ -10,7 +10,6 @@ import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderAlbum, ProviderTrack } from "../providers/streaming-provider.js";
 import { ProviderArtistIdentityService, type ProviderArtistIdentityInput } from "../metadata/provider-artist-identity-service.js";
 import { ProviderOfferReleaseLinkService } from "../metadata/provider-offer-release-link-service.js";
-import { ArtistTopTrackService } from "./artist-top-track-service.js";
 import {
     lookupProviderEditorialText,
     listReleaseGroupAlbumOfferCandidates,
@@ -22,12 +21,10 @@ import {
 } from "../providers/soundcloud/soundcloud-downloadability.js";
 import {
     ProviderCatalogRepository,
+    type ProviderArtistCreditFacts,
     type ProviderAudioVariantInput,
 } from "../providers/provider-catalog-repository.js";
-import {
-    ProviderReleaseIngestionService,
-    type ProviderArtistCreditFacts,
-} from "../providers/provider-release-ingestion-service.js";
+import { ProviderReleaseIngestionService } from "../providers/provider-release-ingestion-service.js";
 import { RefreshVideoService } from "./refresh-video-service.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 
@@ -156,7 +153,7 @@ function finiteNumberOrNull(value: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null;
 }
 
-function providerCredits(value: unknown): ProviderArtistCreditFacts[] | undefined {
+export function providerCredits(value: unknown): ProviderArtistCreditFacts[] | undefined {
     if (!Array.isArray(value) || value.length === 0) return undefined;
     const credits: ProviderArtistCreditFacts[] = [];
     value.forEach((artist, ordinal) => {
@@ -777,11 +774,6 @@ export class RefreshAlbumService {
             console.log(`[RefreshAlbumService] Skipping review refresh for album ${albumId} (fresh)`);
         }
 
-        const canonicalLink = this.getCanonicalAlbumLink(provider.id, albumId);
-        if (canonicalLink.releaseGroupMbid) {
-            await ArtistTopTrackService.rebuildForReleaseGroup(canonicalLink.releaseGroupMbid, "refresh-album:top-tracks");
-        }
-
         console.log(`[RefreshAlbumService] refreshMetadata complete for ${albumId}`);
     }
 
@@ -858,12 +850,14 @@ export class RefreshAlbumService {
      * Item facts and audio variants are deliberately left alone — this replays
      * the *decision*, not the data. Credits and variants are omitted from the
      * ingest input so their existing rows survive untouched.
+     *
+     * Returns whether the stored decision changed.
      */
     static async rematchStoredProviderRelease(
         providerId: string,
         albumId: string,
         canonicalReleaseMbid?: string | null,
-    ): Promise<{ acceptedTrackCount: number; ambiguousTrackCount: number } | null> {
+    ): Promise<boolean> {
         // Mirror storeProviderTrackOffers: when the release-group matcher does not
         // name a release this pass, the edition this provider release is already
         // accepted against is the canonical target. Requiring a freshly selected
@@ -889,18 +883,13 @@ export class RefreshAlbumService {
                   match.id
                 LIMIT 1
               `).get(providerId, albumId)) as { id: number } | undefined;
-        if (!canonicalRelease) return null;
+        if (!canonicalRelease) return false;
 
         const releaseRow = db.prepare(`
-            SELECT
-              id, title, version, provider_type, upc, duration_ms, release_date,
-              explicit, availability, checked_at, provider_url, cover_id,
-              artwork_url, volume_count, copyright
-            FROM ProviderItems
+            SELECT id FROM ProviderItems
             WHERE provider = ? AND entity_type = 'release' AND provider_id = ?
-            LIMIT 1
-        `).get(providerId, albumId) as Record<string, any> | undefined;
-        if (!releaseRow) return null;
+        `).get(providerId, albumId) as { id: number } | undefined;
+        if (!releaseRow) return false;
 
         // Score outside the write gate. The gate below only commits the
         // decisions and replans the editions those decisions touched.
@@ -908,7 +897,7 @@ export class RefreshAlbumService {
         const plan = service.prepareStoredReplay(releaseRow.id, {
             canonicalEditionId: canonicalRelease.id,
         });
-        if (!plan) return null;
+        if (!plan || service.storedReplayIsCurrent(plan)) return false;
 
         try {
             return await withSqliteWriteGate(() => db.transaction(() => {
@@ -920,10 +909,7 @@ export class RefreshAlbumService {
                         + `that matcher version ${PROVIDER_TRACK_MATCHER_VERSION} did not reproduce`,
                     );
                 }
-                return {
-                    acceptedTrackCount: committed.acceptedTrackCount,
-                    ambiguousTrackCount: committed.ambiguousTrackCount,
-                };
+                return true;
             })(), `rematch-stored-release:${providerId}:${albumId}`);
         } catch (error) {
             if (error instanceof AcquisitionPlanInUseError) {
@@ -933,7 +919,7 @@ export class RefreshAlbumService {
                 console.warn(
                     `[RefreshAlbumService] deferring rematch of ${providerId}:${albumId}: ${error.message}`,
                 );
-                return null;
+                return false;
             }
             throw error;
         }
@@ -1359,24 +1345,7 @@ export class RefreshAlbumService {
                 normalizedCatalog.replaceAudioVariants(normalizedReleaseItemId, releaseVariants, { provider: providerId });
             }
             if (releaseCredits) {
-                const artistIds = releaseCredits.map((credit) => normalizedCatalog.upsertItem({
-                    provider: providerId,
-                    entityType: "artist",
-                    providerId: credit.providerId,
-                    title: credit.name,
-                    availability: "unknown",
-                }));
-                normalizedCatalog.replaceCredits(
-                    normalizedReleaseItemId,
-                    releaseCredits.map((credit, index) => ({
-                        artistItemId: artistIds[index],
-                        ordinal: credit.ordinal,
-                        creditedName: credit.name,
-                        joinPhrase: credit.joinPhrase || "",
-                        normalizedRole: credit.normalizedRole,
-                        providerRole: credit.providerRole,
-                    })),
-                );
+                normalizedCatalog.replaceArtistCredits(normalizedReleaseItemId, providerId, releaseCredits);
             }
 
             this.storeCanonicalAlbumSupplements({

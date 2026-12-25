@@ -1,19 +1,16 @@
-import React, { useRef, useState, useEffect, useCallback, useImperativeHandle, type MutableRefObject } from "react";
+import React, { useRef, useState, useEffect, useCallback, useImperativeHandle, useMemo, type MutableRefObject } from "react";
 import {
     Button,
     Text,
     makeStyles,
+    mergeClasses,
     tokens,
 } from "@fluentui/react-components";
 import {
-  Pause24Filled,
-  Play24Regular,
-  Play24Filled,
   Next24Filled,
-  Next24Regular,
+  Pause24Filled,
+  Play24Filled,
   Previous24Filled,
-  Previous24Regular,
-  bundleIcon
 } from "@fluentui/react-icons";
 // Audio playback only needs the standard HLS pipeline. The full hls.js build
 // pulled subtitle, alternate-audio, EME, and interstitial controllers into a
@@ -21,10 +18,6 @@ import {
 // that never opened the player.
 import Hls from "hls.js/dist/hls.light.mjs";
 import { formatDurationSeconds } from "@/utils/format";
-
-const Play24 = bundleIcon(Play24Filled, Play24Regular);
-const Next24 = bundleIcon(Next24Filled, Next24Regular);
-const Previous24 = bundleIcon(Previous24Filled, Previous24Regular);
 
 interface AudioPlayerProps {
     src: string;
@@ -36,6 +29,8 @@ interface AudioPlayerProps {
     /** Known total duration in seconds (e.g. from DB metadata).
      *  Used as display fallback until the audio element reports its own duration. */
     knownDuration?: number;
+    /** Loudness of equal parts, 0 to 1. The seek bar takes their shape. */
+    waveform?: number[];
     onEnded?: () => void;
     onPlaybackError?: () => void;
     autoPlay?: boolean;
@@ -55,15 +50,11 @@ const useStyles = makeStyles({
         width: "100%",
         minWidth: 0,
     },
-    playButton: {
+    transport: {
         flexShrink: 0,
         color: tokens.colorNeutralForeground1,
-        ":hover": {
-            color: tokens.colorNeutralForeground1,
-        },
-        ":active": {
-            color: tokens.colorBrandForeground2,
-        },
+        ":hover": { color: tokens.colorNeutralForeground2BrandHover },
+        ":active": { color: tokens.colorNeutralForeground2BrandPressed },
     },
     timeText: {
         fontSize: tokens.fontSizeBase200,
@@ -98,6 +89,13 @@ const useStyles = makeStyles({
         position: "relative",
         overflow: "hidden",
     },
+    scrubberWaveform: {
+        height: "100%",
+        borderRadius: 0,
+        backgroundColor: tokens.colorNeutralStroke1,
+        maskSize: "100% 100%",
+        maskRepeat: "no-repeat",
+    },
     scrubberFill: {
         height: "100%",
         backgroundColor: tokens.colorBrandBackground,
@@ -123,10 +121,21 @@ const useStyles = makeStyles({
     },
 });
 
+/** One bar per part, mirrored around the middle. */
+function waveformMask(levels: number[]): string {
+    const bars = levels.map((level, index) => {
+        const height = Math.max(8, level * 100);
+        return `M${index * 3} ${(100 - height) / 2}h2v${height}h-2z`;
+    }).join("");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${levels.length * 3 - 1} 100" preserveAspectRatio="none"><path d="${bars}"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     src,
     hlsSrc,
     knownDuration,
+    waveform,
     onEnded,
     onPlaybackError,
     autoPlay = true,
@@ -183,6 +192,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         return drift <= acceptableDrift ? audioDuration : (knownDuration ?? 0);
     })();
 
+    const mask = useMemo(() => (waveform?.length ? waveformMask(waveform) : undefined), [waveform]);
     const progress = duration > 0
         ? Math.max(0, Math.min(100, (currentTime / duration) * 100))
         : 0;
@@ -400,7 +410,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 <Button
                     appearance="subtle"
                     aria-label="Previous track"
-                    icon={<Previous24 />}
+                    className={styles.transport}
+                    icon={<Previous24Filled />}
                     disabled={!skip.onPrevious}
                     onClick={skip.onPrevious}
                 />
@@ -409,15 +420,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 appearance="subtle"
                 aria-label={isPlaying ? "Pause playback" : "Resume playback"}
                 data-testid={isPlaying ? "playback-pause" : "playback-resume"}
-                className={styles.playButton}
-                icon={isPlaying ? <Pause24Filled /> : <Play24 />}
+                className={styles.transport}
+                icon={isPlaying ? <Pause24Filled /> : <Play24Filled />}
                 onClick={handleTogglePlayback}
             />
             {skip ? (
                 <Button
                     appearance="subtle"
                     aria-label="Next track"
-                    icon={<Next24 />}
+                    className={styles.transport}
+                    icon={<Next24Filled />}
                     disabled={!skip.onNext}
                     onClick={skip.onNext}
                 />
@@ -438,14 +450,19 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 onPointerDown={handlePointerDown}
                 onKeyDown={handleSeekKeyDown}
             >
-                <div className={styles.scrubberTrack}>
+                <div
+                    className={mergeClasses(styles.scrubberTrack, mask && styles.scrubberWaveform)}
+                    style={mask ? { maskImage: mask } : undefined}
+                >
                     <div className={styles.scrubberFill} style={{ width: `${progress}%` }} />
                 </div>
-                <div
-                    className={styles.scrubberHandle}
-                    style={{ left: `${progress}%` }}
-                    aria-hidden="true"
-                />
+                {mask ? null : (
+                    <div
+                        className={styles.scrubberHandle}
+                        style={{ left: `${progress}%` }}
+                        aria-hidden="true"
+                    />
+                )}
             </div>
             <Text className={styles.timeText}>{formatDurationSeconds(duration)}</Text>
         </div>

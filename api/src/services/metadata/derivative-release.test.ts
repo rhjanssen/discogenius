@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { createBaselineSchemaV41 } from "../../database.js";
-import { isDerivativeProviderRelease, listDerivativeSourceFiles } from "./derivative-release.js";
+import { imitatesEdition, isDerivativeProviderRelease, listDerivativeSourceFiles } from "./derivative-release.js";
 
 test("derivative markers are karaoke, tribute, and originally-performed-by", () => {
   assert.equal(isDerivativeProviderRelease({
@@ -90,4 +90,66 @@ test("lists on-disk files from a karaoke source and does not delete them", () =>
     db.close();
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("a release that none of the album's artists made is not the album, unless it has its barcode", () => {
+  const db = new Database(":memory:");
+  createBaselineSchemaV41(db);
+  db.exec(`
+    INSERT INTO ArtistMetadata (id, mbid, name, sort_name, aliases) VALUES
+      (1, 'zayn', 'ZAYN', 'ZAYN', '[{"name":"Zayn Malik"}]'), (2, 'sia', 'Sia', 'Sia', '[]'),
+      (3, 'prokofiev', 'Сергей Прокофьев', 'Prokofiev, Sergei', '[]'), (4, 'shaham', 'Gil Shaham', 'Shaham, Gil', '[]');
+    INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES
+      (1, 'dusk', 1, 'Dusk Till Dawn', 'zayn'), (2, 'concertos', 3, 'Violin Concertos', 'prokofiev');
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid, barcode) VALUES
+      (1, 'dusk-1', 1, 'Dusk Till Dawn', 'dusk', 'zayn', '0886446712345'), (2, 'concertos-1', 2, 'Violin Concertos', 'concertos', 'prokofiev', NULL);
+    INSERT INTO Recordings (id, mbid, title, artist_metadata_id) VALUES (1, 'r1', 'Dusk Till Dawn', 1), (2, 'r2', 'Concerto', 3);
+    INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name) VALUES
+      (1, 1, 0, 'ZAYN'), (1, 2, 1, 'Sia'), (2, 3, 0, 'Prokofiev'), (2, 4, 1, 'Gil Shaham');
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position) VALUES
+      ('t1', 1, 'dusk-1', 1, 'r1', 'Dusk Till Dawn', 1, 1), ('t2', 2, 'concertos-1', 2, 'r2', 'Concerto', 1, 1);
+  `);
+  const releaseBy = (provider: string, names: string[], upc: string | null = null) => {
+    const release = Number(db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, upc) VALUES (?, 'release', ?, 'Release', ?)")
+      .run(provider, names.join() + upc, upc).lastInsertRowid);
+    names.forEach((name, ordinal) => {
+      const artist = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES (?, 'artist', ?, ?)")
+        .run(provider, `${release}-${name}`, name).lastInsertRowid;
+      db.prepare("INSERT INTO ProviderItemCredits (item_id, artist_item_id, ordinal, credited_name) VALUES (?, ?, ?, ?)").run(release, artist, ordinal, name);
+    });
+    return release;
+  };
+  const refused = (names: string[], edition: number, upc: string | null = null, provider = "deezer") =>
+    imitatesEdition(db, releaseBy(provider, names, upc), edition);
+
+  assert.equal(refused(["Jag1", "Martine Trépanier"], 1), true);
+  assert.equal(refused(["Vadim Gluzman"], 2), true, "another violinist plays the same concertos");
+
+  assert.equal(refused(["Zayn"], 1), false);
+  assert.equal(refused(["Zayn Malik"], 1), false, "an alias");
+  assert.equal(refused(["SIA"], 1), false, "a guest of the album");
+  assert.equal(refused(["Gil Shaham & Orpheus Chamber Orchestra"], 2), false);
+  assert.equal(refused([], 1), false, "the service names nobody");
+  assert.equal(refused(["Various Artists"], 1), false);
+  assert.equal(refused(["Jag1"], 1, "886446712345"), false, "the barcode of the album");
+  assert.equal(refused(["user-8812"], 1, null, "soundcloud"), false, "the account that uploaded it");
+
+  db.exec(`
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid) VALUES (3, 'concertos-2', 2, 'Violin Concertos', 'concertos', 'prokofiev');
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position, length_ms)
+      SELECT 'c' || value, 3, 'concertos-2', 2, 'r2', 'Concerto', 1, value, 200000 FROM json_each('[1,2,3,4]');
+  `);
+  const withLengths = (names: string[], lengths: number[]) => {
+    const release = releaseBy("tidal", names, String(lengths));
+    lengths.forEach((length, index) => {
+      const track = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms) VALUES ('tidal', 'track', ?, 'Concerto', ?)")
+        .run(`${release}-${index}`, length).lastInsertRowid;
+      db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (?, ?, 1, ?)").run(release, track, index + 1);
+    });
+    return imitatesEdition(db, release, 3);
+  };
+  assert.equal(withLengths(["The Cast"], [201_000, 200_000, 199_000, 202_000]), false, "the same recording under the name of its performers");
+  assert.equal(withLengths(["The Cast"], [201_000, 200_000, 199_000, 205_000]), true, "another performance");
+  assert.equal(withLengths(["The Cast"], [201_000, 200_000, 199_000]), true, "too few tracks to tell");
+  db.close();
 });

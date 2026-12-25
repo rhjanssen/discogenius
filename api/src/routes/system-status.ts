@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { db, withSqliteWriteGate } from "../database.js";
 import path from "node:path";
 import { Router } from "express";
-import { HEALTH_SNAPSHOT_MAX_AGE_MS, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
+import { HEALTH_SNAPSHOT_MAX_AGE_MS, getLatestHealthDiagnosticsSnapshot, getRecentHealthDiagnosticsSnapshot } from "../services/commands/health.js";
 import { queueBackupDatabase } from "../services/commands/scheduler.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { hasActiveTask } from "../services/commands/task-state.js";
@@ -10,7 +10,7 @@ import { BACKUPS_DIR, backupFile, listBackups } from "../services/database/backu
 import { RETAINED_BACKUPS } from "../services/database/database-backup.js";
 import { cancelRestore, getRestoreRequest, requestRestore } from "../services/database/database-restore.js";
 import type { BackupsContract } from "../contracts/backups.js";
-import { UnmappedFileRepository } from "../repositories/mediafiles/UnmappedFileRepository.js";
+import { UnmappedFileRepository } from "../services/mediafiles/unmapped-file-repository.js";
 import type { NavBadgesContract } from "../contracts/system-status.js";
 import { runRead } from "../services/database/read-workers.js";
 import { SharedRead } from "../utils/shared-read.js";
@@ -42,7 +42,7 @@ router.get("/", async (_req, res) => {
 router.get("/badges", async (_req, res) => {
   try {
     const badges: NavBadgesContract = {
-      health: (await getRecentHealthDiagnosticsSnapshot()).status,
+      health: (await getLatestHealthDiagnosticsSnapshot()).status,
       unmappedFiles: new UnmappedFileRepository(db).count(),
     };
     res.json(badges);

@@ -2,6 +2,228 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.46.0] - 2026-12-25
+
+### Changed
+
+- Curation counts songs instead of releases. A song that is missing now comes from the release that repeats the fewest songs
+  you already have, where it used to be the choice with the fewest releases: a box of a hundred songs won from two small
+  albums. "As few albums as possible" still counts releases.
+- "Live", "Remixes" and "Demos" under Settings > Filters now also count for single songs. With Live off, a compilation or a
+  single is no longer kept for the one live song on it, and an edition without a bonus concert is preferred.
+
+### Fixed
+
+- MusicBrainz has a recording of its own for nearly every compilation a hit was put on. One that says nothing about its
+  version and has almost the same length is now the song of the artist's own release, so it is no reason to keep that
+  compilation.
+- One place on two editions of an album is one song, also when MusicBrainz has a wrong length or spells the title in another
+  way. Both editions were kept for it.
+- A song with "live", "cover" or "mix" in its name, such as "Who Wants to Live Forever" or "Cover Me", was taken for such a
+  version. Its concert version then counted as the same song when the two are as long.
+- A live version of exactly the length of the studio version counted as that studio version when some edition of the album has
+  it as a bonus, so it could be left out.
+- An extra edition of an album went on being kept for bonus songs that a chosen compilation has as well.
+- Two artists on one album could each keep an edition of it, while one of the two had everything.
+
+## [2.45.2] - 2026-12-25
+
+### Changed
+
+- Missing albums wait for their download in the order they are listened to, so the music that matters most is there first
+  when the queue is long or the disk is nearly full. It was the newest first. An album that came out in the last month
+  goes to the front of the queue; it used to join at the end, behind thousands of others.
+
+### Fixed
+
+- When MusicBrainz links a track to another recording, the file and the stored matches of that track go along. The file
+  counted as missing music and was downloaded again.
+- One such match stopped the clean-up that drops albums by another artist. It now goes on to the end.
+- A single that is a remix, a live or an acoustic version no longer stands in for the song itself. The services often write
+  "(… Remix)" on the single and not on its track, so "Runaway (Weird Genius Remix)" was downloaded as "Runaway". What is
+  stored is looked at again once, on your own server.
+- An album folder with only a cover or lyrics left in it goes when unmonitored files are removed.
+
+## [2.45.1] - 2026-12-25
+
+### Changed
+
+- YouTube Music answers for an album in one or two questions instead of one per track. It was the slowest part of
+  refreshing an artist: two minutes for 36 albums, where the other services need seconds.
+- The log no longer has seven lines for every list read from TIDAL. They were a third of all lines.
+
+### Fixed
+
+- An album at YouTube Music has its songs. Where a song has a music video, its page links to the video, and that was
+  downloaded instead: the sound of a video, often with an intro and of another length.
+- Albums at Deezer are recognised by their barcode, as at TIDAL and Apple Music. Deezer names it on the page of an album
+  only, where it was not kept, and it can be asked for an album by barcode too. That tells albums of one name apart:
+  Santana went from 46 albums at Deezer to 70, Johnny Cash from 151 to 198.
+- Downloads and the pause button work right after a start. They waited for a clean-up of the download folder, which the
+  daily housekeeping does as well.
+- The numbers per artist are counted before the database is locked for writing. On a slow disk that counting took over a
+  minute, and everything that wanted to save something waited for it.
+- An edition that is no longer chosen leaves the download queue too. It stayed there and could never start.
+
+## [2.45.0] - 2026-12-25
+
+### Changed
+
+- Pages without artwork of their own take the background of what is playing. That was off by default and hard to find.
+  Under Appearance the colours of the page and of what is playing are now two switches, both on.
+- Play, pause, previous and next are filled in the whole app, and take the accent colour under the mouse. Play was an
+  outline and pause was not.
+- Turning on Dolby Atmos no longer refreshes every artist. The Atmos editions come with the albums, so they are known.
+
+### Fixed
+
+- An album by another artist with the same title no longer stands in for the real one: covers without "karaoke" or
+  "tribute" in their name, and another orchestra or soloist playing the same work. The artists a service names must be
+  on the album in MusicBrainz, unless the barcode is the same or all tracks of an album have the same length. Matches made before are dropped once, at the first start.
+  Files that came from such an album stay, and are listed by `/api/v1/retag/derivative-sources`.
+- Every refresh reads the artist's own list of albums at a service. It was skipped for two months once any album of
+  theirs had a match there, also one found by its barcode, so albums like Lou Reed's "Transformer" stayed unavailable.
+- Apple Music shows all albums and videos of an artist, not only the first hundred. David Guetta has 554 there.
+- Apple Music names the artists of an album and a track, so an album by somebody else is recognised there too. Matches
+  that were stored without an artist are looked up once, when their artist is refreshed.
+- A match that is refused at a later refresh is dropped then. It stayed until the next change of the matching rules.
+- A library that is turned on follows the artists you already follow. Dolby Atmos stayed empty for all of them.
+- Two editions of an album that call a track the same, at the same length, count as one song also where MusicBrainz
+  writes the recordings differently ("You Sent Me Flying (Cherry)" and "You Sent Me Flying / Cherry", "Rumbleseat" and
+  "Rumble Seat"). Such an album was kept twice for one title.
+- A compilation leaves when an artist's own releases have all its songs, also when one of them is only on a single. The
+  single could not be replaced by a compilation and the compilation not by a single, so both stayed.
+- With stereo and Dolby Atmos both on, an album was searched for twice at every service with the same question.
+
+## [2.44.0] - 2026-12-25
+
+### Added
+
+- The seek bar of the player has the shape of the song: high where it is loud, low where it is quiet. This works for
+  songs in the library; previews keep the plain bar.
+
+### Changed
+
+- The popular tracks of an artist go by the same popularity as the track list. They were calculated again from all
+  services after every refresh and up to three times per download, which was the heaviest question for the disk.
+
+### Fixed
+
+- The list of artists reads a third of what it did: it sorted all biographies along, and looked every artist up twice.
+
+## [2.43.1] - 2026-12-25
+
+### Fixed
+
+- Queue and History show the quality of the download itself. They showed the best the service has of that album, so a
+  stereo download could read "Dolby Atmos". The first page of History also reads a tenth of the disk.
+- A library scan and an artist refresh no longer open every track. They read the lyrics tag of each file each time,
+  although the lyrics pass keeps track of that. A lyric file that is gone is still put back.
+- A scan checks in one go whether files are in the folder of their edition, instead of file by file.
+
+## [2.43.0] - 2026-12-25
+
+### Added
+
+- Lists of tracks show the cover of each track and a picture of the artist: on playlists, on Discover and among the
+  tracks of the library. On a phone the artist stays under the title.
+
+### Changed
+
+- The player is part of the frame around the page: it runs over the full width, with the cover at the far left.
+- Cards have the same size on every page. The library showed five in a row where Discover showed five and a half; the
+  size of a card now follows the width of the page, and a row that scrolls still shows part of the next card.
+- Pages have a smaller margin on a phone.
+- Discover, and one playlist of Discogenius, open without making all other lists first. The menu no longer waits for the
+  health check either. On a busy hard disk both took up to a minute.
+- Counting the tracks you have of the albums on a page reads half as much of the disk.
+- Albums and tracks are read in smaller steps, and the next step starts sooner while you scroll.
+
+### Fixed
+
+- An open page no longer blocks the others on a busy server. It asked again at every change before the last answer was
+  there; those questions piled up, and with Tasks open an album list could take a minute.
+- Accent colours made from artwork are readable. In dark mode the progress of the player and other filled controls were
+  nearly as dark as the page, and dark covers gave a grey accent instead of their own colour.
+- The text on a cover while its album is downloading was black on dark in dark mode.
+- Tasks no longer says that nothing is running before that is known, and names the album whose new files are being
+  completed instead of an internal name.
+
+## [2.42.2] - 2026-12-25
+
+### Changed
+
+- Refreshing an artist leaves the download plan of an album alone when the service still reports the same album. It was
+  thrown away and made again each time, and an album that was being downloaded could not be refreshed at all.
+- When you choose the album for unmapped files yourself, the files are matched to its tracks by the same rules as a scan
+  of the library. It had rules of its own, and left more for you to fill in. The disc number now counts too, so the
+  "Intro" of disc 1 and disc 2 are not swapped.
+
+### Removed
+
+- Three tasks under System that only started another one: Refresh all artists, Rescan all folders and Download missing
+  (force). They are in the menu of the library and on the Missing page.
+- Server addresses that the app never called, and about 4,600 lines of code that nothing used any more.
+
+## [2.42.1] - 2026-12-25
+
+### Added
+
+- An empty library offers to scan the music folder, for who has music already. Folders that could not be placed before
+  the artist was known are looked at again once it is; that took a second scan, a day later.
+
+### Changed
+
+- Refreshing an artist does nothing for what did not change. Every stored album of every service was written again and
+  its download plan was made anew, and the credits of all its tracks were read again.
+- When MusicBrainz changed one thing about an album, such as a vote, only that is written. All tracks, recordings and
+  credits of all its editions were written again, which held up the rest of the app for seconds on a hard disk. The
+  same goes for a service's album whose track list is fetched again.
+- Matching a box set takes a fraction of the time, and the app no longer waits for it.
+- Refreshing an artist with thousands of albums, such as an orchestra, takes minutes instead of an hour. Every album of a
+  service was compared with the whole catalogue from scratch; meanwhile Apple Music and YouTube Music gave up waiting,
+  and every other task was held up too.
+- The size of an artist on disk is added up without opening every file record.
+- Labelling and renaming the whole library look up the files of one folder directly. They read every path in the library
+  again for each album, cover and lyric file; an import did so for its sidecars.
+- Saving a cover beside the music no longer goes through every cover in the library, which stopped the app for seconds.
+- Search results use the whole width, so long album titles are cut off less.
+
+### Fixed
+
+- A file named "Flaws (acoustic version)" is no longer taken for the studio track "Flaws", or left out of its own album.
+  "(... version)" was removed from the title of every file, as Lidarr does, also where the album has a track by that name.
+- Refreshing an artist looks at the unmapped files of that artist again. It scanned the folder but left them waiting for
+  the daily scan, also when the refresh brought the album they belong to.
+- Asking for a track without a connected service did nothing. The app now says to connect one first. It also says so when
+  a track or album has to be looked up at your services before it can download, or when there is nothing to download
+  in what you selected.
+- System status listed the TIDAL downloader twice, and warned about a missing TIDAL sign-in also when you do not use TIDAL.
+- An address opened in a tab started at the place where another page had been scrolled to.
+- Files without tags are recognised by their sound in one question to AcoustID, which also knows the title and length.
+  Discogenius asked MusicBrainz for each possible recording as well, one a second, and when MusicBrainz was busy the file
+  stayed unknown. When several recordings fit, the one that most people sent in comes first.
+
+## [2.42.0] - 2026-12-25
+
+### Added
+
+- Settings, Media management: how much disk space stays free (10 GB at first). With less, downloads and conversions to
+  FLAC wait, the queue says so, and they go on by themselves when there is room again.
+
+### Fixed
+
+- Apple Music allows few searches. After a refused one, Discogenius asked Apple nothing at all for a minute: track lists,
+  tags and previews waited, and looking albums up by barcode was skipped until the next refresh. Only searches wait now.
+- When Apple Music does not answer, Discover keeps its last known playlists instead of leaving them out for ten minutes.
+- An empty music file that a scan removed stayed in the list of unmapped files.
+- One track that Deezer does not deliver in your country no longer fails an album that is downloaded track by track.
+  The other tracks are kept, and the missing one is looked for elsewhere.
+- An album that is downloaded track by track goes on where it stopped after a pause or a restart. It started over, and
+  one track that by then came from another source made the import of the whole album fail.
+- YouTube Music has surround sound for some songs. Discogenius took that as the best quality, and then refused the whole
+  album because it is not stereo. It now takes the best stereo sound.
+
 ## [2.41.0] - 2026-12-25
 
 ### Added

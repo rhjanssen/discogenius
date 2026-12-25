@@ -171,7 +171,7 @@ After starting the ordinary Compose deployment (`docker compose up -d`, no `-f`)
 against verified disposable data roots, use
 `scripts/release-hardening/run-runtime-catalog-workflow.ts` to add Bastille and
 Bakermat through the real HTTP API. The gate follows each
-RefreshArtist → MatchArtistProviders → RescanFolders → CurateArtist →
+RefreshArtist → RescanFolders → CurateArtist →
 DownloadMissing chain, keeps an SSE connection open, samples health/WAL/worker
 diagnostics and Docker resource use, and writes API p50/p95/p99 plus SSE delivery
 delay to a run-id directory.

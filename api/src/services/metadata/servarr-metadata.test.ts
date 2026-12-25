@@ -178,6 +178,41 @@ test("artist hydration persists each bounded catalogue batch before fetching the
   } finally { catalogProviderRegistry.getActive = original; }
 });
 
+test("an unchanged album compares its stored credits only when the catalogue's credits changed", async () => {
+  resetCatalog();
+  const { db } = dbModule;
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const original = catalogProviderRegistry.getActive;
+  let composer = "Dan Smith";
+  catalogProviderRegistry.getActive = () => ({
+    getReleaseGroupDetails: async () => [{ releaseGroupMbid: "rg-skip", detail: { ...DOOM_DAYS_PAYLOAD, artistid: "artist-mbid" } }],
+    getRelationshipBundle: async (recordings: string[], releases: string[]) => ({
+      queriedRecordingMbids: recordings,
+      queriedReleaseMbids: releases,
+      credits: [{
+        scope: "recording", entityMbid: "rec-1", role: "composer", attribute: "",
+        artistMbid: "composer-mbid", creditedName: composer, sortName: null, order: 0, mediumPosition: null,
+      }],
+      works: [],
+    }),
+  }) as any;
+  const refresh = () => servarrMetadataModule.servarrMetadata.syncArtistReleaseGroups("artist-mbid", ["rg-skip"]);
+  const stored = () => db.prepare("SELECT credited_name FROM CatalogRelationshipCredits").pluck().all();
+  try {
+    await refresh();
+    assert.deepEqual(stored(), ["Dan Smith"]);
+    // A comparison would put the catalogue's name back, so a name that stays shows none was made.
+    db.prepare("UPDATE CatalogRelationshipCredits SET credited_name = 'Marked'").run();
+    await refresh();
+    assert.deepEqual(stored(), ["Marked"]);
+    composer = "Daniel Smith";
+    await refresh();
+    assert.deepEqual(stored(), ["Daniel Smith"]);
+  } finally {
+    catalogProviderRegistry.getActive = original;
+  }
+});
+
 test("syncArtistReleaseGroups reports progress for each batch so long hydrations emit work", async () => {
   resetCatalog();
   const { catalogProviderRegistry } = await import("../catalog/index.js");
@@ -457,6 +492,51 @@ test("syncReleaseGroup rewrites when the remote payload changes", async () => {
 
   const rg = db.prepare("SELECT title FROM Albums WHERE mbid = ?").get("rg-skip") as { title: string };
   assert.equal(rg.title, "Doom Days (Deluxe)", "changed payload should rewrite the release group");
+});
+
+test("a changed album writes only the tracks, recordings and credits that changed", async () => {
+  const { db } = dbModule;
+  resetCatalog();
+  const [release] = DOOM_DAYS_PAYLOAD.Releases;
+  const [first] = release.Tracks;
+  const second = { ...first, Id: "trk-2", RecordingId: "rec-2", TrackPosition: 2, TrackNumber: "2", TrackName: "Second" };
+  const credits = (name: string) => [{ artistId: "guest-mbid", artistName: "Bastille", creditedName: name, joinPhrase: "" }];
+  const payload = (rating: number, secondTitle: string) => ({
+    ...DOOM_DAYS_PAYLOAD,
+    rating: { Count: rating, Value: 8 },
+    Releases: [{ ...release, ArtistCredits: credits("Bastille"), Tracks: [
+      { ...first, ArtistCredits: credits("Bastille") },
+      { ...second, TrackName: secondTitle, ArtistCredits: credits(secondTitle) },
+    ] }],
+  });
+  const written = () => [
+    ...db.prepare("SELECT mbid FROM Tracks WHERE updated_at > '2001-01-01' ORDER BY mbid").pluck().all(),
+    ...db.prepare("SELECT mbid FROM Recordings WHERE updated_at > '2001-01-01' ORDER BY mbid").pluck().all(),
+    ...db.prepare("SELECT mbid FROM ArtistMetadata WHERE mbid = 'guest-mbid' AND updated_at > '2001-01-01'").pluck().all(),
+  ];
+  db.exec("CREATE TEMP TABLE CreditWrites (name TEXT)");
+  for (const table of ["ReleaseArtistCredits", "TrackArtistCredits", "RecordingArtistCredits"]) {
+    db.exec(`CREATE TEMP TRIGGER count_${table} AFTER INSERT ON main.${table} BEGIN INSERT INTO CreditWrites VALUES (NEW.credited_name); END`);
+  }
+  const sync = async (rating: number, title: string) => {
+    db.prepare("UPDATE Tracks SET updated_at = '2001-01-01'").run();
+    db.prepare("UPDATE Recordings SET updated_at = '2001-01-01'").run();
+    db.prepare("UPDATE ArtistMetadata SET updated_at = '2001-01-01'").run();
+    db.prepare("DELETE FROM CreditWrites").run();
+    fetchReturning(payload(rating, title));
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  };
+
+  await sync(1, "Second");
+  assert.notEqual(db.prepare("SELECT COUNT(*) FROM CreditWrites").pluck().get(), 0);
+  await sync(2, "Second");
+  assert.deepEqual(written(), []);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM CreditWrites").pluck().get(), 0);
+  await sync(2, "Second (edit)");
+  assert.deepEqual(written(), ["trk-2", "rec-2"]);
+  assert.equal(db.prepare("SELECT title FROM Tracks WHERE mbid = 'trk-2'").pluck().get(), "Second (edit)");
+  assert.deepEqual(db.prepare("SELECT credited_name FROM TrackArtistCredits ORDER BY track_id").pluck().all(), ["Bastille", "Second (edit)"]);
+  assert.deepEqual(db.prepare("SELECT name FROM CreditWrites").pluck().all(), ["Second (edit)", "Second (edit)"]);
 });
 
 test("syncReleaseGroup re-hydrates missing releases even when the hash matches", async () => {
@@ -915,6 +995,38 @@ function addOwnedTrack(trackMbid: string): number {
     SELECT (SELECT id FROM ArtistMetadata WHERE mbid='artist-mbid'), id, mbid, '/library/owned.flac', 'owned.flac', 'owned.flac', 'flac', '/library', 'track'
     FROM Tracks WHERE mbid=?`).run(trackMbid).lastInsertRowid);
 }
+
+test("a file and a stored match go along when MusicBrainz links their track to another recording", async () => {
+  resetCatalog(); const { db } = dbModule;
+  const payload = twoTrackPayload(); fetchReturning(payload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  const fileId = addOwnedTrack("trk-1");
+  db.prepare(`UPDATE TrackFiles SET (recording_id, canonical_recording_mbid) =
+    (SELECT recording_id, recording_mbid FROM Tracks WHERE id = TrackFiles.track_id) WHERE id = ?`).run(fileId);
+  const itemId = db.prepare(`INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('tidal', 'track', 'relinked', 'One', 'available')`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO ProviderTrackMatches (provider_track_item_id, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version)
+    SELECT ?, id, recording_id, 'accepted', 'automatic', 1, 'test', 1 FROM Tracks WHERE mbid = 'trk-1'`).run(itemId);
+  const recordings = () => db.prepare(`SELECT file_recording.mbid AS file, file.canonical_recording_mbid AS file_mbid, match_recording.mbid AS match
+    FROM TrackFiles file JOIN Recordings file_recording ON file_recording.id = file.recording_id
+    JOIN ProviderTrackMatches match ON match.provider_track_item_id = ? JOIN Recordings match_recording ON match_recording.id = match.recording_id
+    WHERE file.id = ?`).get(itemId, fileId);
+  try {
+    payload.Releases[0].Tracks[0].RecordingId = "rec-other-take";
+    fetchReturning(payload);
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+    assert.deepEqual(recordings(), { file: "rec-other-take", file_mbid: "rec-other-take", match: "rec-other-take" });
+
+    const [first, second] = payload.Releases[0].Tracks;
+    [first.RecordingId, second.RecordingId] = [second.RecordingId, first.RecordingId];
+    fetchReturning(payload);
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+    assert.deepEqual(recordings(), { file: "rec-other-take", file_mbid: "rec-other-take", match: first.RecordingId }, "the file still holds the recording it had");
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE id=?").run(fileId);
+    db.prepare("DELETE FROM ProviderItems WHERE id=?").run(itemId);
+  }
+});
 
 test("catalog track position swaps preserve integer identity and owned file references", async () => {
   resetCatalog(); const { db } = dbModule;

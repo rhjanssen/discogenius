@@ -33,7 +33,7 @@ type UseAlbumsOptions = {
   enabled?: boolean;
 };
 
-const ALBUMS_PAGE_SIZE = 50;
+const ALBUMS_PAGE_SIZE = 24;
 const ALBUMS_GLOBAL_EVENTS = [
   "artist.scanned",
   "artist.refresh.complete",

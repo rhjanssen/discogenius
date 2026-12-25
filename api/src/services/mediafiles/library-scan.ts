@@ -1249,7 +1249,8 @@ export class DiskScanService {
                         }
 
                         const resolved = path.resolve(filePath);
-                        if (existingPaths.has(normalizeResolvedPath(resolved)) || db.prepare("SELECT 1 FROM TrackFiles WHERE file_path = ? LIMIT 1").get(resolved)) {
+                        if (existingPaths.has(normalizeResolvedPath(resolved)) || db.prepare("SELECT 1 FROM TrackFiles WHERE file_path = ? LIMIT 1").get(resolved)
+                            || this.removeEmptyMediaFile(resolved)) {
                             pendingUnmappedClears.push({
                                 filePath: resolved,
                                 caseInsensitive: isCaseInsensitivePath(resolved),
@@ -1259,8 +1260,6 @@ export class DiskScanService {
                             }
                             continue;
                         }
-
-                        if (this.removeEmptyMediaFile(resolved)) continue;
 
                 // New file on disk — attempt to match and index
                 let key = libraryRootKeyForFile(rootPath, resolved);
@@ -1739,7 +1738,7 @@ export class DiskScanService {
      *   - Album cover (if save_album_cover enabled and file missing)
      *   - Album video cover (if save_album_cover enabled, album has video_cover, and file missing)
      *   - Album NFO (if save_nfo enabled and file missing)
-     *   - Track lyrics (if save_lyrics is enabled and neither `.lrc` nor `.txt` exists)
+     *   - Lyric files that are gone (if save_lyrics is enabled)
      *
      * For each monitored artist with library files:
      *   - Artist picture (if save_artist_picture enabled and file missing)
@@ -1754,7 +1753,6 @@ export class DiskScanService {
     ): Promise<MetadataFillResult> {
         return libraryMetadataBackfillService.fillMissingMetadataFiles(artistId, {
             writeEmbeddedMediaMetadata: false,
-            fetchMissingLyrics: false,
             repairMissingOnly: true,
             onProgress,
         });
@@ -1763,7 +1761,6 @@ export class DiskScanService {
     static async fillMissingMetadataFilesForLibrary(): Promise<MetadataFillResult> {
         return libraryMetadataBackfillService.fillMissingMetadataFilesForLibrary({
             writeEmbeddedMediaMetadata: false,
-            fetchMissingLyrics: false,
             repairMissingOnly: true,
         });
     }

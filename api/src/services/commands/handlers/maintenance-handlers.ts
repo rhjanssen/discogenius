@@ -11,9 +11,8 @@ import type {CommandModel} from "../command-model.js";
 import type { CommandHandler } from "./handler-context.js";
 
 /**
- * Shared handler for the low-coupling maintenance commands (BulkRefreshArtist,
- * DownloadMissingForce, RescanAllRoots, CheckHealth, CompactDatabase,
- * BackupDatabase, CleanupTempFiles, UpdateLibraryMetadata, ConfigPrune). Each delegates to the
+ * Shared handler for the low-coupling maintenance commands (CheckHealth,
+ * CompactDatabase, BackupDatabase, ConfigPrune and so on). Each delegates to the
  * maintenance dispatcher, which fans out by command name internally.
  */
 export const handleLowCouplingMaintenance: CommandHandler = async (job, ctx) => {

@@ -149,7 +149,7 @@ test("RefreshArtist records each pipeline phase on the command", async () => {
     const commandId = CommandQueueManager.push(CommandNames.RefreshArtist, {
       artistId: String(artistRow.id),
       artistName: "Timing Artist",
-      workflow: "full-monitoring",
+      workflow: "monitoring-intake",
     } as any);
     await handleRefreshArtist(claim(commandId, "test-refresh-worker") as any, noopCtx);
 
