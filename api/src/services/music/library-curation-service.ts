@@ -509,13 +509,16 @@ export class LibraryCurationService {
 
   /**
    * On a compilation only the artist's own songs count. One duet on "The Very
-   * Best of Cher" is no reason to want the other twenty songs of Cher.
+   * Best of Cher" is no reason to want the other twenty songs of Cher. An
+   * artist on the cover is on all of it, except the songs of somebody else on
+   * the cover: MusicBrainz often credits only the composer where an orchestra
+   * plays, and a DJ mix is the work of who mixed it.
    */
   private countOwnSongsOnly(
     artist: LibraryArtistRow,
     candidates: readonly CurationEditionCandidate[],
     scopes: ReadonlyMap<number, readonly LibraryReleaseScopeInput[]>,
-    exceptReleaseGroupIds: ReadonlySet<number>,
+    chosenReleaseGroupIds: ReadonlySet<number>,
     unitByRecording: ReadonlyMap<number, number>,
   ): CurationEditionCandidate[] {
     const ownUnits = mapRecordingsToCoverageUnits(this.db.prepare(`
@@ -525,17 +528,32 @@ export class LibraryCurationService {
         JOIN Tracks track ON track.id = credit.track_id
         WHERE credit.artist_id = @artistId AND track.recording_id IS NOT NULL
     `).pluck().all({ artistId: artist.artist_id }) as number[], unitByRecording);
+    const songsOfOthersOnTheCover = this.db.prepare(`
+      SELECT track.recording_id
+      FROM ReleaseArtistCredits cover
+      JOIN Tracks track ON track.album_edition_id = cover.edition_id
+      JOIN TrackArtistCredits credit ON credit.track_id = track.id AND credit.artist_id = cover.artist_id
+      WHERE cover.edition_id = ? AND cover.artist_id <> ? AND track.recording_id IS NOT NULL
+    `).pluck();
     return candidates.map((candidate) => {
-      if (!isCompilation(candidate) || candidate.protected || exceptReleaseGroupIds.has(candidate.releaseGroupId)) return candidate;
-      const own = new Set([...candidate.attainableUnitIds].filter((unitId) => ownUnits.has(unitId)));
-      const onTheCover = scopes.get(candidate.editionId)?.some((scope) =>
-        scope.libraryArtistId === artist.library_artist_id && scope.scopeType !== "track_credit");
-      // MusicBrainz often credits an orchestra on the release and the composer on its tracks.
-      if (own.size === 0 && onTheCover) return candidate;
+      if (!isCompilation(candidate) || candidate.protected || chosenReleaseGroupIds.has(candidate.releaseGroupId)) return candidate;
+      const units = [...candidate.attainableUnitIds];
+      const credited = units.filter((unitId) => ownUnits.has(unitId));
+      let own = new Set(credited);
+      if (scopes.get(candidate.editionId)?.some((scope) =>
+        scope.libraryArtistId === artist.library_artist_id && scope.scopeType !== "track_credit")) {
+        // "Mozart; London Symphony Orchestra" may name the orchestra on none of its tracks.
+        if (credited.length === 0) return candidate;
+        const others = mapRecordingsToCoverageUnits(
+          songsOfOthersOnTheCover.all(candidate.editionId, artist.artist_id) as number[],
+          unitByRecording,
+        );
+        own = new Set(units.filter((unitId) => ownUnits.has(unitId) || !others.has(unitId)));
+      }
       return {
         ...candidate,
         attainableUnitIds: own,
-        unwantedUnitCount: (candidate.unwantedUnitCount ?? 0) + candidate.attainableUnitIds.size - own.size,
+        unwantedUnitCount: (candidate.unwantedUnitCount ?? 0) + units.length - own.size,
       };
     });
   }
@@ -807,7 +825,7 @@ export class LibraryCurationService {
           libraryArtist,
           scopedCandidates.filter((candidate) => !staleFileEditionIds.has(candidate.editionId)),
           candidateScopes,
-          new Set([...chosenReleaseGroupIds, ...ownMixReleaseGroupIds(evaluatedEditions, libraryArtist)]),
+          chosenReleaseGroupIds,
           coverageUnitByRecording,
         )
         : scopedCandidates;
@@ -1187,14 +1205,6 @@ function secondaryTypeRankFor(raw: string | null): number {
   if (types.includes("remix")) return 2;
   if (types.includes("live") || types.includes("soundtrack")) return 1;
   return 0;
-}
-
-/** A DJ mix by the artist is their work, also where the songs are by others. */
-function ownMixReleaseGroupIds(editions: readonly ReleaseRow[], artist: LibraryArtistRow): number[] {
-  return editions
-    .filter((edition) => edition.primary_artist_id === artist.artist_id
-      && parseMusicBrainzSecondaryTypes(edition.secondary_types).includes("dj-mix"))
-    .map((edition) => edition.release_group_id);
 }
 
 /** Where the songs of an album that leaves are: the album with most of them, and how many more it takes. */

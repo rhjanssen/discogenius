@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.46.4] - 2026-12-25
+
+### Fixed
+
+- 2.46.3 also left out compilations with the artist on the cover when MusicBrainz credits only some of the tracks to them,
+  such as boxes of an orchestra where most tracks name the composer. An artist on the cover now counts for the whole
+  release, except for the songs of somebody else on the cover.
+- A popular track played a remix. Top Tracks ignored everything between brackets, so "Titanium (Future Rave remix)" was
+  put under "Titanium", and the player took the file it liked best. A remix, live or extended version is now a track of
+  its own, and each popular song is listed once, with the file of that song.
+- "Previous" in the player was grey at the first song of a list. It now starts the song over, or goes to the previous
+  song during the first three seconds. Media keys and headsets do the same.
+- Opening the lyrics moved the player's buttons and seek bar.
+- On a phone the name of a button stayed over the page after a tap.
+
+### Changed
+
+- Lyrics start at the top of their panel, the current line stands out more, short pauses no longer get a line of their
+  own, and the text stays where you scrolled it for five seconds.
+- "Up next" shows covers.
+
 ## [2.46.3] - 2026-12-25
 
 ### Changed

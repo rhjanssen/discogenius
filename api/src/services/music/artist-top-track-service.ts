@@ -1,4 +1,6 @@
 import { db, withSqliteWriteGate } from "../../database.js";
+import { normalizeTitle } from "../mediafiles/import-matching-utils.js";
+import { loadCoverageUnitsForRecordings } from "./coverage-identity-repository.js";
 import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
 
 export const ARTIST_TOP_TRACK_LIMIT = 100;
@@ -12,8 +14,33 @@ type RankedTrack = {
   track_id: number;
   popularity: number;
   release_date: string | null;
-  rank: number;
 };
+
+type RankedRecording = RankedTrack & { recording_id: number | null; title: string; has_file: 0 | 1 };
+
+/**
+ * One row per song, the most popular first. The recordings of a song on several
+ * releases are one song, as in curation; a remix is another one. Of an album
+ * version and an edit with the same title the most popular stays.
+ */
+function oncePerSong(recordings: readonly RankedRecording[]): RankedTrack[] {
+  const { unitByRecording } = loadCoverageUnitsForRecordings(db, recordings.flatMap(({ recording_id }) => recording_id ?? []));
+  const songs = new Map<string | number, RankedRecording>();
+  const titles = new Set<string>();
+  for (const recording of recordings) {
+    const song = (recording.recording_id != null && unitByRecording.get(recording.recording_id)) || `track ${recording.track_id}`;
+    const known = songs.get(song);
+    if (known) {
+      if (!known.has_file && recording.has_file) songs.set(song, { ...recording, popularity: known.popularity });
+      continue;
+    }
+    const title = normalizeTitle(recording.title) || recording.title;
+    if (titles.has(title)) continue;
+    titles.add(title);
+    songs.set(song, recording);
+  }
+  return [...songs.values()].slice(0, ARTIST_TOP_TRACK_LIMIT);
+}
 
 export function resolveArtistProjectionIdentity(artistId: string, artistMbid?: string | null): ArtistProjectionIdentity | null {
   const resolvedMbid = String(artistMbid || "").trim();
@@ -89,7 +116,7 @@ export class ArtistTopTrackService {
   }
 
   private static rankTracks(identity: ArtistProjectionIdentity): RankedTrack[] {
-    return db.prepare(`
+    return oncePerSong(db.prepare(`
       WITH artist_rgs(id) AS MATERIALIZED (
         SELECT album.id
         FROM Albums album
@@ -129,11 +156,14 @@ export class ArtistTopTrackService {
           track.id AS track_id,
           track.mbid AS track_mbid,
           track.recording_id,
+          track.title,
           COALESCE(release.date, release_group.first_release_date) AS release_date,
           MAX(entry.popularity, COALESCE(recording.popularity, 0)) AS popularity,
+          EXISTS (SELECT 1 FROM TrackFiles file WHERE file.track_id = track.id AND file.file_type = 'track') AS has_file,
           ROW_NUMBER() OVER (
             PARTITION BY COALESCE(track.recording_id, track.id)
             ORDER BY
+              EXISTS (SELECT 1 FROM TrackFiles file WHERE file.track_id = track.id AND file.file_type = 'track') DESC,
               COALESCE(release.date, release_group.first_release_date) ASC,
               track.id ASC
           ) AS recording_rank
@@ -147,32 +177,18 @@ export class ArtistTopTrackService {
            OR recording.artist_mbid = @artistMbid
            OR release_group.artist_metadata_id = @artistMetadataId
            OR release_group.artist_mbid = @artistMbid
-      ),
-      deduplicated AS (
-        SELECT track_id, track_mbid, recording_id, release_date, popularity
-        FROM edition_tracks
-        WHERE recording_rank = 1
-      ),
-      ranked AS (
-        SELECT
-          track_id,
-          recording_id,
-          popularity,
-          release_date,
-          ROW_NUMBER() OVER (
-            ORDER BY popularity DESC, release_date DESC, track_mbid ASC
-          ) AS rank
-        FROM deduplicated
       )
-      SELECT track_id, popularity, release_date, rank
-      FROM ranked
-      WHERE rank <= @limit
-      ORDER BY rank
+      SELECT track_id, recording_id, title, popularity, release_date, has_file
+      FROM edition_tracks
+      WHERE recording_rank = 1
+      ORDER BY popularity DESC, release_date DESC, track_mbid ASC
+      LIMIT @limit
     `).all({
       artistMetadataId: identity.artistMetadataId,
       artistMbid: identity.artistMbid,
-      limit: ARTIST_TOP_TRACK_LIMIT,
-    }) as RankedTrack[];
+      // Enough to have a full list after the same songs are taken together.
+      limit: ARTIST_TOP_TRACK_LIMIT * 5,
+    }) as RankedRecording[]);
   }
 
   private static storeRanking(artistMetadataId: number, ranking: RankedTrack[]): number {
@@ -189,8 +205,8 @@ export class ArtistTopTrackService {
         WHERE id = ?
       `);
       let rowCount = 0;
-      for (const track of ranking) {
-        rowCount += insert.run(artistMetadataId, track.popularity, track.release_date, track.rank, track.track_id).changes;
+      for (const [index, track] of ranking.entries()) {
+        rowCount += insert.run(artistMetadataId, track.popularity, track.release_date, index + 1, track.track_id).changes;
       }
 
       db.prepare(`

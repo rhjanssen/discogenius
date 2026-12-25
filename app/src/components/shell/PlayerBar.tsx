@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Link, Text, ToggleButton, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Dismiss20Regular, MusicNote224Regular, NavigationPlay20Filled, NavigationPlay20Regular, TextQuote20Filled, TextQuote20Regular, bundleIcon } from "@fluentui/react-icons";
 import { useQuery } from "@tanstack/react-query";
@@ -20,6 +20,9 @@ import { mediaCoverSrc } from "@/utils/artwork";
 
 const Lyrics = bundleIcon(TextQuote20Filled, TextQuote20Regular);
 const UpNext = bundleIcon(NavigationPlay20Filled, NavigationPlay20Regular);
+
+/** Further into a song, "previous" starts it over, as in other players. */
+const RESTART_AFTER_SECONDS = 3;
 
 const useStyles = makeStyles({
   root: {
@@ -83,6 +86,8 @@ const useStyles = makeStyles({
     marginBottom: tokens.spacingVerticalS,
     // Lyric positions are measured from here.
     position: "relative",
+    // A long line would otherwise widen the columns below and move the buttons.
+    contain: "inline-size",
   },
 });
 
@@ -108,7 +113,16 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
   const { setPlayingArtwork } = useUltraBlurContext();
   const [panel, setPanel] = useState<"lyrics" | "next" | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
+  const positionRef = useRef(0);
   const seekRef = useRef<((seconds: number) => void) | null>(null);
+  const handleTimeChange = useCallback((seconds: number) => {
+    positionRef.current = seconds;
+    setCurrentTime(seconds);
+  }, []);
+  const goBack = useCallback(() => {
+    if (onPrevious && positionRef.current <= RESTART_AFTER_SECONDS) onPrevious();
+    else seekRef.current?.(0);
+  }, [onPrevious]);
   const togglePanel = (name: "lyrics" | "next") => setPanel((open) => (open === name ? null : name));
   const { data: waveform } = useQuery({
     queryKey: ["trackFileWaveform", fileId],
@@ -140,13 +154,13 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.setActionHandler("previoustrack", onPrevious ?? null);
+    navigator.mediaSession.setActionHandler("previoustrack", goBack);
     navigator.mediaSession.setActionHandler("nexttrack", onNext ?? null);
     return () => {
       navigator.mediaSession.setActionHandler("previoustrack", null);
       navigator.mediaSession.setActionHandler("nexttrack", null);
     };
-  }, [onNext, onPrevious]);
+  }, [goBack, onNext]);
 
   return (
     <section ref={rootRef} className={styles.root} aria-label="Player">
@@ -177,10 +191,10 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
           hlsSrc={hlsSrc}
           knownDuration={track.duration}
           waveform={waveform?.levels}
-          skip={{ onPrevious, onNext }}
+          skip={{ onPrevious: goBack, onNext }}
           onEnded={onEnded}
           onPlaybackError={onPlaybackError}
-          onTimeChange={setCurrentTime}
+          onTimeChange={handleTimeChange}
           seekRef={seekRef}
         />
       </div>

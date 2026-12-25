@@ -6,6 +6,7 @@ import {
   mergeClasses,
   type TooltipProps,
 } from "@fluentui/react-components";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 /**
  * Discogenius Fluent UI v9 tooltip convention:
@@ -29,6 +30,9 @@ import {
  * attaching measure refs. Without that flag, OverflowItem stops at AppTooltip
  * (which is not forwardRef), never registers the button, and action rows never
  * collapse into the overflow menu.
+ *
+ * Touch: a tap focuses the control, which would leave its name hanging over the
+ * page. A label only names the control there; a description still opens.
  */
 export type AppTooltipProps = Omit<TooltipProps, "children" | "relationship"> & {
   /** Defaults to `label` for control tooltips. */
@@ -81,8 +85,10 @@ export function AppTooltip({
   ...rest
 }: AppTooltipProps) {
   const styles = useStyles();
+  const touchOnly = useMediaQuery("(hover: none)");
   return (
     <Tooltip
+      visible={touchOnly && relationship === "label" ? false : undefined}
       relationship={relationship}
       withArrow={withArrow}
       content={withSharedContentWidth(content, styles.content)}

@@ -34,8 +34,8 @@ interface AudioPlayerProps {
     onEnded?: () => void;
     onPlaybackError?: () => void;
     autoPlay?: boolean;
-    /** Shows previous and next; a missing handler disables its button. */
-    skip?: { onPrevious?: () => void; onNext?: () => void };
+    /** Shows previous and next; without a next song that button is disabled. */
+    skip?: { onPrevious: () => void; onNext?: () => void };
     /** Reports the position in seconds, also while the user drags. */
     onTimeChange?: (seconds: number) => void;
     /** Receives the function that moves playback to a position. */
@@ -412,7 +412,6 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                     aria-label="Previous track"
                     className={styles.transport}
                     icon={<Previous24Filled />}
-                    disabled={!skip.onPrevious}
                     onClick={skip.onPrevious}
                 />
             ) : null}
