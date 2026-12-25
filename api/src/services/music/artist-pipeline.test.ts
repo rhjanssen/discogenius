@@ -177,6 +177,8 @@ test("ArtistPipelineService respects workflow phases: refresh-scan skips curatio
   const originalMatch = refreshServiceModule.RefreshArtistService.matchArtistProviders;
   const originalScan = diskScanModule.DiskScanService.scan;
   const originalFill = diskScanModule.DiskScanService.fillMissingMetadataFiles;
+  const { UnmappedFilesService } = await import("../mediafiles/unmapped-files.js");
+  const originalRecheck = UnmappedFilesService.prototype.recheckExistingUnmappedFiles;
   const originalCurate = curationModule.CurationService.processAll;
   const originalQueueDownloads = downloadMissingModule.DownloadMissingService.queueMonitoredItems;
 
@@ -210,6 +212,11 @@ test("ArtistPipelineService respects workflow phases: refresh-scan skips curatio
     return { covers: 0, nfo: 0, lyrics: 0 };
   };
 
+  UnmappedFilesService.prototype.recheckExistingUnmappedFiles = async (options) => {
+    executionOrder.push(`3a:looseFiles:${options?.artistIds?.join()}`);
+    return { checkedFolders: 0, skippedFolders: 0, queuedFiles: 0, updatedFolders: 0 };
+  };
+
   (curationModule.CurationService as any).processAll = async (artistId: string) => {
     executionOrder.push(`4:curate:${artistId}`);
   };
@@ -230,6 +237,7 @@ test("ArtistPipelineService respects workflow phases: refresh-scan skips curatio
     (refreshServiceModule.RefreshArtistService as any).matchArtistProviders = originalMatch;
     (diskScanModule.DiskScanService as any).scan = originalScan;
     (diskScanModule.DiskScanService as any).fillMissingMetadataFiles = originalFill;
+    UnmappedFilesService.prototype.recheckExistingUnmappedFiles = originalRecheck;
     (curationModule.CurationService as any).processAll = originalCurate;
     (downloadMissingModule.DownloadMissingService as any).queueMonitoredItems = originalQueueDownloads;
   }
@@ -238,6 +246,7 @@ test("ArtistPipelineService respects workflow phases: refresh-scan skips curatio
     "1:refresh:scan-only-mbid",
     "2:match:scan-only-mbid",
     "3:scan:scan-only-mbid",
+    "3a:looseFiles:scan-only-mbid",
     "3b:fillSidecars:scan-only-mbid",
   ]);
 });

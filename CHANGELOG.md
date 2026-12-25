@@ -25,6 +25,8 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- Refreshing an artist looks at the unmapped files of that artist again. It scanned the folder but left them waiting for
+  the daily scan, also when the refresh brought the album they belong to.
 - Asking for a track without a connected service did nothing. The app now says to connect one first. It also says so when
   a track or album has to be looked up at your services before it can download, or when there is nothing to download
   in what you selected.
