@@ -70,18 +70,6 @@ function buildStatusPayload(): SystemStatusContract {
       ffmpeg: okCheck("tools.ffmpeg"),
       tiddl: okCheck("tools.tiddl"),
     },
-    backends: {
-      tiddl: {
-        name: "tiddl",
-        required: true,
-        status: "healthy",
-        available: true,
-        ready: true,
-        capabilities: { audio: true, video: true, spatialAudio: true, highResAudio: true },
-        checks: [],
-        notes: [],
-      },
-    },
     controls: {
       downloadQueue: { disabled: false, isPaused: false, persisted: false, updatedAt: null },
     },

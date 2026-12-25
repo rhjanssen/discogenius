@@ -520,6 +520,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No monitored library memberships",
         description: "Monitor the artist in a library before changing its policy or removing it.",
+        variant: "info",
       });
       return;
     }
@@ -559,6 +560,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No downloadable albums selected",
         description: "All selected albums are already downloaded.",
+        variant: "info",
       });
       albumSelection.clearSelection();
       return;
@@ -614,6 +616,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No downloadable tracks selected",
         description: "Selected tracks are already downloaded or not found on a connected service yet.",
+        variant: "info",
       });
       trackSelection.clearSelection();
       return;
@@ -654,6 +657,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       toast({
         title: "No downloadable videos selected",
         description: "Selected videos are already downloaded or not available from a connected service.",
+        variant: "info",
       });
       videoSelection.clearSelection();
       return;

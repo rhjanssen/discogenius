@@ -13,23 +13,6 @@ export interface HealthCheckResultContract {
   details?: Record<string, unknown>;
 }
 
-export interface BackendCapabilitySnapshotContract {
-  name: "tiddl";
-  /** False when this runtime never downloads (DISCOGENIUS_DISABLE_DOWNLOADS=1). */
-  required: boolean;
-  status: HealthOverallStatusContract;
-  available: boolean;
-  ready: boolean;
-  capabilities: {
-    audio: boolean;
-    video: boolean;
-    spatialAudio: boolean;
-    highResAudio: boolean;
-  };
-  checks: HealthCheckResultContract[];
-  notes: string[];
-}
-
 export interface UnmatchedImportArtistContract {
   provider: string;
   providerId: string;
@@ -141,9 +124,6 @@ export interface SystemStatusContract {
   tools: {
     ffmpeg: HealthCheckResultContract;
     tiddl: HealthCheckResultContract;
-  };
-  backends: {
-    tiddl: BackendCapabilitySnapshotContract;
   };
   controls: {
     downloadQueue: {

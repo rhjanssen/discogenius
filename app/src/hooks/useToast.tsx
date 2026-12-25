@@ -11,24 +11,22 @@ import { TOASTER_ID } from "@/components/ui/toaster";
 interface ToastOptions {
   title?: string;
   description?: string;
-  variant?: "default" | "destructive" | "warning";
+  variant?: "default" | "info" | "destructive" | "warning";
   action?: React.ReactNode;
 }
 
 function mapVariantToIntent(variant?: string): ToastIntent {
   if (variant === "destructive") return "error";
   if (variant === "warning") return "warning";
-  return "success";
+  return "info";
 }
 
 export function useToast() {
   const { dispatchToast } = useToastController(TOASTER_ID);
 
   const toast = React.useCallback((options: ToastOptions) => {
-    // Success toasts stay hidden. Errors, and provider-login recovery, show.
-    if (options.variant !== "destructive" && options.variant !== "warning") {
-      return;
-    }
+    // The page itself shows what succeeded. What it cannot show, a search or a problem, gets a message.
+    if (!options.variant || options.variant === "default") return;
 
     const intent = mapVariantToIntent(options.variant);
     dispatchToast(

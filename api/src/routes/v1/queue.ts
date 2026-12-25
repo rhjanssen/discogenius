@@ -8,6 +8,7 @@ import {CommandQueueManager} from "../../services/commands/command-queue-manager
 import { downloadProcessor } from '../../services/download/download-processor.js';
 import { downloadEvents } from '../../services/download/download-events.js';
 import { authMiddleware } from '../../middleware/auth.js';
+import { aggregateProviderAuthStatus } from '../auth.js';
 import { buildStreamingMediaUrl, getDefaultStreamingSource, parseStreamingUrl, type DownloadMediaType } from '../../services/download/download-routing.js';
 import { assertSafeDownloadResourceId } from '../../services/download/download-path-safety.js';
 import { runRead } from "../../services/database/read-workers.js";
@@ -210,6 +211,10 @@ router.post('/', async (req: Request, res: Response) => {
     };
 
     if (contentType === 'track' && !resolvedProviderId && releaseGroupMbid && (canonicalTrackMbid || canonicalRecordingMbid)) {
+      const { connected } = await aggregateProviderAuthStatus(streamingProviderManager.getAllStreamingProviders());
+      if (!connected) {
+        return res.status(409).json({ error: 'no service connected', message: 'Connect a streaming service first.' });
+      }
       const track = { releaseGroupMbid, canonicalTrackMbid, canonicalRecordingMbid };
       const commandId = await runQueueUserWrite(() => CommandQueueManager.push(
         CommandNames.FindTrack,

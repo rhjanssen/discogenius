@@ -27,6 +27,7 @@ export function useAlbumDownload() {
       } : {
         title: "Looking for this album",
         description: `${title} is monitored and downloads as soon as one of your services has it`,
+        variant: "info",
       });
       dispatchLibraryUpdated();
       dispatchActivityRefresh();

@@ -16,6 +16,7 @@ let dbModule: typeof import("../../database.js");
 let queueRouter: typeof import("./queue.js").default;
 let handleFindTrack: typeof import("../../services/commands/handlers/refresh-handlers.js").handleFindTrack;
 let refresh: typeof import("../../services/music/refresh-artist-service.js").RefreshArtistService;
+let providers: typeof import("../../services/providers/index.js");
 let config: typeof import("../../services/config/config.js");
 
 before(async () => {
@@ -24,6 +25,7 @@ before(async () => {
   ({ handleFindTrack } = await import("../../services/commands/handlers/refresh-handlers.js"));
   refresh = (await import("../../services/music/refresh-artist-service.js")).RefreshArtistService;
   config = await import("../../services/config/config.js");
+  providers = await import("../../services/providers/index.js");
   seedCanonicalAlbum(dbModule.db, {
     artistMbid: ARTIST, artistName: "Dire Straits", releaseGroupMbid: ALBUM, releaseMbid: EDITION, title: "Making Movies",
     tracks: [{ trackMbid: TRACK, recordingMbid: RECORDING, title: "Skateaway", position: 3 }],
@@ -36,7 +38,15 @@ beforeEach(() => {
     DELETE FROM ProviderTrackMatches; DELETE FROM ProviderEditionMatches; DELETE FROM ProviderItems;
     UPDATE Libraries SET enabled = 1 WHERE name IN ('Stereo', 'Spatial');
   `);
+  connect("deezer");
 });
+
+/** Only this service has a sign-in; with none, no service has. */
+function connect(connectedId: string | null): void {
+  for (const provider of providers.streamingProviderManager.getAllStreamingProviders()) {
+    provider.getAuthStatus = async () => ({ connected: provider.id === connectedId }) as never;
+  }
+}
 
 after(() => {
   delete process.env.DISCOGENIUS_DISABLE_DOWNLOADS;
@@ -94,6 +104,14 @@ async function runSearch(found: () => void): Promise<string[]> {
   }
   return asked;
 }
+
+test("without a connected service there is nothing to search, and the answer says so", async () => {
+  connect(null);
+  const response = await requestTrack();
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.body.message, "Connect a streaming service first.");
+  assert.deepEqual(findCommands(), []);
+});
 
 test("a track nobody looked up yet is searched for and then downloaded, without following the artist", async () => {
   const response = await requestTrack();

@@ -170,10 +170,10 @@ function HealthSection({ status }: { status: SystemStatusContract }) {
     const styles = useStyles();
     const navigate = useNavigate();
     const noServiceConnected = useNoServiceConnected();
-    const { paths, tools, subsystems, backends, controls, runtime, issues } = status;
+    const { paths, tools, subsystems, controls, runtime, issues } = status;
     const passed = [
         paths.config, paths.database, paths.download, paths.library.music, paths.library.spatial, paths.library.video,
-        paths.runtime.tiddl, tools.ffmpeg, tools.tiddl, ...backends.tiddl.checks,
+        paths.runtime.tiddl, tools.ffmpeg, tools.tiddl,
         subsystems.database.schema, subsystems.database.wal, subsystems.database.storage, subsystems.database.deep,
         subsystems.commandQueue, subsystems.scheduledTasks, subsystems.imports, subsystems.providerAuth,
     ].filter((check: HealthCheckResultContract) => check.status === "ok");
