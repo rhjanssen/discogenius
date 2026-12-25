@@ -44,7 +44,6 @@ Status: pending | in progress | decided | revisit
 - pending: hand a followed playlist to Plex, which does not read `.m3u8` files
   from a folder (`.ref_tidarr/api/src/services/plex-monitor.ts` waits for the scan first). Playlists of ListenBrainz
   itself need a user name, so they are not used.
-- pending: artist-wide coverage before edition pick (recording MBID → ISRC → shape). Per-edition set cover is already in `acquisition-plan-optimizer.ts`.
 - pending: Docker image size vs `.ref_lidarr` / `.ref_jellyfin` packaging.
 - revisit: new-release detection cadence vs folding it into the 24h refresh.
 - revisit: followed-artists-import vs Lidarr `ImportListSync` cadence.

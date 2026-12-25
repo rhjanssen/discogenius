@@ -1,4 +1,4 @@
-# Overnight progress (2.36.0 to 2.41.0)
+# Overnight progress (2.36.0 to 2.46.1)
 
 Work of 24 and 25 December 2026 on Robert's machine. Earlier lists are in the git history of this file.
 
@@ -25,6 +25,17 @@ Work of 24 and 25 December 2026 on Robert's machine. Earlier lists are in the gi
 | Damaged files refused, Apple's ALAC repaired, unmapped files named by their title | #450 |
 | Discover and Playlists on one page, two lists from ListenBrainz, playing any song | #451, #452 |
 | TIDAL and Apple Music are asked by barcode before a search by title | #453 |
+| Downloads and conversions wait when the disk is nearly full; one refused track no longer fails an album (2.42.0) | #455 to #458 |
+| A refresh writes only what changed; an artist with thousands of albums in seconds (2.42.1) | #459, #462, #464 |
+| A new user sees what needs doing; one scan finds existing music; recognition by sound asks once | #460, #461, #463 |
+| 4,600 lines that nothing used are gone | #466 |
+| A plan survives a service that reports the same album again (2.42.2) | #467 |
+| Pages that asked the same thing twenty times; the queue shows the quality of the download itself (2.43) | #469, #470 |
+| One popularity for tracks; the seek bar has the shape of the song (2.44.0) | #471, #472 |
+| Albums by another artist no longer stand in for the real one (2.45.0) | #473, #474 |
+| YouTube Music takes songs instead of the sound of videos; Deezer barcodes are kept (2.45.1) | #475 |
+| Missing albums in the order people listen to them; a remix single is not the song (2.45.2) | #476, #477 |
+| Curation counts songs instead of releases; files follow it (2.46.0, 2.46.1) | #478, #479 |
 
 ## Findings
 
@@ -56,3 +67,9 @@ Work of 24 and 25 December 2026 on Robert's machine. Earlier lists are in the gi
 - **ListenBrainz** answers some questions only with a token (the top songs of an artist). Not used; their artist radio
   is open and fits better.
 - **MusicBrainz links to services are not always right.** For Santana it links to the solo page of Carlos Santana.
+- **Music by somebody else.** Albums matched by title and length alone: 8,260 matches were covers, or other orchestras and
+  soloists. An album now has to share a credited artist, its barcode, or the lengths of its tracks.
+- **Fewest releases is not fewest songs.** The set cover chose a box of a hundred songs for two that were missing. Counting the songs
+  took 100 artists from 46,701 to 42,196 tracks. A third of the rest is one song that MusicBrainz lists again for each compilation.
+- **A clean-up must use the rule of the choice.** Twice now curation left an edition while the clean-up saw its files as other music.
+- **The server.** Lidarr read every file of the same library day and night; with it and 14 other apps stopped a disk answers in 32 ms, was 174.
