@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.45.2] - 2026-12-25
+
+### Changed
+
+- Missing albums wait for their download in the order they are listened to, so the music that matters most is there first
+  when the queue is long or the disk is nearly full. It was the newest first. An album that came out in the last month
+  goes to the front of the queue; it used to join at the end, behind thousands of others.
+
 ## [2.45.1] - 2026-12-25
 
 ### Changed

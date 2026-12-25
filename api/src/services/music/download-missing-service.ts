@@ -61,8 +61,9 @@ export class DownloadMissingService {
             );
         }
 
-        const normalizedPlanIds = (db.prepare(`
-            SELECT plan.id
+        const missingPlans = db.prepare(`
+            SELECT plan.id,
+                   COALESCE(release_group.first_release_date >= date('now', '-1 month'), 0) AS is_new
             FROM SelectedAcquisitionPlans plan
             JOIN LibraryEditions library_release
               ON library_release.id = plan.library_edition_id
@@ -90,17 +91,18 @@ export class DownloadMissingService {
                       AND file.file_class = 'audio'
                   )
               )
-            ORDER BY release_group.first_release_date DESC, release_group.title, library.id
+            ORDER BY is_new DESC, COALESCE(release_group.popularity, 0) DESC,
+                     release_group.first_release_date DESC, release_group.title, library.id
             ${Number.isFinite(maxToQueue) ? "LIMIT ?" : ""}
         `).all(
             ...(artistId ? [artistId, artistId] : []),
             ...(Number.isFinite(maxToQueue) ? [Math.max(Number(maxToQueue) * 5, Number(maxToQueue) + 100)] : []),
-        ) as Array<{ id: number }>).map(({ id }) => id);
-        for (const [index, planId] of normalizedPlanIds.entries()) {
-            const queued = queueAcquisitionPlan(db, planId, {
+        ) as Array<{ id: number; is_new: number }>;
+        for (const [index, plan] of missingPlans.entries()) {
+            const queued = queueAcquisitionPlan(db, plan.id, {
                 canQueue: hasBatchCapacity,
                 onQueued: () => { albumJobs += 1; },
-                position: "back",
+                position: plan.is_new ? "front" : "back",
                 notify: false,
             });
             if (queued.queued && !queued.created) alreadyQueued += 1;
