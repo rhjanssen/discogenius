@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.43.1] - Unreleased
+
+### Fixed
+
+- Queue and History show the quality of the download itself. They showed the best the service has of that album, so a
+  stereo download could read "Dolby Atmos". The first page of History also reads a tenth of the disk.
+
 ## [2.43.0] - 2026-12-25
 
 ### Added
