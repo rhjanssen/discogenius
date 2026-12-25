@@ -333,6 +333,13 @@ test("album track scan stores provider track offers linked to the selected canon
     },
     "Live refresh must materialize normalized membership and typed match edges",
   );
+
+  const ranked = () => dbModule.db.prepare("SELECT COUNT(*) FROM ArtistTopTrackProjectionState").pluck().get();
+  await refreshServiceModule.RefreshAlbumService.refreshMetadata("provider-album-1", { provider: "fake" });
+  assert.equal(ranked(), 0, "fresh tracks leave the popular tracks as they are");
+  dbModule.db.prepare("UPDATE ProviderItems SET updated_at = '2020-01-01' WHERE entity_type = 'track'").run();
+  await refreshServiceModule.RefreshAlbumService.refreshMetadata("provider-album-1", { provider: "fake" });
+  assert.equal(ranked(), 1, "tracks that were fetched again are ranked again");
 });
 
 test("a track that the service does not play is no source, until it plays again", async () => {

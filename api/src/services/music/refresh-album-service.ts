@@ -777,8 +777,9 @@ export class RefreshAlbumService {
             console.log(`[RefreshAlbumService] Skipping review refresh for album ${albumId} (fresh)`);
         }
 
-        const canonicalLink = this.getCanonicalAlbumLink(provider.id, albumId);
-        if (canonicalLink.releaseGroupMbid) {
+        // The ranking goes by the popularity of the tracks.
+        const canonicalLink = shouldRefreshTrackList ? this.getCanonicalAlbumLink(provider.id, albumId) : null;
+        if (canonicalLink?.releaseGroupMbid) {
             await ArtistTopTrackService.rebuildForReleaseGroup(canonicalLink.releaseGroupMbid, "refresh-album:top-tracks");
         }
 
