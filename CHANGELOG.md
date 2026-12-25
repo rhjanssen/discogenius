@@ -10,6 +10,12 @@ All notable changes to this project are documented in this file.
   when the queue is long or the disk is nearly full. It was the newest first. An album that came out in the last month
   goes to the front of the queue; it used to join at the end, behind thousands of others.
 
+### Fixed
+
+- When MusicBrainz links a track to another recording, the file and the stored matches of that track go along. The file
+  counted as missing music and was downloaded again.
+- One such match stopped the clean-up that drops albums by another artist. It now goes on to the end.
+
 ## [2.45.1] - 2026-12-25
 
 ### Changed

@@ -996,6 +996,38 @@ function addOwnedTrack(trackMbid: string): number {
     FROM Tracks WHERE mbid=?`).run(trackMbid).lastInsertRowid);
 }
 
+test("a file and a stored match go along when MusicBrainz links their track to another recording", async () => {
+  resetCatalog(); const { db } = dbModule;
+  const payload = twoTrackPayload(); fetchReturning(payload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  const fileId = addOwnedTrack("trk-1");
+  db.prepare(`UPDATE TrackFiles SET (recording_id, canonical_recording_mbid) =
+    (SELECT recording_id, recording_mbid FROM Tracks WHERE id = TrackFiles.track_id) WHERE id = ?`).run(fileId);
+  const itemId = db.prepare(`INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('tidal', 'track', 'relinked', 'One', 'available')`).run().lastInsertRowid;
+  db.prepare(`INSERT INTO ProviderTrackMatches (provider_track_item_id, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version)
+    SELECT ?, id, recording_id, 'accepted', 'automatic', 1, 'test', 1 FROM Tracks WHERE mbid = 'trk-1'`).run(itemId);
+  const recordings = () => db.prepare(`SELECT file_recording.mbid AS file, file.canonical_recording_mbid AS file_mbid, match_recording.mbid AS match
+    FROM TrackFiles file JOIN Recordings file_recording ON file_recording.id = file.recording_id
+    JOIN ProviderTrackMatches match ON match.provider_track_item_id = ? JOIN Recordings match_recording ON match_recording.id = match.recording_id
+    WHERE file.id = ?`).get(itemId, fileId);
+  try {
+    payload.Releases[0].Tracks[0].RecordingId = "rec-other-take";
+    fetchReturning(payload);
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+    assert.deepEqual(recordings(), { file: "rec-other-take", file_mbid: "rec-other-take", match: "rec-other-take" });
+
+    const [first, second] = payload.Releases[0].Tracks;
+    [first.RecordingId, second.RecordingId] = [second.RecordingId, first.RecordingId];
+    fetchReturning(payload);
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+    assert.deepEqual(recordings(), { file: "rec-other-take", file_mbid: "rec-other-take", match: first.RecordingId }, "the file still holds the recording it had");
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE id=?").run(fileId);
+    db.prepare("DELETE FROM ProviderItems WHERE id=?").run(itemId);
+  }
+});
+
 test("catalog track position swaps preserve integer identity and owned file references", async () => {
   resetCatalog(); const { db } = dbModule;
   const payload = twoTrackPayload(); fetchReturning(payload);

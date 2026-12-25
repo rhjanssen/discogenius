@@ -135,6 +135,25 @@ export function reconcileEditionTrackIdentities(db: Database.Database, releaseMb
   })();
 }
 
+/** MusicBrainz linked a track to another recording. The files and stored matches
+ * of that track go along; a file whose recording is still on the edition keeps it,
+ * because then the tracks changed places. */
+export function followTrackRecordings(db: Database.Database, scope: "track.release_mbid" | "file.artist_metadata_id", value: string | number): number {
+  const fileIds = (db.prepare(`UPDATE TrackFiles AS file
+    SET recording_id=track.recording_id, canonical_recording_mbid=track.recording_mbid
+    FROM Tracks track
+    WHERE ${scope}=? AND track.id=file.track_id AND file.file_type='track' AND track.recording_id!=file.recording_id
+      AND NOT EXISTS (SELECT 1 FROM Tracks sibling
+        WHERE sibling.album_edition_id=track.album_edition_id AND sibling.recording_id=file.recording_id)
+    RETURNING id`).all(value) as Array<{ id: number }>).map((row) => row.id);
+  if (fileIds.length === 0) return 0;
+  for (const table of ['MetadataFiles','LyricFiles','ExtraFiles']) {
+    db.prepare(`UPDATE "${table}" SET canonical_recording_mbid=(SELECT canonical_recording_mbid FROM TrackFiles WHERE id=track_file_id)
+      WHERE track_file_id IN ${SQL_JSON_LIST} AND canonical_recording_mbid IS NOT NULL`).run(jsonList(fileIds));
+  }
+  return fileIds.length;
+}
+
 /** Which of `mbids` occur as a text value in the JSON payloads of `source`.
  * One pass over the payloads: a pass per track held the write lock for the
  * product of queue length and obsolete tracks. */
