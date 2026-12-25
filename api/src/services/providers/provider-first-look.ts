@@ -6,7 +6,7 @@ import { CommandTrigger } from "../commands/command-trigger.js";
  * A refresh is complete once everything it looks for was looked up. When there
  * is more to look for than last time, no artist is: each one is due again.
  */
-export function lookUpEveryArtistAgain(): number {
+function lookUpEveryArtistAgain(): number {
   db.prepare("UPDATE LibraryArtists SET metadata_last_checked_at = NULL WHERE metadata_last_checked_at IS NOT NULL").run();
   return queueMonitoringCyclePass({ trigger: CommandTrigger.Manual, includeRootScan: false });
 }

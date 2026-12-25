@@ -4,7 +4,6 @@ import { CommandNames } from "../../services/commands/command-names.js";
 import { Router, type Request, type Response } from "express";
 import { getConfigSection, updateConfig, Config } from "../../services/config/config.js";
 import { streamingProviderManager } from "../../services/providers/index.js";
-import { lookUpEveryArtistAgain } from "../../services/providers/provider-first-look.js";
 import { getAppReleaseInfo } from "../../services/config/app-release.js";
 import {
   parseAccountConfigUpdate,
@@ -282,8 +281,9 @@ const updateFilteringConfig = async (req: any, res: any) => {
       syncLibrariesFromSettings(db);
       if (updates.credited_scope) applyCreditedScope(db, updates.credited_scope);
       // A refresh asks for videos only when they are on. Dolby Atmos editions come with the albums, so those are known.
+      // Not a manual refresh: that would look up the albums again too.
       return videosAdded
-        ? lookUpEveryArtistAgain()
+        ? queueMetadataRefreshPass({ trigger: CommandTrigger.Unspecified, monitoringCycle: "curation-cycle" })
         : queueCurationPass({ trigger: CommandTrigger.Manual });
     });
     res.json({ success: true, commandId });
