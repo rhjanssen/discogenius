@@ -63,7 +63,7 @@ export function CreditedAlbumsSetting({ value, onChange }: {
                         {
                             value: "release_and_track_credit",
                             label: "Also albums by others they appear on",
-                            description: `One song with them brings in the whole album, such as a guest appearance or a remix.${now(albums?.appearsOn)}`,
+                            description: `One song with them brings in the whole album, such as a guest appearance or a remix. A compilation only comes for a song that is nowhere else.${now(albums?.appearsOn)}`,
                         },
                     ]}
                 />

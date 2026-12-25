@@ -8,6 +8,7 @@ import {
   curateLibraryReleases,
   DEFAULT_COMPILATION_POLICY,
   editionTitleMatchesAlbum,
+  isCompilation,
   selectPlainLidarrEditions,
   type CanonicalMediumKind,
   type CurationEditionCandidate,
@@ -506,6 +507,39 @@ export class LibraryCurationService {
     ) as Array<{ edition_id: number; release_group_id: number; title: string }>;
   }
 
+  /**
+   * On a compilation only the artist's own songs count. One duet on "The Very
+   * Best of Cher" is no reason to want the other twenty songs of Cher.
+   */
+  private countOwnSongsOnly(
+    artist: LibraryArtistRow,
+    candidates: readonly CurationEditionCandidate[],
+    scopes: ReadonlyMap<number, readonly LibraryReleaseScopeInput[]>,
+    exceptReleaseGroupIds: ReadonlySet<number>,
+    unitByRecording: ReadonlyMap<number, number>,
+  ): CurationEditionCandidate[] {
+    const ownUnits = mapRecordingsToCoverageUnits(this.db.prepare(`
+      SELECT id FROM Recordings WHERE artist_metadata_id = @artistId
+      UNION SELECT recording_id FROM RecordingArtistCredits WHERE artist_id = @artistId
+      UNION SELECT track.recording_id FROM TrackArtistCredits credit
+        JOIN Tracks track ON track.id = credit.track_id
+        WHERE credit.artist_id = @artistId AND track.recording_id IS NOT NULL
+    `).pluck().all({ artistId: artist.artist_id }) as number[], unitByRecording);
+    return candidates.map((candidate) => {
+      if (!isCompilation(candidate) || candidate.protected || exceptReleaseGroupIds.has(candidate.releaseGroupId)) return candidate;
+      const own = new Set([...candidate.attainableUnitIds].filter((unitId) => ownUnits.has(unitId)));
+      const onTheCover = scopes.get(candidate.editionId)?.some((scope) =>
+        scope.libraryArtistId === artist.library_artist_id && scope.scopeType !== "track_credit");
+      // MusicBrainz often credits an orchestra on the release and the composer on its tracks.
+      if (own.size === 0 && onTheCover) return candidate;
+      return {
+        ...candidate,
+        attainableUnitIds: own,
+        unwantedUnitCount: (candidate.unwantedUnitCount ?? 0) + candidate.attainableUnitIds.size - own.size,
+      };
+    });
+  }
+
   /** Work out what this pass would monitor. Reads only, so it needs no write gate. */
   decideCuration(input: CurationInput): CurationPass | null {
     const library = this.db.prepare(`
@@ -769,7 +803,13 @@ export class LibraryCurationService {
       // a current edition of the same recordings is the one curation keeps.
       const automatic = redundancyEnabled && followedIds.has(libraryArtist.library_artist_id);
       const plannerCandidates = automatic
-        ? scopedCandidates.filter((candidate) => !staleFileEditionIds.has(candidate.editionId))
+        ? this.countOwnSongsOnly(
+          libraryArtist,
+          scopedCandidates.filter((candidate) => !staleFileEditionIds.has(candidate.editionId)),
+          candidateScopes,
+          new Set([...chosenReleaseGroupIds, ...ownMixReleaseGroupIds(evaluatedEditions, libraryArtist)]),
+          coverageUnitByRecording,
+        )
         : scopedCandidates;
       if (plannerCandidates.length === 0) continue;
 
@@ -1143,10 +1183,18 @@ function isPreferredCountry(country: string | null): boolean {
 
 function secondaryTypeRankFor(raw: string | null): number {
   const types = parseMusicBrainzSecondaryTypes(raw);
-  if (types.includes("compilation") || types.includes("mixtape/streetware") || types.includes("dj-mix")) return 3;
+  if (types.includes("compilation") || types.includes("dj-mix")) return 3;
   if (types.includes("remix")) return 2;
   if (types.includes("live") || types.includes("soundtrack")) return 1;
   return 0;
+}
+
+/** A DJ mix by the artist is their work, also where the songs are by others. */
+function ownMixReleaseGroupIds(editions: readonly ReleaseRow[], artist: LibraryArtistRow): number[] {
+  return editions
+    .filter((edition) => edition.primary_artist_id === artist.artist_id
+      && parseMusicBrainzSecondaryTypes(edition.secondary_types).includes("dj-mix"))
+    .map((edition) => edition.release_group_id);
 }
 
 /** Where the songs of an album that leaves are: the album with most of them, and how many more it takes. */

@@ -497,3 +497,35 @@ test("a compilation that leaves says on which albums its songs are", () => {
   assert.equal(leaving([second, debut]), "Unmonitored by curation: its songs are on Debut and Second");
   assert.equal(leaving([third, second, debut]), "Unmonitored by curation: its songs are on Debut and 2 other albums");
 });
+
+test("on a compilation only the artist's own songs count", () => {
+  const curatedWith = (input: { secondary: string; mixer?: "guest"; onTheCover?: boolean; guestSongs: number[]; album?: number[] }): number[] => {
+    reset();
+    const other = { mbid: "artist-other", id: Number(db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-other', 'Other')").run().lastInsertRowid) };
+    const guest = { mbid: "artist-guest", id: seedArtist("artist-guest", "Guest") };
+    const seed = (id: number, owner: { id: number; mbid: string }, songs: number[], secondary?: string) => {
+      seedAlbum({ id, mbid: `group-${id}`, artistId: owner.id, artistMbid: owner.mbid, title: `Album ${id}`, secondary });
+      seedEdition({ id: id * 10, mbid: `edition-${id}`, albumId: id, albumMbid: `group-${id}`, artistMbid: owner.mbid, title: `Album ${id}` });
+      songs.forEach((song, index) => {
+        const trackId = id * 100 + index;
+        seedTrack(id * 10, trackId, song, `Song ${song}`, index + 1);
+        seedMatch(id * 10, trackId, song, PROVIDER_TRACK_MATCHER_VERSION);
+        if (input.guestSongs.includes(song)) {
+          db.prepare("INSERT INTO TrackArtistCredits (track_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'Guest', '')").run(trackId, guest.id);
+        }
+      });
+    };
+    seed(1, input.mixer ? guest : other, [1, 2, 3], input.secondary);
+    if (input.onTheCover) {
+      db.prepare("INSERT INTO ReleaseArtistCredits (edition_id, artist_id, ordinal, credited_name, join_phrase) VALUES (10, ?, 1, 'Guest', '')").run(guest.id);
+    }
+    if (input.album) seed(2, guest, input.album);
+    curate();
+    return monitoredEditions();
+  };
+  const compilation = '["Compilation"]';
+  assert.deepEqual(curatedWith({ secondary: compilation, guestSongs: [1], album: [1] }), [20], "the duet is on their own album too");
+  assert.deepEqual(curatedWith({ secondary: compilation, guestSongs: [1], album: [4] }), [10, 20], "the duet is nowhere else");
+  assert.deepEqual(curatedWith({ secondary: compilation, onTheCover: true, guestSongs: [], album: [4] }), [10, 20], "an orchestra named on the cover only");
+  assert.deepEqual(curatedWith({ secondary: '["DJ-mix"]', mixer: "guest", guestSongs: [1], album: [1] }), [10, 20], "their own mix");
+});

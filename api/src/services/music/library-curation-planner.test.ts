@@ -271,8 +271,10 @@ test("original discography is the default policy", () => {
   const single = candidate(2, 201, [5], { releaseTypeRank: 2 });
   const album = candidate(1, 101, [1, 2]);
   const hits = candidate(3, 301, [1, 2, 5, 9], { secondaryTypeRank: 3 });
-  assert.deepEqual(curateLibraryReleases([album, single, hits], true).selectedEditionIds, [101, 201, 301]);
-  // hits stays for unit 9 only; the single it repeats is kept as an original
+  const repeatedAlbum = candidate(4, 401, [5, 9]);
+  // hits has to stay for unit 9, so the single adds nothing; an album always stays
+  assert.deepEqual(curateLibraryReleases([album, single, hits], true).selectedEditionIds, [101, 301]);
+  assert.deepEqual(curateLibraryReleases([album, single, hits, repeatedAlbum], true).selectedEditionIds, [101, 401]);
 });
 
 test("fewest albums: a compilation may replace the releases it repeats", () => {

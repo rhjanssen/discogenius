@@ -100,9 +100,9 @@ export interface LibraryCurationResult {
 export type CompilationPolicy = CompilationPolicyContract;
 export const DEFAULT_COMPILATION_POLICY: CompilationPolicy = "original_discography";
 
-/** secondaryTypeRank of Compilation, DJ-mix and mixtape releases. */
+/** secondaryTypeRank of Compilation and DJ-mix releases. */
 const COMPILATION_SECONDARY_RANK = 3;
-const isCompilation = (c: CurationEditionCandidate): boolean =>
+export const isCompilation = (c: CurationEditionCandidate): boolean =>
   (c.secondaryTypeRank ?? 0) >= COMPILATION_SECONDARY_RANK;
 
 const mediumRank: Record<CanonicalMediumKind, number> = {
@@ -406,15 +406,18 @@ function pruneRedundantEditions(
     initialRepresentatives.get(c.releaseGroupId)?.editionId === c.editionId;
 
   // Original discography: any release of the artist's own replaces a
-  // compilation, a single too, and a compilation never replaces one of those.
+  // compilation, a single too. A compilation that then still has to stay
+  // replaces singles and EPs, never an album.
+  const originalsFirst = policy === "original_discography";
   const mayReplace = (other: CurationEditionCandidate, candidate: CurationEditionCandidate): boolean =>
-    policy === "original_discography" && isCompilation(other) !== isCompilation(candidate)
-      ? isCompilation(candidate)
+    originalsFirst && isCompilation(other) !== isCompilation(candidate)
+      ? isCompilation(candidate) || (candidate.releaseTypeRank ?? 0) > 0
       : compareProductPriority(other, candidate) <= 0;
 
   const removable = selected
     .filter((c) => !c.protected)
     .sort((left, right) => {
+      if (originalsFirst && isCompilation(left) !== isCompilation(right)) return isCompilation(left) ? -1 : 1;
       const leftTypeRank = left.releaseTypeRank ?? 0;
       const rightTypeRank = right.releaseTypeRank ?? 0;
       if (leftTypeRank !== rightTypeRank) {
