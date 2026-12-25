@@ -10,7 +10,7 @@ function DownloadButton() {
   return <button onClick={() => void downloadAlbum("album", "Bad Blood")}>Download</button>;
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); });
 
 it("says so when no service has the album yet, since the page shows nothing new", async () => {
   vi.spyOn(api, "addAlbum").mockResolvedValue({ commandIds: [] } as never);
