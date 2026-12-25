@@ -16,7 +16,7 @@
 
 import levenshtein from "fast-levenshtein";
 import { readFileNames, type FolderIdentity } from "./loose-file-labels.js";
-import { getBestRelease, shouldFingerprint, type LocalTrackInfo, type MbRelease } from "./lidarr-distance.js";
+import { getBestRelease, QUALIFIER_MISMATCH_PENALTY, shouldFingerprint, type LocalTrackInfo, type MbRelease } from "./lidarr-distance.js";
 
 export interface AutoImportFile {
     id: number;
@@ -308,9 +308,6 @@ export function planFolderAutoImport(input: {
 function stripQualifiers(value: string): string {
     return value.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
 }
-
-/** Cost of matching only after dropping a qualifier that differs ("(voice memo)" vs "(guitar/vocal)"). */
-export const QUALIFIER_MISMATCH_PENALTY = 0.1;
 
 function ratio(a: string, b: string): number {
     if (!a || !b) return 1;

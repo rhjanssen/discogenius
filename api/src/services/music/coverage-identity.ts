@@ -312,6 +312,10 @@ const OTHER_PERFORMANCES = new Set([
   ...OCCASION_QUALIFIERS, "acoustic", "demo", "instrumental", "rehearsal", "outtake", "alternate take", "a cappella",
 ]);
 
+export function namesOtherPerformance(title: string): boolean {
+  return [...classifyRecordingVersion(title).qualifiers].some((qualifier) => OTHER_PERFORMANCES.has(qualifier));
+}
+
 /**
  * The title that says which version a recording is. MusicBrainz editors often
  * write "(live at the Royal Albert Hall)" on the tracks only, so where the
@@ -320,10 +324,8 @@ const OTHER_PERFORMANCES = new Set([
 export function titleWithVersion(title: string, disambiguation: string | null, trackTitles: readonly string[]): string {
   const own = classifyRecordingVersion(title, disambiguation);
   if (disambiguation || own.qualifiers.size > 0 || trackTitles.length === 0) return title;
-  const allSay = trackTitles.every((trackTitle) => {
-    const { baseTitle, qualifiers } = classifyRecordingVersion(trackTitle);
-    return titlesMatch(baseTitle, own.baseTitle) && [...qualifiers].some((qualifier) => OTHER_PERFORMANCES.has(qualifier));
-  });
+  const allSay = trackTitles.every((trackTitle) =>
+    titlesMatch(classifyRecordingVersion(trackTitle).baseTitle, own.baseTitle) && namesOtherPerformance(trackTitle));
   return allSay ? trackTitles.reduce((longest, other) => (other.length > longest.length ? other : longest)) : title;
 }
 

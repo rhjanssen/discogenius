@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MenuItem } from "@fluentui/react-components";
+import { Button, MenuItem } from "@fluentui/react-components";
 import {
   ArrowSortDownLines24Filled,
   ArrowSortDownLines24Regular,
@@ -43,8 +43,7 @@ const LIBRARY_TASKS = [
   },
 ];
 
-/** Menu items that run a pass over the whole library. */
-export function LibraryTaskItems() {
+function useLibraryTasks() {
   const { toast } = useToast();
   const { taskQueueStats } = useStatusOverview();
   const [starting, setStarting] = useState<string | null>(null);
@@ -56,7 +55,7 @@ export function LibraryTaskItems() {
     setStarting(task.key);
     try {
       await task.run();
-      toast({ title: `${task.label} queued`, description: "Follow it on the Tasks page." });
+      toast({ title: `${task.label} queued`, description: "Follow it on the Tasks page.", variant: "info" });
       dispatchActivityRefresh();
     } catch (error) {
       toast({
@@ -69,14 +68,28 @@ export function LibraryTaskItems() {
     }
   };
 
-  return LIBRARY_TASKS.map((task) => (
-    <MenuItem
-      key={task.key}
-      icon={task.icon}
-      disabled={starting === task.key || task.commands.some((command) => busy.has(command))}
-      onClick={() => void start(task)}
-    >
+  return LIBRARY_TASKS.map((task) => ({
+    ...task,
+    disabled: starting === task.key || task.commands.some((command) => busy.has(command)),
+    start: () => void start(task),
+  }));
+}
+
+/** Menu items that run a pass over the whole library. */
+export function LibraryTaskItems() {
+  return useLibraryTasks().map((task) => (
+    <MenuItem key={task.key} icon={task.icon} disabled={task.disabled} onClick={task.start}>
       {task.label}
     </MenuItem>
   ));
+}
+
+/** For an empty library: the music may already be in the folder. */
+export function ScanLibraryButton() {
+  const scan = useLibraryTasks().find((task) => task.key === "scan")!;
+  return (
+    <Button icon={scan.icon} disabledFocusable={scan.disabled} onClick={scan.start}>
+      {scan.disabled ? "Scanning" : "Scan your music folder"}
+    </Button>
+  );
 }
