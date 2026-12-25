@@ -15,6 +15,10 @@ All notable changes to this project are documented in this file.
 - When MusicBrainz links a track to another recording, the file and the stored matches of that track go along. The file
   counted as missing music and was downloaded again.
 - One such match stopped the clean-up that drops albums by another artist. It now goes on to the end.
+- A single that is a remix, a live or an acoustic version no longer stands in for the song itself. The services often write
+  "(… Remix)" on the single and not on its track, so "Runaway (Weird Genius Remix)" was downloaded as "Runaway". What is
+  stored is looked at again once, on your own server.
+- An album folder with only a cover or lyrics left in it goes when unmonitored files are removed.
 
 ## [2.45.1] - 2026-12-25
 

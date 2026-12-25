@@ -1465,3 +1465,79 @@ test("a manual karaoke decision is still stored", () => {
     assert.equal(result.acceptedTrackCount, 1);
   });
 });
+
+test("a single that is a remix or another performance is not the plain song", () => {
+  const editions: Array<{ title: string; track: string; seconds: number; disambiguation?: string }> = [
+    { title: "Runaway", track: "Runaway", seconds: 194 },
+    { title: "Faith (acoustic)", track: "Faith", seconds: 173 },
+    { title: "Billy's Got a Gun / Paper Sun", track: "Paper Sun", seconds: 327, disambiguation: "live, 2019-09-06: Zappos Theater, Las Vegas" },
+    { title: "Skinny Love", track: "Skinny Love (demo)", seconds: 200 },
+    { title: "Misery Business", track: "Misery Business (single version)", seconds: 198 },
+    { title: "Pattern of My Life", track: "Pattern of My Life (edit)", seconds: 233 },
+  ];
+  // The service's release title, its track title, the length, the edition it is offered to, and whether it is that music.
+  const singles: Array<[string, string, number, number, boolean]> = [
+    ["Runaway (Weird Genius Remix)", "Runaway", 196, 1, false],
+    ["Runaway (Quarterhead Remix)", "Runaway (Quarterhead Remix)", 187, 1, false],
+    ["Runaway (Live from Studio 1)", "Runaway", 194, 1, false],
+    ["Runaway - Single", "Runaway", 197, 1, true],
+    ["Runaway (Deluxe Edition)", "Runaway", 194, 1, true],
+    ["Runaway (Radio Edit)", "Runaway", 193, 1, true],
+    ["Faith (Acoustic)", "Faith", 173, 2, true],
+    ["Faith (Joel Corry Remix)", "Faith", 173, 2, false],
+    ["Paper Sun (Live)", "Paper Sun", 326, 3, true],
+    ["Skinny Love", "Skinny Love", 201, 4, true],
+    ["Skinny Love", "Skinny Love", 207, 4, false],
+    ["Misery Business", "Misery Business", 204, 5, true],
+    ["Pattern Of My Life (Edited Version)", "Pattern Of My Life", 233, 6, true],
+  ];
+  withDb((db) => {
+    db.exec("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-s', 'Artist S')");
+    editions.forEach(({ title, track, seconds, disambiguation }, index) => {
+      const id = index + 1;
+      db.prepare("INSERT INTO Albums (id,mbid,artist_metadata_id,title,artist_mbid) VALUES (?,?,1,?,'artist-s')").run(id, `group-${id}`, title);
+      db.prepare("INSERT INTO AlbumEditions (id,mbid,release_group_id,title,release_group_mbid,artist_mbid) VALUES (?,?,?,?,?,'artist-s')")
+        .run(id, `release-${id}`, id, title, `group-${id}`);
+      db.prepare("INSERT INTO Recordings (id,mbid,title,length_ms,disambiguation) VALUES (?,?,?,?,?)")
+        .run(id, `recording-${id}`, track, seconds * 1000, disambiguation ?? null);
+      db.prepare(`
+        INSERT INTO Tracks (id,mbid,album_edition_id,recording_id,medium_position,position,title,length_ms,release_mbid,recording_mbid)
+        VALUES (?,?,?,?,1,1,?,?,?,?)
+      `).run(id, `track-${id}`, id, id, track, seconds * 1000, `release-${id}`, `recording-${id}`);
+    });
+    const service = new ProviderReleaseIngestionService(db);
+    singles.forEach(([title, track, seconds, editionId, same], index) => {
+      const result = service.ingest({
+        canonicalReleaseId: editionId,
+        matcherVersion: 6,
+        release: { provider: "deezer", entityType: "release", providerId: `single-${index}`, title, availability: "available" },
+        members: [trackMember({ providerId: `song-${index}`, title: track, durationMs: seconds * 1000, mediumPosition: 1, position: 1 })],
+      });
+      assert.equal(result.acceptedTrackCount, same ? 1 : 0, `${title}, ${seconds} s, for ${editions[editionId - 1].title}`);
+    });
+  });
+});
+
+test("the barcode says which edition a remix single is, whatever the titles say", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-b', 'Artist B');
+      INSERT INTO Albums (id,mbid,artist_metadata_id,title,artist_mbid) VALUES (1,'group-b',1,'Runaway','artist-b');
+      INSERT INTO AlbumEditions (id,mbid,release_group_id,title,barcode,release_group_mbid,artist_mbid)
+      VALUES (1,'release-b',1,'Runaway','0602445000012','group-b','artist-b');
+      INSERT INTO Recordings (id,mbid,title,length_ms) VALUES (1,'recording-b','Runaway',194000);
+      INSERT INTO Tracks (id,mbid,album_edition_id,recording_id,medium_position,position,title,length_ms,release_mbid,recording_mbid)
+      VALUES (1,'track-b',1,1,1,1,'Runaway',194000,'release-b','recording-b');
+    `);
+    const result = new ProviderReleaseIngestionService(db).ingest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: {
+        provider: "deezer", entityType: "release", providerId: "single-b", title: "Runaway (Weird Genius Remix)",
+        upc: "602445000012", availability: "available",
+      },
+      members: [trackMember({ providerId: "song-b", title: "Runaway", durationMs: 196000, mediumPosition: 1, position: 1 })],
+    });
+    assert.equal(result.acceptedTrackCount, 1);
+  });
+});
