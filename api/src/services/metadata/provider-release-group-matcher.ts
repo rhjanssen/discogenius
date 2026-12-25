@@ -279,12 +279,42 @@ function providerTitleCandidates(album: ProviderAlbumForReleaseGroupMatching): s
     return Array.from(new Set(candidates));
 }
 
+/** What a release is compared on, worked out once: every album of a service is held against all releases of the artist. */
+const releaseFacts = new WeakMap<MusicBrainzReleaseForMatching, ReturnType<typeof readReleaseFacts>>();
+const releaseGroupTitles = new WeakMap<MusicBrainzReleaseGroupForMatching, string[]>();
+
+function readReleaseFacts(release: MusicBrainzReleaseForMatching) {
+    return {
+        titles: expandedTitleCandidates(release.title),
+        resourceIds: (release.externalUrls || []).map((url) => providerResourceKey(url)).filter(Boolean),
+        upc: normalizeBarcode(release.barcode),
+        isrcs: new Set((release.isrcs || []).map(normalizeIsrc).filter(Boolean)),
+    };
+}
+
+function factsOf(release: MusicBrainzReleaseForMatching) {
+    let facts = releaseFacts.get(release);
+    if (!facts) releaseFacts.set(release, facts = readReleaseFacts(release));
+    return facts;
+}
+
+function readAlbumFacts(album: ProviderAlbumForReleaseGroupMatching) {
+    return {
+        titles: providerTitleCandidates(album),
+        resourceIds: providerAlbumResourceIds(album),
+        upc: normalizeBarcode(album.upc),
+        isrcs: new Set((album.isrcs || []).map(normalizeIsrc).filter(Boolean)),
+    };
+}
+
 function titleCandidatesForReleaseGroup(releaseGroup: MusicBrainzReleaseGroupForMatching): string[] {
+    const known = releaseGroupTitles.get(releaseGroup);
+    if (known) return known;
     const rawTitle = String(releaseGroup.title || "").trim();
     const candidates = [
         ...expandedTitleCandidates(rawTitle),
         ...expandedTitleCandidates(releaseGroup.disambiguation),
-        ...(releaseGroup.releases || []).flatMap((release) => expandedTitleCandidates(release.title)),
+        ...(releaseGroup.releases || []).flatMap((release) => factsOf(release).titles),
     ].filter((value): value is string => Boolean(value));
 
     // MusicBrainz can use symbolic release-group names. provider APIs often
@@ -293,7 +323,9 @@ function titleCandidatesForReleaseGroup(releaseGroup: MusicBrainzReleaseGroupFor
         candidates.push("ampersand");
     }
 
-    return Array.from(new Set(candidates));
+    const unique = Array.from(new Set(candidates));
+    releaseGroupTitles.set(releaseGroup, unique);
+    return unique;
 }
 
 function scoreTitle(providerTitle: string, releaseGroupTitle: string): number {
@@ -310,6 +342,28 @@ function scoreTitle(providerTitle: string, releaseGroupTitle: string): number {
         return 0.82;
     }
     return stringSimilarity(providerTitle, releaseGroupTitle);
+}
+
+/**
+ * The two titles that look most alike; of equals the longest. Letters are only
+ * compared when the lengths leave room for a better score than `floor`.
+ */
+function bestTitleMatch(providerTitles: string[], catalogTitles: string[], floor = 0) {
+    let best = { providerTitle: "", catalogTitle: "", titleScore: 0 };
+    for (const providerTitle of providerTitles) {
+        for (const catalogTitle of catalogTitles) {
+            const short = Math.min(providerTitle.length, catalogTitle.length);
+            const long = Math.max(providerTitle.length, catalogTitle.length);
+            const sameStart = providerTitle.startsWith(catalogTitle) || catalogTitle.startsWith(providerTitle);
+            if (!sameStart && short / long < Math.max(floor, best.titleScore)) continue;
+            const titleScore = scoreTitle(providerTitle, catalogTitle);
+            const better = titleScore - best.titleScore
+                || providerTitle.length - best.providerTitle.length
+                || catalogTitle.length - best.catalogTitle.length;
+            if (better > 0) best = { providerTitle, catalogTitle, titleScore };
+        }
+    }
+    return best;
 }
 
 function nearestNumericMatch(
@@ -342,30 +396,25 @@ function nearestNumericMatch(
 
 function scoreAlbumAgainstReleaseGroup(
     album: ProviderAlbumForReleaseGroupMatching,
+    albumFacts: ReturnType<typeof readAlbumFacts>,
     releaseGroup: MusicBrainzReleaseGroupForMatching,
 ) {
     const releases = Array.isArray(releaseGroup.releases) ? releaseGroup.releases : [];
     const explicitPreference = providerExplicitPreference(album);
-    const providerResourceIds = providerAlbumResourceIds(album);
+    const { titles: providerTitles, resourceIds: providerResourceIds, upc: providerUpc, isrcs: providerIsrcs } = albumFacts;
     const matchedReleaseByUrl = providerResourceIds.size > 0
-        ? releases.find((release) =>
-            (release.externalUrls || []).some((url) => {
-                const normalized = providerResourceKey(url);
-                return normalized && providerResourceIds.has(normalized);
-            }))
+        ? releases.find((release) => factsOf(release).resourceIds.some((id) => providerResourceIds.has(id)))
         : undefined;
-    const providerUpc = normalizeBarcode(album.upc);
     const matchedReleaseByUpc = providerUpc
-        ? releases.find((release) => normalizeBarcode(release.barcode) === providerUpc)
+        ? releases.find((release) => factsOf(release).upc === providerUpc)
         : undefined;
-    const providerIsrcs = new Set((album.isrcs || []).map(normalizeIsrc).filter(Boolean));
     let bestIsrcRelease: MusicBrainzReleaseForMatching | undefined;
     let isrcCompatibleReleases: MusicBrainzReleaseForMatching[] = [];
     let maxIsrcOverlap = 0;
     if (providerIsrcs.size > 0) {
         const isrcMatchedReleases: MusicBrainzReleaseForMatching[] = [];
         for (const release of releases) {
-            const releaseIsrcsSet = new Set((release.isrcs || []).map(normalizeIsrc).filter(Boolean));
+            const releaseIsrcsSet = factsOf(release).isrcs;
             let overlap = 0;
             for (const isrc of providerIsrcs) {
                 if (releaseIsrcsSet.has(isrc)) {
@@ -419,6 +468,12 @@ function scoreAlbumAgainstReleaseGroup(
         }
     }
     const isrcOverlap = maxIsrcOverlap;
+    const releaseGroupTitleCandidates = titleCandidatesForReleaseGroup(releaseGroup);
+    // Below 0.72 nothing adds to the title score, so without another sign it cannot reach the 0.78 a match needs.
+    const lowestTitleScore = matchedReleaseByUrl || matchedReleaseByUpc || isrcOverlap > 0 ? 0 : 0.72;
+    const bestTitle = bestTitleMatch(providerTitles, releaseGroupTitleCandidates, lowestTitleScore);
+    if (bestTitle.titleScore < lowestTitleScore) return null;
+
     const trackCountEvidence = nearestNumericMatch(album.trackCount, releases.map((release) => release.trackCount));
     const volumeCountEvidence = nearestNumericMatch(album.volumeCount, releases.map((release) => release.mediaCount));
     const trackCountMatched = trackCountEvidence.matched;
@@ -431,30 +486,13 @@ function scoreAlbumAgainstReleaseGroup(
     const isrcCoverageMatched = trackCountMatched
         && (isrcOverlap >= 2 || (isrcOverlap === 1 && Number(album.trackCount) === 1));
     const volumeCountMatched = volumeCountEvidence.matched;
-    const providerTitles = providerTitleCandidates(album);
     const releaseTitleMatches = releases
-        .map((release) => {
-            const candidates = expandedTitleCandidates(release.title);
-            const best = providerTitles
-                .flatMap((providerTitle) => candidates.map((releaseTitle) => ({
-                    release,
-                    providerTitle,
-                    releaseTitle,
-                    titleScore: scoreTitle(providerTitle, releaseTitle),
-                })))
-                .sort((left, right) =>
-                    right.titleScore - left.titleScore
-                    || right.providerTitle.length - left.providerTitle.length
-                    || right.releaseTitle.length - left.releaseTitle.length
-                )[0];
-            return best || null;
-        })
-        .filter((match): match is NonNullable<typeof match> => Boolean(match))
+        .map((release) => ({ release, ...bestTitleMatch(providerTitles, factsOf(release).titles) }))
         .sort((left, right) =>
             right.titleScore - left.titleScore
             || explicitPreferenceRank(right.release, explicitPreference) - explicitPreferenceRank(left.release, explicitPreference)
             || right.providerTitle.length - left.providerTitle.length
-            || right.releaseTitle.length - left.releaseTitle.length
+            || right.catalogTitle.length - left.catalogTitle.length
         );
     const matchedReleaseByTitle = sortByExplicitPreference(
         releaseTitleMatches.map((match) => match.release),
@@ -472,19 +510,6 @@ function scoreAlbumAgainstReleaseGroup(
             && (!releaseMediaCount || !providerVolumeCount || releaseMediaCount === providerVolumeCount);
     })?.release;
     const spatialProviderAlbum = isSpatialProviderAlbum(album);
-    const releaseGroupTitleCandidates = titleCandidatesForReleaseGroup(releaseGroup);
-    const titleScores = providerTitles
-        .flatMap((candidateTitle) => releaseGroupTitleCandidates.map((releaseGroupTitle) => ({
-            candidateTitle,
-            releaseGroupTitle,
-            titleScore: scoreTitle(candidateTitle, releaseGroupTitle),
-        })))
-        .sort((left, right) =>
-            right.titleScore - left.titleScore
-            || right.candidateTitle.length - left.candidateTitle.length
-            || right.releaseGroupTitle.length - left.releaseGroupTitle.length
-        );
-    const bestTitle = titleScores[0] || { candidateTitle: null, releaseGroupTitle: null, titleScore: 0 };
     const normalizedProviderTitle = normalizeComparableText(album.title);
     // The provider title expands on the MusicBrainz title when it starts with
     // one of the release group's title candidates plus extra words ("Goosebumps
@@ -611,8 +636,8 @@ function scoreAlbumAgainstReleaseGroup(
         releaseGroup,
         confidence: Math.max(0, Math.min(1, Number(confidence.toFixed(3)))),
         titleScore: Number(bestTitle.titleScore.toFixed(3)),
-        titleSpecificity: Number(bestTitle.candidateTitle?.length || 0),
-        candidateTitle: bestTitle.candidateTitle,
+        titleSpecificity: bestTitle.providerTitle.length,
+        candidateTitle: bestTitle.providerTitle || null,
         yearMatched,
         typeMatched,
         providerUrlMatched: Boolean(matchedReleaseByUrl),
@@ -637,9 +662,8 @@ export function matchProviderAlbumToReleaseGroup(
     releaseGroups: MusicBrainzReleaseGroupForMatching[],
 ): ProviderReleaseGroupMatch {
     // URL, UPC, and ISRC do not make somebody else's version this release.
-    const own = releaseGroups.filter((releaseGroup) => !isDerivativeProviderRelease(album, {
-        title: `${releaseGroup.title} ${releaseGroup.disambiguation ?? ""}`,
-    }));
+    const own = !isDerivativeProviderRelease(album) ? releaseGroups : releaseGroups.filter((releaseGroup) =>
+        !isDerivativeProviderRelease(album, { title: `${releaseGroup.title} ${releaseGroup.disambiguation ?? ""}` }));
     if (own.length === 0 && releaseGroups.length > 0) {
         return {
             providerId: album.providerId,
@@ -660,8 +684,10 @@ export function matchProviderAlbumToReleaseGroup(
         };
     }
 
+    const albumFacts = readAlbumFacts(album);
     const scored = own
-        .map((releaseGroup) => scoreAlbumAgainstReleaseGroup(album, releaseGroup))
+        .map((releaseGroup) => scoreAlbumAgainstReleaseGroup(album, albumFacts, releaseGroup))
+        .filter((candidate) => candidate !== null)
         .filter((candidate) => candidate.providerUrlMatched || candidate.upcMatched || candidate.isrcOverlap >= 1 || candidate.confidence >= 0.78)
         .sort((left, right) =>
             Number(right.providerUrlMatched) - Number(left.providerUrlMatched)

@@ -18,7 +18,7 @@ const selectionTestConfig = configModule.readConfig();
 selectionTestConfig.filtering.require_provider_availability = false;
 configModule.writeConfig(selectionTestConfig);
 
-import { matchProviderAlbumToReleaseGroup } from "./provider-release-group-matcher.js";
+import { matchProviderAlbumsToReleaseGroups, matchProviderAlbumToReleaseGroup } from "./provider-release-group-matcher.js";
 
 const releaseGroups = [
     {
@@ -785,3 +785,21 @@ test("does not force weak provider rows into an MB release group", () => {
     assert.equal(match.releaseGroup, undefined);
 });
 
+test("an orchestra with a thousand albums is matched within seconds, since nothing else runs meanwhile", () => {
+  const works = ["Symphony No.", "Piano Concerto No.", "String Quartet No.", "Violin Sonata No.", "Overture No."];
+  const title = (index: number) => `${works[index % works.length]} ${index} in D minor, Op. ${index * 3} / Suite (London, ${1950 + index % 70})`;
+  const releaseGroups = Array.from({ length: 1000 }, (_, index) => ({
+    mbid: `rg-${index}`,
+    title: title(index),
+    primaryType: "album",
+    releases: [{ mbid: `r-${index}-a`, title: title(index), trackCount: 12, mediaCount: 1 }, { mbid: `r-${index}-b`, title: `${title(index)} (Deluxe Edition)`, trackCount: 14, mediaCount: 1 }],
+  }));
+  const albums = Array.from({ length: 100 }, (_, index) => ({ providerId: String(index), title: title(index * 10), type: "album", trackCount: 12, volumeCount: 1 }));
+
+  const started = performance.now();
+  const matches = matchProviderAlbumsToReleaseGroups(albums, releaseGroups);
+  const elapsed = performance.now() - started;
+
+  assert.deepEqual([matches.get("7")?.releaseGroup?.mbid, matches.get("7")?.releaseMbid], ["rg-70", "r-70-a"]);
+  assert.ok(elapsed < 20_000, `took ${Math.round(elapsed)} ms`);
+});
