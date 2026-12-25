@@ -494,6 +494,51 @@ test("syncReleaseGroup rewrites when the remote payload changes", async () => {
   assert.equal(rg.title, "Doom Days (Deluxe)", "changed payload should rewrite the release group");
 });
 
+test("a changed album writes only the tracks, recordings and credits that changed", async () => {
+  const { db } = dbModule;
+  resetCatalog();
+  const [release] = DOOM_DAYS_PAYLOAD.Releases;
+  const [first] = release.Tracks;
+  const second = { ...first, Id: "trk-2", RecordingId: "rec-2", TrackPosition: 2, TrackNumber: "2", TrackName: "Second" };
+  const credits = (name: string) => [{ artistId: "guest-mbid", artistName: "Bastille", creditedName: name, joinPhrase: "" }];
+  const payload = (rating: number, secondTitle: string) => ({
+    ...DOOM_DAYS_PAYLOAD,
+    rating: { Count: rating, Value: 8 },
+    Releases: [{ ...release, ArtistCredits: credits("Bastille"), Tracks: [
+      { ...first, ArtistCredits: credits("Bastille") },
+      { ...second, TrackName: secondTitle, ArtistCredits: credits(secondTitle) },
+    ] }],
+  });
+  const written = () => [
+    ...db.prepare("SELECT mbid FROM Tracks WHERE updated_at > '2001-01-01' ORDER BY mbid").pluck().all(),
+    ...db.prepare("SELECT mbid FROM Recordings WHERE updated_at > '2001-01-01' ORDER BY mbid").pluck().all(),
+    ...db.prepare("SELECT mbid FROM ArtistMetadata WHERE mbid = 'guest-mbid' AND updated_at > '2001-01-01'").pluck().all(),
+  ];
+  db.exec("CREATE TEMP TABLE CreditWrites (name TEXT)");
+  for (const table of ["ReleaseArtistCredits", "TrackArtistCredits", "RecordingArtistCredits"]) {
+    db.exec(`CREATE TEMP TRIGGER count_${table} AFTER INSERT ON main.${table} BEGIN INSERT INTO CreditWrites VALUES (NEW.credited_name); END`);
+  }
+  const sync = async (rating: number, title: string) => {
+    db.prepare("UPDATE Tracks SET updated_at = '2001-01-01'").run();
+    db.prepare("UPDATE Recordings SET updated_at = '2001-01-01'").run();
+    db.prepare("UPDATE ArtistMetadata SET updated_at = '2001-01-01'").run();
+    db.prepare("DELETE FROM CreditWrites").run();
+    fetchReturning(payload(rating, title));
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  };
+
+  await sync(1, "Second");
+  assert.notEqual(db.prepare("SELECT COUNT(*) FROM CreditWrites").pluck().get(), 0);
+  await sync(2, "Second");
+  assert.deepEqual(written(), []);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM CreditWrites").pluck().get(), 0);
+  await sync(2, "Second (edit)");
+  assert.deepEqual(written(), ["trk-2", "rec-2"]);
+  assert.equal(db.prepare("SELECT title FROM Tracks WHERE mbid = 'trk-2'").pluck().get(), "Second (edit)");
+  assert.deepEqual(db.prepare("SELECT credited_name FROM TrackArtistCredits ORDER BY track_id").pluck().all(), ["Bastille", "Second (edit)"]);
+  assert.deepEqual(db.prepare("SELECT name FROM CreditWrites").pluck().all(), ["Second (edit)", "Second (edit)"]);
+});
+
 test("syncReleaseGroup re-hydrates missing releases even when the hash matches", async () => {
   const { db } = dbModule;
   resetCatalog();
