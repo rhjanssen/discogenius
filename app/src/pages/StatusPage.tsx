@@ -36,6 +36,7 @@ import { useNoServiceConnected } from "@/hooks/useNoServiceConnected";
 import { useToast } from "@/hooks/useToast";
 import { api, type ProviderDiagnosticsResponse, type StreamingProviderStatus } from "@/services/api";
 import { cardSurfaceStyles } from "@/theme/materials";
+import { catalogSourceLabel } from "@/utils/catalogSource";
 import { formatCompactNumber } from "@/utils/format";
 import { formatSourceProviderLabel } from "@/utils/sourceProvider";
 
@@ -266,6 +267,7 @@ function formatDurationMs(ms: number): string {
 
 const StatusPage = () => {
     const styles = useStyles();
+    const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { toast } = useToast();
     const [matchTarget, setMatchTarget] = useState<UnmatchedArtistTarget | null>(null);
@@ -318,6 +320,12 @@ const StatusPage = () => {
         })),
     });
 
+    const { data: catalogConfig } = useQuery({
+        queryKey: ["catalogConfig"],
+        queryFn: () => api.getCatalogConfig(),
+        staleTime: 60_000,
+    });
+
     const providers = providersResponse?.providers ?? [];
     const unmatched = status?.imports.unmatchedArtists ?? [];
     const unmatchedTotal = status?.imports.unmatchedArtistTotal ?? unmatched.length;
@@ -347,6 +355,21 @@ const StatusPage = () => {
                 <>
                     <HealthSection status={status} />
                     <LibraryStatCards />
+                    {catalogConfig ? (
+                        <SettingsSection id="metadata-source" title="Metadata source" description="Where artist, album and track metadata comes from.">
+                            <SettingsCard>
+                                <StatusRow
+                                    status="info"
+                                    title={catalogSourceLabel(catalogConfig.source)}
+                                    details={catalogConfig.source === "musicbrainz" && catalogConfig.musicbrainz_host
+                                        ? `Host: ${catalogConfig.musicbrainz_host}`
+                                        : undefined}
+                                >
+                                    <Button onClick={() => navigate("/settings/metadata-source")}>Open settings</Button>
+                                </StatusRow>
+                            </SettingsCard>
+                        </SettingsSection>
+                    ) : null}
                     <SettingsSection id="providers" title="Streaming services" description="The services Discogenius downloads from.">
                         <SettingsCard>
                             {providersError ? (

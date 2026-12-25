@@ -275,3 +275,47 @@ export function getActivityTypeIcon(job: any) {
     }
     return createElement(ArrowSync24Regular, { style: iconStyle });
 }
+
+export interface ProgressStatusInput {
+    progress?: number | null;
+    current?: number | null;
+    total?: number | null;
+    unit?: string;
+}
+
+export interface ProgressStatusView {
+    /** Defined 0..1 when progress or total is known; undefined renders an indeterminate bar. */
+    barValue: number | undefined;
+    /** Human-readable percentage and/or count text, null when nothing measurable is known yet. */
+    label: string | null;
+}
+
+/**
+ * Shared Activity/Tasks/Queue progress contract:
+ * show rounded percentages only when backed by known progress or total,
+ * durable completed/total counts when available, and indeterminate bars otherwise.
+ */
+export function formatProgressStatus({
+    progress,
+    current,
+    total,
+    unit = "files",
+}: ProgressStatusInput): ProgressStatusView {
+    const hasTotal = typeof total === "number" && Number.isFinite(total) && total > 0;
+    const clampedCurrent = hasTotal && typeof current === "number" && Number.isFinite(current)
+        ? Math.max(0, Math.min(current, total))
+        : null;
+    const rawPercent = typeof progress === "number" && Number.isFinite(progress)
+        ? progress
+        : hasTotal && clampedCurrent !== null
+            ? (clampedCurrent / total) * 100
+            : null;
+    const showPercent = rawPercent !== null && (hasTotal || rawPercent > 0);
+    const roundedPercent = showPercent ? Math.max(0, Math.min(100, Math.round(rawPercent))) : null;
+    const countPart = hasTotal ? `${clampedCurrent ?? "…"}/${total} ${unit}` : null;
+    const parts = [roundedPercent !== null ? `${roundedPercent}%` : null, countPart].filter(Boolean);
+    return {
+        barValue: showPercent ? Math.max(0, Math.min(1, rawPercent / 100)) : undefined,
+        label: parts.length > 0 ? parts.join(" · ") : null,
+    };
+}

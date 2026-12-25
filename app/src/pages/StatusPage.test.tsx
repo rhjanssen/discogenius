@@ -94,9 +94,15 @@ function buildStatusPayload(): SystemStatusContract {
 
 const Elsewhere = () => `at ${useLocation().pathname}`;
 
-function renderStatusPage(payload: SystemStatusContract, diagnostic?: { status: "error"; message: string }, connected = true) {
+function renderStatusPage(
+  payload: SystemStatusContract,
+  diagnostic?: { status: "error"; message: string },
+  connected = true,
+  catalog: { source: "servarr" | "musicbrainz"; musicbrainz_host: string } = { source: "servarr", musicbrainz_host: "" },
+) {
   vi.spyOn(api, "getAuthStatus").mockResolvedValue({ connected } as never);
   vi.spyOn(api, "getSystemStatus").mockResolvedValue(payload);
+  vi.spyOn(api, "getCatalogConfig").mockResolvedValue(catalog as never);
   vi.spyOn(api, "getStreamingProviders").mockResolvedValue({
     providers: [{ id: "tidal", name: "TIDAL", authenticated: true }],
     defaultProviderId: "tidal",
@@ -169,5 +175,14 @@ describe("Status page", () => {
     renderStatusPage(buildStatusPayload(), { status: "error", message: "The service does not answer" });
     expect(await screen.findByText("TIDAL")).toBeTruthy();
     expect(await screen.findByText("The service does not answer")).toBeTruthy();
+  });
+
+  it("shows the active metadata source and links to its settings", async () => {
+    renderStatusPage(buildStatusPayload(), undefined, true, { source: "musicbrainz", musicbrainz_host: "192.168.1.100" });
+    expect(await screen.findByText("Local MusicBrainz database")).toBeTruthy();
+    expect(screen.getByText("Host: 192.168.1.100")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Note" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(await screen.findByText("at /settings/metadata-source")).toBeTruthy();
   });
 });

@@ -1,5 +1,6 @@
 import { useGridStyles } from "@/components/cards/cardStyles";
-import { DetailHeader, detailArtSizeStyles } from "@/components/media/DetailHeader";
+import { DetailHeader } from "@/components/media/DetailHeader";
+import { detailArtSizeStyles } from "@/components/media/detailStyles";
 import {
   Skeleton,
   SkeletonItem,

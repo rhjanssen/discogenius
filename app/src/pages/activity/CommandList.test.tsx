@@ -118,6 +118,23 @@ describe("CommandList retry eligibility", () => {
     expect(waiting?.querySelector('[aria-valuenow]')).toBeNull();
   });
 
+  it("shows an indeterminate progress bar without a fake 0% while a running task has no total yet", () => {
+    mockInFlightItems = [
+      { id: 1, type: "RefreshArtist", name: "Refresh artist", description: "Bastille", status: "started", progress: 0, startTime: 1 },
+    ];
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(<FluentProvider theme={webLightTheme}><MemoryRouter><CommandList /></MemoryRouter></FluentProvider>);
+    });
+    const running = container.querySelector('section[aria-label="Running"]');
+    const bar = running?.querySelector('[role="progressbar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.hasAttribute("aria-valuenow")).toBe(false);
+    expect(running?.textContent).not.toContain("0%");
+  });
+
   it("shows Retry for failed DownloadAlbum even when >100 in-flight commands exist, and hides Retry for DownloadMissing", () => {
     mockHasMoreInFlight = true;
     mockActivityItems = [

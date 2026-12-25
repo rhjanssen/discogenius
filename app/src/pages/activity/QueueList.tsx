@@ -54,6 +54,7 @@ import { queueProviderOffers } from "@/utils/queueProviderOffers";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 import type { DownloadProgress } from "@/queue/queueProgress";
 import { useActivityStyles } from "./activityStyles";
+import { formatProgressStatus } from "./activityUtils";
 import { mergeQueueItemsWithProgress, queueItemGroupKey } from "./queueItemProgress";
 import { getQueueItemNavPath } from "./queueNavigation";
 import {
@@ -1272,37 +1273,30 @@ const QueueList = () => {
                                                     {prog.statusMessage}
                                                 </Text>
                                             )}
-                                            {isDownloading && prog && (
-                                                <div className={styles.downloadProgress}>
-                                                    <div className={styles.progressBarWrapper}>
-                                                        <ProgressBar
-                                                            thickness="medium"
-                                                            color="brand"
-                                                            aria-label={`Download progress for ${group.title}`}
-                                                            value={typeof prog.progress === "number" ? prog.progress / 100 : undefined}
-                                                        />
+                                            {isDownloading && prog && (() => {
+                                                const catalogTotal = prog.tracks?.length || 0;
+                                                const total = catalogTotal > 0 ? catalogTotal : (prog.totalFiles ?? null);
+                                                const progressView = formatProgressStatus({
+                                                    progress: prog.progress,
+                                                    current: prog.currentFileNum,
+                                                    total,
+                                                });
+                                                return (
+                                                    <div className={styles.downloadProgress}>
+                                                        <div className={styles.progressBarWrapper}>
+                                                            <ProgressBar
+                                                                thickness="medium"
+                                                                color="brand"
+                                                                aria-label={`Download progress for ${group.title}`}
+                                                                value={progressView.barValue}
+                                                            />
+                                                        </div>
+                                                        {progressView.label ? (
+                                                            <Text className={styles.progressText}>{progressView.label}</Text>
+                                                        ) : null}
                                                     </div>
-                                                    <Text className={styles.progressText}>
-                                                        {typeof prog.progress === "number"
-                                                            ? `${prog.progress}%`
-                                                            : null}
-                                                        {(() => {
-                                                            const catalogTotal = prog.tracks?.length || 0;
-                                                            const total = catalogTotal > 0
-                                                                ? catalogTotal
-                                                                : (prog.totalFiles ?? null);
-                                                            if (total == null || total <= 0) {
-                                                                return typeof prog.progress === "number" ? "" : "…";
-                                                            }
-                                                            const current = prog.currentFileNum != null
-                                                                ? Math.min(prog.currentFileNum, total)
-                                                                : null;
-                                                            const prefix = typeof prog.progress === "number" ? " · " : "";
-                                                            return `${prefix}${current ?? "…"}/${total} files`;
-                                                        })()}
-                                                    </Text>
-                                                </div>
-                                            )}
+                                                );
+                                            })()}
                                         </div>
                                         {isFailed && (
                                             <Badge appearance="tint" color="danger" size="small">Failed</Badge>

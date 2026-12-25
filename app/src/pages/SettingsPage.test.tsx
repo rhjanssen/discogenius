@@ -89,7 +89,7 @@ it("goes to the list for a category that does not exist", async () => {
 it.each([
   ["media-management", "textbox", "Music"],
   ["metadata", "combobox", "Write tags"],
-  ["metadata-source", "radio", /Online catalog/],
+  ["metadata-source", "radio", /MusicBrainz metadata through Servarr/],
   ["audio-quality", "radiogroup", "Audio quality"],
   ["music-videos", "checkbox", "Lyric"],
   ["curation", "switch", "Remove duplicates"],
@@ -114,3 +114,15 @@ it.each([
   expect(await screen.findByRole(role, { name })).toBeInTheDocument();
   expect((await axe.run(screen.getByTestId("settings-layout"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
 }, 30_000);
+
+it("names both metadata modes clearly and moves host transport details into a help popover", async () => {
+  vi.spyOn(api, "getCatalogConfig").mockResolvedValue({ source: "musicbrainz", musicbrainz_host: "192.168.1.100" } as never);
+  renderSettings("/settings/metadata-source");
+
+  expect(await screen.findByRole("radio", { name: /MusicBrainz metadata through Servarr/ })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /Local MusicBrainz database/ })).toBeInTheDocument();
+  expect(screen.queryByText(/ports 5432 and 5000/)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "About MusicBrainz host" }));
+  expect(await screen.findByText(/ports 5432 and 5000/)).toBeInTheDocument();
+});

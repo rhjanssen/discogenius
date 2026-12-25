@@ -4,14 +4,7 @@ import { Info24Regular } from "@fluentui/react-icons";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { onArtworkControlStyles } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
-
-/** Artwork size of a detail page, shared with its loading skeleton. */
-export const detailArtSizeStyles = {
-  width: "180px",
-  height: "180px",
-  flexShrink: 0,
-  "@media (min-width: 768px)": { width: "220px", height: "220px" },
-} as const;
+import { detailArtSizeStyles } from "./detailStyles";
 
 const useStyles = makeStyles({
   root: {

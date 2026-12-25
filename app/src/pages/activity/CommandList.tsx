@@ -35,6 +35,7 @@ import CachedRefreshNotice from "./CachedRefreshNotice";
 import { useActivityStyles } from "./activityStyles";
 import {
     formatJobDescription,
+    formatProgressStatus,
     formatRelativeTime,
     getActivityTypeIcon,
     matchesActivityFilter,
@@ -305,9 +306,9 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
             && !hasSupersedingSuccess(job);
         const description = formatActivityDescription(job, source);
 
-        const rawProgress = Number(job.progress);
-        const hasKnownProgress = source === "running" && Number.isFinite(rawProgress) && rawProgress > 0;
-        const clampedProgress = hasKnownProgress ? Math.min(100, rawProgress) : 0;
+        const progressView = source === "running"
+            ? formatProgressStatus({ progress: job.progress })
+            : null;
 
         return (
             <div key={`${source}-${String(job.id)}`} className={styles.activityItem}>
@@ -330,14 +331,16 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                     {description}
                                 </Text>
                             ) : null}
-                            {hasKnownProgress ? (
+                            {progressView ? (
                                 <div className={styles.activityProgressRow}>
                                     <ProgressBar
                                         className={styles.activityProgressBar}
-                                        value={clampedProgress / 100}
+                                        value={progressView.barValue}
                                         aria-label={`Progress of ${job.name}`}
                                     />
-                                    <Text className={styles.activityProgressText}>{`${Math.round(clampedProgress)}%`}</Text>
+                                    {progressView.label ? (
+                                        <Text className={styles.activityProgressText}>{progressView.label}</Text>
+                                    ) : null}
                                 </div>
                             ) : null}
                             {currentError ? (
