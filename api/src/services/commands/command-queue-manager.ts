@@ -7,6 +7,7 @@ import { describeSqliteWriter, SLOW_SQLITE_WRITE_WAIT_MS } from "../../database/
 import { providerRequestState } from "../providers/provider-request-state.js";
 import { CommandWorkerPool } from "./worker/command-worker-pool.js";
 import { recordRootScanCompletion } from "./root-scan-schedule.js";
+import { isBackgroundWorkPaused } from "./runtime-control.js";
 import type {
     CommandBodyCommon,
     ImportDownloadCommand,
@@ -1040,6 +1041,16 @@ ${orderBy}
         return true;
     }
 
+    /** Put a running command back in the queue until background work is resumed. */
+    static pauseOwnedCommand(id: number, workerId: string): boolean {
+        return this.continueOwnedCommand(id, workerId, {}, { progressPhase: "paused" });
+    }
+
+    /** True when a running command must stop at its next safe point: it was cancelled, or background work is paused. */
+    static stopRequested(id: number): boolean {
+        return Boolean(this.get(id)?.payload.cancelRequested) || isBackgroundWorkPaused();
+    }
+
     /** Why no completed download can be imported now. `running` tells that a command explains it. */
     static importBlocker(job?: CommandModel): { reason: string; running: boolean } | null {
         const { canStart, reason } = CommandManager.canStartCommand(CommandNames.ImportDownload, job?.payload, job?.ref_id ?? null, {
@@ -1058,7 +1069,9 @@ ${orderBy}
         // blocked by exclusivity cannot strand an import handoff.
         // Folder-scoped retag and rename lock one album. They must not
         // make an import wait behind a queued library retag. Only a global
-        // disk command (move artist, cleanup) still gets this yield.
+        // disk command (move artist, cleanup) still gets this yield, and not
+        // while background work is paused: it would not start.
+        if (isBackgroundWorkPaused()) return null;
         const diskTypes = NON_DOWNLOAD_COMMAND_NAMES.filter(name => commandDiskScope(CommandManager.getDefinition(name)) === "global");
         const waiting = db.prepare(`
             SELECT * FROM commands WHERE status = 'queued'

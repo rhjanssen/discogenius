@@ -60,7 +60,7 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
     if (!owner) throw new Error("Root inventory execution ownership changed");
     const assertOwner = () => {
         if (!CommandQueueManager.isExecutionOwner(job.id, owner)) throw new Error("Root inventory execution ownership changed");
-        if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Root inventory cancellation requested");
+        if (CommandQueueManager.stopRequested(job.id)) throw new Error("Root inventory cancellation requested");
     };
     assertOwner();
     const roots = distinctLibraryRoots();

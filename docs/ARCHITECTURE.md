@@ -245,6 +245,12 @@ follow-up chaining is explicit (refresh → root scan → curation → download
 missing). `/api/v1/system/task` projects scheduled tasks and manual operator
 commands with active state, last/next execution, and run-now capability.
 
+`/api/v1/system/task/control` pauses everything except downloads and imports,
+which have their own pause. The state is a row in `runtime_controls`, so it
+survives a restart. A running command that writes library files stops at its
+next safe point (`CommandQueueManager.stopRequested`); any other one is stopped
+with its worker. Both go back in the queue.
+
 ## Auth and connection model
 
 App access and provider access are separate concerns. `AppBootstrapGate` blocks

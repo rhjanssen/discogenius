@@ -1,9 +1,25 @@
 import { withSqliteWriteGate } from "../../database.js";
-import { commandWritesLibraryFiles } from "./command-registry.js";
-import { CommandManager } from "./command.js";
+import { commandStopsAtSafePoint } from "./command-registry.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { CommandWorkerPool } from "./worker/command-worker-pool.js";
-import { CommandNames, DOWNLOAD_OR_IMPORT_COMMAND_NAMES } from "./command-names.js";
+import { DOWNLOAD_OR_IMPORT_COMMAND_NAMES, NON_DOWNLOAD_COMMAND_NAMES } from "./command-names.js";
+import { setBackgroundWorkPaused } from "./runtime-control.js";
+
+/** Hold back everything but downloads and imports. A running command goes back
+ * in the queue and continues, or starts again, after `resumeBackgroundWork`. */
+export async function pauseBackgroundWork(): Promise<void> {
+    await withSqliteWriteGate(() => setBackgroundWorkPaused(true), "commands:pause");
+    const running = CommandQueueManager.listJobsByTypesAndStatuses(NON_DOWNLOAD_COMMAND_NAMES, ["started"]);
+    for (const job of running) {
+        if (!job.worker_id || commandStopsAtSafePoint(job.name)) continue;
+        const paused = await withSqliteWriteGate(() => CommandQueueManager.pauseOwnedCommand(job.id, job.worker_id!), "commands:pause");
+        if (paused) await CommandWorkerPool.abortCommandAndWait(job.id, job.worker_id, "Background tasks paused");
+    }
+}
+
+export async function resumeBackgroundWork(): Promise<void> {
+    await withSqliteWriteGate(() => setBackgroundWorkPaused(false), "commands:resume");
+}
 
 /** Keep the command's resource reservation until its worker has exited. A
  * cancelled database row alone does not prove the filesystem writer stopped. */
@@ -15,7 +31,7 @@ export async function cancelNonDownloadCommand(commandId: number): Promise<boole
         throw new Error("Downloads must be cancelled through the download processor");
     }
     if (job.status === "started") {
-        if (commandWritesLibraryFiles(CommandManager.getDefinition(job.name)) || job.name === CommandNames.Housekeeping) {
+        if (commandStopsAtSafePoint(job.name)) {
             return withSqliteWriteGate(() => Boolean(CommandQueueManager.updateState(commandId, {
                 workerId: job.worker_id ?? undefined,
                 payloadPatch: { cancelRequested: true, description: "Cancellation requested" },

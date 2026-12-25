@@ -84,6 +84,12 @@ export interface CommandDefinition {
    * Omitted means `global` when `requiresDiskAccess` is set, otherwise `none`.
    */
   diskScope?: "global" | "folder" | "none";
+  /**
+   * The handler asks `CommandQueueManager.stopRequested` between units of work,
+   * so a cancel or a pause waits for it. This holds for every command with disk
+   * admission too; any other one is stopped together with its worker.
+   */
+  stopsAtSafePoint?: true;
 }
 
 export type CommandDiskScope = "global" | "folder" | "none";
@@ -96,6 +102,11 @@ export function commandDiskScope(definition: Pick<CommandDefinition, "requiresDi
 /** True for both the global disk slot and per-album folder work. */
 export function commandWritesLibraryFiles(definition: Pick<CommandDefinition, "requiresDiskAccess" | "diskScope">): boolean {
   return commandDiskScope(definition) !== "none";
+}
+
+export function commandStopsAtSafePoint(jobType: string): boolean {
+  const definition = getCommandDefinition(jobType);
+  return definition.stopsAtSafePoint === true || commandWritesLibraryFiles(definition);
 }
 
 export interface SystemTaskDefinition {
@@ -324,6 +335,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.Housekeeping]: {
     type: CommandNames.Housekeeping,
     name: "Housekeeping",
+    stopsAtSafePoint: true,
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -332,6 +344,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.ConvertLossless]: {
     type: CommandNames.ConvertLossless,
     name: "Store lossless as FLAC",
+    stopsAtSafePoint: true,
     // Disk work is per file: album folder lock and HDD permit only around
     // copy-in and copy-out. Holding a disk class would block global commands for days.
     requiresDiskAccess: false,
@@ -342,6 +355,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.ReconcileLyrics]: {
     type: CommandNames.ReconcileLyrics,
     name: "Reconcile lyrics",
+    stopsAtSafePoint: true,
     // Locks per album folder around the tag write only, like ConvertLossless.
     requiresDiskAccess: false,
     isTypeExclusive: true,
@@ -351,6 +365,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.BackfillReplayGain]: {
     type: CommandNames.BackfillReplayGain,
     name: "Measure ReplayGain",
+    stopsAtSafePoint: true,
     // Disk work is per file: album folder lock and HDD permit only around
     // copy-in and copy-out. Holding a disk class would block global commands for days.
     requiresDiskAccess: false,
@@ -361,6 +376,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.CheckFlacCompression]: {
     type: CommandNames.CheckFlacCompression,
     name: "Check FLAC compression",
+    stopsAtSafePoint: true,
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,

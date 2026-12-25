@@ -14,6 +14,7 @@ import {
 import {CommandQueueManager} from "./command-queue-manager.js";
 import { isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
 import { CommandManager } from "./command.js";
+import { isBackgroundWorkPaused } from "./runtime-control.js";
 import { readIntEnv } from "../../utils/env.js";
 import { executeCommand } from "./command-context.js";
 import { CommandWorkerPool, isPoolShutdownError } from "./worker/command-worker-pool.js";
@@ -269,7 +270,7 @@ export class CommandExecutor {
                 const poolSlots = CommandWorkerPool.isActive()
                     ? CommandWorkerPool.getSnapshot().workers.filter((worker) => !worker.busy).length
                     : executorSlots;
-                const slotsAvailable = Math.min(executorSlots, poolSlots);
+                const slotsAvailable = isBackgroundWorkPaused() ? 0 : Math.min(executorSlots, poolSlots);
                 if (slotsAvailable > 0) {
                     // Per-type cap keeps the candidate window diverse: a deep
                     // single-type backlog (intake queues hundreds of
@@ -348,9 +349,10 @@ export class CommandExecutor {
         // rather than a frozen server.
         const workerId = `command-attempt:${process.pid}:${job.id}:${randomUUID()}`;
         const claimedJob = await withSqliteWriteGate(() => {
-            // An import may reserve disk access while this scheduler awaits
-            // writer admission. Recheck inside the same critical section.
-            if (!CommandManager.canStartCommand(job.name, job.payload, job.ref_id, {
+            // An import may reserve disk access, or the operator may pause, while
+            // this scheduler awaits writer admission. Recheck inside the same
+            // critical section.
+            if (isBackgroundWorkPaused() || !CommandManager.canStartCommand(job.name, job.payload, job.ref_id, {
                 excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
             }).canStart) return null;
             return CommandQueueManager.claimForExecution(job.id, workerId, COMMAND_LEASE_MS);

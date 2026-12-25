@@ -114,7 +114,7 @@ export async function runRetagWorkUnit(
             if (!plan) throw new Error("Retag plan was not stored");
         }
         while (plan.cursor < plan.total || !planIsComplete(plan)) {
-            if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Retag cancellation requested");
+            if (CommandQueueManager.stopRequested(job.id)) throw new Error("Retag cancellation requested");
             if (!Work.executionOwned(job.id, owner)) throw new Error("Retag execution ownership changed");
             if (plan.cursor >= plan.total) {
                 const upcoming = selectAlbum(plan.generation);

@@ -40,7 +40,7 @@ export async function runScanWorkUnit(
         throw new Error("Invalid scan checkpoint");
     }
     if (plan.configRevision !== configRevision) throw new Error("Scan settings changed. Start a new scan with the current settings.");
-    if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Scan cancellation requested");
+    if (CommandQueueManager.stopRequested(job.id)) throw new Error("Scan cancellation requested");
     if (plan.cursor < plan.artistIds.length) {
         const result = await scanArtist(plan.artistIds[plan.cursor], plan.cursor, plan.artistIds.length);
         if (result.artists !== 1 || counters.some(key => !Number.isSafeInteger(result[key]) || result[key] < 0)) {

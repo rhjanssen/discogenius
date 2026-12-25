@@ -366,7 +366,8 @@ function splitVersionSegments(title: string, disambiguation?: string | null): { 
   const dashSplit = withoutBrackets.split(/\s[-–—]\s/);
   if (dashSplit.length > 1) segments.push(...dashSplit.slice(1));
   if (disambiguation) segments.push(String(disambiguation));
-  return { base: normalizeText(dashSplit[0]), segments: segments.map(normalizeText) };
+  // A "clean edit" is not shorter: words were taken out.
+  return { base: normalizeText(dashSplit[0]), segments: segments.map((segment) => normalizeText(segment).replace(/\bclean edit\b/, "clean")) };
 }
 
 /**
@@ -398,7 +399,7 @@ const GUEST_CREDIT = /^(?:feat|ft|featuring) /;
 const SAYS_NOTHING = new Set((
   "a an and at by for from in of on or the to with uk us usa part source version album single original studio stereo mono "
   + "master mastered mastering remaster remastered remastering digital digitally live recorded recording recordings take takes mix remix edit "
-  + "bonus track deluxe explicit clean international full normal standard regular main default lp ep cd inch short shorter shortened long longer official show set concert"
+  + "bonus track deluxe explicit clean edited international full normal standard regular main default lp ep cd inch short shorter shortened long longer official show set concert"
 ).split(" "));
 
 function statedOccasionOf(segments: readonly string[]): { occasion: StatedOccasion; isConcert: boolean; isNamedVersion: boolean } {

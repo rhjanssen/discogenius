@@ -30,7 +30,7 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
     });
     await refreshListenerCounts();
     await syncFollowedPlaylists();
-    const isCancelled = () => Boolean(CommandQueueManager.get(job.id)?.payload.cancelRequested);
+    const isCancelled = () => CommandQueueManager.stopRequested(job.id);
     const summary = await runRuntimeMaintenance({
         isCancelled,
         onProgress: (progress, description) => {
