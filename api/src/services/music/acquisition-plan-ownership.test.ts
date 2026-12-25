@@ -100,7 +100,7 @@ for (const locked of [0, 1]) test(`provider refresh preserves the exact manual o
     assert.ok(lookup.some(row => row.detail.includes('SEARCH') && row.detail.includes('idx_download_queue_waiting_intent')));
     assert.equal(lookup.some(row => row.detail.includes('SCAN')),false);
     const result = new ProviderReleaseIngestionService(db).ingest({canonicalReleaseId:1,matcherVersion:PROVIDER_TRACK_MATCHER_VERSION,
-      release:{provider:'tidal',entityType:'release',providerId:'source-release',title:'Refreshed source'},
+      release:{provider:'tidal',entityType:'release',providerId:'source-release',title:`Refreshed source ${repeat}`},
       members:[{item:{provider:'tidal',entityType:'track',providerId:'source-track',title:'Song'},mediumPosition:1,position:1}]});
     assert.equal(result.acceptedTrackCount,1);
     const selected = db.prepare("SELECT preferred_plan_key,plan_selection_mode FROM LibraryEditions WHERE library_id=?").get(library);
@@ -112,6 +112,27 @@ for (const locked of [0, 1]) test(`provider refresh preserves the exact manual o
     assert.ok(resolveWaitingAcquisitionPlan(db,waiting.plan_id ?? -1,payload,'tidal'));
     assert.equal((db.prepare("SELECT locked FROM LibraryAlbums WHERE library_id=?").get(library) as {locked:number}).locked,locked);
   }
+}));
+
+test("a refresh that brings the same album leaves its plan alone, also while it downloads", () => fixture(() => {
+  const ingest = (title: string) => new ProviderReleaseIngestionService(db).ingest({canonicalReleaseId:1,matcherVersion:PROVIDER_TRACK_MATCHER_VERSION,
+    release:{provider:'tidal',entityType:'release',providerId:'source-release',title},
+    members:[{item:{provider:'tidal',entityType:'track',providerId:'source-track',title:'Song'},mediumPosition:1,position:1}]});
+  ingest('Source');
+  new AcquisitionPlanningService(db).compute({libraryId:library,editionId:1,providerPriority:['tidal'],plannerVersion:1});
+  const plan = db.prepare(`SELECT plan.id FROM AcquisitionPlans plan JOIN LibraryEditions selected
+    ON selected.library_id=plan.library_id AND selected.edition_id=plan.edition_id AND selected.preferred_plan_key=plan.plan_key
+    WHERE plan.library_id=?`).get(library) as {id:number};
+  const stored = () => [
+    db.prepare("SELECT * FROM AcquisitionPlans").all(), db.prepare("SELECT * FROM AcquisitionPlanTracks").all(),
+    db.prepare("SELECT * FROM ProviderEditionMatches").all(), db.prepare("SELECT * FROM ProviderTrackMatches").all(),
+  ];
+  db.prepare("INSERT INTO commands(name,status,payload) VALUES('DownloadAlbum','started',json_object('acquisitionPlanId',?))").run(plan.id);
+  const before = stored();
+
+  assert.equal(ingest('Source').acceptedTrackCount,1);
+  assert.deepEqual(stored(),before);
+  assert.throws(() => ingest('Another title'), /owned by a download/);
 }));
 
 test("an unavailable manual offer retains its identity and refuses a waiting download", () => fixture(() => {

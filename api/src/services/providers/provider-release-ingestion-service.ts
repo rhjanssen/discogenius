@@ -344,10 +344,10 @@ export class ProviderReleaseIngestionService {
     providerEditionItemId: number;
     releaseMatchId: number | null;
     acceptedTrackCount: number;
-    ambiguousTrackCount: number;
   } {
     let droppedEditions: Array<{ libraryId: number; editionId: number }> = [];
     const result = this.db.transaction(() => {
+      const factsBefore = this.matchFacts(input.release.provider, input.release.providerId);
       const providerEditionItemId = this.catalog.upsertItem(input.release);
       if (input.releaseAudioVariants) {
         this.catalog.replaceAudioVariants(providerEditionItemId, input.releaseAudioVariants,
@@ -360,7 +360,6 @@ export class ProviderReleaseIngestionService {
         );
       }
       const decisionSource = input.decisionSource || "automatic";
-      droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
 
       const memberRows = input.members.map((member) => {
         const memberItemId = this.catalog.upsertItem({
@@ -378,17 +377,26 @@ export class ProviderReleaseIngestionService {
         }
         return { member, memberItemId };
       });
-      const memberIds = this.catalog.replaceReleaseMembers(
-        providerEditionItemId,
-        memberRows.map(({ member, memberItemId }) => ({
-          memberItemId,
-          mediumPosition: member.mediumPosition,
-          position: member.position,
-          number: member.number,
-          contextualTitle: member.contextualTitle,
-          contextualDurationMs: member.contextualDurationMs,
-        })),
-      );
+      const memberInputs = memberRows.map(({ member, memberItemId }) => ({
+        memberItemId,
+        mediumPosition: member.mediumPosition,
+        position: member.position,
+        number: member.number,
+        contextualTitle: member.contextualTitle,
+        contextualDurationMs: member.contextualDurationMs,
+      }));
+      // A plan points at the members, so it lets go before one is taken away.
+      const sameMembers = this.hasMembers(providerEditionItemId, memberInputs);
+      if (!sameMembers) droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+      const memberIds = this.catalog.replaceReleaseMembers(providerEditionItemId, memberInputs);
+      if (sameMembers) {
+        if (decisionSource === "automatic"
+          && factsBefore === this.matchFacts(input.release.provider, input.release.providerId)
+          && this.isCurrent(providerEditionItemId, input.canonicalReleaseId)) {
+          return this.storedMatch(providerEditionItemId, input.canonicalReleaseId);
+        }
+        droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+      }
 
       const audioSources: AudioSource[] = memberRows
         .map(({ member }, index) => ({ member, memberId: memberIds[index] }))
@@ -396,70 +404,83 @@ export class ProviderReleaseIngestionService {
 
       const upcNorm = normalizeBarcodeDigits(input.release.upc);
       const upcEditionIds = upcNorm ? this.findEditionIdsByBarcode(upcNorm) : [];
-      const identityMode = upcEditionIds.length > 0;
 
-      const matchOne = (editionId: number) => this.matchAgainstEdition({
-        providerEditionItemId,
-        editionId,
-        audioSources,
-        matcherVersion: input.matcherVersion,
-        decisionSource,
-      });
+      // A UPC claims the product: only the editions with that barcode. Otherwise the one edition the caller named.
+      const matched = (upcEditionIds.length > 0 ? upcEditionIds : [input.canonicalReleaseId])
+        .filter((editionId) => this.matchAgainstEdition({
+          providerEditionItemId,
+          editionId,
+          audioSources,
+          matcherVersion: input.matcherVersion,
+          decisionSource,
+        }));
 
-      const matchedEditionIds = new Set<number>();
-      const identityRecordings = new Set<number>();
-      let primaryStats = {
-        releaseMatchId: null as number | null,
-        acceptedTrackCount: 0,
-        ambiguousTrackCount: 0,
-        acceptedRecordingIds: [] as number[],
-      };
-
-      const runMatch = (editionId: number): void => {
-        if (matchedEditionIds.has(editionId)) return;
-        matchedEditionIds.add(editionId);
-        const result = matchOne(editionId);
-        for (const id of result.identityRecordingIds) identityRecordings.add(id);
-        if (editionId === input.canonicalReleaseId) {
-          primaryStats = {
-            releaseMatchId: result.releaseMatchId,
-            acceptedTrackCount: result.acceptedTrackCount,
-            ambiguousTrackCount: result.ambiguousTrackCount,
-            acceptedRecordingIds: result.acceptedRecordingIds,
-          };
-        }
-      };
-
-      if (identityMode) {
-        // UPC claims the product: match every barcode-tied edition only.
-        for (const editionId of upcEditionIds) runMatch(editionId);
-        // Caller stats: if preferred edition was not UPC-tied, leave counts at 0
-        // (no soft match to non-UPC primary).
-        if (!matchedEditionIds.has(input.canonicalReleaseId) && upcEditionIds.length > 0) {
-          // Report the first UPC match as accepted coverage for callers that
-          // only check acceptedTrackCount > 0.
-          const first = this.db.prepare(`
-            SELECT matched_track_count FROM ProviderEditionMatches
-            WHERE provider_edition_item_id = ? AND edition_id = ? AND match_state = 'accepted'
-          `).get(providerEditionItemId, upcEditionIds[0]) as { matched_track_count: number } | undefined;
-          if (first && primaryStats.acceptedTrackCount === 0) {
-            primaryStats.acceptedTrackCount = first.matched_track_count;
-          }
-        }
-      } else {
-        // Soft / Servarr path: the one edition this provider release is.
-        runMatch(input.canonicalReleaseId);
-      }
-
-      return {
-        providerEditionItemId,
-        releaseMatchId: primaryStats.releaseMatchId,
-        acceptedTrackCount: primaryStats.acceptedTrackCount,
-        ambiguousTrackCount: primaryStats.ambiguousTrackCount,
-      };
+      return matched.includes(input.canonicalReleaseId)
+        ? this.storedMatch(providerEditionItemId, input.canonicalReleaseId)
+        : { providerEditionItemId, releaseMatchId: null, acceptedTrackCount: 0 };
     })();
     replanMonitoredEditions(this.db, droppedEditions);
     return result;
+  }
+
+  /** Everything matching and planning read of a stored provider release. */
+  private matchFacts(provider: string, providerId: string): string {
+    return JSON.stringify([
+      this.db.prepare(`
+        SELECT title, version, upc, explicit, availability
+        FROM ProviderItems WHERE provider = ? AND entity_type = 'release' AND provider_id = ?
+      `).raw().get(provider, providerId),
+      this.db.prepare(`
+        SELECT member.id, member.contextual_title, member.contextual_duration_ms,
+          item.title, item.version, item.isrc, item.duration_ms, item.explicit, item.availability
+        FROM ProviderItems release
+        JOIN ProviderEditionMembers member ON member.provider_edition_item_id = release.id
+        JOIN ProviderItems item ON item.id = member.member_item_id
+        WHERE release.provider = ? AND release.entity_type = 'release' AND release.provider_id = ?
+        ORDER BY member.id
+      `).raw().all(provider, providerId),
+      this.db.prepare(`
+        SELECT variant.id, variant.quality_class, variant.codec, variant.lossless, variant.bit_depth,
+          variant.sample_rate, variant.bitrate, variant.channel_count, variant.spatial_format, variant.availability
+        FROM ProviderItems release
+        JOIN ProviderItemAudioVariants variant ON variant.provider_item_id = release.id
+          OR variant.provider_item_id IN (
+            SELECT member_item_id FROM ProviderEditionMembers WHERE provider_edition_item_id = release.id
+          )
+        WHERE release.provider = ? AND release.entity_type = 'release' AND release.provider_id = ?
+        ORDER BY variant.id
+      `).raw().all(provider, providerId),
+    ]);
+  }
+
+  private hasMembers(
+    providerEditionItemId: number,
+    members: ReadonlyArray<{ memberItemId: number; mediumPosition: number; position: number }>,
+  ): boolean {
+    const stored = this.db.prepare(`
+      SELECT medium_position || ':' || position || ':' || member_item_id
+      FROM ProviderEditionMembers WHERE provider_edition_item_id = ?
+    `).pluck().all(providerEditionItemId) as string[];
+    const wanted = new Set(members.map((member) =>
+      `${member.mediumPosition}:${member.position}:${member.memberItemId}`));
+    return stored.length === wanted.size && stored.every((key) => wanted.has(key));
+  }
+
+  /** True when matching again would store what is stored, and no plan waits to be remade. */
+  private isCurrent(providerEditionItemId: number, canonicalEditionId: number): boolean {
+    const replay = this.prepareStoredReplay(providerEditionItemId, { canonicalEditionId });
+    return replay !== null && this.storedReplayIsCurrent(replay)
+      && this.dependentPlans(providerEditionItemId).every((plan) => plan.state !== "stale");
+  }
+
+  /** The match of the edition the caller named. */
+  private storedMatch(providerEditionItemId: number, editionId: number) {
+    const match = this.db.prepare(`
+      SELECT id AS releaseMatchId, matched_track_count AS acceptedTrackCount
+      FROM ProviderEditionMatches
+      WHERE provider_edition_item_id = ? AND edition_id = ? AND match_state = 'accepted'
+    `).get(providerEditionItemId, editionId) as { releaseMatchId: number; acceptedTrackCount: number } | undefined;
+    return { providerEditionItemId, ...(match ?? { releaseMatchId: null, acceptedTrackCount: 0 }) };
   }
 
   /** Editions whose barcode equals the provider UPC (after digit normalize). */
@@ -547,42 +568,18 @@ export class ProviderReleaseIngestionService {
     audioSources: readonly AudioSource[];
     matcherVersion: number;
     decisionSource: ProviderMatchDecision["decisionSource"];
-  }): {
-    releaseMatchId: number | null;
-    acceptedTrackCount: number;
-    ambiguousTrackCount: number;
-    acceptedRecordingIds: number[];
-    /** Recordings accepted via ISRC/MBID identity (not soft title/duration). */
-    identityRecordingIds: number[];
-    relation: string | null;
-  } {
-    const built = this.buildEditionMatch(input);
-    if (!built.write) {
-      return {
-        releaseMatchId: null,
-        acceptedTrackCount: built.acceptedTrackCount,
-        ambiguousTrackCount: built.ambiguousTrackCount,
-        acceptedRecordingIds: [],
-        identityRecordingIds: [],
-        relation: null,
-      };
-    }
-    const result = this.matches.replaceReleaseMatch({
+  }): boolean {
+    const write = this.buildEditionMatch(input);
+    if (!write) return false;
+    this.matches.replaceReleaseMatch({
       providerEditionItemId: input.providerEditionItemId,
       editionId: input.editionId,
-      decision: built.write.decision,
-      targetTrackIds: new Set(built.write.targetTrackIds),
-      sourceMemberIds: new Set(built.write.sourceMemberIds),
-      trackMatches: built.write.trackMatches,
+      decision: write.decision,
+      targetTrackIds: new Set(write.targetTrackIds),
+      sourceMemberIds: new Set(write.sourceMemberIds),
+      trackMatches: write.trackMatches,
     });
-    return {
-      releaseMatchId: result.releaseMatchId,
-      acceptedTrackCount: built.acceptedTrackCount,
-      ambiguousTrackCount: built.ambiguousTrackCount,
-      acceptedRecordingIds: built.acceptedRecordingIds,
-      identityRecordingIds: built.identityRecordingIds,
-      relation: result.relation.relation,
-    };
+    return true;
   }
 
   /**
@@ -595,27 +592,15 @@ export class ProviderReleaseIngestionService {
     matcherVersion: number;
     decisionSource: ProviderMatchDecision["decisionSource"];
   }): {
-    acceptedTrackCount: number;
-    ambiguousTrackCount: number;
-    acceptedRecordingIds: number[];
-    identityRecordingIds: number[];
-    write: {
-      decision: ProviderMatchDecision;
-      targetTrackIds: number[];
-      sourceMemberIds: number[];
-      trackMatches: ProviderTrackMatchInput[];
-    } | null;
-  } {
+    decision: ProviderMatchDecision;
+    targetTrackIds: number[];
+    sourceMemberIds: number[];
+    trackMatches: ProviderTrackMatchInput[];
+  } | null {
     const targets = this.loadCanonicalTracks(input.editionId);
     if (targets.length === 0 || input.audioSources.length === 0
       || (input.decisionSource !== "manual" && imitatesEdition(this.db, input.providerEditionItemId, input.editionId))) {
-      return {
-        acceptedTrackCount: 0,
-        ambiguousTrackCount: 0,
-        acceptedRecordingIds: [],
-        identityRecordingIds: [],
-        write: null,
-      };
+      return null;
     }
 
     const audioSources = input.audioSources.map((source, sourceIndex) => ({
@@ -677,8 +662,6 @@ export class ProviderReleaseIngestionService {
       [...accepted.values()].map((edge) => edge.source.sourceIndex),
     );
     const trackMatches: ProviderTrackMatchInput[] = [];
-    const acceptedRecordingIds: number[] = [];
-    const identityRecordingIds: number[] = [];
     for (const [targetIndex, edge] of accepted) {
       const target = targets[targetIndex];
       const durationMs = edge.source.member.contextualDurationMs
@@ -686,10 +669,6 @@ export class ProviderReleaseIngestionService {
       const targetDurationMs = target.target.durationSec == null
         ? null
         : target.target.durationSec * 1000;
-      acceptedRecordingIds.push(target.recordingId);
-      if (edge.method === "external_id") {
-        identityRecordingIds.push(target.recordingId);
-      }
       trackMatches.push({
         providerEditionMemberId: edge.source.memberId,
         trackId: target.id,
@@ -743,33 +722,19 @@ export class ProviderReleaseIngestionService {
 
     const acceptedTrackCount = trackMatches.filter((match) => match.matchState === "accepted").length;
     const ambiguousTrackCount = trackMatches.filter((match) => match.matchState === "ambiguous").length;
-    if (acceptedTrackCount === 0) {
-      return {
-        acceptedTrackCount,
-        ambiguousTrackCount,
-        acceptedRecordingIds: [],
-        identityRecordingIds: [],
-        write: null,
-      };
-    }
+    if (acceptedTrackCount === 0) return null;
     return {
-      acceptedTrackCount,
-      ambiguousTrackCount,
-      acceptedRecordingIds,
-      identityRecordingIds,
-      write: {
-        decision: {
-          matchState: "accepted",
-          decisionSource: input.decisionSource,
-          confidence: acceptedTrackCount / Math.max(targets.length, audioSources.length, 1),
-          method: "normalized_track_assignment",
-          evidence: { ambiguousTrackCount },
-          matcherVersion: input.matcherVersion,
-        },
-        targetTrackIds: targets.map((target) => target.id),
-        sourceMemberIds: audioSources.map((source) => source.memberId),
-        trackMatches,
+      decision: {
+        matchState: "accepted",
+        decisionSource: input.decisionSource,
+        confidence: acceptedTrackCount / Math.max(targets.length, audioSources.length, 1),
+        method: "normalized_track_assignment",
+        evidence: { ambiguousTrackCount },
+        matcherVersion: input.matcherVersion,
       },
+      targetTrackIds: targets.map((target) => target.id),
+      sourceMemberIds: audioSources.map((source) => source.memberId),
+      trackMatches,
     };
   }
 
@@ -861,16 +826,16 @@ export class ProviderReleaseIngestionService {
         ...(options?.canonicalEditionId ? [options.canonicalEditionId] : []),
       ])];
 
-    const decisions = editionIds.map((editionId) => {
-      const built = this.buildEditionMatch({
+    const decisions = editionIds.map((editionId) => ({
+      editionId,
+      write: this.buildEditionMatch({
         providerEditionItemId,
         editionId,
         audioSources,
         matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
         decisionSource: "automatic",
-      });
-      return { editionId, write: built.write };
-    });
+      }),
+    }));
     return { providerEditionItemId, matcherVersion: PROVIDER_TRACK_MATCHER_VERSION, decisions };
   }
 
@@ -1100,69 +1065,61 @@ export class ProviderReleaseIngestionService {
     })();
   }
 
+  /**
+   * The plans that use this release: as a source, by one of its track matches, or
+   * by the exact audio variant they would download. None of those keys cascade.
+   */
+  private dependentPlans(providerEditionItemId: number): Array<{ id: number; libraryId: number; editionId: number; state: string }> {
+    return this.db.prepare(`
+      SELECT id, library_id AS libraryId, edition_id AS editionId, state
+      FROM AcquisitionPlans WHERE id IN (
+        SELECT source.plan_id
+        FROM AcquisitionPlanSources source
+        JOIN ProviderEditionMatches edition_match
+          ON edition_match.id = source.provider_edition_match_id
+        WHERE edition_match.provider_edition_item_id = @id
+        UNION
+        SELECT plan_track.plan_id
+        FROM AcquisitionPlanTracks plan_track
+        JOIN ProviderTrackMatches track_match
+          ON track_match.id = plan_track.provider_track_match_id
+        JOIN ProviderEditionMatches edition_match
+          ON edition_match.id = track_match.provider_edition_match_id
+        WHERE edition_match.provider_edition_item_id = @id
+        UNION
+        SELECT plan_track.plan_id
+        FROM AcquisitionPlanTracks plan_track
+        JOIN ProviderItemAudioVariants variant
+          ON variant.id = plan_track.provider_audio_variant_id
+        WHERE variant.provider_item_id = @id
+           OR variant.provider_item_id IN (
+             SELECT member.member_item_id
+             FROM ProviderEditionMembers member
+             WHERE member.provider_edition_item_id = @id
+           )
+      )
+    `).all({ id: providerEditionItemId }) as Array<{ id: number; libraryId: number; editionId: number; state: string }>;
+  }
+
   private invalidateDependentAcquisitionPlans(providerEditionItemId: number): Array<{ libraryId: number; editionId: number }> {
-    // Plans reference this release three ways, and none of the track-level
-    // foreign keys cascade: sources point at the edition match, plan tracks
-    // point at individual track matches, and plan tracks also pin the exact
-    // audio variant they would download. Replacing members or variants without
-    // clearing all three leaves dangling FKs and aborts re-ingest mid-flight —
-    // which is how a rematch of Bastille's MAX release (and many siblings)
-    // failed with "FOREIGN KEY constraint failed" after fan-out had already
-    // created plans against the new matches.
-    const dependentPlanIds = `
-      SELECT source.plan_id
-      FROM AcquisitionPlanSources source
-      JOIN ProviderEditionMatches edition_match
-        ON edition_match.id = source.provider_edition_match_id
-      WHERE edition_match.provider_edition_item_id = ?
-      UNION
-      SELECT plan_track.plan_id
-      FROM AcquisitionPlanTracks plan_track
-      JOIN ProviderTrackMatches track_match
-        ON track_match.id = plan_track.provider_track_match_id
-      JOIN ProviderEditionMatches edition_match
-        ON edition_match.id = track_match.provider_edition_match_id
-      WHERE edition_match.provider_edition_item_id = ?
-      UNION
-      SELECT plan_track.plan_id
-      FROM AcquisitionPlanTracks plan_track
-      JOIN ProviderItemAudioVariants variant
-        ON variant.id = plan_track.provider_audio_variant_id
-      WHERE variant.provider_item_id = ?
-         OR variant.provider_item_id IN (
-           SELECT member.member_item_id
-           FROM ProviderEditionMembers member
-           WHERE member.provider_edition_item_id = ?
-         )
-    `;
-    const args = [
-      providerEditionItemId,
-      providerEditionItemId,
-      providerEditionItemId,
-      providerEditionItemId,
-    ];
-
-    invalidateAcquisitionPlans(this.db, (this.db.prepare(`
-      SELECT id FROM AcquisitionPlans WHERE id IN (${dependentPlanIds})
-    `).all(...args) as Array<{ id: number }>).map(row => row.id));
-
-    const droppedEditions = this.db.prepare(`
-      SELECT DISTINCT plan.library_id AS libraryId, plan.edition_id AS editionId
-      FROM AcquisitionPlans plan
-      WHERE plan.id IN (${dependentPlanIds})
-    `).all(...args) as Array<{ libraryId: number; editionId: number }>;
-
-    return droppedEditions;
+    const plans = this.dependentPlans(providerEditionItemId);
+    invalidateAcquisitionPlans(this.db, plans.map((plan) => plan.id));
+    return plans;
   }
 
   private materializeCredits(
     provider: string,
     credits: readonly ProviderArtistCreditFacts[],
   ): ProviderCreditInput[] {
+    const known = this.db.prepare(`
+      SELECT id FROM ProviderItems
+      WHERE provider = ? AND entity_type = 'artist' AND provider_id = ? AND title = ?
+    `).pluck();
     return [...credits]
       .sort((left, right) => left.ordinal - right.ordinal)
       .map((credit) => {
-        const artistItemId = this.catalog.upsertItem({
+        const stored = known.get(provider, credit.providerId, credit.name) as number | undefined;
+        const artistItemId = stored ?? this.catalog.upsertItem({
           provider,
           entityType: "artist",
           providerId: credit.providerId,

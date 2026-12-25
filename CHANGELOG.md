@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Refreshing an artist leaves the download plan of an album alone when the service still reports the same album. It was
+  thrown away and made again each time, and an album that was being downloaded could not be refreshed at all.
 - When you choose the album for unmapped files yourself, the files are matched to its tracks by the same rules as a scan
   of the library. It had rules of its own, and left more for you to fill in. The disc number now counts too, so the
   "Intro" of disc 1 and disc 2 are not swapped.

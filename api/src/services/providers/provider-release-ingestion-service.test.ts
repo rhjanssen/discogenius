@@ -110,7 +110,6 @@ test("provider edition member structure decides the Bastille reprise", () => {
     });
 
     assert.equal(result.acceptedTrackCount, 5, "every canonical track must be assigned once");
-    assert.equal(result.ambiguousTrackCount, 0);
 
     const assignments = db.prepare(`
       SELECT t.title AS canonical_title, pi.provider_id AS provider_track, ptm.match_state, ptm.method
@@ -384,7 +383,6 @@ test("genuinely indistinguishable candidates stay ambiguous", () => {
     });
 
     assert.equal(result.acceptedTrackCount, 0, "neither candidate may be picked arbitrarily");
-    assert.equal(result.ambiguousTrackCount, 2);
     // With no accepted overlap there is nothing to anchor a release match on, so
     // ingestion persists neither the relation nor the ambiguous rows rather than
     // inventing a link.
@@ -610,7 +608,6 @@ test("normalized provider ingestion preserves membership reuse, credits, and amb
       ],
     });
     assert.equal(first.acceptedTrackCount, 2);
-    assert.equal(first.ambiguousTrackCount, 0);
     assert.ok(first.releaseMatchId);
     assert.deepEqual(
       db.prepare(`
