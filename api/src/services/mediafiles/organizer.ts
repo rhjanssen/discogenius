@@ -17,7 +17,7 @@ import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmpt
 import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
 import { measureReplayGain, replayGainBackfillEnabled } from "./replaygain-backfill.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
-import { comparablePathColumnSql, isCaseInsensitivePath, normalizeComparablePath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
+import { isCaseInsensitivePath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
 import { getDefaultStreamingSource, getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { MoveArtistService } from "./move-artist-service.js";
@@ -1332,19 +1332,6 @@ export class OrganizerService {
     return expectedPath;
   }
 
-  private static directoryHasTrackedAudio(directory: string): boolean {
-    const normalized = normalizeComparablePath(directory);
-    if (!normalized) return false;
-    const like = `${normalized.replace(/([\\%_])/g, "\\$1")}/%`;
-    const rows = db.prepare(`
-      SELECT file_path
-      FROM TrackFiles
-      WHERE file_type IN ('track', 'video')
-        AND ${comparablePathColumnSql("file_path")} LIKE ? ESCAPE '\\'
-    `).all(like) as Array<{ file_path: string }>;
-    return rows.some((row) => normalizeComparablePath(path.dirname(row.file_path)) === normalized);
-  }
-
   /** The destination folder names its release (`{mbid-…}`); the caller's
    * release must agree with it. Without a known release nothing is moved. */
   private static resolveSidecarFolderRelease(
@@ -1497,7 +1484,7 @@ export class OrganizerService {
         const sourceDir = path.dirname(resolvedFilePath);
         const destDir = path.dirname(params.expectedPath);
         const siblingEditionFolder = this.normalizeResolvedPath(sourceDir) !== this.normalizeResolvedPath(destDir)
-          && this.directoryHasTrackedAudio(sourceDir);
+          && LibraryFilesService.directoryHasTrackedMedia(sourceDir);
 
         if (siblingEditionFolder) {
           // Artwork belongs to an exact edition. A sibling folder's cover can

@@ -42,6 +42,7 @@ const { resolveProviderPreviewTrackForCanonicalTrack } = await import("../servic
 const { countReleaseTracks } = await import("../services/mediafiles/organizer.js");
 const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
 const { recordProviderAuthFailure, recordProviderAuthOk } = await import("../services/providers/provider-auth-state.js");
+const { ArtworkMutationJournal } = await import("../services/metadata/artwork-mutation-journal.js");
 const { getLyricsForProviderMedia } = await import("../services/extras/lyrics/lyric-service.js");
 
 seedCanonicalAlbum(db, {
@@ -65,7 +66,7 @@ db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode,
 db.prepare(`INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order)
   VALUES ('plan-waiting', 'album', 'DownloadAlbum', 'tidal', 'Waiting', 1)`).run();
 
-/** Per-library configuration and singleton state rows; scanning them is cheaper than an index. */
+/** Per-library configuration, singleton state rows and changes in progress; scanning them is cheaper than an index. */
 const SMALL_TABLES = new Set([
   "Libraries",
   "config",
@@ -73,6 +74,9 @@ const SMALL_TABLES = new Set([
   "scheduled_tasks",
   "ProviderAuthState",
   "LibraryFileCounters",
+  "FileMutationJournal",
+  "LibraryCleanupJournal",
+  "ArtworkMutationJournal",
   "sqlite_master",
   "sqlite_stat1",
 ]);
@@ -128,12 +132,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "The partial indexes on waiting downloads: counted without their rows, and listed in order until a full page." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
-  ...(["FileMutationJournal", "LibraryCleanupJournal", "ArtworkMutationJournal"] as const).map((table) => ({
-    path: "system status",
-    table,
-    sql: /recovery_error IS NOT NULL/,
-    why: `Partial index on ${table}(id) WHERE recovery_error IS NOT NULL only contains unresolved errors (0 rows when healthy).`,
-  })),
 ];
 
 /** Refresh writes the catalogue it fetched; the stub stands in for the network fetch only. */
@@ -247,6 +245,11 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     await resolveProviderPreviewTrackForCanonicalTrack({
       releaseGroupMbid: "plan-rg", canonicalTrackMbid: "plan-track", canonicalRecordingMbid: "plan-recording", provider: "tidal",
     });
+  } },
+  { path: "cover beside the music", run: () => {
+    const staged = path.join(musicRoot, ".cover.staged");
+    fs.writeFileSync(staged, "cover");
+    ArtworkMutationJournal.prepare({ coverEntity: "Album", entityId: "plan-rg", coverType: "cover" }, path.join(musicRoot, "cover.jpg"), staged);
   } },
   { path: "album import", run: () => {
     countReleaseTracks("tidal", ["1", "2"]);
@@ -377,4 +380,27 @@ test("the status of the active commands, read on the main thread, does not open 
   const reads = [...statements].filter((sql) => /FROM commands/.test(sql) && /'queued'/.test(sql));
   assert.ok(reads.length > 0);
   for (const sql of reads) assert.match(explain(sql).join("\n"), /USING COVERING INDEX/);
+});
+
+test("the size of an artist on disk is added up without opening every file row", async () => {
+  const statements = await captureStatements(() => ArtistStatisticsService.refreshAsync([artistId]));
+  const sizes = [...statements].filter((sql) => /SUM\(COALESCE\(file_size/.test(sql));
+  assert.equal(sizes.length, 1);
+  assert.match(explain(sizes[0]).join("\n"), /SEARCH TrackFiles USING COVERING INDEX/);
+});
+
+test("the album that is labelled next is read by its folder, not from the whole library", async () => {
+  const insert = db.prepare(`
+    INSERT INTO TrackFiles (library_id, artist_metadata_id, file_path, relative_path, filename, library_root, file_type, library_slot, extension)
+    VALUES (?, ?, ?, ?, ?, 'music', 'track', 'stereo', 'flac')
+  `);
+  for (const name of ["100%_Album/1.flac", "100%_Album/2.flac", "100%_Album/CD 2/1.flac", "Other/1.flac"]) {
+    insert.run(libraryId, artistId, path.join(musicRoot, name), name, path.basename(name));
+  }
+  let next: ReturnType<typeof AudioTagService.nextScopeAlbum> = null;
+  const statements = await captureStatements(() => { next = AudioTagService.nextScopeAlbum(1, 1, {}, true); });
+  assert.equal(next!.ids.length, 2);
+  const byFolder = [...statements].filter((sql) => /SELECT lf\.id AS id, lf\.file_path/.test(sql));
+  assert.equal(byFolder.length, 1);
+  assert.match(explain(byFolder[0]).join("\n"), /SEARCH lf USING INDEX idx_track_files_normalized_path/);
 });

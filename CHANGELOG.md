@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.42.1] - Unreleased
+
+### Changed
+
+- Refreshing an artist does nothing for what did not change. Every stored album of every service was written again and
+  its download plan was made anew, and the credits of all its tracks were read again.
+- Matching a box set takes a fraction of the time, and the app no longer waits for it.
+- The size of an artist on disk is added up without opening every file record.
+- Labelling and renaming the whole library look up the files of one folder directly. They read every path in the library
+  again for each album, cover and lyric file; an import did so for its sidecars.
+- Saving a cover beside the music no longer goes through every cover in the library, which stopped the app for seconds.
+
 ## [2.42.0] - 2026-12-25
 
 ### Added
