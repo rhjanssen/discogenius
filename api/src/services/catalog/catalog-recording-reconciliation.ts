@@ -121,7 +121,7 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
         const oldByMbid=new Map(existingOlds.map(row=>[row.mbid,row] as const));
         const activeCommands=db.prepare(`SELECT id,payload FROM commands WHERE status IN ('queued','started')
             AND name IN ('DownloadAlbum','DownloadTrack','DownloadVideo','ImportDownload')`).all() as Array<{id:number;payload:string}>;
-        const parsedCommands=activeCommands.map(row=>JSON.parse(row.payload));
+        const parsedCommandCache=new Map<number,unknown>();
         // ArtistTopTracks has no index on recording_id, so scan it at most once per batch.
         const topTrackRecordingIds=new Set(
             db.prepare(`SELECT DISTINCT recording_id FROM ArtistTopTracks WHERE recording_id IN ${SQL_JSON_LIST}`)
@@ -146,7 +146,19 @@ export function reconcileRecordingRedirects(db:Database.Database, tracks:readonl
                 OR assignment.provider_track_match_id IN (SELECT id FROM ProviderTrackMatches WHERE recording_id=?)`).all(old.id,oldMbid,old.id) as {id:number}[]).map(row=>row.id);
             prepareAcquisitionPlanMutation(db,plans);
             const oldIdText=String(old.id);
-            const snapshot=parsedCommands.some(payload=>activeCommandMatchesRecording(payload,oldMbid,oldIdText));
+            const snapshot=activeCommands.some(cmd=>{
+                const mayMatch=cmd.payload.includes(oldMbid)
+                    || (cmd.payload.includes('"canonicalRecordingId"') && cmd.payload.includes(oldIdText));
+                if(!mayMatch) return false;
+                let parsed:unknown;
+                if(parsedCommandCache.has(cmd.id)){
+                    parsed=parsedCommandCache.get(cmd.id);
+                }else{
+                    parsed=JSON.parse(cmd.payload);
+                    parsedCommandCache.set(cmd.id,parsed);
+                }
+                return activeCommandMatchesRecording(parsed,oldMbid,oldIdText);
+            });
             if(snapshot) throw new CatalogRowInUseError(`Recording ${oldMbid} has an executing media snapshot`);
             // Standalone requests need their durable request key reconciled too.
             // Preserve them intact until that admission path is implemented.

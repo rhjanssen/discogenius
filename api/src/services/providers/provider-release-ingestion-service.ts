@@ -237,6 +237,7 @@ export interface PreparedReleaseIngest {
     acceptedTrackCount: number;
   } | null;
   precomputedMatches: Array<{ editionId: number; write: EditionMatchWrite | null }> | null;
+  preparedMatchFacts: string | null;
   preloadedEditions: Map<number, {
     targets: CanonicalTrack[];
     singleTitle: string | null;
@@ -550,8 +551,7 @@ export function prepareProviderReleaseWrites(
     : false;
 
   let matchFactsChanged = providerReleaseMatchFactsChanged(existingRelease, release) || releaseVariantsChanged;
-  const memberWritesToPersist: PreparedProviderMemberWrite[] = [];
-  const seenMemberKeys = new Set<string>();
+  const memberWritesByKey = new Map<string, PreparedProviderMemberWrite>();
   for (const member of members) {
     const itemKey = `${member.item.entityType}:${member.item.providerId}`;
     const storedItem = existingItemByKey.get(itemKey);
@@ -570,18 +570,36 @@ export function prepareProviderReleaseWrites(
     if (providerTrackMatchFactsChanged(storedItem, normalizedItem) || variantsChanged) {
       matchFactsChanged = true;
     }
-    if (!seenMemberKeys.has(itemKey) && (itemNeedsUpsert || creditsChanged || variantsChanged)) {
-      seenMemberKeys.add(itemKey);
-      memberWritesToPersist.push({
-        itemKey,
-        member: { ...member, item: normalizedItem },
-        existingItemId: storedItem?.id ?? null,
-        itemNeedsUpsert,
-        creditsChanged,
-        variantsChanged,
-      });
+    if (itemNeedsUpsert || creditsChanged || variantsChanged) {
+      const existing = memberWritesByKey.get(itemKey);
+      if (existing) {
+        memberWritesByKey.set(itemKey, {
+          itemKey,
+          member: {
+            ...existing.member,
+            ...member,
+            item: itemNeedsUpsert ? normalizedItem : existing.member.item,
+            credits: creditsChanged ? member.credits : existing.member.credits,
+            audioVariants: variantsChanged ? member.audioVariants : existing.member.audioVariants,
+          },
+          existingItemId: storedItem?.id ?? null,
+          itemNeedsUpsert: existing.itemNeedsUpsert || itemNeedsUpsert,
+          creditsChanged: existing.creditsChanged || creditsChanged,
+          variantsChanged: existing.variantsChanged || variantsChanged,
+        });
+      } else {
+        memberWritesByKey.set(itemKey, {
+          itemKey,
+          member: { ...member, item: normalizedItem },
+          existingItemId: storedItem?.id ?? null,
+          itemNeedsUpsert,
+          creditsChanged,
+          variantsChanged,
+        });
+      }
     }
   }
+  const memberWritesToPersist = [...memberWritesByKey.values()];
 
   let sameMemberSlots = false;
   let membersChanged = true;
@@ -979,6 +997,7 @@ export class ProviderReleaseIngestionService {
     let skipMatchCommit = false;
     let storedResult: PreparedReleaseIngest["storedResult"] = null;
     let precomputedMatches: PreparedReleaseIngest["precomputedMatches"] = null;
+    let preparedMatchFacts: string | null = null;
     const preloadedEditions = new Map<number, {
       targets: CanonicalTrack[];
       singleTitle: string | null;
@@ -1057,6 +1076,7 @@ export class ProviderReleaseIngestionService {
             decisionSource,
           }),
         }));
+        preparedMatchFacts = this.matchFacts(input.release.provider, input.release.providerId);
       } else {
         for (const editionId of targetEditionIds) {
           const singleTitle = audioMemberCount === 1 && decisionSource !== "manual"
@@ -1084,6 +1104,7 @@ export class ProviderReleaseIngestionService {
       skipMatchCommit,
       storedResult,
       precomputedMatches,
+      preparedMatchFacts,
       preloadedEditions,
     };
   }
@@ -1109,26 +1130,6 @@ export class ProviderReleaseIngestionService {
     const { input, decisionSource, writes } = prepared;
     let droppedEditions: MonitoredEditionRef[] = [];
     const result = this.db.transaction(() => {
-      if (prepared.precomputedMatches && !writes.membersChanged && writes.sameMemberSlots) {
-        droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
-        const matched = prepared.precomputedMatches
-          .filter((entry): entry is { editionId: number; write: EditionMatchWrite } => entry.write != null)
-          .map(({ editionId, write }) => {
-            this.matches.replaceReleaseMatch({
-              providerEditionItemId,
-              editionId,
-              decision: write.decision,
-              targetTrackIds: new Set(write.targetTrackIds),
-              sourceMemberIds: new Set(write.sourceMemberIds),
-              trackMatches: write.trackMatches,
-            });
-            return editionId;
-          });
-        return matched.includes(input.canonicalReleaseId)
-          ? this.storedMatch(providerEditionItemId, input.canonicalReleaseId)
-          : { providerEditionItemId, releaseMatchId: null, acceptedTrackCount: 0 };
-      }
-
       const memberInputs = input.members.map((member) => {
         const key = `${member.item.entityType}:${member.item.providerId}`;
         const memberItemId = memberItemIdsByKey.get(key);
@@ -1148,34 +1149,80 @@ export class ProviderReleaseIngestionService {
         };
       });
 
+      const currentSameMembers = this.hasMembers(
+        providerEditionItemId,
+        memberInputs.map((entry) => entry.input),
+      );
+      const factsUnchanged = prepared.precomputedMatches != null
+        && prepared.preparedMatchFacts != null
+        && this.matchFacts(input.release.provider, input.release.providerId) === prepared.preparedMatchFacts;
+
+      if (prepared.precomputedMatches && !writes.membersChanged && currentSameMembers && factsUnchanged) {
+        droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+        const matched = prepared.precomputedMatches
+          .filter((entry): entry is { editionId: number; write: EditionMatchWrite } => entry.write != null)
+          .map(({ editionId, write }) => {
+            this.matches.replaceReleaseMatch({
+              providerEditionItemId,
+              editionId,
+              decision: write.decision,
+              targetTrackIds: new Set(write.targetTrackIds),
+              sourceMemberIds: new Set(write.sourceMemberIds),
+              trackMatches: write.trackMatches,
+            });
+            return editionId;
+          });
+        return matched.includes(input.canonicalReleaseId)
+          ? this.storedMatch(providerEditionItemId, input.canonicalReleaseId)
+          : { providerEditionItemId, releaseMatchId: null, acceptedTrackCount: 0 };
+      }
+
+      const drifted = prepared.precomputedMatches != null && (!currentSameMembers || !factsUnchanged);
       let memberIds: number[];
-      if (writes.sameMemberSlots && !writes.membersChanged) {
+      if (currentSameMembers && !writes.membersChanged) {
         const byPosition = new Map((this.db.prepare(`
           SELECT id, medium_position, position
           FROM ProviderEditionMembers
           WHERE provider_edition_item_id = ?
         `).all(providerEditionItemId) as Array<{ id: number; medium_position: number; position: number }>)
           .map((row) => [`${row.medium_position}:${row.position}`, row.id] as const));
-        memberIds = memberInputs.map(({ input: row }) => byPosition.get(`${row.mediumPosition}:${row.position}`)!);
-        droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+        const resolvedIds = memberInputs.map(({ input: row }) => byPosition.get(`${row.mediumPosition}:${row.position}`));
+        if (resolvedIds.every((id): id is number => id != null)) {
+          memberIds = resolvedIds;
+          droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+        } else {
+          droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
+          memberIds = this.catalog.replaceReleaseMembers(
+            providerEditionItemId,
+            memberInputs.map((entry) => entry.input),
+          );
+        }
       } else {
-        if (!writes.sameMemberSlots) {
+        if (!currentSameMembers) {
           droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
         }
         memberIds = this.catalog.replaceReleaseMembers(
           providerEditionItemId,
           memberInputs.map((entry) => entry.input),
         );
-        if (writes.sameMemberSlots) {
+        if (currentSameMembers) {
           droppedEditions = this.invalidateDependentAcquisitionPlans(providerEditionItemId);
         }
       }
 
+      const targetEditionIds = drifted
+        ? (() => {
+          const currentUpc = (this.db.prepare("SELECT upc FROM ProviderItems WHERE id = ?").pluck().get(providerEditionItemId) as string | null) ?? null;
+          const upcNorm = normalizeBarcodeDigits(currentUpc);
+          const upcEditionIds = upcNorm ? this.findEditionIdsByBarcode(upcNorm) : [];
+          return upcEditionIds.length > 0 ? upcEditionIds : [input.canonicalReleaseId];
+        })()
+        : prepared.targetEditionIds;
       const audioSources: AudioSource[] = memberInputs
         .map(({ member }, index) => ({ member, memberId: memberIds[index] }))
         .filter(({ member }) => member.item.entityType === "track");
-      const matched = prepared.targetEditionIds.filter((editionId) => {
-        const preloaded = prepared.preloadedEditions.get(editionId);
+      const matched = targetEditionIds.filter((editionId) => {
+        const preloaded = drifted ? undefined : prepared.preloadedEditions.get(editionId);
         return this.matchAgainstEdition({
           providerEditionItemId,
           editionId,
