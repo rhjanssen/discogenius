@@ -107,7 +107,7 @@ export function CurationSettingsSection() {
                                 />
                             </SettingsCard>
                         </SettingsGroup>
-                        <SettingsGroup title="Special releases" description="A release with several of these labels is kept when one of them is on.">
+                        <SettingsGroup title="Special releases" description="A release with several of these labels is kept when one of them is on. Live, remixes and demos count for single songs too: with Live off, no compilation is kept for one live song.">
                             <SettingsCard>
                                 <SettingsChecks
                                     label="Special releases"

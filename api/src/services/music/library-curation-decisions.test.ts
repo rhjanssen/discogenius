@@ -89,7 +89,7 @@ function seedEdition(input: {
   }
 }
 
-function seedTrack(editionId: number, trackId: number, recordingId: number, title: string): void {
+function seedTrack(editionId: number, trackId: number, recordingId: number, title: string, position = 1): void {
   const edition = db.prepare("SELECT mbid FROM AlbumEditions WHERE id = ?").get(editionId) as { mbid: string };
   db.prepare(`
     INSERT INTO Recordings (id, mbid, title, length_ms) VALUES (?, ?, ?, 180000)
@@ -99,8 +99,8 @@ function seedTrack(editionId: number, trackId: number, recordingId: number, titl
     INSERT INTO Tracks (
       id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms,
       release_mbid, recording_mbid
-    ) VALUES (?, ?, ?, ?, 1, 1, ?, 180000, ?, ?)
-  `).run(trackId, `track-${trackId}`, editionId, recordingId, title, edition.mbid, `rec-${recordingId}`);
+    ) VALUES (?, ?, ?, ?, 1, ?, ?, 180000, ?, ?)
+  `).run(trackId, `track-${trackId}`, editionId, recordingId, position, title, edition.mbid, `rec-${recordingId}`);
 }
 
 function seedMatch(editionId: number, trackId: number, recordingId: number, matcherVersion: number): void {
@@ -127,9 +127,9 @@ function seedMatch(editionId: number, trackId: number, recordingId: number, matc
   `).run(itemId, `track-item-${trackId}`);
   db.prepare(`
     INSERT INTO ProviderEditionMembers (id, provider_edition_item_id, member_item_id, medium_position, position)
-    VALUES (?, ?, ?, 1, 1)
+    SELECT ?, ?, ?, medium_position, position FROM Tracks WHERE id = ?
     ON CONFLICT(id) DO NOTHING
-  `).run(itemId, releaseItemId, itemId);
+  `).run(itemId, releaseItemId, itemId, trackId);
   db.prepare(`
     INSERT INTO ProviderItemAudioVariants (id, provider_item_id, variant_key, quality_class, availability)
     VALUES (?, ?, 'lossless', 'lossless', 'available')
@@ -394,4 +394,77 @@ test("the recording a shared provider track delivers is found through its track 
   db.prepare("UPDATE Recordings SET length_ms = 370000 WHERE id = 801").run();
   const delivered = loadDeliveredRecordings(db, [new Map([[801, 100511]]), new Map([[802, 100511]])]);
   assert.equal(delivered.get(100511), 801);
+});
+
+test("where a recording is found decides whether a few seconds make it another song", () => {
+  reset();
+  const artistMbid = "33333333-3333-4333-8333-333333333333";
+  const artistId = seedArtist(artistMbid, "Cliff Richard");
+  const albums = [
+    { title: "Cliff", secondary: "[]", length: 120000 },
+    { title: "20 Original Greats", secondary: '["Compilation"]', length: 124000 },
+    { title: "The Lost Sessions", secondary: '["Compilation"]', length: 124100 },
+    { title: "The Final Reunion", secondary: '["Live"]', length: 124200 },
+  ];
+  albums.forEach(({ title, secondary, length }, index) => {
+    const id = 7001 + index;
+    seedAlbum({ id, mbid: `rg-${id}`, artistId, artistMbid, title, secondary });
+    seedEdition({ id, mbid: `rel-${id}`, albumId: id, albumMbid: `rg-${id}`, artistMbid, title });
+    seedTrack(id, id, id, "Mean Streak");
+    db.prepare("UPDATE Recordings SET length_ms = ? WHERE id = ?").run(length, id);
+    db.prepare("UPDATE Tracks SET length_ms = ? WHERE id = ?").run(length, id);
+  });
+  const unitsWith = (other: number) => loadCoverageUnitsForRecordings(db, [7001, other]).unitByRecording;
+  assert.equal(unitsWith(7002).get(7002), 7001);
+  assert.equal(unitsWith(7003).get(7003), 7003);
+  assert.equal(unitsWith(7004).get(7004), 7004);
+});
+
+test("a compilation or single is not kept for a live song when live is off", () => {
+  updateConfig("filtering", { include_live: true });
+  const artistMbid = "artist-live";
+  const artistId = seedArtist(artistMbid, "Live");
+  const seed = (id: number, title: string, songs: Array<[number, string]>, secondary?: string) => {
+    seedAlbum({ id, mbid: `rg-${id}`, artistId, artistMbid, title, secondary });
+    seedEdition({ id, mbid: `rel-${id}`, albumId: id, albumMbid: `rg-${id}`, artistMbid, title });
+    songs.forEach(([recordingId, song], index) => {
+      const trackId = id * 10 + index;
+      seedTrack(id, trackId, recordingId, song, index + 1);
+      seedMatch(id, trackId, recordingId, PROVIDER_TRACK_MATCHER_VERSION);
+    });
+  };
+  seed(8001, "Album", [[8101, "Song"]]);
+  seed(8002, "Best Of", [[8101, "Song"], [8102, "Song (live)"]], '["Compilation"]');
+  seed(8003, "Rarities", [[8101, "Song"], [8103, "Another"]], '["Compilation"]');
+
+  curate();
+  assert.deepEqual(monitoredEditions(), [8001, 8002, 8003]);
+
+  updateConfig("filtering", { include_live: false });
+  curate();
+  updateConfig("filtering", { include_live: true });
+  assert.deepEqual(monitoredEditions(), [8001, 8003]);
+});
+
+test("two artists on an album share the edition that has everything", () => {
+  const [tony, gaga] = ["artist-tony", "artist-gaga"].map((mbid) => ({ mbid, id: seedArtist(mbid, mbid) }));
+  const songs = { cheek: [8501, "Cheek to Cheek"], bang: [8502, "Bang Bang"] } as const;
+  const seed = (editionId: number, albumId: number, title: string, on: ReadonlyArray<readonly [number, string]>, artists: ReadonlyArray<{ id: number }>) => {
+    seedEdition({ id: editionId, mbid: `rel-${editionId}`, albumId, albumMbid: `rg-${albumId}`, artistMbid: tony.mbid, title });
+    on.forEach(([recordingId, song], index) => {
+      seedTrack(editionId, editionId * 10 + index, recordingId, song, index + 1);
+      seedMatch(editionId, editionId * 10 + index, recordingId, PROVIDER_TRACK_MATCHER_VERSION);
+    });
+    artists.forEach(({ id }, ordinal) => db.prepare(
+      "INSERT INTO ReleaseArtistCredits (edition_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, ?, 'x', '')",
+    ).run(editionId, id, ordinal));
+  };
+  seedAlbum({ id: 8401, mbid: "rg-8401", artistId: tony.id, artistMbid: tony.mbid, title: "Cheek to Cheek" });
+  seedAlbum({ id: 8402, mbid: "rg-8402", artistId: tony.id, artistMbid: tony.mbid, title: "Duets" });
+  seed(8411, 8401, "Cheek to Cheek", [songs.cheek], [tony, gaga]);
+  seed(8412, 8401, "チーク・トゥ・チーク", [songs.cheek, songs.bang], [tony, gaga]);
+  seed(8421, 8402, "Duets", [songs.bang, [8503, "Body and Soul"]], [tony]);
+
+  curate();
+  assert.deepEqual(monitoredEditions(), [8412, 8421]);
 });

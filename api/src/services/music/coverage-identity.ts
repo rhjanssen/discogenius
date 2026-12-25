@@ -66,6 +66,10 @@ export interface CoverageRecording {
   editionIds?: readonly number[];
   /** Albums it is on. A single is left out: its editions differ by their edits. */
   albumIds?: readonly number[];
+  /** Album, disc and track number together, for the same albums. */
+  albumPlaces?: readonly string[];
+  /** The first of these that applies to one of its albums, EPs and singles. */
+  foundOn?: "own release" | "live album" | "compilation";
 }
 
 /** Strongest first. Ordering is what makes admission deterministic. */
@@ -102,11 +106,21 @@ export interface CoverageOptions {
   unsureIsDifferent?: boolean;
 }
 
+/** A kind of version somebody can leave out of the library. */
+export type VersionKind = "live" | "demo" | "remix";
+const VERSION_KINDS: Record<VersionKind, readonly string[]> = {
+  live: ["live", "unplugged"],
+  demo: ["demo"],
+  remix: ["remix", "rmx"],
+};
+
 export interface CoverageUnitResolution {
   /** Recording id → stable unit id (the lowest recording id in its class). */
   unitByRecording: Map<number, number>;
   /** Edges refused, with why — this is the explanation surface. */
   rejections: CoverageRejection[];
+  /** Units of which every recording is such a version. */
+  unitsOfKind: Record<VersionKind, ReadonlySet<number>>;
 }
 
 /**
@@ -208,7 +222,8 @@ function normalizeText(value: string): string {
       `${head}${"#".repeat(mask.length)}`)
     .replace(/[^a-z0-9#]+/g, " ")
     .trim()
-    .replace(/\s+/g, " ");
+    .replace(/\s+/g, " ")
+    .replace(/\brock ?(?:and|n) ?roll\b/g, "rock and roll");
 }
 
 /** A masked token matches its unmasked spelling: same length, visible letters agree. */
@@ -300,12 +315,9 @@ export function classifyRecordingVersion(
   disambiguation?: string | null,
 ): RecordingVersion {
   const { base, segments } = splitVersionSegments(title, disambiguation);
-  const qualifiers = new Set<string>();
-  // A marker written without brackets ("Pompeii live from Studio Brussel")
-  // still counts; the base keeps the words so titles stay distinguishable.
-  for (const segment of [...segments, base]) {
-    for (const qualifier of qualifiersIn(segment)) qualifiers.add(qualifier);
-  }
+  const qualifiers = new Set(segments.flatMap(qualifiersIn));
+  // "Pompeii live from Studio Brussel" says it without brackets. "Who Wants to Live Forever" and "Cover Me" say nothing.
+  if (/ live (?:at|from|version)(?= )/.test(` ${base} `)) qualifiers.add("live");
   return { baseTitle: base, qualifiers };
 }
 
@@ -316,6 +328,11 @@ const OTHER_PERFORMANCES = new Set([
 
 export function namesOtherPerformance(title: string): boolean {
   return [...classifyRecordingVersion(title).qualifiers].some((qualifier) => OTHER_PERFORMANCES.has(qualifier));
+}
+
+/** "Live in the 50's", "The Lost Sessions". */
+export function albumNamesOtherPerformance(title: string): boolean {
+  return qualifiersIn(normalizeText(title)).some((qualifier) => OTHER_PERFORMANCES.has(qualifier));
 }
 
 /**
@@ -618,6 +635,10 @@ function lengthGap(left: CoverageRecording, right: CoverageRecording): number {
 
 /** How far a pressing's fades, gaps and speed move one album track: Dire Straits' "Single-Handed Sailor" runs 4:12 or 4:43. */
 const ALBUM_TWIN_LENGTH_RATIO = 0.12;
+/** The same for one place on the album: "Settle Down My Boy" is track 3 of Men at Work's "Cargo", 3:30 or 4:10. */
+const SAME_PLACE_LENGTH_RATIO = 0.25;
+/** The same for a hit on one collection after another: Cliff Richard's "Mean Streak" of 1959 runs 1:57 to 2:03. */
+const COLLECTED_SONG_LENGTH_RATIO = 0.05;
 /** Two editions of an album that agree on the track title and the length have one song there, whatever its recordings are called. */
 const SAME_TRACK_LENGTH_MS = 2000;
 
@@ -626,10 +647,18 @@ function shareTrackTitle(left: RecordingFacts, right: RecordingFacts): boolean {
     && lengthGap(left.recording, right.recording) <= SAME_TRACK_LENGTH_MS;
 }
 
+/** "Wild Ones" and "The Wild Ones", "Mrs. Henry" and "Please Mrs. Henry". */
+function oneTitleHoldsOther(left: RecordingFacts, right: RecordingFacts): boolean {
+  const [ours, theirs] = [` ${left.baseTitle} `, ` ${right.baseTitle} `];
+  return ours.includes(theirs) || theirs.includes(ours);
+}
+
 function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const a = left.recording;
   const b = right.recording;
-  const sameTrack = shareTrackTitle(left, right);
+  const samePlace = !left.unsureIsDifferent && b.albumPlaces?.some((place) => a.albumPlaces?.includes(place)) === true;
+  const sameTrack = shareTrackTitle(left, right)
+    || (samePlace && lengthGap(a, b) <= SAME_TRACK_LENGTH_MS && oneTitleHoldsOther(left, right));
   if (statementsConflict(left, right)) return false;
   if (!sameTrack && (otherArtist(left, right) || !titlesMatch(left.baseTitle, right.baseTitle))) return false;
   const albums = new Set(a.albumIds);
@@ -639,7 +668,7 @@ function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const gap = lengthGap(a, b);
   const lengths = [...candidateLengths(a), ...candidateLengths(b)];
   if (left.versionKey === right.versionKey) {
-    return (gap === Number.POSITIVE_INFINITY && !left.unsureIsDifferent) || gap <= ALBUM_TWIN_LENGTH_RATIO * Math.max(...lengths);
+    return (gap === Number.POSITIVE_INFINITY && !left.unsureIsDifferent) || gap <= (samePlace ? SAME_PLACE_LENGTH_RATIO : ALBUM_TWIN_LENGTH_RATIO) * Math.max(...lengths);
   }
   // One edition of a live album writes "(live)" after every title, the next does not. Santana's "Whatever Happens
   // (Sentient version)" is the track "Whatever Happens" on every edition of Sentient.
@@ -648,25 +677,33 @@ function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const onlyOccasion = [...ours, ...theirs]
     .every((marker) => (ours.has(marker) && theirs.has(marker)) || OCCASION_QUALIFIERS.has(marker)
       || (sameTrack && marker === "version"));
-  return onlyOccasion && gap < 1000;
+  // What is on a studio album and does not say it is live is the studio version, however long the concert took.
+  const isStudio = (facts: RecordingFacts, own: Set<string>, other: Set<string>) => facts.recording.foundOn === "own release"
+    && [...other].some((marker) => OCCASION_QUALIFIERS.has(marker) && !own.has(marker));
+  return onlyOccasion && gap < 1000 && !isStudio(left, ours, theirs) && !isStudio(right, theirs, ours);
 }
 
 /** Pairs that are one song on an album, closest in length first. */
 function albumTwins(facts: readonly RecordingFacts[]): Array<{ left: number; right: number; gapMs: number }> {
-  const byAlbumTitle = new Map<string, RecordingFacts[]>();
+  const byAlbumSong = new Map<string, RecordingFacts[]>();
   for (const fact of facts) {
     const titles = new Set([fact.baseTitle, ...fact.trackTitles].filter(Boolean).map(titleBucketKey));
     for (const album of fact.recording.albumIds ?? []) {
       for (const title of titles) {
         const key = `${album} ${title}`;
-        const list = byAlbumTitle.get(key);
+        const list = byAlbumSong.get(key);
         if (list) list.push(fact);
-        else byAlbumTitle.set(key, [fact]);
+        else byAlbumSong.set(key, [fact]);
       }
+    }
+    for (const place of fact.recording.albumPlaces ?? []) {
+      const list = byAlbumSong.get(place);
+      if (list) list.push(fact);
+      else byAlbumSong.set(place, [fact]);
     }
   }
   const twins: Array<{ left: number; right: number; gapMs: number }> = [];
-  for (const list of byAlbumTitle.values()) {
+  for (const list of byAlbumSong.values()) {
     for (let i = 0; i < list.length; i += 1) {
       for (let j = i + 1; j < list.length; j += 1) {
         if (!sameSongOnAlbum(list[i], list[j])) continue;
@@ -900,6 +937,37 @@ export function resolveCoverageUnits(
     merge(Math.min(own, root), Math.max(own, root));
   };
 
+  // MusicBrainz has a recording for nearly every collection a hit was put on. One that says nothing about its version
+  // is the song of the artist's own release or, without one, of the recording that most collections have.
+  const mergeCollectedSongs = (): void => {
+    const units = [...componentMembers].map(([root, ids]) => {
+      const members = ids.map((id) => factsById.get(id)!);
+      const lengths = members.flatMap((member) => candidateLengths(member.recording));
+      const found = new Set(ids.map((id) => byId.get(id)!.foundOn));
+      const own = found.has("own release");
+      const isPlain = lengths.length > 0 && members.every((member) => member.versionKey === "" && member.baseTitle
+        && (own || member.occasions.every(({ dates, shows, words }) => dates.length + shows.length + words.size === 0)));
+      return { root, size: ids.length, lengths, isPlain, own, collected: found.size === 1 && found.has("compilation") };
+    }).filter((unit) => unit.isPlain && (unit.own || unit.collected));
+    units.sort((a, b) => Number(b.own) - Number(a.own) || b.size - a.size || a.root - b.root);
+    const songs = new Map<number, readonly number[]>();
+    for (const { root, lengths, own } of units) {
+      const gapTo = (others: readonly number[]) => Math.min(...lengths.flatMap((a) => others.map((b) => Math.abs(a - b) / Math.max(a, b))));
+      const [song] = own ? [] : namesakes(root)
+        .filter((other) => songs.has(other.root))
+        .map((other) => ({ root: other.root, gap: gapTo(songs.get(other.root)!) }))
+        .filter(({ gap }) => gap <= COLLECTED_SONG_LENGTH_RATIO)
+        .sort((a, b) => a.gap - b.gap || a.root - b.root);
+      if (!song) {
+        songs.set(root, lengths);
+        continue;
+      }
+      const songLengths = songs.get(song.root)!;
+      mergeInto(root, song.root);
+      songs.set(find(root), songLengths);
+    }
+  };
+
   // Nothing contradicts that a recording without a length is the only other one of that name.
   // Two without a length stay apart: neither says anything about the other.
   for (const [id, facts] of factsById) {
@@ -924,7 +992,12 @@ export function resolveCoverageUnits(
     }
   }
 
+  if (!options.unsureIsDifferent) mergeCollectedSongs();
+
   const unitByRecording = new Map<number, number>();
   for (const id of byId.keys()) unitByRecording.set(id, find(id));
-  return { unitByRecording, rejections };
+  const unitsOf = (kind: VersionKind): Set<number> => new Set([...componentMembers]
+    .filter(([, ids]) => ids.every((id) => factsById.get(id)!.versionKey.split(",").some((qualifier) => VERSION_KINDS[kind].includes(qualifier))))
+    .map(([root]) => root));
+  return { unitByRecording, rejections, unitsOfKind: { live: unitsOf("live"), demo: unitsOf("demo"), remix: unitsOf("remix") } };
 }

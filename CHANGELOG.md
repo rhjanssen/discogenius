@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.46.0] - 2026-12-25
+
+### Changed
+
+- Curation counts songs instead of releases. A song that is missing now comes from the release that repeats the fewest songs
+  you already have, where it used to be the choice with the fewest releases: a box of a hundred songs won from two small
+  albums. "As few albums as possible" still counts releases.
+- "Live", "Remixes" and "Demos" under Settings > Filters now also count for single songs. With Live off, a compilation or a
+  single is no longer kept for the one live song on it, and an edition without a bonus concert is preferred.
+
+### Fixed
+
+- MusicBrainz has a recording of its own for nearly every compilation a hit was put on. One that says nothing about its
+  version and has almost the same length is now the song of the artist's own release, so it is no reason to keep that
+  compilation.
+- One place on two editions of an album is one song, also when MusicBrainz has a wrong length or spells the title in another
+  way. Both editions were kept for it.
+- A song with "live", "cover" or "mix" in its name, such as "Who Wants to Live Forever" or "Cover Me", was taken for such a
+  version. Its concert version then counted as the same song when the two are as long.
+- A live version of exactly the length of the studio version counted as that studio version when some edition of the album has
+  it as a bonus, so it could be left out.
+- An extra edition of an album went on being kept for bonus songs that a chosen compilation has as well.
+- Two artists on one album could each keep an edition of it, while one of the two had everything.
+
 ## [2.45.2] - 2026-12-25
 
 ### Changed
