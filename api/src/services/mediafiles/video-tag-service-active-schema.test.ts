@@ -120,3 +120,33 @@ test("MKV music video tags are ffprobe-visible and a second retag skips", {
   assert.equal(formatTags.PROVIDER, undefined);
   assert.deepEqual(await VideoTagService.apply([file.id]), { retagged: 0, skipped: 1, missing: 0, errors: [] });
 });
+
+test("video tagging prefers canonical RecordingArtistCredits over stale Recordings.credits JSON", {
+  skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+}, async () => {
+  const mediaPath = path.join(tempDir, "canonical-credit-video.mp4");
+  const generated = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=10",
+    "-f", "lavfi", "-i", "sine=frequency=440", "-t", "0.2", "-c:v", "libx264", "-c:a", "aac", mediaPath],
+    { windowsHide: true, encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+
+  const main = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('vid-cred-main', 'Afrojack') RETURNING id").get() as { id: number };
+  const guest = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('vid-cred-guest', 'Bastille') RETURNING id").get() as { id: number };
+  const recording = db.prepare(`INSERT INTO Recordings (mbid, title, is_video, artist_metadata_id, credits)
+    VALUES ('video-canonical-credit', 'Canonical Video', 1, ?, ?) RETURNING id`)
+    .get(main.id, JSON.stringify([{ id: "wrong-id", name: "Wrong Provider", join_phrase: "" }])) as { id: number };
+  db.prepare(`INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase)
+    VALUES (?, ?, 0, 'AFROJACK', ' feat. '), (?, ?, 1, 'Bastille', '')`)
+    .run(recording.id, main.id, recording.id, guest.id);
+  const file = db.prepare(`INSERT INTO TrackFiles (artist_metadata_id, recording_id,
+    file_path, relative_path, library_root, filename, extension, file_type)
+    VALUES (?, ?, ?, 'canonical-credit-video.mp4', ?, 'canonical-credit-video.mp4', 'mp4', 'video') RETURNING id`)
+    .get(main.id, recording.id, mediaPath, tempDir) as { id: number };
+
+  assert.deepEqual(await VideoTagService.apply([file.id]), { retagged: 1, skipped: 0, missing: 0, errors: [] });
+  const { parseFile } = await import("music-metadata");
+  const tags = await parseFile(mediaPath);
+  assert.equal(tags.common.artist, "AFROJACK feat. Bastille");
+  assert.deepEqual(tags.common.artists, ["Afrojack", "Bastille"]);
+  assert.deepEqual(tags.common.musicbrainz_artistid, ["vid-cred-main", "vid-cred-guest"]);
+});

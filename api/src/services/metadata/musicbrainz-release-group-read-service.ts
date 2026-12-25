@@ -576,23 +576,6 @@ function applyAlbumDownloadStats(album: AlbumContract): AlbumContract {
  * Parse the structured `Recordings.credits` column (`[{id, name, join_phrase}]`)
  * into the artist-credit shape the album page uses.
  */
-function parseRecordingArtistCredits(creditsStr: string | null | undefined): Array<{ id: string; name: string; join_phrase: string }> | null {
-    if (!creditsStr) return null;
-    try {
-        const parsed = JSON.parse(creditsStr);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map((c: any) => ({
-                id: c.id || c.artist?.id || c.artistId || "",
-                name: c.name || c.artist?.name || "",
-                join_phrase: c.join_phrase || "",
-            })).filter((c) => c.name);
-        }
-    } catch {
-        // Ignore malformed credits and fall back to the primary artist.
-    }
-    return null;
-}
-
 function getReleaseTrackContracts(
     releaseMbid: string,
     releaseGroupMbid: string,
@@ -603,6 +586,8 @@ function getReleaseTrackContracts(
 ): AlbumTrackContract[] {
     const rows = db.prepare(`
       SELECT
+        t.id AS track_row_id,
+        COALESCE(t.recording_id, r.id) AS recording_row_id,
         t.mbid,
         t.recording_mbid,
         t.release_mbid,
@@ -620,11 +605,17 @@ function getReleaseTrackContracts(
       ORDER BY t.medium_position ASC, t.position ASC
     `).all(releaseMbid) as any[];
 
-    return rows.map((track) => {
-        const parsedCredits = parseRecordingArtistCredits(track.recording_credits);
-        const artist_credits = parsedCredits && parsedCredits.length > 0
-            ? parsedCredits
-            : [{ id: artistMbid, name: artistName, join_phrase: "" }];
+    const resolvedCredits = MusicBrainzArtistCreditService.resolveTrackArtistCredits(
+        rows.map((track) => ({
+            trackRowId: Number(track.track_row_id),
+            recordingRowId: track.recording_row_id == null ? null : Number(track.recording_row_id),
+            recordingCredits: track.recording_credits,
+            fallbackArtist: { id: artistMbid, name: artistName },
+        })),
+    );
+
+    return rows.map((track, index) => {
+        const artist_credits = resolvedCredits[index];
 
         return {
             id: String(track.mbid),

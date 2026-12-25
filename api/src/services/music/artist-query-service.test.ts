@@ -793,3 +793,39 @@ test("an artist's wide photo is the catalog's original, and only when there is o
   assert.equal(openMediaCoverProxyToken(String(url).split("/")[2]), photo);
   assert.equal(artistQueryModule.ArtistQueryService.getArtistById(portraitOnly)?.cover_image_url, null);
 });
+
+test("artist page top tracks read canonical RecordingArtistCredits over stale Recordings.credits JSON", async () => {
+  const { artistId, artistMetadataId } = seedCanonicalArtistPage();
+  const { db } = dbModule;
+  const guest = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-guest-1', 'Guest Artist') RETURNING id").get() as { id: number };
+  const releaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = 'release-group-mbid-1'").get() as { id: number };
+  db.prepare("UPDATE Albums SET artist_metadata_id = ? WHERE id = ?").run(artistMetadataId, releaseGroup.id);
+  db.prepare("UPDATE AlbumEditions SET release_group_id = ?, artist_metadata_id = ? WHERE id = 201").run(releaseGroup.id, artistMetadataId);
+
+  const rec = db.prepare(`
+    INSERT INTO Recordings (mbid, artist_mbid, artist_metadata_id, title, length_ms, popularity, credits)
+    VALUES ('rec-top-credit', 'artist-mbid-1', ?, 'Top Credit Track', 200000, 90, ?)
+    RETURNING id
+  `).get(artistMetadataId, JSON.stringify([{ id: "stale-id", name: "Stale Provider Artist", join_phrase: "" }])) as { id: number };
+  db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, album_edition_id, recording_mbid, recording_id, medium_position, position, title, length_ms)
+    VALUES ('trk-top-credit', 'release-mbid-1', 201, 'rec-top-credit', ?, 1, 2, 'Top Credit Track', 200000)
+  `).run(rec.id);
+  db.prepare(`
+    INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase)
+    VALUES (?, ?, 0, 'Canonical Artist', ' feat. '), (?, ?, 1, 'Guest Artist', '')
+  `).run(rec.id, artistMetadataId, rec.id, guest.id);
+
+  const page = await readArtistPage(artistId, {
+    includeTracks: true,
+    includeReleaseGroups: false,
+    includeVideos: false,
+    includeStatistics: false,
+  });
+  const topTrackModule = page?.rows?.flatMap((row: any) => row.modules ?? []).find((mod: any) => mod.type === "TRACK_LIST");
+  const track = topTrackModule?.items?.find((item: any) => item.id === "trk-top-credit");
+  assert.deepEqual(track?.artist_credits, [
+    { id: "artist-mbid-1", name: "Canonical Artist", join_phrase: " feat. " },
+    { id: "artist-guest-1", name: "Guest Artist", join_phrase: "" },
+  ]);
+});

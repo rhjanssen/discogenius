@@ -308,3 +308,83 @@ test("a second credit sync writes only what changed and leaves an edition's own 
     catalogProviderRegistry.getActive = originalGetActive;
   }
 });
+
+test("resolveTrackArtistCredits prefers TrackArtistCredits, then RecordingArtistCredits, then legacy JSON, then fallback", () => {
+  const { db } = dbModule;
+  const { MusicBrainzArtistCreditService } = creditServiceModule;
+
+  const insertArtist = db.prepare("INSERT INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, ?, ?) RETURNING id");
+  const owner = insertArtist.get("res-owner-mbid", "Bastille", "Bastille") as { id: number };
+  const guest = insertArtist.get("res-guest-mbid", "Afrojack", "Afrojack") as { id: number };
+  const wrong = insertArtist.get("res-wrong-mbid", "Wrong Provider", "Wrong Provider") as { id: number };
+
+  db.prepare(`
+    INSERT INTO Albums (mbid, artist_mbid, artist_metadata_id, title, primary_type)
+    VALUES ('res-rg', 'res-owner-mbid', ?, 'Res Album', 'Album')
+  `).run(owner.id);
+  const rg = db.prepare("SELECT id FROM Albums WHERE mbid = 'res-rg'").get() as { id: number };
+  db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_mbid, release_group_id, artist_mbid, artist_metadata_id, title)
+    VALUES ('res-rel', 'res-rg', ?, 'res-owner-mbid', ?, 'Res Album')
+  `).run(rg.id, owner.id);
+  const rel = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'res-rel'").get() as { id: number };
+
+  let nextPosition = 1;
+  const makeTrack = (suffix: string, creditsJson: string | null) => {
+    const rec = db.prepare(`
+      INSERT INTO Recordings (mbid, artist_mbid, artist_metadata_id, title, credits)
+      VALUES (?, 'res-owner-mbid', ?, ?, ?) RETURNING id
+    `).get(`res-rec-${suffix}`, owner.id, `Track ${suffix}`, creditsJson) as { id: number };
+    const trk = db.prepare(`
+      INSERT INTO Tracks (mbid, release_mbid, album_edition_id, recording_mbid, recording_id, medium_position, position, title)
+      VALUES (?, 'res-rel', ?, ?, ?, 1, ?, ?) RETURNING id
+    `).get(`res-trk-${suffix}`, rel.id, `res-rec-${suffix}`, rec.id, nextPosition++, `Track ${suffix}`) as { id: number };
+    return { trackId: trk.id, recordingId: rec.id };
+  };
+
+  const staleJson = JSON.stringify([{ id: wrong.id, name: "Wrong Provider", join_phrase: " feat. " }, { id: "stale-2", name: "Ghost", join_phrase: "" }]);
+  const soloWithStaleJson = makeTrack("solo", staleJson);
+  db.prepare("INSERT INTO TrackArtistCredits (track_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'Bastille', '')")
+    .run(soloWithStaleJson.trackId, owner.id);
+  db.prepare("INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'Wrong Provider', '')")
+    .run(soloWithStaleJson.recordingId, wrong.id);
+
+  const recOnlyWithStaleJson = makeTrack("rec-only", staleJson);
+  db.prepare(`
+    INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase)
+    VALUES (?, ?, 0, 'Bastille', ' feat. '), (?, ?, 1, 'AFROJACK', '')
+  `).run(recOnlyWithStaleJson.recordingId, owner.id, recOnlyWithStaleJson.recordingId, guest.id);
+
+  const jsonOnly = makeTrack("json-only", JSON.stringify([
+    { id: "legacy-1", name: "Legacy Main", join_phrase: " & " },
+    { artist: { id: "legacy-2", name: "Legacy Guest" }, joinphrase: "" },
+  ]));
+  const fallbackOnly = makeTrack("fallback", "{bad json");
+
+  const resolved = MusicBrainzArtistCreditService.resolveTrackArtistCredits([
+    { trackRowId: soloWithStaleJson.trackId, recordingRowId: soloWithStaleJson.recordingId, recordingCredits: staleJson, fallbackArtist: { id: "res-owner-mbid", name: "Bastille" } },
+    { trackRowId: recOnlyWithStaleJson.trackId, recordingRowId: recOnlyWithStaleJson.recordingId, recordingCredits: staleJson, fallbackArtist: { id: "res-owner-mbid", name: "Bastille" } },
+    { trackRowId: jsonOnly.trackId, recordingRowId: jsonOnly.recordingId, recordingCredits: JSON.stringify([{ id: "legacy-1", name: "Legacy Main", join_phrase: " & " }, { artist: { id: "legacy-2", name: "Legacy Guest" }, joinphrase: "" }]), fallbackArtist: { id: "res-owner-mbid", name: "Bastille" } },
+    { trackRowId: fallbackOnly.trackId, recordingRowId: fallbackOnly.recordingId, recordingCredits: "{bad json", fallbackArtist: { id: "res-owner-mbid", name: "Bastille" } },
+  ]);
+
+  assert.deepEqual(resolved, [
+    [{ id: "res-owner-mbid", name: "Bastille", join_phrase: "" }],
+    [
+      { id: "res-owner-mbid", name: "Bastille", join_phrase: " feat. " },
+      { id: "res-guest-mbid", name: "AFROJACK", join_phrase: "" },
+    ],
+    [
+      { id: "legacy-1", name: "Legacy Main", join_phrase: " & " },
+      { id: "legacy-2", name: "Legacy Guest", join_phrase: "" },
+    ],
+    [{ id: "res-owner-mbid", name: "Bastille", join_phrase: "" }],
+  ]);
+
+  // Verify chunking across > 500 IDs still finds both first and last tracks.
+  const manyIds = Array.from({ length: 505 }, (_, i) => i + 1_000_000);
+  manyIds[0] = soloWithStaleJson.trackId;
+  manyIds[504] = soloWithStaleJson.trackId;
+  const map = MusicBrainzArtistCreditService.getTrackArtistCreditsMap(manyIds);
+  assert.equal(map.get(soloWithStaleJson.trackId)?.[0]?.artistMbid, "res-owner-mbid");
+});

@@ -34,6 +34,114 @@ export type CanonicalAlbumArtist = {
   coverImageUrl: string | null;
 };
 
+export type CanonicalArtistCreditPart = {
+  artistMbid: string;
+  artistName: string;
+  artistSortName: string | null;
+  creditedName: string;
+  joinPhrase: string;
+};
+
+export type ArtistCreditEntry = {
+  id: string;
+  name: string;
+  join_phrase: string;
+};
+
+const CREDIT_BATCH_SIZE = 500;
+
+export function toArtistCreditEntries(parts: ReadonlyArray<CanonicalArtistCreditPart>): ArtistCreditEntry[] {
+  return parts
+    .map((part) => ({
+      id: part.artistMbid,
+      name: part.creditedName.trim() || part.artistName.trim(),
+      join_phrase: part.joinPhrase,
+    }))
+    .filter((entry) => entry.name.length > 0);
+}
+
+/** Fallback parser for legacy `Recordings.credits` JSON before canonical credit rows exist. */
+export function parseFallbackArtistCredits(raw: string | null | undefined): ArtistCreditEntry[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    const credits = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.["artist-credit"])
+        ? parsed["artist-credit"]
+        : Array.isArray(parsed?.artistCredits)
+          ? parsed.artistCredits
+          : Array.isArray(parsed?.artist_credits)
+            ? parsed.artist_credits
+            : [];
+    return credits
+      .filter((credit: unknown): credit is Record<string, any> => Boolean(credit && typeof credit === "object"))
+      .map((credit: Record<string, any>) => ({
+        id: String(credit.id || credit.artist?.id || credit.artistId || "").trim(),
+        name: String(credit.name || credit.artist?.name || "").trim(),
+        join_phrase: String(credit.join_phrase ?? credit.joinPhrase ?? credit.joinphrase ?? ""),
+      }))
+      .filter((credit: ArtistCreditEntry) => credit.name.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function readCanonicalCreditsByOwnerIds(
+  table: "TrackArtistCredits" | "RecordingArtistCredits",
+  ownerColumn: "track_id" | "recording_id",
+  ownerIds: ReadonlyArray<number | null | undefined>,
+): Map<number, CanonicalArtistCreditPart[]> {
+  const uniqueIds = Array.from(new Set(
+    ownerIds.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0),
+  ));
+  const result = new Map<number, CanonicalArtistCreditPart[]>();
+  if (uniqueIds.length === 0) return result;
+
+  for (let offset = 0; offset < uniqueIds.length; offset += CREDIT_BATCH_SIZE) {
+    const chunk = uniqueIds.slice(offset, offset + CREDIT_BATCH_SIZE);
+    const marks = chunk.map(() => "?").join(", ");
+    const rows = db.prepare(`
+      SELECT
+        credit.${ownerColumn} AS owner_id,
+        COALESCE(artist.mbid, '') AS artist_mbid,
+        COALESCE(artist.name, '') AS artist_name,
+        artist.sort_name AS artist_sort_name,
+        credit.credited_name,
+        credit.join_phrase
+      FROM ${table} credit
+      JOIN ArtistMetadata artist ON artist.id = credit.artist_id
+      WHERE credit.${ownerColumn} IN (${marks})
+      ORDER BY credit.${ownerColumn} ASC, credit.ordinal ASC
+    `).all(...chunk) as Array<{
+      owner_id: number;
+      artist_mbid: string;
+      artist_name: string;
+      artist_sort_name: string | null;
+      credited_name: string;
+      join_phrase: string;
+    }>;
+
+    for (const row of rows) {
+      const part: CanonicalArtistCreditPart = {
+        artistMbid: row.artist_mbid,
+        artistName: row.artist_name,
+        artistSortName: row.artist_sort_name,
+        creditedName: row.credited_name,
+        joinPhrase: row.join_phrase,
+      };
+      const existing = result.get(row.owner_id);
+      if (existing) {
+        existing.push(part);
+      } else {
+        result.set(row.owner_id, [part]);
+      }
+    }
+  }
+
+  return result;
+}
+
 type MusicBrainzArtistCredit = {
   artistId: string;
   /** Credited-as name (credit tables only). */
@@ -480,6 +588,63 @@ export class MusicBrainzArtistCreditService {
       artists: seenArtists.size,
       artistMbids: Array.from(seenArtists),
     };
+  }
+
+  static getTrackArtistCreditsMap(trackIds: ReadonlyArray<number | null | undefined>): Map<number, CanonicalArtistCreditPart[]> {
+    return readCanonicalCreditsByOwnerIds("TrackArtistCredits", "track_id", trackIds);
+  }
+
+  static getRecordingArtistCreditsMap(recordingIds: ReadonlyArray<number | null | undefined>): Map<number, CanonicalArtistCreditPart[]> {
+    return readCanonicalCreditsByOwnerIds("RecordingArtistCredits", "recording_id", recordingIds);
+  }
+
+  /**
+   * Resolve track credits in batch: TrackArtistCredits, then RecordingArtistCredits
+   * only for rows missing track credits, then legacy Recordings.credits JSON,
+   * then the caller's album-artist fallback.
+   */
+  static resolveTrackArtistCredits(
+    items: ReadonlyArray<{
+      trackRowId?: number | null;
+      recordingRowId?: number | null;
+      recordingCredits?: string | null;
+      fallbackArtist?: { id: string; name: string } | null;
+    }>,
+  ): ArtistCreditEntry[][] {
+    const trackCreditsById = this.getTrackArtistCreditsMap(items.map((item) => item.trackRowId));
+    const missingRecordingIds: Array<number | null | undefined> = [];
+    const trackEntriesPerItem = items.map((item) => {
+      const id = Number(item.trackRowId);
+      const entries = Number.isInteger(id) && id > 0
+        ? toArtistCreditEntries(trackCreditsById.get(id) ?? [])
+        : [];
+      if (entries.length === 0) {
+        missingRecordingIds.push(item.recordingRowId);
+      }
+      return entries;
+    });
+    const recordingCreditsById = this.getRecordingArtistCreditsMap(missingRecordingIds);
+
+    return items.map((item, index) => {
+      if (trackEntriesPerItem[index].length > 0) {
+        return trackEntriesPerItem[index];
+      }
+      const recordingId = Number(item.recordingRowId);
+      const recordingEntries = Number.isInteger(recordingId) && recordingId > 0
+        ? toArtistCreditEntries(recordingCreditsById.get(recordingId) ?? [])
+        : [];
+      if (recordingEntries.length > 0) {
+        return recordingEntries;
+      }
+      const jsonEntries = parseFallbackArtistCredits(item.recordingCredits);
+      if (jsonEntries.length > 0) {
+        return jsonEntries;
+      }
+      if (item.fallbackArtist) {
+        return [{ id: item.fallbackArtist.id, name: item.fallbackArtist.name, join_phrase: "" }];
+      }
+      return [];
+    });
   }
 
   static getAlbumArtists(releaseGroupMbid: string): CanonicalAlbumArtist[] {

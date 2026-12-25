@@ -1040,3 +1040,60 @@ test("album page reports downloaded when the selected edition has audio files", 
   assert.equal(page?.album.track_file_count, 1);
   assert.equal(page?.album.track_count, 1);
 });
+
+test("release tracks prefer canonical TrackArtistCredits and RecordingArtistCredits over stale Recordings.credits JSON", () => {
+  const { db } = dbModule;
+  const bastille = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('rg-cred-bastille', 'Bastille') RETURNING id").get() as { id: number };
+  const bakermat = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('rg-cred-bakermat', 'Bakermat') RETURNING id").get() as { id: number };
+  db.prepare(`
+    INSERT INTO Albums (mbid, artist_mbid, artist_metadata_id, title, primary_type)
+    VALUES ('rg-cred-album', 'rg-cred-bastille', ?, 'Credit Album', 'Album')
+  `).run(bastille.id);
+  const rg = db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-cred-album'").get() as { id: number };
+  db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_mbid, release_group_id, artist_mbid, artist_metadata_id, title, status, media_count, track_count)
+    VALUES ('rel-cred-album', 'rg-cred-album', ?, 'rg-cred-bastille', ?, 'Credit Album', 'Official', 1, 3)
+  `).run(rg.id, bastille.id);
+  const rel = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'rel-cred-album'").get() as { id: number };
+  const staleJson = JSON.stringify([{ id: "stale-id", name: "Stale Provider Name", join_phrase: "" }]);
+  const legacyJson = JSON.stringify([{ id: "legacy-id", name: "Legacy Artist", join_phrase: "" }]);
+
+  const insertRec = db.prepare("INSERT INTO Recordings (mbid, artist_mbid, artist_metadata_id, title, is_video, credits) VALUES (?, 'rg-cred-bastille', ?, ?, 0, ?) RETURNING id");
+  const insertTrk = db.prepare("INSERT INTO Tracks (mbid, release_mbid, album_edition_id, recording_mbid, recording_id, medium_position, position, title) VALUES (?, 'rel-cred-album', ?, ?, ?, 1, ?, ?) RETURNING id");
+
+  const rec1 = insertRec.get("rec-cred-1", bastille.id, "Track One", staleJson) as { id: number };
+  const trk1 = insertTrk.get("trk-cred-1", rel.id, "rec-cred-1", rec1.id, 1, "Track One") as { id: number };
+  db.prepare("INSERT INTO TrackArtistCredits (track_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'Bastille', ' feat. '), (?, ?, 1, 'Bakermat', '')")
+    .run(trk1.id, bastille.id, trk1.id, bakermat.id);
+
+  const rec2 = insertRec.get("rec-cred-2", bastille.id, "Track Two", staleJson) as { id: number };
+  insertTrk.get("trk-cred-2", rel.id, "rec-cred-2", rec2.id, 2, "Track Two");
+  db.prepare("INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'Bastille', '')")
+    .run(rec2.id, bastille.id);
+
+  const rec3 = insertRec.get("rec-cred-3", bastille.id, "Track Three", legacyJson) as { id: number };
+  insertTrk.get("trk-cred-3", rel.id, "rec-cred-3", rec3.id, 3, "Track Three");
+
+  const tracks = readServiceModule.MusicBrainzReleaseGroupReadService.getTracks("rg-cred-album");
+  assert.deepEqual(tracks.map((track) => ({ title: track.title, artist_credits: track.artist_credits })), [
+    {
+      title: "Track One",
+      artist_credits: [
+        { id: "rg-cred-bastille", name: "Bastille", join_phrase: " feat. " },
+        { id: "rg-cred-bakermat", name: "Bakermat", join_phrase: "" },
+      ],
+    },
+    {
+      title: "Track Two",
+      artist_credits: [
+        { id: "rg-cred-bastille", name: "Bastille", join_phrase: "" },
+      ],
+    },
+    {
+      title: "Track Three",
+      artist_credits: [
+        { id: "legacy-id", name: "Legacy Artist", join_phrase: "" },
+      ],
+    },
+  ]);
+});

@@ -9,17 +9,18 @@ import { resolveFfmpegBinary } from "./audioUtils.js";
 import { mediaRewritePath } from "./media-file-rewrite.js";
 import {
     mediaCoverIdentityFromLocalUrl,
-    parseJsonObject,
     resolveMediaCoverProxyUrl,
     type MediaCoverSidecarSyncResult,
 } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
+import { MusicBrainzArtistCreditService, parseFallbackArtistCredits, toArtistCreditEntries } from "../metadata/musicbrainz-artist-credit-service.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 
 type VideoNfoRow = {
     title: string;
     release_date: string | null;
     credits: string | null;
+    recording_id: number | null;
     recording_mbid: string | null;
     artist_name: string | null;
     artist_mbid: string | null;
@@ -122,6 +123,7 @@ function loadVideoForNfo(provider: string, providerId: string): VideoNfoRow | un
             COALESCE(recording.title, item.title) AS title,
             CAST(COALESCE(recording.release_date, item.release_date) AS TEXT) AS release_date,
             recording.credits,
+            recording.id AS recording_id,
             recording.mbid AS recording_mbid,
             artist.name AS artist_name,
             artist.mbid AS artist_mbid,
@@ -144,28 +146,6 @@ function loadVideoForNfo(provider: string, providerId: string): VideoNfoRow | un
         ORDER BY a.id IS NULL, ${VIDEO_ALBUM_ASSOCIATION_KIND_SQL}, release.date IS NULL, release.date, release.id
         LIMIT 1
     `).get(provider, providerId) as VideoNfoRow | undefined;
-}
-
-function parseRecordingCredits(value: unknown): Array<{ id?: string; name?: string; join_phrase?: string }> {
-    const parsed = parseJsonObject(value);
-    const credits = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed?.["artist-credit"])
-            ? parsed["artist-credit"]
-            : Array.isArray(parsed?.artistCredits)
-                ? parsed.artistCredits
-                : Array.isArray(parsed?.artist_credits)
-                    ? parsed.artist_credits
-                    : [];
-
-    return credits
-        .filter((credit): credit is Record<string, any> => Boolean(credit && typeof credit === "object"))
-        .map((credit) => ({
-            id: textOrNull(credit.id, credit.artist?.id) || undefined,
-            name: textOrNull(credit.name, credit.artist?.name) || undefined,
-            join_phrase: textOrNull(credit.join_phrase, credit.joinPhrase, credit.joinphrase) || "",
-        }))
-        .filter((credit) => Boolean(credit.name));
 }
 
 type VideoThumbnailResolution =
@@ -875,7 +855,10 @@ export async function saveAlbumNfoFile(
 export function saveVideoNfoFile(provider: string, providerId: string, outputPath: string): void {
     const video = loadVideoForNfo(provider, providerId);
     if (!video) throw new Error(`Video ${provider}:${providerId} is not in the catalogue`);
-    const credits = parseRecordingCredits(video.credits).filter((credit) => credit.name?.trim());
+    const canonicalCredits = video.recording_id != null
+        ? toArtistCreditEntries(MusicBrainzArtistCreditService.getRecordingArtistCreditsMap([video.recording_id]).get(video.recording_id) ?? [])
+        : [];
+    const credits = canonicalCredits.length > 0 ? canonicalCredits : parseFallbackArtistCredits(video.credits);
     const artists = credits.length > 0 ? credits : [{ id: video.artist_mbid ?? undefined, name: video.artist_name ?? "Unknown Artist" }];
 
     const elements = [
