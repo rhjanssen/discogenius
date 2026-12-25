@@ -723,6 +723,15 @@ const DOWNLOAD_QUEUE_CUTOVER_KEY = "download_queue.wait_table_cutover";
  */
 function ensureDownloadQueueSchema(): void {
   createDownloadQueueSchema(db, { ifNotExists: true });
+  // A download of an edition that is no longer chosen can never start.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS trg_library_editions_waiting_download_delete
+    AFTER DELETE ON LibraryEditions
+    BEGIN
+      DELETE FROM DownloadQueue
+      WHERE library_id = OLD.library_id AND edition_id = OLD.edition_id AND command_id IS NULL;
+    END;
+  `);
 
   const alreadyCutOver = db.prepare(`
     SELECT 1 AS present FROM config WHERE key = ?

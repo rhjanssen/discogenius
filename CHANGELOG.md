@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file.
   daily housekeeping does as well.
 - The numbers per artist are counted before the database is locked for writing. On a slow disk that counting took over a
   minute, and everything that wanted to save something waited for it.
+- An edition that is no longer chosen leaves the download queue too. It stayed there and could never start.
 
 ## [2.45.0] - 2026-12-25
 

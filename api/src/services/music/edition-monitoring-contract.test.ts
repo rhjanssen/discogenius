@@ -617,6 +617,22 @@ test("removing one edition keeps the others; removing the Primary promotes deter
   );
 });
 
+test("an edition that leaves the library takes its waiting download along, and only that one", async () => {
+  seedCatalog();
+  ingestProviders();
+  planEverything();
+  db.prepare("DELETE FROM DownloadQueue").run();
+  const service = new LibraryReleaseSelectionService(db);
+  service.selectRelease({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID });
+  service.selectRelease({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: STANDARD_EDITION_ID, mode: "additive" });
+  await DownloadMissingService.queueMonitoredItems();
+  const waiting = () => db.prepare("SELECT edition_id FROM DownloadQueue ORDER BY edition_id").pluck().all();
+  assert.deepEqual(waiting(), [STANDARD_EDITION_ID, DELUXE_EDITION_ID]);
+
+  service.removeEdition({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID });
+  assert.deepEqual(waiting(), [STANDARD_EDITION_ID]);
+});
+
 test("removing the last edition unmonitors the album but keeps its plans and files", () => {
   seedCatalog();
   ingestProviders();
