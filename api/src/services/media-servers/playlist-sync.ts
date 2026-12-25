@@ -1,6 +1,6 @@
 import path from "node:path";
 import { MEDIA_SERVER_NAMES, type MediaServer } from "../../contracts/config.js";
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
@@ -368,16 +368,16 @@ export async function syncMediaServerPlaylists(server?: MediaServer): Promise<Pl
   return reports;
 }
 
-export function queueMediaServerPlaylistSync(server?: MediaServer): void {
+export async function queueMediaServerPlaylistSync(server?: MediaServer): Promise<void> {
   const targets: MediaServer[] = server ? [server] : ["plex", "jellyfin"];
   if (!targets.some(isServerEnabled)) return;
-  CommandQueueManager.push(
+  await withSqliteWriteGate(() => CommandQueueManager.push(
     CommandNames.SyncMediaServerPlaylists,
     server ? { server } : {},
     server ?? "all",
     CommandPriority.Normal,
     CommandTrigger.Manual,
-  );
+  ), "playlists:media-server-sync");
 }
 
 export function describePlaylistSyncReport(reports: PlaylistSyncReport[]): string {

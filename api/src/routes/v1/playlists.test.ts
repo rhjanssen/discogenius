@@ -289,6 +289,7 @@ test("a kind of playlist or a service that does not exist is not found", async (
 });
 
 test("following and unfollowing a playlist enqueue SyncMediaServerPlaylists instead of calling Plex or Jellyfin inline", async () => {
+  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
   const prev = db.prepare("SELECT value FROM config WHERE key = 'settings.media_servers'").pluck().get() as string | undefined;
   let mediaServerCalls = 0;
   const savedFetch = globalThis.fetch;
@@ -302,12 +303,16 @@ test("following and unfollowing a playlist enqueue SyncMediaServerPlaylists inst
   try {
     updateConfig("media_servers", { plex_enabled: true, plex_url: "http://media-server.invalid", plex_token: "tok" });
     db.prepare("DELETE FROM commands WHERE name = 'SyncMediaServerPlaylists'").run();
+    resetSqliteWriteMutexStatsForTests();
     tracks = () => [listed("Skateaway", "Dire Straits")];
     assert.equal((await ask(MIX, "PUT")).status, 200);
     assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'SyncMediaServerPlaylists' AND status = 'queued'").pluck().get(), 1);
+    assert.ok(sqliteWriteMutexDiagnostics().byLabel.some((entry) => entry.label === "playlists:media-server-sync" && entry.grants >= 1));
     db.prepare("DELETE FROM commands WHERE name = 'SyncMediaServerPlaylists'").run();
+    resetSqliteWriteMutexStatsForTests();
     assert.equal((await ask(MIX, "DELETE")).status, 200);
     assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'SyncMediaServerPlaylists' AND status = 'queued'").pluck().get(), 1);
+    assert.ok(sqliteWriteMutexDiagnostics().byLabel.some((entry) => entry.label === "playlists:media-server-sync" && entry.grants >= 1));
     assert.equal(mediaServerCalls, 0);
   } finally {
     globalThis.fetch = savedFetch;

@@ -44,12 +44,12 @@ const ONE = "/:provider/:category/:listId";
 router.get(ONE, answer("The playlist could not be loaded.", (req) => getPlaylist(playlistKey(req))));
 router.put(ONE, answer("The playlist could not be read.", async (req) => {
   await followPlaylist(playlistKey(req), downloadMode(req));
-  queueMediaServerPlaylistSync();
+  await queueMediaServerPlaylistSync();
   return getPlaylist(playlistKey(req));
 }));
 router.delete(ONE, answer("The playlist could not be removed.", async (req) => {
   await unfollowPlaylist(playlistKey(req));
-  queueMediaServerPlaylistSync();
+  await queueMediaServerPlaylistSync();
   return { success: true };
 }));
 
