@@ -3,6 +3,7 @@
  * is running, and its result until it is `ttlMs` old.
  */
 export class SharedRead<T> {
+  private last: { value: T } | null = null;
   private current: { value: Promise<T>; expiresAt: number; started: boolean } | null = null;
   private running: Promise<void> | null = null;
 
@@ -18,11 +19,22 @@ export class SharedRead<T> {
     entry.value = this.running ? this.running.then(start) : start();
     this.current = entry;
     const running = entry.value.then(
-      () => { entry.expiresAt = Date.now() + this.ttlMs; },
+      (value) => {
+        this.last = { value };
+        entry.expiresAt = Date.now() + this.ttlMs;
+      },
       () => { entry.expiresAt = 0; },
     ).finally(() => { if (this.running === running) this.running = null; });
     this.running = running;
     return entry.value;
+  }
+
+  /** The last answer at once, also when it is out of date: a new one is then on its way for the next caller. */
+  async latest(): Promise<T> {
+    const answer = this.get();
+    if (!this.last) return answer;
+    answer.catch(() => {});
+    return this.last.value;
   }
 
   /**

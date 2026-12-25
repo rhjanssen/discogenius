@@ -1023,6 +1023,9 @@ export function getRecentHealthDiagnosticsSnapshot(): Promise<HealthDiagnosticsS
   return recentSnapshot.get();
 }
 
+/** For the badge in the menu, which every open page asks for: it never waits behind other reads. */
+export const getLatestHealthDiagnosticsSnapshot = (): Promise<HealthDiagnosticsSnapshot> => recentSnapshot.latest();
+
 export function collectHealthDiagnosticsSnapshot(
   options: { deepResult?: DeepDatabaseHealthResult; runtime?: RuntimeDiagnosticsSnapshot } = {},
 ): HealthDiagnosticsSnapshot {

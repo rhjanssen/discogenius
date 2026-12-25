@@ -22,6 +22,7 @@ import { runRead } from "../database/read-workers.js";
 import { albumCoverLocalUrl, mediaCoverProxyUrl } from "../metadata/media-cover-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderImportSource, ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
+import { SharedRead } from "../../utils/shared-read.js";
 import { recordingsCompatible } from "./coverage-identity.js";
 import { DISCOVER_PLAYLISTS } from "./discover-service.js";
 import { audioLibraries, findTrackOffer, queueTrackDownload } from "./track-download-service.js";
@@ -83,13 +84,18 @@ function findFollowed({ provider, category, listId }: PlaylistKey): PlaylistRow 
 type OfferedPlaylist = Omit<PlaylistContract, "followed"> & { shelf: PlaylistShelfKind };
 const playlistsByProvider = new Map<string, { playlists: OfferedPlaylist[]; staleAt: number }>();
 
-/** A list that is still being made is left out, unless it is the one asked for. */
+/** Looking at every artist takes long, and the lists change once a week. */
+const libraryMixes = new SharedRead(SHELVES_FRESH_FOR_MS, () => runRead("libraryMixes"));
+
+/** All of our own lists, without those still being made; or only the one asked for, which is waited for. */
 async function ownPlaylists(asked?: string): Promise<OfferedPlaylist[]> {
   const own = { provider: OWN_PLAYLISTS.id, category: "mix" } as const;
-  const mixes = (await runRead("libraryMixes")).map((mix): OfferedPlaylist => ({ ...own, ...mix, trackCount: null, shelf: "library" }));
+  const lists = asked ? DISCOVER_PLAYLISTS.filter(({ listId }) => listId === asked) : DISCOVER_PLAYLISTS;
+  const mixes = asked && lists.length ? []
+    : (await libraryMixes.latest()).map((mix): OfferedPlaylist => ({ ...own, ...mix, trackCount: null, shelf: "library" }));
   if (!getConfigSection("metadata").enable_discovery) return mixes;
-  const discovered = await Promise.all(DISCOVER_PLAYLISTS.map(async ({ listId, title, shelf, read }): Promise<OfferedPlaylist[]> => {
-    const tracks = await read(listId === asked);
+  const discovered = await Promise.all(lists.map(async ({ listId, title, shelf, read }): Promise<OfferedPlaylist[]> => {
+    const tracks = await read(asked !== undefined);
     return tracks?.length
       ? [{ ...own, listId, title, shelf, image: tracks.find(({ cover }) => cover)?.cover ?? null, trackCount: tracks.length }]
       : [];

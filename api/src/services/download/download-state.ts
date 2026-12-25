@@ -120,9 +120,8 @@ export function invalidateAllDownloadState(): void {
 export function downloadedAlbumIdsQuery(slot?: "stereo" | "spatial" | null): { sql: string; params: number[] } {
   const libraryClasses = getAudioLibraryClassFlags(slot);
   const audioTracks = `
-    SELECT 1 FROM Tracks track
-    JOIN Recordings recording ON recording.id = track.recording_id
-    WHERE track.album_edition_id = monitored.edition_id AND recording.is_video = 0`;
+    SELECT 1 FROM TrackLibraryIndex entry
+    WHERE entry.album_edition_id = monitored.edition_id`;
   return {
     sql: `
       SELECT edition.release_group_id
@@ -137,7 +136,7 @@ export function downloadedAlbumIdsQuery(slot?: "stereo" | "spatial" | null): { s
         AND EXISTS (${audioTracks})
       GROUP BY edition.release_group_id
       HAVING MAX(EXISTS (${audioTracks}
-        AND NOT ${buildTrackFileCompletionExistsPredicate("track", "monitored.library_id")})) = 0`,
+        AND NOT ${buildTrackFileCompletionExistsPredicate("entry.track_id", "monitored.library_id")})) = 0`,
     params: [libraryClasses.includeStereo, libraryClasses.includeSpatial],
   };
 }
@@ -152,6 +151,8 @@ export function getReleaseGroupDownloadStatsMap(
 
   const libraryClasses = getAudioLibraryClassFlags(slot);
   // One edition in two libraries is two independent completion requirements.
+  // TrackLibraryIndex holds the audio tracks of monitored editions, small and
+  // close together; Tracks and Recordings are spread over the whole disk.
   // CROSS JOIN keeps the album outermost: from LibraryEditions the same answer
   // costs a second on an artist with thousands of albums.
   const rows = db.prepare(`
@@ -164,7 +165,7 @@ export function getReleaseGroupDownloadStatsMap(
     SELECT
       album.mbid AS release_group_mbid,
       COUNT(*) AS total_tracks,
-      SUM(${buildTrackFileCompletionExistsPredicate("t", "library_release.library_id", "release_group_file")}) AS downloaded_tracks
+      SUM(${buildTrackFileCompletionExistsPredicate("entry.track_id", "library_release.library_id", "release_group_file")}) AS downloaded_tracks
     FROM json_each(?) target
     CROSS JOIN Albums album ON album.mbid = target.value
     CROSS JOIN LibraryAlbums library_group ON library_group.release_group_id = album.id
@@ -173,8 +174,7 @@ export function getReleaseGroupDownloadStatsMap(
     CROSS JOIN LibraryEditions library_release
       ON library_release.edition_id = release.id
      AND library_release.library_id = library_group.library_id
-    CROSS JOIN Tracks t ON t.album_edition_id = release.id
-    CROSS JOIN Recordings recording ON recording.id = t.recording_id AND recording.is_video = 0
+    CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = release.id
     GROUP BY album.id
   `).all(
     libraryClasses.includeStereo,
@@ -237,10 +237,10 @@ export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Ma
   const libraryRows = mbids.length === 0 ? [] : db.prepare(`
     SELECT
       release_group.artist_mbid,
-      COUNT(DISTINCT track.id) AS total_tracks,
+      COUNT(DISTINCT entry.track_id) AS total_tracks,
       COUNT(DISTINCT CASE
-        WHEN ${buildTrackFileCompletionExistsPredicate("track", "library_group.library_id", "artist_file")}
-        THEN track.id
+        WHEN ${buildTrackFileCompletionExistsPredicate("entry.track_id", "library_group.library_id", "artist_file")}
+        THEN entry.track_id
       END) AS downloaded_tracks
     FROM Albums release_group
     JOIN LibraryAlbums library_group
@@ -254,13 +254,10 @@ export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Ma
     JOIN LibraryEditions library_release
       ON library_release.library_id = library_group.library_id
      AND library_release.edition_id = release.id
-    LEFT JOIN Tracks track
-      ON track.album_edition_id = release.id
-    LEFT JOIN Recordings recording
-      ON recording.id = track.recording_id
+    JOIN TrackLibraryIndex entry
+      ON entry.album_edition_id = release.id
     WHERE release_group.artist_mbid IN (${mbidMarks})
       AND ${audioLibraryClassPredicate("library", "quality_profile")}
-      AND recording.is_video = 0
     GROUP BY release_group.artist_mbid, release_group.id, library_group.library_id
   `).all(
     ...mbids,
