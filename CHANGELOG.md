@@ -14,6 +14,9 @@ All notable changes to this project are documented in this file.
 
 - An album at YouTube Music has its songs. Where a song has a music video, its page links to the video, and that was
   downloaded instead: the sound of a video, often with an intro and of another length.
+- Albums at Deezer are recognised by their barcode, as at TIDAL and Apple Music. Deezer names it on the page of an album
+  only, where it was not kept, and it can be asked for an album by barcode too. That tells albums of one name apart:
+  Santana went from 46 albums at Deezer to 70, Johnny Cash from 151 to 198.
 - Downloads and the pause button work right after a start. They waited for a clean-up of the download folder, which the
   daily housekeeping does as well.
 - The numbers per artist are counted before the database is locked for writing. On a slow disk that counting took over a
