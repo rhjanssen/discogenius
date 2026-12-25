@@ -25,6 +25,7 @@ import { getDownloadQueueControlState } from "../download/download-queue-control
 import { listProviderAuthPublic, type ProviderAuthPublic } from "../providers/provider-auth-state.js";
 import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
+import { getRuntimeControl, setRuntimeControl } from "./runtime-control.js";
 import { providerLabel } from "./failure-presentation.js";
 import { importAdmissionStallMs, listStrandedImportHandoffs } from "./import-admission.js";
 
@@ -835,11 +836,7 @@ function collectImportCheck(): HealthCheckResult {
 
 function readLastDeepHealthResult(): DeepDatabaseHealthResult | null {
   try {
-    const row = db.prepare(`
-      SELECT value
-      FROM runtime_controls
-      WHERE control_key = ?
-    `).get(LAST_DEEP_HEALTH_CONTROL_KEY) as { value: string } | undefined;
+    const row = getRuntimeControl(LAST_DEEP_HEALTH_CONTROL_KEY);
     if (!row) return null;
     const parsed = JSON.parse(row.value) as Partial<DeepDatabaseHealthResult>;
     if (
@@ -901,13 +898,7 @@ function persistDeepHealthResult(
 ): { result: DeepDatabaseHealthResult; error?: string } {
   const persistedResult: DeepDatabaseHealthResult = { ...result, persisted: true };
   try {
-    db.prepare(`
-      INSERT INTO runtime_controls (control_key, value, updated_at)
-      VALUES (?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(control_key) DO UPDATE SET
-        value = excluded.value,
-        updated_at = CURRENT_TIMESTAMP
-    `).run(LAST_DEEP_HEALTH_CONTROL_KEY, JSON.stringify(persistedResult));
+    setRuntimeControl(LAST_DEEP_HEALTH_CONTROL_KEY, JSON.stringify(persistedResult));
     return { result: persistedResult };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

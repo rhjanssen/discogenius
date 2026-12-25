@@ -4,8 +4,9 @@ import { runRead } from "../database/read-workers.js";
 
 export class LibraryStatsQueryService {
   private static readonly SNAPSHOT_TTL_MS = 10_000;
-  /** A count rests this many times what it took. Refreshing the library changes it all day long. */
+  /** A count rests this many times what it took beyond a second. Refreshing the library changes it all day long. */
   private static readonly REST_FACTOR = 10;
+  private static readonly CHEAP_COUNT_MS = 1_000;
   private static readonly MAX_REST_MS = 5 * 60_000;
   private static cachedSnapshot: { value: LibraryStatsContract; createdAtMs: number; restUntilMs: number } | null = null;
   private static pending: Promise<LibraryStatsContract> | null = null;
@@ -55,7 +56,7 @@ export class LibraryStatsQueryService {
       this.cachedSnapshot = {
         value,
         createdAtMs: generation === this.generation ? now : 0,
-        restUntilMs: now + Math.min((now - startedAtMs) * this.REST_FACTOR, this.MAX_REST_MS),
+        restUntilMs: now + Math.min(Math.max(0, now - startedAtMs - this.CHEAP_COUNT_MS) * this.REST_FACTOR, this.MAX_REST_MS),
       };
     }
     return value;

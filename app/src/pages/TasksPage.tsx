@@ -3,13 +3,17 @@ import {
   Button,
   Caption1,
   Divider,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  MessageBarTitle,
   Spinner,
   Switch,
   Text,
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { Play20Filled, Play20Regular, bundleIcon } from "@fluentui/react-icons";
+import { Pause20Filled, Pause20Regular, Play20Filled, Play20Regular, bundleIcon } from "@fluentui/react-icons";
 import type { SystemTaskContract } from "@contracts/system-task";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { ErrorState } from "@/components/ui/ContentState";
@@ -19,6 +23,7 @@ import CommandList from "@/pages/activity/CommandList";
 import { formatRelativeTime } from "@/pages/activity/activityUtils";
 import { cardSurfaceStyles } from "@/theme/materials";
 
+const Pause20 = bundleIcon(Pause20Filled, Pause20Regular);
 const Play20 = bundleIcon(Play20Filled, Play20Regular);
 
 const useStyles = makeStyles({
@@ -128,14 +133,36 @@ function TaskRows({ tasks, runningTaskId, onRun, onToggle }: {
 
 export default function TasksPage() {
   const styles = useStyles();
-  const { scheduledTasks, manualTasks, isLoading, errorMessage, refetch, isRunningTaskId, runTask, updateTask } = useSystemTasks();
+  const {
+    scheduledTasks, manualTasks, isLoading, errorMessage, refetch, isRunningTaskId, runTask, updateTask,
+    isPaused, isChangingPause, setPaused,
+  } = useSystemTasks();
   // The mutations report failures in a toast.
   const run = (id: string) => void runTask(id).catch(() => undefined);
   const toggle = (id: string, enabled: boolean) => void updateTask(id, { enabled }).catch(() => undefined);
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Tasks" />
+      <PageHeader
+        title="Tasks"
+        actions={isPaused ? null : (
+          <Button icon={<Pause20 />} disabled={isChangingPause} onClick={() => setPaused(true)}>Pause tasks</Button>
+        )}
+      />
+      {isPaused ? (
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            <MessageBarTitle>Tasks are paused</MessageBarTitle>
+            Refreshing, curation, conversion and maintenance wait in the queue until you resume. Downloads have their own
+            pause on the Queue page.
+          </MessageBarBody>
+          <MessageBarActions>
+            <Button appearance="primary" size="small" icon={<Play20 />} disabled={isChangingPause} onClick={() => setPaused(false)}>
+              Resume tasks
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      ) : null}
       <CommandList>
         {isLoading ? (
           <Spinner label="Loading tasks…" />

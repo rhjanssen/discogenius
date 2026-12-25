@@ -447,7 +447,7 @@ test("a count that took long is not repeated right after the next change", async
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const service = libraryStatsModule.LibraryStatsQueryService;
   const first = service.getSnapshot();
-  t.mock.timers.tick(2_000);
+  t.mock.timers.tick(3_000);
   const slow = await first;
 
   const changeAndAsk = async () => {

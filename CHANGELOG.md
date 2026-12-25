@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.48.0] - 2026-12-25
+
+### Added
+
+- System > Tasks: pause everything Discogenius does by itself, such as refreshing, curation, conversion and maintenance,
+  for example to give the disks of a NAS a quiet evening. Running work goes back in the queue and continues when you
+  resume, also after a restart. Downloads keep their own pause.
+
+### Fixed
+
+- Cancelling "Store lossless as FLAC", the lyrics pass, "Measure ReplayGain" or "Check FLAC compression" stopped it in
+  the middle of a file. It now finishes that file first.
+- Opus files imported by older versions had no duration or bitrate in the library. A scan now measures them.
+- The library's counts could lag behind for some seconds on a small library, right after Discogenius started.
+- A clean album was kept next to the explicit one because "clean edit" was read as a shorter version of the song.
+
 ## [2.47.0] - 2026-12-25
 
 ### Added

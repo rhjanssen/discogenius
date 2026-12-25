@@ -161,7 +161,7 @@ export async function runRenameWorkUnit(job: CommandModel, ctx: CommandHandlerCo
     }
     const resumed = job.payload?.restartResume ? "resumed after restart - " : "";
     while (plan.cursor < plan.total || !renamePlanComplete(plan)) {
-        if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Rename cancellation requested");
+        if (CommandQueueManager.stopRequested(job.id)) throw new Error("Rename cancellation requested");
         if (FileMutationJournal.hasPending()) throw new Error("Recover pending file mutations before continuing rename");
         if (plan.cursor >= plan.total) {
             const planned = new Set((db.prepare("SELECT file_id FROM CommandRenameWork WHERE command_id = ? AND generation = ?")

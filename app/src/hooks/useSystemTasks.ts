@@ -47,6 +47,27 @@ export function useSystemTasks() {
         },
     });
 
+    const control = useQuery({
+        queryKey: [...systemTasksQueryKey, "control"],
+        queryFn: () => api.getBackgroundWorkControl(),
+        staleTime: 30_000,
+    });
+
+    const pauseMutation = useMutation({
+        mutationFn: (isPaused: boolean) => api.setBackgroundWorkPaused(isPaused),
+        onSuccess: () => {
+            dispatchActivityRefresh();
+            return queryClient.invalidateQueries({ queryKey: systemTasksQueryKey });
+        },
+        onError: (error: Error, isPaused) => {
+            toast({
+                title: isPaused ? "Failed to pause tasks" : "Failed to resume tasks",
+                description: error.message,
+                variant: "destructive",
+            });
+        },
+    });
+
     const updateTaskMutation = useMutation({
         mutationFn: async ({
             taskId,
@@ -87,6 +108,9 @@ export function useSystemTasks() {
         runnableTasks,
         manualTasks,
         errorMessage,
+        isPaused: control.data?.isPaused ?? false,
+        isChangingPause: pauseMutation.isPending,
+        setPaused: pauseMutation.mutate,
         isRunningTaskId: runTaskMutation.isPending ? (runTaskMutation.variables ?? null) : null,
         runTask: runTaskMutation.mutateAsync,
         isRunningTask: runTaskMutation.isPending,

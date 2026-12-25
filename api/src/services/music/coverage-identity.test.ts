@@ -106,6 +106,25 @@ test("compatibility vetoes are title, version and duration", () => {
       compatible: true,
     },
     {
+      name: "a clean edit only has words taken out",
+      left: rec(1, "Back It Up", 160000, { disambiguation: "explicit" }),
+      right: rec(2, "Back It Up", 160000, { disambiguation: "clean edit" }),
+      compatible: true,
+    },
+    {
+      name: "an edited version that is just as long is the clean one",
+      left: rec(1, "Bitch, Don’t Kill My Vibe", 311000, { disambiguation: "explicit" }),
+      right: rec(2, "Bitch, Don’t Kill My Vibe (edited version)", 310000, { disambiguation: "clean" }),
+      compatible: true,
+    },
+    {
+      name: "a clean radio edit is still a radio edit",
+      left: rec(1, "Back It Up", 160000, { disambiguation: "explicit" }),
+      right: rec(2, "Back It Up (clean radio edit)", 160000),
+      compatible: false,
+      reason: "version_mismatch",
+    },
+    {
       name: "an unknown duration is not a conflict",
       left: rec(1, "Pompeii", null),
       right: rec(2, "Pompeii", 214148),

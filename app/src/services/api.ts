@@ -1613,6 +1613,14 @@ class ApiClient {
     });
   }
 
+  async getBackgroundWorkControl(): Promise<{ isPaused: boolean }> {
+    return this.request('/v1/system/task/control');
+  }
+
+  async setBackgroundWorkPaused(isPaused: boolean): Promise<{ isPaused: boolean }> {
+    return this.request('/v1/system/task/control', { method: 'PUT', body: JSON.stringify({ isPaused }) });
+  }
+
   async updateSystemTask(id: string, updates: UpdateSystemTaskRequestContract): Promise<SystemTaskContract> {
     return this.request(`/v1/system/task/${id}`, {
       method: 'PATCH',

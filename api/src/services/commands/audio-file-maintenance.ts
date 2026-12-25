@@ -27,7 +27,7 @@ import { hasPendingImportHandoff } from "./import-admission.js";
 const PAGE = 100;
 
 function cancelled(job: CommandModel): boolean {
-  return Boolean(CommandQueueManager.get(job.id)?.payload.cancelRequested);
+  return CommandQueueManager.stopRequested(job.id);
 }
 
 function errorText(error: unknown): string {

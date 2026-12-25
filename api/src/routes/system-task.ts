@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { withSqliteWriteGate } from "../database.js";
 import { getObjectBody, getOptionalBoolean, getOptionalInteger, isRequestValidationError, rejectUnknownKeys } from "../utils/request-validation.js";
+import { pauseBackgroundWork, resumeBackgroundWork } from "../services/commands/command-control-service.js";
+import { isBackgroundWorkPaused } from "../services/commands/runtime-control.js";
 import { getSystemTask, listSystemTasks, runSystemTask, updateSystemTaskSchedule } from "../services/commands/system-task-service.js";
 
 const router = Router();
@@ -9,6 +11,28 @@ router.get("/", (_req, res) => {
   try {
     res.json(listSystemTasks());
   } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.get("/control", (_req, res) => {
+  try {
+    res.json({ isPaused: isBackgroundWorkPaused() });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.put("/control", async (req, res) => {
+  try {
+    const body = getObjectBody(req.body);
+    rejectUnknownKeys(body, ["isPaused"]);
+    const isPaused = getOptionalBoolean(body, "isPaused");
+    if (isPaused === undefined) return res.status(400).json({ detail: "isPaused is required" });
+    await (isPaused ? pauseBackgroundWork() : resumeBackgroundWork());
+    res.json({ isPaused });
+  } catch (error: any) {
+    if (isRequestValidationError(error)) return res.status(400).json({ detail: error.message });
     res.status(500).json({ detail: error.message });
   }
 });

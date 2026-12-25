@@ -15,7 +15,7 @@ type Stats=NonNullable<CommandModelOf<"CleanupLibrary">["payload"]["cleanupStats
 function assertOwner(job:CommandModelOf<"CleanupLibrary">): void {
     if (!job.worker_id || !db.prepare("SELECT 1 FROM commands WHERE id=? AND status='started' AND worker_id=?")
         .get(job.id,job.worker_id)) throw new Error("Cleanup execution ownership changed");
-    if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Cleanup cancellation requested");
+    if (CommandQueueManager.stopRequested(job.id)) throw new Error("Cleanup cancellation requested");
 }
 function directoryWitnesses(file:string,root:string): DirectoryWitness[] {
     const result:DirectoryWitness[]=[];
