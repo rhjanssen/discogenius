@@ -76,7 +76,7 @@ function onDisk(): Record<string, string> {
   for (const entry of fs.existsSync(root) ? fs.readdirSync(root, { recursive: true, withFileTypes: true }) : []) {
     if (!entry.isFile()) continue;
     const full = path.join(entry.parentPath, entry.name);
-    found[path.relative(root, full)] = fs.readFileSync(full, "utf8");
+    found[path.relative(root, full).replaceAll("\\", "/")] = fs.readFileSync(full, "utf8");
   }
   return found;
 }
@@ -149,6 +149,17 @@ test("a shorter recording that was filled from the same provider track is the sa
   db.prepare("UPDATE ProviderTrackMatches SET recording_id = 101, provider_track_item_id = 30102 WHERE id = 50101").run();
   const short = file(101, CD, "2008", 101);
   db.prepare("UPDATE TrackFiles SET provider_item_id = 30102 WHERE id = ?").run(short);
+  file(102, CD, "2018");
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitored(), [102]);
+  assert.deepEqual(onDisk(), on(102, "2018"));
+});
+
+test("the copy of a track that has another length on the edition it replaced goes too", async () => {
+  db.prepare("UPDATE Recordings SET length_ms = 330000 WHERE id = 101").run();
+  db.prepare("UPDATE Tracks SET recording_id = 101, recording_mbid = 'recording-101' WHERE id = 101").run();
+  db.prepare("UPDATE ProviderTrackMatches SET recording_id = 101 WHERE id = 50101").run();
+  file(101, CD, "2008", 101);
   file(102, CD, "2018");
   await CurationService.processAll(ARTIST);
   assert.deepEqual(monitored(), [102]);

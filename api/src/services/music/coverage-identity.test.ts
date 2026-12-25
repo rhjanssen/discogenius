@@ -4,6 +4,8 @@ import {
   classifyRecordingVersion,
   recordingsCompatible,
   resolveCoverageUnits,
+  titleWithVersion,
+  type CoverageOptions,
   type CoverageRecording,
 } from "./coverage-identity.js";
 
@@ -564,12 +566,23 @@ test("without a release of its own a song on collections is one song", () => {
   assert.ok(!isSame(1, 4) && !isSame(3, 4));
 });
 
-test("no file is deleted because a collection has nearly the same length", () => {
-  const { unitByRecording } = resolveCoverageUnits([
-    rec(1, "Mean Streak", 120000, { foundOn: "own release" }),
-    rec(2, "Mean Streak", 117000, { foundOn: "compilation" }),
-  ], { unsureIsDifferent: true });
-  assert.notEqual(unitByRecording.get(1), unitByRecording.get(2));
+test("a compilation does not fill a hole in an album, but its copy goes when curation leaves it", () => {
+  const units = (options: CoverageOptions) => {
+    const { unitByRecording } = resolveCoverageUnits([
+      rec(1, "Mean Streak", 120000, { foundOn: "own release" }),
+      rec(2, "Mean Streak", 117000, { foundOn: "compilation" }),
+      rec(3, "Mean Streak", null, { foundOn: "compilation" }),
+    ], options);
+    return [1, 2, 3].map((id) => unitByRecording.get(id));
+  };
+  assert.deepEqual(units({ unsureIsDifferent: true }), [1, 2, 3]);
+  assert.deepEqual(units({ unsureIsDifferent: true, sameSongAcrossReleases: true }), [1, 1, 3], "no length is still no reason");
+});
+
+test("one track that says rerecorded is enough, one that says live is not", () => {
+  const titled = (...titles: string[]) => titleWithVersion("True Fine Mama", null, titles);
+  assert.equal(titled("True Fine Mama", "True, Fine Mama (rerecorded)"), "True, Fine Mama (rerecorded)");
+  assert.equal(titled("True Fine Mama", "True Fine Mama (live)"), "True Fine Mama");
 });
 
 test("one place on two editions of an album is one song, with a wrong length or another spelling", () => {

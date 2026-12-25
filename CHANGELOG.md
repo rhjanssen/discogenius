@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.46.1] - 2026-12-25
+
+### Fixed
+
+- The Discover page jumped each time a list came in. Every list now keeps its place while it loads.
+- With "Remove unmonitored files" on, a compilation that curation left because its hits are on an own album kept those files.
+  They now follow curation: the copy goes, or fills the album when that has none.
+- A song that some editions call "rerecorded" and others do not was taken for the original.
+
 ## [2.46.0] - 2026-12-25
 
 ### Changed
