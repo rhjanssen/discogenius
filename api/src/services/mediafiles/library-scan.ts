@@ -1249,7 +1249,8 @@ export class DiskScanService {
                         }
 
                         const resolved = path.resolve(filePath);
-                        if (existingPaths.has(normalizeResolvedPath(resolved)) || db.prepare("SELECT 1 FROM TrackFiles WHERE file_path = ? LIMIT 1").get(resolved)) {
+                        if (existingPaths.has(normalizeResolvedPath(resolved)) || db.prepare("SELECT 1 FROM TrackFiles WHERE file_path = ? LIMIT 1").get(resolved)
+                            || this.removeEmptyMediaFile(resolved)) {
                             pendingUnmappedClears.push({
                                 filePath: resolved,
                                 caseInsensitive: isCaseInsensitivePath(resolved),
@@ -1259,8 +1260,6 @@ export class DiskScanService {
                             }
                             continue;
                         }
-
-                        if (this.removeEmptyMediaFile(resolved)) continue;
 
                 // New file on disk — attempt to match and index
                 let key = libraryRootKeyForFile(rootPath, resolved);

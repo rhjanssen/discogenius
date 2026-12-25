@@ -9,6 +9,13 @@ All notable changes to this project are documented in this file.
 - Settings, Media management: how much disk space stays free (10 GB at first). With less, downloads and conversions to
   FLAC wait, the queue says so, and they go on by themselves when there is room again.
 
+### Fixed
+
+- Apple Music allows few searches. After a refused one, Discogenius asked Apple nothing at all for a minute: track lists,
+  tags and previews waited, and looking albums up by barcode was skipped until the next refresh. Only searches wait now.
+- When Apple Music does not answer, Discover keeps its last known playlists instead of leaving them out for ten minutes.
+- An empty music file that a scan removed stayed in the list of unmapped files.
+
 ## [2.41.0] - 2026-12-25
 
 ### Added

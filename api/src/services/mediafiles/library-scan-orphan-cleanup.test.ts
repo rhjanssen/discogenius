@@ -98,6 +98,8 @@ test("a scan names a file without tags after its file name, says what it cannot 
   fs.writeFileSync(empty, "");
   const yesterday = new Date(Date.now() - 86_400_000);
   fs.utimesSync(empty, yesterday, yesterday);
+  db.prepare(`INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, file_size)
+    VALUES (?, 'Rattler.flac', ?, '11 - Rattler.flac', 'flac', 0)`).run(empty, root);
   const beingWritten = path.join(folder, "12 - Arriving.flac");
   fs.writeFileSync(beingWritten, "");
   const musicPath = Config.getMusicPath;

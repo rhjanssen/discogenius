@@ -792,7 +792,11 @@ export class RefreshArtistService {
         if (provider.getAlbumsByBarcode && barcodes.length > 0) {
             reportPhase?.(`${provider.name}: looking up ${barcodes.length} barcodes`);
             try {
-                foundByBarcode = keepMatches(await provider.getAlbumsByBarcode(barcodes), wantedReleaseGroups);
+                const albums = await this.retryOnRateLimit(
+                    () => provider.getAlbumsByBarcode!(barcodes),
+                    { provider, action: "look up barcodes" },
+                );
+                foundByBarcode = keepMatches(albums, wantedReleaseGroups);
             } catch (error) {
                 console.warn(`[RefreshArtistService] ${provider.name} could not look up barcodes for ${artistMbid}:`, error);
             }

@@ -21,7 +21,7 @@ import { cleanFileName } from "../config/naming.js";
 import { runRead } from "../database/read-workers.js";
 import { mediaCoverProxyUrl } from "../metadata/media-cover-service.js";
 import { streamingProviderManager } from "../providers/index.js";
-import type { ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
+import type { ProviderImportSource, ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
 import { recordingsCompatible } from "./coverage-identity.js";
 import { DISCOVER_PLAYLISTS } from "./discover-service.js";
 import { audioLibraries, findTrackOffer, queueTrackDownload } from "./track-download-service.js";
@@ -101,7 +101,13 @@ const cardImage = ({ provider, image }: { provider: string; image: string | null
 async function providerPlaylists(provider: StreamingProvider): Promise<OfferedPlaylist[]> {
   const known = playlistsByProvider.get(provider.id);
   if (known && known.staleAt > Date.now()) return known.playlists;
-  const sources = await provider.listImportSources?.() ?? [];
+  let sources: ProviderImportSource[];
+  try {
+    sources = await provider.listImportSources?.() ?? [];
+  } catch (error) {
+    if (known) return known.playlists;
+    throw error;
+  }
   const playlists = sources.flatMap(({ category, label, lists = [], summary }): OfferedPlaylist[] => {
     if (category === "favorite-tracks") {
       if (summary?.itemCount === 0) return [];
