@@ -287,3 +287,31 @@ test("a kind of playlist or a service that does not exist is not found", async (
   assert.equal((await ask("nobody/mix/1")).status, 404);
   assert.equal((await ask("test-service/mix/gone")).status, 404);
 });
+
+test("following and unfollowing a playlist enqueue SyncMediaServerPlaylists instead of calling Plex or Jellyfin inline", async () => {
+  const prev = db.prepare("SELECT value FROM config WHERE key = 'settings.media_servers'").pluck().get() as string | undefined;
+  let mediaServerCalls = 0;
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith("http://media-server.invalid")) {
+      mediaServerCalls += 1;
+      throw new Error("route must not call media server inline");
+    }
+    return savedFetch(input, init);
+  };
+  try {
+    updateConfig("media_servers", { plex_enabled: true, plex_url: "http://media-server.invalid", plex_token: "tok" });
+    db.prepare("DELETE FROM commands WHERE name = 'SyncMediaServerPlaylists'").run();
+    tracks = () => [listed("Skateaway", "Dire Straits")];
+    assert.equal((await ask(MIX, "PUT")).status, 200);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'SyncMediaServerPlaylists' AND status = 'queued'").pluck().get(), 1);
+    db.prepare("DELETE FROM commands WHERE name = 'SyncMediaServerPlaylists'").run();
+    assert.equal((await ask(MIX, "DELETE")).status, 200);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'SyncMediaServerPlaylists' AND status = 'queued'").pluck().get(), 1);
+    assert.equal(mediaServerCalls, 0);
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (prev !== undefined) db.prepare("UPDATE config SET value = ? WHERE key = 'settings.media_servers'").run(prev);
+    else db.prepare("DELETE FROM config WHERE key = 'settings.media_servers'").run();
+  }
+});

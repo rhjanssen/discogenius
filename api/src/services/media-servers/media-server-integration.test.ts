@@ -45,6 +45,11 @@ let plexAlbums: object[] = [];
 let plexTracks: object[] = [];
 let failingPlexRequest: string | null = null;
 let jellyfinAlbums: object[] = [];
+let jellyfinAudioItems: object[] = [];
+const jellyfinUsers: object[] = [{ Id: "jf-admin", Policy: { IsAdministrator: true, IsDisabled: false } }];
+let mockPlexPlaylists: Array<{ ratingKey: string; title: string; summary: string; smart: boolean; items: string[] }> = [];
+let mockJellyfinPlaylists: Array<{ Id: string; Name: string; Overview: string; items: Array<{ Id: string; PlaylistItemId: string }> }> = [];
+let nextPlaylistId = 900;
 
 function startServer(
   handler: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void,
@@ -97,6 +102,93 @@ before(async () => {
       return;
     }
 
+    if (req.url === "/identity") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ MediaContainer: { machineIdentifier: "plex-machine-1" } }));
+      return;
+    }
+
+    if (req.url === "/playlists?playlistType=audio" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        MediaContainer: {
+          Metadata: mockPlexPlaylists.map(({ items: _, ...meta }) => meta),
+        },
+      }));
+      return;
+    }
+
+    if (req.url?.startsWith("/playlists?") && req.method === "POST") {
+      const params = new URL(req.url, "http://plex").searchParams;
+      const uri = params.get("uri") ?? "";
+      const keys = uri.split("/library/metadata/")[1]?.split(",").filter(Boolean) ?? [];
+      const created = {
+        ratingKey: String(++nextPlaylistId),
+        title: params.get("title") ?? "",
+        summary: "",
+        smart: false,
+        items: keys,
+      };
+      mockPlexPlaylists.push(created);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ MediaContainer: { Metadata: [{ ratingKey: created.ratingKey }] } }));
+      return;
+    }
+
+    const plexPlaylistItems = /^\/playlists\/([^/?]+)\/items(?:\?(.*))?$/.exec(req.url ?? "");
+    if (plexPlaylistItems) {
+      const target = mockPlexPlaylists.find((p) => p.ratingKey === decodeURIComponent(plexPlaylistItems[1]));
+      if (!target) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ MediaContainer: { Metadata: target.items.map((ratingKey) => ({ ratingKey })) } }));
+        return;
+      }
+      if (req.method === "DELETE") {
+        target.items = [];
+        res.writeHead(200);
+        res.end("{}");
+        return;
+      }
+      if (req.method === "PUT") {
+        const uri = new URL(req.url!, "http://plex").searchParams.get("uri") ?? "";
+        const keys = uri.split("/library/metadata/")[1]?.split(",").filter(Boolean) ?? [];
+        target.items.push(...keys);
+        res.writeHead(200);
+        res.end("{}");
+        return;
+      }
+    }
+
+    const plexPlaylistMeta = /^\/playlists\/([^/?]+)(?:\?(.*))?$/.exec(req.url ?? "");
+    if (plexPlaylistMeta) {
+      const id = decodeURIComponent(plexPlaylistMeta[1]);
+      const index = mockPlexPlaylists.findIndex((p) => p.ratingKey === id);
+      if (index === -1) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.method === "PUT") {
+        const params = new URL(req.url!, "http://plex").searchParams;
+        if (params.has("title")) mockPlexPlaylists[index].title = params.get("title")!;
+        if (params.has("summary")) mockPlexPlaylists[index].summary = params.get("summary")!;
+        res.writeHead(200);
+        res.end("{}");
+        return;
+      }
+      if (req.method === "DELETE") {
+        mockPlexPlaylists.splice(index, 1);
+        res.writeHead(200);
+        res.end("{}");
+        return;
+      }
+    }
+
     const listed = /^\/library\/sections\/1\/all\?type=(8|9|10)/.exec(req.url ?? "");
     if (listed) {
       const start = Number(new URL(req.url!, "http://plex").searchParams.get("X-Plex-Container-Start") ?? 0);
@@ -125,7 +217,117 @@ before(async () => {
       body,
     });
     assert.equal(req.headers["x-emby-token"], JELLYFIN_KEY);
+    assert.equal(req.headers.authorization, `MediaBrowser Token="${JELLYFIN_KEY}"`);
     assert.equal((req.url ?? "").includes(JELLYFIN_KEY), false, "Jellyfin API key must never appear in URL");
+
+    if (req.url === "/Users") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(jellyfinUsers));
+      return;
+    }
+
+    if (req.url?.startsWith("/Items?Recursive=true&IncludeItemTypes=Audio")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ Items: jellyfinAudioItems }));
+      return;
+    }
+
+    if (req.url?.startsWith("/Items?Recursive=true&IncludeItemTypes=Playlist")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        Items: mockJellyfinPlaylists.map(({ items: _, ...meta }) => meta),
+      }));
+      return;
+    }
+
+    if (req.url === "/Playlists" && req.method === "POST") {
+      const payload = JSON.parse(body) as { Name: string; Ids: string[] };
+      const createdId = `jf-pl-${++nextPlaylistId}`;
+      mockJellyfinPlaylists.push({
+        Id: createdId,
+        Name: payload.Name,
+        Overview: "",
+        items: payload.Ids.map((id, idx) => ({ Id: id, PlaylistItemId: `${createdId}-e-${idx}` })),
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ Id: createdId }));
+      return;
+    }
+
+    const jfPlaylistItems = /^\/Playlists\/([^/?]+)\/Items(?:\?(.*))?$/.exec(req.url ?? "");
+    if (jfPlaylistItems) {
+      const target = mockJellyfinPlaylists.find((p) => p.Id === decodeURIComponent(jfPlaylistItems[1]));
+      if (!target) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ Items: target.items }));
+        return;
+      }
+      if (req.method === "DELETE") {
+        const entryIds = new Set((new URL(req.url!, "http://jf").searchParams.get("entryIds") ?? "").split(",").filter(Boolean));
+        target.items = target.items.filter((item) => !entryIds.has(item.PlaylistItemId));
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.method === "POST") {
+        const ids = (new URL(req.url!, "http://jf").searchParams.get("ids") ?? "").split(",").filter(Boolean);
+        target.items.push(...ids.map((id, idx) => ({ Id: id, PlaylistItemId: `${target.Id}-e-${++nextPlaylistId}-${idx}` })));
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+
+    const jfPlaylistMeta = /^\/Playlists\/([^/?]+)$/.exec(req.url ?? "");
+    if (jfPlaylistMeta && req.method === "POST") {
+      const target = mockJellyfinPlaylists.find((p) => p.Id === decodeURIComponent(jfPlaylistMeta[1]));
+      if (!target) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const payload = JSON.parse(body) as { Name?: string };
+      if (payload.Name) target.Name = payload.Name;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const jfItem = /^\/Items\/([^/?]+)(?:\?(.*))?$/.exec(req.url ?? "");
+    if (jfItem) {
+      const id = decodeURIComponent(jfItem[1]);
+      const index = mockJellyfinPlaylists.findIndex((p) => p.Id === id);
+      if (index === -1) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.method === "GET") {
+        const { items: _, ...meta } = mockJellyfinPlaylists[index];
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(meta));
+        return;
+      }
+      if (req.method === "POST") {
+        const payload = JSON.parse(body) as { Overview?: string; Name?: string };
+        if (payload.Overview !== undefined) mockJellyfinPlaylists[index].Overview = payload.Overview;
+        if (payload.Name !== undefined) mockJellyfinPlaylists[index].Name = payload.Name;
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.method === "DELETE") {
+        mockJellyfinPlaylists.splice(index, 1);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
 
     if (req.url?.startsWith("/Items?")) {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -162,9 +364,13 @@ before(async () => {
 beforeEach(() => {
   plexRequests = [];
   jellyfinRequests = [];
-  plexArtists = plexAlbums = plexTracks = jellyfinAlbums = [];
+  plexArtists = plexAlbums = plexTracks = jellyfinAlbums = jellyfinAudioItems = [];
+  mockPlexPlaylists = [];
+  mockJellyfinPlaylists = [];
   failingPlexRequest = null;
-  for (const table of ["TrackFiles", "AlbumEditions", "Albums", "ArtistMetadata"]) database.db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ["PlaylistTracks", "Playlists", "TrackFiles", "Recordings", "AlbumEditions", "Albums", "ArtistMetadata"]) {
+    database.db.prepare(`DELETE FROM ${table}`).run();
+  }
 });
 
 after(async () => {
@@ -473,4 +679,134 @@ test("the comparison is a command, and the settings show how it went", async () 
     status: "done",
     message: "Compared 0 albums.",
   });
+});
+
+test("Plex playlist sync chunks creates, skips unindexed tracks, stays idempotent, updates, and deletes only managed playlists", async () => {
+  const roots = await libraryRoots();
+  const { syncPlaylistsToMediaServer, playlistSyncMarker } = await import("./playlist-sync.js");
+  const { db } = database;
+  const stereo = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  const spatial = db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number };
+  db.prepare("UPDATE Libraries SET enabled = 1").run();
+
+  const filePaths: string[] = [];
+  for (let i = 1; i <= 105; i++) {
+    const rec = db.prepare("INSERT INTO Recordings (mbid, title) VALUES (?, ?) RETURNING id").get(id(String(i % 10)).slice(0, 30) + String(i).padStart(6, "0"), `Song ${i}`) as { id: number };
+    const stereoPath = path.join(roots.music, "Artist", "Album", `${i}.flac`);
+    const spatialPath = path.join(roots.spatial, "Artist", "Album", `${i}.m4a`);
+    db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+      VALUES (?, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(rec.id, stereo.id, stereoPath);
+    db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+      VALUES (?, ?, 'spatial', ?, 'x', 'spatial', 'x', 'm4a', 'track', 'audio')`).run(rec.id, spatial.id, spatialPath);
+    filePaths.push(stereoPath);
+    plexTracks.push(plexTrack("1", "10", `Artist/Album/${i}.flac`));
+  }
+  const missingRec = db.prepare("INSERT INTO Recordings (mbid, title) VALUES ('missing-rec-mbid', 'Missing') RETURNING id").get() as { id: number };
+  const missingPath = path.join(roots.music, "Artist", "Unindexed", "missing.flac");
+  db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(missingRec.id, stereo.id, missingPath);
+
+  const pl = db.prepare(`INSERT INTO Playlists (provider, category, list_id, title) VALUES ('tidal', 'playlist', 'pl-1', 'Favorites') RETURNING id`).get() as { id: number };
+  const insertPt = db.prepare("INSERT INTO PlaylistTracks (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, duration, recording_id) VALUES (?, ?, ?, 'T', 'A', 'ap', 'Alb', 180, ?)");
+  const recIds = db.prepare("SELECT id FROM Recordings WHERE mbid <> 'missing-rec-mbid' ORDER BY id").pluck().all() as number[];
+  recIds.forEach((recId, idx) => insertPt.run(pl.id, idx + 1, `pt-${idx}`, recId));
+  insertPt.run(pl.id, 106, "pt-missing", missingRec.id);
+
+  // User playlist (no marker) + stale managed playlist (old marker).
+  mockPlexPlaylists.push(
+    { ratingKey: "user-1", title: "My Own List", summary: "Hand-made", smart: false, items: ["u1"] },
+    { ratingKey: "stale-1", title: "Old (tidal)", summary: playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "old" }), smart: false, items: ["s1"] },
+  );
+
+  const created = await syncPlaylistsToMediaServer("plex");
+  assert.deepEqual(created, { server: "plex", created: 1, updated: 0, unchanged: 0, deleted: 1, skippedTracks: 1, errors: [] });
+  const synced = mockPlexPlaylists.find((p) => p.summary === playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "pl-1" }))!;
+  assert.equal(synced.title, "Favorites (TIDAL)");
+  assert.equal(synced.items.length, 105);
+  assert.equal(synced.items[0], "Artist/Album/1.flac", "stereo file is preferred over spatial");
+  assert.ok(mockPlexPlaylists.some((p) => p.ratingKey === "user-1"), "user playlist is never deleted");
+  assert.equal(mockPlexPlaylists.some((p) => p.ratingKey === "stale-1"), false);
+  assert.ok(scannedByPlex().some(([section, scanned]) => section === "1" && scanned === "/music/Artist/Unindexed"));
+
+  // Second run is a zero-write no-op for playlists (only targeted scan for the still-unindexed track folder).
+  plexRequests = [];
+  const unchanged = await syncPlaylistsToMediaServer("plex");
+  assert.equal(unchanged.unchanged, 1);
+  assert.equal(changesInPlex().length, 0);
+
+  // Renaming and reordering updates in place.
+  db.prepare("UPDATE Playlists SET title = 'Top Picks' WHERE id = ?").run(pl.id);
+  db.prepare("UPDATE PlaylistTracks SET position = 999 WHERE playlist_id = ? AND position = 1").run(pl.id);
+  const updated = await syncPlaylistsToMediaServer("plex");
+  assert.equal(updated.updated, 1);
+  assert.equal(synced.title, "Top Picks (TIDAL)");
+  assert.equal(synced.items[104], "Artist/Album/1.flac");
+
+  // Unfollowing deletes the managed playlist on next sync while keeping the user playlist.
+  db.prepare("DELETE FROM Playlists WHERE id = ?").run(pl.id);
+  const deleted = await syncPlaylistsToMediaServer("plex");
+  assert.equal(deleted.deleted, 1);
+  assert.deepEqual(mockPlexPlaylists.map((p) => p.ratingKey), ["user-1"]);
+});
+
+test("Jellyfin playlist sync creates with chunks and overview marker, stays idempotent, updates, and deletes stale playlists", async () => {
+  const roots = await libraryRoots();
+  const { syncMediaServerPlaylists, playlistSyncMarker, describePlaylistSyncReport } = await import("./playlist-sync.js");
+  const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+  const { handleSyncMediaServerPlaylists } = await import("../commands/handlers/maintenance-handlers.js");
+  const { db } = database;
+  const stereo = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  const pl = db.prepare("INSERT INTO Playlists (provider, category, list_id, title) VALUES ('deezer', 'mix', 'm-1', 'Morning') RETURNING id").get() as { id: number };
+  const insertPt = db.prepare("INSERT INTO PlaylistTracks (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, duration, recording_id) VALUES (?, ?, ?, 'T', 'A', 'ap', 'Alb', 180, ?)");
+
+  for (let i = 1; i <= 102; i++) {
+    const rec = db.prepare("INSERT INTO Recordings (mbid, title) VALUES (?, ?) RETURNING id").get(`jf-rec-${i}`, `Track ${i}`) as { id: number };
+    const localPath = path.join(roots.music, "Artist", "JF", `${i}.flac`);
+    db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+      VALUES (?, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(rec.id, stereo.id, localPath);
+    insertPt.run(pl.id, i, `jf-pt-${i}`, rec.id);
+    jellyfinAudioItems.push({ Id: `jf-audio-${i}`, Path: `D:\\Media\\albums\\Artist\\JF\\${i}.flac` });
+  }
+  const missingRec = db.prepare("INSERT INTO Recordings (mbid, title) VALUES ('jf-missing', 'Missing') RETURNING id").get() as { id: number };
+  db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(missingRec.id, stereo.id, path.join(roots.music, "Artist", "MissingJF", "x.flac"));
+  insertPt.run(pl.id, 103, "jf-pt-missing", missingRec.id);
+
+  mockJellyfinPlaylists.push(
+    { Id: "jf-user-1", Name: "Personal", Overview: "", items: [{ Id: "a1", PlaylistItemId: "e1" }] },
+    { Id: "jf-stale-1", Name: "Old (deezer)", Overview: playlistSyncMarker({ provider: "deezer", category: "mix", listId: "old" }), items: [] },
+  );
+
+  const [report] = await syncMediaServerPlaylists("jellyfin");
+  assert.deepEqual(report, { server: "jellyfin", created: 1, updated: 0, unchanged: 0, deleted: 1, skippedTracks: 1, errors: [] });
+  const createdCall = jellyfinRequests.find((r) => r.method === "POST" && r.url === "/Playlists");
+  assert.equal(JSON.parse(createdCall!.body).UserId, "jf-admin");
+  const synced = mockJellyfinPlaylists.find((p) => p.Overview === playlistSyncMarker({ provider: "deezer", category: "mix", listId: "m-1" }))!;
+  assert.equal(synced.items.length, 102);
+  assert.ok(toldToJellyfin().includes("D:/Media/albums/Artist/MissingJF"));
+  assert.ok(mockJellyfinPlaylists.some((p) => p.Id === "jf-user-1"));
+  assert.equal(mockJellyfinPlaylists.some((p) => p.Id === "jf-stale-1"), false);
+
+  // Second run makes zero playlist write calls (only notifies Jellyfin about the still-unindexed folder).
+  jellyfinRequests = [];
+  const [unchanged] = await syncMediaServerPlaylists("jellyfin");
+  assert.equal(unchanged.unchanged, 1);
+  assert.deepEqual(
+    jellyfinRequests.filter((r) => r.method !== "GET" && r.url !== "/Library/Media/Updated"),
+    [],
+  );
+
+  // Update name and track list.
+  db.prepare("UPDATE Playlists SET title = 'Evening' WHERE id = ?").run(pl.id);
+  db.prepare("DELETE FROM PlaylistTracks WHERE playlist_id = ? AND position = 102").run(pl.id);
+  const commandId = CommandQueueManager.push("SyncMediaServerPlaylists", { server: "jellyfin" }, "jellyfin");
+  let description = "";
+  await handleSyncMediaServerPlaylists(CommandQueueManager.get(commandId) as any, {
+    updateCommandDescription: (_job: unknown, patch: { description?: string }) => {
+      if (patch.description) description = patch.description;
+    },
+  } as any);
+  assert.equal(synced.Name, "Evening (Deezer)");
+  assert.equal(synced.items.length, 101);
+  assert.equal(description, describePlaylistSyncReport([{ server: "jellyfin", created: 0, updated: 1, unchanged: 0, deleted: 0, skippedTracks: 1, errors: [] }]));
 });

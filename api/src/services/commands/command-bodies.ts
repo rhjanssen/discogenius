@@ -276,6 +276,10 @@ export interface ReconcileMediaServersCommand extends CommandBodyCommon {
     /** Merge and match again, instead of only telling what is wrong. */
     fix: boolean;
 }
+export interface SyncMediaServerPlaylistsCommand extends CommandBodyCommon {
+    /** Sync one media server, or every enabled server when omitted. */
+    server?: MediaServer;
+}
 
 export interface DownloadTrackCommand extends CommandBodyCommon {
   type?: "track";

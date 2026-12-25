@@ -572,10 +572,6 @@ function applyAlbumDownloadStats(album: AlbumContract): AlbumContract {
     return album;
 }
 
-/**
- * Parse the structured `Recordings.credits` column (`[{id, name, join_phrase}]`)
- * into the artist-credit shape the album page uses.
- */
 function getReleaseTrackContracts(
     releaseMbid: string,
     releaseGroupMbid: string,

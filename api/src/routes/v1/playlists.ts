@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { PLAYLIST_CATEGORIES, PLAYLIST_DOWNLOAD_MODES, type PlaylistDownloadMode, type PlaylistKey } from "../../contracts/playlists.js";
+import { queueMediaServerPlaylistSync } from "../../services/media-servers/playlist-sync.js";
 import {
   followPlaylist,
   getFollowedPlaylists,
@@ -43,10 +44,12 @@ const ONE = "/:provider/:category/:listId";
 router.get(ONE, answer("The playlist could not be loaded.", (req) => getPlaylist(playlistKey(req))));
 router.put(ONE, answer("The playlist could not be read.", async (req) => {
   await followPlaylist(playlistKey(req), downloadMode(req));
+  queueMediaServerPlaylistSync();
   return getPlaylist(playlistKey(req));
 }));
 router.delete(ONE, answer("The playlist could not be removed.", async (req) => {
   await unfollowPlaylist(playlistKey(req));
+  queueMediaServerPlaylistSync();
   return { success: true };
 }));
 

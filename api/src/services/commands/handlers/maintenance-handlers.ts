@@ -1,5 +1,6 @@
 import { MEDIA_SERVER_NAMES } from "../../../contracts/config.js";
 import { compareWithServer, describeReport } from "../../media-servers/media-server-reconcile.js";
+import { describePlaylistSyncReport, syncMediaServerPlaylists } from "../../media-servers/playlist-sync.js";
 import { runRuntimeMaintenance } from "../runtime-maintenance.js";
 import { runLowCouplingMaintenanceJob } from "../scheduler-maintenance-handlers.js";
 import { queueUpdateLibraryMetadata } from "../scheduler.js";
@@ -32,6 +33,7 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
     await refreshListenerCounts();
     await dropImitatingReleases();
     await syncFollowedPlaylists();
+    await syncMediaServerPlaylists();
     const isCancelled = () => CommandQueueManager.stopRequested(job.id);
     const summary = await runRuntimeMaintenance({
         isCancelled,
@@ -70,4 +72,12 @@ export const handleReconcileMediaServers: CommandHandler<"ReconcileMediaServers"
     ctx.updateCommandDescription(job, { progress: 10, description: `Comparing the albums in ${MEDIA_SERVER_NAMES[server]}` });
     const report = await compareWithServer(server, fix);
     ctx.updateCommandDescription(job, { progress: 100, description: describeReport(report, fix) });
+};
+
+export const handleSyncMediaServerPlaylists: CommandHandler<"SyncMediaServerPlaylists"> = async (job, ctx) => {
+    const { server } = job.payload;
+    const label = server ? MEDIA_SERVER_NAMES[server] : "media servers";
+    ctx.updateCommandDescription(job, { progress: 10, description: `Syncing playlists to ${label}` });
+    const reports = await syncMediaServerPlaylists(server);
+    ctx.updateCommandDescription(job, { progress: 100, description: describePlaylistSyncReport(reports) });
 };

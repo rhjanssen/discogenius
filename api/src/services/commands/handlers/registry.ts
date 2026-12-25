@@ -14,7 +14,7 @@ import {
     handleRetagArtist,
     handleRetagFiles,
 } from "./library-handlers.js";
-import { handleHousekeeping, handleLowCouplingMaintenance, handleReconcileMediaServers } from "./maintenance-handlers.js";
+import { handleHousekeeping, handleLowCouplingMaintenance, handleReconcileMediaServers, handleSyncMediaServerPlaylists } from "./maintenance-handlers.js";
 import { handleFindTrack, handleRefreshArtist, handleRefreshMetadata, handleSeedVideo } from "./refresh-handlers.js";
 
 /** One handler per command. Downloads and their imports run in the download processor. */
@@ -40,6 +40,7 @@ export const commandHandlers: { [K in (typeof NON_DOWNLOAD_COMMAND_NAMES)[number
     LibraryBulkAction: handleLibraryBulkAction,
     Housekeeping: handleHousekeeping,
     ReconcileMediaServers: handleReconcileMediaServers,
+    SyncMediaServerPlaylists: handleSyncMediaServerPlaylists,
     CheckHealth: handleLowCouplingMaintenance,
     CompactDatabase: handleLowCouplingMaintenance,
     SendWeeklySummary: handleLowCouplingMaintenance,

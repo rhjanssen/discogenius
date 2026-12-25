@@ -483,8 +483,8 @@ export async function unfollowPlaylist(key: PlaylistKey): Promise<void> {
 }
 
 /**
- * The tracks you have, as an .m3u8 in the stereo library: Jellyfin and most
- * players read it from there.
+ * The tracks you have, as an .m3u8 in the stereo library for standalone players
+ * (Plex and Jellyfin playlists are synced through their APIs).
  */
 async function writePlaylistFile(playlist: PlaylistRow): Promise<void> {
   const library = audioLibraries().find(({ slot }) => slot === "stereo");
