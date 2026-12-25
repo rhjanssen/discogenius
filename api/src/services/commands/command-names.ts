@@ -25,9 +25,6 @@ export const CommandNames = {
     RenameArtist: 'RenameArtist',
     RetagFiles: 'RetagFiles',
     RetagArtist: 'RetagArtist',
-    BulkRefreshArtist: 'BulkRefreshArtist',
-    DownloadMissingForce: 'DownloadMissingForce',
-    RescanAllRoots: 'RescanAllRoots',
     CheckHealth: 'CheckHealth',
     CompactDatabase: 'CompactDatabase',
     SendWeeklySummary: 'SendWeeklySummary',
@@ -85,9 +82,6 @@ export const NON_DOWNLOAD_COMMAND_NAMES = [
     CommandNames.RenameArtist,
     CommandNames.RetagFiles,
     CommandNames.RetagArtist,
-    CommandNames.BulkRefreshArtist,
-    CommandNames.DownloadMissingForce,
-    CommandNames.RescanAllRoots,
     CommandNames.CheckHealth,
     CommandNames.CompactDatabase,
     CommandNames.SendWeeklySummary,
@@ -120,7 +114,6 @@ export function isDownloadOrImportJobType(type: string): type is typeof DOWNLOAD
 export const CATALOG_HYDRATION_COMMAND_NAMES = [
     CommandNames.RefreshArtist,
     CommandNames.RefreshMetadata,
-    CommandNames.BulkRefreshArtist,
 ] as const;
 
 export function isCatalogHydrationCommand(type: string): boolean {

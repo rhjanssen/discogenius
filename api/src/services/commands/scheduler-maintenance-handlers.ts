@@ -138,45 +138,6 @@ export async function runLowCouplingMaintenanceJob(
     context: SchedulerMaintenanceHandlerContext,
 ) {
     switch (job.name) {
-        case CommandNames.BulkRefreshArtist: {
-            context.updateCommandDescription({
-                progress: 10,
-                description: 'Queueing metadata refresh for all monitored artists',
-            });
-            const { queueMetadataRefreshPass } = await import('./scheduler.js');
-            queueMetadataRefreshPass({ trigger: job.trigger ?? CommandTrigger.Manual });
-            context.updateCommandDescription({
-                progress: 100,
-                description: 'Queued metadata refresh for all monitored artists',
-            });
-            return;
-        }
-        case CommandNames.DownloadMissingForce: {
-            CommandQueueManager.push(
-                CommandNames.DownloadMissing,
-                {},
-                undefined,
-                10,
-            );
-            context.updateCommandDescription({
-                progress: 100,
-                description: 'Queued force download of missing media',
-            });
-            return;
-        }
-        case CommandNames.RescanAllRoots: {
-            context.updateCommandDescription({
-                progress: 10,
-                description: 'Queueing library-wide folder rescan',
-            });
-            const { queueRescanFoldersPass } = await import('./scheduler.js');
-            queueRescanFoldersPass({ trigger: job.trigger ?? CommandTrigger.Manual, addNewArtists: true, filter: "none" });
-            context.updateCommandDescription({
-                progress: 100,
-                description: 'Queued library-wide folder rescan',
-            });
-            return;
-        }
         case CommandNames.CheckHealth: {
             const snapshot = collectHealthDiagnosticsSnapshot();
             context.updateCommandDescription({

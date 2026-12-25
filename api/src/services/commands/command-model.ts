@@ -6,7 +6,6 @@
 import { CommandNames, type CommandName } from "./command-names.js";
 import type {
     ApplyCurationCommand,
-    BulkRefreshArtistCommand,
     CheckHealthCommand,
     BackupDatabaseCommand,
     CheckUpgradesCommand,
@@ -18,7 +17,6 @@ import type {
     CurateArtistCommand,
     DownloadAlbumCommand,
     DownloadMissingCommand,
-    DownloadMissingForceCommand,
     DownloadTrackCommand,
     DownloadVideoCommand,
     HousekeepingCommand,
@@ -33,7 +31,6 @@ import type {
     RefreshMetadataCommand,
     RenameArtistCommand,
     RenameFilesCommand,
-    RescanAllRootsCommand,
     RescanFoldersCommand,
     RetagArtistCommand,
     RetagFilesCommand,
@@ -69,9 +66,6 @@ export interface CommandBodyMap {
     [CommandNames.RenameArtist]: RenameArtistCommand;
     [CommandNames.RetagFiles]: RetagFilesCommand;
     [CommandNames.RetagArtist]: RetagArtistCommand;
-    [CommandNames.BulkRefreshArtist]: BulkRefreshArtistCommand;
-    [CommandNames.DownloadMissingForce]: DownloadMissingForceCommand;
-    [CommandNames.RescanAllRoots]: RescanAllRootsCommand;
     [CommandNames.CheckHealth]: CheckHealthCommand;
     [CommandNames.CompactDatabase]: CompactDatabaseCommand;
     [CommandNames.SendWeeklySummary]: SendWeeklySummaryCommand;

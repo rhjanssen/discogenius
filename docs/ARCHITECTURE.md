@@ -71,9 +71,6 @@ Manual operator commands (via `POST /api/v1/command`, also surfaced through
 
 | Command | Purpose | Exclusivity |
 | --- | --- | --- |
-| `BulkRefreshArtist` | Refresh metadata for all monitored artists | Type-exclusive |
-| `DownloadMissingForce` | Queue a missing-download pass for monitored media | Type-exclusive |
-| `RescanAllRoots` | Full disk scan for all enabled root folders | Type-exclusive |
 | `CheckHealth` | Runtime/writable-path/tool/backend diagnostics | Globally exclusive |
 | `CompactDatabase` | Rewrites the file without the catalog of artists nobody follows; VACUUM when a quarter of the file is free, or when started by hand | Globally exclusive |
 | `CleanupTempFiles` | Remove orphaned staging files | Globally exclusive |

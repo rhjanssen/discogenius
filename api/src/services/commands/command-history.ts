@@ -493,10 +493,6 @@ export const buildDescription = (job: CommandModel, context?: DescriptionLookupC
         return "Applying audio retag plan";
     }
 
-    if (jobType === "BulkRefreshArtist") {
-        return "Queueing metadata refresh for all monitored artists";
-    }
-
     if (jobType === "CheckHealth") {
         return "Check Health";
     }

@@ -396,34 +396,6 @@ export class DownloadWaitQueue {
     return removed;
   }
 
-  /**
-   * Drop waiting album rows that duplicate another album row for the same
-   * library and edition (whole-album rows only). Keeps the claimed row, or
-   * else the one nearest the front of the queue.
-   */
-  static dedupeUnclaimedAlbums(options: { dryRun?: boolean } = {}): number {
-    const dupes = `
-      SELECT id FROM (
-        SELECT queue.id AS id, queue.command_id AS command_id, ROW_NUMBER() OVER (
-          PARTITION BY COALESCE(queue.library_id, plan.library_id), COALESCE(queue.edition_id, plan.edition_id)
-          ORDER BY (queue.command_id IS NOT NULL) DESC, (queue.edition_id IS NOT NULL) DESC, queue.queue_order, queue.id
-        ) AS rn
-        FROM DownloadQueue queue
-        LEFT JOIN AcquisitionPlans plan ON plan.id = queue.plan_id
-        WHERE queue.media_kind = 'album' AND queue.track_ids IS NULL
-          AND COALESCE(queue.edition_id, plan.edition_id) IS NOT NULL
-      ) WHERE rn > 1 AND command_id IS NULL
-    `;
-    if (options.dryRun) {
-      const row = db.prepare(`SELECT COUNT(*) AS count FROM (${dupes})`).get() as { count?: number };
-      return Number(row.count || 0);
-    }
-    const result = db.prepare(`DELETE FROM DownloadQueue WHERE id IN (${dupes})`).run();
-    const removed = Number(result.changes ?? 0);
-    if (removed > 0) notifyQueueChanged();
-    return removed;
-  }
-
   static getByCommandId(commandId: number): DownloadWaitRow | null {
     const row = db.prepare(`
       SELECT * FROM DownloadQueue WHERE command_id = ?

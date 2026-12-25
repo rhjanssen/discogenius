@@ -98,7 +98,6 @@ const PROVIDER_UPGRADE_UNIT_BUDGET = 1000;
 const MISSING_PASS_COMMAND_NAMES = [
     CommandNames.ApplyCuration,
     CommandNames.DownloadMissing,
-    CommandNames.DownloadMissingForce,
 ] as const;
 
 export const handleCheckUpgrades: CommandHandler<"CheckUpgrades"> = async (job, ctx) => {

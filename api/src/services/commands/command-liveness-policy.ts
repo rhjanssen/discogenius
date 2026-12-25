@@ -16,7 +16,6 @@ export function resolveCommandNoProgressTimeoutMs(name: CommandName): number {
             return 30 * minute;
 
         case CommandNames.RescanFolders:
-        case CommandNames.RescanAllRoots:
         case CommandNames.MoveArtist:
         case CommandNames.RenameFiles:
         case CommandNames.RenameArtist:

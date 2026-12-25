@@ -374,14 +374,6 @@ export interface RenameArtistCommand extends CommandBodyCommon {
   artistIds?: string[];
 }
 
-export type BulkRefreshArtistCommand = CommandBodyCommon;
-
-export type DownloadMissingForceCommand = CommandBodyCommon;
-
-export interface RescanAllRootsCommand extends CommandBodyCommon {
-  addNewArtists?: boolean;
-}
-
 export type CheckHealthCommand = CommandBodyCommon;
 
 export type CompactDatabaseCommand = CommandBodyCommon;
