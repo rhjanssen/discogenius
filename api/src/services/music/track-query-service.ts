@@ -893,12 +893,12 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
   const where: string[] = [];
   const params: Array<string | number> = [];
 
+  // TrackSearch holds library tracks only.
+  const titleQuery = input.search && input.monitored === true ? toFtsPrefixQuery(input.search) : null;
   if (input.search) {
     const searchParam = `%${input.search}%`;
-    // TrackSearch holds library tracks only.
-    const titleQuery = input.monitored === true ? toFtsPrefixQuery(input.search) : null;
     if (titleQuery) {
-      where.push(`track.id IN (
+      where.push(`library_track.track_id IN (
         SELECT rowid FROM TrackSearch WHERE TrackSearch MATCH ?
         UNION
         SELECT album_track.track_id
@@ -1006,6 +1006,10 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
 
   const pageSql = input.monitored === true && !hasFilters
     ? getLibraryPageSql(sort, dir)
+    : titleQuery && where.length === 1 && sort === "popularity"
+    // The library index alone answers this; joining every match took six times the disk reads for "love".
+    ? `SELECT library_track.track_id AS id FROM TrackLibraryIndex library_track ${whereClause}
+       ORDER BY library_track.popularity ${dir}, library_track.track_id ${dir === "ASC" ? "DESC" : "ASC"}`
     : `SELECT track.id ${fromSql} ${whereClause} ${getTrackOrderBy(sort, dir)}`;
   const candidates = db.prepare(`${pageSql} LIMIT ? OFFSET ?`)
     .all(...params, input.limit + 1, input.offset) as Array<{ id: number }>;
