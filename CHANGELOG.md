@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.49.0] - 2026-12-25
+
+### Added
+
+- "Upgrade existing files" also replaces a file that holds other music than its track, such as a long version cut short
+  or a performance by somebody else, once a service has the right one. A file from a source that still counts as that
+  recording is left alone.
+
+### Fixed
+
+- Featured artists and duet partners were missing on many tracks, and some duet albums named the wrong singer: when an
+  album was first seen, all its songs got the album's artist. With a local MusicBrainz every track now gets the credit
+  MusicBrainz prints for it, and with the online catalogue the track's own first artist. An artist's next refresh
+  corrects what is stored, without rewriting the tracks. Tags follow with the next retag.
+- Top Tracks and sorting songs by popularity used old numbers of several services on different scales, which put a remix
+  of "Pompeii" above "Pompeii". Songs now go by their number of listeners on ListenBrainz, as artists and albums already
+  did, and are asked for at each refresh of the artist.
+- A classical album by other performers could stand in for yours when the service names the composer too. Matches with
+  music by somebody else are now looked for every day instead of once after an update.
+- Searching the songs of a large library read every match from the disk to put them in order.
+- A pause you chose yourself no longer shows as a warning on the status page.
+
 ## [2.48.0] - 2026-12-25
 
 ### Added

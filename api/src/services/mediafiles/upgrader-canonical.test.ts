@@ -2649,3 +2649,42 @@ test("YouTube Premium upgrades YouTube-sourced files below 192 kbps and skips fr
   assert.deepEqual(listDownloadJobs().map((row) => row.ref_id).sort(), ["MPREb_yt_premium", "missing-album-yt-scope"]);
 });
 
+
+test("checkUpgrades replaces a file that holds other music, whatever its quality", async () => {
+  const cases = [
+    { name: "karaoke source", sourceTitle: "Track One (Karaoke Version)", duration: 200, accepted: false, replaced: true },
+    { name: "another length", sourceTitle: "Canonical Album", duration: 260, accepted: false, replaced: true },
+    { name: "same music, other source", sourceTitle: "Canonical Album", duration: 202, accepted: false, replaced: false },
+    { name: "another length, source still accepted", sourceTitle: "Canonical Album", duration: 260, accepted: true, replaced: false },
+    { name: "already from the chosen source", sourceTitle: null, duration: 260, accepted: true, replaced: false },
+  ];
+  for (const item of cases) {
+    resetActiveSchemaRows(db, ["DownloadQueue", "commands", "TrackFiles"]);
+    const artist = seedArtistAndRelease();
+    db.prepare("UPDATE Tracks SET length_ms = 200000").run();
+    const plan = seedPlanForEdition({
+      provider: "tidal", providerReleaseId: "real-album", providerTrackId: "real-track",
+      albumEditionMbid: "release-1", trackMbid: "track-1", libraryId: 1,
+    });
+    db.prepare("UPDATE ProviderItems SET duration_ms = 200000 WHERE id = ?").run(plan.providerTrackItemId);
+    let sourceItemId = plan.providerTrackItemId;
+    if (item.sourceTitle) {
+      const releaseId = providerItem("deezer", "release", "old-album", item.sourceTitle);
+      sourceItemId = providerItem("deezer", "track", "old-track", "Track One");
+      addReleaseMember(releaseId, sourceItemId);
+      if (item.accepted) {
+        seedAcceptedTrackEdge({ releaseItemId: releaseId, memberItemId: sourceItemId, canonicalReleaseMbid: "release-1", canonicalTrackMbid: "track-1" });
+      }
+    }
+    insertTrackFile({
+      canonical_release_mbid: "release-1", canonical_track_mbid: "track-1", canonical_recording_mbid: "recording-1",
+      track_id: plan.trackId, quality: "HIRES_LOSSLESS", codec: "FLAC", bit_depth: 24, sample_rate: 96000,
+    });
+    db.prepare("UPDATE TrackFiles SET provider_item_id = ?, duration = ?").run(sourceItemId, item.duration);
+
+    await UpgraderService.checkUpgrades(false, String(artist.id));
+    assert.deepEqual(listDownloadJobs(), [], `${item.name}: "Upgrade existing files" is off`);
+    await UpgraderService.checkUpgrades(true, String(artist.id));
+    assert.deepEqual(listDownloadJobs().map((job) => job.ref_id), item.replaced ? ["real-album"] : [], item.name);
+  }
+});

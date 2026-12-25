@@ -147,14 +147,6 @@ test("ensurePrimaryScope writes integer credits and copies them onto later editi
     INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title)
     VALUES (?, ?, ?, ?)
   `).run("edition-primary-scope", "rg-primary-scope", "7808accb-6395-4b25-858c-678bbb73896b", "Wild World");
-  dbModule.db.prepare(`
-    INSERT INTO Recordings (mbid, title, artist_mbid)
-    VALUES (?, ?, ?)
-  `).run("rec-primary-scope", "Good Grief", "7808accb-6395-4b25-858c-678bbb73896b");
-  dbModule.db.prepare(`
-    INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, title)
-    VALUES (?, ?, ?, 1, 1, ?)
-  `).run("track-primary-scope", "edition-primary-scope", "rec-primary-scope", "Good Grief");
 
   MusicBrainzArtistCreditService.materializeIntegerCreditsForReleaseGroup("rg-primary-scope");
 
@@ -164,20 +156,6 @@ test("ensurePrimaryScope writes integer credits and copies them onto later editi
     WHERE edition.mbid = ?
   `).get("edition-primary-scope") as { n: number };
   assert.equal(editionCredits.n, 1);
-
-  const recordingCredits = dbModule.db.prepare(`
-    SELECT COUNT(*) AS n FROM RecordingArtistCredits credit
-    JOIN Recordings recording ON recording.id = credit.recording_id
-    WHERE recording.mbid = ?
-  `).get("rec-primary-scope") as { n: number };
-  assert.equal(recordingCredits.n, 1);
-
-  const trackCredits = dbModule.db.prepare(`
-    SELECT COUNT(*) AS n FROM TrackArtistCredits credit
-    JOIN Tracks track ON track.id = credit.track_id
-    WHERE track.mbid = ?
-  `).get("track-primary-scope") as { n: number };
-  assert.equal(trackCredits.n, 1);
 });
 
 test("Servarr catalog without credited browse leaves credits empty instead of calling musicbrainz.org", async () => {

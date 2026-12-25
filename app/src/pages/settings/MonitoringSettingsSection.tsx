@@ -55,7 +55,7 @@ export function MonitoringSettingsSection() {
                                 />
                                 <SettingsToggle
                                     title="Upgrade existing files"
-                                    description="Gradually downloads files again when a service has them in a better quality, up to your quality setting."
+                                    description="Gradually downloads files again when a service has them in a better quality, up to your quality setting, or when the file turns out to hold other music."
                                     checked={qualitySettings?.upgrade_existing_files === true}
                                     onChange={(upgrade_existing_files) => void updateQualitySettings({ upgrade_existing_files })}
                                 />

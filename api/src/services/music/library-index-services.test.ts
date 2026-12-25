@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { seedSelectedAcquisitionPlan } from "../../test-support/acquisition-plan-fixture.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-library-index-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
@@ -23,7 +22,7 @@ after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("the track library index keeps the higher popularity of the catalogue and the selected provider track", async () => {
+test("the track library index follows the popularity of the recording", async () => {
   const { db } = dbModule;
 
   const artist = db.prepare(`
@@ -56,46 +55,6 @@ test("the track library index keeps the higher popularity of the catalogue and t
     RETURNING id
   `).get(release.id, recording.id) as { id: number };
 
-  const providerRelease = db.prepare(`
-    INSERT INTO ProviderItems (
-      provider, entity_type, provider_id, title
-    ) VALUES ('tidal', 'release', 'provider-release-1', 'Index Album')
-    RETURNING id
-  `).get() as { id: number };
-  const providerTrack = db.prepare(`
-    INSERT INTO ProviderItems (
-      provider, entity_type, provider_id, title
-    ) VALUES ('tidal', 'track', 'provider-track-1', 'Index Track')
-    RETURNING id
-  `).get() as { id: number };
-  const member = db.prepare(`
-    INSERT INTO ProviderEditionMembers (
-      provider_edition_item_id, member_item_id, medium_position, position
-    ) VALUES (?, ?, 1, 1)
-    RETURNING id
-  `).get(providerRelease.id, providerTrack.id) as { id: number };
-  const releaseMatch = db.prepare(`
-    INSERT INTO ProviderEditionMatches (
-      provider_edition_item_id, edition_id, relation, match_state,
-      decision_source, confidence, method, matcher_version
-    ) VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', 1)
-    RETURNING id
-  `).get(providerRelease.id, release.id) as { id: number };
-  const trackMatch = db.prepare(`
-    INSERT INTO ProviderTrackMatches (
-      provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id,
-      recording_id, match_state, decision_source, confidence, method,
-      matcher_version
-    ) VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', 1)
-    RETURNING id
-  `).get(providerTrack.id, member.id, releaseMatch.id, track.id, recording.id) as { id: number };
-  const variant = db.prepare(`
-    INSERT INTO ProviderItemAudioVariants (
-      provider_item_id, variant_key, quality_class, availability
-    ) VALUES (?, 'lossless', 'lossless', 'available')
-    RETURNING id
-  `).get(providerTrack.id) as { id: number };
-
   const library = db.prepare(`
     SELECT id FROM Libraries WHERE name = 'Stereo'
   `).get() as { id: number };
@@ -104,35 +63,17 @@ test("the track library index keeps the higher popularity of the catalogue and t
       library_id, release_group_id, selection_mode, locked, reason, curation_version
     ) VALUES (?, ?, 'auto', 1, 'test', 1)
   `).run(library.id, releaseGroup.id);
-  const libraryRelease = db.prepare(`
+  db.prepare(`
     INSERT INTO LibraryEditions (
       library_id, edition_id, selection_mode, reason, curation_version
     ) VALUES (?, ?, 'auto', 'test', 1)
-    RETURNING id
-  `).get(library.id, release.id) as { id: number };
-  const plan = seedSelectedAcquisitionPlan(db, { libraryEditionId: libraryRelease.id, provider: 'tidal' }) as { id: number };
-  const source = db.prepare(`
-    INSERT INTO AcquisitionPlanSources (
-      plan_id, provider_edition_match_id, role, sort_order
-    ) VALUES (?, ?, 'primary', 0)
-    RETURNING id
-  `).get(plan.id, releaseMatch.id) as { id: number };
-  db.prepare(`
-    INSERT INTO AcquisitionPlanTracks (
-      plan_id, track_id, source_id, provider_track_match_id,
-      provider_audio_variant_id
-    ) VALUES (?, ?, ?, ?, ?)
-  `).run(plan.id, track.id, source.id, trackMatch.id, variant.id);
+  `).run(library.id, release.id);
 
   const popularity = () => db.prepare("SELECT popularity FROM TrackLibraryIndex WHERE track_id = ?").pluck().get(track.id);
   assert.equal(popularity(), 42);
   assert.equal(await refreshTrackLibraryPopularity("artist-1"), 0, "nothing changed, nothing written");
 
-  db.prepare("UPDATE ProviderItems SET popularity = 90 WHERE id = ?").run(providerTrack.id);
+  db.prepare("UPDATE Recordings SET popularity = 90 WHERE id = ?").run(recording.id);
   assert.equal(await refreshTrackLibraryPopularity("artist-1"), 1);
   assert.equal(popularity(), 90);
-
-  db.prepare("UPDATE ProviderTrackMatches SET match_state = 'rejected' WHERE id = ?").run(trackMatch.id);
-  await refreshTrackLibraryPopularity("artist-1");
-  assert.equal(popularity(), 42, "a rejected match does not count");
 });

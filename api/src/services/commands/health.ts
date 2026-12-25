@@ -25,7 +25,7 @@ import { getDownloadQueueControlState } from "../download/download-queue-control
 import { listProviderAuthPublic, type ProviderAuthPublic } from "../providers/provider-auth-state.js";
 import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
-import { getRuntimeControl, setRuntimeControl } from "./runtime-control.js";
+import { getRuntimeControl, isBackgroundWorkPaused, setRuntimeControl } from "./runtime-control.js";
 import { providerLabel } from "./failure-presentation.js";
 import { importAdmissionStallMs, listStrandedImportHandoffs } from "./import-admission.js";
 
@@ -570,7 +570,8 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
         drainingWave = true;
       }
     }
-    const agingWarning = isAging && !drainingWave;
+    const paused = isBackgroundWorkPaused();
+    const agingWarning = isAging && !drainingWave && !paused;
 
     const details = {
       queued,
@@ -618,7 +619,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
     return {
       scope: "commands.queue",
       status: "ok",
-      message: drainingWave
+      message: paused
+        ? `Tasks are paused: ${queued} waiting${failureNote}`
+        : drainingWave
         ? `Artists are being refreshed: ${started} tasks running, ${queued} waiting${failureNote}`
         : queued > 0 || started > 0
           ? `Tasks run normally: ${started} running, ${queued} waiting${failureNote}`
@@ -662,6 +665,7 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
     }
 
     const now = Date.now();
+    const paused = isBackgroundWorkPaused();
     const overdue = tasks.filter((task) => {
       if (!task.enabled) return false;
       const intervalMs = Math.max(1, Number(task.interval_minutes)) * 60_000;
@@ -689,8 +693,10 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
 
     return {
       scope: "scheduler.tasks",
-      status: overdue.length > 0 ? "warning" : "ok",
-      message: overdue.length > 0
+      status: overdue.length > 0 && !paused ? "warning" : "ok",
+      message: paused
+        ? "Scheduled tasks are paused"
+        : overdue.length > 0
         ? `Scheduled tasks are late: ${overdue.map((task) => task.name).join(", ")}`
         : "Scheduled tasks run on time",
       details,

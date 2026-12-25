@@ -294,11 +294,9 @@ test("album track scan stores provider track offers linked to the selected canon
   assert.equal(offer.peak, 0.97);
   assert.equal(offer.provider_url, "https://example.test/tracks/provider-track-1");
 
-  const recording = dbModule.db.prepare("SELECT copyright, popularity, isrcs FROM Recordings WHERE mbid = ?")
-    .get(recordingMbid) as { copyright: string | null; popularity: number | null; isrcs: string | null };
+  const recording = dbModule.db.prepare("SELECT copyright, isrcs FROM Recordings WHERE mbid = ?")
+    .get(recordingMbid) as { copyright: string | null; isrcs: string | null };
   assert.equal(recording.copyright, "(P) 2024 Track");
-  assert.equal(recording.popularity, 56);
-  assert.equal(dbModule.db.prepare("SELECT popularity FROM ProviderItems WHERE entity_type = 'track' AND popularity IS NOT NULL").pluck().get(), 56);
   assert.equal(recording.isrcs, null);
 
   assert.deepEqual(

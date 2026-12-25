@@ -236,7 +236,8 @@ test("a backup finishes while other connections keep writing", async () => {
   }
 });
 
-test("bounded diagnostics flag aging work, failed imports, and overdue tasks", () => {
+test("bounded diagnostics flag aging work, failed imports, and overdue tasks", async () => {
+  const { setBackgroundWorkPaused } = await import("./runtime-control.js");
   dbModule.db.prepare(`
     INSERT INTO commands (
       name, payload, status, priority, created_at, completed_at, updated_at
@@ -275,7 +276,14 @@ test("bounded diagnostics flag aging work, failed imports, and overdue tasks", (
     assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 1);
     assert.match(snapshot.subsystems.imports.message, /1 failed in the last 7 days/);
     assert.equal(snapshot.subsystems.scheduledTasks.status, "warning");
+
+    setBackgroundWorkPaused(true);
+    const paused = healthModule.collectHealthDiagnosticsSnapshot();
+    assert.equal(paused.subsystems.commandQueue.status, "ok", "a pause the user chose is no fault");
+    assert.match(paused.subsystems.commandQueue.message, /^Tasks are paused: 1 waiting/);
+    assert.equal(paused.subsystems.scheduledTasks.status, "ok");
   } finally {
+    setBackgroundWorkPaused(false);
     delete process.env.DISCOGENIUS_QUEUE_AGE_WARNING_MS;
     delete process.env.DISCOGENIUS_QUEUE_AGE_ERROR_MS;
   }

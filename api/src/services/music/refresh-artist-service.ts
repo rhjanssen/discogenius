@@ -1370,7 +1370,7 @@ export class RefreshArtistService {
             }
         }
 
-        if (isNewArtist && artistMbid) await refreshListenerCounts(artistMbid);
+        if (artistMbid && artistMbid !== VARIOUS_ARTISTS_MBID) await refreshListenerCounts(artistMbid);
         options.progress?.({ kind: "status", message: `refreshing biography for ${artistId}` });
         if (artistMbid !== VARIOUS_ARTISTS_MBID) await refreshArtistBiography(artistId, options);
         await yieldToEventLoop();
