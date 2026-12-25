@@ -1149,22 +1149,26 @@ function secondaryTypeRankFor(raw: string | null): number {
   return 0;
 }
 
-/** The selected album that shares most with an album that leaves. */
+/** Where the songs of an album that leaves are: the album with most of them, and how many more it takes. */
 function replacementTitleFor(
   leaving: readonly CurationEditionCandidate[],
   representatives: readonly CurationEditionCandidate[],
   editionTitleById: ReadonlyMap<number, string>,
 ): string | null {
   const dropped = new Set(leaving.flatMap((candidate) => [...candidate.attainableUnitIds]));
-  let best: { title: string; overlap: number } | null = null;
-  for (const candidate of representatives) {
-    let overlap = 0;
-    for (const unitId of candidate.attainableUnitIds) {
-      if (dropped.has(unitId)) overlap += 1;
-    }
-    const title = editionTitleById.get(candidate.editionId);
-    if (!title || overlap === 0) continue;
-    if (!best || overlap > best.overlap) best = { title, overlap };
+  let albums = representatives.map((candidate) => ({
+    title: editionTitleById.get(candidate.editionId),
+    songs: [...candidate.attainableUnitIds].filter((unitId) => dropped.has(unitId)),
+  })).filter((album) => album.title && album.songs.length > 0);
+  const titles: string[] = [];
+  while (albums.length > 0) {
+    const best = albums.reduce((most, album) => album.songs.length > most.songs.length ? album : most);
+    titles.push(best.title!);
+    const found = new Set(best.songs);
+    albums = albums
+      .map((album) => ({ ...album, songs: album.songs.filter((unitId) => !found.has(unitId)) }))
+      .filter((album) => album.songs.length > 0);
   }
-  return best?.title ?? null;
+  if (titles.length <= 2) return titles.join(" and ") || null;
+  return `${titles[0]} and ${titles.length - 1} other albums`;
 }

@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- An album that curation leaves out says on which albums its songs are. It named one album as the replacement, also when
+  its songs were spread over several.
+
 ## [2.46.1] - 2026-12-25
 
 ### Fixed

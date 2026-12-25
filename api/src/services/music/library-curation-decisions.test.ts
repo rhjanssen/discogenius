@@ -25,6 +25,7 @@ const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
 const { unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
 const { updateConfig } = await import("../config/config.js");
+const { albumDecisionView } = await import("./library-user-decisions.js");
 const { ACQUISITION_PLANNER_VERSION } = await import("./acquisition-planning-service.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
@@ -467,4 +468,32 @@ test("two artists on an album share the edition that has everything", () => {
 
   curate();
   assert.deepEqual(monitoredEditions(), [8412, 8421]);
+});
+
+test("a compilation that leaves says on which albums its songs are", () => {
+  const leaving = (albums: Array<{ title: string; songs: number[] }>): string | null => {
+    reset();
+    const artistId = seedArtist("artist-hits", "Hits");
+    let trackId = 1;
+    const seed = (id: number, title: string, songs: number[], hits: boolean) => {
+      seedAlbum({ id, mbid: `group-${id}`, artistId, artistMbid: "artist-hits", title, secondary: hits ? '["Compilation"]' : undefined });
+      seedEdition({ id: id * 10, mbid: `edition-${id}`, albumId: id, albumMbid: `group-${id}`, artistMbid: "artist-hits", title, monitored: hits, representative: hits });
+      songs.forEach((song, index) => {
+        seedTrack(id * 10, trackId, song, `Song ${song}`, index + 1);
+        seedMatch(id * 10, trackId, song, PROVIDER_TRACK_MATCHER_VERSION);
+        trackId += 1;
+      });
+    };
+    seed(1, "Greatest Hits", albums.flatMap((album) => album.songs), true);
+    albums.forEach((album, index) => seed(index + 2, album.title, album.songs, false));
+    curate();
+    assert.deepEqual(monitoredEditions(), albums.map((_, index) => (index + 2) * 10));
+    return albumDecisionView(db, "group-1").label;
+  };
+  const debut = { title: "Debut", songs: [1, 2, 3] };
+  const second = { title: "Second", songs: [4, 5] };
+  const third = { title: "Third", songs: [6] };
+  assert.equal(leaving([debut]), "Unmonitored by curation: its songs are on Debut");
+  assert.equal(leaving([second, debut]), "Unmonitored by curation: its songs are on Debut and Second");
+  assert.equal(leaving([third, second, debut]), "Unmonitored by curation: its songs are on Debut and 2 other albums");
 });
