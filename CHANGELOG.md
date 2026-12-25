@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.42.2] - Unreleased
+
+### Changed
+
+- When you choose the album for unmapped files yourself, the files are matched to its tracks by the same rules as a scan
+  of the library. It had rules of its own, and left more for you to fill in. The disc number now counts too, so the
+  "Intro" of disc 1 and disc 2 are not swapped.
+
+### Removed
+
+- Three tasks under System that only started another one: Refresh all artists, Rescan all folders and Download missing
+  (force). They are in the menu of the library and on the Missing page.
+- Server addresses that the app never called, and about 4,600 lines of code that nothing used any more.
+
 ## [2.42.1] - 2026-12-25
 
 ### Added
