@@ -449,6 +449,43 @@ test("popular tracks go by the popularity of the track list", async () => {
   assert.deepEqual(tracks.map((track: any) => [track.title, track.popularity]), [["Provider Favorite", 80], ["Canonical Track", 30]]);
 });
 
+test("a popular song is one row with its own files, and a remix is another song", async () => {
+  const { artistId } = seedCanonicalArtistPage();
+  const { db } = dbModule;
+  const artistMetadata = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid-1'").get() as { id: number };
+  const seed = (id: number, title: string, lengthMs: number, popularity: number, isrc: string, hasFile: boolean) => {
+    db.prepare(`
+      INSERT INTO Recordings (id, foreign_recording_id, mbid, artist_metadata_id, artist_mbid, title, length_ms, popularity, isrcs, is_video, metadata_status)
+      VALUES (?, ?, ?, ?, 'artist-mbid-1', ?, ?, ?, ?, 0, 'musicbrainz')
+    `).run(id, `rec-${id}`, `rec-${id}`, artistMetadata.id, title, lengthMs, popularity, JSON.stringify([isrc]));
+    db.prepare(`
+      INSERT INTO Tracks (id, foreign_track_id, foreign_recording_id, mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms)
+      VALUES (?, ?, ?, ?, 'release-mbid-1', ?, 1, ?, ?, ?, ?)
+    `).run(id, `track-${id}`, `rec-${id}`, `track-${id}`, `rec-${id}`, id, String(id), title, lengthMs);
+    if (hasFile) {
+      db.prepare(`
+        INSERT INTO TrackFiles (artist_metadata_id, album_edition_id, track_id, recording_id, file_path, relative_path, library_root, filename, extension, file_type, file_class, quality, library_slot, library_id)
+        VALUES (?, (SELECT album_edition_id FROM Tracks WHERE id = ?), ?, ?, ?, ?, ?, ?, 'flac', 'track', 'audio', 'lossless', 'stereo', (SELECT id FROM Libraries WHERE name = 'Stereo'))
+      `).run(artistMetadata.id, id, id, id, path.join(tempDir, `${id}.flac`), `${id}.flac`, tempDir, `${id}.flac`);
+      fs.writeFileSync(path.join(tempDir, `${id}.flac`), "audio");
+    }
+  };
+  seed(9501, "Titanium", 245_000, 90, "GB28K1100036", false);
+  seed(9502, "Titanium", 246_000, 70, "GB28K1100036", true);
+  seed(9503, "Titanium (Future Rave remix)", 211_000, 60, "GB28K2100001", true);
+  seed(9504, "Titanium", 390_000, 50, "GB28K1100099", true);
+
+  const page = await readArtistPage(artistId, { includeReleaseGroups: false, includeTracks: true, includeVideos: false });
+  const tracks = (page?.rows || [])
+    .flatMap((row: any) => row.modules || [])
+    .find((module: any) => module.title === "Top Tracks")?.items || [];
+  assert.deepEqual(
+    tracks.filter((track: any) => track.title.startsWith("Titanium"))
+      .map((track: any) => [track.title, track.duration, track.popularity, track.files.map((file: any) => path.basename(file.file_path))]),
+    [["Titanium", 246, 90, ["9502.flac"]], ["Titanium (Future Rave remix)", 211, 60, ["9503.flac"]]],
+  );
+});
+
 test("artist top-track projection returns the indexed top 100 recordings", async () => {
   const { artistId } = seedCanonicalArtistPage();
   const { db } = dbModule;

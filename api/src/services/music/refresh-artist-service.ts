@@ -236,34 +236,39 @@ export class RefreshArtistService {
             );
         }
         if (this.isVideoLibraryEnabled() && artistMbid !== VARIOUS_ARTISTS_MBID) {
-            try {
-                const syncedVideos = await syncMusicBrainzVideosForArtist(artistMbid);
-                if (syncedVideos > 0) {
-                    console.log(`[RefreshArtistService] Synced ${syncedVideos} MusicBrainz video recording(s) for artist ${artistMbid}`);
-                }
-            } catch (error) {
-                // The albums do not depend on it, and the next refresh asks again for the videos that are missing.
-                console.warn(`[RefreshArtistService] MusicBrainz video sync failed for ${artistMbid}:`, error);
-            }
-            try {
-                const youtubeVideos = await syncYouTubeVideoCatalogForArtist(artistId, artistMbid);
-                if (youtubeVideos > 0) {
-                    console.log(`[RefreshArtistService] Synced ${youtubeVideos} YouTube video recording(s) for artist ${artistMbid}`);
-                }
-            } catch (error) {
-                console.warn(`[RefreshArtistService] YouTube video catalog sync failed for ${artistMbid}:`, error);
-            }
-            try {
-                const backfilled = await RefreshVideoService.backfillMissingVideoOfferQuality(artistMbid);
-                if (backfilled > 0) {
-                    console.log(`[RefreshArtistService] Backfilled quality on ${backfilled} video offer(s) for artist ${artistMbid}`);
-                }
-            } catch (error) {
-                console.warn(`[RefreshArtistService] Video offer quality backfill failed for ${artistMbid}:`, error);
-            }
+            await this.syncArtistVideoCatalog(artistId, artistMbid);
         }
 
         return { artistMbid };
+    }
+
+    /** The videos that MusicBrainz and YouTube know. */
+    private static async syncArtistVideoCatalog(artistId: string, artistMbid: string): Promise<void> {
+        try {
+            const syncedVideos = await syncMusicBrainzVideosForArtist(artistMbid);
+            if (syncedVideos > 0) {
+                console.log(`[RefreshArtistService] Synced ${syncedVideos} MusicBrainz video recording(s) for artist ${artistMbid}`);
+            }
+        } catch (error) {
+            // The albums do not depend on it, and the next refresh asks again for the videos that are missing.
+            console.warn(`[RefreshArtistService] MusicBrainz video sync failed for ${artistMbid}:`, error);
+        }
+        try {
+            const youtubeVideos = await syncYouTubeVideoCatalogForArtist(artistId, artistMbid);
+            if (youtubeVideos > 0) {
+                console.log(`[RefreshArtistService] Synced ${youtubeVideos} YouTube video recording(s) for artist ${artistMbid}`);
+            }
+        } catch (error) {
+            console.warn(`[RefreshArtistService] YouTube video catalog sync failed for ${artistMbid}:`, error);
+        }
+        try {
+            const backfilled = await RefreshVideoService.backfillMissingVideoOfferQuality(artistMbid);
+            if (backfilled > 0) {
+                console.log(`[RefreshArtistService] Backfilled quality on ${backfilled} video offer(s) for artist ${artistMbid}`);
+            }
+        } catch (error) {
+            console.warn(`[RefreshArtistService] Video offer quality backfill failed for ${artistMbid}:`, error);
+        }
     }
 
     /**
@@ -1442,13 +1447,10 @@ export class RefreshArtistService {
         if (!shouldHydrateCatalog) {
             console.log(`[RefreshArtistService] Skipping broad catalog hydration for artist ${artistId} (managed metadata already present)`);
 
-            if (shouldRefreshArtistVideos) {
-                try {
-                    await syncYouTubeVideoCatalogForArtist(artistId, artistMbid);
-                } catch (error) {
-                    console.warn(`[RefreshArtistService] YouTube video catalog sync failed for ${artistId}:`, error);
-                }
+            if (shouldRefreshArtistVideos && artistMbid) {
+                await this.syncArtistVideoCatalog(artistId, artistMbid);
                 await this.refreshProviderVideos(videoCatalogProviders, artistId, artistMbid, options);
+                await this.syncCatalogVideoAudioRelations(artistMbid);
             }
             await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
             await this.precacheArtistMediaCovers(artistId, artistMbid);
@@ -1732,7 +1734,13 @@ export class RefreshArtistService {
             reportPhase(`${provider.name}: finding the artist`);
             const providerArtistIds = isVariousArtists
                 ? []
-                : await resolveProviderArtistIds(provider, artistId, artistMbid);
+                : await this.retryOnRateLimit(
+                    () => resolveProviderArtistIds(provider, artistId, artistMbid),
+                    { provider, action: `find artist ${artistId}`, options },
+                ).catch((error) => {
+                    console.warn(`[RefreshArtistService] Failed to find ${artistId} on ${provider.name}:`, error);
+                    return [];
+                });
 
             let ownAlbums: any[] = [];
             let ownReleaseGroupMatches = new Map<string, ProviderReleaseGroupMatch>();
@@ -2003,11 +2011,14 @@ export class RefreshArtistService {
         }
 
         await Promise.all(providers.map(async (provider) => {
-            const providerArtistIds = await resolveProviderArtistIds(provider, artistId, artistMbid);
-            if (providerArtistIds.length === 0) {
-                return;
-            }
             try {
+                const providerArtistIds = await this.retryOnRateLimit(
+                    () => resolveProviderArtistIds(provider, artistId, artistMbid),
+                    { provider, action: `find artist ${artistId}`, options },
+                );
+                if (providerArtistIds.length === 0) {
+                    return;
+                }
                 await this.refreshProviderVideosForMatchedArtist(provider, providerArtistIds, artistId, options);
             } catch (err) {
                 console.warn(`[RefreshArtistService] Non-fatal error fetching videos on ${provider.name} for ${artistId}:`, err);

@@ -8,6 +8,7 @@ import {
   curateLibraryReleases,
   DEFAULT_COMPILATION_POLICY,
   editionTitleMatchesAlbum,
+  isCompilation,
   selectPlainLidarrEditions,
   type CanonicalMediumKind,
   type CurationEditionCandidate,
@@ -506,6 +507,57 @@ export class LibraryCurationService {
     ) as Array<{ edition_id: number; release_group_id: number; title: string }>;
   }
 
+  /**
+   * On a compilation only the artist's own songs count. One duet on "The Very
+   * Best of Cher" is no reason to want the other twenty songs of Cher. An
+   * artist on the cover is on all of it, except the songs of somebody else on
+   * the cover: MusicBrainz often credits only the composer where an orchestra
+   * plays, and a DJ mix is the work of who mixed it.
+   */
+  private countOwnSongsOnly(
+    artist: LibraryArtistRow,
+    candidates: readonly CurationEditionCandidate[],
+    scopes: ReadonlyMap<number, readonly LibraryReleaseScopeInput[]>,
+    chosenReleaseGroupIds: ReadonlySet<number>,
+    unitByRecording: ReadonlyMap<number, number>,
+  ): CurationEditionCandidate[] {
+    const ownUnits = mapRecordingsToCoverageUnits(this.db.prepare(`
+      SELECT id FROM Recordings WHERE artist_metadata_id = @artistId
+      UNION SELECT recording_id FROM RecordingArtistCredits WHERE artist_id = @artistId
+      UNION SELECT track.recording_id FROM TrackArtistCredits credit
+        JOIN Tracks track ON track.id = credit.track_id
+        WHERE credit.artist_id = @artistId AND track.recording_id IS NOT NULL
+    `).pluck().all({ artistId: artist.artist_id }) as number[], unitByRecording);
+    const songsOfOthersOnTheCover = this.db.prepare(`
+      SELECT track.recording_id
+      FROM ReleaseArtistCredits cover
+      JOIN Tracks track ON track.album_edition_id = cover.edition_id
+      JOIN TrackArtistCredits credit ON credit.track_id = track.id AND credit.artist_id = cover.artist_id
+      WHERE cover.edition_id = ? AND cover.artist_id <> ? AND track.recording_id IS NOT NULL
+    `).pluck();
+    return candidates.map((candidate) => {
+      if (!isCompilation(candidate) || candidate.protected || chosenReleaseGroupIds.has(candidate.releaseGroupId)) return candidate;
+      const units = [...candidate.attainableUnitIds];
+      const credited = units.filter((unitId) => ownUnits.has(unitId));
+      let own = new Set(credited);
+      if (scopes.get(candidate.editionId)?.some((scope) =>
+        scope.libraryArtistId === artist.library_artist_id && scope.scopeType !== "track_credit")) {
+        // "Mozart; London Symphony Orchestra" may name the orchestra on none of its tracks.
+        if (credited.length === 0) return candidate;
+        const others = mapRecordingsToCoverageUnits(
+          songsOfOthersOnTheCover.all(candidate.editionId, artist.artist_id) as number[],
+          unitByRecording,
+        );
+        own = new Set(units.filter((unitId) => ownUnits.has(unitId) || !others.has(unitId)));
+      }
+      return {
+        ...candidate,
+        attainableUnitIds: own,
+        unwantedUnitCount: (candidate.unwantedUnitCount ?? 0) + units.length - own.size,
+      };
+    });
+  }
+
   /** Work out what this pass would monitor. Reads only, so it needs no write gate. */
   decideCuration(input: CurationInput): CurationPass | null {
     const library = this.db.prepare(`
@@ -769,7 +821,13 @@ export class LibraryCurationService {
       // a current edition of the same recordings is the one curation keeps.
       const automatic = redundancyEnabled && followedIds.has(libraryArtist.library_artist_id);
       const plannerCandidates = automatic
-        ? scopedCandidates.filter((candidate) => !staleFileEditionIds.has(candidate.editionId))
+        ? this.countOwnSongsOnly(
+          libraryArtist,
+          scopedCandidates.filter((candidate) => !staleFileEditionIds.has(candidate.editionId)),
+          candidateScopes,
+          chosenReleaseGroupIds,
+          coverageUnitByRecording,
+        )
         : scopedCandidates;
       if (plannerCandidates.length === 0) continue;
 
@@ -1143,28 +1201,32 @@ function isPreferredCountry(country: string | null): boolean {
 
 function secondaryTypeRankFor(raw: string | null): number {
   const types = parseMusicBrainzSecondaryTypes(raw);
-  if (types.includes("compilation") || types.includes("mixtape/streetware") || types.includes("dj-mix")) return 3;
+  if (types.includes("compilation") || types.includes("dj-mix")) return 3;
   if (types.includes("remix")) return 2;
   if (types.includes("live") || types.includes("soundtrack")) return 1;
   return 0;
 }
 
-/** The selected album that shares most with an album that leaves. */
+/** Where the songs of an album that leaves are: the album with most of them, and how many more it takes. */
 function replacementTitleFor(
   leaving: readonly CurationEditionCandidate[],
   representatives: readonly CurationEditionCandidate[],
   editionTitleById: ReadonlyMap<number, string>,
 ): string | null {
   const dropped = new Set(leaving.flatMap((candidate) => [...candidate.attainableUnitIds]));
-  let best: { title: string; overlap: number } | null = null;
-  for (const candidate of representatives) {
-    let overlap = 0;
-    for (const unitId of candidate.attainableUnitIds) {
-      if (dropped.has(unitId)) overlap += 1;
-    }
-    const title = editionTitleById.get(candidate.editionId);
-    if (!title || overlap === 0) continue;
-    if (!best || overlap > best.overlap) best = { title, overlap };
+  let albums = representatives.map((candidate) => ({
+    title: editionTitleById.get(candidate.editionId),
+    songs: [...candidate.attainableUnitIds].filter((unitId) => dropped.has(unitId)),
+  })).filter((album) => album.title && album.songs.length > 0);
+  const titles: string[] = [];
+  while (albums.length > 0) {
+    const best = albums.reduce((most, album) => album.songs.length > most.songs.length ? album : most);
+    titles.push(best.title!);
+    const found = new Set(best.songs);
+    albums = albums
+      .map((album) => ({ ...album, songs: album.songs.filter((unitId) => !found.has(unitId)) }))
+      .filter((album) => album.songs.length > 0);
   }
-  return best?.title ?? null;
+  if (titles.length <= 2) return titles.join(" and ") || null;
+  return `${titles[0]} and ${titles.length - 1} other albums`;
 }

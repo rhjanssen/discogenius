@@ -72,7 +72,8 @@ async function findArtistByName(provider: ArtistPageProvider, artistName: string
  * The pages of an artist on a service, the best first. A name is no proof: Van
  * Morrison was a namesake with two albums. Where MusicBrainz links to another
  * page than the one found by name, the page with most of our albums stays;
- * the links are not always right either.
+ * the links are not always right either. A service that is out of requests has
+ * not said that the artist is not there, so then it throws.
  */
 export async function resolveProviderArtistIds(
     provider: ArtistPageProvider,
@@ -136,6 +137,7 @@ export async function resolveProviderArtistIds(
         const found = artistName ? await findArtistByName(provider, artistName, artistMbid) : null;
         return found ? [found] : [];
     } catch (error) {
+        if (acceptedIds.length === 0 && (error as { status?: number }).status === 429) throw error;
         console.warn(`[RefreshArtistService] Failed to resolve ${provider.name} artist for ${artistMbid}:`, error);
         return acceptedIds;
     }
@@ -169,7 +171,8 @@ export async function refreshArtistBiography(artistId: string, options: RefreshO
         if (typeof provider.getArtistBio !== "function") {
             continue;
         }
-        const providerArtistIds = await resolveProviderArtistIds(provider, artistId, artistMbid);
+        // The refresh asks again and waits for the answer; a biography is not worth that.
+        const providerArtistIds = await resolveProviderArtistIds(provider, artistId, artistMbid).catch(() => []);
         for (const providerArtistId of providerArtistIds) {
             candidates.push({ provider: provider.id, providerId: providerArtistId });
         }

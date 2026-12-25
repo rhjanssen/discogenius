@@ -40,7 +40,8 @@ before(async () => {
   appEventsModule = await import("../commands/app-events.js");
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await (libraryStatsModule.LibraryStatsQueryService as unknown as { pending: Promise<unknown> | null }).pending;
   resetActiveSchemaRows(dbModule.db);
   dbModule.db.prepare("DELETE FROM ArtistStatistics").run();
   dbModule.db.prepare("UPDATE Libraries SET enabled = 1").run();
@@ -403,7 +404,8 @@ test("disabled audio Libraries do not contribute monitoring or completion", asyn
   assert.deepEqual(snapshot.files, { total: 1, totalSizeBytes: 100 });
 });
 
-test("mutation bursts keep a warm statistics response while one worker refreshes it", async () => {
+test("mutation bursts keep a warm statistics response while one worker refreshes it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const initial = await libraryStatsModule.LibraryStatsQueryService.getSnapshot();
   assert.equal(initial.artists.monitored, 0);
 
@@ -439,6 +441,25 @@ test("mutation bursts keep a warm statistics response while one worker refreshes
   const refreshed = await service.getSnapshot();
   assert.notEqual(refreshed, initial);
   assert.equal(refreshed.artists.monitored, 1);
+});
+
+test("a count that took long is not repeated right after the next change", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const service = libraryStatsModule.LibraryStatsQueryService;
+  const first = service.getSnapshot();
+  t.mock.timers.tick(2_000);
+  const slow = await first;
+
+  const changeAndAsk = async () => {
+    appEventsModule.appEvents.emit(appEventsModule.AppEvent.FILE_ADDED, {});
+    await service.getSnapshot();
+    await (service as unknown as { pending: Promise<unknown> | null }).pending;
+    return service.getSnapshot();
+  };
+  t.mock.timers.tick(15_000);
+  assert.equal(await changeAndAsk(), slow);
+  t.mock.timers.tick(6_000);
+  assert.notEqual(await changeAndAsk(), slow);
 });
 
 

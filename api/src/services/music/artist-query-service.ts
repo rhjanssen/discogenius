@@ -109,15 +109,6 @@ function parseJsonStringArray(value: unknown): string[] {
     }
 }
 
-function normalizeTopTrackGroupKey(value: unknown): string {
-    return String(value || "")
-        .toLowerCase()
-        .replace(/\([^)]*\)/g, " ")
-        .replace(/[^a-z0-9]+/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
 function mergeQualityTags(...groups: Array<unknown>): string[] {
     const seen = new Set<string>();
     const merged: string[] = [];
@@ -135,54 +126,6 @@ function mergeQualityTags(...groups: Array<unknown>): string[] {
         }
     }
     return merged.sort((a, b) => Number(isSpatialAudioQuality(a)) - Number(isSpatialAudioQuality(b)));
-}
-
-function topTrackRepresentativeScore(track: any): number {
-    let score = 0;
-    if (track.is_downloaded || track.downloaded) score += 100;
-    if (track.preview_provider_track_id) score += 40;
-    if (Array.isArray(track.files) && track.files.length > 0) score += 20;
-    if (track.quality && !isSpatialAudioQuality(track.quality)) score += 10;
-    if (track.album?.cover_id || track.album_cover || track.cover_url) score += 2;
-    return score;
-}
-
-function mergeTopTrackRows(tracks: any[]): any[] {
-    const grouped = new Map<string, any>();
-    const order: string[] = [];
-
-    for (const track of tracks) {
-        const key = normalizeTopTrackGroupKey(track.title) || String(track.id);
-        const existing = grouped.get(key);
-        if (!existing) {
-            grouped.set(key, { ...track });
-            order.push(key);
-            continue;
-        }
-
-        const useIncoming = topTrackRepresentativeScore(track) > topTrackRepresentativeScore(existing);
-        const representative = useIncoming ? { ...track } : { ...existing };
-        const fallback = useIncoming ? existing : track;
-        const mergedQualityTags = mergeQualityTags(existing.qualityTags, existing.quality, track.qualityTags, track.quality);
-        const mergedFiles = [
-            ...(Array.isArray(existing.files) ? existing.files : []),
-            ...(Array.isArray(track.files) ? track.files : []),
-        ];
-
-        grouped.set(key, {
-            ...fallback,
-            ...representative,
-            quality: representative.quality || mergedQualityTags[0] || fallback.quality || null,
-            qualityTags: mergedQualityTags,
-            downloaded: Boolean(existing.downloaded || track.downloaded || existing.is_downloaded || track.is_downloaded),
-            is_downloaded: Boolean(existing.is_downloaded || track.is_downloaded || existing.downloaded || track.downloaded),
-            preview_provider: representative.preview_provider || fallback.preview_provider || null,
-            preview_provider_track_id: representative.preview_provider_track_id || fallback.preview_provider_track_id || null,
-            files: mergedFiles.length > 0 ? mergedFiles : representative.files,
-        });
-    }
-
-    return order.map((key) => grouped.get(key)).filter(Boolean);
 }
 
 function normalizeReleaseGroupPrimaryType(value: unknown): string {
@@ -1152,7 +1095,7 @@ export class ArtistQueryService {
             downloadStats: releaseGroupDownloadStats.get(String(row.mbid)),
         }));
 
-        const hydratedTopTracks = mergeTopTrackRows(hydrateTrackRows(topTracks).map((track, index) => {
+        const hydratedTopTracks = hydrateTrackRows(topTracks).map((track, index) => {
             const sourceTrack = topTracks[index];
 
             return {
@@ -1166,7 +1109,7 @@ export class ArtistQueryService {
                     }) || null,
                 },
             };
-        }));
+        });
 
         const rows: any[] = [];
 

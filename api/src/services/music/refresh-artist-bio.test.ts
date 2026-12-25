@@ -7,6 +7,7 @@ const { db, dbModule } = await openActiveSchemaDb();
 const { resolveProviderArtistIds } = await import("./refresh-artist-bio.js");
 const { storeProviderArtistMatch } = await import("./refresh-artist-match.js");
 const { ProviderArtistIdentityService } = await import("../metadata/provider-artist-identity-service.js");
+const { ProviderRateLimitError } = await import("../providers/provider-request-state.js");
 
 const MBID = "a41ac10f-0a56-4672-9161-b83f9b223559";
 const OWN_ALBUMS = ["Moondance", "Astral Weeks", "Tupelo Honey"];
@@ -84,6 +85,16 @@ test("a service that does not answer changes nothing", async () => {
 
   assert.deepEqual(await pagesOf(provider), ["10"]);
   assert.deepEqual(await pagesOf(deezer({ 10: [], 11: OWN_ALBUMS })), ["11"], "and the next refresh compares again");
+});
+
+test("a service that is out of requests has not said that the artist is not there", async () => {
+  const provider = deezer({ 10: OWN_ALBUMS }, [{ providerId: "10", name: "Van Morrison" }]);
+  const { search } = provider;
+  provider.search = async () => { throw new ProviderRateLimitError("deezer", Date.now() + 60_000); };
+  await assert.rejects(pagesOf(provider), ProviderRateLimitError);
+
+  provider.search = search;
+  assert.deepEqual(await pagesOf(provider), ["10"]);
 });
 
 test("of several artists with the same name, the one with the artist's albums is chosen", async () => {

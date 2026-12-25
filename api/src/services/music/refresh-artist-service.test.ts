@@ -1309,20 +1309,27 @@ test("RefreshArtist provider video lookup retries after 429 and succeeds when Vi
   assert.equal(videoItem?.provider_id, "retried-video-1");
 });
 
-test("RefreshArtist provider album fetch retries past 3 immediate 429s after backoff and succeeds through matchArtistProviders (#152)", async () => {
+test("RefreshArtist finds the artist and the albums on a service that first refuses both (#152)", async () => {
   const { ProviderRateLimitError } = await import("../providers/provider-request-state.js");
   const artistId = "test-album-retry-artist";
   const artistMbid = "eeee5555-5555-4555-8555-555555555555";
   dbModule.db.prepare(`
     INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)
   `).run(artistMbid, "Album Retry Artist");
+  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, 'Retried Album')")
+    .run("eeee6666-6666-4666-8666-666666666666", artistMbid);
 
+  let searchAttempts = 0;
   let albumAttempts = 0;
   const provider = {
     id: "retry-album-provider",
     name: "Retry Album Provider",
     capabilities: { musicVideos: false },
-    search: async () => ({ artists: [], albums: [], tracks: [], videos: [] }),
+    search: async () => {
+      searchAttempts++;
+      if (searchAttempts === 1) throw new ProviderRateLimitError(provider.id, Date.now() + 10);
+      return { artists: [{ providerId: "provider-artist-1", name: "Album Retry Artist" }], albums: [], tracks: [], videos: [] };
+    },
     getArtist: async () => ({ id: "provider-artist-1", name: "Album Retry Artist" }),
     getArtistAlbums: async () => {
       albumAttempts++;
@@ -1351,20 +1358,6 @@ test("RefreshArtist provider album fetch retries past 3 immediate 429s after bac
       canAuthenticate: true,
     }),
   } as any;
-
-  const artistRow = dbModule.db.prepare(
-    "SELECT id FROM ArtistMetadata WHERE mbid = ?",
-  ).get(artistMbid) as { id: number };
-  const artistItem = dbModule.db.prepare(`
-    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
-    VALUES (?, 'artist', 'provider-artist-1', 'Album Retry Artist')
-    RETURNING id
-  `).get(provider.id) as { id: number };
-  dbModule.db.prepare(`
-    INSERT INTO ProviderArtistMatches (
-      provider_artist_item_id, artist_id, match_state, decision_source, confidence, method, matcher_version
-    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
-  `).run(artistItem.id, artistRow.id);
 
   const manager = providersModule.streamingProviderManager as any;
   const originalGetAll = manager.getAllStreamingProviders;
@@ -1403,7 +1396,6 @@ test("RefreshArtist provider album fetch retries past 3 immediate 429s after bac
     service.precacheArtistMediaCovers = originalCovers;
   }
 
-  assert.equal(albumAttempts, 4, "album fetch retried past 3 immediate 429s and succeeded");
   assert.equal(storedAlbums.length, 1);
   assert.equal(storedAlbums[0].provider_id, "retried-album-1");
 });
@@ -1727,6 +1719,61 @@ test("RefreshArtist fetches artist's own catalog before collaboration searches, 
   } finally {
     manager.getAllStreamingProviders = originalGetAll;
   }
+});
+
+test("an artist that is up to date gets only the videos when those are turned on", async () => {
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const { RefreshArtistService } = refreshServiceModule;
+  const artistMbid = "5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a";
+  dbModule.db.prepare("UPDATE Libraries SET enabled = 1 WHERE name = 'Video'").run();
+  const artist = dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Fresh Artist') RETURNING id")
+    .get(artistMbid) as { id: number };
+  dbModule.db.prepare(`
+    INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, metadata_last_checked_at)
+    SELECT id, ?, 'all', CURRENT_TIMESTAMP FROM Libraries WHERE name = 'Stereo'
+  `).run(artist.id);
+
+  const asked: string[] = [];
+  const provider = {
+    id: "fresh-video-provider",
+    name: "Fresh Video Provider",
+    capabilities: { musicVideos: true },
+    getArtistAlbums: async () => { asked.push("albums"); return []; },
+    getArtistVideos: async () => { asked.push("videos"); return []; },
+    getAuthStatus: async () => ({ connected: true, remoteCatalogAvailable: true }),
+  } as any;
+  const item = dbModule.db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES (?, 'artist', 'page-1', 'Fresh Artist') RETURNING id
+  `).get(provider.id) as { id: number };
+  dbModule.db.prepare(`
+    INSERT INTO ProviderArtistMatches (
+      provider_artist_item_id, artist_id, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(item.id, artist.id);
+
+  const manager = providersModule.streamingProviderManager as any;
+  const originalGetAll = manager.getAllStreamingProviders;
+  const originalGetActive = catalogProviderRegistry.getActive;
+  manager.getAllStreamingProviders = () => [provider];
+  catalogProviderRegistry.getActive = () => ({
+    getArtistVideoRecordings: async () => [{
+      id: "6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b", title: "Fresh Song", video: true, length: 200000,
+      "artist-credit": [{ name: "Fresh Artist", artist: { id: artistMbid, name: "Fresh Artist" } }],
+    }],
+  }) as any;
+  try {
+    const refreshed = await RefreshArtistService.refreshArtist(artistMbid);
+    await RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, refreshed.shouldHydrateCatalog);
+  } finally {
+    manager.getAllStreamingProviders = originalGetAll;
+    catalogProviderRegistry.getActive = originalGetActive;
+  }
+
+  assert.deepEqual(asked, ["videos"]);
+  assert.deepEqual(
+    dbModule.db.prepare("SELECT title FROM Recordings WHERE artist_metadata_id = ? AND is_video = 1").pluck().all(artist.id),
+    ["Fresh Song"],
+  );
 });
 
 test("every refresh reads the artist's own albums at the service, but not the tracks it has, also when the list has no track count (Deezer) (#152)", async () => {

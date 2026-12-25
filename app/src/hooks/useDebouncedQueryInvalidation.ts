@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef } from "react";
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useGlobalEvents, type GlobalEventPayload } from "@/hooks/useGlobalEvents";
 
+/** After a refetch, events wait this many times what it took: a slow server is asked at most a tenth of the time. */
+const REST_FACTOR = 10;
+const MAX_REST_MS = 60_000;
+
 interface UseDebouncedQueryInvalidationOptions {
   queryKeys: QueryKey[];
   globalEvents?: string[];
@@ -26,6 +30,9 @@ export function useDebouncedQueryInvalidation({
 }: UseDebouncedQueryInvalidationOptions) {
   const queryClient = useQueryClient();
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restUntilRef = useRef(0);
+  // What the user did here shows at once, also when the server reports it a moment later.
+  const byUserRef = useRef(false);
   const lastGlobalEvent = useGlobalEvents(enabled ? (globalEvents ?? []) : []);
 
   // Callers rebuild queryKeys every render; read them through a ref so
@@ -48,20 +55,23 @@ export function useDebouncedQueryInvalidation({
       clearTimeout(timerRef.current);
     }
 
+    const restMs = () => (byUserRef.current ? 0 : restUntilRef.current - Date.now());
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       // Invalidating cancels a fetch that runs. With changes coming in faster
       // than the server answers, no answer would ever arrive.
-      if (queryKeysRef.current.some((queryKey) => queryClient.isFetching({ queryKey }) > 0)) {
+      if (restMs() > 0 || queryKeysRef.current.some((queryKey) => queryClient.isFetching({ queryKey }) > 0)) {
         scheduleInvalidation();
         return;
       }
-      for (const queryKey of queryKeysRef.current) {
-        // invalidateQueries already refetches active queries; a follow-up
-        // refetchQueries would cancel that in-flight fetch and start another.
-        void queryClient.invalidateQueries({ queryKey });
-      }
-    }, debounceMs);
+      // invalidateQueries already refetches active queries; a follow-up
+      // refetchQueries would cancel that in-flight fetch and start another.
+      byUserRef.current = false;
+      const startedAt = Date.now();
+      void Promise.all(queryKeysRef.current.map((queryKey) => queryClient.invalidateQueries({ queryKey }))).then(() => {
+        restUntilRef.current = Date.now() + Math.min((Date.now() - startedAt) * REST_FACTOR, MAX_REST_MS);
+      });
+    }, Math.max(debounceMs, restMs()));
   }, [debounceMs, enabled, queryClient]);
 
   useEffect(() => {
@@ -82,13 +92,17 @@ export function useDebouncedQueryInvalidation({
       return;
     }
 
+    const invalidateSoon = () => {
+      byUserRef.current = true;
+      scheduleInvalidation();
+    };
     for (const eventName of windowEvents) {
-      window.addEventListener(eventName, scheduleInvalidation);
+      window.addEventListener(eventName, invalidateSoon);
     }
 
     return () => {
       for (const eventName of windowEvents) {
-        window.removeEventListener(eventName, scheduleInvalidation);
+        window.removeEventListener(eventName, invalidateSoon);
       }
     };
   }, [enabled, scheduleInvalidation, windowEvents]);

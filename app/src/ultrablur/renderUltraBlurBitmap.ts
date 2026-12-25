@@ -8,7 +8,7 @@ import { getBrandTokensFromPalette } from "@/theme/fluentThemeDesigner";
  * through Fluent's brand ramp (`getBrandTokensFromPalette`) so cover brightness
  * does not drive wash brightness:
  *  - dark → brand step 40 (rich, saturated)
- *  - light → brand step 120 (bright tint) mixed onto white paper
+ *  - light → a little of brand step 80 on white paper, which stays calmer than a lot of a bright tint
  *
  * Matches Fluent Mica layering: the bake is the opaque foundation; UI chrome
  * sits on top with low-opacity LayerFill-style surfaces (see Layout / cards).
@@ -21,15 +21,15 @@ const FALLOFF = 5;
 const GLOWS = { tl: [0.18, 0.2], tr: [0.88, 0.12], bl: [0.12, 0.88], br: [0.78, 0.86] } as const;
 /** Field vs paper/void. Light stays mostly white with a soft pastel tint. */
 const DARK_MIX = 0.95;
-const LIGHT_MIX = 0.5;
+const LIGHT_MIX = 0.42;
 /** Fluent BrandVariants steps — same L for every corner within a theme. */
 const DARK_BRAND_STEP = 40 as const;
-const LIGHT_BRAND_STEP = 120 as const;
+const LIGHT_BRAND_STEP = 80 as const;
 /** Pure-ish white paper so light mode reads as white + colour, not grey wash. */
 const LIGHT_PAPER = { r: 255, g: 255, b: 255 };
 const DARK_VOID = { r: 6, g: 8, b: 12 };
 /** Share of the light a dark wash loses in its outermost corners, as in Plexamp. The edges between them keep it. */
-const DARK_CORNER_FALLOFF = 0.7;
+const DARK_CORNER_FALLOFF = 0.85;
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
@@ -133,7 +133,7 @@ export function ultraBlurWashExtremes(
   })));
 }
 
-const BAKE_CACHE_VERSION = "ub11";
+const BAKE_CACHE_VERSION = "ub14";
 const bakeCache = new Map<string, string>();
 
 /**
@@ -182,7 +182,7 @@ export function renderUltraBlurDataUrl(colors: UltraBlurColors, isDarkMode: bool
         g += wash.g * weight;
         b += wash.b * weight;
       }
-      const light = 1 - cornerFalloff * Math.abs((2 * nx - 1) * (2 * ny - 1)) ** 1.5;
+      const light = 1 - cornerFalloff * Math.abs((2 * nx - 1) * (2 * ny - 1));
       const i = (y * BITMAP_W + x) * 4;
       // The random rounding hides the steps between two 8-bit values.
       image.data[i] = linear01ToSrgb8(((r / sum) * mix + paper.r * (1 - mix)) * light, rand());

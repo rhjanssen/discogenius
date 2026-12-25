@@ -86,12 +86,14 @@ No `user_version` bump. `decision` on `LibraryAlbums` and `LibraryEditions`, plu
 The goal is every song that can be obtained once, with as few songs twice as possible.
 
 1. **What is wanted.** The type filter removes release groups, as in Lidarr. "Live", "Remixes" and "Demos" also decide per song: with Live off, a unit of which all recordings are live is not wanted, so no compilation or single is kept for it, and an edition without a bonus concert is preferred.
-2. **Where it comes from.** Albums first, then EPs and singles, in the original discography; one edition per album, and a second one only for songs that are nowhere else. What is still missing comes from compilations, chosen by the number of songs they bring (`ITS_SONGS`): two small albums win from a box of a hundred songs. "As few albums as possible" counts releases instead (`ONE_EDITION`).
-3. **Afterwards.** An extra edition or a compilation of which every song is on something else that is chosen goes. Artists who share an album share the edition that has what both chose.
+2. **Where it comes from.** Albums first, then EPs and singles, in the original discography; one edition per album, and a second one only for songs that are nowhere else. What is still missing comes from compilations, chosen by the number of songs they bring (`ITS_SONGS`): two small albums win from a box of a hundred songs. On a compilation only the songs that credit the followed artist count, so one duet on somebody else's collection is not a reason to want the other twenty songs. An artist who is on the cover counts for all of it, except for the songs of somebody else on the cover: a box of an orchestra often credits only the composers, and a DJ mix is the work of who mixed it. A cover that names the artist while no track does stays complete. "As few albums as possible" counts releases instead (`ONE_EDITION`).
+3. **Afterwards.** An extra edition or a compilation of which every song is on something else that is chosen goes. After that, so does a single or EP of which every song is on a compilation that has to stay. An album never goes for a compilation. Artists who share an album share the edition that has what both chose.
 
 A song counts only when a service offers it. Files on disk of a song that no service offers any more do not make their edition chosen; they stay where they are.
 
 Measured on 25 December 2026 on a copy of a library with 610 followed artists, stereo: 100 of the artists went from 46,701 to 42,196 tracks (compilations from 19,002 to 15,373). Removing unmonitored files after a pass over all 610 would delete 413 files, move 500 and leave 382 that are on no chosen edition.
+
+Counting only the artist's own songs on a compilation, and dropping singles that a staying compilation repeats, then took all 610 artists from 23,145 to 22,039 editions and from 260,547 to 256,552 tracks. Of 16 of those artists every one of the 14,809 songs a service offers is still on a chosen edition.
 
 ## Type policy
 

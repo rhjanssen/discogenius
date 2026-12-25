@@ -1,9 +1,10 @@
 import type { UltraBlurColors } from "@/ultrablur/colors";
 
 /**
- * Client port of the Discogenius UltraBlur GetColors path:
- * sample only chromatic pixels (skip near-white / near-black / grey), k-means in
- * a simple Lab-ish space, pick four diverse saturated colours, arrange to corners.
+ * The colours of a picture: k-means over its chromatic pixels (skip near-white /
+ * near-black / grey) in a simple Lab-ish space. The background takes four diverse
+ * colours that cover some ground, each in the corner nearest to it. The accent is
+ * the most telling one, which may be a detail.
  *
  * Corner-region averages fail on white-bordered art (Bastille "&") because the
  * accents live in the centre — this whole-image chromatic palette does not.
@@ -11,13 +12,17 @@ import type { UltraBlurColors } from "@/ultrablur/colors";
 
 type RGB01 = { r: number; g: number; b: number };
 type Lab = { L: number; a: number; b: number };
-type Point = { lab: Lab; rgb: RGB01; w: number; sat: number; luma: number };
-type Cluster = {
+type Point = { lab: Lab; rgb: RGB01; w: number; sat: number; luma: number; x: number; y: number };
+type Placed = { rgb: RGB01; x: number; y: number };
+type Cluster = Placed & {
   center: Lab;
-  rgb: RGB01;
   totalW: number;
   avgSat: number;
   avgLuma: number;
+  pixels: number;
+  /** Centre of its pixels, as a share of the width and height. */
+  x: number;
+  y: number;
 };
 
 const TARGET = 96;
@@ -27,6 +32,10 @@ const MIN_CHROMA = 0.08;
 const MIN_SAT = 0.12;
 const NEAR_WHITE = 0.92;
 const NEAR_BLACK = 0.06;
+/** Share of the coloured pixels a colour needs for a corner of the background. */
+const MIN_CORNER_SHARE = 0.02;
+/** How much the size of a colour counts for the accent, beside how strong it is. */
+const ACCENT_SIZE_EXPONENT = 0.25;
 
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
@@ -108,7 +117,7 @@ function collectPoints(data: Uint8ClampedArray, width: number, height: number): 
       const lumaW = 1 - Math.min(1, Math.abs(luma - 0.55) / 0.55);
       const weight = (0.15 + 0.85 * satW * (0.4 + 0.6 * lumaW)) * (a / 255);
 
-      points.push({ lab: rgbToLab(rgb), rgb, w: weight, sat, luma });
+      points.push({ lab: rgbToLab(rgb), rgb, w: weight, sat, luma, x: x / (width - 1), y: y / (height - 1) });
       if (points.length >= MAX_SAMPLES) return points;
     }
   }
@@ -188,6 +197,9 @@ function kmeans(points: Point[], k: number, iters: number): Cluster[] {
     totalW: 0,
     avgSat: 0,
     avgLuma: 0,
+    pixels: 0,
+    x: 0,
+    y: 0,
   }));
 
   for (const p of points) {
@@ -205,7 +217,10 @@ function kmeans(points: Point[], k: number, iters: number): Cluster[] {
     clusters[bestIdx].rgb.b += p.rgb.b * p.w;
     clusters[bestIdx].avgSat += p.sat * p.w;
     clusters[bestIdx].avgLuma += p.luma * p.w;
+    clusters[bestIdx].x += p.x * p.w;
+    clusters[bestIdx].y += p.y * p.w;
     clusters[bestIdx].totalW += p.w;
+    clusters[bestIdx].pixels += 1;
   }
 
   return clusters
@@ -219,11 +234,15 @@ function kmeans(points: Point[], k: number, iters: number): Cluster[] {
       },
       avgSat: c.avgSat / c.totalW,
       avgLuma: c.avgLuma / c.totalW,
+      x: c.x / c.totalW,
+      y: c.y / c.totalW,
     }));
 }
 
-function pickFour(clusters: Cluster[]): RGB01[] {
+function pickFour(clusters: Cluster[]): Placed[] {
+  const total = clusters.reduce((sum, c) => sum + c.pixels, 0);
   const scored = clusters
+    .filter((c) => c.pixels >= total * MIN_CORNER_SHARE)
     .map((c) => {
       const lPenalty = 1 - Math.min(1, Math.abs(c.avgLuma - 0.55) / 0.55);
       const score = c.totalW * (0.35 + 0.65 * c.avgSat) * (0.55 + 0.45 * lPenalty);
@@ -255,63 +274,47 @@ function pickFour(clusters: Cluster[]): RGB01[] {
     chosen.push(candidates[bestIdx]);
   }
 
-  const colors = chosen.map((c) => c.rgb);
+  const colors: Placed[] = [...chosen];
   while (colors.length < 4 && colors.length > 0) {
     const last = colors[colors.length - 1];
-    colors.push(mixRgb(last, { r: 0, g: 0, b: 0 }, 0.18 + 0.06 * colors.length));
+    colors.push({ ...last, rgb: mixRgb(last.rgb, { r: 0, g: 0, b: 0 }, 0.18 + 0.06 * colors.length) });
   }
   return colors;
 }
 
-function arrangeToCorners(colors: RGB01[]): UltraBlurColors {
-  const labs = colors.map(rgbToLab);
-  let bestI = 0;
-  let bestJ = Math.min(1, colors.length - 1);
-  let bestD = -1;
+function pickAccent(clusters: Cluster[]): string | null {
+  const strength = (c: Cluster) => Math.hypot(c.center.a, c.center.b) * c.pixels ** ACCENT_SIZE_EXPONENT;
+  const best = clusters.reduce<Cluster | null>((a, b) => (a && strength(a) >= strength(b) ? a : b), null);
+  return best && chromaSatLuma(best.rgb).chroma >= MIN_CHROMA ? rgbToHex01(best.rgb) : null;
+}
 
-  for (let i = 0; i < labs.length; i += 1) {
-    for (let j = i + 1; j < labs.length; j += 1) {
-      const d = tintDist2(labs[i], labs[j]);
-      if (d > bestD) {
-        bestD = d;
-        bestI = i;
-        bestJ = j;
-      }
+const CORNERS = [
+  { corner: "topLeft", x: 0, y: 0 },
+  { corner: "topRight", x: 1, y: 0 },
+  { corner: "bottomLeft", x: 0, y: 1 },
+  { corner: "bottomRight", x: 1, y: 1 },
+] as const;
+
+/** Each colour goes to a corner of its own, all as near as possible to where they are in the picture. */
+function arrangeToCorners(colors: Placed[]): Omit<UltraBlurColors, "accent"> {
+  let best: Placed[] = colors;
+  let bestDistance = Infinity;
+  const place = (placed: Placed[], left: Placed[], distance: number) => {
+    if (distance >= bestDistance) return;
+    if (left.length === 0) {
+      best = placed;
+      bestDistance = distance;
+      return;
     }
-  }
-
-  const topLeft = colors[bestI];
-  const bottomRight = colors[bestJ];
-  const rest = colors.filter((_, idx) => idx !== bestI && idx !== bestJ);
-
-  let topRight: RGB01;
-  let bottomLeft: RGB01;
-  if (rest.length < 2) {
-    const c = rest[0] ?? topLeft;
-    topRight = c;
-    bottomLeft = c;
-  } else {
-    const a = rest[0];
-    const b = rest[1];
-    const sum1 = tintDist2(rgbToLab(a), rgbToLab(topLeft)) + tintDist2(rgbToLab(b), rgbToLab(bottomRight));
-    const sum2 = tintDist2(rgbToLab(b), rgbToLab(topLeft)) + tintDist2(rgbToLab(a), rgbToLab(bottomRight));
-    topRight = sum1 <= sum2 ? a : b;
-    bottomLeft = sum1 <= sum2 ? b : a;
-  }
-
-  // Soften slightly toward the mean so corners merge in the bake (soften≈0.12).
-  const avg = mixRgb(
-    mixRgb(topLeft, topRight, 0.5),
-    mixRgb(bottomLeft, bottomRight, 0.5),
-    0.5,
-  );
-  const soften = 0.12;
-  return {
-    topLeft: rgbToHex01(mixRgb(topLeft, avg, soften)),
-    topRight: rgbToHex01(mixRgb(topRight, avg, soften)),
-    bottomLeft: rgbToHex01(mixRgb(bottomLeft, avg, soften)),
-    bottomRight: rgbToHex01(mixRgb(bottomRight, avg, soften)),
+    const corner = CORNERS[placed.length];
+    left.forEach((color, index) => place(
+      [...placed, color],
+      left.filter((_, other) => other !== index),
+      distance + (color.x - corner.x) ** 2 + (color.y - corner.y) ** 2,
+    ));
   };
+  place([], colors, 0);
+  return Object.fromEntries(CORNERS.map(({ corner }, index) => [corner, rgbToHex01(best[index].rgb)])) as unknown as Omit<UltraBlurColors, "accent">;
 }
 
 function rgbToHex01(c: RGB01): string {
@@ -348,10 +351,8 @@ export function extractUltraBlurColorsFromImage(image: HTMLImageElement): UltraB
     const { data } = ctx.getImageData(0, 0, width, height);
     const points = collectPoints(data, width, height);
 
-    let picked: RGB01[] = [];
-    if (points.length >= 24) {
-      picked = pickFour(kmeans(points, K, 12));
-    }
+    const clusters = points.length >= 24 ? kmeans(points, K, 12) : [];
+    let picked = pickFour(clusters);
 
     if (picked.length < 4) {
       let r = 0;
@@ -366,16 +367,16 @@ export function extractUltraBlurColorsFromImage(image: HTMLImageElement): UltraB
       }
       const fallback: RGB01 = w > 0
         ? { r: r / w, g: g / w, b: b / w }
-        : { r: 0.18, g: 0.22, b: 0.28 };
+        : { r: 0.22, g: 0.22, b: 0.22 };
       picked = [
         mixRgb(fallback, { r: 0, g: 0, b: 0 }, 0.12),
         fallback,
         mixRgb(fallback, { r: 1, g: 1, b: 1 }, 0.06),
         mixRgb(fallback, { r: 0, g: 0, b: 0 }, 0.22),
-      ];
+      ].map((rgb) => ({ rgb, x: 0.5, y: 0.5 }));
     }
 
-    return arrangeToCorners(picked.slice(0, 4));
+    return { ...arrangeToCorners(picked), accent: pickAccent(clusters) };
   } catch {
     return null;
   }

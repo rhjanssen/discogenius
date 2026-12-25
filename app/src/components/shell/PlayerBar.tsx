@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { Button, Link, Text, ToggleButton, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { Dismiss20Regular, MusicNote224Regular, NavigationPlay20Filled, NavigationPlay20Regular, TextQuote20Filled, TextQuote20Regular, bundleIcon } from "@fluentui/react-icons";
+import { useCallback, useEffect } from "react";
+import { Button, Link, ProgressBar, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { Dismiss20Regular, MusicNote224Regular } from "@fluentui/react-icons";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { AppTooltip } from "@/components/ui/AppTooltip";
-import { AudioPlayer } from "@/components/ui/AudioPlayer";
-import { LyricsPanel, UpNextPanel } from "./PlayerPanels";
+import { CoverThumb } from "@/components/ui/CoverThumb";
+import { NextButton, PlayPauseButton, PlayerTime, PreviousButton } from "@/components/ui/PlayerControls";
+import { SeekBar } from "@/components/ui/SeekBar";
 import { playerHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
-import { breakpointMedia } from "@/hooks/useBreakpoint";
+import { useAudioPlayback } from "@/hooks/useAudioPlayback";
+import { breakpointMedia, useBreakpoint } from "@/hooks/useBreakpoint";
 import { useHeightVariable } from "@/hooks/useHeightVariable";
 import { forcedColorsMedia } from "@/theme/materials";
 import { ChromeBackdrop } from "@/ultrablur/ChromeBackdrop";
@@ -15,27 +17,32 @@ import { materialTokens } from "@/theme/theme";
 import { api } from "@/services/api";
 import type { TrackListItem } from "@/types/track-list";
 import { navigateToAlbumTrack } from "@/utils/albumNavigation";
+import { useTheme } from "@/providers/themeContext";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { mediaCoverSrc } from "@/utils/artwork";
+import { describeLocalFileQuality, type LocalFileQualityProps } from "@/utils/localQualityTooltip";
+import { FullPlayerDrawer, type PlayerView } from "./FullPlayer";
+import { Lyrics, UpNext } from "./playerIcons";
 
-const Lyrics = bundleIcon(TextQuote20Filled, TextQuote20Regular);
-const UpNext = bundleIcon(NavigationPlay20Filled, NavigationPlay20Regular);
+/** Further into a song, "previous" starts it over, as in other players. */
+const RESTART_AFTER_SECONDS = 3;
 
 const useStyles = makeStyles({
   root: {
     position: "sticky",
     bottom: 0,
     zIndex: 40,
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr) auto",
-    gridTemplateAreas: '"panel panel" "track actions" "controls controls"',
+    display: "flex",
     alignItems: "center",
-    columnGap: tokens.spacingHorizontalM,
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    paddingBottom: `max(${tokens.spacingVerticalS}, env(safe-area-inset-bottom))`,
+    columnGap: tokens.spacingHorizontalXS,
+    paddingRight: tokens.spacingHorizontalS,
+    paddingBottom: "env(safe-area-inset-bottom)",
     [breakpointMedia.medium]: {
+      display: "grid",
       gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr) minmax(max-content, 1fr)",
-      gridTemplateAreas: '"panel panel panel" "track controls actions"',
+      columnGap: tokens.spacingHorizontalM,
+      padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+      paddingBottom: `max(${tokens.spacingVerticalS}, env(safe-area-inset-bottom))`,
     },
   },
   backdrop: {
@@ -43,20 +50,23 @@ const useStyles = makeStyles({
     [breakpointMedia.compactOnly]: { borderTop: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}` },
     [forcedColorsMedia]: { backgroundColor: "Canvas", borderTop: "1px solid CanvasText" },
   },
+  progress: { position: "absolute", top: 0, left: 0, right: 0, backgroundColor: "transparent" },
   track: {
-    gridArea: "track",
+    flex: 1,
     display: "flex",
     alignItems: "center",
     gap: tokens.spacingHorizontalM,
     minWidth: 0,
   },
+  open: { justifyContent: "flex-start", padding: 0, border: "none", borderRadius: 0, fontWeight: "inherit", textAlign: "left" },
+  coverButton: { padding: 0, minWidth: 0, border: "none", flexShrink: 0 },
   cover: {
-    width: "48px",
-    height: "48px",
+    display: "block",
+    width: "60px",
+    height: "60px",
     flexShrink: 0,
-    borderRadius: tokens.borderRadiusMedium,
     objectFit: "cover",
-    [breakpointMedia.medium]: { width: "56px", height: "56px" },
+    [breakpointMedia.medium]: { width: "56px", height: "56px", borderRadius: tokens.borderRadiusMedium },
   },
   coverFallback: {
     display: "flex",
@@ -74,16 +84,8 @@ const useStyles = makeStyles({
     fontWeight: tokens.fontWeightSemibold,
   },
   artist: { color: tokens.colorNeutralForeground2, maxWidth: "100%" },
-  controls: { gridArea: "controls", minWidth: 0 },
-  actions: { gridArea: "actions", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: tokens.spacingHorizontalXS },
-  panel: {
-    gridArea: "panel",
-    maxHeight: "min(50vh, 420px)",
-    overflowY: "auto",
-    marginBottom: tokens.spacingVerticalS,
-    // Lyric positions are measured from here.
-    position: "relative",
-  },
+  controls: { display: "flex", alignItems: "center", gap: tokens.spacingHorizontalS, minWidth: 0 },
+  actions: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: tokens.spacingHorizontalXS },
 });
 
 export interface PlayerBarProps {
@@ -91,7 +93,7 @@ export interface PlayerBarProps {
   src: string;
   hlsSrc?: string;
   /** The library file that plays; absent for a provider preview. */
-  fileId?: number;
+  file?: LocalFileQualityProps & { id: number };
   upNext: readonly TrackListItem[];
   onPlay: (track: TrackListItem) => void;
   onPrevious?: () => void;
@@ -101,15 +103,29 @@ export interface PlayerBarProps {
   onClose: () => void;
 }
 
-export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevious, onNext, onEnded, onPlaybackError, onClose }: PlayerBarProps) {
+export function PlayerBar({ track, src, hlsSrc, file, upNext, onPlay, onPrevious, onNext, onEnded, onPlaybackError, onClose }: PlayerBarProps) {
   const styles = useStyles();
   const rootRef = useHeightVariable(playerHeightCssVariable);
   const navigate = useNavigate();
+  const location = useLocation();
+  const compact = useBreakpoint() === "compact";
+  const { seekBarShape } = useTheme();
   const { setPlayingArtwork } = useUltraBlurContext();
-  const [panel, setPanel] = useState<"lyrics" | "next" | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const seekRef = useRef<((seconds: number) => void) | null>(null);
-  const togglePanel = (name: "lyrics" | "next") => setPanel((open) => (open === name ? null : name));
+  const { audioRef, ...playback } = useAudioPlayback({ src, hlsSrc, knownDuration: track.duration, onEnded, onPlaybackError });
+  const { currentTime, duration, seek } = playback;
+  const inFirstSeconds = currentTime <= RESTART_AFTER_SECONDS;
+  const goBack = useCallback(() => {
+    if (onPrevious && inFirstSeconds) onPrevious();
+    else seek(0);
+  }, [inFirstSeconds, onPrevious, seek]);
+
+  // The full-screen player is a step in the history, so the back button of a phone closes it.
+  const state = location.state as { player?: PlayerView } | null;
+  const view = state?.player;
+  const show = (player: PlayerView) => navigate(location, { state: { ...state, player }, replace: view !== undefined });
+  const minimise = () => navigate(-1);
+
+  const fileId = file?.id;
   const { data: waveform } = useQuery({
     queryKey: ["trackFileWaveform", fileId],
     queryFn: ({ signal }) => api.getFileWaveform(fileId!, signal),
@@ -140,61 +156,97 @@ export function PlayerBar({ track, src, hlsSrc, fileId, upNext, onPlay, onPrevio
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.setActionHandler("previoustrack", onPrevious ?? null);
+    navigator.mediaSession.setActionHandler("previoustrack", goBack);
     navigator.mediaSession.setActionHandler("nexttrack", onNext ?? null);
     return () => {
       navigator.mediaSession.setActionHandler("previoustrack", null);
       navigator.mediaSession.setActionHandler("nexttrack", null);
     };
-  }, [onNext, onPrevious]);
+  }, [goBack, onNext]);
+
+  const cover = (
+    <CoverThumb
+      src={coverUrl}
+      className={styles.cover}
+      fallback={<span className={mergeClasses(styles.cover, styles.coverFallback)}><MusicNote224Regular /></span>}
+    />
+  );
+  const artist = track.artist_name
+    ? <Text size={200} truncate wrap={false} className={styles.artist}>{track.artist_name}</Text>
+    : null;
+  const seekBar = { source: src, waveform: waveform && { levels: waveform.levels, shape: seekBarShape } };
 
   return (
     <section ref={rootRef} className={styles.root} aria-label="Player">
       <ChromeBackdrop className={styles.backdrop} />
-      {panel ? (
-        <div className={styles.panel}>
-          {panel === "lyrics"
-            ? <LyricsPanel fileId={fileId} currentTime={currentTime} onSeek={(seconds) => seekRef.current?.(seconds)} />
-            : <UpNextPanel tracks={upNext} onPlay={onPlay} />}
-        </div>
-      ) : null}
-      <div className={styles.track}>
-        {coverUrl
-          ? <img src={coverUrl} alt="" className={styles.cover} />
-          : <span className={mergeClasses(styles.cover, styles.coverFallback)}><MusicNote224Regular /></span>}
-        <div className={styles.names}>
-          {albumId ? (
-            <Link as="button" appearance="subtle" className={styles.title} onClick={() => navigateToAlbumTrack(navigate, albumId, track.id)}>
-              {track.title}
-            </Link>
-          ) : <Text className={styles.title}>{track.title}</Text>}
-          {track.artist_name ? <Text size={200} truncate wrap={false} className={styles.artist}>{track.artist_name}</Text> : null}
-        </div>
-      </div>
-      <div className={styles.controls}>
-        <AudioPlayer
-          src={src}
-          hlsSrc={hlsSrc}
-          knownDuration={track.duration}
-          waveform={waveform?.levels}
-          skip={{ onPrevious, onNext }}
-          onEnded={onEnded}
-          onPlaybackError={onPlaybackError}
-          onTimeChange={setCurrentTime}
-          seekRef={seekRef}
-        />
-      </div>
-      <div className={styles.actions}>
-        <AppTooltip content="Lyrics" relationship="label">
-          <ToggleButton appearance="subtle" icon={<Lyrics />} checked={panel === "lyrics"} onClick={() => togglePanel("lyrics")} aria-label="Lyrics" />
-        </AppTooltip>
-        <AppTooltip content="Up next" relationship="label">
-          <ToggleButton appearance="subtle" icon={<UpNext />} checked={panel === "next"} onClick={() => togglePanel("next")} aria-label="Up next" />
-        </AppTooltip>
-        <AppTooltip content="Stop" relationship="label">
-          <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label="Close player" />
-        </AppTooltip>
-      </div>
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- The full-screen player shows the lyrics. */}
+      <audio ref={audioRef} preload="metadata" aria-hidden="true" tabIndex={-1} />
+      {compact ? (
+        <>
+          <ProgressBar className={styles.progress} shape="square" value={duration > 0 ? currentTime / duration : 0} aria-hidden="true" />
+          <Button appearance="transparent" className={mergeClasses(styles.track, styles.open)} aria-label={`Open player: ${track.title}`} onClick={() => show("cover")}>
+            {cover}
+            <span className={styles.names}>
+              <Text className={styles.title}>{track.title}</Text>
+              {artist}
+            </span>
+          </Button>
+          <PlayPauseButton playback={playback} />
+          <NextButton onClick={onNext} />
+        </>
+      ) : (
+        <>
+          <div className={styles.track}>
+            <AppTooltip content="Open player" relationship="label">
+              <Button appearance="transparent" className={styles.coverButton} aria-label="Open player" onClick={() => show("cover")}>{cover}</Button>
+            </AppTooltip>
+            <div className={styles.names}>
+              {albumId ? (
+                <Link as="button" appearance="subtle" className={styles.title} onClick={() => navigateToAlbumTrack(navigate, albumId, track.id)}>
+                  {track.title}
+                </Link>
+              ) : <Text className={styles.title}>{track.title}</Text>}
+              {artist}
+            </div>
+          </div>
+          <div className={styles.controls}>
+            <PreviousButton onClick={goBack} />
+            <PlayPauseButton playback={playback} />
+            <NextButton onClick={onNext} />
+            <PlayerTime seconds={currentTime} />
+            <SeekBar {...seekBar} playback={playback} />
+            <PlayerTime seconds={duration} />
+          </div>
+          <div className={styles.actions}>
+            <AppTooltip content="Lyrics" relationship="label">
+              <Button appearance="subtle" icon={<Lyrics />} onClick={() => show("lyrics")} aria-label="Lyrics" />
+            </AppTooltip>
+            <AppTooltip content="Up next" relationship="label">
+              <Button appearance="subtle" icon={<UpNext />} onClick={() => show("next")} aria-label="Up next" />
+            </AppTooltip>
+            <AppTooltip content="Stop" relationship="label">
+              <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label="Close player" />
+            </AppTooltip>
+          </div>
+        </>
+      )}
+      <FullPlayerDrawer
+        view={view}
+        onView={show}
+        onMinimise={minimise}
+        onStop={() => { minimise(); onClose(); }}
+        track={track}
+        albumTitle={albumTitle}
+        coverUrl={coverUrl}
+        fileId={fileId}
+        quality={file && describeLocalFileQuality(file)}
+        playback={playback}
+        seekBar={seekBar}
+        upNext={upNext}
+        onPlay={onPlay}
+        onPrevious={goBack}
+        onNext={onNext}
+      />
     </section>
   );
 }

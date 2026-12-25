@@ -2,6 +2,74 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.47.0] - 2026-12-25
+
+### Added
+
+- A full-screen player: tap the player bar. On a phone the cover, title, seek bar and buttons fill the screen, with the
+  lyrics or what is next in place of the cover; on a wide screen they stand beside it. It takes the colours of the song
+  that plays, and the back button closes it.
+- Settings > Appearance: draw the seek bar as bars or as a curve.
+
+### Changed
+
+- On a phone the player bar is one row: cover, title, play and next. Tap it for the rest.
+- The background of a cover has its colours where the cover has them, is darker towards the corners in dark mode, and
+  calmer in light mode.
+- The accent colour is chosen apart from the background, so a small coloured detail can give a muted cover its accent.
+  Accents keep more of the cover's own colour; a red became salmon.
+
+### Fixed
+
+- A black-and-white cover got a bluish background.
+- An open page asked for its list and the library's counts again at every change. While the whole library is refreshed
+  that kept a slow server busy with the same questions for hours. It now rests ten times as long as the last answer
+  took. What you change yourself still shows at once.
+
+## [2.46.4] - 2026-12-25
+
+### Fixed
+
+- 2.46.3 also left out compilations with the artist on the cover when MusicBrainz credits only some of the tracks to them,
+  such as boxes of an orchestra where most tracks name the composer. An artist on the cover now counts for the whole
+  release, except for the songs of somebody else on the cover.
+- A popular track played a remix. Top Tracks ignored everything between brackets, so "Titanium (Future Rave remix)" was
+  put under "Titanium", and the player took the file it liked best. A remix, live or extended version is now a track of
+  its own, and each popular song is listed once, with the file of that song.
+- "Previous" in the player was grey at the first song of a list. It now starts the song over, or goes to the previous
+  song during the first three seconds. Media keys and headsets do the same.
+- Opening the lyrics moved the player's buttons and seek bar.
+- On a phone the name of a button stayed over the page after a tap.
+
+### Changed
+
+- Lyrics start at the top of their panel, the current line stands out more, short pauses no longer get a line of their
+  own, and the text stays where you scrolled it for five seconds.
+- "Up next" shows covers.
+
+## [2.46.3] - 2026-12-25
+
+### Changed
+
+- On a compilation only the songs of the followed artist count. One duet on somebody else's greatest hits, or one track
+  in a DJ mix, brought in the whole release for the songs of others. It now only comes for a song of the artist that is
+  nowhere else. An artist's own DJ mixes stay complete.
+- A single or EP goes when a compilation that has to stay has all of its songs. Albums always stay.
+
+## [2.46.2] - 2026-12-25
+
+### Changed
+
+- An album that curation leaves out says on which albums its songs are. It named one album as the replacement, also when
+  its songs were spread over several.
+- Turning on music videos looks up only the videos of the artists that are up to date. It refreshed every followed artist
+  completely, which takes a day for a library of 600 artists.
+
+### Fixed
+
+- When Apple Music refused a search for a moment, a refresh went on as if the artist was not there, and the artist had no
+  albums from Apple Music until the next refresh. It now waits, as it already did for the albums.
+
 ## [2.46.1] - 2026-12-25
 
 ### Fixed

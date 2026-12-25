@@ -25,6 +25,7 @@ const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
 const { unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
 const { updateConfig } = await import("../config/config.js");
+const { albumDecisionView } = await import("./library-user-decisions.js");
 const { ACQUISITION_PLANNER_VERSION } = await import("./acquisition-planning-service.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
@@ -467,4 +468,69 @@ test("two artists on an album share the edition that has everything", () => {
 
   curate();
   assert.deepEqual(monitoredEditions(), [8412, 8421]);
+});
+
+test("a compilation that leaves says on which albums its songs are", () => {
+  const leaving = (albums: Array<{ title: string; songs: number[] }>): string | null => {
+    reset();
+    const artistId = seedArtist("artist-hits", "Hits");
+    let trackId = 1;
+    const seed = (id: number, title: string, songs: number[], hits: boolean) => {
+      seedAlbum({ id, mbid: `group-${id}`, artistId, artistMbid: "artist-hits", title, secondary: hits ? '["Compilation"]' : undefined });
+      seedEdition({ id: id * 10, mbid: `edition-${id}`, albumId: id, albumMbid: `group-${id}`, artistMbid: "artist-hits", title, monitored: hits, representative: hits });
+      songs.forEach((song, index) => {
+        seedTrack(id * 10, trackId, song, `Song ${song}`, index + 1);
+        seedMatch(id * 10, trackId, song, PROVIDER_TRACK_MATCHER_VERSION);
+        trackId += 1;
+      });
+    };
+    seed(1, "Greatest Hits", albums.flatMap((album) => album.songs), true);
+    albums.forEach((album, index) => seed(index + 2, album.title, album.songs, false));
+    curate();
+    assert.deepEqual(monitoredEditions(), albums.map((_, index) => (index + 2) * 10));
+    return albumDecisionView(db, "group-1").label;
+  };
+  const debut = { title: "Debut", songs: [1, 2, 3] };
+  const second = { title: "Second", songs: [4, 5] };
+  const third = { title: "Third", songs: [6] };
+  assert.equal(leaving([debut]), "Unmonitored by curation: its songs are on Debut");
+  assert.equal(leaving([second, debut]), "Unmonitored by curation: its songs are on Debut and Second");
+  assert.equal(leaving([third, second, debut]), "Unmonitored by curation: its songs are on Debut and 2 other albums");
+});
+
+test("on a compilation only the artist's own songs count", () => {
+  const curatedWith = (input: { secondary: string; mixer?: "guest"; onTheCover?: boolean; guestSongs: number[]; otherSongs?: number[]; album: number[] }): number[] => {
+    reset();
+    const other = { mbid: "artist-other", id: Number(db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-other', 'Other')").run().lastInsertRowid) };
+    const guest = { mbid: "artist-guest", id: seedArtist("artist-guest", "Guest") };
+    const seed = (id: number, owner: { id: number; mbid: string }, songs: number[], secondary?: string) => {
+      seedAlbum({ id, mbid: `group-${id}`, artistId: owner.id, artistMbid: owner.mbid, title: `Album ${id}`, secondary });
+      seedEdition({ id: id * 10, mbid: `edition-${id}`, albumId: id, albumMbid: `group-${id}`, artistMbid: owner.mbid, title: `Album ${id}` });
+      songs.forEach((song, index) => {
+        const trackId = id * 100 + index;
+        seedTrack(id * 10, trackId, song, `Song ${song}`, index + 1);
+        seedMatch(id * 10, trackId, song, PROVIDER_TRACK_MATCHER_VERSION);
+        for (const [artist, theirs] of [[guest, input.guestSongs], [other, input.otherSongs ?? []]] as const) {
+          if (!theirs.includes(song)) continue;
+          db.prepare("INSERT INTO TrackArtistCredits (track_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'x', '')").run(trackId, artist.id);
+        }
+      });
+    };
+    seed(1, input.mixer ? guest : other, [1, 2, 3], input.secondary);
+    if (input.onTheCover) {
+      [other, guest].forEach(({ id }, ordinal) => db.prepare(
+        "INSERT INTO ReleaseArtistCredits (edition_id, artist_id, ordinal, credited_name, join_phrase) VALUES (10, ?, ?, 'x', '')",
+      ).run(id, ordinal));
+    }
+    seed(2, guest, input.album);
+    curate();
+    return monitoredEditions();
+  };
+  const compilation = '["Compilation"]';
+  assert.deepEqual(curatedWith({ secondary: compilation, guestSongs: [1], album: [1] }), [20], "the duet is on their own album too");
+  assert.deepEqual(curatedWith({ secondary: compilation, guestSongs: [1], album: [4] }), [10, 20], "the duet is nowhere else");
+  assert.deepEqual(curatedWith({ secondary: compilation, onTheCover: true, guestSongs: [1], otherSongs: [2, 3], album: [1] }), [20], "a split album, with the songs of the other half");
+  assert.deepEqual(curatedWith({ secondary: compilation, onTheCover: true, guestSongs: [1], album: [1] }), [10, 20], "an orchestra that is named on one track plays on all of them");
+  assert.deepEqual(curatedWith({ secondary: compilation, onTheCover: true, guestSongs: [], otherSongs: [1, 2, 3], album: [4] }), [10, 20], "an orchestra named on the cover only");
+  assert.deepEqual(curatedWith({ secondary: '["DJ-mix"]', mixer: "guest", guestSongs: [1], album: [1] }), [10, 20], "their own mix");
 });

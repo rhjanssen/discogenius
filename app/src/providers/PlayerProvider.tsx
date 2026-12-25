@@ -38,7 +38,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       track={playingTrack}
       src={getPlaybackSrc(playingTrack)}
       hlsSrc={getPlaybackHlsSrc(playingTrack)}
-      fileId={getPlaybackFile(playingTrack)?.id}
+      file={getPlaybackFile(playingTrack) ?? undefined}
       upNext={queue.slice(index + 1)}
       onPlay={(track) => void toggleTrackPlayback({ ...track, queue })}
       onPrevious={previous && (() => void toggleTrackPlayback(previous))}

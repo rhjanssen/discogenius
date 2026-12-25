@@ -13,6 +13,8 @@ const LIGHT_THEME = {
   setAccentColor: () => undefined,
   artworkColors: "both",
   setArtworkColors: () => undefined,
+  seekBarShape: "bars",
+  setSeekBarShape: () => undefined,
   brandKeyColor: null,
   setBrandKeyColor: () => undefined,
 } satisfies ThemeProviderState;
