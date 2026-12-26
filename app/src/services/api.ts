@@ -430,6 +430,41 @@ export type QueueDownloadRequest = {
   description?: string | null;
 };
 
+export type UnmappedSuggestConfidence = 'high' | 'medium' | 'low';
+
+export type UnmappedSuggestMatchedTrack = {
+  fileId: number;
+  trackId: number;
+  trackTitle: string;
+  score: number;
+};
+
+export type UnmappedSuggestCandidate = {
+  albumId: number;
+  albumMbid: string | null;
+  editionId: number;
+  editionMbid: string | null;
+  artistName: string;
+  albumTitle: string;
+  releaseDate: string | null;
+  score: number;
+  confidence: UnmappedSuggestConfidence;
+  matchedTracks: UnmappedSuggestMatchedTrack[];
+  reason: string;
+};
+
+export type UnmappedSuggestGroup = {
+  groupKey: string;
+  fileIds: number[];
+  inferredArtist: string | null;
+  inferredAlbum: string | null;
+  suggestions: UnmappedSuggestCandidate[];
+};
+
+export type UnmappedSuggestResponse = {
+  groups: UnmappedSuggestGroup[];
+};
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -789,6 +824,14 @@ class ApiClient {
     return this.request('/unmapped/identify', {
       method: 'POST',
       body: JSON.stringify({ fileIds, releaseMbid }),
+    });
+  }
+
+  async suggestUnmappedFiles(fileIds: number[], folder?: string): Promise<UnmappedSuggestResponse> {
+    const body = folder ? { fileIds, folder } : { fileIds };
+    return this.request('/unmapped/suggest', {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
   }
 
