@@ -548,7 +548,7 @@ export class UnmappedFilesService {
 
         const releaseMbids = [...new Set(items.map((item) => item.releaseMbid).filter((v): v is string => Boolean(v)))];
         if (releaseMbids.length > 0) {
-            const byMbid = db.prepare("SELECT id FROM AlbumEditions WHERE lower(mbid) = lower(?) LIMIT 1");
+            const byMbid = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ? LIMIT 1");
             for (const mbid of releaseMbids) {
                 const row = byMbid.get(mbid) as { id: number } | undefined;
                 if (row) addId(row.id);
