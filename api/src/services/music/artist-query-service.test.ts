@@ -1025,3 +1025,105 @@ test("artist page top tracks report local TrackFiles quality before provider sou
   assert.equal(topTracks.length, 1);
   assert.equal(topTracks[0].quality, "MP3_320");
 });
+
+test("artist page top tracks ignore unselected alternate plans and keep disabled-library and recording-only downloads", async () => {
+  const { db } = dbModule;
+  const { artistId } = seedCanonicalArtistPage();
+  const stereoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  const spatialLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number };
+  const artistMeta = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid-1'").get() as { id: number };
+
+  // Add a competing unselected/stale acquisition plan referencing the same canonical track 401.
+  db.prepare(`
+    INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title, explicit)
+    VALUES (9901, 'deezer', 'track', 'deezer-alt-track', 'Alt Track', 1)
+  `).run();
+  db.prepare(`
+    INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title)
+    VALUES (9902, 'deezer', 'release', 'deezer-alt-album', 'Alt Album')
+  `).run();
+  db.prepare(`
+    INSERT INTO ProviderEditionMembers (id, provider_edition_item_id, member_item_id, medium_position, position)
+    VALUES (9901, 9902, 9901, 1, 1)
+  `).run();
+  db.prepare(`
+    INSERT INTO ProviderItemAudioVariants (id, provider_item_id, variant_key, quality_class, provider_quality_label, availability)
+    VALUES (9901, 9901, 'lossy', 'lossy', 'MP3_128', 'available')
+  `).run();
+  db.prepare(`
+    INSERT INTO ProviderEditionMatches (
+      id, provider_edition_item_id, edition_id, relation, match_state,
+      decision_source, confidence, method, matcher_version
+    ) VALUES (9901, 9902, 201, 'exact', 'accepted', 'automatic', 0.9, 'test', 1)
+  `).run();
+  db.prepare(`
+    INSERT INTO ProviderTrackMatches (
+      id, provider_track_item_id, provider_edition_member_id, provider_edition_match_id,
+      track_id, recording_id, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (9901, 9901, 9901, 9901, 401, 301, 'accepted', 'automatic', 0.9, 'test', 1)
+  `).run();
+  const altPlan = db.prepare(`
+    INSERT INTO AcquisitionPlans (
+      library_id, edition_id, provider, composition, download_mode, state,
+      plan_key, rank, coverage, target_track_count, quality_tier,
+      planner_version, policy_hash, computed_at
+    ) VALUES (?, 201, 'deezer', 'single_source', 'album', 'current', 'alt-unselected-plan', 1, 1, 1, 'lossy', 1, 'hash-alt', CURRENT_TIMESTAMP)
+    RETURNING id
+  `).get(stereoLibrary.id) as { id: number };
+  const altSource = db.prepare(`
+    INSERT INTO AcquisitionPlanSources (plan_id, provider_edition_match_id, role, sort_order)
+    VALUES (?, 9901, 'primary', 0)
+    RETURNING id
+  `).get(altPlan.id) as { id: number };
+  db.prepare(`
+    INSERT INTO AcquisitionPlanTracks (plan_id, track_id, source_id, provider_track_match_id, provider_audio_variant_id, source_quality_snapshot)
+    VALUES (?, 401, ?, 9901, 9901, 'MP3_128')
+  `).run(altPlan.id, altSource.id);
+
+  // Add a second canonical track linked to the same recording 301 with no direct TrackFiles row for track_id.
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension,
+      file_type, file_class, quality, library_slot, library_id
+    ) VALUES (?, 201, NULL, 301, '/spatial/recording-only.m4a', 'recording-only.m4a', '/spatial', 'recording-only.m4a', 'm4a', 'track', 'audio', 'DOLBY_ATMOS', 'spatial', ?)
+  `).run(artistMeta.id, spatialLibrary.id);
+
+  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
+
+  const page = await readArtistPage(artistId, {
+    includeReleaseGroups: true,
+    includeTracks: true,
+    includeVideos: false,
+    includeStatistics: false,
+  });
+  const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
+  const topTracks = modules.find((module: any) => module.title === "Top Tracks")?.items || [];
+  const albumCard = modules.find((module: any) => module.title === "Albums")?.items?.[0];
+
+  assert.equal(topTracks.length, 1);
+  assert.notEqual(topTracks[0].preview_provider, "deezer");
+  assert.equal(topTracks[0].is_downloaded, true);
+  assert.equal(albumCard.stereo_provider, "tidal");
+  assert.equal(albumCard.quality, albumCard.stereo_quality);
+
+  // Now attach a file directly to track 401 in the disabled Spatial library: quality and is_downloaded must remain populated.
+  db.prepare("DELETE FROM TrackFiles WHERE relative_path = 'recording-only.m4a'").run();
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension,
+      file_type, file_class, quality, library_slot, library_id
+    ) VALUES (?, 201, 401, 301, '/spatial/disabled-lib.flac', 'disabled-lib.flac', '/spatial', 'disabled-lib.flac', 'flac', 'track', 'audio', 'FLAC_24', 'spatial', ?)
+  `).run(artistMeta.id, spatialLibrary.id);
+  const pageWithDisabledFile = await readArtistPage(artistId, {
+    includeReleaseGroups: false,
+    includeTracks: true,
+    includeVideos: false,
+    includeStatistics: false,
+  });
+  const disabledModules = (pageWithDisabledFile?.rows || []).flatMap((row: any) => row.modules || []);
+  const disabledTopTrack = disabledModules.find((module: any) => module.title === "Top Tracks")?.items?.[0];
+  assert.equal(disabledTopTrack.quality, "FLAC_24");
+  assert.equal(disabledTopTrack.is_downloaded, true);
+});

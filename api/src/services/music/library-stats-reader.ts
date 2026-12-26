@@ -37,29 +37,34 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
       FROM LibraryArtists library_artist
       JOIN Libraries library ON library.id = library_artist.library_id AND library.enabled = 1
     ),
-    monitored_albums AS (
+    monitored_albums AS MATERIALIZED (
       SELECT library_album.library_id, library_album.release_group_id AS album_id
       FROM LibraryAlbums library_album
       WHERE library_album.library_id + 0 IN (SELECT id FROM audio_libraries)
+      ORDER BY library_album.release_group_id
     ),
     monitored_tracks AS MATERIALIZED (
+      -- Drive from monitored_albums ordered by release_group_id so AlbumEditions
+      -- stays on covering index idx_album_releases_release_group_id instead of
+      -- randomly seeking the AlbumEditions table heap for every monitored edition.
       SELECT
-        edition.release_group_id AS album_id,
+        album.album_id,
         entry.track_id,
         NOT EXISTS (
           SELECT 1
           FROM TrackFiles track_file INDEXED BY idx_track_files_audio_completion
-          WHERE track_file.library_id = library_edition.library_id
+          WHERE track_file.library_id = album.library_id
             AND track_file.track_id = entry.track_id
             AND track_file.file_class = 'audio'
         ) AS missing
-      FROM LibraryEditions library_edition
-      CROSS JOIN AlbumEditions edition ON edition.id = library_edition.edition_id
-      CROSS JOIN LibraryAlbums library_album
-        ON library_album.library_id = library_edition.library_id
-       AND library_album.release_group_id = edition.release_group_id
-      CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = edition.id
-      WHERE library_edition.library_id + 0 IN (SELECT id FROM audio_libraries)
+      FROM monitored_albums album
+      CROSS JOIN AlbumEditions edition
+        ON edition.release_group_id = album.album_id
+      CROSS JOIN LibraryEditions library_edition
+        ON library_edition.library_id = album.library_id
+       AND library_edition.edition_id = edition.id
+      CROSS JOIN TrackLibraryIndex entry
+        ON entry.album_edition_id = edition.id
     ),
     monitored_videos AS (
       SELECT DISTINCT
@@ -82,7 +87,7 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
         FROM monitored_artists artist
         WHERE EXISTS (
           SELECT 1
-          FROM TrackFiles file INDEXED BY idx_track_files_artist_metadata
+          FROM TrackFiles file INDEXED BY idx_track_files_artist_audio
           WHERE file.artist_metadata_id = artist.id
             AND (file.file_class = 'audio' OR file.file_type = 'track')
         )

@@ -30,7 +30,6 @@ Status: pending | in progress | decided | revisit
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.
-- pending: catalog mode-switch UX (optional "refresh monitored now"). Do not implement flush-on-switch.
 - pending: artist-wide coverage before edition pick (recording MBID → ISRC → shape). Per-edition set cover is already in `acquisition-plan-optimizer.ts`.
 - pending: Docker image size vs `.ref_lidarr` / `.ref_jellyfin` packaging.
 - revisit: new-release detection cadence vs folding it into the 24h refresh.
@@ -71,7 +70,6 @@ Evidence and boundaries: `MANAGED_LIBRARY_CLEANUP.md`.
 
 - pending: automatic canonical identification of media in unknown folders, grouped unmapped album review, exact sidecar ownership and bounded journaled strict cleanup before enabling that policy. An empty mount point must not count as a healthy root.
 - pending: after Discogenius reconciliation, snapshot Lidarr and test read-only rescans on Bastille/Bakermat before library-wide edition reassignment.
-- pending: expose a clear review/replan action for catalog changes blocked by a selected, queued or active acquisition plan. Preserve the standing manual choice and imported file identities; do not silently substitute a provider or delete held assignments.
 
 ## 3.0.0: later GitHub prune
 

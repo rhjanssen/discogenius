@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- After switching catalog mode (online MusicBrainz vs. local MusicBrainz DB), Settings > Metadata Source shows a dismissible `MessageBar` reassuring that existing library data and manual choices stay intact and offering an optional **Refresh monitored artists now** button (no auto-flush or deletion).
+- Deferred edition refresh notices on album pages now offer **Retry refresh**, **Re-evaluate plan**, and **Review editions** actions while keeping standing manual choices and imported file identities intact.
+
+### Fixed
+
+- Eliminated cold HDD heap reads in `GET /api/v1/stats` (`monitored_albums AS MATERIALIZED` covering scans + partial index `idx_track_files_artist_audio`), artist `/page` `wanted_groups` / `ranked_library_state` (`selected_quality` derived in JS, `library_classes AS MATERIALIZED`, `CASE WHEN` matched-release join skipping same-edition `SeekRowid`), and `ArtistTopTracks` (`library_meta` / `selected_editions` / `track_files` materialized CTEs with gated `idx_track_files_recording_id` lookup).
+
 ## [2.53.0] - 2026-12-26
 
 ### Added
