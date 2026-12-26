@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { seedSelectedAcquisitionPlan } from "../../test-support/acquisition-plan-fixture.js";
+import { parseAlbumContract } from "../../contracts/catalog.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-mb-release-group-read-"));
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
@@ -25,6 +26,7 @@ beforeEach(() => {
   // Release the deferred plan reference before its rows go.
   dbModule.db.prepare("UPDATE LibraryEditions SET preferred_plan_key = NULL").run();
   dbModule.db.prepare("DELETE FROM AcquisitionPlans").run();
+  dbModule.db.prepare("DELETE FROM LibraryCurationOutcomes").run();
   dbModule.db.prepare("DELETE FROM LibraryEditions").run();
   dbModule.db.prepare("DELETE FROM LibraryAlbums").run();
   dbModule.db.prepare("DELETE FROM Libraries").run();
@@ -1096,4 +1098,131 @@ test("release tracks prefer canonical TrackArtistCredits and RecordingArtistCred
       ],
     },
   ]);
+});
+
+test("getAlbum and getPage expose structured rejectedOffers and curationOutcomes from active schema", async () => {
+  const { db } = dbModule;
+  const { updateConfig } = await import("../config/config.js");
+  updateConfig("filtering", { enable_redundancy_filter: true });
+
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('rg-rej-artist', 'Bastille') RETURNING id").get() as { id: number };
+  const rg = db.prepare(`
+    INSERT INTO Albums (mbid, artist_mbid, artist_metadata_id, title, primary_type)
+    VALUES ('rg-rej-album', 'rg-rej-artist', ?, 'Doom Days', 'Album') RETURNING id
+  `).get(artist.id) as { id: number };
+  const ed = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_mbid, release_group_id, artist_mbid, artist_metadata_id, title, status, media_count, track_count)
+    VALUES ('rel-rej-edition', 'rg-rej-album', ?, 'rg-rej-artist', ?, 'Doom Days (Deluxe)', 'Official', 1, 11) RETURNING id
+  `).get(rg.id, artist.id) as { id: number };
+
+  const tidalAccepted = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('tidal', 'release', 't-acc-1', 'Doom Days', 'available') RETURNING id
+  `).get() as { id: number };
+  const tidalKaraoke = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, version, provider_url, availability)
+    VALUES ('tidal', 'release', 't-rej-1', 'Doom Days (Karaoke)', 'Karaoke', 'https://tidal.com/album/t-rej-1', 'available') RETURNING id
+  `).get() as { id: number };
+  const appleRegion = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('apple_music', 'release', 'a-rej-1', 'Doom Days', 'geography_restricted') RETURNING id
+  `).get() as { id: number };
+  const deezerMismatch = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('deezer', 'release', 'd-rej-1', 'Doom Days (Short)', 'available') RETURNING id
+  `).get() as { id: number };
+
+  const insertMatch = db.prepare(`
+    INSERT INTO ProviderEditionMatches (
+      provider_edition_item_id, edition_id, relation, match_state, decision_source,
+      confidence, method, evidence, matcher_version,
+      matched_track_count, source_track_count, target_track_count, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+  `);
+  insertMatch.run(tidalAccepted.id, ed.id, "exact", "accepted", "automatic", 1, "upc", null, 11, 11, 11, "2026-12-26 10:00:00");
+  insertMatch.run(
+    tidalKaraoke.id, ed.id, "overlap", "rejected", "automatic", 0.2, "derivative_release",
+    JSON.stringify({ reason: "Karaoke version by another artist" }),
+    0, 11, 11, "2026-12-26 10:03:00",
+  );
+  insertMatch.run(
+    appleRegion.id, ed.id, "exact", "rejected", "automatic", 0.9, "upc",
+    "{bad-json",
+    11, 11, 11, "2026-12-26 10:02:00",
+  );
+  insertMatch.run(
+    deezerMismatch.id, ed.id, "source_subset", "rejected", "automatic", 0.3, "tracklist",
+    null,
+    0, 6, 11, "2026-12-26 10:01:00",
+  );
+
+  db.prepare("INSERT OR IGNORE INTO MetadataProfiles (name, release_type_policy) VALUES ('Rej Test', '{}')").run();
+  const mp = db.prepare("SELECT id FROM MetadataProfiles WHERE name = 'Rej Test'").get() as { id: number };
+  const qp = db.prepare("SELECT id FROM quality_profiles ORDER BY id LIMIT 1").get() as { id: number };
+  const enabledLib = db.prepare(`
+    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
+    VALUES ('Stereo Rej', ?, ?, ?, 1) RETURNING id
+  `).get(path.join(tempDir, "lib-rej-on"), mp.id, qp.id) as { id: number };
+  const disabledLib = db.prepare(`
+    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
+    VALUES ('Stereo Off', ?, ?, ?, 0) RETURNING id
+  `).get(path.join(tempDir, "lib-rej-off"), mp.id, qp.id) as { id: number };
+  db.prepare(`
+    INSERT INTO LibraryCurationOutcomes (library_id, release_group_id, outcome, replacement_title, covered, total)
+    VALUES (?, ?, 'waiting', 'Doom Days (This Got Out of Hand)', 4, 11),
+           (?, ?, 'replaced', 'Should Be Hidden', NULL, NULL)
+  `).run(enabledLib.id, rg.id, disabledLib.id, rg.id);
+
+  const album = readServiceModule.MusicBrainzReleaseGroupReadService.getAlbum("rg-rej-album");
+  assert.ok(album);
+  assert.equal(album.rejectedOffers?.length, 3);
+  assert.deepEqual(
+    album.rejectedOffers?.map((offer) => ({
+      provider: offer.provider,
+      providerId: offer.providerId,
+      editionTitle: offer.editionTitle,
+      reason: offer.reason,
+      evidence: offer.evidence,
+    })),
+    [
+      {
+        provider: "tidal",
+        providerId: "t-rej-1",
+        editionTitle: "Doom Days (Deluxe)",
+        reason: "Karaoke version by another artist",
+        evidence: { reason: "Karaoke version by another artist" },
+      },
+      {
+        provider: "apple_music",
+        providerId: "a-rej-1",
+        editionTitle: "Doom Days (Deluxe)",
+        reason: "Not available in your region",
+        evidence: null,
+      },
+      {
+        provider: "deezer",
+        providerId: "d-rej-1",
+        editionTitle: "Doom Days (Deluxe)",
+        reason: "Tracklist did not match (6 vs 11 tracks)",
+        evidence: null,
+      },
+    ],
+  );
+  assert.deepEqual(
+    album.curationOutcomes?.map((o) => ({ libraryName: o.libraryName, outcome: o.outcome, covered: o.covered, total: o.total })),
+    [{ libraryName: "Stereo Rej", outcome: "waiting", covered: 4, total: 11 }],
+  );
+
+  const page = readServiceModule.MusicBrainzReleaseGroupReadService.getPage("rg-rej-album");
+  assert.ok(page);
+  assert.equal(page.album.rejectedOffers?.length, 3);
+  const parsed = parseAlbumContract(page.album, 0);
+  assert.equal(parsed.rejectedOffers?.length, 3);
+  assert.equal(parsed.rejectedOffers?.[0].reason, "Karaoke version by another artist");
+  assert.equal(parsed.curationOutcomes?.length, 1);
+
+  updateConfig("filtering", { enable_redundancy_filter: false });
+  const albumCurationOff = readServiceModule.MusicBrainzReleaseGroupReadService.getAlbum("rg-rej-album");
+  assert.deepEqual(albumCurationOff?.curationOutcomes, []);
+  updateConfig("filtering", { enable_redundancy_filter: true });
 });

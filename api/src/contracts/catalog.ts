@@ -55,6 +55,38 @@ export interface ArtistContract {
   is_downloaded?: boolean;
 }
 
+export interface RejectedOfferContract {
+  id: number;
+  editionMbid: string;
+  editionTitle: string;
+  provider: string;
+  providerId: string;
+  providerTitle: string | null;
+  providerVersion: string | null;
+  providerUrl: string | null;
+  availability: string;
+  relation: string;
+  decisionSource: "automatic" | "manual";
+  confidence: number;
+  method: string;
+  reason: string;
+  matchedTrackCount: number;
+  sourceTrackCount: number;
+  targetTrackCount: number;
+  evidence: Record<string, unknown> | null;
+  updatedAt: string;
+}
+
+export interface CurationOutcomeContract {
+  libraryId: number;
+  libraryName: string;
+  outcome: "replaced" | "waiting";
+  replacementTitle: string | null;
+  covered: number | null;
+  total: number | null;
+  updatedAt: string;
+}
+
 export interface AlbumContract {
   id: string;
   title: string;
@@ -125,6 +157,10 @@ export interface AlbumContract {
   decision_label?: string | null;
   /** Set when the user can hand the album back to the active monitoring mode. */
   decision_action?: "back_to_automatic" | null;
+  /** Rejected provider edition matches for this release group, newest first. */
+  rejectedOffers?: RejectedOfferContract[];
+  /** Per-library curation outcomes when automatic curation is enabled. */
+  curationOutcomes?: CurationOutcomeContract[];
   filter_locked?: number;
   module?: string;
   group_type?: string;
@@ -353,6 +389,52 @@ export function parseAlbumContract(value: unknown, index: number): AlbumContract
       : expectString(record.decision_action, `${label}.decision_action`) === "back_to_automatic"
         ? "back_to_automatic"
         : null,
+    rejectedOffers: record.rejectedOffers === undefined
+      ? undefined
+      : expectArray(record.rejectedOffers, `${label}.rejectedOffers`, (entry, offerIndex) => {
+          const offerLabel = `${label}.rejectedOffers[${offerIndex}]`;
+          const offer = expectRecord(entry, offerLabel);
+          const rawEvidence = offer.evidence;
+          const evidence = rawEvidence != null && typeof rawEvidence === "object" && !Array.isArray(rawEvidence)
+            ? rawEvidence as Record<string, unknown>
+            : null;
+          return {
+            id: expectNumber(offer.id, `${offerLabel}.id`),
+            editionMbid: expectString(offer.editionMbid, `${offerLabel}.editionMbid`),
+            editionTitle: expectString(offer.editionTitle, `${offerLabel}.editionTitle`),
+            provider: expectString(offer.provider, `${offerLabel}.provider`),
+            providerId: expectIdentifierString(offer.providerId, `${offerLabel}.providerId`),
+            providerTitle: expectNullableString(offer.providerTitle, `${offerLabel}.providerTitle`) ?? null,
+            providerVersion: expectNullableString(offer.providerVersion, `${offerLabel}.providerVersion`) ?? null,
+            providerUrl: expectNullableString(offer.providerUrl, `${offerLabel}.providerUrl`) ?? null,
+            availability: expectString(offer.availability, `${offerLabel}.availability`),
+            relation: expectString(offer.relation, `${offerLabel}.relation`),
+            decisionSource: expectOneOf(offer.decisionSource, ["automatic", "manual"] as const, `${offerLabel}.decisionSource`),
+            confidence: expectNumber(offer.confidence, `${offerLabel}.confidence`),
+            method: expectString(offer.method, `${offerLabel}.method`),
+            reason: expectString(offer.reason, `${offerLabel}.reason`),
+            matchedTrackCount: expectNumber(offer.matchedTrackCount, `${offerLabel}.matchedTrackCount`),
+            sourceTrackCount: expectNumber(offer.sourceTrackCount, `${offerLabel}.sourceTrackCount`),
+            targetTrackCount: expectNumber(offer.targetTrackCount, `${offerLabel}.targetTrackCount`),
+            evidence,
+            updatedAt: expectString(offer.updatedAt, `${offerLabel}.updatedAt`),
+          };
+        }),
+    curationOutcomes: record.curationOutcomes === undefined
+      ? undefined
+      : expectArray(record.curationOutcomes, `${label}.curationOutcomes`, (entry, outcomeIndex) => {
+          const outcomeLabel = `${label}.curationOutcomes[${outcomeIndex}]`;
+          const outcome = expectRecord(entry, outcomeLabel);
+          return {
+            libraryId: expectNumber(outcome.libraryId, `${outcomeLabel}.libraryId`),
+            libraryName: expectString(outcome.libraryName, `${outcomeLabel}.libraryName`),
+            outcome: expectOneOf(outcome.outcome, ["replaced", "waiting"] as const, `${outcomeLabel}.outcome`),
+            replacementTitle: expectNullableString(outcome.replacementTitle, `${outcomeLabel}.replacementTitle`) ?? null,
+            covered: outcome.covered == null ? null : expectNumber(outcome.covered, `${outcomeLabel}.covered`),
+            total: outcome.total == null ? null : expectNumber(outcome.total, `${outcomeLabel}.total`),
+            updatedAt: expectString(outcome.updatedAt, `${outcomeLabel}.updatedAt`),
+          };
+        }),
     filter_locked: expectOptionalNumber(record.filter_locked, `${label}.filter_locked`),
     module: expectOptionalString(record.module, `${label}.module`),
     group_type: expectOptionalString(record.group_type, `${label}.group_type`),
