@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { db } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import type { QualityConfig } from "../config/config.js";
 import { buildDownconvertDecision } from "../music/quality-profile-policy.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
+import { readLibraryFileStat } from "./library-files.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
 
@@ -77,7 +78,10 @@ export async function conformExistingTrackFile(
   const nextExt = path.extname(outputPath);
   const derived = deriveQuality(nextExt, merged);
   const quality = qualityTagForDecision(decision, derived);
-  const stat = fs.statSync(outputPath);
+  const stat = await readLibraryFileStat(outputPath);
+  if (!stat) {
+    throw new Error(`Conformed output file is missing: ${outputPath}`);
+  }
   const nextRelative = input.relativePath
     ? swapExtension(input.relativePath, nextExt)
     : input.relativePath;
@@ -88,7 +92,7 @@ export async function conformExistingTrackFile(
     ? swapExtension(input.expectedPath, nextExt)
     : input.expectedPath;
 
-  db.prepare(`
+  await withSqliteWriteGate(() => db.prepare(`
     UPDATE TrackFiles
     SET
       file_path = ?,
@@ -122,9 +126,9 @@ export async function conformExistingTrackFile(
     merged.bitrate ?? null,
     merged.duration ?? null,
     nextExpected ?? null,
-    stat.mtime.toISOString(),
+    stat.modifiedAt,
     input.fileId,
-  );
+  ), "upgrade:conform-file-facts");
 
   return { outputPath, quality };
 }

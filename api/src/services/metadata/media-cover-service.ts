@@ -354,29 +354,29 @@ export function linkCachedMediaCoverSidecar(options: {
         if (!current || current.metadataFileId === options.metadataFileId) {
           continue;
         }
-        if (entry.source === "legacy") {
-          const identity = { entityId, coverEntity: options.coverEntity, coverType };
-          if (!artworkLinkOwnsTrackedPath(identity, options.outputPath, options.metadataFileId)) {
-            throw new Error("Artwork link does not match its exact MetadataFiles owner and path");
-          }
-          db.transaction(() => {
-            const insertSql = `INSERT INTO ArtworkLibraryLinks
-              (cover_entity, entity_id, cover_type, file_path, content_hash, metadata_file_id)
-              VALUES (?, ?, ?, ?, ?, ?)`;
+        const identity = { entityId, coverEntity: options.coverEntity, coverType };
+        if (!artworkLinkOwnsTrackedPath(identity, options.outputPath, options.metadataFileId)) {
+          throw new Error("Artwork link does not match its exact MetadataFiles owner and path");
+        }
+        db.transaction(() => {
+          const insertSql = `INSERT INTO ArtworkLibraryLinks
+            (cover_entity, entity_id, cover_type, file_path, content_hash, metadata_file_id)
+            VALUES (?, ?, ?, ?, ?, ?)`;
+          if (entry.source === "legacy") {
             const importLegacy = db.prepare(`${insertSql} ON CONFLICT DO NOTHING`);
             for (const sidecar of entry.sidecars) {
               if (sidecar.metadataFileId && !artworkLinkOwnsTrackedPath(identity, sidecar.path, sidecar.metadataFileId)) continue;
               importLegacy.run(options.coverEntity, entityId, coverType, sidecar.path, sidecar.hash, sidecar.metadataFileId ?? null);
             }
-            db.prepare(`DELETE FROM ArtworkLibraryLinks WHERE cover_entity = ? AND entity_id = ?
-              AND cover_type = ? AND metadata_file_id = ? AND file_path <> ?`)
-              .run(options.coverEntity, entityId, coverType, options.metadataFileId, options.outputPath);
-            db.prepare(`${insertSql} ON CONFLICT(cover_entity, entity_id, cover_type, file_path)
-              DO UPDATE SET content_hash = excluded.content_hash, metadata_file_id = excluded.metadata_file_id`)
-              .run(options.coverEntity, entityId, coverType, current.path, current.hash, options.metadataFileId);
-          })();
-          continue;
-        }
+          }
+          db.prepare(`DELETE FROM ArtworkLibraryLinks WHERE cover_entity = ? AND entity_id = ?
+            AND cover_type = ? AND metadata_file_id = ? AND file_path <> ?`)
+            .run(options.coverEntity, entityId, coverType, options.metadataFileId, options.outputPath);
+          db.prepare(`${insertSql} ON CONFLICT(cover_entity, entity_id, cover_type, file_path)
+            DO UPDATE SET content_hash = excluded.content_hash, metadata_file_id = excluded.metadata_file_id`)
+            .run(options.coverEntity, entityId, coverType, current.path, current.hash, options.metadataFileId);
+        })();
+        continue;
       }
     }
     linkLibraryCoverSidecar({ entityId, coverEntity: options.coverEntity, coverType }, folder, options.outputPath, options.metadataFileId);

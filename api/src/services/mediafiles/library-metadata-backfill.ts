@@ -14,7 +14,7 @@ import {
 import { saveArtistPictures } from "./artist-pictures.js";
 import { embedVideoThumbnail, hasEmbeddedVideoThumbnail, writeVideoTags } from "./audioUtils.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
-import { LibraryFilesService } from "./library-files.js";
+import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { AudioTagService } from "./audio-tag-service.js";
 import { TrackLyricsMaterializer } from "./track-lyrics-materializer.js";
 import { getCanonicalAlbumMetadata } from "../metadata/canonical-album-metadata.js";
@@ -762,12 +762,14 @@ class LibraryMetadataBackfillService {
                     if (shouldEmbed && fs.existsSync(thumbPath)) {
                         embeddedThumbnail = await embedVideoThumbnail(video.file_path, thumbPath);
                         if (embeddedThumbnail) {
-                            const stat = fs.statSync(video.file_path);
-                            db.prepare(`
-                              UPDATE TrackFiles
-                              SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
-                              WHERE id = ?
-                            `).run(stat.size, stat.mtime.toISOString(), video.track_file_id);
+                            const stat = await readLibraryFileStat(video.file_path);
+                            if (stat) {
+                                await withSqliteWriteGate(() => db.prepare(`
+                                  UPDATE TrackFiles
+                                  SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
+                                  WHERE id = ?
+                                `).run(stat.size, stat.modifiedAt, video.track_file_id), "metadata-backfill:video-file-facts");
+                            }
                         }
                     }
 
@@ -1074,11 +1076,11 @@ class LibraryMetadataBackfillService {
         const existingId = LibraryFilesService.findUnchangedTrackedAssetId(params);
         if (existingId != null) return existingId;
         const prepared = await LibraryFilesService.prepareTrackedAssetWrite(params);
-        return withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({
+        return withSqliteWriteGate(() => db.transaction(() => LibraryFilesService.upsertLibraryFile({
             ...params,
             ...prepared,
             removeFromUnmapped: false,
-        }), "metadata-backfill:file");
+        }))(), "metadata-backfill:file");
     }
 }
 

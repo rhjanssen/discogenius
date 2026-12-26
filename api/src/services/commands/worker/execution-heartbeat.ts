@@ -4,20 +4,21 @@ export function startExecutionHeartbeat(options: {
   renew: () => Promise<unknown>;
   onHeartbeat?: () => void;
   onError: (error: unknown) => void;
+  skipInitialRenew?: boolean;
 }): () => Promise<void> {
   let stopped = false;
   let pending: Promise<unknown> | null = null;
-  const beat = () => {
+  const beat = (shouldRenew: boolean) => {
     if (stopped) return;
     options.onHeartbeat?.();
-    if (pending) return;
+    if (!shouldRenew || pending) return;
     pending = Promise.resolve().then(() => stopped ? undefined : options.renew())
       .catch(options.onError)
       .finally(() => { pending = null; });
   };
-  const timer = setInterval(beat, Math.max(1, options.intervalMs));
+  const timer = setInterval(() => beat(true), Math.max(1, options.intervalMs));
   timer.unref();
-  beat();
+  beat(!options.skipInitialRenew);
   return async () => {
     stopped = true;
     clearInterval(timer);
