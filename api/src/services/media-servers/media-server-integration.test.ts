@@ -191,8 +191,14 @@ before(async () => {
 
     const listed = /^\/library\/sections\/1\/all\?type=(8|9|10)/.exec(req.url ?? "");
     if (listed) {
-      const start = Number(new URL(req.url!, "http://plex").searchParams.get("X-Plex-Container-Start") ?? 0);
-      const Metadata = listed[1] === "8" ? plexArtists : listed[1] === "9" ? plexAlbums : plexTracks.slice(start, start + 2_000);
+      const params = new URL(req.url!, "http://plex").searchParams;
+      const start = Number(params.get("X-Plex-Container-Start") ?? 0);
+      const titleFilter = params.get("title")?.toLowerCase();
+      const Metadata = listed[1] === "8"
+        ? (titleFilter
+          ? plexArtists.filter((item) => String((item as { title?: string }).title ?? "").toLowerCase().includes(titleFilter))
+          : plexArtists)
+        : listed[1] === "9" ? plexAlbums : plexTracks.slice(start, start + 2_000);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ MediaContainer: { Metadata } }));
       return;
@@ -485,6 +491,42 @@ test("a video converted into the library is reported too", {
   assert.equal(fs.existsSync(clip), true);
   await changes.tellMediaServers();
   assert.deepEqual(scannedByPlex(), [["7", "/clips/AFROJACK/Album"]]);
+});
+
+test("new music videos refresh the matching Plex artist once per batch without hitting substring or wrong-MBID artists", async () => {
+  const roots = await libraryRoots();
+  void roots;
+  plexArtists = [
+    { ratingKey: "101", title: "Air", guid: "mbid://11111111-1111-1111-1111-111111111111", Guid: [] },
+    { ratingKey: "102", title: "Air", guid: "mbid://22222222-2222-2222-2222-222222222222", Guid: [] },
+    { ratingKey: "103", title: "Airborne", guid: "mbid://33333333-3333-3333-3333-333333333333", Guid: [] },
+    { ratingKey: "104", title: "Bakermat", guid: "local://104", Guid: [] },
+  ];
+  plexRequests = [];
+
+  changes.libraryVideoArtistChanged({ name: "Air", mbid: "11111111-1111-1111-1111-111111111111" });
+  changes.libraryVideoArtistChanged({ name: "Air", mbid: "11111111-1111-1111-1111-111111111111" });
+  changes.libraryVideoArtistChanged({ name: "Bakermat", mbid: null });
+  changes.libraryVideoArtistChanged({ name: "Airborne", mbid: "99999999-9999-9999-9999-999999999999" });
+
+  await changes.tellMediaServers();
+
+  assert.deepEqual(
+    changesInPlex(),
+    [
+      "/library/metadata/101/refresh",
+      "/library/metadata/104/refresh",
+    ],
+  );
+  const titleLookups = plexRequests
+    .filter((req) => req.url.startsWith("/library/sections/1/all?type=8"))
+    .map((req) => new URL(req.url, plexUrl).searchParams.get("title"));
+  assert.deepEqual(titleLookups, ["Air", "Bakermat", "Airborne"]);
+  assert.deepEqual(scannedByPlex(), []);
+
+  plexRequests = [];
+  await changes.tellMediaServers();
+  assert.deepEqual(changesInPlex(), [], "artist refresh is not repeated without a new video");
 });
 
 test("Windows folders are the same with either slash and in any case", () => {

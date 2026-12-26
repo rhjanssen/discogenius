@@ -137,12 +137,20 @@ export class PlexClient {
     return this.listByType(sectionId, 8);
   }
 
+  async findArtistsByTitle(sectionId: string, title: string): Promise<PlexLibraryItem[]> {
+    const trimmed = title.trim();
+    if (!trimmed) return [];
+    return this.listByType(sectionId, 8, trimmed);
+  }
+
   async listAlbums(sectionId: string): Promise<PlexLibraryItem[]> {
     return this.listByType(sectionId, 9);
   }
 
-  private async listByType(sectionId: string, type: 8 | 9): Promise<PlexLibraryItem[]> {
+  private async listByType(sectionId: string, type: 8 | 9, title?: string): Promise<PlexLibraryItem[]> {
     const encodedSection = encodeURIComponent(sectionId);
+    const params = new URLSearchParams({ type: String(type), includeGuids: "1" });
+    if (title) params.set("title", title);
     const data = await this.request<{
       MediaContainer?: {
         Metadata?: Array<{
@@ -152,7 +160,7 @@ export class PlexClient {
           Guid?: Array<{ id?: string }>;
         }>;
       };
-    }>("GET", `/library/sections/${encodedSection}/all?type=${type}&includeGuids=1`, LIST_TIMEOUT_MS);
+    }>("GET", `/library/sections/${encodedSection}/all?${params.toString()}`, LIST_TIMEOUT_MS);
 
     const metadata = data?.MediaContainer?.Metadata ?? [];
     return metadata

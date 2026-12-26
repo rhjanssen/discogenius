@@ -162,6 +162,7 @@ const NEXT_STEP: Partial<Record<string, { label: string; path: string }>> = {
     "scheduler.tasks": { label: "Open tasks", path: "/system/tasks" },
     "commands.queue": { label: "Open tasks", path: "/system/tasks" },
     "files.recovery": { label: "Open tasks", path: "/system/tasks" },
+    "files.damaged": { label: "Open monitoring", path: "/settings/monitoring" },
     "database.deep": { label: "Open backups", path: "/system/backups" },
     "imports.health": { label: "Open queue", path: "/activity/queue" },
     "downloads.offerBugs": { label: "Open history", path: "/activity/history" },

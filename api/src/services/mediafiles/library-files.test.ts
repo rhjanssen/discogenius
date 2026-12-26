@@ -2097,3 +2097,101 @@ test("upsertLibraryFile persists video_codec and frame size for music videos", (
   assert.equal(row.bitrate, 320000);
   assert.equal(row.quality, "MP4_1080P");
 });
+
+test("computeExpectedPath caps inline video filenames to 255 bytes while preserving -video suffix", () => {
+  const longTitle = "L".repeat(260);
+  seedCatalogArtist({ mbid: "artist-mbid-inline-cap", name: "Bastille", path: "Bastille" });
+  dbModule.db.prepare(`
+    INSERT INTO Albums (mbid, artist_mbid, title, primary_type)
+    VALUES (?, ?, ?, ?)
+  `).run("rg-mbid-inline-cap", "artist-mbid-inline-cap", "Bad Blood", "Album");
+  dbModule.db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title, track_count)
+    VALUES (?, ?, ?, ?, ?)
+  `).run("release-mbid-inline-cap", "rg-mbid-inline-cap", "artist-mbid-inline-cap", "Bad Blood", 1);
+  dbModule.db.prepare(`
+    INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES (?, ?, ?, 0)
+  `).run("recording-mbid-inline-cap", longTitle, "artist-mbid-inline-cap");
+  const audioRecId = (dbModule.db.prepare("SELECT id FROM Recordings WHERE mbid = 'recording-mbid-inline-cap'").get() as { id: number }).id;
+  dbModule.db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, number, title)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run("track-mbid-inline-cap", "release-mbid-inline-cap", "recording-mbid-inline-cap", 1, 1, "1", longTitle);
+  const stereoLibraryId = seedLibraryReleaseSelection({
+    key: "inline-cap",
+    releaseGroupMbid: "rg-mbid-inline-cap",
+    releaseMbid: "release-mbid-inline-cap",
+    monitored: true,
+    spatial: false,
+  });
+  dbModule.db.prepare(`
+    INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES (?, ?, ?, 1)
+  `).run("video-rec-inline-cap", longTitle, "artist-mbid-inline-cap");
+  const videoRecId = (dbModule.db.prepare("SELECT id FROM Recordings WHERE mbid = 'video-rec-inline-cap'").get() as { id: number }).id;
+  dbModule.db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
+    VALUES ('tidal', 'video', 'video-inline-cap', ?)
+  `).run(longTitle);
+  const videoItemId = (dbModule.db.prepare("SELECT id FROM ProviderItems WHERE provider = 'tidal' AND entity_type = 'video' AND provider_id = 'video-inline-cap'").get() as { id: number }).id;
+  dbModule.db.prepare(`
+    INSERT INTO ProviderVideoMatches (
+      provider_video_item_id, recording_id, match_state, decision_source,
+      confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'manual', 1.0, 'test', 1)
+  `).run(videoItemId, videoRecId);
+  dbModule.db.prepare(`
+    INSERT INTO RecordingRelations (source_recording_id, target_recording_id, relation_type, confidence)
+    VALUES (?, ?, 'provider_video_for', 0.99)
+  `).run(videoRecId, audioRecId);
+  placeVideoInline({
+    videoRecordingId: videoRecId,
+    audioRecordingId: audioRecId,
+    placementLibraryId: stereoLibraryId,
+  });
+  const stereoPath = path.join(configModule.Config.getMusicPath(), "Bastille", "Bad Blood", "01 - long.flac");
+  dbModule.db.prepare(`
+    INSERT INTO TrackFiles (
+      id, artist_metadata_id, provider, provider_entity_type, provider_id, library_slot,
+      file_path, relative_path, library_root, filename, extension, file_size,
+      file_type, quality, library_id, release_group_id, album_edition_id,
+      recording_id, track_id, canonical_recording_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid
+    ) VALUES (
+      5001, ?, 'tidal', 'track', 'stereo-cap-1', 'stereo',
+      ?, ?, 'music', '01 - long.flac', 'flac', 100,
+      'track', 'LOSSLESS', ?,
+      (SELECT id FROM Albums WHERE mbid = 'rg-mbid-inline-cap'),
+      (SELECT id FROM AlbumEditions WHERE mbid = 'release-mbid-inline-cap'),
+      ?, (SELECT id FROM Tracks WHERE mbid = 'track-mbid-inline-cap'),
+      'recording-mbid-inline-cap', 'rg-mbid-inline-cap', 'release-mbid-inline-cap', 'track-mbid-inline-cap'
+    )
+  `).run(
+    requireCatalogArtistId("artist-mbid-inline-cap"),
+    stereoPath,
+    path.relative(configModule.Config.getMusicPath(), stereoPath),
+    stereoLibraryId,
+    audioRecId,
+  );
+  const config = configModule.readConfig();
+  config.path.video_folder_layout = "inline";
+  configModule.writeConfig(config);
+
+  const expected = libraryFilesModule.LibraryFilesService.computeExpectedPath({
+    id: 5002,
+    artist_metadata_id: requireCatalogArtistId("artist-mbid-inline-cap"),
+    album_id: null,
+    media_id: "video-inline-cap",
+    provider: "tidal",
+    provider_entity_type: "video",
+    provider_id: "video-inline-cap",
+    file_path: path.join(tempDir, "library", "videos", "Bastille", "long.mp4"),
+    relative_path: null,
+    library_root: "videos",
+    file_type: "video",
+    extension: "mp4",
+  } as any);
+
+  assert.ok(expected.expectedPath);
+  const baseName = path.basename(expected.expectedPath);
+  assert.ok(Buffer.byteLength(baseName, "utf8") <= 255, `Expected <= 255 bytes, got ${Buffer.byteLength(baseName, "utf8")}`);
+  assert.ok(baseName.endsWith("-video.mp4"), `Expected -video.mp4 suffix, got ${baseName}`);
+});

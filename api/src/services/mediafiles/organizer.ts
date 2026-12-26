@@ -69,7 +69,8 @@ import {
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
 import { removeLibraryFile } from "./recycle-bin.js";
-import { libraryFoldersChanged } from "../media-servers/library-changes.js";
+import { libraryFoldersChanged, libraryVideoArtistChanged } from "../media-servers/library-changes.js";
+import { parseJsonStringList } from "../../utils/json.js";
 
 export {
   loadBundledVideoTrackCandidates,
@@ -79,32 +80,11 @@ export {
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
 
-export function parseJsonObject(value: unknown): Record<string, any> {
-  if (!value) {
-    return {};
-  }
-  if (typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, any>;
-  }
-  try {
-    const parsed = JSON.parse(String(value));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
 // ArtistMetadata.genres / Albums.genres store a JSON array of strings.
 // Naming tokens use the primary (first) genre, matching the
 // `Genres?.FirstOrDefault()` convention.
 export function firstGenre(genresJson: string | null | undefined): string | null {
-  if (!genresJson) return null;
-  try {
-    const parsed = JSON.parse(genresJson);
-    return Array.isArray(parsed) && typeof parsed[0] === "string" && parsed[0].trim() ? parsed[0] : null;
-  } catch {
-    return null;
-  }
+  return parseJsonStringList(genresJson)[0] ?? null;
 }
 
 export function getAlbumVideoCoverName(albumCoverName: string): string {
@@ -914,6 +894,11 @@ export class OrganizerService {
         console.warn(`[Organizer] Failed to record bundled-video import history for ${params.providerTrackId}:`, historyError);
       }
     })(), "import:media-commit");
+    });
+
+    libraryVideoArtistChanged({
+      name: params.artistName,
+      mbid: params.artistMbId || row.artist_mbid || null,
     });
 
     await this.ensureVideoThumbnailSidecar({
@@ -3973,6 +3958,11 @@ export class OrganizerService {
         forgetRetiredLibraryFileRows(retiredVideos, dest, "video");
         this.forgetSiblingMediaVariantRows(removedSiblings, dest, "video");
       })(), "import:media-commit");
+      });
+
+      libraryVideoArtistChanged({
+        name: resolvedArtistName,
+        mbid: artistMbId || null,
       });
 
       await this.ensureVideoThumbnailSidecar({

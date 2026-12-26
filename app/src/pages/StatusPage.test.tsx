@@ -185,4 +185,16 @@ describe("Status page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
     expect(await screen.findByText("at /settings/metadata-source")).toBeTruthy();
   });
+
+  it("links damaged-file warnings to monitoring settings", async () => {
+    const payload = buildStatusPayload();
+    payload.issues = [
+      check("files.damaged", "warning", "2 library files are damaged and could not be decoded. Turn on Upgrade existing files to replace them automatically"),
+    ];
+    renderStatusPage(payload);
+
+    expect(await screen.findByText(/2 library files are damaged/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open monitoring" }));
+    expect(await screen.findByText("at /settings/monitoring")).toBeTruthy();
+  });
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { cleanPathSegment, previewNamingConfig, renderFileStem, renderRelativePath, validateNamingConfig, validateNamingTemplate } from "./naming.js";
+import { cleanPathSegment, joinCappedFileName, previewNamingConfig, renderFileStem, renderRelativePath, validateNamingConfig, validateNamingTemplate } from "./naming.js";
 
 test("existing Discogenius naming tokens continue to render", () => {
   const rendered = renderFileStem(
@@ -674,4 +674,20 @@ test("artist folder template is one folder name, track templates may nest folder
     ["Artist folder must be a single folder name without / or \\."],
   );
   assert.deepEqual(validateNamingTemplate("{Album Title}/{track:00} - {Track Title}", "track").errors, []);
+});
+
+test("joinCappedFileName preserves spatial and MBID suffixes when capping long track names", () => {
+  const mbid = "12345678-1234-1234-1234-1234567890ab";
+  const longTitle = "A".repeat(260);
+  const stereo = joinCappedFileName(`01 - ${longTitle} {mbid-${mbid}}`, "m4a");
+  const atmos = joinCappedFileName(`01 - ${longTitle} {mbid-${mbid}} [Dolby Atmos]`, "m4a");
+  const atmosNoMbid = joinCappedFileName(`01 - ${longTitle} [Dolby Atmos]`, "m4a");
+
+  assert.ok(Buffer.byteLength(stereo, "utf8") <= 255);
+  assert.ok(Buffer.byteLength(atmos, "utf8") <= 255);
+  assert.ok(Buffer.byteLength(atmosNoMbid, "utf8") <= 255);
+  assert.ok(stereo.endsWith(` {mbid-${mbid}}.m4a`));
+  assert.ok(atmos.endsWith(` {mbid-${mbid}} [Dolby Atmos].m4a`));
+  assert.ok(atmosNoMbid.endsWith(" [Dolby Atmos].m4a"));
+  assert.notEqual(atmos, stereo);
 });

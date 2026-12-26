@@ -19,7 +19,7 @@ import {
 import {
   allowsInlineVideoPlacement,
 } from "./video-folder-layout.js";
-import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord, type NamingContext, type library_root } from "../config/naming.js";
+import { capPathComponent, getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord, type NamingContext, type library_root } from "../config/naming.js";
 import { resolveArtistFolderForExpectedPath } from "../music/artist-paths.js";
 import {
   getCurrentLibraryRootPath,
@@ -1269,8 +1269,9 @@ export class LibraryFilesService {
             // Plex allows a descriptive middle segment for multiples, but the UX is weak
             // and multi-provider offers for the same cut must not litter the album folder.
             // Different type suffixes (-lyrics / -live) still coexist via this key.
+            const inlineStem = `${capPathComponent(audioExpectedStem, `${videoTypeSuffix}.${ext}`)}${videoTypeSuffix}`;
             return {
-              expectedPath: path.join(audioExpectedDir, `${audioExpectedStem}${videoTypeSuffix}.${ext}`),
+              expectedPath: path.join(audioExpectedDir, `${inlineStem}.${ext}`),
             };
           }
         }
