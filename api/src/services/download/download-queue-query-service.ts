@@ -220,7 +220,7 @@ function resolveOfferedQuality(payload: Record<string, unknown> | undefined): st
 
 type QueueMetadataBatch = {
   artworkPreference: "canonical" | "provider";
-  albumImagesByMbid: Map<string, string | null>;
+  resolvedAlbumCovers: Map<string, string | null>;
   planQualities: Map<number, string>;
   canonicalAlbumMetadata: Map<number, QueueMetadata>;
   providerItemMetadata: Map<string, QueueMetadata>;
@@ -798,6 +798,32 @@ function resolveVideoRecordingIdsBatch(
 function loadQueueMetadataBatch(jobs: QueueJobRow[]): QueueMetadataBatch {
   const artworkPreference = configuredArtworkPreference();
   const albumMbids: string[] = [];
+  for (const job of jobs) {
+    if (resolveQueueItemContentType(job) !== "album") continue;
+    const resolved = job.payload?.resolved as Record<string, unknown> | undefined;
+    const albumId = getOptionalString(
+      job.payload?.album_id
+      ?? job.payload?.albumId
+      ?? job.payload?.releaseGroupMbid
+      ?? resolved?.albumId,
+    );
+    if (albumId) albumMbids.push(albumId);
+  }
+  const albumImagesByMbid = resolveAlbumImagesBatch(albumMbids);
+  const resolvedAlbumCovers = new Map<string, string | null>();
+  for (const albumMbid of new Set(albumMbids)) {
+    const storedImages = albumImagesByMbid.get(albumMbid) ?? null;
+    resolvedAlbumCovers.set(
+      albumMbid,
+      albumCoverLocalUrl({
+        albumMbid,
+        images: imageContainerFromImagesColumn(storedImages),
+        skipStoredImageLookup: true,
+        artworkPreference,
+      }),
+    );
+  }
+
   const planIds: number[] = [];
   const canonicalRequests: CanonicalLookupRequest[] = [];
   const providerRequests: Array<{ provider: string; entityType: string; providerId: string }> = [];
@@ -811,16 +837,15 @@ function loadQueueMetadataBatch(jobs: QueueJobRow[]): QueueMetadataBatch {
     const providerId = getJobProviderId(job);
     const title = getOptionalString(job.payload?.title) ?? getOptionalString(resolved?.title);
     const artist = getOptionalString(job.payload?.artist) ?? getOptionalString(resolved?.artist);
-    const cover = getOptionalString(job.payload?.cover) ?? getOptionalString(resolved?.cover);
+    let cover = getOptionalString(job.payload?.cover) ?? getOptionalString(resolved?.cover);
     const albumId = getOptionalString(
       job.payload?.album_id
       ?? job.payload?.albumId
       ?? job.payload?.releaseGroupMbid
       ?? resolved?.albumId,
     );
-    const hasAlbumCoverProxy = Boolean(albumId && contentType === "album");
-    if (hasAlbumCoverProxy) {
-      albumMbids.push(albumId!);
+    if (albumId && contentType === "album") {
+      cover = resolvedAlbumCovers.get(albumId) ?? cover;
     }
     const acquisitionPlanId = getOptionalNumber(job.payload?.acquisitionPlanId);
     const directQuality = getOptionalString(job.payload?.quality) ?? resolveOfferedQuality(job.payload);
@@ -837,7 +862,7 @@ function loadQueueMetadataBatch(jobs: QueueJobRow[]): QueueMetadataBatch {
         acquisitionPlanId,
       });
     }
-    if ((!hasDisplayBasics || !(hasAlbumCoverProxy || cover) || !directQuality) && provider && providerId) {
+    if ((!hasDisplayBasics || !cover || !directQuality) && provider && providerId) {
       const entityType = getProviderItemEntityTypes(contentType)[0];
       if (entityType) {
         providerRequests.push({ provider, entityType, providerId });
@@ -854,7 +879,7 @@ function loadQueueMetadataBatch(jobs: QueueJobRow[]): QueueMetadataBatch {
 
   return {
     artworkPreference,
-    albumImagesByMbid: resolveAlbumImagesBatch(albumMbids),
+    resolvedAlbumCovers,
     planQualities: resolvePlanQualitiesBatch(planIds),
     canonicalAlbumMetadata: resolveCanonicalAlbumMetadataBatch(canonicalRequests, artworkPreference),
     providerItemMetadata: resolveProviderItemMetadataBatch(providerRequests, artworkPreference),
@@ -1473,13 +1498,7 @@ export class DownloadQueueQueryService {
     // backend proxy fetches/caches/resizes) and gives the queue the resized UI
     // image rather than a bare id the frontend can't render.
     if (albumId && contentType === "album") {
-      const storedImages = metadataBatch.albumImagesByMbid.get(albumId) ?? null;
-      cover = albumCoverLocalUrl({
-        albumMbid: albumId,
-        images: imageContainerFromImagesColumn(storedImages),
-        skipStoredImageLookup: true,
-        artworkPreference: metadataBatch.artworkPreference,
-      }) ?? cover;
+      cover = metadataBatch.resolvedAlbumCovers.get(albumId) ?? cover;
     }
     const hasDisplayBasics = Boolean(title && artist);
     const canonicalMetadata = hasDisplayBasics

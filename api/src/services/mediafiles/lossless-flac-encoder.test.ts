@@ -83,6 +83,19 @@ test("probeLosslessSource surfaces clear timeout and JSON errors after exhaustin
   );
   assert.equal(timeoutCalls, 2);
 
+  let sigkillCalls = 0;
+  await assert.rejects(
+    probeLosslessSource("/library/Zedd/01 - Spectrum.m4a", {
+      retryDelayMs: 0,
+      runFfprobe: async () => {
+        sigkillCalls += 1;
+        throw Object.assign(new Error("Command failed: ffprobe ..."), { signal: "SIGKILL", stderr: "" });
+      },
+    }),
+    /ffprobe timed out probing 01 - Spectrum\.m4a after 2 attempts/,
+  );
+  assert.equal(sigkillCalls, 2);
+
   let jsonCalls = 0;
   await assert.rejects(
     probeLosslessSource("/library/Zedd/01 - Spectrum.m4a", {

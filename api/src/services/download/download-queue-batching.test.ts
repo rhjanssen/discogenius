@@ -274,3 +274,31 @@ test("queue history executes a constant number of SQL queries for 10 vs 100 item
   assert.ok(hist100.result.items.every((item) => item.quality === "HI_RES_LOSSLESS"));
   assert.ok(hist100.result.items.every((item) => String(item.title ?? "").startsWith("Batch Album ")));
 });
+
+test("album queue item falls back to provider cover when albumCoverLocalUrl returns null", () => {
+  const providerReleaseId = "pr-cover-fallback";
+  db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, artwork_url, availability)
+    VALUES ('tidal', 'release', ?, 'Fallback Cover Album', 'https://resources.tidal.com/images/fallback.jpg', 'available')
+  `).run(providerReleaseId);
+  db.prepare(`
+    INSERT INTO DownloadQueue (
+      ref_key, media_kind, command_name, provider, provider_id, album_id,
+      title, artist, cover, quality, payload, queue_order
+    ) VALUES (
+      'album:cover-fallback:stereo', 'album', 'DownloadAlbum', 'tidal', ?, '..',
+      'Fallback Cover Album', 'Fallback Artist', NULL, 'LOSSLESS', '{}', -1
+    )
+  `).run(providerReleaseId);
+
+  try {
+    DownloadQueueQueryService.invalidateSnapshots();
+    const page = DownloadQueueQueryService.getQueue({ limit: 5, offset: 0 });
+    const row = page.items.find((item) => item.ref_key === "album:cover-fallback:stereo");
+    assert.ok(row, "Expected fallback cover queue item in page");
+    assert.equal(row.cover, "https://resources.tidal.com/images/fallback.jpg");
+  } finally {
+    db.prepare("DELETE FROM DownloadQueue WHERE ref_key = 'album:cover-fallback:stereo'").run();
+    db.prepare("DELETE FROM ProviderItems WHERE provider = 'tidal' AND entity_type = 'release' AND provider_id = ?").run(providerReleaseId);
+  }
+});

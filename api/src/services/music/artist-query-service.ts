@@ -1181,6 +1181,56 @@ export class ArtistQueryService {
 
         const bio = artist.overview || null;
         const { images: artistImages, ...artistPayload } = artist;
+        const artistFiles = db.prepare(`
+      SELECT id AS id,
+        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
+        file_type AS file_type,
+        file_path AS file_path,
+        relative_path AS relative_path,
+        NULL AS filename,
+        extension AS extension,
+        NULL AS quality,
+        library_root AS library_root,
+        NULL AS file_size,
+        NULL AS bitrate,
+        NULL AS sample_rate,
+        NULL AS bit_depth,
+        NULL AS codec,
+        NULL AS duration
+      FROM MetadataFiles
+      WHERE artist_id = ?
+        AND canonical_release_group_mbid IS NULL
+        AND canonical_release_mbid IS NULL
+        AND canonical_track_mbid IS NULL
+        AND canonical_recording_mbid IS NULL
+        AND file_type IN ('cover', 'bio')
+
+      UNION ALL
+
+      SELECT id AS id,
+        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
+        file_type AS file_type,
+        file_path AS file_path,
+        relative_path AS relative_path,
+        NULL AS filename,
+        extension AS extension,
+        NULL AS quality,
+        library_root AS library_root,
+        NULL AS file_size,
+        NULL AS bitrate,
+        NULL AS sample_rate,
+        NULL AS bit_depth,
+        NULL AS codec,
+        NULL AS duration
+      FROM ExtraFiles
+      WHERE artist_id = ?
+        AND canonical_release_group_mbid IS NULL
+        AND canonical_release_mbid IS NULL
+        AND canonical_track_mbid IS NULL
+        AND canonical_recording_mbid IS NULL
+        AND file_type IN ('cover', 'bio')
+      ORDER BY file_type ASC, id ASC
+    `).all(artistId, artistId) as any[];
 
         return {
             artist: {
@@ -1188,7 +1238,7 @@ export class ArtistQueryService {
                 picture: artistArtworkUrl(artist.mbid, artist.picture),
                 cover_image_url: artistPhotoUrl(artistImages),
                 bio,
-                files: [],
+                files: artistFiles,
                 downloaded: artistDownloadStats.downloadedPercent,
                 is_monitored: Boolean(artist.effective_monitor),
                 policy: artist.policy ?? null,

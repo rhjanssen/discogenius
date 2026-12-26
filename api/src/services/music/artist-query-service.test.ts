@@ -917,7 +917,9 @@ test("getArtistPage eliminates redundant ArtistMetadata queries, duplicate album
   // Fanart URL still resolves from the single identity read, without leaking raw images JSON.
   assert.equal(openMediaCoverProxyToken(String(page.artist.cover_image_url).split("/")[2]), fanartUrl);
   assert.equal("images" in page.artist, false);
-  assert.deepEqual(page.artist.files, []);
+  assert.equal(page.artist.files.length, 1);
+  assert.equal(page.artist.files[0].file_type, "cover");
+  assert.equal(page.artist.files[0].file_path, "/music/artist/folder.jpg");
 
   // Stereo complete + Spatial incomplete = 1/2 items (50%), matching per-library completion semantics.
   assert.equal(page.artist.downloaded, 50);

@@ -99,7 +99,7 @@ function formatFfprobeFailure(filePath: string, error: unknown, attempts: number
   const detail = (typeof err?.stderr === "string" && err.stderr.trim())
     || (typeof err?.message === "string" && err.message.trim())
     || String(error);
-  if (err?.killed === true || err?.signal === "SIGTERM" || err?.code === "ETIMEDOUT") {
+  if (err?.killed === true || err?.signal === "SIGTERM" || err?.signal === "SIGKILL" || err?.code === "ETIMEDOUT") {
     return new Error(`ffprobe timed out probing ${baseName} after ${attemptLabel}: ${detail}`, { cause: error });
   }
   return new Error(`ffprobe failed transiently on ${baseName} after ${attemptLabel}: ${detail}`, { cause: error });
