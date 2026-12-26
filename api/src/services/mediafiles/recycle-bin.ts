@@ -12,8 +12,18 @@ import { getCurrentLibraryRootPath } from "./library-paths.js";
 export const RECYCLE_BIN_DIR_NAME = ".discogenius-recycle";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function libraryRoots(): string[] {
-  return (["music", "spatial", "videos"] as const).map(getCurrentLibraryRootPath).filter(Boolean).map((root) => path.resolve(root));
+type LibraryRootEntry = { key: "music" | "spatial" | "videos"; root: string };
+
+function libraryRoots(): LibraryRootEntry[] {
+  return (["music", "spatial", "videos"] as const)
+    .map((key) => ({ key, root: getCurrentLibraryRootPath(key) }))
+    .filter((entry) => Boolean(entry.root))
+    .map((entry) => ({ key: entry.key, root: path.resolve(entry.root) }));
+}
+
+function configuredRecycleBinPath(): string | null {
+  const configured = getConfigSection("monitoring").recycle_bin_path?.trim() || "";
+  return configured ? path.resolve(configured) : null;
 }
 
 function unusedPath(filePath: string): string {
@@ -25,17 +35,24 @@ function unusedPath(filePath: string): string {
 
 /** Moves the file to the recycle bin. False when the bin is off or the file is in no library: the caller deletes. */
 export function recycleLibraryFile(filePath: string): boolean {
-  if (getConfigSection("monitoring").recycle_bin_days === 0) return false;
+  const monitoring = getConfigSection("monitoring");
+  if (monitoring.recycle_bin_days === 0) return false;
   // Real paths: a stored path can name the library through a link or in another case.
   const source = path.join(fs.realpathSync.native(path.dirname(filePath)), path.basename(filePath));
-  const root = libraryRoots()
-    .filter((candidate) => fs.existsSync(candidate))
-    .map((candidate) => fs.realpathSync.native(candidate))
-    .filter((candidate) => source.startsWith(candidate + path.sep))
-    .sort((left, right) => right.length - left.length)[0];
-  if (!root) return false;
+  const matched = libraryRoots()
+    .filter((entry) => fs.existsSync(entry.root))
+    .map((entry) => ({ key: entry.key, root: fs.realpathSync.native(entry.root) }))
+    .filter((entry) => source.startsWith(entry.root + path.sep))
+    .sort((left, right) => right.root.length - left.root.length)[0];
+  if (!matched) return false;
   const day = new Date().toISOString().slice(0, 10);
-  const destination = unusedPath(path.join(root, RECYCLE_BIN_DIR_NAME, day, path.relative(root, source)));
+  const relative = path.relative(matched.root, source);
+  const customBin = configuredRecycleBinPath();
+  const destination = unusedPath(
+    customBin
+      ? path.join(customBin, day, matched.key, relative)
+      : path.join(matched.root, RECYCLE_BIN_DIR_NAME, day, relative),
+  );
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   try {
     fs.renameSync(filePath, destination);
@@ -56,9 +73,11 @@ export function removeLibraryFile(filePath: string): void {
 /** Removes the days that are past the retention, or all of them when the bin is off. */
 export async function emptyExpiredRecycleBins(nowMs = Date.now()): Promise<number> {
   const retention = getConfigSection("monitoring").recycle_bin_days;
+  const bins = new Set(libraryRoots().map((entry) => path.join(entry.root, RECYCLE_BIN_DIR_NAME)));
+  const customBin = configuredRecycleBinPath();
+  if (customBin) bins.add(customBin);
   let removed = 0;
-  for (const root of libraryRoots()) {
-    const bin = path.join(root, RECYCLE_BIN_DIR_NAME);
+  for (const bin of bins) {
     if (!fs.existsSync(bin)) continue;
     try {
       for (const day of await fs.promises.readdir(bin)) {

@@ -71,6 +71,7 @@ type UpgradeCandidateRow = {
     library_slot: string | null;
     library_id: number | null;
     expected_path: string | null;
+    damage_reason: string | null;
 };
 
 type AlbumUpgradeTarget = {
@@ -560,7 +561,8 @@ export class UpgraderService {
             lf.filename AS filename,
             lf.library_slot AS library_slot,
             lf.library_id AS library_id,
-            lf.expected_path AS expected_path
+            lf.expected_path AS expected_path,
+            lf.damage_reason AS damage_reason
         FROM TrackFiles lf
         WHERE (lf.file_type = 'track' OR lf.file_type = 'video')
           ${artistId ? "AND lf.artist_metadata_id = ?" : ""}
@@ -989,8 +991,11 @@ export class UpgraderService {
                     extension: row.current_extension,
                 });
 
-                if (evaluation.needsChange) {
+                const damaged = row.damage_reason?.trim() || "";
+                const replaceDamaged = qualityProfile.allowRedownloads && Boolean(damaged);
+                if (evaluation.needsChange || replaceDamaged) {
                     const expectedTarget = evaluation.targetQuality || qualityProfile.videoCutoff;
+                    const reason = evaluation.needsChange ? evaluation.reason : `Damaged file: ${damaged}`;
                     if (hasRecentNoImprovementUpgradeAttempt(videoItem.provider_track_id, null, "video", resolverContext)) {
                         console.log(`[UPGRADER] Skipping video ${videoItem.provider_track_id}: recent upgrade attempt did not satisfy cutoff (${expectedTarget}).`);
                         continue;
@@ -999,7 +1004,7 @@ export class UpgraderService {
                     result.details.push({
                         mediaId: videoItem.provider_track_id,
                         type: "Music Video",
-                        reason: evaluation.reason,
+                        reason,
                         provider: videoItem.provider,
                         albumId: null,
                         action: "upgrade",
@@ -1016,6 +1021,8 @@ export class UpgraderService {
 
             // --- AUDIO TRACK HANDLING ---
             // A file above the audio quality setting is conformed locally, whatever plan it came from.
+            // A damaged file skips local conversion (decoding fails) so upgrades can replace it.
+            const damaged = row.damage_reason?.trim() || "";
             const settingCheck = UpgradableSpecification.evaluateAudioChange({
                 profile: qualityProfile,
                 currentQuality: row.current_quality,
@@ -1025,7 +1032,7 @@ export class UpgraderService {
                 bitDepth: row.current_bit_depth,
                 sampleRate: row.current_sample_rate,
             });
-            if (settingCheck.direction === "downgrade") {
+            if (settingCheck.direction === "downgrade" && !damaged) {
                 if (unitsUsed() >= budget) {
                     budgetSpent = true;
                     break scan;
@@ -1131,11 +1138,19 @@ export class UpgraderService {
 
             if (destination.slot === "spatial") {
                 if (isCurrentSpatial) {
-                    // Spatial files in spatial library are already satisfied
-                    continue;
-                }
-                // File in spatial library is currently stereo
-                if (spatialOffer) {
+                    if (!damaged || !spatialOffer) {
+                        // Spatial files in spatial library are already satisfied
+                        continue;
+                    }
+                    evaluation = {
+                        needsChange: qualityProfile.allowRedownloads,
+                        direction: "upgrade" as const,
+                        currentQuality: row.current_quality || "DOLBY_ATMOS",
+                        targetQuality: spatialOffer.effective_quality || "DOLBY_ATMOS",
+                        qualityCutoffNotMet: true,
+                        reason: `Damaged file: ${damaged}`,
+                    };
+                } else if (spatialOffer) {
                     // Rule 3: Stereo-only track gains Atmos in the winning album plan
                     const targetQual = spatialOffer.effective_quality || "DOLBY_ATMOS";
                     evaluation = {
@@ -1227,16 +1242,20 @@ export class UpgraderService {
 
             // Only the quality setting decides a downconvert (handled above); a
             // provider offer below the file is no reason to touch it.
-            if (!evaluation.needsChange && qualityProfile.allowRedownloads
-                && (destination.slot === "spatial" ? spatialOffer : stereoOffer)) {
-                const otherMusic = describeOtherMusic(row, winningTrack, trackId, recordingId, editionId, resolverContext);
-                if (otherMusic) {
+            const targetOffer = destination.slot === "spatial" ? spatialOffer : stereoOffer;
+            if (qualityProfile.allowRedownloads && targetOffer) {
+                const replacementReason = damaged
+                    ? `Damaged file: ${damaged}`
+                    : (!evaluation.needsChange
+                        ? describeOtherMusic(row, winningTrack, trackId, recordingId, editionId, resolverContext)
+                        : null);
+                if (replacementReason) {
                     evaluation = {
                         ...evaluation,
                         needsChange: true,
                         direction: "upgrade",
-                        targetQuality: (destination.slot === "spatial" ? spatialOffer : stereoOffer)!.effective_quality ?? evaluation.targetQuality,
-                        reason: otherMusic,
+                        targetQuality: targetOffer.effective_quality ?? evaluation.targetQuality,
+                        reason: replacementReason,
                     };
                 }
             }

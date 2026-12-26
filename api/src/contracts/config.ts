@@ -222,6 +222,8 @@ export interface MonitoringConfigContract {
   removeUnmonitoredFiles: boolean;
   /** Days a deleted library file is kept; 0 deletes at once. */
   recycleBinDays: number;
+  /** Optional custom recycle bin folder; empty uses .discogenius-recycle in each library. */
+  recycleBinPath?: string;
   removeStrayFiles: boolean;
   lastCheckTimestamp?: string;
   checkInProgress?: boolean;
@@ -572,6 +574,7 @@ export function parseMonitoringConfigContract(value: unknown): MonitoringConfigC
     monitorNewArtists: expectBoolean(record.monitorNewArtists, "monitoring.monitorNewArtists"),
     removeUnmonitoredFiles: expectBoolean(record.removeUnmonitoredFiles, "monitoring.removeUnmonitoredFiles"),
     recycleBinDays: expectWholeDays(record.recycleBinDays, "monitoring.recycleBinDays"),
+    recycleBinPath: expectOptionalString(record.recycleBinPath, "monitoring.recycleBinPath"),
     removeStrayFiles: expectBoolean(record.removeStrayFiles, "monitoring.removeStrayFiles"),
     lastCheckTimestamp: expectOptionalString(record.lastCheckTimestamp, "monitoring.lastCheckTimestamp"),
     checkInProgress: expectOptionalBoolean(record.checkInProgress, "monitoring.checkInProgress"),

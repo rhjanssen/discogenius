@@ -13,12 +13,12 @@ let database: Awaited<ReturnType<typeof openActiveSchemaDb>>;
 let config: typeof import("../config/config.js");
 let bin: typeof import("./recycle-bin.js");
 
-function keepFor(days: number): void {
+function keepFor(days: number, binPath = ""): void {
   const current = config.readConfig();
   config.writeConfig({
     ...current,
     path: { ...current.path, music_path: music, spatial_path: path.join(tempDir, "spatial"), video_path: path.join(tempDir, "video") },
-    monitoring: { ...current.monitoring, recycle_bin_days: days },
+    monitoring: { ...current.monitoring, recycle_bin_days: days, recycle_bin_path: binPath },
   });
 }
 
@@ -112,4 +112,52 @@ test("the bin drops days past the retention and nothing else", async () => {
   keepFor(0);
   assert.equal(await bin.emptyExpiredRecycleBins(Date.parse("2026-01-02")), 1);
   assert.deepEqual(fs.readdirSync(recycled()), ["my-own-folder"]);
+});
+
+test("a configured recycle bin path receives files by library key and expires alongside default bins", async () => {
+  const customBin = path.join(tempDir, "custom-recycle");
+  const spatial = path.join(tempDir, "spatial");
+  try {
+    keepFor(7, customBin);
+    const musicFile = write("Artist", "Album", "01.flac");
+    const spatialFile = path.join(spatial, "Artist", "Album", "01.flac");
+    fs.mkdirSync(path.dirname(spatialFile), { recursive: true });
+    fs.writeFileSync(spatialFile, "spatial/01");
+
+    bin.removeLibraryFile(musicFile);
+    bin.removeLibraryFile(spatialFile);
+    bin.removeLibraryFile(write("Artist", "Album", "01.flac"));
+
+    assert.equal(fs.existsSync(musicFile), false);
+    assert.equal(fs.existsSync(spatialFile), false);
+    assert.deepEqual(fs.readdirSync(path.join(customBin, today, "music", "Artist", "Album")).sort(), ["01.flac", "01_2.flac"]);
+    assert.deepEqual(fs.readdirSync(path.join(customBin, today, "spatial", "Artist", "Album")), ["01.flac"]);
+    assert.equal(fs.readFileSync(path.join(customBin, today, "spatial", "Artist", "Album", "01.flac"), "utf8"), "spatial/01");
+    assert.equal(fs.existsSync(recycled()), false);
+
+    // Retention 0 deletes immediately even when a custom path is configured.
+    keepFor(0, customBin);
+    const immediate = write("Artist", "Album", "02.flac");
+    bin.removeLibraryFile(immediate);
+    assert.equal(fs.existsSync(immediate), false);
+    assert.equal(fs.existsSync(path.join(customBin, today, "music", "Artist", "Album", "02.flac")), false);
+
+    // Both default per-library and custom bins are emptied when expired.
+    keepFor(7, customBin);
+    write(bin.RECYCLE_BIN_DIR_NAME, "2026-01-01", "old-default.flac");
+    const oldCustom = path.join(customBin, "2026-01-01", "old-custom.flac");
+    const keptCustom = path.join(customBin, "2026-01-02", "kept-custom.flac");
+    fs.mkdirSync(path.dirname(oldCustom), { recursive: true });
+    fs.mkdirSync(path.dirname(keptCustom), { recursive: true });
+    fs.writeFileSync(oldCustom, "old");
+    fs.writeFileSync(keptCustom, "kept");
+
+    assert.equal(await bin.emptyExpiredRecycleBins(Date.parse("2026-01-02") + 7 * DAY_MS), 2);
+    assert.equal(fs.existsSync(recycled("2026-01-01")), false);
+    assert.equal(fs.existsSync(path.join(customBin, "2026-01-01")), false);
+    assert.equal(fs.existsSync(keptCustom), true);
+  } finally {
+    fs.rmSync(customBin, { recursive: true, force: true });
+    fs.rmSync(spatial, { recursive: true, force: true });
+  }
 });
