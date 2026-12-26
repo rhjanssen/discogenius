@@ -140,3 +140,49 @@ it("keeps artist and status on one compact metadata line for mobile rows", async
   );
   expect(matches.length).toBeGreaterThanOrEqual(1);
 });
+
+it("derives a 2x2 collage and UltraBlur artwork from track covers when a library mix has no image", async () => {
+  const weekly: PlaylistDetailContract = {
+    ...mix,
+    provider: "discogenius",
+    providerName: "Discogenius",
+    listId: "weekly",
+    image: null,
+    tracks: [1, 2, 3, 4].map((position) =>
+      track(position, `Song ${position}`, { cover: `/media-cover/Albums/a${position}/cover.jpg` }),
+    ),
+  };
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(weekly);
+  open(getPlaylistPath(weekly));
+  await waitFor(() => expect(ultraBlur.setArtwork).toHaveBeenCalledWith("/media-cover/Albums/a1/cover.jpg"));
+  expect(ultraBlur.claimAmbience).toHaveBeenCalled();
+  await waitFor(() => {
+    const collage = document.querySelector("[aria-hidden='true'] img");
+    expect(collage).not.toBeNull();
+    const srcs = Array.from(document.querySelectorAll("div[aria-hidden='true'] > img")).map((img) => img.getAttribute("src"));
+    expect(srcs).toEqual([
+      "/media-cover/Albums/a1/cover-500.jpg",
+      "/media-cover/Albums/a2/cover-500.jpg",
+      "/media-cover/Albums/a3/cover-500.jpg",
+      "/media-cover/Albums/a4/cover-500.jpg",
+    ]);
+  });
+});
+
+it("falls back to the first track cover when fewer than four unique covers exist", async () => {
+  const shortMix: PlaylistDetailContract = {
+    ...mix,
+    provider: "discogenius",
+    providerName: "Discogenius",
+    listId: "new",
+    image: null,
+    tracks: [
+      track(1, "One", { cover: "/media-cover/Albums/only/cover.jpg" }),
+      track(2, "Two", { cover: "/media-cover/Albums/only/cover.jpg" }),
+    ],
+  };
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(shortMix);
+  open(getPlaylistPath(shortMix));
+  await waitFor(() => expect(ultraBlur.setArtwork).toHaveBeenCalledWith("/media-cover/Albums/only/cover.jpg"));
+  expect(document.querySelector("img[src='/media-cover/Albums/only/cover.jpg']")).not.toBeNull();
+});

@@ -27,7 +27,9 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import type { PlaylistDownloadMode, PlaylistKey } from "@contracts/playlists";
+import { PlaylistCoverCollage } from "@/components/PlaylistArtwork";
 import { PlaylistTracks } from "@/components/PlaylistTracks";
+import { derivePlaylistCovers } from "@/utils/playlistCovers";
 import { DetailActions } from "@/components/media/DetailActions";
 import { useDetailActionButtonClass } from "@/components/media/detailStyles";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
@@ -63,9 +65,12 @@ export default function PlaylistPage() {
   const { data: playlist, isLoading, isError, error, refetch } = useQuery({ queryKey, queryFn: () => api.getPlaylist(key) });
   const showSkeleton = useDelayedVisible(isLoading);
   const { playingTrackId, toggle } = usePlayer();
-  const image = providerArtworkThumbnailUrl(key.provider, playlist?.image, 640) ?? null;
-  useArtworkBrandColor({ artworkUrl: playlist && image, deriveBrandFromArtwork: true });
-  const { heroProps } = useUltraBlurHero(image);
+  const explicitImage = providerArtworkThumbnailUrl(key.provider, playlist?.image, 640) ?? null;
+  const fallbackCovers = explicitImage ? [] : derivePlaylistCovers(playlist?.tracks);
+  const useCollage = !explicitImage && fallbackCovers.length >= 4;
+  const primaryImage = explicitImage ?? fallbackCovers[0] ?? null;
+  useArtworkBrandColor({ artworkUrl: playlist && primaryImage, deriveBrandFromArtwork: true });
+  const { heroProps } = useUltraBlurHero(useCollage ? null : primaryImage);
   const failed = (title: string) => (reason: Error) => toast({ title, description: reason.message, variant: "destructive" });
   const follow = useMutation({
     mutationFn: (downloadMode?: PlaylistDownloadMode) => api.followPlaylist(key, downloadMode),
@@ -119,9 +124,17 @@ export default function PlaylistPage() {
   const queue = playlistQueue(playlist);
   const playing = queue.find(({ id }) => id === playingTrackId);
   const owned = playlist.tracks.filter(({ state }) => state === "downloaded").length;
+  const defaultIcon = playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />;
   return (
     <div className={styles.page}>
-      <DetailHeader artwork={<DetailArtwork image={image ? { src: image, ...heroProps } : null} fallback={playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />} />}>
+      <DetailHeader
+        artwork={
+          <DetailArtwork
+            image={!useCollage && primaryImage ? { src: primaryImage, ...heroProps } : null}
+            fallback={useCollage ? <PlaylistCoverCollage covers={fallbackCovers} fallback={defaultIcon} /> : defaultIcon}
+          />
+        }
+      >
         <Text className={styles.muted}>{playlist.provider === "discogenius" ? "Made by Discogenius" : `Playlist on ${playlist.providerName}`}</Text>
         <Title1 as="h1" className={styles.title}>{playlist.title}</Title1>
         <Text className={styles.muted}>

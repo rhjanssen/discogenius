@@ -23,12 +23,18 @@ const popularTracks: PlaylistDetailContract = {
   })),
 };
 
-function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContract, similar: SimilarArtistContract[] | Promise<SimilarArtistContract[]> = [], shelves: { followed?: PlaylistContract[]; forYou?: PlaylistContract[]; unavailable?: string[] } = {}) {
+function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContract, similar: SimilarArtistContract[] | Promise<SimilarArtistContract[]> = [], shelves: { followed?: PlaylistContract[] | Promise<PlaylistContract[]>; library?: PlaylistContract[]; forYou?: PlaylistContract[]; unavailable?: string[] } = {}) {
   vi.spyOn(api, "getFollowedReleases").mockResolvedValue({ recent, upcoming: [] });
   vi.spyOn(api, "getPopularMusic").mockResolvedValue(popular);
   vi.spyOn(api, "getSimilarArtists").mockImplementation(async () => ({ artists: await similar }));
-  vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue(shelves.followed ?? []);
-  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({ shelves: shelves.forYou ? [{ kind: "for-you", playlists: shelves.forYou }] : [], unavailable: shelves.unavailable ?? [] });
+  vi.spyOn(api, "getFollowedPlaylists").mockImplementation(async () => await (shelves.followed ?? []));
+  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({
+    shelves: [
+      ...(shelves.library ? [{ kind: "library" as const, playlists: shelves.library }] : []),
+      ...(shelves.forYou ? [{ kind: "for-you" as const, playlists: shelves.forYou }] : []),
+    ],
+    unavailable: shelves.unavailable ?? [],
+  });
   vi.spyOn(api, "getPlaylist").mockResolvedValue(popularTracks);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -142,5 +148,54 @@ it("uses the 500px proxy for local album covers and keeps cover-proxy URLs uncha
       "src",
       "/media-cover-proxy/token/cover-250.jpg",
     );
+  });
+});
+
+it("holds the place of followed playlists while loading, and drops the row when empty", async () => {
+  let answer: (value: PlaylistContract[]) => void = () => {};
+  renderPage([album("1")], { enabled: false, freshReleases: null, albums: null, artists: null }, [], {
+    followed: new Promise((resolve) => { answer = resolve; }),
+  });
+  await screen.findByRole("link", { name: /Album 1/ });
+  const following = screen.getByRole("region", { name: "Playlists you follow" });
+  expect(within(following).getByLabelText("Loading cards")).toBeInTheDocument();
+  answer([]);
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Playlists you follow" })).toBeNull());
+});
+
+it("derives a 2x2 track cover collage for discogenius library mixes with no playlist image", async () => {
+  const libraryMix: PlaylistContract = {
+    provider: "discogenius", category: "mix", listId: "weekly", title: "Weekly mix", image: null, trackCount: 4, followed: false,
+  };
+  vi.spyOn(api, "getFollowedReleases").mockResolvedValue({ recent: [], upcoming: [] });
+  vi.spyOn(api, "getPopularMusic").mockResolvedValue({ enabled: false, freshReleases: null, albums: null, artists: null });
+  vi.spyOn(api, "getSimilarArtists").mockResolvedValue({ artists: [] });
+  vi.spyOn(api, "getFollowedPlaylists").mockResolvedValue([]);
+  vi.spyOn(api, "getAvailablePlaylists").mockResolvedValue({ shelves: [{ kind: "library", playlists: [libraryMix] }], unavailable: [] });
+  vi.spyOn(api, "getPlaylist").mockResolvedValue({
+    ...popularTracks,
+    ...libraryMix,
+    tracks: [1, 2, 3, 4].map((position) => ({
+      ...popularTracks.tracks[0],
+      position,
+      providerTrackId: `rec-${position}`,
+      cover: `/media-cover/Albums/a${position}/cover.jpg`,
+    })),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <FluentProvider theme={webLightTheme}><PlayerContext.Provider value={{ playingTrackId: null, toggle: vi.fn() }}><MemoryRouter><DiscoverPage /></MemoryRouter></PlayerContext.Provider></FluentProvider>
+    </QueryClientProvider>,
+  );
+
+  const mixes = await screen.findByRole("region", { name: "Mixes from your library" });
+  await waitFor(() => {
+    const srcs = Array.from(mixes.querySelectorAll("img")).map((img) => img.getAttribute("src"));
+    expect(srcs).toEqual([
+      "/media-cover/Albums/a1/cover-500.jpg",
+      "/media-cover/Albums/a2/cover-500.jpg",
+      "/media-cover/Albums/a3/cover-500.jpg",
+      "/media-cover/Albums/a4/cover-500.jpg",
+    ]);
   });
 });
