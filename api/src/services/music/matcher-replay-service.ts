@@ -197,12 +197,14 @@ async function commitReplayRelease(
  */
 export async function replayReleases(
   releaseIds: Iterable<number> | AsyncIterable<number>,
+  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
 ): Promise<{ replayed: number; inUse: number[] }> {
   const service = new ProviderReleaseIngestionService(db);
   const inUse: number[] = [];
   let replayed = 0;
   for await (const releaseId of releaseIds) {
-    await yieldToEventLoop();
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    await (options?.yieldToEventLoop ?? yieldToEventLoop)();
     try {
       const plan = service.prepareStoredReplay(releaseId);
       if (!plan) continue;
@@ -239,9 +241,13 @@ async function replayUntilDone(releaseIds: AsyncIterable<number>, inUseRetryMs: 
 }
 
 /** Provider releases matched to a release they only imitate, with those matches marked for the replay to drop. */
-async function* imitatingReleaseIds(): AsyncGenerator<number> {
+async function* imitatingReleaseIds(
+  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
+): AsyncGenerator<number> {
   const last = (db.prepare("SELECT MAX(id) FROM ProviderItems").pluck().get() as number | null) ?? 0;
   for (let after = 0; after < last; after += 5_000) {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
     const matches = await runRead("derivativeMatches", after, after + 5_000);
     if (matches.length === 0) continue;
     await withSqliteWriteGate(() => db.prepare(`
@@ -272,8 +278,10 @@ export async function runStoredMatcherReplay(inUseRetryMs = IN_USE_RETRY_MS): Pr
  * can name the performers of an album only after it was matched. A release that a
  * download is using waits for the next housekeeping.
  */
-export async function dropImitatingReleases(): Promise<void> {
-  const { replayed } = await replayReleases(imitatingReleaseIds());
+export async function dropImitatingReleases(
+  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
+): Promise<void> {
+  const { replayed } = await replayReleases(imitatingReleaseIds(options), options);
   if (replayed > 0) console.log(`[matcher-replay] ${replayed} release(s) by somebody else no longer stand in for the real album`);
 }
 

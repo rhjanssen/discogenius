@@ -20,11 +20,19 @@ const LISTS = {
  * artist with all albums and songs, or else of every followed artist and album.
  * When ListenBrainz does not answer, the numbers of last time stay.
  */
-export async function refreshListenerCounts(artistMbid: string | null = null): Promise<void> {
+export async function refreshListenerCounts(
+  artistMbid: string | null = null,
+  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
+): Promise<void> {
   if (!getConfigSection("metadata").enable_discovery) return;
+  const checkCancelled = () => {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+  };
   const lists = artistMbid ? [LISTS.artists, LISTS.albums, LISTS.songs] : [LISTS.artists, LISTS.albums];
   try {
     for (const { kind, key, table, scope } of lists) {
+      checkCancelled();
+      if (options?.yieldToEventLoop) await options.yieldToEventLoop();
       const currentByMbid = new Map<string, { id: number; popularity: number | null }>();
       const mbids: string[] = [];
       for (const row of db.prepare(`SELECT id, mbid, popularity FROM ${table} WHERE ${scope(artistMbid ? ARTIST : FOLLOWED)}`)
@@ -35,6 +43,8 @@ export async function refreshListenerCounts(artistMbid: string | null = null): P
       }
       const update = db.prepare(`UPDATE ${table} SET popularity = @listeners WHERE id = @id AND popularity IS NOT @listeners`);
       for await (const counts of readListenerCounts(kind, mbids)) {
+        checkCancelled();
+        if (options?.yieldToEventLoop) await options.yieldToEventLoop();
         const rows: Array<{ id: number; listeners: number | null }> = [];
         for (const entry of counts) {
           const entryMbid = entry[key];
@@ -54,6 +64,7 @@ export async function refreshListenerCounts(artistMbid: string | null = null): P
       }
     }
   } catch (error) {
+    checkCancelled();
     console.warn("[ListenBrainz] Listener counts could not be updated:", error instanceof Error ? error.message : error);
   }
 }

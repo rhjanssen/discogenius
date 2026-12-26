@@ -71,22 +71,32 @@ export function removeLibraryFile(filePath: string): void {
 }
 
 /** Removes the days that are past the retention, or all of them when the bin is off. */
-export async function emptyExpiredRecycleBins(nowMs = Date.now()): Promise<number> {
+export async function emptyExpiredRecycleBins(
+  nowMs = Date.now(),
+  options?: { isCancelled?: () => boolean; isTimedOut?: () => boolean; yieldToEventLoop?: () => Promise<void> },
+): Promise<number> {
   const retention = getConfigSection("monitoring").recycle_bin_days;
   const bins = new Set(libraryRoots().map((entry) => path.join(entry.root, RECYCLE_BIN_DIR_NAME)));
   const customBin = configuredRecycleBinPath();
   if (customBin) bins.add(customBin);
   let removed = 0;
   for (const bin of bins) {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    if (options?.isTimedOut?.()) return removed;
+    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
     if (!fs.existsSync(bin)) continue;
     try {
       for (const day of await fs.promises.readdir(bin)) {
+        if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+        if (options?.isTimedOut?.()) return removed;
+        if (options?.yieldToEventLoop) await options.yieldToEventLoop();
         const deletedAt = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : NaN;
         if (Number.isNaN(deletedAt) || (retention > 0 && nowMs < deletedAt + (retention + 1) * DAY_MS)) continue;
         await fs.promises.rm(path.join(bin, day), { recursive: true, force: true });
         removed += 1;
       }
     } catch (error) {
+      if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
       console.warn(`[RecycleBin] Could not empty ${bin}; housekeeping tries again next time:`, error);
     }
   }

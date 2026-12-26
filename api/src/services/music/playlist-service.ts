@@ -744,11 +744,16 @@ async function writePlaylistFile(playlist: PlaylistRow): Promise<void> {
 }
 
 /** Read every followed playlist again. One that fails keeps its tracks and says why. */
-export async function syncFollowedPlaylists(): Promise<void> {
+export async function syncFollowedPlaylists(
+  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
+): Promise<void> {
   for (const playlist of getFollowedPlaylists()) {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
     try {
       await followPlaylist(playlist);
     } catch (error) {
+      if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[Playlists] "${playlist.title}" could not be read:`, message);
       const row = findFollowed(playlist);

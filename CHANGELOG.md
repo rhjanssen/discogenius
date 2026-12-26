@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.53.0] - 2026-12-26
+
+### Added
+
+- `Housekeeping` now reports monotonic durable progress (`2 -> 4 -> 6 -> 8 -> 10..100`), yields cooperatively to the event loop, and honors cancellation/timeouts across all pre-maintenance and runtime-maintenance phases without swallowing cancellation errors.
+- Restart-safe relocation of merged video `MediaCover` cache folders (`Videos/{fromId}` -> `Videos/{toId}`) via pending intents in `config` (zero schema changes, merge-chain collapse `A -> B -> C`, atomic rollback, destination-absent / live-recording / `ArtworkSources` / symlink / `EBUSY` safety, never deleting covers).
+
+### Fixed
+
+- `writeMetadataWithCover` and `AudioTagService.applyToStagedFiles` now prepare bounded JPEG derivatives using `metadata.album_cover_resolution` and `EMBEDDED_AUDIO_COVER_MAX_BYTES` (2 MiB) across FLAC, MP3, M4A, OGG, and Opus without ever mutating original sidecars; fixed `Math.floor` off-by-one rounding (`1700x1700` -> `1200x1200`), removed the redundant recursive self-call in `compareEmbeddedAudioCover`, and dropped `extname` from the container-independent embedded-cover cache key.
+
 ## [2.52.0] - 2026-12-26
 
 ### Fixed

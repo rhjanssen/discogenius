@@ -430,14 +430,19 @@ const RETRYABLE_UNAVAILABLE_SQL = `
 export async function releaseUnconfirmedDownloadUnavailability(
   database: Database.Database,
   yieldToEventLoop: () => Promise<void>,
+  options?: { isCancelled?: () => boolean; isTimedOut?: () => boolean },
 ): Promise<{ items: number; streaks: number }> {
   const ids: number[] = [];
   for (const rows of readIdWindows<{ id: number }>(database, "ProviderItems", 10_000, `
     SELECT id FROM ProviderItems WHERE id > ? AND id <= ? AND ${RETRYABLE_UNAVAILABLE_SQL}
   `)) {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    if (options?.isTimedOut?.()) return { items: 0, streaks: 0 };
     for (const row of rows) ids.push(row.id);
     await yieldToEventLoop();
   }
+  if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+  if (options?.isTimedOut?.()) return { items: 0, streaks: 0 };
   return withSqliteWriteGate(() => {
     const items = database.prepare(`
       UPDATE ProviderItems

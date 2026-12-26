@@ -14,6 +14,7 @@ import pLimit from "p-limit";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 import {hasExistingRecordingRedirects, isDeferredEditionWrite, reconcileRecordingRedirects} from "../catalog/catalog-recording-reconciliation.js";
+import {reconcilePendingVideoMediaCoverFolders} from "./media-cover-cache-retirement.js";
 import { collectCatalogRedirects, followTrackRecordings, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
@@ -1463,11 +1464,12 @@ export class ServarrMetadataService {
         continue;
       }
 
+      let committedRedirects = false;
       try {
         await withSqliteWriteGate(() => {
           db.transaction(() => {
             for (const track of recordingsToWrite) insertCanonicalRecording(track);
-            if (redirectsNeeded) reconcileRecordingRedirects(db, groupTracks);
+            if (redirectsNeeded) committedRedirects = reconcileRecordingRedirects(db, groupTracks) > 0;
             for (const release of editions) {
               if (editionsNeedingReconcile.has(release.Id)) {
                 reconcileEditionTrackIdentities(db, release.Id, release.Tracks, retainedTrackIds);
@@ -1499,6 +1501,7 @@ export class ServarrMetadataService {
           })();
         }, "servarr:edition-tracks");
       } catch (error) {
+        committedRedirects = false;
         if (!isDeferredEditionWrite(error)) throw error;
         preservedIdentityConflict = true;
         for (const [mbid, row] of storedTracksByMbid) {
@@ -1512,6 +1515,13 @@ export class ServarrMetadataService {
             () => markEditionsDeferred.run(reason, jsonList(releaseIds)),
             "servarr:edition-deferred",
           );
+        }
+      }
+      if (committedRedirects) {
+        try {
+          await reconcilePendingVideoMediaCoverFolders();
+        } catch (error) {
+          console.warn("[Catalog] Failed to relocate merged video cover folders:", error instanceof Error ? error.message : error);
         }
       }
     }

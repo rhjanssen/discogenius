@@ -416,10 +416,14 @@ export class ArtistStatisticsService {
       isCancelled?: () => boolean;
       isTimedOut?: () => boolean;
       yieldToEventLoop?: () => Promise<void>;
+      onProgress?: (completed: number, total: number) => void;
     },
   ): Promise<ArtistStatisticsRow[]> {
     const rows: ArtistStatisticsRow[] = [];
-    for (const ids of chunk(this.targetIds(artistIds), ASYNC_ARTIST_STATISTICS_BATCH_SIZE)) {
+    const batches = chunk(this.targetIds(artistIds), ASYNC_ARTIST_STATISTICS_BATCH_SIZE);
+    const yieldFn = options?.yieldToEventLoop ?? (() => new Promise<void>(resolve => setImmediate(resolve)));
+    for (let i = 0; i < batches.length; i++) {
+      const ids = batches[i];
       if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
       if (options?.isTimedOut?.()) break;
       if (options?.yieldToEventLoop) {
@@ -440,7 +444,8 @@ export class ArtistStatisticsService {
         );
       }
       rows.push(...persisted);
-      await new Promise<void>(resolve => setImmediate(resolve));
+      options?.onProgress?.(i + 1, batches.length);
+      await yieldFn();
     }
     if ((artistIds === undefined || artistIds.length === 0) && !options?.isTimedOut?.()) {
       await withSqliteWriteGate(() => this.persistRows([], true), "statistics:orphan-cleanup");
