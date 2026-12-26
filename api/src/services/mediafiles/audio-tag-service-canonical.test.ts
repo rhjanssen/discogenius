@@ -707,3 +707,92 @@ test("scrub_audio_tags generically removes unmanaged container brand and tool ta
   assert.equal((await compareEmbeddedAudioCover(mediaPath, coverPath)).matches, true);
   assert.equal((await audioTagServiceModule.AudioTagService.preview({ artistId: "artist-mbid-1" })).length, 0);
 });
+
+test("applyToStagedFiles prepares oversized item.coverPath to configured resolution and byte budget and is idempotent", {
+  skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+}, async () => {
+  const { randomFillSync, createHash } = await import("node:crypto");
+  const { PNG } = await import("pngjs");
+  const { EMBEDDED_AUDIO_COVER_MAX_BYTES } = await import("./audioUtils.js");
+  const stageDir = path.join(tempDir, "staged-cover-budget");
+  fs.mkdirSync(stageDir, { recursive: true });
+  const stagedPath = path.join(stageDir, "01 Canonical Song.flac");
+  const coverPath = path.join(stageDir, "cover.png");
+  const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+  const generated = spawnSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+    "-t", "0.5", "-c:a", "flac", stagedPath,
+  ], { windowsHide: true, encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+
+  const audioHash = () => {
+    const decoded = spawnSync("ffmpeg", [
+      "-v", "error", "-i", stagedPath, "-map", "0:a:0", "-f", "hash", "-hash", "sha256", "-",
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(decoded.status, 0, decoded.stderr);
+    return decoded.stdout;
+  };
+  const beforeAudio = audioHash();
+
+  const png = new PNG({ width: 2000, height: 2000 });
+  randomFillSync(png.data);
+  for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255;
+  const original = PNG.sync.write(png, { deflateLevel: 0 });
+  assert.ok(original.length > EMBEDDED_AUDIO_COVER_MAX_BYTES);
+  fs.writeFileSync(coverPath, original);
+  const originalHash = sha256(original);
+
+  const previousMetadata = configModule.getConfigSection("metadata");
+  const previousQuality = configModule.getConfigSection("quality");
+  const artistMeta = dbModule.db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get("artist-mbid-1") as { id: number };
+  try {
+    configModule.updateConfig("metadata", {
+      ...previousMetadata,
+      write_audio_tags_policy: "all_files",
+      album_cover_resolution: 800,
+      scrub_audio_tags: false,
+    });
+    configModule.updateConfig("quality", {
+      ...previousQuality,
+      embed_cover: true,
+      embed_lyrics: false,
+    });
+
+    const input = [{
+      stagedPath,
+      destPath: stagedPath,
+      libraryRoot: stageDir,
+      artistMetadataId: artistMeta.id,
+      artistMbid: "artist-mbid-1",
+      releaseGroupMbid: "release-group-mbid-1",
+      releaseMbid: "release-mbid-1",
+      trackMbid: "track-mbid-1",
+      recordingMbid: "recording-mbid-1",
+      librarySlot: "stereo",
+      coverPath,
+    }];
+
+    const first = await audioTagServiceModule.AudioTagService.applyToStagedFiles(input);
+    assert.equal(first.get(stagedPath)?.retagged, true, first.get(stagedPath)?.error);
+    assert.equal(first.get(stagedPath)?.skipped, false);
+
+    const compared = await compareEmbeddedAudioCover(stagedPath, coverPath);
+    assert.equal(compared.matches, true);
+    assert.deepEqual({ width: compared.current?.width, height: compared.current?.height }, { width: 800, height: 800 });
+    assert.ok((compared.current?.bytes ?? 0) > 0 && (compared.current?.bytes ?? 0) <= EMBEDDED_AUDIO_COVER_MAX_BYTES);
+    assert.equal(audioHash(), beforeAudio, "decoded audio must remain intact");
+    assert.equal(sha256(fs.readFileSync(coverPath)), originalHash, "original sidecar must remain byte-identical");
+
+    const settledBytes = fs.readFileSync(stagedPath);
+    const second = await audioTagServiceModule.AudioTagService.applyToStagedFiles(input);
+    assert.equal(second.get(stagedPath)?.skipped, true, "repeat staged apply must be a no-op");
+    assert.equal(second.get(stagedPath)?.retagged, false);
+    assert.deepEqual(fs.readFileSync(stagedPath), settledBytes, "repeat staged apply must not rewrite the file");
+  } finally {
+    configModule.updateConfig("metadata", previousMetadata);
+    configModule.updateConfig("quality", previousQuality);
+    fs.rmSync(stageDir, { recursive: true, force: true });
+  }
+});

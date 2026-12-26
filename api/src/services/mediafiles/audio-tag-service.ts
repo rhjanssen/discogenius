@@ -19,7 +19,7 @@ import {
   type WriteAudioTagsPolicy,
   getConfigSection,
 } from "../config/config.js";
-import { embedAudioCover, compareEmbeddedAudioCover, type CoverImageInfo, type EmbeddedCoverComparison, writeMetadataWithCover, removeAllTags } from "./audioUtils.js";
+import { embedAudioCover, compareEmbeddedAudioCover, prepareEmbeddedAudioCover, type CoverImageInfo, type EmbeddedCoverComparison, writeMetadataWithCover, removeAllTags } from "./audioUtils.js";
 import { resolveUsableAlbumCover } from "./album-cover-repair.js";
 import { metadataWriteFailureKind } from "./tag-write-failure.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
@@ -397,7 +397,7 @@ async function resolvePreferredEmbeddedCover(
   const albumMbid = String(row.canonical_release_group_mbid || row.album_mb_release_group_id || "").trim();
   if (!releaseMbid && !albumMbid) return null;
 
-  const key = `cover:${row.library_root}:${releaseMbid || albumMbid}:${config.album_cover_resolution}:${path.extname(_resolvedMediaPath).toLowerCase()}`;
+  const key = `cover:${row.library_root}:${releaseMbid || albumMbid}:${config.album_cover_resolution}`;
   let pending = context.byAlbum.get(key);
   if (!pending) {
     pending = (async () => {
@@ -415,6 +415,30 @@ async function resolvePreferredEmbeddedCover(
         return null;
       }
     })();
+    context.byAlbum.set(key, pending);
+  }
+  return pending;
+}
+
+async function prepareStagedEmbeddedCover(
+  coverPath: string,
+  config: MetadataConfig,
+  mediaPath: string,
+  context: EmbeddedCoverContext,
+): Promise<string | null> {
+  const key = `staged:${coverPath}:${config.album_cover_resolution}`;
+  let pending = context.byAlbum.get(key);
+  if (!pending) {
+    pending = prepareEmbeddedAudioCover(
+      mediaPath,
+      coverPath,
+      context.temporaryDirectories,
+      config.album_cover_resolution,
+    ).catch((error) => {
+      const reason = error instanceof Error ? error.message : "unreadable image";
+      context.warnings.push(`Staged album cover is unreadable (${reason}); falling back to cached artwork`);
+      return null;
+    });
     context.byAlbum.set(key, pending);
   }
   return pending;
@@ -2246,8 +2270,19 @@ export class AudioTagService {
             desiredTags: desiredTagsArr,
             removals,
             embeddedCoverContext,
+            skipCover: true,
           });
-          if (!preview.missing && preview.changes.length === 0) {
+          let combinedCover: string | null = null;
+          if (quality.embed_cover !== false) {
+            const coverPath = item.coverPath && fs.existsSync(item.coverPath)
+              ? await prepareStagedEmbeddedCover(item.coverPath, config, item.stagedPath, embeddedCoverContext)
+                ?? await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext)
+              : await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext);
+            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath))) {
+              combinedCover = coverPath;
+            }
+          }
+          if (!preview.missing && preview.changes.length === 0 && !combinedCover) {
             results.set(item.stagedPath, {
               stagedPath: item.stagedPath,
               managedTagFingerprint: fingerprint,
@@ -2271,16 +2306,6 @@ export class AudioTagService {
           const desiredTags = this.buildAudioTagWriteMap(desiredTagsArr, row.extension);
           const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(removals, row.extension);
 
-          let combinedCover: string | null = null;
-          if (quality.embed_cover !== false) {
-            const coverPath = item.coverPath && fs.existsSync(item.coverPath)
-              ? item.coverPath
-              : await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext);
-            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath))) {
-              combinedCover = coverPath;
-            }
-          }
-
           const write = await writeMetadataWithCover(item.stagedPath, desiredTags, removalKeys, combinedCover);
           if (!write.success) {
             results.set(item.stagedPath, {
@@ -2294,13 +2319,8 @@ export class AudioTagService {
           }
 
           if (!write.coverEmbedded && combinedCover) {
-            const coverOutcome = await this.syncEmbeddedCoverForRow(
-              row,
-              config,
-              item.stagedPath,
-              embeddedCoverContext,
-            );
-            if (coverOutcome === "failed") {
+            const embedded = await embedAudioCover(item.stagedPath, combinedCover);
+            if (!embedded) {
               results.set(item.stagedPath, {
                 stagedPath: item.stagedPath,
                 managedTagFingerprint: null,
