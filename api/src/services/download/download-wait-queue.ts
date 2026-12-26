@@ -14,6 +14,7 @@ import {
 import { evaluateWaitingAcquisitionPlan } from "./waiting-acquisition-plan.js";
 import type { AnyCommandBody } from "../commands/command-model.js";
 import { authHoldRecord, providerNeedsReauth } from "../providers/provider-auth-state.js";
+import { parseJsonObject } from "../../utils/json.js";
 
 export type DownloadWaitMediaKind = "album" | "track" | "video";
 export type DownloadWaitPosition = "front" | "back";
@@ -88,23 +89,6 @@ const CLAIM_PAGE_SIZE = 40;
 
 function compareRank(left: QueueRankRow, right: QueueRankRow): number {
   return left.queue_order - right.queue_order || left.id - right.id;
-}
-
-function parseJsonObject(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  if (typeof value !== "string" || value.trim().length === 0) {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : {};
-  } catch {
-    return {};
-  }
 }
 
 function parseTrackIds(value: unknown): number[] {

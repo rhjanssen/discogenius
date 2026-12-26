@@ -437,4 +437,39 @@ describe("AlbumPage multi-edition navigation", () => {
 
     expect(selectedTabLabel(container!)).toContain("3 tracks");
   });
+
+  it("renders a warning MessageBar when an edition refresh is deferred and hides it otherwise", async () => {
+    ({ root, container } = renderAlbumPage());
+    await waitFor(() => tabLabels(container!).length > 0, "the tab strip to render");
+    expect(container!.querySelector('[data-testid="deferred-refresh-notice"]')).toBeNull();
+
+    act(() => {
+      root?.unmount();
+    });
+    root = null;
+    container?.remove();
+    container = null;
+
+    getAlbumPage.mockResolvedValue({
+      ...albumPageFixture(),
+      deferredRefreshes: [{
+        editionId: STANDARD_EDITION_ID,
+        editionMbid: "ed-std",
+        editionTitle: "Frank (Standard)",
+        reason: "Catalog track conflict in edition ed-std: obsolete track trk-1 is still referenced by TrackFiles",
+        deferredAt: "2026-12-01 10:00:00",
+      }],
+    });
+
+    ({ root, container } = renderAlbumPage());
+    await waitFor(
+      () => Boolean(container!.querySelector('[data-testid="deferred-refresh-notice"]')),
+      "deferred refresh notice to render",
+    );
+    const notice = container!.querySelector('[data-testid="deferred-refresh-notice"]');
+    expect(notice?.textContent).toContain("Metadata refresh deferred");
+    expect(notice?.textContent).toContain("Frank (Standard)");
+    expect(notice?.textContent).toContain("obsolete track trk-1 is still referenced by TrackFiles");
+    expect(notice?.textContent).toContain("01-December-2026");
+  });
 });

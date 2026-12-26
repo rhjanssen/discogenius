@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { copyFileAtomicVerified, isMediaRewriteTemporaryName, mediaRewritePath, replaceMediaFile, rewriteMediaCopy, runMediaRewrite } from "./media-file-rewrite.js";
+import { copyFileAtomicVerified, isMediaRewriteTemporaryName, mediaRewritePath, replaceMediaFile, rewriteMediaCopy, runMediaRewrite, writeFileAtomic, writeFileSynced } from "./media-file-rewrite.js";
 
 test("failed compatibility tag writes retain the original and remove only their working copy", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-tag-copy-"));
@@ -109,6 +109,91 @@ test("copyFileAtomicVerified replaces atomically and preserves destination on fa
     copyFileAtomicVerified(source, dest);
     assert.equal(fs.readFileSync(dest, "utf8"), "upgraded library file");
     assert.deepEqual(fs.readdirSync(root).sort(), ["dest.flac", "source.flac"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("writeFileAtomic fsyncs before rename, preserves original on mid-write/rename failure, and cleans up temps", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-write-atomic-"));
+  const target = path.join(root, "nested", "album.nfo");
+  const originalWriteSync = fs.writeSync;
+  const originalFsyncSync = fs.fsyncSync;
+  const originalRenameSync = fs.renameSync;
+  try {
+    const events: string[] = [];
+    fs.writeSync = ((fd: number, buffer: NodeJS.ArrayBufferView, offset?: number, length?: number, position?: number | null) => {
+      events.push("write");
+      return originalWriteSync(fd, buffer, offset as number, length as number, position as number | null);
+    }) as typeof fs.writeSync;
+    fs.fsyncSync = ((fd: number) => {
+      events.push("fsync");
+      return originalFsyncSync(fd);
+    }) as typeof fs.fsyncSync;
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      events.push("rename");
+      assert.equal(isMediaRewriteTemporaryName(path.basename(String(from))), true);
+      return originalRenameSync(from, to);
+    }) as typeof fs.renameSync;
+
+    writeFileAtomic(target, "initial content\n");
+    assert.equal(fs.readFileSync(target, "utf8"), "initial content\n");
+    assert.deepEqual(events.slice(0, 3), ["write", "fsync", "rename"]);
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), ["album.nfo"]);
+
+    // Mid-write failure after partial chunk leaves original intact and removes temp file.
+    fs.renameSync = originalRenameSync;
+    fs.fsyncSync = originalFsyncSync;
+    let calls = 0;
+    fs.writeSync = ((fd: number, buffer: NodeJS.ArrayBufferView, offset?: number, length?: number, position?: number | null) => {
+      calls += 1;
+      if (calls === 1) {
+        return originalWriteSync(fd, buffer, offset as number, Math.min(4, length ?? 0), position as number | null);
+      }
+      const err = Object.assign(new Error("simulated ENOSPC"), { code: "ENOSPC" });
+      throw err;
+    }) as typeof fs.writeSync;
+
+    assert.throws(() => writeFileAtomic(target, "replacement payload"), /ENOSPC/);
+    assert.equal(fs.readFileSync(target, "utf8"), "initial content\n");
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), ["album.nfo"]);
+
+    // Rename failure also leaves original intact and removes temp file.
+    fs.writeSync = originalWriteSync;
+    fs.renameSync = (() => {
+      throw Object.assign(new Error("simulated EIO"), { code: "EIO" });
+    }) as typeof fs.renameSync;
+
+    assert.throws(() => writeFileAtomic(target, "another payload"), /EIO/);
+    assert.equal(fs.readFileSync(target, "utf8"), "initial content\n");
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), ["album.nfo"]);
+
+    // Short-write returning 0 aborts and cleans up temp file.
+    fs.renameSync = originalRenameSync;
+    const temp = path.join(path.dirname(target), "synced.tmp");
+    fs.writeSync = (() => 0) as unknown as typeof fs.writeSync;
+    assert.throws(() => writeFileSynced(temp, Buffer.from("abc")), /Short write/);
+    assert.equal(fs.existsSync(temp), false);
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), ["album.nfo"]);
+  } finally {
+    fs.writeSync = originalWriteSync;
+    fs.fsyncSync = originalFsyncSync;
+    fs.renameSync = originalRenameSync;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("replaceMediaFile replaces a read-only file without EACCES on POSIX", { skip: process.platform === "win32" }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-rewrite-ro-"));
+  try {
+    const original = path.join(root, "track.flac");
+    const prepared = path.join(root, "prepared.flac");
+    fs.writeFileSync(original, "original media", { mode: 0o444 });
+    fs.writeFileSync(prepared, "updated media", { mode: 0o644 });
+    replaceMediaFile(original, prepared);
+    assert.equal(fs.readFileSync(original, "utf8"), "updated media");
+    assert.equal(fs.statSync(original).mode & 0o777, 0o444);
+    assert.equal(fs.existsSync(prepared), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

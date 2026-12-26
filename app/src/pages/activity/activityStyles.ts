@@ -20,6 +20,7 @@ export const useActivityStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalL,
+        minWidth: 0,
     },
     activityIdleLine: {
         color: tokens.colorNeutralForeground3,
@@ -442,6 +443,9 @@ export const useActivityStyles = makeStyles({
         ...cardSecondarySurfaceStyles,
         display: "flex",
         flexDirection: "column",
+        width: "100%",
+        minWidth: 0,
+        boxSizing: "border-box",
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
     },
@@ -469,6 +473,7 @@ export const useActivityStyles = makeStyles({
     activityItem: {
         display: "flex",
         alignItems: "center",
+        minWidth: 0,
         gap: tokens.spacingHorizontalS,
         padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
         borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,

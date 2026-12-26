@@ -6,9 +6,10 @@ import { HEALTH_SNAPSHOT_MAX_AGE_MS, getLatestHealthDiagnosticsSnapshot, getRece
 import { queueBackupDatabase } from "../services/commands/scheduler.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { hasActiveTask } from "../services/commands/task-state.js";
-import { BACKUPS_DIR, backupFile, listBackups } from "../services/database/backup-files.js";
-import { RETAINED_BACKUPS } from "../services/database/database-backup.js";
+import { BACKUPS_DIR, backupFile, listBackupsAsync } from "../services/database/backup-files.js";
+import { getBackupRetention } from "../services/database/database-backup.js";
 import { cancelRestore, getRestoreRequest, requestRestore } from "../services/database/database-restore.js";
+import { clearStorageUsageCache, getStorageUsage } from "../services/system/storage-usage.js";
 import type { BackupsContract } from "../contracts/backups.js";
 import { UnmappedFileRepository } from "../services/mediafiles/unmapped-file-repository.js";
 import type { NavBadgesContract } from "../contracts/system-status.js";
@@ -114,15 +115,29 @@ router.post("/unmatched-artists/:provider/:providerId/ignore", async (req, res) 
   }
 });
 
-router.get("/backups", (_req, res) => {
-  const backups: BackupsContract = {
-    backups: listBackups(),
-    folder: BACKUPS_DIR,
-    kept: RETAINED_BACKUPS,
-    running: hasActiveTask(CommandNames.BackupDatabase),
-    restore: getRestoreRequest(),
-  };
-  res.json(backups);
+router.get("/storage", async (req, res) => {
+  try {
+    res.json(await getStorageUsage({ refresh: req.query.refresh === "1" }));
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.get("/backups", async (_req, res) => {
+  try {
+    const retention = getBackupRetention();
+    const backups: BackupsContract = {
+      backups: await listBackupsAsync(),
+      folder: BACKUPS_DIR,
+      kept: retention.count,
+      retentionDays: retention.days,
+      running: hasActiveTask(CommandNames.BackupDatabase),
+      restore: getRestoreRequest(),
+    };
+    res.json(backups);
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
 });
 
 router.post("/backups", (_req, res) => {
@@ -158,6 +173,7 @@ router.delete("/backups/:backup", async (_req, res) => {
   try {
     await fs.promises.rm(res.locals.backupPath, { force: true });
     if (getRestoreRequest()?.name === path.basename(res.locals.backupPath)) cancelRestore();
+    clearStorageUsageCache();
     res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });

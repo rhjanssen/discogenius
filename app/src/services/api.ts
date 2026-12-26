@@ -37,6 +37,7 @@ import type {
   NotificationsConfigContract,
   NotificationsConfigUpdateContract,
   MetadataConfigContract,
+  BackupConfigContract,
   MonitoringConfigContract,
   MonitoringConfigUpdateResponseContract,
   MonitoringStatusResponseContract,
@@ -48,6 +49,7 @@ import type {
   QualityConfigContract,
 } from '@contracts/config';
 import {
+  parseBackupConfigContract,
   parseCatalogConfigContract,
   parseFilteringConfigContract,
   parseMediaServerCheckContract,
@@ -100,6 +102,7 @@ import type {
   ManualMatchCandidatesContract,
   ManualMatchResultContract,
   NavBadgesContract,
+  StorageUsageContract,
   SystemStatusContract,
 } from '@contracts/system-status';
 import type { BackupsContract } from '@contracts/backups';
@@ -1569,6 +1572,21 @@ class ApiClient {
 
   async getSystemStatus(): Promise<SystemStatusContract> {
     return this.request('/v1/system/status');
+  }
+
+  async getStorageUsage(refresh = false): Promise<StorageUsageContract> {
+    return this.request(`/v1/system/status/storage${refresh ? '?refresh=1' : ''}`);
+  }
+
+  async getBackupConfig(): Promise<BackupConfigContract> {
+    return this.request('/v1/config/backup', {}, parseBackupConfigContract);
+  }
+
+  async updateBackupConfig(updates: Partial<BackupConfigContract>): Promise<{ success: boolean }> {
+    return this.request('/v1/config/backup', {
+      method: 'POST',
+      body: JSON.stringify(updates),
+    });
   }
 
   async getBackups(): Promise<BackupsContract> {

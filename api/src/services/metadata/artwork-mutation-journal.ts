@@ -5,6 +5,7 @@ import { db, isSqliteBusyError } from "../../database.js";
 import { recordArtworkMaterializeFollowUp, tryShortSqliteWrite } from "./artwork-materialize-followup.js";
 import { CONFIG_DIR } from "../config/bootstrap.js";
 import { artworkKey, type ArtworkIdentity } from "./media-cover-state.js";
+import { fsyncDirectory } from "../mediafiles/media-file-rewrite.js";
 import { artworkLinkOwnsTrackedPath } from "./media-cover-library-storage.js";
 
 /** Longer than any synchronous commit holding an intent: hashes, one rename,
@@ -161,6 +162,7 @@ export class ArtworkMutationJournal {
     }
     if (intent.original_identity) fs.linkSync(intent.destination_path,intent.backup_path);
     fs.renameSync(intent.staged_path,intent.destination_path);
+    fsyncDirectory(path.dirname(intent.destination_path));
   }
 
   static markCommitted(id: string): void {
@@ -200,6 +202,7 @@ export class ArtworkMutationJournal {
           if (intent.original_identity) {
             if (!backup) throw new Error("Previous artwork recovery copy is missing");
             fs.renameSync(intent.backup_path,intent.destination_path);
+            fsyncDirectory(path.dirname(intent.destination_path));
           } else fs.unlinkSync(intent.destination_path);
         }
       } else if (destination || backup || staged) {

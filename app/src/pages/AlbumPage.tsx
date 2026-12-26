@@ -6,6 +6,9 @@ import {
   AvatarGroup,
   AvatarGroupItem,
   Button,
+  MessageBar,
+  MessageBarBody,
+  MessageBarTitle,
   Text,
   Title1,
   Title2,
@@ -63,7 +66,7 @@ import { useToast } from "@/hooks/useToast";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
 import { parseWimpLinks } from "@/utils/wimpLinks";
-import { formatMetadataAttribution } from "@/utils/date";
+import { formatDdMonthYyyy, formatMetadataAttribution } from "@/utils/date";
 import { dispatchLibraryUpdated } from "@/utils/appEvents";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
@@ -110,6 +113,10 @@ const useStyles = makeStyles({
   stateShell: {
     width: "100%",
     alignSelf: "stretch",
+  },
+  deferredRefreshNotice: {
+    width: "100%",
+    maxWidth: "720px",
   },
   titleBlock: {
     display: "flex",
@@ -1201,6 +1208,28 @@ const AlbumPage = () => {
             decisionAction={album.decision_action}
             onBackToAutomatic={() => void handleBackToAutomatic()}
           />
+
+          {pageData?.deferredRefreshes && pageData.deferredRefreshes.length > 0 ? (
+            <MessageBar
+              intent="warning"
+              layout="multiline"
+              className={styles.deferredRefreshNotice}
+              data-testid="deferred-refresh-notice"
+            >
+              <MessageBarBody>
+                <MessageBarTitle>Metadata refresh deferred</MessageBarTitle>
+                {pageData.deferredRefreshes.map((entry) => {
+                  const since = formatDdMonthYyyy(entry.deferredAt);
+                  return (
+                    <div key={entry.editionId}>
+                      {entry.editionTitle}: {entry.reason}
+                      {since ? ` (since ${since})` : ""}
+                    </div>
+                  );
+                })}
+              </MessageBarBody>
+            </MessageBar>
+          ) : null}
 
           <RejectedOffersDisclosure
             rejectedOffers={album.rejectedOffers}

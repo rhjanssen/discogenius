@@ -57,7 +57,7 @@ export function MonitoringSettingsSection() {
                                 />
                                 <SettingsToggle
                                     title="Upgrade existing files"
-                                    description="Gradually downloads files again when a service has them in a better quality, up to your quality setting, or when the file turns out to hold other music."
+                                    description="Check Upgrades gradually downloads higher-quality copies from connected services up to your quality setting, or replaces files that hold the wrong music. Folder scans never do this."
                                     checked={qualitySettings?.upgrade_existing_files === true}
                                     onChange={(upgrade_existing_files) => void updateQualitySettings({ upgrade_existing_files })}
                                 />
@@ -67,7 +67,7 @@ export function MonitoringSettingsSection() {
                                     checked={config?.monitorNewArtists === true}
                                     onChange={(monitorNewArtists) => void monitoring.update({ monitorNewArtists })}
                                 />
-                                <SettingsRow title="Check now" description="Scans your folders and looks for new releases, without waiting for the schedule.">
+                                <SettingsRow title="Check now" description="Reconciles your folders and sidecars and checks for new releases, without waiting for the schedule. Does not rewrite tags or download quality upgrades.">
                                     <Button
                                         icon={checking ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
                                         disabledFocusable={checking}

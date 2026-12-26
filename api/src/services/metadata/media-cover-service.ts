@@ -21,6 +21,7 @@ import {
   type MediaCoverSourceKind,
 } from "./media-cover-selection-repository.js";
 import { parseYouTubeWatchId } from "../music/video-recording-catalog.js";
+import { parseJsonObject } from "../../utils/json.js";
 
 export type ServarrMetadataImage = {
   Url?: string | null;
@@ -57,7 +58,7 @@ const MEDIA_COVER_DEFAULT_HEIGHTS = [500, 250] as const;
 const MEDIA_COVER_VIDEO_HEIGHTS = [250] as const;
 
 /** Resolve at call time so test suites that override DISCOGENIUS_CONFIG_DIR work. */
-function mediaCoverRoot(): string {
+export function mediaCoverRoot(): string {
   const override = process.env.DISCOGENIUS_CONFIG_DIR?.trim() || process.env.DISCOGENIUS_APP_DATA?.trim();
   if (override) {
     const resolved = path.isAbsolute(override) ? override : path.resolve(override);
@@ -1000,28 +1001,28 @@ export function mapArtistArtworkToLocalUrl(options: {
  * the whole raw `data` blob just so the artwork resolver could read its images.
  */
 export function imageContainerFromImagesColumn(imagesJson: unknown): ServarrMetadataImageContainer | null {
-  const parsed = parseJsonObject(imagesJson);
-  if (Array.isArray(parsed)) {
-    return { images: parsed as ServarrMetadataImage[] };
+  if (!imagesJson) return null;
+  if (Array.isArray(imagesJson)) {
+    return { images: imagesJson as ServarrMetadataImage[] };
   }
-  return parsed as ServarrMetadataImageContainer | null;
-}
-
-export function parseJsonObject(value: unknown): Record<string, any> | null {
-  if (!value) {
-    return null;
+  if (typeof imagesJson === "string") {
+    const trimmed = imagesJson.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? { images: parsed as ServarrMetadataImage[] } : null;
+      } catch {
+        return null;
+      }
+    }
+    const obj = parseJsonObject(trimmed);
+    return Object.keys(obj).length > 0 ? (obj as ServarrMetadataImageContainer) : null;
   }
-
-  if (typeof value === "object") {
-    return value as Record<string, any>;
+  if (typeof imagesJson === "object") {
+    return imagesJson as ServarrMetadataImageContainer;
   }
-
-  try {
-    const parsed = JSON.parse(String(value));
-    return parsed && typeof parsed === "object" ? parsed as Record<string, any> : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 function textOrNull(...values: unknown[]): string | null {
@@ -2471,7 +2472,6 @@ export class MediaCoverService {
   static videoCoverLocalUrl = videoCoverLocalUrl;
   static albumProviderArtworkCandidatesFromRow = albumProviderArtworkCandidatesFromRow;
   static videoProviderArtworkCandidatesFromRow = videoProviderArtworkCandidatesFromRow;
-  static parseJsonObject = parseJsonObject;
   static normalizeArtworkUrl = normalizeArtworkUrl;
   static proxyUrl = mediaCoverProxyUrl;
   static resolveProxyUrl = resolveMediaCoverProxyUrl;

@@ -38,6 +38,7 @@ import {
 import { migrateFileWorkRestartResume } from "./database/schema/file-work-restart-resume.js";
 import { migrateRetagAlbumScheduling } from "./database/schema/retag-album-scheduling.js";
 import { migrateDeliveredQuality } from "./database/schema/delivered-quality.js";
+import { migrateDeferredEditionRefresh } from "./database/schema/deferred-edition-refresh.js";
 import { migrateReleaseTagFields } from "./database/schema/release-tag-fields.js";
 import { migrateRelationshipCredits } from "./database/schema/relationship-credits.js";
 import { createPlaylistSchema } from "./database/schema/playlists.js";
@@ -497,6 +498,8 @@ export function initDatabase() {
   // Nullable AlbumEditions columns for Picard catalog number, ASIN, script,
   // and language. user_version stays 46.
   migrateReleaseTagFields(db);
+  // Nullable AlbumEditions columns for deferred catalog refreshes. user_version stays 46.
+  migrateDeferredEditionRefresh(db);
   // Relationship-credit tables only. user_version stays 46 so a queued
   // RetagArtist is not reset.
   migrateRelationshipCredits(db);

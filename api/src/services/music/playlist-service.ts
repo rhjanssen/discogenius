@@ -27,6 +27,7 @@ import {
 } from "../metadata/media-cover-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderImportSource, ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
+import { writeFileAtomic } from "../mediafiles/media-file-rewrite.js";
 import { SharedRead } from "../../utils/shared-read.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { recordingsCompatible } from "./coverage-identity.js";
@@ -734,9 +735,7 @@ async function writePlaylistFile(playlist: PlaylistRow): Promise<void> {
 
   if (playlist.file_path && (playlist.file_path !== filePath || !entries.length)) fs.rmSync(playlist.file_path, { force: true });
   if (entries.length) {
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(`${filePath}.tmp`, ["#EXTM3U", `#PLAYLIST:${playlist.title}`, ...entries, ""].join("\n"));
-    fs.renameSync(`${filePath}.tmp`, filePath);
+    writeFileAtomic(filePath, ["#EXTM3U", `#PLAYLIST:${playlist.title}`, ...entries, ""].join("\n"));
   }
   await withSqliteWriteGate(
     () => db.prepare("UPDATE Playlists SET file_path = ? WHERE id = ?").run(entries.length ? filePath : null, playlist.id),

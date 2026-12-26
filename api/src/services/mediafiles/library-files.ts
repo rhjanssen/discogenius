@@ -8,7 +8,7 @@ import { classifyUnmonitoredFiles } from "./unmonitored-file-policy.js";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { db, batchDelete, withSqliteWriteGate } from "../../database.js";
+import { db, batchDelete, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { followTrackRecordings } from "../catalog/catalog-track-reconciliation.js";
 import {
   Config,
@@ -19,7 +19,7 @@ import {
 import {
   allowsInlineVideoPlacement,
 } from "./video-folder-layout.js";
-import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord, type NamingContext, type library_root } from "../config/naming.js";
+import { capPathComponent, getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord, type NamingContext, type library_root } from "../config/naming.js";
 import { resolveArtistFolderForExpectedPath } from "../music/artist-paths.js";
 import {
   getCurrentLibraryRootPath,
@@ -358,7 +358,11 @@ function getCanonicalVideoMetadataForRow(row: LibraryFileRow, recordingMbid: str
              WHEN MAX(recording.title) IS NULL
                OR TRIM(MAX(recording.title)) = ''
                OR LOWER(TRIM(MAX(recording.title))) = 'unknown video'
-             THEN COALESCE(NULLIF(TRIM(MAX(pi.title)), ''), MAX(recording.title))
+             THEN CASE
+               WHEN MAX(recording.mbid) IS NULL AND MAX(recording.metadata_status) = 'provider_catalog'
+               THEN COALESCE(NULLIF(TRIM(MAX(pi.title)), ''), MAX(recording.title))
+               ELSE MAX(recording.title)
+             END
              ELSE MAX(recording.title)
            END AS title,
            CASE WHEN COUNT(DISTINCT recording.id) = 1 THEN MAX(recording.video_variant) END AS video_variant,
@@ -565,9 +569,32 @@ type RebaseLibraryFileRow = {
   media_id: number | null;
   file_path: string;
   relative_path: string | null;
+  expected_path: string | null;
+  needs_rename: number | null;
   library_root: string | null;
   file_type: string;
   quality: string | null;
+  modified_at?: string | null;
+  verified_at?: string | null;
+  last_updated?: string | null;
+};
+
+type RebasePlannedUpdate = {
+  table: "TrackFiles" | "MetadataFiles" | "LyricFiles" | "ExtraFiles";
+  id: number;
+  nextFilePath: string;
+  nextRelativePath: string;
+  nextModifiedAt: string | null;
+  previous: {
+    filePath: string;
+    relativePath: string | null;
+    expectedPath: string | null;
+    needsRename: number;
+    modifiedAt: string | null;
+    verifiedAt: string | null;
+    lastUpdated: string | null;
+  };
+  event: LibraryFileEventInput;
 };
 
 /** An Atmos file may stay in the stereo library only while it is the only version of that edition's track there. */
@@ -942,147 +969,70 @@ export class LibraryFilesService {
     return resolvedRows;
   }
 
-  static rebaseArtistPathsAfterMove(options: {
+  static async rebaseArtistPathsAfterMove(options: {
     artistId: string;
     sourcePath: string;
     destinationPath: string;
-  }): { updated: number } {
-    // A move spans all playable and sidecar tables. If any later row fails,
-    // the caller rolls the directories back to their source locations; keeping
-    // earlier row updates would then point the database at paths that no longer
-    // exist. Commit the entire rebase as one write set, and only emit events
-    // after that commit succeeds.
+    yieldToEventLoop?: () => Promise<void>;
+    chunkSize?: number;
+  }): Promise<{ updated: number }> {
     const artistMetadataId = resolveArtistMetadataId(options.artistId);
     const artistMbid = resolveArtistMbid(options.artistId) ?? options.artistId;
     if (artistMetadataId == null) return { updated: 0 };
-    const fileEvents: LibraryFileEventInput[] = [];
-    const updated = db.transaction(() => {
-      const rows = db.prepare(`
-        SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
-        FROM TrackFiles
-        WHERE artist_metadata_id = ?
-      `).all(artistMetadataId) as RebaseLibraryFileRow[];
 
-      let updatedCount = 0;
-      const update = db.prepare(`
-        UPDATE TrackFiles
-        SET file_path = ?,
-            relative_path = ?,
-            expected_path = ?,
-            needs_rename = 0,
-            verified_at = CURRENT_TIMESTAMP,
-            modified_at = CASE
-              WHEN ? IS NOT NULL THEN ?
-              ELSE modified_at
-            END
-        WHERE id = ?
-      `);
+    const yieldLoop = options.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
+    const chunkSize = Math.max(1, options.chunkSize ?? 25);
 
-      for (const row of rows) {
-        const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
-        if (!currentRoot) {
-          continue;
-        }
+    const trackRows = db.prepare(`
+      SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id,
+             file_path, relative_path, expected_path, needs_rename,
+             library_root, file_type, quality, modified_at, verified_at
+      FROM TrackFiles
+      WHERE artist_metadata_id = ?
+    `).all(artistMetadataId) as RebaseLibraryFileRow[];
 
-        const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
-        const rebasedRelativePath = rebaseRelativePathPrefix(
-          currentRelativePath,
-          options.sourcePath,
-          options.destinationPath,
-        );
+    const planned: RebasePlannedUpdate[] = [];
+    const trackCandidates: Array<{ row: RebaseLibraryFileRow; nextFilePath: string; nextRelativePath: string }> = [];
 
-        if (!rebasedRelativePath) {
-          continue;
-        }
+    for (const row of trackRows) {
+      const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
+      if (!currentRoot) continue;
+      const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
+      const rebasedRelativePath = rebaseRelativePathPrefix(
+        currentRelativePath,
+        options.sourcePath,
+        options.destinationPath,
+      );
+      if (!rebasedRelativePath) continue;
+      trackCandidates.push({
+        row,
+        nextFilePath: path.join(currentRoot, rebasedRelativePath),
+        nextRelativePath: rebasedRelativePath,
+      });
+    }
 
-        const nextFilePath = path.join(currentRoot, rebasedRelativePath);
-        let modifiedAt: string | null = null;
-        try {
-          modifiedAt = fs.statSync(nextFilePath).mtime.toISOString();
-        } catch {
-          modifiedAt = null;
-        }
-
-        update.run(
+    const STAT_BATCH_SIZE = 16;
+    for (let i = 0; i < trackCandidates.length; i += STAT_BATCH_SIZE) {
+      const batch = trackCandidates.slice(i, i + STAT_BATCH_SIZE);
+      const stats = await Promise.all(batch.map((candidate) => readLibraryFileStat(candidate.nextFilePath)));
+      for (let j = 0; j < batch.length; j += 1) {
+        const { row, nextFilePath, nextRelativePath } = batch[j];
+        planned.push({
+          table: "TrackFiles",
+          id: row.id,
           nextFilePath,
-          rebasedRelativePath,
-          nextFilePath,
-          modifiedAt,
-          modifiedAt,
-          row.id,
-        );
-
-        fileEvents.push({
-          libraryFileId: row.id,
-          artistId: row.artist_metadata_id,
-          albumId: row.album_id,
-          mediaId: row.media_id,
-          fileType: row.file_type,
-          filePath: nextFilePath,
-          libraryRoot: row.library_root,
-          quality: row.quality,
-          previousPath: row.file_path,
-          reason: "artist-folder-move",
-        });
-        updatedCount += 1;
-      }
-
-      // Rebase sidecar tables in the same transaction as TrackFiles.
-      const sidecarTables = ["MetadataFiles", "LyricFiles", "ExtraFiles"] as const;
-      for (const table of sidecarTables) {
-        const fileTypeSql = table === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
-        const qualitySql = table === "LyricFiles" ? "quality AS quality" : "NULL AS quality";
-
-        const sidecarRows = db.prepare(`
-          SELECT id AS id,
-            artist_id AS artist_metadata_id,
-            COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-            COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
-            file_path AS file_path,
-            relative_path AS relative_path,
-            library_root AS library_root,
-            ${fileTypeSql},
-            ${qualitySql}
-          FROM ${table}
-          WHERE artist_id = ?
-        `).all(artistMbid) as RebaseLibraryFileRow[];
-
-        const sidecarUpdate = db.prepare(`
-          UPDATE ${table}
-          SET file_path = ?,
-              relative_path = ?,
-              expected_path = ?,
-              needs_rename = 0,
-              last_updated = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `);
-
-        for (const row of sidecarRows) {
-          const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
-          if (!currentRoot) {
-            continue;
-          }
-
-          const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
-          const rebasedRelativePath = rebaseRelativePathPrefix(
-            currentRelativePath,
-            options.sourcePath,
-            options.destinationPath,
-          );
-
-          if (!rebasedRelativePath) {
-            continue;
-          }
-
-          const nextFilePath = path.join(currentRoot, rebasedRelativePath);
-          sidecarUpdate.run(
-            nextFilePath,
-            rebasedRelativePath,
-            nextFilePath,
-            row.id,
-          );
-
-          fileEvents.push({
+          nextRelativePath,
+          nextModifiedAt: stats[j]?.modifiedAt ?? null,
+          previous: {
+            filePath: row.file_path,
+            relativePath: row.relative_path,
+            expectedPath: row.expected_path,
+            needsRename: Number(row.needs_rename ?? 0),
+            modifiedAt: row.modified_at ?? null,
+            verifiedAt: row.verified_at ?? null,
+            lastUpdated: null,
+          },
+          event: {
             libraryFileId: row.id,
             artistId: row.artist_metadata_id,
             albumId: row.album_id,
@@ -1093,18 +1043,204 @@ export class LibraryFilesService {
             quality: row.quality,
             previousPath: row.file_path,
             reason: "artist-folder-move",
-          });
-          updatedCount += 1;
+          },
+        });
+      }
+      if (i + STAT_BATCH_SIZE < trackCandidates.length) {
+        await yieldLoop();
+      }
+    }
+
+    const sidecarTables = ["MetadataFiles", "LyricFiles", "ExtraFiles"] as const;
+    for (const table of sidecarTables) {
+      const fileTypeSql = table === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
+      const qualitySql = table === "LyricFiles" ? "quality AS quality" : "NULL AS quality";
+
+      const sidecarRows = db.prepare(`
+        SELECT id AS id,
+          artist_id AS artist_metadata_id,
+          COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
+          COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
+          file_path AS file_path,
+          relative_path AS relative_path,
+          expected_path AS expected_path,
+          needs_rename AS needs_rename,
+          last_updated AS last_updated,
+          library_root AS library_root,
+          ${fileTypeSql},
+          ${qualitySql}
+        FROM ${table}
+        WHERE artist_id = ?
+      `).all(artistMbid) as RebaseLibraryFileRow[];
+
+      for (const row of sidecarRows) {
+        const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
+        if (!currentRoot) continue;
+        const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
+        const rebasedRelativePath = rebaseRelativePathPrefix(
+          currentRelativePath,
+          options.sourcePath,
+          options.destinationPath,
+        );
+        if (!rebasedRelativePath) continue;
+        const nextFilePath = path.join(currentRoot, rebasedRelativePath);
+        planned.push({
+          table,
+          id: row.id,
+          nextFilePath,
+          nextRelativePath: rebasedRelativePath,
+          nextModifiedAt: null,
+          previous: {
+            filePath: row.file_path,
+            relativePath: row.relative_path,
+            expectedPath: row.expected_path,
+            needsRename: Number(row.needs_rename ?? 0),
+            modifiedAt: null,
+            verifiedAt: null,
+            lastUpdated: row.last_updated ?? null,
+          },
+          event: {
+            libraryFileId: row.id,
+            artistId: row.artist_metadata_id,
+            albumId: row.album_id,
+            mediaId: row.media_id,
+            fileType: row.file_type,
+            filePath: nextFilePath,
+            libraryRoot: row.library_root,
+            quality: row.quality,
+            previousPath: row.file_path,
+            reason: "artist-folder-move",
+          },
+        });
+      }
+    }
+
+    if (planned.length === 0) {
+      return { updated: 0 };
+    }
+
+    const trackUpdate = db.prepare(`
+      UPDATE TrackFiles
+      SET file_path = ?,
+          relative_path = ?,
+          expected_path = ?,
+          needs_rename = 0,
+          verified_at = CURRENT_TIMESTAMP,
+          modified_at = CASE
+            WHEN ? IS NOT NULL THEN ?
+            ELSE modified_at
+          END
+      WHERE id = ?
+    `);
+    const sidecarUpdates = new Map<RebasePlannedUpdate["table"], { run: (filePath: string, relativePath: string, expectedPath: string, id: number) => unknown }>();
+    for (const table of sidecarTables) {
+      sidecarUpdates.set(
+        table,
+        db.prepare(`
+          UPDATE ${table}
+          SET file_path = ?,
+              relative_path = ?,
+              expected_path = ?,
+              needs_rename = 0,
+              last_updated = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `),
+      );
+    }
+
+    const applied: RebasePlannedUpdate[] = [];
+    try {
+      for (let start = 0; start < planned.length; start += chunkSize) {
+        const chunk = planned.slice(start, start + chunkSize);
+        await withSqliteWriteGate(() => db.transaction(() => {
+          for (const item of chunk) {
+            if (item.table === "TrackFiles") {
+              trackUpdate.run(
+                item.nextFilePath,
+                item.nextRelativePath,
+                item.nextFilePath,
+                item.nextModifiedAt,
+                item.nextModifiedAt,
+                item.id,
+              );
+            } else {
+              sidecarUpdates.get(item.table)!.run(
+                item.nextFilePath,
+                item.nextRelativePath,
+                item.nextFilePath,
+                item.id,
+              );
+            }
+          }
+        })(), "move-artist:rebase-paths");
+        applied.push(...chunk);
+        if (start + chunkSize < planned.length) {
+          await yieldLoop();
         }
       }
-
-      return updatedCount;
-    })();
-
-    for (const event of fileEvents) {
-      this.emitFileUpgraded(event);
+    } catch (error) {
+      if (applied.length > 0) {
+        const trackRestore = db.prepare(`
+          UPDATE TrackFiles
+          SET file_path = ?,
+              relative_path = ?,
+              expected_path = ?,
+              needs_rename = ?,
+              verified_at = ?,
+              modified_at = ?
+          WHERE id = ?
+        `);
+        const sidecarRestores = new Map<RebasePlannedUpdate["table"], { run: (filePath: string, relativePath: string | null, expectedPath: string | null, needsRename: number, lastUpdated: string | null, id: number) => unknown }>();
+        for (const table of sidecarTables) {
+          sidecarRestores.set(
+            table,
+            db.prepare(`
+              UPDATE ${table}
+              SET file_path = ?,
+                  relative_path = ?,
+                  expected_path = ?,
+                  needs_rename = ?,
+                  last_updated = ?
+              WHERE id = ?
+            `),
+          );
+        }
+        const reverseApplied = [...applied].reverse();
+        await runGatedChunkedWrite(
+          reverseApplied,
+          (item) => {
+            if (item.table === "TrackFiles") {
+              trackRestore.run(
+                item.previous.filePath,
+                item.previous.relativePath,
+                item.previous.expectedPath,
+                item.previous.needsRename,
+                item.previous.verifiedAt,
+                item.previous.modifiedAt,
+                item.id,
+              );
+            } else {
+              sidecarRestores.get(item.table)!.run(
+                item.previous.filePath,
+                item.previous.relativePath,
+                item.previous.expectedPath,
+                item.previous.needsRename,
+                item.previous.lastUpdated,
+                item.id,
+              );
+            }
+          },
+          chunkSize,
+          "move-artist:rollback-paths",
+        );
+      }
+      throw error;
     }
-    return { updated };
+
+    for (const item of planned) {
+      this.emitFileUpgraded(item.event);
+    }
+    return { updated: planned.length };
   }
 
   static computeExpectedPath(row: LibraryFileRow, cache?: ExpectedPathCache): { expectedPath: string | null; reason?: string } {
@@ -1269,8 +1405,9 @@ export class LibraryFilesService {
             // Plex allows a descriptive middle segment for multiples, but the UX is weak
             // and multi-provider offers for the same cut must not litter the album folder.
             // Different type suffixes (-lyrics / -live) still coexist via this key.
+            const inlineStem = `${capPathComponent(audioExpectedStem, `${videoTypeSuffix}.${ext}`)}${videoTypeSuffix}`;
             return {
-              expectedPath: path.join(audioExpectedDir, `${audioExpectedStem}${videoTypeSuffix}.${ext}`),
+              expectedPath: path.join(audioExpectedDir, `${inlineStem}.${ext}`),
             };
           }
         }

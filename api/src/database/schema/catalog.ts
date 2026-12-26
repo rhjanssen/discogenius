@@ -227,6 +227,8 @@ export function createCatalogSchema(db: Database.Database): void {
       language TEXT,
       media TEXT,
       old_foreign_ids TEXT,
+      refresh_deferred_reason TEXT,
+      refresh_deferred_at DATETIME,
       -- No monitored here. LibraryEditions row existence is the monitoring statement.
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(release_group_id) REFERENCES Albums(id) ON DELETE CASCADE,

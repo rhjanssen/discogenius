@@ -6,7 +6,7 @@ import { db } from '../../database.js';
 import { streamingProviderManager } from "../providers/index.js";
 import { VIDEO_ALBUM_ASSOCIATION_KIND_SQL } from "../music/video-album-association.js";
 import { resolveFfmpegBinary } from "./audioUtils.js";
-import { mediaRewritePath } from "./media-file-rewrite.js";
+import { fsyncDirectory, fsyncFile, mediaRewritePath, writeFileAtomic } from "./media-file-rewrite.js";
 import {
     mediaCoverIdentityFromLocalUrl,
     resolveMediaCoverProxyUrl,
@@ -68,18 +68,6 @@ function xmlUniqueId(type: string, value: unknown, isDefault = false): string | 
     return `  <uniqueid type="${escapeXml(type)}" default="${isDefault ? "true" : "false"}">${escapeXml(text)}</uniqueid>`;
 }
 
-/** A crash leaves the old sidecar or none, never half of one. */
-function writeFileInPlace(outputPath: string, content: string | Uint8Array): void {
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    const temporaryPath = mediaRewritePath(outputPath);
-    try {
-        fs.writeFileSync(temporaryPath, content);
-        fs.renameSync(temporaryPath, outputPath);
-    } finally {
-        fs.rmSync(temporaryPath, { force: true });
-    }
-}
-
 function writeXmlFile(outputPath: string, xml: string): boolean {
     if (fs.existsSync(outputPath)) {
         try {
@@ -91,7 +79,7 @@ function writeXmlFile(outputPath: string, xml: string): boolean {
             /* best effort */
         }
     }
-    writeFileInPlace(outputPath, xml);
+    writeFileAtomic(outputPath, xml);
     return true;
 }
 
@@ -188,7 +176,7 @@ async function downloadProviderArtwork(
     }
 
     const buffer = await response.arrayBuffer();
-    writeFileInPlace(outputPath, Buffer.from(buffer));
+    writeFileAtomic(outputPath, Buffer.from(buffer));
 
     console.log(`✅ [METADATA] ${label} saved: ${outputPath}`);
     return true;
@@ -271,56 +259,53 @@ function isHlsArtworkUrl(url: string): boolean {
 
 async function downloadHlsArtworkToFile(url: string, outputPath: string, label: string): Promise<boolean> {
     const ffmpegBin = resolveFfmpegBinary();
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    const tempPath = `${outputPath}.partial.mp4`;
+    const destDir = path.dirname(outputPath);
+    fs.mkdirSync(destDir, { recursive: true });
+    const tempPath = mediaRewritePath(outputPath, "rewrite");
+    let committed = false;
+
     try {
-        if (fs.existsSync(tempPath)) {
-            fs.unlinkSync(tempPath);
+        console.log(`📥 [METADATA] Remuxing HLS ${label}: ${url}`);
+        const ok = await new Promise<boolean>((resolve) => {
+            const child = spawn(ffmpegBin, [
+                "-y",
+                "-loglevel", "error",
+                "-i", url,
+                "-c", "copy",
+                "-bsf:a", "aac_adtstoasc",
+                tempPath,
+            ], { windowsHide: true });
+            let stderr = "";
+            child.stderr?.on("data", (chunk) => {
+                stderr += String(chunk);
+            });
+            child.on("error", (error) => {
+                console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${error.message}`);
+                resolve(false);
+            });
+            child.on("close", (code) => {
+                if (code === 0 && fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0) {
+                    resolve(true);
+                    return;
+                }
+                console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${stderr.trim() || `ffmpeg exited with code ${code}`}`);
+                resolve(false);
+            });
+        });
+
+        if (!ok) {
+            return false;
         }
-    } catch {
-        // ignore
+
+        fsyncFile(tempPath);
+        fs.renameSync(tempPath, outputPath);
+        committed = true;
+        fsyncDirectory(destDir);
+        console.log(`✅ [METADATA] ${label} saved: ${outputPath}`);
+        return true;
+    } finally {
+        if (!committed) fs.rmSync(tempPath, { force: true });
     }
-
-    console.log(`📥 [METADATA] Remuxing HLS ${label}: ${url}`);
-    const ok = await new Promise<boolean>((resolve) => {
-        const child = spawn(ffmpegBin, [
-            "-y",
-            "-loglevel", "error",
-            "-i", url,
-            "-c", "copy",
-            "-bsf:a", "aac_adtstoasc",
-            tempPath,
-        ], { windowsHide: true });
-        let stderr = "";
-        child.stderr?.on("data", (chunk) => {
-            stderr += String(chunk);
-        });
-        child.on("error", (error) => {
-            console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${error.message}`);
-            resolve(false);
-        });
-        child.on("close", (code) => {
-            if (code === 0 && fs.existsSync(tempPath)) {
-                resolve(true);
-                return;
-            }
-            console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${stderr.trim() || `ffmpeg exited with code ${code}`}`);
-            resolve(false);
-        });
-    });
-
-    if (!ok) {
-        try {
-            if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-        } catch {
-            // ignore
-        }
-        return false;
-    }
-
-    fs.renameSync(tempPath, outputPath);
-    console.log(`✅ [METADATA] ${label} saved: ${outputPath}`);
-    return true;
 }
 
 export async function downloadAlbumVideoCover(

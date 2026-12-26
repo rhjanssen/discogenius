@@ -7,6 +7,7 @@ import { streamingProviderManager } from "../../services/providers/index.js";
 import { getAppReleaseInfo } from "../../services/config/app-release.js";
 import {
   parseAccountConfigUpdate,
+  parseBackupConfigUpdate,
   parseCatalogConfigUpdate,
   parseFilteringConfigUpdate,
   parseMetadataConfigUpdate,
@@ -141,6 +142,24 @@ router.post("/app", async (req, res) => {
       acoustid_api_key: getConfigSection("app").acoustid_api_key,
     });
     await runConfigUserWrite(() => updateConfig("app", updates));
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(configMutationHttpStatus(error)).json({ detail: error.message });
+  }
+});
+
+router.get("/backup", (_, res) => {
+  try {
+    res.json(getConfigSection("backup"));
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.post("/backup", async (req, res) => {
+  try {
+    const updates = parseBackupConfigUpdate(getObjectBody(req.body), getConfigSection("backup"));
+    await runConfigUserWrite(() => updateConfig("backup", updates));
     res.json({ success: true });
   } catch (error: any) {
     res.status(configMutationHttpStatus(error)).json({ detail: error.message });

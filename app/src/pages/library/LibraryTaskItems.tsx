@@ -23,6 +23,7 @@ const LIBRARY_TASKS = [
   {
     key: "refresh",
     label: "Refresh metadata",
+    description: "Refreshes catalog metadata and streaming availability.",
     icon: <ArrowSync24 />,
     commands: ["RefreshMetadata", "RefreshArtist"],
     run: () => api.checkMonitoringNow(),
@@ -30,6 +31,7 @@ const LIBRARY_TASKS = [
   {
     key: "scan",
     label: "Scan library files",
+    description: "Reconciles library folders and sidecars on disk (does not rewrite tags or download upgrades).",
     icon: <FolderSearch24 />,
     commands: ["RescanFolders"],
     run: () => api.scanRootFolders(),
@@ -37,6 +39,7 @@ const LIBRARY_TASKS = [
   {
     key: "curate",
     label: "Curate library",
+    description: "Re-evaluates monitored releases and edition choices.",
     icon: <ArrowSortDownLines24 />,
     commands: ["ApplyCuration", "CurateArtist"],
     run: () => api.queueCuration(),
@@ -55,7 +58,11 @@ function useLibraryTasks() {
     setStarting(task.key);
     try {
       await task.run();
-      toast({ title: `${task.label} queued`, description: "Follow it on the Tasks page.", variant: "info" });
+      toast({
+        title: `${task.label} queued`,
+        description: `${task.description} Follow it on the Tasks page.`,
+        variant: "info",
+      });
       dispatchActivityRefresh();
     } catch (error) {
       toast({
@@ -78,7 +85,7 @@ function useLibraryTasks() {
 /** Menu items that run a pass over the whole library. */
 export function LibraryTaskItems() {
   return useLibraryTasks().map((task) => (
-    <MenuItem key={task.key} icon={task.icon} disabled={task.disabled} onClick={task.start}>
+    <MenuItem key={task.key} icon={task.icon} title={task.description} disabled={task.disabled} onClick={task.start}>
       {task.label}
     </MenuItem>
   ));
@@ -88,7 +95,7 @@ export function LibraryTaskItems() {
 export function ScanLibraryButton() {
   const scan = useLibraryTasks().find((task) => task.key === "scan")!;
   return (
-    <Button icon={scan.icon} disabledFocusable={scan.disabled} onClick={scan.start}>
+    <Button icon={scan.icon} title={scan.description} disabledFocusable={scan.disabled} onClick={scan.start}>
       {scan.disabled ? "Scanning" : "Scan your music folder"}
     </Button>
   );

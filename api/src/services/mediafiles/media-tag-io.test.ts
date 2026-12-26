@@ -782,3 +782,34 @@ test("readSourceTagsAsVorbis strips MP4 container brand tags from ID3 TXXX frame
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("carryMediaTags writes via a sibling temp copy and preserves the destination FLAC on rename failure", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-carry-atomic-"));
+  const originalRenameSync = fs.renameSync;
+  try {
+    const sourceMp3 = path.join(tempDir, "source.mp3");
+    const destFlac = path.join(tempDir, "dest.flac");
+    generateAudio(sourceMp3, ["-c:a", "libmp3lame", "-metadata", "title=Carried Title", "-metadata", "artist=Bastille"]);
+    generateAudio(destFlac, ["-c:a", "flac"]);
+    const originalBytes = fs.readFileSync(destFlac);
+
+    let sawTempRename = false;
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      sawTempRename = path.basename(String(from)).startsWith(".discogenius-tags-")
+        && path.resolve(String(to)) === path.resolve(destFlac);
+      assert.deepEqual(fs.readFileSync(destFlac), originalBytes, "destination must remain untouched before rename");
+      throw Object.assign(new Error("simulated EIO"), { code: "EIO" });
+    }) as typeof fs.renameSync;
+
+    await assert.rejects(() => carryMediaTags(sourceMp3, destFlac), /EIO/);
+    assert.equal(sawTempRename, true);
+    assert.deepEqual(fs.readFileSync(destFlac), originalBytes);
+    assert.deepEqual(
+      fs.readdirSync(tempDir).filter((name) => name.startsWith(".discogenius-")),
+      [],
+    );
+  } finally {
+    fs.renameSync = originalRenameSync;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

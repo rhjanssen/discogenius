@@ -1034,7 +1034,7 @@ export class ArtistQueryService {
         top_tracks.position AS track_number,
         top_tracks.medium_position AS volume_number,
         COALESCE(provider_track.explicit, 0) AS explicit,
-        COALESCE(provider_track.quality, primary_file.quality, '') AS quality,
+        COALESCE(primary_file.quality, provider_track.quality, '') AS quality,
         quality_tags.tags AS quality_tags,
         CASE WHEN monitored_groups.release_group_row_id IS NOT NULL THEN 1 ELSE 0 END AS is_monitored,
         COALESCE(selected_library.monitored_lock, 0) AS monitored_lock,

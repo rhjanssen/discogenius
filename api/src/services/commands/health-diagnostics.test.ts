@@ -186,7 +186,7 @@ test("a backup with foreign-key violations is unhealthy and keeps every older ba
 
   const { backupPath } = await runBackup();
   const kept = fs.readdirSync(backupsDir).filter((name) => name.endsWith(".db"));
-  assert.equal(kept.length, 7);
+  assert.equal(kept.length, 3);
   assert.ok(kept.includes(path.basename(backupPath)));
   assert.ok(!kept.includes(older[0]));
 });

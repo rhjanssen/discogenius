@@ -37,7 +37,7 @@ import { useToast } from "@/hooks/useToast";
 import { api, type ProviderDiagnosticsResponse, type StreamingProviderStatus } from "@/services/api";
 import { cardSurfaceStyles } from "@/theme/materials";
 import { catalogSourceLabel } from "@/utils/catalogSource";
-import { formatCompactNumber } from "@/utils/format";
+import { formatCompactNumber, formatFileSize } from "@/utils/format";
 import { formatSourceProviderLabel } from "@/utils/sourceProvider";
 
 const useStyles = makeStyles({
@@ -162,6 +162,7 @@ const NEXT_STEP: Partial<Record<string, { label: string; path: string }>> = {
     "scheduler.tasks": { label: "Open tasks", path: "/system/tasks" },
     "commands.queue": { label: "Open tasks", path: "/system/tasks" },
     "files.recovery": { label: "Open tasks", path: "/system/tasks" },
+    "files.damaged": { label: "Open monitoring", path: "/settings/monitoring" },
     "database.deep": { label: "Open backups", path: "/system/backups" },
     "imports.health": { label: "Open queue", path: "/activity/queue" },
     "downloads.offerBugs": { label: "Open history", path: "/activity/history" },
@@ -265,6 +266,142 @@ function formatDurationMs(ms: number): string {
     return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
+function formatBytes(bytes: number): string {
+    return bytes === 0 ? "0 B" : formatFileSize(bytes);
+}
+
+function StorageMetricRow({ label, value, details, children }: {
+    label: string;
+    value: string;
+    details?: ReactNode;
+    children?: ReactNode;
+}) {
+    const styles = useStyles();
+    return (
+        <div className={styles.row}>
+            <div className={styles.rowText}>
+                <Text>{label}</Text>
+                {details ? <Caption1 className={styles.muted}>{details}</Caption1> : null}
+            </div>
+            <div className={styles.rowActions}>
+                <Text weight="semibold">{value}</Text>
+                {children}
+            </div>
+        </div>
+    );
+}
+
+function StorageSection() {
+    const styles = useStyles();
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
+    const [refreshing, setRefreshing] = useState(false);
+    const {
+        data: storage,
+        isLoading,
+        error,
+        refetch,
+    } = useQuery({
+        queryKey: ["system-status", "storage"],
+        queryFn: () => api.getStorageUsage(false),
+        staleTime: 60_000,
+    });
+
+    const handleRefresh = async () => {
+        setRefreshing(true);
+        try {
+            const fresh = await api.getStorageUsage(true);
+            queryClient.setQueryData(["system-status", "storage"], fresh);
+        } catch {
+            void refetch();
+        } finally {
+            setRefreshing(false);
+        }
+    };
+
+    const dbDetails = storage
+        ? [
+            `Data ${formatBytes(storage.database.bytes)}`,
+            `WAL ${formatBytes(storage.database.walBytes)}`,
+            ...(storage.database.shmBytes > 0 ? [`SHM ${formatBytes(storage.database.shmBytes)}`] : []),
+        ].join(" · ")
+        : undefined;
+
+    const backupDetails = storage
+        ? [
+            `${storage.backups.count} ${storage.backups.count === 1 ? "backup" : "backups"}`,
+            ...(storage.backups.partialCount > 0
+                ? [`${storage.backups.partialCount} partial ${storage.backups.partialCount === 1 ? "file" : "files"} (${formatBytes(storage.backups.partialBytes)})`]
+                : []),
+        ].join(" · ")
+        : undefined;
+
+    return (
+        <SettingsSection
+            id="storage"
+            title="Storage"
+            description="Disk usage under the config folder. Archival covers inside your library folders are kept separate and are never treated as cache."
+            actions={(
+                <Button disabledFocusable={isLoading || refreshing} onClick={() => void handleRefresh()}>
+                    {refreshing ? "Refreshing…" : "Refresh"}
+                </Button>
+            )}
+        >
+            <SettingsCard>
+                {isLoading && !storage ? (
+                    <div className={styles.row}><Spinner size="tiny" label="Calculating storage usage…" /></div>
+                ) : error && !storage ? (
+                    <StatusRow status="warning" title="Couldn’t calculate storage usage" details={error instanceof Error ? error.message : "Request failed."}>
+                        <Button onClick={() => void refetch()}>Retry</Button>
+                    </StatusRow>
+                ) : storage ? (
+                    <>
+                        {storage.truncated ? (
+                            <StatusRow
+                                status="warning"
+                                title="Storage scan stopped early"
+                                details="Reached the scan limit, so artwork cache totals may be partial."
+                            />
+                        ) : null}
+                        <StorageMetricRow
+                            label="Database"
+                            value={formatBytes(storage.database.totalBytes)}
+                            details={dbDetails}
+                        />
+                        {storage.backups.partialCount > 0 ? (
+                            <StatusRow
+                                status="warning"
+                                title={`Backups · ${formatBytes(storage.backups.bytes)}`}
+                                details={backupDetails}
+                            >
+                                <Button onClick={() => navigate("/system/backups")}>Open backups</Button>
+                            </StatusRow>
+                        ) : (
+                            <StorageMetricRow
+                                label="Backups"
+                                value={formatBytes(storage.backups.bytes)}
+                                details={backupDetails}
+                            >
+                                <Button onClick={() => navigate("/system/backups")}>Open backups</Button>
+                            </StorageMetricRow>
+                        )}
+                        <StorageMetricRow
+                            label="Artwork cache (originals)"
+                            value={formatBytes(storage.artwork.originals.bytes)}
+                            details={`${formatCompactNumber(storage.artwork.originals.files)} cached source ${storage.artwork.originals.files === 1 ? "file" : "files"} in media-cover. Library folder covers are archival and not counted here.`}
+                        />
+                        <StorageMetricRow
+                            label="Artwork cache (display proxies)"
+                            value={formatBytes(storage.artwork.proxies.bytes)}
+                            details={`${formatCompactNumber(storage.artwork.proxies.files)} resized preview ${storage.artwork.proxies.files === 1 ? "file" : "files"} (250/500 px). Disposable and regenerated on demand.`}
+                        />
+                    </>
+                ) : null}
+            </SettingsCard>
+        </SettingsSection>
+    );
+}
+
 const StatusPage = () => {
     const styles = useStyles();
     const navigate = useNavigate();
@@ -355,6 +492,7 @@ const StatusPage = () => {
                 <>
                     <HealthSection status={status} />
                     <LibraryStatCards />
+                    <StorageSection />
                     {catalogConfig ? (
                         <SettingsSection id="metadata-source" title="Metadata source" description="Where artist, album and track metadata comes from.">
                             <SettingsCard>

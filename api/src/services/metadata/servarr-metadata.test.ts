@@ -1411,3 +1411,105 @@ test("unchanged tracks and credits avoid servarr:edition-tracks and servarr:rele
   );
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
+
+test("servarr:artist-albums chunks writes into 25-item batches and skips lock when albums are unchanged", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  const makeArtist = (overview: string) => ({
+    id: artistMbid,
+    artistname: "Bastille",
+    sortname: "Bastille",
+    overview,
+    images: [],
+    Albums: Array.from({ length: 60 }, (_, index) => ({
+      Id: `artist-chunk-rg-${index}`,
+      Title: `Artist Chunk Album ${index}`,
+      Type: "Album",
+      SecondaryTypes: [],
+      ReleaseDate: "2020-01-01",
+    })),
+  });
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  fetchReturning(makeArtist("Initial bio"));
+  await servarrMetadataModule.servarrMetadata.syncArtist(artistMbid);
+  const firstLabels = takeSqliteWriteLockLabels();
+  assert.ok(
+    firstLabels.filter((label) => label === "servarr:artist-albums").length >= 3,
+    `expected >= 3 servarr:artist-albums chunks for 60 new albums, got: ${firstLabels.filter((label) => label === "servarr:artist-albums").length}`,
+  );
+
+  takeSqliteWriteLockLabels();
+  fetchReturning(makeArtist("Updated bio only"));
+  await servarrMetadataModule.servarrMetadata.syncArtist(artistMbid);
+  const secondLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+  assert.equal(
+    secondLabels.filter((label) => label === "servarr:artist-albums").length,
+    0,
+    `expected zero servarr:artist-albums locks when only artist overview changed, got: ${secondLabels.join(", ")}`,
+  );
+});
+
+test("deferred edition refresh persists reason/timestamp, exposes it in album page payload, and clears on success", async () => {
+  const { MusicBrainzReleaseGroupReadService } = await import("./musicbrainz-release-group-read-service.js");
+  const { parseAlbumPageContract } = await import("../../contracts/pages.js");
+  const { migrateDeferredEditionRefresh } = await import("../../database/schema/deferred-edition-refresh.js");
+  const Database = (await import("better-sqlite3")).default;
+
+  // Additive migration works idempotently on a legacy AlbumEditions table lacking the columns.
+  const legacyDb = new Database(":memory:");
+  legacyDb.exec("CREATE TABLE AlbumEditions (id INTEGER PRIMARY KEY, mbid TEXT, title TEXT)");
+  migrateDeferredEditionRefresh(legacyDb);
+  migrateDeferredEditionRefresh(legacyDb);
+  const legacyColumns = new Set(
+    (legacyDb.prepare("PRAGMA table_info(AlbumEditions)").all() as Array<{ name: string }>).map((column) => column.name),
+  );
+  assert.ok(legacyColumns.has("refresh_deferred_reason"));
+  assert.ok(legacyColumns.has("refresh_deferred_at"));
+  legacyDb.close();
+
+  resetCatalog();
+  const { db } = dbModule;
+  const payload = twoTrackPayload();
+  fetchReturning(payload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  addOwnedTrack("trk-1");
+
+  const corrected = {
+    ...payload,
+    Releases: [{ ...payload.Releases[0], TrackCount: 1, Tracks: [{ ...payload.Releases[0].Tracks[1], TrackPosition: 1 }] }],
+  };
+  fetchReturning(corrected);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+
+  const firstRow = db.prepare("SELECT refresh_deferred_reason, refresh_deferred_at FROM AlbumEditions WHERE mbid = 'rel-1'")
+    .get() as { refresh_deferred_reason: string | null; refresh_deferred_at: string | null };
+  assert.match(String(firstRow.refresh_deferred_reason ?? ""), /trk-1/);
+  assert.ok(firstRow.refresh_deferred_at);
+
+  const page = MusicBrainzReleaseGroupReadService.getPage("rg-skip");
+  assert.ok(page);
+  const parsed = parseAlbumPageContract(page);
+  assert.equal(parsed.deferredRefreshes?.length, 1);
+  assert.equal(parsed.deferredRefreshes?.[0].editionMbid, "rel-1");
+  assert.match(String(parsed.deferredRefreshes?.[0].reason), /trk-1/);
+  assert.equal(parsed.deferredRefreshes?.[0].deferredAt, firstRow.refresh_deferred_at);
+
+  // Repeating while still blocked preserves the original deferred_at timestamp.
+  db.prepare("UPDATE AlbumEditions SET refresh_deferred_at = '2026-01-02 03:04:05' WHERE mbid = 'rel-1'").run();
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  const repeatedRow = db.prepare("SELECT refresh_deferred_at FROM AlbumEditions WHERE mbid = 'rel-1'")
+    .get() as { refresh_deferred_at: string | null };
+  assert.equal(repeatedRow.refresh_deferred_at, "2026-01-02 03:04:05");
+
+  // Once the holding file is gone, the next refresh commits and clears the notice.
+  db.prepare("DELETE FROM TrackFiles WHERE file_path='/library/owned.flac'").run();
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  const clearedRow = db.prepare("SELECT refresh_deferred_reason, refresh_deferred_at FROM AlbumEditions WHERE mbid = 'rel-1'")
+    .get() as { refresh_deferred_reason: string | null; refresh_deferred_at: string | null };
+  assert.equal(clearedRow.refresh_deferred_reason, null);
+  assert.equal(clearedRow.refresh_deferred_at, null);
+  assert.deepEqual(MusicBrainzReleaseGroupReadService.getPage("rg-skip")?.deferredRefreshes, []);
+});

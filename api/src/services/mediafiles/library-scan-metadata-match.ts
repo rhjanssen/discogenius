@@ -1273,8 +1273,21 @@ export function matchVideoFileByMetadata(
         SELECT
           recording.id AS recording_id,
           recording.mbid AS recording_mbid,
-          COALESCE(pi.title, recording.title) AS title,
-          COALESCE(pi.duration_ms, recording.length_ms) AS length_ms,
+          CASE
+            WHEN recording.title IS NOT NULL
+              AND TRIM(recording.title) != ''
+              AND LOWER(TRIM(recording.title)) != 'unknown video'
+            THEN recording.title
+            WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+            THEN COALESCE(NULLIF(TRIM(pi.title), ''), recording.title)
+            ELSE recording.title
+          END AS title,
+          CASE
+            WHEN COALESCE(recording.length_ms, 0) > 0 THEN recording.length_ms
+            WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+            THEN COALESCE(pi.duration_ms, recording.length_ms)
+            ELSE recording.length_ms
+          END AS length_ms,
           recording.video_variant AS video_variant,
           pi.provider AS provider,
           CAST(pi.provider_id AS TEXT) AS provider_id

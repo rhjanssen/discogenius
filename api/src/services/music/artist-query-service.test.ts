@@ -996,3 +996,32 @@ test("artist page does not fall back to provider metadata for canonical videos o
   assert.equal(providerOnly.duration, 195);
   assert.equal(providerOnly.release_date, "2024-03-04");
 });
+
+test("artist page top tracks report local TrackFiles quality before provider source capability", async () => {
+  const { db } = dbModule;
+  const { artistId } = seedCanonicalArtistPage();
+  const stereoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  const artistMeta = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid-1'").get() as { id: number };
+
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension,
+      file_type, file_class, quality, library_slot, library_id
+    ) VALUES (?, 201, 401, 301, '/music/canonical-mp3.mp3', 'canonical-mp3.mp3', '/music', 'canonical-mp3.mp3', 'mp3', 'track', 'audio', 'MP3_320', 'stereo', ?)
+  `).run(artistMeta.id, stereoLibrary.id);
+
+  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
+
+  const page = await readArtistPage(artistId, {
+    includeReleaseGroups: false,
+    includeTracks: true,
+    includeVideos: false,
+    includeStatistics: false,
+  });
+  const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
+  const topTracks = modules.find((module: any) => module.title === "Top Tracks")?.items || [];
+
+  assert.equal(topTracks.length, 1);
+  assert.equal(topTracks[0].quality, "MP3_320");
+});

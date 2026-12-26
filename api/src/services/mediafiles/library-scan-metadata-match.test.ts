@@ -1194,3 +1194,96 @@ test("a pinned folder still accepts an embedded track id when the title misses",
   assert.equal(match!.canonicalTrackMbid, "trk-talk-12");
   assert.equal(match!.canonicalReleaseMbid, "rel-1991");
 });
+
+test("matchVideoFileByMetadata prefers canonical title/duration over provider item on MusicBrainz videos while allowing provider_catalog fallback", () => {
+  const artistMetaId = seedArtist();
+  const { db } = dbModule;
+
+  const artistItem = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
+    VALUES ('tidal', 'artist', 'artist-provider-vid', 'Bastille')
+    RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderArtistMatches (
+      provider_artist_item_id, artist_id, match_state, decision_source,
+      confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(artistItem.id, artistMetaId);
+
+  const canonicalVideo = db.prepare(`
+    INSERT INTO Recordings (
+      mbid, artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status
+    ) VALUES ('vid-mbid-1', ?, 'artist-mbid', 'Canonical Video Title', 200000, 1, 'musicbrainz')
+    RETURNING id
+  `).get(artistMetaId) as { id: number };
+  const canonicalOffer = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms)
+    VALUES ('tidal', 'video', 'pv-canonical', 'Provider Renamed Video', 999000)
+    RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderItemCredits (item_id, artist_item_id, ordinal, credited_name)
+    VALUES (?, ?, 0, 'Bastille')
+  `).run(canonicalOffer.id, artistItem.id);
+  db.prepare(`
+    INSERT INTO ProviderVideoMatches (
+      provider_video_item_id, recording_id, match_state, decision_source,
+      confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(canonicalOffer.id, canonicalVideo.id);
+
+  // Provider title must NOT match a canonical MB video whose canonical title differs.
+  assert.equal(
+    matchModule.matchVideoFileByMetadata(
+      "/library/videos/Bastille/Provider Renamed Video.mp4",
+      String(artistMetaId),
+      "videos",
+      { title: "Provider Renamed Video", durationSeconds: 999 },
+    ),
+    null,
+  );
+
+  // Canonical title + duration matches the MB video and prefers the provider match row's recording.
+  const canonicalHit = matchModule.matchVideoFileByMetadata(
+    "/library/videos/Bastille/Canonical Video Title.mp4",
+    String(artistMetaId),
+    "videos",
+    { title: "Canonical Video Title", durationSeconds: 200 },
+  );
+  assert.ok(canonicalHit);
+  assert.equal(canonicalHit!.canonicalRecordingMbid, "vid-mbid-1");
+
+  // Duration mismatch on canonical video must not resolve via provider duration_ms.
+  const canonicalMissingTitle = db.prepare(`
+    INSERT INTO Recordings (
+      mbid, artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status
+    ) VALUES ('vid-mbid-2', ?, 'artist-mbid', 'Unknown Video', 210000, 1, 'musicbrainz')
+    RETURNING id
+  `).get(artistMetaId) as { id: number };
+  const missingTitleOffer = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms)
+    VALUES ('tidal', 'video', 'pv-no-leak', 'Leaked Provider Title', 210000)
+    RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderItemCredits (item_id, artist_item_id, ordinal, credited_name)
+    VALUES (?, ?, 0, 'Bastille')
+  `).run(missingTitleOffer.id, artistItem.id);
+  db.prepare(`
+    INSERT INTO ProviderVideoMatches (
+      provider_video_item_id, recording_id, match_state, decision_source,
+      confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(missingTitleOffer.id, canonicalMissingTitle.id);
+
+  assert.equal(
+    matchModule.matchVideoFileByMetadata(
+      "/library/videos/Bastille/Leaked Provider Title.mp4",
+      String(artistMetaId),
+      "videos",
+      { title: "Leaked Provider Title", durationSeconds: 210 },
+    ),
+    null,
+  );
+});

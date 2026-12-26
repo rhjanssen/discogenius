@@ -12,7 +12,7 @@ import type {
     AlbumVersionContract as AlbumVersion,
     LibraryReleaseGroupAvailabilityContract as ReleaseGroupAvailability,
 } from '@contracts/media';
-import type { TrackListTabContract } from '@contracts/pages';
+import type { DeferredEditionRefreshContract, TrackListTabContract } from '@contracts/pages';
 
 export type {
     AlbumAssociatedVideoContract as AlbumAssociatedVideo,
@@ -30,6 +30,7 @@ export interface AlbumPageData {
     artistImage: string | null;
     trackListTabs?: TrackListTabContract[];
     initialTrackListEditionId?: number;
+    deferredRefreshes?: DeferredEditionRefreshContract[];
 }
 
 export const albumPageQueryKey = (albumId: string | undefined) => ['albumPage', albumId] as const;
@@ -73,6 +74,7 @@ export function useAlbumPage(albumId: string | undefined) {
                 artistImage,
                 trackListTabs: response.trackListTabs,
                 initialTrackListEditionId: response.initialTrackListEditionId,
+                deferredRefreshes: response.deferredRefreshes,
             };
         },
         enabled: !!albumId,

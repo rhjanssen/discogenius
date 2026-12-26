@@ -368,7 +368,7 @@ export class ManualImportService {
                 const albumRow = albumId ? db.prepare(`
                     SELECT release_group.mbid AS mb_release_group_id,
                            canonical_release.mbid AS mbid,
-                           COALESCE(canonical_release.date, pi.release_date) AS release_date,
+                           canonical_release.date AS release_date,
                            pi.version,
                            pi.explicit,
                            canonical_release.media_count AS num_volumes
