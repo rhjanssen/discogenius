@@ -45,7 +45,12 @@ test("backup routes queue, list, download, and delete a database backup", async 
   const emptyList = await fetch(`${baseUrl}/system/status/backups`);
   assert.equal(emptyList.status, 200);
   assert.deepEqual(await emptyList.json(), {
-    backups: [], folder: path.join(tempDir, "Backups"), kept: 7, running: false, restore: null,
+    backups: [],
+    folder: path.join(tempDir, "Backups"),
+    kept: 3,
+    retentionDays: 30,
+    running: false,
+    restore: null,
   });
 
   const create = await fetch(`${baseUrl}/system/status/backups`, { method: "POST" });
@@ -115,4 +120,34 @@ test("GET /system/status includes current app version (#171)", async () => {
   const body = await response.json() as { version?: string; status?: string };
   assert.match(String(body.version || ""), /^\d+\.\d+\.\d+/);
   assert.ok(body.status);
+});
+
+test("GET /system/status/storage returns async storage breakdown and honors refresh", async () => {
+  const first = await fetch(`${baseUrl}/system/status/storage`);
+  assert.equal(first.status, 200);
+  const firstBody = await first.json() as {
+    measuredAt: string;
+    truncated: boolean;
+    database: { totalBytes: number; bytes: number; walBytes: number };
+    backups: { count: number; bytes: number; partialCount: number; partialBytes: number };
+    artwork: { originals: { files: number; bytes: number }; proxies: { files: number; bytes: number } };
+  };
+  assert.ok(firstBody.database.totalBytes > 0);
+  assert.equal(firstBody.truncated, false);
+  assert.equal(typeof firstBody.backups.count, "number");
+  assert.equal(typeof firstBody.artwork.originals.bytes, "number");
+  assert.equal(typeof firstBody.artwork.proxies.bytes, "number");
+
+  const coverDir = path.join(tempDir, "media-cover", "Albums", "rg-test");
+  fs.mkdirSync(coverDir, { recursive: true });
+  fs.writeFileSync(path.join(coverDir, "cover.jpg"), Buffer.alloc(128));
+  fs.writeFileSync(path.join(coverDir, "cover-250.jpg"), Buffer.alloc(64));
+
+  const refreshed = await fetch(`${baseUrl}/system/status/storage?refresh=1`);
+  assert.equal(refreshed.status, 200);
+  const refreshedBody = await refreshed.json() as typeof firstBody;
+  assert.equal(refreshedBody.artwork.originals.files, 1);
+  assert.equal(refreshedBody.artwork.originals.bytes, 128);
+  assert.equal(refreshedBody.artwork.proxies.files, 1);
+  assert.equal(refreshedBody.artwork.proxies.bytes, 64);
 });

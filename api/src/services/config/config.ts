@@ -1,8 +1,15 @@
 import {
+  BACKUP_RETENTION_COUNT_DEFAULT,
+  BACKUP_RETENTION_COUNT_MAX,
+  BACKUP_RETENTION_COUNT_MIN,
+  BACKUP_RETENTION_DAYS_DEFAULT,
+  BACKUP_RETENTION_DAYS_MAX,
+  BACKUP_RETENTION_DAYS_MIN,
   COMPILATION_POLICY_CONTRACT_VALUES as COMPILATION_POLICY_VALUES,
   CREDITED_SCOPE_VALUES,
   LIBRARY_PATH_ENV_VARIABLES,
   LIBRARY_PATH_KEYS,
+  type BackupConfigContract,
   type CompilationPolicyContract as CompilationPolicy,
   type CreditedScope,
   type LibraryPathKey,
@@ -19,6 +26,8 @@ export { REPO_ROOT, CONFIG_DIR, APP_DATA_DIR };
 import { normalizeMbHost } from "../catalog/mb-connection.js";
 import { toRemoteFolder } from "../media-servers/folder-mapping.js";
 import { resolveAlbumArtistMode, type AlbumArtistMode } from "../mediafiles/album-artist-mode.js";
+
+export type BackupConfig = BackupConfigContract;
 
 export interface AppConfig {
   admin_password: string;
@@ -255,6 +264,7 @@ export interface NotificationsConfig {
 
 export interface DiscoGeniusConfig {
   app: AppConfig;
+  backup: BackupConfig;
   monitoring: MonitoringConfig;
   filtering: FilteringConfig;
   path: PathConfig;
@@ -278,6 +288,10 @@ export interface DiscoGeniusConfig {
 export const DEFAULT_CONFIG: DiscoGeniusConfig = {
   app: {
     admin_password: "",
+  },
+  backup: {
+    retention_count: BACKUP_RETENTION_COUNT_DEFAULT,
+    retention_days: BACKUP_RETENTION_DAYS_DEFAULT,
   },
   monitoring: {
     enable_active_monitoring: true,
@@ -430,6 +444,19 @@ let lastRead: { stored: string; config: DiscoGeniusConfig } | null = null;
 
 function cloneConfig<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function normalizeBackupConfig(raw?: Partial<BackupConfig>): BackupConfig {
+  const count = Number(raw?.retention_count);
+  const days = Number(raw?.retention_days);
+  return {
+    retention_count: Number.isInteger(count) && count >= BACKUP_RETENTION_COUNT_MIN && count <= BACKUP_RETENTION_COUNT_MAX
+      ? count
+      : DEFAULT_CONFIG.backup.retention_count,
+    retention_days: Number.isInteger(days) && days >= BACKUP_RETENTION_DAYS_MIN && days <= BACKUP_RETENTION_DAYS_MAX
+      ? days
+      : DEFAULT_CONFIG.backup.retention_days,
+  };
 }
 
 function normalizeMonitoringConfig(raw?: Partial<MonitoringConfig>): MonitoringConfig {
@@ -658,6 +685,7 @@ function normalizeNotificationsConfig(raw?: Partial<NotificationsConfig> | null)
 function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig {
   return {
     app: { ...DEFAULT_CONFIG.app, ...(config.app || {}) },
+    backup: normalizeBackupConfig(config.backup),
     monitoring: normalizeMonitoringConfig(config.monitoring),
     filtering: normalizeFilteringConfig(config.filtering),
     path: { ...DEFAULT_CONFIG.path, ...(config.path || {}) },
@@ -713,6 +741,7 @@ export function writeConfig(config: DiscoGeniusConfig): void {
     const stmt = db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)");
     const run = db.transaction(() => {
       stmt.run("settings.app", JSON.stringify(normalized.app));
+      stmt.run("settings.backup", JSON.stringify(normalized.backup));
       stmt.run("settings.monitoring", JSON.stringify(normalized.monitoring));
       stmt.run("settings.filtering", JSON.stringify(normalized.filtering));
       stmt.run("settings.path", JSON.stringify(normalized.path));
@@ -752,7 +781,12 @@ export function updateConfig<K extends keyof DiscoGeniusConfig>(
 ): void {
   const config = readConfig();
 
-  if (section === "filtering") {
+  if (section === "backup") {
+    config.backup = normalizeBackupConfig({
+      ...config.backup,
+      ...(updates as Partial<BackupConfig>),
+    });
+  } else if (section === "filtering") {
     config.filtering = normalizeFilteringConfig({
       ...config.filtering,
       ...(updates as Partial<FilteringConfig>),
@@ -857,6 +891,10 @@ export class Config {
 
   static getAppConfig(): AppConfig {
     return getConfigSection("app");
+  }
+
+  static getBackupConfig(): BackupConfig {
+    return getConfigSection("backup");
   }
 
   static getFilteringConfig(): FilteringConfig {

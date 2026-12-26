@@ -1,6 +1,7 @@
 import path from "node:path";
 import type {
   AccountConfigContract,
+  BackupConfigContract,
   CatalogConfigContract,
   FilteringConfigContract,
   MetadataConfigContract,
@@ -12,6 +13,7 @@ import type {
 } from "./config.js";
 import {
   parseAccountConfigContract,
+  parseBackupConfigContract,
   parseCatalogConfigContract,
   parseFilteringConfigContract,
   parseMetadataConfigContract,
@@ -39,6 +41,11 @@ const ACCOUNT_UPDATE_KEYS = [
 const APP_UPDATE_KEYS = [
   "acoustid_api_key",
 ] as const satisfies readonly (keyof PublicAppConfigContract)[];
+
+const BACKUP_UPDATE_KEYS = [
+  "retention_count",
+  "retention_days",
+] as const satisfies readonly (keyof BackupConfigContract)[];
 
 const QUALITY_UPDATE_KEYS = [
   "audio_quality",
@@ -212,6 +219,13 @@ export function parseAccountConfigUpdate(
   current: AccountConfigContract,
 ): Partial<AccountConfigContract> {
   return parsePartialUpdate(value, current, ACCOUNT_UPDATE_KEYS, parseAccountConfigContract, "Account config update");
+}
+
+export function parseBackupConfigUpdate(
+  value: unknown,
+  current: BackupConfigContract,
+): Partial<BackupConfigContract> {
+  return parsePartialUpdate(value, current, BACKUP_UPDATE_KEYS, parseBackupConfigContract, "Backup config update");
 }
 
 export function parsePublicAppConfigUpdate(

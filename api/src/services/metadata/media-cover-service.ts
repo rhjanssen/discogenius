@@ -58,7 +58,7 @@ const MEDIA_COVER_DEFAULT_HEIGHTS = [500, 250] as const;
 const MEDIA_COVER_VIDEO_HEIGHTS = [250] as const;
 
 /** Resolve at call time so test suites that override DISCOGENIUS_CONFIG_DIR work. */
-function mediaCoverRoot(): string {
+export function mediaCoverRoot(): string {
   const override = process.env.DISCOGENIUS_CONFIG_DIR?.trim() || process.env.DISCOGENIUS_APP_DATA?.trim();
   if (override) {
     const resolved = path.isAbsolute(override) ? override : path.resolve(override);

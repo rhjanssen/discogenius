@@ -176,3 +176,33 @@ export interface NavBadgesContract {
   health: HealthOverallStatusContract;
   unmappedFiles: number;
 }
+
+export interface StorageBucketContract {
+  files: number;
+  bytes: number;
+}
+
+export interface StorageUsageContract {
+  measuredAt: string;
+  truncated: boolean;
+  database: {
+    bytes: number;
+    walBytes: number;
+    shmBytes: number;
+    totalBytes: number;
+  };
+  backups: {
+    count: number;
+    bytes: number;
+    partialCount: number;
+    partialBytes: number;
+  };
+  artwork: {
+    /** Cached source images in config/media-cover (distinct from archival library folder covers). */
+    originals: StorageBucketContract;
+    /** Resized UI display thumbnails (250/500 px) in config/media-cover. */
+    proxies: StorageBucketContract;
+    other: StorageBucketContract;
+    totalBytes: number;
+  };
+}

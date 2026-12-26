@@ -21,6 +21,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BackupContract } from "@contracts/backups";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
+import { BackupRetentionSettings } from "@/components/settings/BackupRetentionSettings";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
@@ -161,8 +162,11 @@ export default function BackupsPage() {
             )}
           />
           <Text size={200} className={styles.note}>
-            Discogenius makes a backup every week and keeps the newest {data.kept}, in {data.folder}.
+            {data.retentionDays > 0
+              ? `Discogenius makes a backup every week and keeps the newest ${data.kept} (up to ${data.retentionDays} days old), in ${data.folder}.`
+              : `Discogenius makes a backup every week and keeps the newest ${data.kept}, in ${data.folder}.`}
           </Text>
+          <BackupRetentionSettings />
         </>
       )}
       <ConfirmDialog

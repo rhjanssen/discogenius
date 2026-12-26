@@ -56,6 +56,20 @@ export type VideoThumbnailResolutionValue = (typeof VIDEO_THUMBNAIL_RESOLUTION_V
 export const ARTWORK_PREFERENCE_VALUES = ["canonical", "provider"] as const;
 export type ArtworkPreferenceValue = (typeof ARTWORK_PREFERENCE_VALUES)[number];
 
+export const BACKUP_RETENTION_COUNT_DEFAULT = 3;
+export const BACKUP_RETENTION_COUNT_MIN = 1;
+export const BACKUP_RETENTION_COUNT_MAX = 30;
+export const BACKUP_RETENTION_DAYS_DEFAULT = 30;
+export const BACKUP_RETENTION_DAYS_MIN = 0;
+export const BACKUP_RETENTION_DAYS_MAX = 3650;
+
+export interface BackupConfigContract {
+  /** Max completed database backups to keep. */
+  retention_count: number;
+  /** Max age in days for completed backups; 0 disables age-based pruning. */
+  retention_days: number;
+}
+
 export interface PublicAppConfigContract {
   acoustid_api_key?: string;
 }
@@ -389,6 +403,32 @@ function expectNumberOrString(value: unknown, label: string): number | string {
   }
 
   return expectNumber(value, label);
+}
+
+function expectWholeRange(value: unknown, min: number, max: number, label: string): number {
+  const num = expectNumber(value, label);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    throw new Error(`${label} must be a whole number from ${min} to ${max}`);
+  }
+  return num;
+}
+
+export function parseBackupConfigContract(value: unknown): BackupConfigContract {
+  const record = expectRecord(value, "Backup config");
+  return {
+    retention_count: expectWholeRange(
+      record.retention_count,
+      BACKUP_RETENTION_COUNT_MIN,
+      BACKUP_RETENTION_COUNT_MAX,
+      "backup.retention_count",
+    ),
+    retention_days: expectWholeRange(
+      record.retention_days,
+      BACKUP_RETENTION_DAYS_MIN,
+      BACKUP_RETENTION_DAYS_MAX,
+      "backup.retention_days",
+    ),
+  };
 }
 
 export function parsePublicAppConfigContract(value: unknown): PublicAppConfigContract {

@@ -3,7 +3,7 @@ import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HealthCheckResultContract, SystemStatusContract } from "@contracts/system-status";
+import type { HealthCheckResultContract, StorageUsageContract, SystemStatusContract } from "@contracts/system-status";
 import { api } from "@/services/api";
 
 vi.mock("@/hooks/useLibrary", () => ({
@@ -94,14 +94,42 @@ function buildStatusPayload(): SystemStatusContract {
 
 const Elsewhere = () => `at ${useLocation().pathname}`;
 
+function buildStoragePayload(overrides: Partial<StorageUsageContract> = {}): StorageUsageContract {
+  return {
+    measuredAt: "2026-12-26T14:00:00.000Z",
+    truncated: false,
+    database: {
+      bytes: 4 * 1024 ** 3,
+      walBytes: 512 * 1024 ** 2,
+      shmBytes: 0,
+      totalBytes: 4.5 * 1024 ** 3,
+    },
+    backups: {
+      count: 3,
+      bytes: 12 * 1024 ** 3,
+      partialCount: 0,
+      partialBytes: 0,
+    },
+    artwork: {
+      originals: { files: 120, bytes: 250 * 1024 ** 2 },
+      proxies: { files: 640, bytes: 45 * 1024 ** 2 },
+      other: { files: 0, bytes: 0 },
+      totalBytes: 295 * 1024 ** 2,
+    },
+    ...overrides,
+  };
+}
+
 function renderStatusPage(
   payload: SystemStatusContract,
   diagnostic?: { status: "error"; message: string },
   connected = true,
   catalog: { source: "servarr" | "musicbrainz"; musicbrainz_host: string } = { source: "servarr", musicbrainz_host: "" },
+  storage: StorageUsageContract = buildStoragePayload(),
 ) {
   vi.spyOn(api, "getAuthStatus").mockResolvedValue({ connected } as never);
   vi.spyOn(api, "getSystemStatus").mockResolvedValue(payload);
+  vi.spyOn(api, "getStorageUsage").mockResolvedValue(storage);
   vi.spyOn(api, "getCatalogConfig").mockResolvedValue(catalog as never);
   vi.spyOn(api, "getStreamingProviders").mockResolvedValue({
     providers: [{ id: "tidal", name: "TIDAL", authenticated: true }],
@@ -196,5 +224,33 @@ describe("Status page", () => {
     expect(await screen.findByText(/2 library files are damaged/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open monitoring" }));
     expect(await screen.findByText("at /settings/monitoring")).toBeTruthy();
+  });
+
+  it("shows the storage breakdown distinguishing archival covers from cache and links to backups", async () => {
+    renderStatusPage(
+      buildStatusPayload(),
+      undefined,
+      true,
+      { source: "servarr", musicbrainz_host: "" },
+      buildStoragePayload({
+        backups: { count: 3, bytes: 12 * 1024 ** 3, partialCount: 1, partialBytes: 100 * 1024 ** 2 },
+      }),
+    );
+
+    expect(await screen.findByText("Database")).toBeTruthy();
+    expect(screen.getByText("4.50 GB")).toBeTruthy();
+    expect(screen.getByText("Data 4.00 GB · WAL 512.0 MB")).toBeTruthy();
+    expect(screen.getByText("3 backups · 1 partial file (100.0 MB)")).toBeTruthy();
+    expect(screen.getByText("Artwork cache (originals)")).toBeTruthy();
+    expect(screen.getByText("250.0 MB")).toBeTruthy();
+    expect(screen.getByText(/Library folder covers are archival and not counted here/)).toBeTruthy();
+    expect(screen.getByText("Artwork cache (display proxies)")).toBeTruthy();
+    expect(screen.getByText("45.0 MB")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(api.getStorageUsage).toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Open backups" })[0]);
+    expect(await screen.findByText("at /system/backups")).toBeTruthy();
   });
 });
