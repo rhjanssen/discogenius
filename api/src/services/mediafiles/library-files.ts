@@ -36,6 +36,7 @@ import {
   normalizeComparablePath,
   normalizeResolvedPath,
   resolvedPathIsInsideRoot,
+  warmCaseSensitivityCache,
 } from "./path-utils.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { emitFileAdded, emitFileDeleted, emitFileUpgraded } from "../commands/app-events.js";
@@ -1942,7 +1943,18 @@ export class LibraryFilesService {
   }> {
     const fileStat = await readLibraryFileStat(params.filePath);
     const existingPaths = new Map<string, boolean>([[params.filePath, fileStat !== null]]);
+    const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
+    const libraryRoots = (db.prepare("SELECT root_path FROM Libraries").pluck().all() as Array<string | null>)
+      .filter((root): root is string => Boolean(root));
+    const pathsToWarm = new Set<string>([
+      params.libraryRoot,
+      ownershipRoot,
+      params.filePath,
+      ...(params.expectedPath ? [params.expectedPath] : []),
+      ...libraryRoots,
+    ]);
     if (!this.isTrackedAssetFileType(params.fileType)) {
+      await warmCaseSensitivityCache(pathsToWarm);
       return { fileStat, existingPaths };
     }
 
@@ -2015,6 +2027,8 @@ export class LibraryFilesService {
           libraryRoot: row.library_root,
           relativePath: row.relative_path,
         });
+        pathsToWarm.add(resolved);
+        pathsToWarm.add(row.file_path);
         if (existingPaths.has(resolved)) continue;
         try {
           await fs.promises.access(resolved);
@@ -2025,6 +2039,7 @@ export class LibraryFilesService {
       }
     }
 
+    await warmCaseSensitivityCache(pathsToWarm);
     return { fileStat, preloadedCoverLinks, existingPaths };
   }
 
