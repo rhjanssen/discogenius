@@ -4,6 +4,37 @@ import {collectCatalogRedirects,CatalogRowInUseError} from "./catalog-track-reco
 import {AcquisitionPlanInUseError, prepareAcquisitionPlanMutation} from "../music/acquisition-plan-ownership.js";
 import {jsonList, SQL_JSON_LIST} from "../../utils/sql-id-list.js";
 
+export const VIDEO_MEDIA_COVER_RELOCATE_PREFIX = "artwork.video_folder_relocate.";
+export const VIDEO_MEDIA_COVER_RELOCATE_END = "artwork.video_folder_relocate/";
+
+function isSafeEntityIdSegment(value: string): boolean {
+    return value !== "." && value !== ".." && /^[a-zA-Z0-9._-]+$/.test(value);
+}
+
+/**
+ * Record a pending `Videos/{fromId}` -> `Videos/{toId}` cache folder move in
+ * the caller's recording-merge transaction so it rolls back on abort and
+ * survives a crash between DB commit and the post-commit rename.
+ */
+export function queueVideoMediaCoverRelocation(
+    database: Database.Database,
+    fromId: string,
+    toId: string,
+): void {
+    if (!fromId || !toId || fromId === toId) return;
+    if (!isSafeEntityIdSegment(fromId) || !isSafeEntityIdSegment(toId)) return;
+    // Collapse any earlier un-flushed merge chain (A -> B, then B -> C => A -> C).
+    database.prepare(`
+        UPDATE config SET value = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE key >= ? AND key < ? AND value = ?
+    `).run(toId, VIDEO_MEDIA_COVER_RELOCATE_PREFIX, VIDEO_MEDIA_COVER_RELOCATE_END, fromId);
+    database.prepare(`
+        INSERT INTO config (key, value, description, updated_at)
+        VALUES (?, ?, 'Pending video MediaCover folder relocation after recording merge', CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+    `).run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}${fromId}`, toId);
+}
+
 /** Every active-schema integer recording owner. Keep this list audited against
  * actual runtime foreign keys; no cascade may silently discard an owner. */
 export const RECORDING_OWNERS = [
@@ -43,9 +74,10 @@ function artworkJournalSnapshot(db:Database.Database, entityId:string, coverType
 /** Move video artwork identity onto the surviving recording. Target source facts
  * win; the merged recording only fills empty preference/hash holes. Duplicate
  * library-link paths keep the target row. Artwork files are never deleted. */
-function relocateRecordingArtwork(db:Database.Database, old:{id:number;mbid:string}, target:{id:number}): void {
+function relocateRecordingArtwork(db:Database.Database, old:{id:number;mbid:string;is_video:number}, target:{id:number}): void {
     const toId=String(target.id);
-    const fromIds=[...new Set([String(old.id),old.mbid].filter((id):id is string=>Boolean(id)&&id!==toId))];
+    const oldIdText=String(old.id);
+    const fromIds=[...new Set([oldIdText,old.mbid].filter((id):id is string=>Boolean(id)&&id!==toId))];
     for(const fromId of fromIds){
         const sources=db.prepare("SELECT cover_type,source_url,preference,fulfilled_by,content_hash FROM ArtworkSources WHERE cover_entity='Video' AND entity_id=?").all(fromId) as Array<{
             cover_type:string;source_url:string;preference:string|null;fulfilled_by:string|null;content_hash:string|null;
@@ -63,11 +95,11 @@ function relocateRecordingArtwork(db:Database.Database, old:{id:number;mbid:stri
         db.prepare(`DELETE FROM ArtworkLibraryLinks WHERE cover_entity='Video' AND entity_id=? AND EXISTS (
             SELECT 1 FROM ArtworkLibraryLinks kept WHERE kept.cover_entity='Video' AND kept.entity_id=?
               AND kept.cover_type=ArtworkLibraryLinks.cover_type AND kept.file_path=ArtworkLibraryLinks.file_path)`).run(fromId,toId);
-        db.prepare("UPDATE ArtworkLibraryLinks SET entity_id=? WHERE cover_entity='Video' AND entity_id=?").run(toId,fromId);
+        const movedLinks=db.prepare("UPDATE ArtworkLibraryLinks SET entity_id=? WHERE cover_entity='Video' AND entity_id=?").run(toId,fromId).changes;
         db.prepare(`DELETE FROM ArtworkProxyVariants WHERE cover_entity='Video' AND entity_id=? AND EXISTS (
             SELECT 1 FROM ArtworkProxyVariants kept WHERE kept.cover_entity='Video' AND kept.entity_id=?
               AND kept.cover_type=ArtworkProxyVariants.cover_type AND kept.height=ArtworkProxyVariants.height)`).run(fromId,toId);
-        db.prepare("UPDATE ArtworkProxyVariants SET entity_id=? WHERE cover_entity='Video' AND entity_id=?").run(toId,fromId);
+        const movedProxies=db.prepare("UPDATE ArtworkProxyVariants SET entity_id=? WHERE cover_entity='Video' AND entity_id=?").run(toId,fromId).changes;
         const journals=db.prepare("SELECT id,cover_type,destination_path FROM ArtworkMutationJournal WHERE cover_entity='Video' AND entity_id=?").all(fromId) as Array<{
             id:string;cover_type:string;destination_path:string;
         }>;
@@ -77,6 +109,9 @@ function relocateRecordingArtwork(db:Database.Database, old:{id:number;mbid:stri
                 .run(artworkJournalSnapshot(db,toId,journal.cover_type,journal.destination_path),journal.id);
         }
         db.prepare("DELETE FROM ArtworkSources WHERE cover_entity='Video' AND entity_id=?").run(fromId);
+        if((old.is_video===1 && fromId===oldIdText) || sources.length>0 || movedLinks>0 || movedProxies>0 || journals.length>0){
+            queueVideoMediaCoverRelocation(db,fromId,toId);
+        }
     }
 }
 

@@ -387,3 +387,208 @@ test("repairTrackFileLibraryRootLabels never writes escaping relative paths for 
   }
 });
 
+test("handleHousekeeping reports monotonic progress and stops promptly when cancelled during pre-maintenance", async () => {
+  const { CommandQueueManager } = await import("./command-queue-manager.js");
+  const { CommandNames } = await import("./command-names.js");
+  const { handleHousekeeping } = await import("./handlers/maintenance-handlers.js");
+  const { persistCommandOutcome } = await import("./command-context.js");
+
+  const progressUpdates: Array<{ progress?: number; description?: string }> = [];
+  const fullId = CommandQueueManager.push(CommandNames.Housekeeping, {});
+  const fullJob = CommandQueueManager.claimForExecution(fullId, "progress-worker", 60_000)!;
+  let yields = 0;
+  await handleHousekeeping(fullJob as any, {
+    updateCommandDescription: (_job: any, options: { progress?: number; description?: string }) => {
+      progressUpdates.push(options);
+    },
+    formatArtistPhaseDescription: () => "",
+    formatWorkflowCommandLabel: () => "",
+    resolveArtistLabel: () => "",
+    yieldToEventLoop: async () => { yields += 1; },
+  });
+  assert.ok(yields >= 8, `expected cooperative yields across phases, got ${yields}`);
+  const numericProgress = progressUpdates.map((entry) => entry.progress).filter((p): p is number => typeof p === "number");
+  assert.ok(numericProgress.length >= 10, `expected durable progress updates across phases, got ${numericProgress.length}`);
+  assert.equal(numericProgress[0], 2);
+  assert.equal(numericProgress.at(-1), 100);
+  for (let i = 1; i < numericProgress.length; i++) {
+    assert.ok(numericProgress[i] >= numericProgress[i - 1], `progress regressed: ${numericProgress[i - 1]} -> ${numericProgress[i]}`);
+  }
+  assert.ok(progressUpdates.some((entry) => entry.description?.includes("video cover folders")));
+  CommandQueueManager.complete(fullId, "progress-worker");
+
+  const cancelId = CommandQueueManager.push(CommandNames.Housekeeping, {});
+  const cancelJob = CommandQueueManager.claimForExecution(cancelId, "cancel-mid-pre-worker", 60_000)!;
+  const cancelUpdates: Array<{ progress?: number; description?: string }> = [];
+  let cancelErr: unknown;
+  try {
+    await handleHousekeeping(cancelJob as any, {
+      updateCommandDescription: (_job: any, options: { progress?: number; description?: string }) => {
+        cancelUpdates.push(options);
+        if (options.progress === 4) {
+          CommandQueueManager.updateState(cancelId, {
+            workerId: cancelJob.worker_id ?? undefined,
+            payloadPatch: { cancelRequested: true },
+          });
+        }
+      },
+      formatArtistPhaseDescription: () => "",
+      formatWorkflowCommandLabel: () => "",
+      resolveArtistLabel: () => "",
+      yieldToEventLoop: async () => {},
+    });
+  } catch (err) {
+    cancelErr = err;
+  }
+  assert.match((cancelErr as Error)?.message || "", /Housekeeping cancellation requested/);
+  assert.equal(cancelUpdates.some((entry) => (entry.progress ?? 0) >= 6), false, "cancelled pre-maintenance must not enter later phases");
+  assert.equal(await persistCommandOutcome(cancelJob, cancelErr), "cancelled");
+  assert.equal(CommandQueueManager.get(cancelId)?.status, "cancelled");
+});
+
+test("runRuntimeMaintenance cancels promptly during video cover relocation and leaves pending intent intact", async () => {
+  const { VIDEO_MEDIA_COVER_RELOCATE_PREFIX } = await import("../catalog/catalog-recording-reconciliation.js");
+  const key = `${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9101`;
+  database.db.prepare("INSERT OR REPLACE INTO Recordings(id, mbid, title, is_video) VALUES (9102, 'vid-cancel-target', 'Target', 1)").run();
+  database.db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES (?, '9102')").run(key);
+  const oldDir = path.join(root, "media-cover", "Videos", "9101");
+  fs.mkdirSync(oldDir, { recursive: true });
+  fs.writeFileSync(path.join(oldDir, "cover-250.jpg"), "proxy-bytes");
+  let cancelled = false;
+  let err: unknown;
+  try {
+    await maintenance.runRuntimeMaintenance({
+      isCancelled: () => cancelled,
+      onProgress: (progress) => {
+        if (progress === 45) cancelled = true;
+      },
+    });
+  } catch (caught) {
+    err = caught;
+  }
+  try {
+    assert.match((err as Error)?.message || "", /Housekeeping cancellation requested/);
+    assert.equal(fs.existsSync(oldDir), true);
+    assert.equal(database.db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(key), "9102");
+  } finally {
+    database.db.prepare("DELETE FROM config WHERE key = ?").run(key);
+    database.db.prepare("DELETE FROM Recordings WHERE id = 9102").run();
+    fs.rmSync(oldDir, { recursive: true, force: true });
+  }
+});
+
+test("housekeeping relocates merged video MediaCover folders safely across restarts", async (t) => {
+  const { VIDEO_MEDIA_COVER_RELOCATE_PREFIX } = await import("../catalog/catalog-recording-reconciliation.js");
+  const { reconcilePendingVideoMediaCoverFolders } = await import("../metadata/media-cover-cache-retirement.js");
+  const videosRoot = path.join(root, "media-cover", "Videos");
+  fs.mkdirSync(videosRoot, { recursive: true });
+
+  const insertRec = database.db.prepare("INSERT OR REPLACE INTO Recordings(id, mbid, title, is_video) VALUES (?, ?, ?, 1)");
+  const insertPending = database.db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES (?, ?)");
+  const getPending = (fromId: string) =>
+    database.db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}${fromId}`);
+
+  // 1. Absent destination: moves folder, preserves bytes, clears pending row
+  insertRec.run(9202, "vid-move-target", "Target 1");
+  const srcMove = path.join(videosRoot, "9201");
+  const dstMove = path.join(videosRoot, "9202");
+  fs.mkdirSync(srcMove, { recursive: true });
+  fs.writeFileSync(path.join(srcMove, "cover-250.jpg"), "moved-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9201`, "9202");
+
+  // 2. Destination already exists: leaves BOTH folders and bytes untouched, never deletes live covers
+  insertRec.run(9204, "vid-conflict-target", "Target 2");
+  const srcConflict = path.join(videosRoot, "9203");
+  const dstConflict = path.join(videosRoot, "9204");
+  fs.mkdirSync(srcConflict, { recursive: true });
+  fs.mkdirSync(dstConflict, { recursive: true });
+  fs.writeFileSync(path.join(srcConflict, "cover-250.jpg"), "old-proxy");
+  fs.writeFileSync(path.join(dstConflict, "cover-250.jpg"), "live-target-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9203`, "9204");
+
+  // 3. Source still live in Recordings: refuses to touch folder
+  insertRec.run(9205, "vid-still-live", "Live Source");
+  insertRec.run(9206, "vid-live-target", "Target 3");
+  const srcLive = path.join(videosRoot, "9205");
+  fs.mkdirSync(srcLive, { recursive: true });
+  fs.writeFileSync(path.join(srcLive, "cover-250.jpg"), "still-live-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9205`, "9206");
+
+  // 4. Missing target recording: leaves source untouched
+  const srcDeadTarget = path.join(videosRoot, "9207");
+  fs.mkdirSync(srcDeadTarget, { recursive: true });
+  fs.writeFileSync(path.join(srcDeadTarget, "cover-250.jpg"), "orphan-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9207`, "9299");
+
+  // 5. Missing source folder on disk (ENOENT): clears pending row cleanly
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9208`, "9202");
+
+  // 6. Source still referenced by ArtworkSources: refuses to move
+  const srcOwned = path.join(videosRoot, "9209");
+  fs.mkdirSync(srcOwned, { recursive: true });
+  fs.writeFileSync(path.join(srcOwned, "cover-250.jpg"), "owned-proxy");
+  database.db.prepare("INSERT OR REPLACE INTO ArtworkSources(cover_entity, entity_id, cover_type, source_url) VALUES ('Video', '9209', 'cover', 'https://example.test/9209.jpg')").run();
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9209`, "9202");
+
+  try {
+    const summary = await maintenance.runRuntimeMaintenance();
+    assert.equal(summary.videoCoverFoldersRelocated, 1);
+
+    assert.equal(fs.existsSync(srcMove), false);
+    assert.equal(fs.readFileSync(path.join(dstMove, "cover-250.jpg"), "utf8"), "moved-proxy");
+    assert.equal(getPending("9201"), undefined);
+
+    assert.equal(fs.readFileSync(path.join(srcConflict, "cover-250.jpg"), "utf8"), "old-proxy");
+    assert.equal(fs.readFileSync(path.join(dstConflict, "cover-250.jpg"), "utf8"), "live-target-proxy");
+    assert.equal(getPending("9203"), undefined);
+
+    assert.equal(fs.readFileSync(path.join(srcLive, "cover-250.jpg"), "utf8"), "still-live-proxy");
+    assert.equal(fs.existsSync(path.join(videosRoot, "9206")), false);
+    assert.equal(getPending("9205"), undefined);
+
+    assert.equal(fs.readFileSync(path.join(srcDeadTarget, "cover-250.jpg"), "utf8"), "orphan-proxy");
+    assert.equal(getPending("9207"), undefined);
+
+    assert.equal(getPending("9208"), undefined);
+
+    assert.equal(fs.readFileSync(path.join(srcOwned, "cover-250.jpg"), "utf8"), "owned-proxy");
+    assert.equal(getPending("9209"), undefined);
+
+    // 7. Transient FS error keeps pending intent and retries cleanly
+    insertRec.run(9211, "vid-retry-target", "Retry Target");
+    const srcRetry = path.join(videosRoot, "9210");
+    const dstRetry = path.join(videosRoot, "9211");
+    fs.mkdirSync(srcRetry, { recursive: true });
+    fs.writeFileSync(path.join(srcRetry, "cover-250.jpg"), "retry-proxy");
+    insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9210`, "9211");
+
+    const origRename = fs.promises.rename;
+    let failOnce = true;
+    t.mock.method(fs.promises, "rename", async (from: fs.PathLike, to: fs.PathLike) => {
+      if (failOnce && String(from) === srcRetry) {
+        failOnce = false;
+        const err = new Error("busy") as NodeJS.ErrnoException;
+        err.code = "EBUSY";
+        throw err;
+      }
+      return origRename(from, to);
+    });
+
+    assert.equal(await reconcilePendingVideoMediaCoverFolders(), 0);
+    assert.equal(getPending("9210"), "9211");
+    assert.equal(fs.existsSync(srcRetry), true);
+
+    assert.equal(await reconcilePendingVideoMediaCoverFolders(), 1);
+    assert.equal(getPending("9210"), undefined);
+    assert.equal(fs.existsSync(srcRetry), false);
+    assert.equal(fs.readFileSync(path.join(dstRetry, "cover-250.jpg"), "utf8"), "retry-proxy");
+  } finally {
+    database.db.prepare("DELETE FROM ArtworkSources WHERE cover_entity = 'Video' AND entity_id = '9209'").run();
+    database.db.prepare("DELETE FROM config WHERE key >= ? AND key < 'artwork.video_folder_relocate/'").run(VIDEO_MEDIA_COVER_RELOCATE_PREFIX);
+    database.db.prepare("DELETE FROM Recordings WHERE id IN (9202, 9204, 9205, 9206, 9211)").run();
+    for (const id of ["9201", "9202", "9203", "9204", "9205", "9206", "9207", "9209", "9210", "9211"]) {
+      fs.rmSync(path.join(videosRoot, id), { recursive: true, force: true });
+    }
+  }
+});
+

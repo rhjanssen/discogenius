@@ -26,21 +26,39 @@ export const handleLowCouplingMaintenance: CommandHandler = async (job, ctx) => 
 };
 
 export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ctx) => {
-    ctx.updateCommandDescription(job, {
-        progress: 5,
-        description: 'Running housekeeping',
-    });
-    await refreshListenerCounts();
-    await dropImitatingReleases();
-    await syncFollowedPlaylists();
-    await syncMediaServerPlaylists();
     const isCancelled = () => CommandQueueManager.stopRequested(job.id);
+    const yieldFn = () => ctx.yieldToEventLoop();
+    const checkCancelled = () => {
+        if (isCancelled()) throw new Error("Housekeeping cancellation requested");
+    };
+    const phaseOptions = { isCancelled, yieldToEventLoop: yieldFn };
+
+    checkCancelled();
+    await yieldFn();
+    ctx.updateCommandDescription(job, { progress: 2, description: "Refreshing listener counts" });
+    await refreshListenerCounts(null, phaseOptions);
+
+    checkCancelled();
+    await yieldFn();
+    ctx.updateCommandDescription(job, { progress: 4, description: "Dropping imitating releases" });
+    await dropImitatingReleases(phaseOptions);
+
+    checkCancelled();
+    await yieldFn();
+    ctx.updateCommandDescription(job, { progress: 6, description: "Syncing followed playlists" });
+    await syncFollowedPlaylists(phaseOptions);
+
+    checkCancelled();
+    await yieldFn();
+    ctx.updateCommandDescription(job, { progress: 8, description: "Syncing media server playlists" });
+    await syncMediaServerPlaylists(undefined, phaseOptions);
+
     const summary = await runRuntimeMaintenance({
         isCancelled,
         onProgress: (progress, description) => {
             ctx.updateCommandDescription(job, { progress, description });
         },
-        yieldToEventLoop: () => ctx.yieldToEventLoop(),
+        yieldToEventLoop: yieldFn,
     });
     const catalogTotal =
         summary.catalogPlansPruned
@@ -55,6 +73,7 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
         `${summary.orphanDownloadFoldersRemoved} orphan download folder(s)`,
         `corrected ${summary.videoQualitiesCorrected} video quality tag(s)`,
         `removed ${summary.unmonitoredFilesRemoved} unmonitored file(s)`,
+        ...(summary.videoCoverFoldersRelocated > 0 ? [`relocated ${summary.videoCoverFoldersRelocated} video cover folder(s)`] : []),
         ...(catalogTotal > 0 ? [`pruned ${catalogTotal} unreferenced catalog row(s)`] : []),
     ];
     const prefix = summary.timedOut ? "Housekeeping stopped at time limit; " : "";

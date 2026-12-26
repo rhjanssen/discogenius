@@ -350,16 +350,22 @@ export async function syncPlaylistsToMediaServer(
   return server === "plex" ? syncPlexPlaylists(playlists) : syncJellyfinPlaylists(playlists);
 }
 
-export async function syncMediaServerPlaylists(server?: MediaServer): Promise<PlaylistSyncReport[]> {
+export async function syncMediaServerPlaylists(
+  server?: MediaServer,
+  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
+): Promise<PlaylistSyncReport[]> {
   const targets: MediaServer[] = server ? [server] : ["plex", "jellyfin"];
   const enabled = targets.filter(isServerEnabled);
   if (enabled.length === 0) return [];
   const playlists = loadFollowedPlaylistFiles();
   const reports: PlaylistSyncReport[] = [];
   for (const target of enabled) {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
     try {
       reports.push(await syncPlaylistsToMediaServer(target, playlists));
     } catch (error) {
+      if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
       const report = emptyReport(target);
       report.errors.push(error instanceof Error ? error.message : String(error));
       reports.push(report);

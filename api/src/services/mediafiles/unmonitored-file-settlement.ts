@@ -145,14 +145,17 @@ export async function settleFollowedArtists(options: {
   isCancelled?: () => boolean;
   isTimedOut?: () => boolean;
   yieldToEventLoop?: () => Promise<void>;
+  onProgress?: (completed: number, total: number) => void;
 } = {}): Promise<SettlementResult> {
   const total: SettlementResult = { moved: 0, deleted: 0, missing: 0, errors: 0 };
-  for (const artistId of isEnabled() ? followedArtistIds() : []) {
+  const artists = isEnabled() ? followedArtistIds() : [];
+  for (let i = 0; i < artists.length; i++) {
     if (options.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
     if (options.isTimedOut?.()) break;
     await (options.yieldToEventLoop?.() ?? new Promise<void>((resolve) => setImmediate(resolve)));
-    const result = await settleArtistFiles(artistId);
+    const result = await settleArtistFiles(artists[i]);
     for (const key of Object.keys(total) as Array<keyof SettlementResult>) total[key] += result[key];
+    options.onProgress?.(i + 1, artists.length);
   }
   return total;
 }

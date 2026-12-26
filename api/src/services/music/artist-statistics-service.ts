@@ -416,15 +416,17 @@ export class ArtistStatisticsService {
       isCancelled?: () => boolean;
       isTimedOut?: () => boolean;
       yieldToEventLoop?: () => Promise<void>;
+      onProgress?: (completed: number, total: number) => void;
     },
   ): Promise<ArtistStatisticsRow[]> {
     const rows: ArtistStatisticsRow[] = [];
-    for (const ids of chunk(this.targetIds(artistIds), ASYNC_ARTIST_STATISTICS_BATCH_SIZE)) {
+    const batches = chunk(this.targetIds(artistIds), ASYNC_ARTIST_STATISTICS_BATCH_SIZE);
+    const yieldFn = options?.yieldToEventLoop ?? (() => new Promise<void>(resolve => setImmediate(resolve)));
+    for (let i = 0; i < batches.length; i++) {
+      const ids = batches[i];
       if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
       if (options?.isTimedOut?.()) break;
-      if (options?.yieldToEventLoop) {
-        await options.yieldToEventLoop();
-      }
+      await yieldFn();
       // The rollup reads for seconds on a slow disk, so it stays outside the
       // write gate. Somebody else may store newer numbers of the same artists
       // in the meantime; then these are counted again instead of put over them.
@@ -440,7 +442,8 @@ export class ArtistStatisticsService {
         );
       }
       rows.push(...persisted);
-      await new Promise<void>(resolve => setImmediate(resolve));
+      options?.onProgress?.(i + 1, batches.length);
+      await yieldFn();
     }
     if ((artistIds === undefined || artistIds.length === 0) && !options?.isTimedOut?.()) {
       await withSqliteWriteGate(() => this.persistRows([], true), "statistics:orphan-cleanup");
