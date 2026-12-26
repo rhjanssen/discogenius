@@ -1513,3 +1513,88 @@ test("deferred edition refresh persists reason/timestamp, exposes it in album pa
   assert.equal(clearedRow.refresh_deferred_at, null);
   assert.deepEqual(MusicBrainzReleaseGroupReadService.getPage("rg-skip")?.deferredRefreshes, []);
 });
+
+test("writeArtistCredits reuses preloaded Tracks and avoids random-UUID mbid IN lookups", async () => {
+  const { db } = dbModule;
+  const Database = (await import("better-sqlite3")).default;
+  const artistMbid = "a1a2a3a4-b1b2-4c3c-8d4d-e1e2e3e4e5e6";
+  const credits = [{ artistId: artistMbid, artistName: "Bastille", creditedName: "Bastille", joinPhrase: "" }];
+  const payload = (creditName: string) => ({
+    id: "credits-plan-rg",
+    artistid: artistMbid,
+    title: "Credits Plan Album",
+    type: "Album",
+    secondarytypes: [],
+    releasedate: "2020-01-01",
+    ArtistCredits: [{ ...credits[0], creditedName: creditName }],
+    images: [],
+    Releases: [{
+      Id: "credits-plan-ed",
+      Title: "Credits Plan Album",
+      Status: "Official",
+      Country: ["GB"],
+      ReleaseDate: "2020-01-01",
+      TrackCount: 1,
+      MediaCount: 1,
+      ArtistCredits: [{ ...credits[0], creditedName: creditName }],
+      Media: [{ Position: 1, Format: "Digital", Name: "" }],
+      Tracks: [{
+        Id: "credits-plan-trk",
+        RecordingId: "credits-plan-rec",
+        ArtistId: artistMbid,
+        TrackName: "Track 1",
+        TrackNumber: "1",
+        TrackPosition: 1,
+        MediumNumber: 1,
+        DurationMs: 180000,
+        ArtistCredits: [{ ...credits[0], creditedName: creditName }],
+        RecordingArtistCredits: [{ ...credits[0], creditedName: creditName }],
+      }],
+    }],
+  });
+
+  const captureSql = async (run: () => Promise<void>) => {
+    const seen: string[] = [];
+    const originalPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: typeof db, source: string) {
+      seen.push(source.replace(/\s+/g, " ").trim());
+      return originalPrepare.call(this, source);
+    } as typeof originalPrepare;
+    try {
+      await run();
+    } finally {
+      Database.prototype.prepare = originalPrepare;
+    }
+    return seen;
+  };
+
+  fetchReturning(payload("Bastille"));
+  const initialSql = await captureSql(() => servarrMetadataModule.servarrMetadata.syncReleaseGroup("credits-plan-rg", artistMbid));
+  assert.equal(
+    initialSql.some((sql) => /SELECT id, mbid, recording_id FROM Tracks WHERE mbid IN/i.test(sql)),
+    false,
+    `unexpected Tracks.mbid IN lookup: ${initialSql.join("\n")}`,
+  );
+  const byEditionSql = initialSql.find((sql) => /SELECT id, mbid, recording_id FROM Tracks WHERE album_edition_id IN/i.test(sql));
+  assert.ok(byEditionSql, "expected initial track load for credits to group by album_edition_id");
+  const plan = (db.prepare(`EXPLAIN QUERY PLAN ${byEditionSql}`).all("[1]") as Array<{ detail: string }>)
+    .map((row) => row.detail)
+    .join("\n");
+  assert.match(plan, /idx_tracks_edition_recording/);
+
+  // Complete fast-path with updated credits must reuse preloaded Tracks (zero extra Tracks.album_edition_id/mbid lookup).
+  fetchReturning(payload("Bastille (Alt)"));
+  const fastPathSql = await captureSql(() => servarrMetadataModule.servarrMetadata.syncReleaseGroup("credits-plan-rg", artistMbid));
+  assert.equal(
+    fastPathSql.some((sql) => /SELECT id, mbid, recording_id FROM Tracks WHERE (mbid|album_edition_id) IN/i.test(sql)),
+    false,
+    `unexpected extra Tracks lookup on complete fast path: ${fastPathSql.join("\n")}`,
+  );
+  assert.deepEqual(
+    db.prepare(`
+      SELECT credited_name FROM TrackArtistCredits
+      WHERE track_id = (SELECT id FROM Tracks WHERE mbid = 'credits-plan-trk')
+    `).pluck().all(),
+    ["Bastille (Alt)"],
+  );
+});

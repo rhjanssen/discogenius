@@ -962,11 +962,13 @@ export class ServarrMetadataService {
       // exact catalogue track identities, using the indexed edition boundary,
       // so a matching hash cannot suppress repair of absent/pruned children.
       const editionExists = db.prepare("SELECT 1 FROM AlbumEditions WHERE mbid = ?");
-      const storedTracks = db.prepare("SELECT mbid, recording_mbid, medium_position, position FROM Tracks WHERE release_mbid = ?");
+      const storedTracks = db.prepare("SELECT id, mbid, recording_id, recording_mbid, medium_position, position FROM Tracks WHERE release_mbid = ?");
+      const preloadedTracks = new Map<string, { id: number; recording_id: number | null }>();
       const complete = releases.every(release => {
         if (!editionExists.get(release.Id)) return false;
-        const stored = new Map((storedTracks.all(release.Id) as Array<{ mbid: string; recording_mbid: string; medium_position: number; position: number }>)
-          .map(row => [row.mbid, row]));
+        const rows = storedTracks.all(release.Id) as Array<{ id: number; mbid: string; recording_id: number | null; recording_mbid: string; medium_position: number; position: number }>;
+        const stored = new Map(rows.map(row => [row.mbid, row]));
+        for (const row of rows) preloadedTracks.set(row.mbid, { id: row.id, recording_id: row.recording_id });
         return stored.size === release.Tracks.length && release.Tracks.every(track => {
           const row = stored.get(track.Id);
           return row?.recording_mbid === track.RecordingId && row.medium_position === track.MediumNumber && row.position === track.TrackPosition;
@@ -974,7 +976,7 @@ export class ServarrMetadataService {
       });
       if (complete) {
         if (existing.contentHash !== contentHash) {
-          await this.writeArtistCredits(releaseGroupMbid, detail, releases);
+          await this.writeArtistCredits(releaseGroupMbid, detail, releases, preloadedTracks);
           await withSqliteWriteGate(() => db.prepare("UPDATE Albums SET content_hash = ? WHERE mbid = ?")
             .run(contentHash, releaseGroupMbid), "servarr:release-group-credits-complete");
         }
@@ -1215,6 +1217,7 @@ export class ServarrMetadataService {
     // that group back and leaves it for a later refresh. It must not fail the
     // artist, and it must not stamp the release group complete.
     let preservedIdentityConflict = false;
+    const preloadedTrackRows = new Map<string, { id: number; recording_id: number | null }>();
     for (const editions of editionGroups) {
       const groupTracks = editions.flatMap((release) => release.Tracks);
       const releaseIds = editions.map((release) => release.Id);
@@ -1278,7 +1281,9 @@ export class ServarrMetadataService {
       const redirectsNeeded = hasExistingRecordingRedirects(db, groupTracks);
 
       const storedTracksByMbid = new Map<string, {
+        id: number;
         mbid: string;
+        recording_id: number | null;
         release_mbid: string;
         recording_mbid: string;
         medium_position: number;
@@ -1288,7 +1293,9 @@ export class ServarrMetadataService {
         length_ms: number | null;
       }>();
       const storedTracksByRelease = new Map<string, Array<{
+        id: number;
         mbid: string;
+        recording_id: number | null;
         release_mbid: string;
         recording_mbid: string;
         medium_position: number;
@@ -1299,10 +1306,12 @@ export class ServarrMetadataService {
       }>>();
       if (releaseIds.length > 0) {
         const rows = db.prepare(`
-          SELECT mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms
+          SELECT id, mbid, recording_id, release_mbid, recording_mbid, medium_position, position, number, title, length_ms
           FROM Tracks WHERE release_mbid IN ${SQL_JSON_LIST}
         `).all(jsonList(releaseIds)) as Array<{
+          id: number;
           mbid: string;
+          recording_id: number | null;
           release_mbid: string;
           recording_mbid: string;
           medium_position: number;
@@ -1322,10 +1331,12 @@ export class ServarrMetadataService {
         const missingMbids = trackMbids.filter((mbid) => !storedTracksByMbid.has(mbid));
         if (missingMbids.length > 0) {
           const rows = db.prepare(`
-            SELECT mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms
+            SELECT id, mbid, recording_id, release_mbid, recording_mbid, medium_position, position, number, title, length_ms
             FROM Tracks WHERE mbid IN ${SQL_JSON_LIST}
           `).all(jsonList(missingMbids)) as Array<{
+            id: number;
             mbid: string;
+            recording_id: number | null;
             release_mbid: string;
             recording_mbid: string;
             medium_position: number;
@@ -1416,6 +1427,9 @@ export class ServarrMetadataService {
         || releasesWithRecordingChange.size > 0;
       const hasFollowUpWork = mismatchedFileReleases.size > 0 || mismatchedMatchReleases.size > 0;
       if (!needsAtomicEditionWrite && recordingsToWrite.length === 0 && tracksToWrite.length === 0 && !hasFollowUpWork) {
+        for (const [mbid, row] of storedTracksByMbid) {
+          preloadedTrackRows.set(mbid, { id: row.id, recording_id: row.recording_id });
+        }
         if (deferredEditionMbids.length > 0) {
           await withSqliteWriteGate(
             () => clearEditionsDeferred.run(jsonList(deferredEditionMbids)),
@@ -1487,6 +1501,9 @@ export class ServarrMetadataService {
       } catch (error) {
         if (!isDeferredEditionWrite(error)) throw error;
         preservedIdentityConflict = true;
+        for (const [mbid, row] of storedTracksByMbid) {
+          preloadedTrackRows.set(mbid, { id: row.id, recording_id: row.recording_id });
+        }
         const reason = error instanceof Error ? error.message : String(error);
         const editionIds = editions.map(release => release.Id).join(",");
         console.warn(`[Catalog] Left ${releaseGroupMbid} editions ${editionIds} unchanged: ${reason}`);
@@ -1498,7 +1515,7 @@ export class ServarrMetadataService {
         }
       }
     }
-    await this.writeArtistCredits(releaseGroupMbid, detail, releases);
+    await this.writeArtistCredits(releaseGroupMbid, detail, releases, preloadedTrackRows);
     await withSqliteWriteGate(() => {
       db.transaction(() => {
         MusicBrainzArtistCreditService.materializeIntegerCreditsForReleaseGroup(releaseGroupMbid);
@@ -1516,7 +1533,12 @@ export class ServarrMetadataService {
    * (`ArtistId`): a stored credit that begins with that artist is kept, since
    * it may be a fuller one.
    */
-  private async writeArtistCredits(releaseGroupMbid: string, detail: LidarrReleaseGroupDetail, releases: LidarrRelease[]): Promise<void> {
+  private async writeArtistCredits(
+    releaseGroupMbid: string,
+    detail: LidarrReleaseGroupDetail,
+    releases: LidarrRelease[],
+    preloadedTrackRows?: ReadonlyMap<string, { id: number; recording_id: number | null }>,
+  ): Promise<void> {
     // Prepare and diff all credit targets outside the write gate so unchanged
     // albums acquire zero writer locks and cold HDD SELECTs never stall peers.
     const albumCredits = detail.ArtistCredits ?? [];
@@ -1544,28 +1566,43 @@ export class ServarrMetadataService {
     }
 
     const artistNames = new Map((detail.artists ?? []).map((artist) => [artist.id, artist.artistname]));
-    const editionMbids = [...new Set(releases
-      .filter((release) => Array.isArray(release.ArtistCredits) && release.ArtistCredits.length > 0)
-      .map((release) => release.Id))];
+    const trackRowByMbid = new Map<string, { id: number; recording_id: number | null }>();
+    const editionsNeedingTrackLoad = new Set<string>();
+    const editionMbidSet = new Set<string>();
+    for (const release of releases) {
+      if (Array.isArray(release.ArtistCredits) && release.ArtistCredits.length > 0) {
+        editionMbidSet.add(release.Id);
+      }
+      for (const track of release.Tracks) {
+        const firstArtist = track.ArtistId ? artistNames.get(track.ArtistId) : undefined;
+        const hasTrackCredits = Boolean(track.ArtistCredits?.length) || Boolean(firstArtist);
+        const hasRecordingCredits = Boolean(track.RecordingArtistCredits?.length) || hasTrackCredits;
+        if (!hasTrackCredits && !hasRecordingCredits) continue;
+        const preloaded = preloadedTrackRows?.get(track.Id);
+        if (preloaded) {
+          trackRowByMbid.set(track.Id, preloaded);
+        } else {
+          editionMbidSet.add(release.Id);
+          editionsNeedingTrackLoad.add(release.Id);
+        }
+      }
+    }
     const editionIdByMbid = new Map<string, number>();
-    if (editionMbids.length > 0) {
+    if (editionMbidSet.size > 0) {
       const rows = db.prepare(`SELECT id, mbid FROM AlbumEditions WHERE mbid IN ${SQL_JSON_LIST}`)
-        .all(jsonList(editionMbids)) as Array<{ id: number; mbid: string }>;
+        .all(jsonList([...editionMbidSet])) as Array<{ id: number; mbid: string }>;
       for (const row of rows) editionIdByMbid.set(row.mbid, row.id);
     }
-
-    const candidateTrackMbids: string[] = [];
-    for (const release of releases) for (const track of release.Tracks) {
-      const firstArtist = track.ArtistId ? artistNames.get(track.ArtistId) : undefined;
-      const hasTrackCredits = Boolean(track.ArtistCredits?.length) || Boolean(firstArtist);
-      const hasRecordingCredits = Boolean(track.RecordingArtistCredits?.length) || hasTrackCredits;
-      if (hasTrackCredits || hasRecordingCredits) candidateTrackMbids.push(track.Id);
-    }
-    const trackRowByMbid = new Map<string, { id: number; recording_id: number | null }>();
-    if (candidateTrackMbids.length > 0) {
-      const rows = db.prepare(`SELECT id, mbid, recording_id FROM Tracks WHERE mbid IN ${SQL_JSON_LIST}`)
-        .all(jsonList(Array.from(new Set(candidateTrackMbids)))) as Array<{ id: number; mbid: string; recording_id: number | null }>;
-      for (const row of rows) trackRowByMbid.set(row.mbid, { id: row.id, recording_id: row.recording_id });
+    if (editionsNeedingTrackLoad.size > 0) {
+      const editionIds = [...editionsNeedingTrackLoad]
+        .map((mbid) => editionIdByMbid.get(mbid))
+        .filter((id): id is number => id != null);
+      if (editionIds.length > 0) {
+        // Group reads by integer album_edition_id to avoid random UUID probes on Tracks.mbid.
+        const rows = db.prepare(`SELECT id, mbid, recording_id FROM Tracks WHERE album_edition_id IN ${SQL_JSON_LIST}`)
+          .all(jsonList(editionIds)) as Array<{ id: number; mbid: string; recording_id: number | null }>;
+        for (const row of rows) trackRowByMbid.set(row.mbid, { id: row.id, recording_id: row.recording_id });
+      }
     }
 
     type PendingCredit = { ownerId: number; credits: CatalogTrackArtistCredit[]; onlyFirstArtist: boolean };
