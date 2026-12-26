@@ -7,8 +7,7 @@ Status: pending | in progress | decided | revisit
 
 ## Matching and catalogue
 
-- Video MediaCover cache folder `Videos/{oldRecordingId}` after a recording merge. DB identity is re-keyed; on-disk
-  proxies stay as orphans until a restart-safe folder rename exists. Do not delete them to finish a merge.
+- No outstanding items.
 
 ## Manual validation (needs Robert)
 
@@ -31,7 +30,6 @@ Status: pending | in progress | decided | revisit
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.
-- pending: Housekeeping progress/cancel if large catalogs block user commands too long.
 - pending: catalog mode-switch UX (optional "refresh monitored now"). Do not implement flush-on-switch.
 - pending: artist-wide coverage before edition pick (recording MBID → ISRC → shape). Per-edition set cover is already in `acquisition-plan-optimizer.ts`.
 - pending: Docker image size vs `.ref_lidarr` / `.ref_jellyfin` packaging.
@@ -46,9 +44,6 @@ Status: pending | in progress | decided | revisit
 
 ## Artwork storage and embedding acceptance
 
-- in progress: restore the configured embedded-art resolution and impose a
-  separate byte budget for JPEG derivatives across FLAC, MP3, M4A and Xiph.
-  Preserve original sidecars. Verify decoded audio, tags and repeat comparisons.
 - pending: reconcile remaining imported-cache masters with tracked library
   sidecars after rename, verifying exact content and ownership before removing
   duplicate originals. Ordinary scans must remain no-ops for unchanged files.
