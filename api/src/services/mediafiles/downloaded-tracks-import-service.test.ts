@@ -440,7 +440,7 @@ test("stereo-only library import rejects spatial Atmos files even when stereo tr
       processedTrackIds: ["t1"],
       expectedTracks: 1,
       totalTracksInStaging: stagedAtOrganize.length,
-      importedTrackFileIds: {},
+      importedTrackFileIds: { t1: 1001 },
       trackGaps: [],
     };
   };
