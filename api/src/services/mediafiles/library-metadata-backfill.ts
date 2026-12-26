@@ -348,9 +348,9 @@ class LibraryMetadataBackfillService {
             const albumData: ProviderAlbumOfferRow = albumProviderItem || {};
             const album = {
                 id: representativeAlbumId,
-                title: canonicalAlbum?.title || albumData.title || null,
+                title: canonicalAlbum?.title || null,
                 version: albumData.version || null,
-                release_date: canonicalAlbum?.releaseDate || albumData.release_date || null,
+                release_date: canonicalAlbum?.releaseDate || null,
                 num_volumes: canonicalAlbum?.volumeCount || 1,
                 video_cover: canonicalAlbum?.videoCover || null,
                 quality: albumProviderItem?.quality || albumData.quality || null,

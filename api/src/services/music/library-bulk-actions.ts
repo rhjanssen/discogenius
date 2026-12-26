@@ -70,7 +70,6 @@ type EntityRow = {
     recording_mbid?: string | null;
     provider?: string | null;
     provider_id?: string | null;
-    provider_title?: string | null;
 };
 
 function uniqueIds(ids: string[]): string[] {
@@ -265,13 +264,20 @@ function queueVideoDownloads(videoIds: string[]): number[] {
             SELECT
                 CAST(r.id AS TEXT) AS id,
                 r.mbid,
-                r.title,
+                CASE
+                    WHEN r.title IS NOT NULL
+                      AND TRIM(r.title) != ''
+                      AND LOWER(TRIM(r.title)) != 'unknown video'
+                    THEN r.title
+                    WHEN r.mbid IS NULL AND r.metadata_status = 'provider_catalog'
+                    THEN NULLIF(TRIM(pi.title), '')
+                    ELSE r.title
+                END AS title,
                 r.artist_mbid,
                 COALESCE(credit.credited_name, artist.name) as artist_name,
                 pi.provider,
                 pi.provider_id,
-                pi.provider_type AS quality,
-                pi.title AS provider_title
+                pi.provider_type AS quality
             FROM Recordings r
             LEFT JOIN RecordingArtistCredits credit
               ON credit.recording_id = r.id AND credit.ordinal = 0
@@ -293,7 +299,7 @@ function queueVideoDownloads(videoIds: string[]): number[] {
             continue;
         }
 
-        const title = String(video.title || video.provider_title || "Unknown Video").trim();
+        const title = String(video.title || "Unknown Video").trim();
         const artistName = String(video.artist_name || "Unknown").trim() || "Unknown";
 
         const queued = DownloadWaitQueue.enqueue({

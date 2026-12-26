@@ -3249,7 +3249,6 @@ export class OrganizerService {
       // album numbering (trackData.track_number) — that mis-numbers Softly/etc.
       const trackTitle = canonicalPosition?.title
         || trackRow.title
-        || trackData.title
         || path.basename(src, ext);
       const trackNumber = canonicalPosition?.trackNumber
         ?? jobTrackNumber

@@ -175,10 +175,11 @@ export const handleMoveArtist: CommandHandler<"MoveArtist"> = async (job, ctx) =
     if (!job.payload.sourcePath) {
         throw new Error("MoveArtist job missing sourcePath");
     }
-    const result = MoveArtistService.executeMoveArtistJob({
+    const result = await MoveArtistService.executeMoveArtistJob({
         artistId: job.payload.artistId,
         sourcePath: job.payload.sourcePath,
         destinationPath: job.payload.destinationPath,
+        yieldToEventLoop: () => ctx.yieldToEventLoop(),
     });
     await ArtistStatisticsService.refreshAsync([job.payload.artistId]);
     ctx.updateCommandDescription(job, {
