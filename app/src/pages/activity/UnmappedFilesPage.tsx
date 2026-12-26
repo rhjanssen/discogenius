@@ -39,6 +39,7 @@ import { useSelectableCollection } from '@/hooks/useSelectableCollection';
 import { useToast } from '@/hooks/useToast';
 import { api } from '@/services/api';
 import { localFileQualityTooltip } from '@/utils/localQualityTooltip';
+import { isUnknownQualityTag } from '@/utils/qualityTier';
 import { mediaCoverProxySrc, renderableArtworkUrl } from '@/utils/artwork';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useActivityStyles } from './activityStyles';
@@ -444,8 +445,14 @@ function getFileKind(file: UnmappedFile): 'Video' | 'Track' {
 function describeFiles(files: UnmappedFile[]): { quality: string | null; properties: string } {
     const audio = getFileKind(files[0]) === 'Track';
     const quality = audio ? mostCommonNonEmpty(files.map((file) => file.audio_quality)) : null;
-    const measured = files.find((file) => file.codec && (!quality || file.audio_quality === quality));
-    return { quality, properties: measured ? localFileQualityTooltip({ ...measured, quality }) : 'Unknown' };
+    const measured = files.find((file) => (
+        (file.codec || file.sample_rate || file.bit_depth || file.bitrate || file.channels)
+        && (!quality || file.audio_quality === quality)
+    ));
+    const properties = measured
+        ? localFileQualityTooltip({ ...measured, quality })
+        : (quality ? localFileQualityTooltip({ quality }) : 'Unknown');
+    return { quality, properties };
 }
 
 function createDisplayRow(files: UnmappedFile[], kind: DisplayRowKind, candidatesMap?: Record<number, any>): DisplayRow {
@@ -835,16 +842,17 @@ const UnmappedFiles = () => {
             className: styles.wrappingCell,
             render: (row) => (
                 <div className={styles.qualityInfo}>
-                    {row.quality ? (
+                    {row.quality && !isUnknownQualityTag(row.quality) ? (
                         <div className={styles.qualityLine}>
                             <Text className={styles.qualityLabel}>Quality</Text>
-                            <span><QualityBadge quality={row.quality} size="small" showTooltip={false} /></span>
+                            <span><QualityBadge quality={row.quality} size="small" tooltip={row.properties} /></span>
                         </div>
-                    ) : null}
-                    <div className={styles.qualityLine}>
-                        <Text className={styles.qualityLabel}>Format</Text>
-                        <Text className={styles.qualityValue}>{row.properties}</Text>
-                    </div>
+                    ) : (
+                        <div className={styles.qualityLine}>
+                            <Text className={styles.qualityLabel}>Format</Text>
+                            <Text className={styles.qualityValue}>{row.properties}</Text>
+                        </div>
+                    )}
                     <div className={styles.qualityLine}>
                         <Text className={styles.qualityLabel}>Size</Text>
                         <Text className={styles.qualityValue}>{formatBytes(row.totalSize)}</Text>

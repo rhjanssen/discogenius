@@ -849,6 +849,8 @@ const ArtistPage = () => {
           <TrackList
             tracks={visibleTracks}
             numbering="index"
+            showCover
+            showArtist
             showAlbum
             showQuality={false}
             contextArtistName={artistName}

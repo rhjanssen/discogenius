@@ -47,6 +47,11 @@ export function repairAlacPackets(inputPath: string, outputPath: string): Promis
  * and returns why the file stays unusable, or null when it plays to the end.
  */
 export async function ensurePlayableAudio(filePath: string): Promise<string | null> {
+  try {
+    if (fs.statSync(filePath).size === 0) return "file is empty (0 bytes)";
+  } catch {
+    return null;
+  }
   const damage = await findAudioDamage(filePath);
   if (!damage || path.extname(filePath).toLowerCase() !== ".m4a") return damage;
   const repairedPath = mediaRewritePath(filePath);

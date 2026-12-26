@@ -345,6 +345,56 @@ export function buildMaterialCss(mode: "light" | "dark"): string {
     return `:root{${all}${acrylicFilterVariable}:${acrylicBackdropFilter(mode)};${chromeBaseOpacityVariable}:${acrylicRecipe[mode].chromeBaseOpacity};}@media (prefers-reduced-transparency: reduce){:root{${solid}${chromeBaseOpacityVariable}:1;}}`;
 }
 
+const ACRYLIC_NOISE_OPACITY = 0.02;
+const WCAG_UI_CONTRAST = 3;
+const WCAG_TEXT_CONTRAST = 4.5;
+
+// Extreme UltraBlur wash pixels across all hues from renderUltraBlurBitmap
+// (dark hue 285 -> lum 0.0372; light hue 35 -> lum 0.6251). Guarded across
+// all hues and palettes by ultraBlurContrast.test.ts.
+const WORST_ULTRABLUR_WASH = {
+    dark: "#133179",
+    light: "#E1CACA",
+} as const;
+
+const DARK_BRAND_STEPS = [110, 120, 130, 140, 150, 160] as const;
+const LIGHT_BRAND_STEPS = [80, 70, 60, 50, 40, 30, 20, 10] as const;
+
+function channelLuminance(channel: number): number {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(hex: string): number {
+    const { r, g, b } = hexToRgb(hex);
+    return 0.2126 * channelLuminance(r) + 0.7152 * channelLuminance(g) + 0.0722 * channelLuminance(b);
+}
+
+function contrastRatio(a: string, b: string): number {
+    const lumA = relativeLuminance(a);
+    const lumB = relativeLuminance(b);
+    return (Math.max(lumA, lumB) + 0.05) / (Math.min(lumA, lumB) + 0.05);
+}
+
+function worstChromeSurface(mode: "light" | "dark", palette: Record<MaterialToken, MaterialFill>): string {
+    const content = mode === "dark" ? "#FFFFFF" : "#000000";
+    const underPane = compositeFill({ color: WORST_ULTRABLUR_WASH[mode], alpha: acrylicRecipe[mode].chromeBaseOpacity }, content);
+    const chrome = compositeFill(palette.acrylicPaneLuminosity, underPane);
+    return compositeFill({ color: content, alpha: ACRYLIC_NOISE_OPACITY }, chrome);
+}
+
+function pickBrandStepIndex<const Steps extends readonly (keyof BrandVariants)[]>(
+    brand: BrandVariants,
+    steps: Steps,
+    surfaces: string[],
+    onBrand: string,
+): number {
+    const index = steps.findIndex((step) =>
+        contrastRatio(brand[step], onBrand) >= WCAG_TEXT_CONTRAST
+        && surfaces.every((surface) => contrastRatio(brand[step], surface) >= WCAG_UI_CONTRAST));
+    return index >= 0 ? index : 0;
+}
+
 // Keep Fluent's distinct text, fill and interaction steps. Making all of them
 // the bright logo color drops white button labels below readable contrast.
 // Light brand text sits on the neutral base (#F3F3F3) and translucent cards,
@@ -363,10 +413,28 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         colorSubtleBackgroundPressed: fillCss(palette.fillSubtlePressed),
         colorSubtleBackgroundSelected: fillCss(palette.fillSelected),
     };
+    const chromeWorst = worstChromeSurface(mode, palette);
     if (mode === "light") {
+        const base = createLightTheme(brand);
+        const index = pickBrandStepIndex(
+            brand,
+            LIGHT_BRAND_STEPS,
+            [WORST_ULTRABLUR_WASH.light, chromeWorst, base.colorNeutralStroke2],
+            base.colorNeutralForegroundOnBrand,
+        );
+        const step = (offset: number) => brand[LIGHT_BRAND_STEPS[Math.min(index + offset, LIGHT_BRAND_STEPS.length - 1)]];
         return {
-            ...createLightTheme(brand),
+            ...base,
             ...states,
+            ...(index > 0 ? {
+                colorBrandBackground: step(0),
+                colorBrandBackgroundHover: step(1),
+                colorBrandBackgroundSelected: step(2),
+                colorBrandBackgroundPressed: step(3),
+                colorCompoundBrandBackground: step(0),
+                colorCompoundBrandBackgroundHover: step(1),
+                colorCompoundBrandBackgroundPressed: step(2),
+            } : {}),
             colorBrandForeground1: brand[70],
             colorNeutralForeground3: "#5C5C5C",
             colorNeutralBackground3: rgba("#000000", 0.04),
@@ -374,22 +442,31 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
             colorNeutralBackground6: rgba("#000000", 0.09),
         };
     }
+    const base = createDarkTheme(brand);
+    const index = pickBrandStepIndex(
+        brand,
+        DARK_BRAND_STEPS,
+        [WORST_ULTRABLUR_WASH.dark, chromeWorst, base.colorNeutralStroke2],
+        "#000000",
+    );
+    const step = (offset: number) => brand[DARK_BRAND_STEPS[Math.min(index + offset, DARK_BRAND_STEPS.length - 1)]];
     return {
-        ...createDarkTheme(brand),
+        ...base,
         ...states,
         colorBrandForeground1: brand[130],
         colorBrandForeground2: brand[140],
         // WinUI's dark accent fill: light, with black text. Fluent web keeps it
         // dark (brand[70]), which disappears into an UltraBlur wash of the same hue.
-        // The first step that keeps 3:1 there: lighter ones turn a red into salmon.
-        colorBrandBackground: brand[110],
-        colorBrandBackgroundHover: brand[120],
-        colorBrandBackgroundPressed: brand[110],
-        colorBrandBackgroundSelected: brand[110],
+        // Pick the first step keeping 3:1 over UltraBlur, Acrylic chrome, and the
+        // SeekBar track so reds do not turn salmon unnecessarily.
+        colorBrandBackground: step(0),
+        colorBrandBackgroundHover: step(1),
+        colorBrandBackgroundPressed: step(0),
+        colorBrandBackgroundSelected: step(0),
         colorNeutralForegroundOnBrand: "#000000",
-        colorCompoundBrandBackground: brand[110],
-        colorCompoundBrandBackgroundHover: brand[120],
-        colorCompoundBrandBackgroundPressed: brand[110],
+        colorCompoundBrandBackground: step(0),
+        colorCompoundBrandBackgroundHover: step(1),
+        colorCompoundBrandBackgroundPressed: step(0),
         colorNeutralForeground3: "#C5C5C5",
         // Fluent web makes nested surfaces darker, which reads as black holes on
         // UltraBlur. WinUI makes them lighter: its card and subtle fills.

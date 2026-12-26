@@ -11,6 +11,7 @@ import {
 } from "./audioUtils.js";
 import { DAMAGED_FILE_REASON } from "./audio-damage.js";
 import { stripFolderMbidSuffix } from "./folder-auto-import-plan.js";
+import { isReservedLibraryDirectory } from "./library-paths.js";
 import { readFileNames, readFolderIdentity } from "./loose-file-labels.js";
 
 /** Set on a file a scan only registered; the folder import replaces it with its verdict. */
@@ -20,6 +21,53 @@ export const NO_CATALOG_RELEASE_REASON = "No matching release found in catalog";
 export const AUDIO_EXTENSIONS = new Set([".flac", ".m4a", ".mp3", ".aac", ".wav", ".ogg", ".opus", ".aif", ".aiff", ".wma", ".ape", ".mp2"]);
 
 export type UnmappedMetrics = ReturnType<typeof getUnmappedMediaMetrics>;
+
+function directorySegments(value: string): string[] {
+    return value.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1);
+}
+
+/** True when a file sits inside `.discogenius-staging` (or another reserved library directory). */
+export function hasReservedDirectorySegment(
+    filePath: string,
+    rootPath?: string | null,
+    relativePath?: string | null,
+): boolean {
+    if (directorySegments(filePath).some((segment) => segment.toLowerCase().startsWith(".discogenius-"))) {
+        return true;
+    }
+    if (relativePath && directorySegments(relativePath).some(isReservedLibraryDirectory)) {
+        return true;
+    }
+    if (rootPath && (path.isAbsolute(rootPath) || /^[A-Za-z]:[\\/]/.test(rootPath))) {
+        const rel = path.relative(rootPath, filePath);
+        if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+            return directorySegments(rel).some(isReservedLibraryDirectory);
+        }
+    }
+    return false;
+}
+
+/** Delete UnmappedFiles rows whose paths point inside `.discogenius-*` staging directories. */
+export function pruneReservedUnmappedFiles(): number {
+    const rows = db.prepare(`
+        SELECT id, file_path, relative_path, library_root
+        FROM UnmappedFiles
+        WHERE LOWER(file_path) LIKE '%.discogenius-%'
+           OR LOWER(relative_path) LIKE '%.discogenius-%'
+    `).all() as Array<{ id: number; file_path: string; relative_path: string | null; library_root: string }>;
+    const toDelete = rows.filter((row) =>
+        hasReservedDirectorySegment(row.file_path, row.library_root, row.relative_path),
+    );
+    if (toDelete.length === 0) return 0;
+    const remove = db.prepare("DELETE FROM UnmappedFiles WHERE id = ?");
+    return db.transaction(() => {
+        let removed = 0;
+        for (const row of toDelete) {
+            removed += remove.run(row.id).changes;
+        }
+        return removed;
+    })();
+}
 
 /** Add or refresh one row of the Unmapped list. What an earlier look found stays when this one found nothing. */
 export function saveUnmappedFile(file: {
@@ -52,23 +100,23 @@ export function saveUnmappedFile(file: {
             bit_depth = COALESCE(excluded.bit_depth, bit_depth),
             channels = COALESCE(excluded.channels, channels),
             codec = COALESCE(excluded.codec, codec),
-            detected_artist = COALESCE(excluded.detected_artist, detected_artist),
-            detected_album = COALESCE(excluded.detected_album, detected_album),
-            detected_track = COALESCE(excluded.detected_track, detected_track),
-            audio_quality = COALESCE(excluded.audio_quality, audio_quality),
+            detected_artist = COALESCE(NULLIF(TRIM(excluded.detected_artist), ''), NULLIF(TRIM(detected_artist), '')),
+            detected_album = COALESCE(NULLIF(TRIM(excluded.detected_album), ''), NULLIF(TRIM(detected_album), '')),
+            detected_track = COALESCE(NULLIF(TRIM(excluded.detected_track), ''), NULLIF(TRIM(detected_track), '')),
+            audio_quality = COALESCE(NULLIF(TRIM(excluded.audio_quality), ''), NULLIF(TRIM(audio_quality), '')),
             reason = excluded.reason,
             updated_at = CURRENT_TIMESTAMP
     `).run(
         file.path, file.relativePath, file.libraryRoot, path.basename(file.path), path.extname(file.path).slice(1).toLowerCase(), file.stats.size, file.stats.mtimeMs,
         file.metrics.duration, file.metrics.bitrate, file.metrics.sampleRate, file.metrics.bitDepth, file.metrics.channels, file.metrics.codec,
-        file.artist, file.album, file.title, file.metrics.audioQuality, file.reason,
+        file.artist?.trim() || null, file.album?.trim() || null, file.title?.trim() || null, file.metrics.audioQuality, file.reason,
     );
 }
 
 /** The properties of a file: from its headers, and from ffprobe where those say too little. */
 export async function measureUnmappedMedia(filePath: string, format: mm.IFormat | undefined): Promise<UnmappedMetrics> {
     const metrics = getUnmappedMediaMetrics(format);
-    if (!shouldProbeAudioMetrics(filePath, metrics)) return metrics;
+    if (!shouldProbeAudioMetrics(filePath, metrics) && metrics.audioQuality != null) return metrics;
     const merged = mergeProbedAudioMetrics({
         duration: metrics.duration ?? undefined,
         bitrate: metrics.bitrate ?? undefined,
@@ -76,6 +124,7 @@ export async function measureUnmappedMedia(filePath: string, format: mm.IFormat 
         bitDepth: metrics.bitDepth ?? undefined,
         channels: metrics.channels ?? undefined,
         codec: metrics.codec ?? undefined,
+        codecProfile: format?.codecProfile ?? undefined,
     }, await probeAudioStreamMetrics(filePath));
     return getUnmappedMediaMetrics({
         duration: merged.duration,
@@ -88,8 +137,24 @@ export async function measureUnmappedMedia(filePath: string, format: mm.IFormat 
     });
 }
 
-export function isUnreadableAudio(filePath: string, metrics: UnmappedMetrics): boolean {
-    return !metrics.codec && AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+export function unreadableAudioReason(
+    filePath: string,
+    metrics: UnmappedMetrics,
+    fileSize?: number | null,
+): string | null {
+    if (!AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase())) return null;
+    if (fileSize === 0) return "empty file (0 bytes)";
+    if (metrics.duration != null && metrics.duration <= 0) return "zero or invalid duration";
+    if (!metrics.codec) return "unreadable codec";
+    return null;
+}
+
+export function isUnreadableAudio(
+    filePath: string,
+    metrics: UnmappedMetrics,
+    fileSize?: number | null,
+): boolean {
+    return unreadableAudioReason(filePath, metrics, fileSize) !== null;
 }
 
 /** The title in a file name, for a file without a title tag: "08 - Teach Me Tonight". */
@@ -118,6 +183,7 @@ export async function registerUnmappedMedia(file: {
         return Boolean(alreadyOwned.get(exact, exact, exact, exact, exact, exact, exact, exact));
     };
 
+    if (hasReservedDirectorySegment(file.path, file.rootPath)) return false;
     if (owned(file.path)) return false;
     let stats: fs.Stats;
     try {
@@ -127,6 +193,10 @@ export async function registerUnmappedMedia(file: {
     }
 
     const metrics = await measureUnmappedMedia(file.path, file.metadata?.format);
+    const damageReason = unreadableAudioReason(file.path, metrics, stats.size);
+    if (damageReason) {
+        console.warn(`[LibraryScan] Marking unmapped audio damaged (${damageReason}): ${file.path}`);
+    }
     const common = file.metadata?.common;
     const folder = readFolderIdentity(path.dirname(file.path), file.rootPath);
     // Native probes and filesystem reads happen before admission. Check
@@ -143,8 +213,8 @@ export async function registerUnmappedMedia(file: {
             metrics,
             artist: stripFolderMbidSuffix(common?.albumartist || common?.artist || folder.artist),
             album: stripFolderMbidSuffix(common?.album || folder.album),
-            title: common?.title || titleFromFileName(file.path),
-            reason: isUnreadableAudio(file.path, metrics) ? DAMAGED_FILE_REASON : ROOT_REVIEW_REASON,
+            title: common?.title?.trim() || titleFromFileName(file.path),
+            reason: damageReason ? DAMAGED_FILE_REASON : ROOT_REVIEW_REASON,
         });
         return !alreadyReviewed;
     }, "scan:root-review-file");
