@@ -1,14 +1,28 @@
 import { useState } from "react";
-import { Button, Field, Input, Spinner, Text, makeStyles } from "@fluentui/react-components";
+import {
+    Button,
+    Field,
+    Input,
+    MessageBar,
+    MessageBarActions,
+    MessageBarBody,
+    MessageBarTitle,
+    Spinner,
+    Text,
+    makeStyles,
+} from "@fluentui/react-components";
+import { ArrowSync20Regular, DismissRegular } from "@fluentui/react-icons";
+import type { CatalogSourceValue } from "@contracts/config";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLabelWithHelp } from "@/components/settings/SettingsHelpPopover";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
 import { SettingsChoices, SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { useConfigQuery } from "@/hooks/useConfigQuery";
+import { useQueuedAction } from "@/hooks/useQueuedAction";
 import { useUserSettings } from "@/hooks/useUserSettings";
 import { api } from "@/services/api";
-import { CATALOG_SOURCE_OPTIONS } from "@/utils/catalogSource";
+import { CATALOG_SOURCE_OPTIONS, catalogSourceLabel } from "@/utils/catalogSource";
 
 type ConnectionTest = { status: "idle" | "testing" | "ok" | "error"; message?: string };
 
@@ -25,9 +39,18 @@ export function MetadataSourceSettingsSection() {
         save: (updates) => api.updateCatalogConfig(updates),
         errorTitle: "Couldn't change the metadata source",
     });
+    const refresh = useQueuedAction({
+        queued: {
+            title: "Metadata refresh queued",
+            description: "Refreshing monitored artists in the background. Follow it on the Tasks page.",
+        },
+        failed: "Couldn't refresh monitored artists",
+    });
     const [typedHost, setTypedHost] = useState<string | null>(null);
+    const currentSource = catalog.data?.source ?? "servarr";
     const host = typedHost ?? catalog.data?.musicbrainz_host ?? "";
     const [test, setTest] = useState<ConnectionTest>({ status: "idle" });
+    const [switchedSource, setSwitchedSource] = useState<CatalogSourceValue | null>(null);
 
     const testConnection = async () => {
         setTest({ status: "testing" });
@@ -47,14 +70,17 @@ export function MetadataSourceSettingsSection() {
                         <SettingsCard>
                             <SettingsChoices
                                 label="Metadata source"
-                                value={catalog.data?.source ?? "servarr"}
+                                value={currentSource}
                                 options={CATALOG_SOURCE_OPTIONS}
                                 onChange={(source) => {
+                                    if (source === currentSource) return;
                                     setTest({ status: "idle" });
-                                    void catalog.update({ source });
+                                    void catalog.update({ source }).then((saved) => {
+                                        if (saved) setSwitchedSource(source);
+                                    });
                                 }}
                             />
-                            {catalog.data?.source === "musicbrainz" ? (
+                            {currentSource === "musicbrainz" ? (
                                 <SettingsFields>
                                     <Field
                                         label={(
@@ -93,6 +119,40 @@ export function MetadataSourceSettingsSection() {
                                 </SettingsFields>
                             ) : null}
                         </SettingsCard>
+                        {switchedSource ? (
+                            <MessageBar intent="info" layout="multiline" data-testid="catalog-mode-switch-notice">
+                                <MessageBarBody>
+                                    <MessageBarTitle>Switched to {catalogSourceLabel(switchedSource)}</MessageBarTitle>
+                                    Existing library data and manual choices are kept.
+                                    {switchedSource === "musicbrainz" && test.status !== "ok"
+                                        ? " Verify the host above before refreshing."
+                                        : ""}
+                                </MessageBarBody>
+                                <MessageBarActions
+                                    containerAction={(
+                                        <Button
+                                            appearance="transparent"
+                                            size="small"
+                                            icon={<DismissRegular />}
+                                            aria-label="Dismiss"
+                                            onClick={() => setSwitchedSource(null)}
+                                        />
+                                    )}
+                                >
+                                    <Button
+                                        appearance="primary"
+                                        size="small"
+                                        icon={refresh.running ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
+                                        disabledFocusable={refresh.running}
+                                        onClick={() => void refresh.run(() => api.checkMonitoringNow()).then((queued) => {
+                                            if (queued) setSwitchedSource(null);
+                                        })}
+                                    >
+                                        Refresh monitored artists now
+                                    </Button>
+                                </MessageBarActions>
+                            </MessageBar>
+                        ) : null}
                         <SettingsCard>
                             <SettingsToggle
                                 title="ListenBrainz"

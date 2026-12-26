@@ -39,6 +39,9 @@ const DELUXE_EDITION_ID = 16914;
 const getAlbumPage = vi.fn();
 const getAlbumLibraryAvailability = vi.fn();
 const getAlbumEditionTracks = vi.fn();
+const getArtistActivity = vi.fn();
+const scanArtist = vi.fn();
+const curateArtist = vi.fn();
 
 vi.mock("@/services/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/api")>()),
@@ -46,7 +49,9 @@ vi.mock("@/services/api", async (importOriginal) => ({
     getAlbumPage: (...args: unknown[]) => getAlbumPage(...args),
     getAlbumLibraryAvailability: (...args: unknown[]) => getAlbumLibraryAvailability(...args),
     getAlbumEditionTracks: (...args: unknown[]) => getAlbumEditionTracks(...args),
-    getArtistActivity: () => Promise.resolve(null),
+    getArtistActivity: (...args: unknown[]) => getArtistActivity(...args),
+    scanArtist: (...args: unknown[]) => scanArtist(...args),
+    curateArtist: (...args: unknown[]) => curateArtist(...args),
     createGlobalEventStream: () => ({ close() {} }),
   },
 }));
@@ -307,6 +312,9 @@ describe("AlbumPage multi-edition navigation", () => {
     getAlbumPage.mockReset().mockResolvedValue(albumPageFixture());
     getAlbumLibraryAvailability.mockReset().mockResolvedValue(availabilityFixture());
     getAlbumEditionTracks.mockReset().mockResolvedValue(DELUXE_TRACKS);
+    getArtistActivity.mockReset().mockResolvedValue(null);
+    scanArtist.mockReset().mockResolvedValue({ success: true, queued: true, message: "Refresh & scan queued" });
+    curateArtist.mockReset().mockResolvedValue({ success: true, queued: true, message: "Queued curation" });
   });
 
   afterEach(() => {
@@ -471,5 +479,79 @@ describe("AlbumPage multi-edition navigation", () => {
     expect(notice?.textContent).toContain("Frank (Standard)");
     expect(notice?.textContent).toContain("obsolete track trk-1 is still referenced by TrackFiles");
     expect(notice?.textContent).toContain("01-December-2026");
+    expect(notice?.textContent).toContain("Manual choices and existing files are kept");
+  });
+
+  it("wires Retry refresh and Re-evaluate plan actions on the deferred-refresh notice", async () => {
+    getAlbumPage.mockResolvedValue({
+      ...albumPageFixture(),
+      deferredRefreshes: [{
+        editionId: STANDARD_EDITION_ID,
+        editionMbid: "ed-std",
+        editionTitle: "Frank (Standard)",
+        reason: "Catalog track conflict in edition ed-std",
+        deferredAt: "2026-12-01 10:00:00",
+      }],
+    });
+
+    ({ root, container } = renderAlbumPage());
+    await waitFor(
+      () => Boolean(container!.querySelector('[data-testid="deferred-refresh-notice"]')),
+      "deferred refresh notice to render",
+    );
+
+    const notice = container!.querySelector('[data-testid="deferred-refresh-notice"]')!;
+    const buttons = [...notice.querySelectorAll("button")];
+    const retryButton = buttons.find((button) => button.textContent?.trim() === "Retry refresh");
+    const replanButton = buttons.find((button) => button.textContent?.trim() === "Re-evaluate plan");
+    const reviewButton = buttons.find((button) => button.textContent?.trim() === "Review editions");
+
+    expect(retryButton).toBeTruthy();
+    expect(replanButton).toBeTruthy();
+    expect(reviewButton).toBeUndefined();
+
+    await act(async () => {
+      retryButton!.click();
+    });
+    await waitFor(() => scanArtist.mock.calls.length === 1, "scanArtist to be called");
+    expect(scanArtist).toHaveBeenCalledWith("artist-1", { forceUpdate: true });
+    expect(curateArtist).not.toHaveBeenCalled();
+
+    await act(async () => {
+      replanButton!.click();
+    });
+    await waitFor(() => curateArtist.mock.calls.length === 1, "curateArtist to be called");
+    expect(curateArtist).toHaveBeenCalledWith("artist-1");
+  });
+
+  it("disables Retry refresh while artist scanning is already active", async () => {
+    getArtistActivity.mockResolvedValue({ scanning: true, curating: false });
+    getAlbumPage.mockResolvedValue({
+      ...albumPageFixture(),
+      deferredRefreshes: [{
+        editionId: STANDARD_EDITION_ID,
+        editionMbid: "ed-std",
+        editionTitle: "Frank (Standard)",
+        reason: "Catalog track conflict in edition ed-std",
+        deferredAt: "2026-12-01 10:00:00",
+      }],
+    });
+
+    ({ root, container } = renderAlbumPage());
+    await waitFor(
+      () => Boolean(container!.querySelector('[data-testid="deferred-refresh-notice"]')),
+      "deferred refresh notice to render",
+    );
+
+    const notice = container!.querySelector('[data-testid="deferred-refresh-notice"]')!;
+    const buttons = [...notice.querySelectorAll("button")];
+    const retryButton = buttons.find((button) => button.textContent?.trim() === "Retry refresh")!;
+    const replanButton = buttons.find((button) => button.textContent?.trim() === "Re-evaluate plan")!;
+
+    await waitFor(
+      () => retryButton.getAttribute("aria-disabled") === "true",
+      "Retry refresh to reflect active scan",
+    );
+    expect(replanButton.getAttribute("aria-disabled")).not.toBe("true");
   });
 });
