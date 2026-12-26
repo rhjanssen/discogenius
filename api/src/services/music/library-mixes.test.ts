@@ -117,3 +117,46 @@ test("listLibraryMixes handles invalid genres JSON and short-circuits artwork lo
     db.prepare("UPDATE ArtistMetadata SET images = NULL WHERE name LIKE 'Artist %'").run();
   }
 });
+
+test("weekly mix gives 50 distinct artists a first song before any gets a second when slice 1 has artists without top tracks", () => {
+  const library = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").pluck().get();
+  const createdMbids: string[] = [];
+  const totalNew = 45;
+  for (let i = 1; i <= totalNew; i += 1) {
+    const artistNum = ARTISTS + i;
+    const artistMbid = uuid(9, artistNum);
+    createdMbids.push(artistMbid);
+    seedCanonicalAlbum(db, {
+      artistMbid,
+      artistName: `Extra Artist ${artistNum}`,
+      releaseGroupMbid: uuid(1, artistNum),
+      releaseMbid: uuid(2, artistNum),
+      title: `Extra Album ${artistNum}`,
+      tracks: [
+        { trackMbid: uuid(3, artistNum, 0), recordingMbid: uuid(4, artistNum, 0), title: `Extra Hit ${artistNum}`, position: 1 },
+        { trackMbid: uuid(3, artistNum, 1), recordingMbid: uuid(4, artistNum, 1), title: `Extra B ${artistNum}`, position: 2 },
+      ],
+    });
+    db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) SELECT ?, id, 'all' FROM ArtistMetadata WHERE mbid = ?")
+      .run(library, artistMbid);
+    db.prepare(`
+      INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, track_id, recording_id, library_id, library_root, library_slot,
+        file_path, relative_path, filename, extension, file_type, file_class)
+      SELECT album.artist_metadata_id, album.id, edition.id, track.id, track.recording_id, ?, ?, 'stereo', ? || track.title || '.flac', 'x', 'x', 'flac', 'track', 'audio'
+      FROM Tracks track JOIN AlbumEditions edition ON edition.id = track.album_edition_id JOIN Albums album ON album.id = edition.release_group_id
+      WHERE album.artist_mbid = ?
+    `).run(library, root, `${root}/`, artistMbid);
+    // Leave 4 artists without ArtistTopTracks so batch 1 (50 artists) yields only 46 qualifying artists.
+    if (i <= 4) continue;
+    db.prepare(`
+      INSERT INTO ArtistTopTracks (artist_metadata_id, track_id, recording_id, rank)
+      SELECT album.artist_metadata_id, track.id, track.recording_id, track.position
+      FROM Tracks track JOIN AlbumEditions edition ON edition.id = track.album_edition_id JOIN Albums album ON album.id = edition.release_group_id
+      WHERE album.artist_mbid = ?
+    `).run(artistMbid);
+  }
+  const songs = readLibraryMix("weekly", MONDAY)!;
+  // ARTISTS (9) + totalNew (45) - 4 without top tracks = 50 qualifying artists across two batches.
+  assert.equal(songs.length, 50);
+  assert.equal(new Set(songs.map(({ artistName }) => artistName)).size, 50);
+});

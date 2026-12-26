@@ -154,7 +154,8 @@ export function readLibraryMix(listId: string, now = Date.now()): MixTrack[] | n
   };
 
   // One song of every artist before anyone gets a second one; fetch in
-  // MIX_SIZE batches so the common case runs a single SQL query.
+  // MIX_SIZE batches until we have MIX_SIZE qualifying artists or exhaust them
+  // (still a single SQL query when the first slice all have qualifying tracks).
   const waiting: Array<{ songs: MixTrack[] }> = [];
   let cursor = 0;
   const loadNextBatch = () => {
@@ -166,13 +167,10 @@ export function readLibraryMix(listId: string, now = Date.now()): MixTrack[] | n
       if (songs?.length) waiting.push({ songs });
     }
   };
-  loadNextBatch();
-  while (chosen.size < MIX_SIZE) {
-    if (waiting.length === 0) {
-      if (cursor >= ordered.length) break;
-      loadNextBatch();
-      if (waiting.length === 0) continue;
-    }
+  while (waiting.length < MIX_SIZE && cursor < ordered.length) {
+    loadNextBatch();
+  }
+  while (waiting.length > 0 && chosen.size < MIX_SIZE) {
     for (let i = 0; i < waiting.length && chosen.size < MIX_SIZE; i += 1) {
       const song = waiting[i].songs.shift();
       if (song) chosen.set(song.recordingId, song);
@@ -180,7 +178,6 @@ export function readLibraryMix(listId: string, now = Date.now()): MixTrack[] | n
     for (let i = waiting.length - 1; i >= 0; i -= 1) {
       if (waiting[i].songs.length === 0) waiting.splice(i, 1);
     }
-    if (waiting.length === 0 && cursor < ordered.length) loadNextBatch();
   }
   return [...chosen.values()];
 }
