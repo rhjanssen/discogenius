@@ -69,6 +69,7 @@ export function migrateTrackFileByteFacts(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_track_files_flac_level8_pending ON TrackFiles(id) WHERE ${FLAC_LEVEL8_PENDING_SQL};
     CREATE INDEX IF NOT EXISTS idx_track_files_lyrics_state ON TrackFiles(lyrics_state, id) WHERE file_type = 'track';
     CREATE INDEX IF NOT EXISTS idx_track_files_lossless_source ON TrackFiles(id) WHERE ${LOSSLESS_SOURCE_PENDING_SQL};
+    CREATE INDEX IF NOT EXISTS idx_track_files_damaged ON TrackFiles(id) WHERE damage_reason IS NOT NULL;
   `);
 }
 

@@ -134,6 +134,8 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "The partial indexes on waiting downloads: counted without their rows, and listed in order until a full page." },
   { path: "artist list", table: "LibraryArtists", sql: /FROM LibraryArtists membership/,
     why: "Library artist list drives from LibraryArtists (not ArtistMetadata) via covering index." },
+  { path: "system status", table: "TrackFiles", sql: /FROM TrackFiles INDEXED BY idx_track_files_damaged WHERE damage_reason IS NOT NULL/,
+    why: "idx_track_files_damaged is a partial covering index holding only damaged files." },
 ];
 
 /** Refresh writes the catalogue it fetched; the stub stands in for the network fetch only. */

@@ -1164,7 +1164,7 @@ export function collectHealthDiagnosticsSnapshot(
     }),
     safeCheck("files.damaged", "Damaged library files", () => {
       const row = db.prepare(
-        "SELECT COUNT(*) AS count FROM TrackFiles WHERE damage_reason IS NOT NULL",
+        "SELECT COUNT(*) AS count FROM TrackFiles INDEXED BY idx_track_files_damaged WHERE damage_reason IS NOT NULL",
       ).get() as { count: number };
       const count = Number(row?.count) || 0;
       const upgradeEnabled = getConfigSection("quality").upgrade_existing_files === true;
