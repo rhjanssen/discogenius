@@ -1,9 +1,9 @@
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite } from "../../database.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { getConfigSection } from "../config/config.js";
 import { readListenerCounts } from "./listenbrainz.js";
 
-const ROWS_PER_WRITE = 100;
+const ROWS_PER_WRITE = 25;
 const FOLLOWED = "SELECT artist_metadata_id FROM LibraryArtists WHERE policy <> 'none'";
 const ARTIST = "SELECT id FROM ArtistMetadata WHERE mbid = @artistMbid";
 const LISTS = {
@@ -36,10 +36,11 @@ export async function refreshListenerCounts(artistMbid: string | null = null): P
       `);
       const update = db.prepare(`UPDATE ${table} SET popularity = @listeners WHERE id = @id`);
       for await (const counts of readListenerCounts(kind, mbids)) {
-        const rows = changed.all(JSON.stringify(counts));
-        for (let start = 0; start < rows.length; start += ROWS_PER_WRITE) {
-          const chunk = rows.slice(start, start + ROWS_PER_WRITE);
-          await withSqliteWriteGate(() => db.transaction(() => chunk.forEach((row) => update.run(row)))(), "listener-counts");
+        const rows = changed.all(JSON.stringify(counts)) as Array<{ id: number; listeners: number | null }>;
+        if (rows.length > 0) {
+          await runGatedChunkedWrite(rows, (row) => {
+            update.run(row);
+          }, ROWS_PER_WRITE, "listener-counts");
         }
       }
     }

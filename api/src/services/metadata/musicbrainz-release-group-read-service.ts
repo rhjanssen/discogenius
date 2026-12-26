@@ -6,7 +6,7 @@ import type {
     CurationOutcomeContract,
     RejectedOfferContract,
 } from "../../contracts/catalog.js";
-import type { AlbumPageContract } from "../../contracts/pages.js";
+import type { AlbumPageContract, DeferredEditionRefreshContract } from "../../contracts/pages.js";
 import type { AlbumTrackContract, AlbumVersionContract } from "../../contracts/media.js";
 import {
     albumCoverLocalUrl,
@@ -733,6 +733,30 @@ function loadCurationOutcomes(releaseGroupMbid: string): CurationOutcomeContract
         covered: row.covered == null ? null : Number(row.covered),
         total: row.total == null ? null : Number(row.total),
         updatedAt: String(row.updated_at),
+    }));
+}
+
+function loadDeferredEditionRefreshes(releaseGroupMbid: string): DeferredEditionRefreshContract[] {
+    const rows = db.prepare(`
+      SELECT id, mbid, title, refresh_deferred_reason, refresh_deferred_at
+      FROM AlbumEditions
+      WHERE release_group_mbid = ?
+        AND refresh_deferred_reason IS NOT NULL
+      ORDER BY refresh_deferred_at ASC, id ASC
+    `).all(releaseGroupMbid) as Array<{
+        id: number;
+        mbid: string;
+        title: string;
+        refresh_deferred_reason: string;
+        refresh_deferred_at: string | null;
+    }>;
+
+    return rows.map((row) => ({
+        editionId: Number(row.id),
+        editionMbid: String(row.mbid),
+        editionTitle: String(row.title),
+        reason: String(row.refresh_deferred_reason),
+        deferredAt: String(row.refresh_deferred_at ?? ""),
     }));
 }
 
@@ -1467,6 +1491,7 @@ export class MusicBrainzReleaseGroupReadService {
             artistCoverImageUrl: album.album_artists?.[0]?.cover_image_url || localArtistArtworkUrl(releaseGroup.artist_mbid, releaseGroup.artist_cover_image_url),
             trackListTabs: navInfo.tabs,
             initialTrackListEditionId: initialRelease ? Number(initialRelease.id) : undefined,
+            deferredRefreshes: loadDeferredEditionRefreshes(releaseGroupMbid),
         };
     }
 

@@ -23,6 +23,14 @@ export interface TrackListTabContract {
   default: boolean;
 }
 
+export interface DeferredEditionRefreshContract {
+  editionId: number;
+  editionMbid: string;
+  editionTitle: string;
+  reason: string;
+  deferredAt: string;
+}
+
 export interface AlbumPageContract {
   album: AlbumContract;
   tracks: AlbumTrackContract[];
@@ -33,6 +41,18 @@ export interface AlbumPageContract {
   artistCoverImageUrl: string | null;
   trackListTabs?: TrackListTabContract[];
   initialTrackListEditionId?: number;
+  deferredRefreshes?: DeferredEditionRefreshContract[];
+}
+
+export function parseDeferredEditionRefreshContract(value: unknown): DeferredEditionRefreshContract {
+  const record = expectRecord(value, "Deferred edition refresh");
+  return {
+    editionId: Number(record.editionId),
+    editionMbid: String(record.editionMbid || ""),
+    editionTitle: String(record.editionTitle || ""),
+    reason: String(record.reason || ""),
+    deferredAt: String(record.deferredAt || ""),
+  };
 }
 
 export function parseTrackListTabContract(value: unknown): TrackListTabContract {
@@ -65,5 +85,8 @@ export function parseAlbumPageContract(value: unknown): AlbumPageContract {
       ? undefined
       : (Array.isArray(record.trackListTabs) ? record.trackListTabs.map(parseTrackListTabContract) : []),
     initialTrackListEditionId: record.initialTrackListEditionId != null ? Number(record.initialTrackListEditionId) : undefined,
+    deferredRefreshes: record.deferredRefreshes === undefined
+      ? undefined
+      : (Array.isArray(record.deferredRefreshes) ? record.deferredRefreshes.map(parseDeferredEditionRefreshContract) : []),
   };
 }

@@ -660,7 +660,7 @@ export class ServarrMetadataService {
     // Serialize SQLite commits across concurrent RefreshArtist workers so
     // catalog fetches can overlap (local-MB) without write-lock storms.
     // Network artwork resolution stays outside the gate.
-    const { insertRg, albums } = await withSqliteWriteGate(() => {
+    await withSqliteWriteGate(() => {
       db.prepare(`
         INSERT INTO ArtistMetadata (
           mbid, name, sort_name, disambiguation, type, overview, status,
@@ -697,13 +697,103 @@ export class ServarrMetadataService {
         JSON.stringify(raw.oldids ?? raw.oldIds ?? []),
       );
       if (existing?.name === artist.id) MusicBrainzArtistCreditService.nameArtistCredits(artist.id);
+    }, "servarr:artist-metadata");
 
+    // Prepare and diff all summary album rows outside the write gate so
+    // unchanged albums acquire zero writer locks and cold HDD SELECTs never
+    // stall concurrent writers.
+    const preparedAlbums = (artist.Albums || [])
+      .filter((album) => album.Id)
+      .map((album) => {
+        const rawAlbum = album as Record<string, any>;
+        return {
+          mbid: album.Id,
+          title: album.Title,
+          primaryType: album.Type || null,
+          secondaryTypesJson: JSON.stringify(album.SecondaryTypes || []),
+          releaseDate: album.ReleaseDate || null,
+          disambiguation: album.Disambiguation || null,
+          imagesJson: JSON.stringify(mapServarrMetadataImages(album.images || album.Images)),
+          ratingsJson: JSON.stringify(rawAlbum.Rating ?? rawAlbum.rating ?? null),
+          oldForeignIdsJson: JSON.stringify(rawAlbum.OldIds ?? rawAlbum.oldids ?? []),
+        };
+      });
+
+    const albumMbids = preparedAlbums.map((album) => album.mbid);
+    const storedAlbums = new Map<string, {
+      mbid: string;
+      artist_metadata_id: number | null;
+      title: string;
+      primary_type: string | null;
+      secondary_types: string | null;
+      first_release_date: string | null;
+      disambiguation: string | null;
+      ratings: string | null;
+      old_foreign_ids: string | null;
+    }>();
+    const storedPrimaryScopes = new Set<string>();
+    const albumsWithCredits = new Set<string>();
+    if (albumMbids.length > 0) {
+      const mbidJson = jsonList(albumMbids);
+      const albumRows = db.prepare(`
+        SELECT mbid, artist_metadata_id, title, primary_type, secondary_types,
+               first_release_date, disambiguation, ratings, old_foreign_ids
+        FROM Albums WHERE mbid IN ${SQL_JSON_LIST}
+      `).all(mbidJson) as Array<{
+        mbid: string;
+        artist_metadata_id: number | null;
+        title: string;
+        primary_type: string | null;
+        secondary_types: string | null;
+        first_release_date: string | null;
+        disambiguation: string | null;
+        ratings: string | null;
+        old_foreign_ids: string | null;
+      }>;
+      for (const row of albumRows) storedAlbums.set(row.mbid, row);
+
+      for (const mbid of db.prepare(`
+        SELECT release_group_mbid FROM ArtistReleaseGroups
+        WHERE artist_mbid = ? AND relationship = 'primary'
+          AND artist_metadata_id IS NOT NULL AND release_group_id IS NOT NULL
+          AND release_group_mbid IN ${SQL_JSON_LIST}
+      `).pluck().all(artist.id, mbidJson) as string[]) {
+        storedPrimaryScopes.add(mbid);
+      }
+
+      for (const mbid of db.prepare(`
+        SELECT DISTINCT album.mbid
+        FROM Albums album
+        JOIN ReleaseGroupArtistCredits credit ON credit.release_group_id = album.id
+        WHERE album.mbid IN ${SQL_JSON_LIST}
+      `).pluck().all(mbidJson) as string[]) {
+        albumsWithCredits.add(mbid);
+      }
+    }
+
+    const albumsToWrite = preparedAlbums.flatMap((album) => {
+      const stored = storedAlbums.get(album.mbid);
+      const needsAlbumWrite = !stored
+        || stored.artist_metadata_id == null
+        || stored.title !== album.title
+        || (stored.primary_type ?? null) !== album.primaryType
+        || (stored.secondary_types ?? null) !== album.secondaryTypesJson
+        || (stored.first_release_date ?? null) !== album.releaseDate
+        || (stored.disambiguation ?? null) !== album.disambiguation
+        || (stored.ratings ?? null) !== album.ratingsJson
+        || (stored.old_foreign_ids ?? null) !== album.oldForeignIdsJson;
+      const needsScopeWrite = !storedPrimaryScopes.has(album.mbid);
+      const needsCreditWrite = !albumsWithCredits.has(album.mbid);
+      if (!needsAlbumWrite && !needsScopeWrite && !needsCreditWrite) return [];
+      return [{ ...album, needsAlbumWrite, needsScopeWrite, needsCreditWrite }];
+    });
+
+    if (albumsToWrite.length > 0) {
       // The artist payload carries only summary album entries (no images, links,
       // genres, or full release detail). On conflict, update only the shallow
       // scalar fields it actually has and NEVER overwrite the detail-sourced
       // columns (images, links, genres, overview, content_hash) — those are
       // owned by syncReleaseGroup when it fetches the full release-group detail.
-      // (This replaces the old read-existing-blob-then-merge dance.)
       const insertRg = db.prepare(`
         INSERT INTO Albums (mbid, artist_mbid, title, primary_type, secondary_types, first_release_date, disambiguation, images, ratings, old_foreign_ids, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -717,32 +807,33 @@ export class ServarrMetadataService {
           old_foreign_ids = excluded.old_foreign_ids,
           updated_at = CURRENT_TIMESTAMP
       `);
+      const scopeWriter = MusicBrainzArtistCreditService.preparePrimaryScopeWriter();
 
-      return { insertRg, albums: (artist.Albums || []).filter((album) => album.Id) };
-    }, "servarr:artist-metadata");
-
-    // Chunk the per-album upserts, taking the gate per chunk: a large artist
-    // (hundreds of release groups) would otherwise hold BOTH the SQLite write
-    // lock and the process-global gate for its entire catalog — measured at 63s
-    // with four workers queued behind it.
-    await runGatedChunkedWrite(albums, (album) => {
-        const rawAlbum = album as Record<string, any>;
-        const albumImages = mapServarrMetadataImages(album.images || album.Images);
-
-        insertRg.run(
-          album.Id,
-          artist.id,
-          album.Title,
-          album.Type || null,
-          JSON.stringify(album.SecondaryTypes || []),
-          album.ReleaseDate || null,
-          album.Disambiguation || null,
-          JSON.stringify(albumImages),
-          JSON.stringify(rawAlbum.Rating ?? rawAlbum.rating ?? null),
-          JSON.stringify(rawAlbum.OldIds ?? rawAlbum.oldids ?? []),
-        );
-        MusicBrainzArtistCreditService.ensurePrimaryScope(album.Id, artist.id, artist.artistname);
-    }, 50, "servarr:artist-albums");
+      // Chunk in 25-row transactions (also bounded by CHUNK_TIME_LIMIT_MS) and
+      // yield between chunks so concurrent refresh workers interleave.
+      await runGatedChunkedWrite(albumsToWrite, (album) => {
+        if (album.needsAlbumWrite) {
+          insertRg.run(
+            album.mbid,
+            artist.id,
+            album.title,
+            album.primaryType,
+            album.secondaryTypesJson,
+            album.releaseDate,
+            album.disambiguation,
+            album.imagesJson,
+            album.ratingsJson,
+            album.oldForeignIdsJson,
+          );
+        }
+        if (album.needsScopeWrite) {
+          scopeWriter.writeScope(album.mbid, artist.id);
+        }
+        if (album.needsCreditWrite) {
+          scopeWriter.writePrimaryCredits(album.mbid, artist.id, artist.artistname);
+        }
+      }, 25, "servarr:artist-albums");
+    }
 
     // Match Lidarr's refresh invariant: mark the parent current only after its
     // children have been processed successfully. If an album batch throws, the
@@ -1301,12 +1392,36 @@ export class ServarrMetadataService {
           `).pluck().all(jsonList(releaseIds)) as string[])
         : new Set<string>();
 
+      const deferredEditionMbids = releaseIds.length > 0
+        ? (db.prepare(`
+            SELECT mbid FROM AlbumEditions
+            WHERE mbid IN ${SQL_JSON_LIST}
+              AND (refresh_deferred_reason IS NOT NULL OR refresh_deferred_at IS NOT NULL)
+          `).pluck().all(jsonList(releaseIds)) as string[])
+        : [];
+      const markEditionsDeferred = db.prepare(`
+        UPDATE AlbumEditions
+        SET refresh_deferred_reason = ?, refresh_deferred_at = COALESCE(refresh_deferred_at, CURRENT_TIMESTAMP)
+        WHERE mbid IN ${SQL_JSON_LIST}
+      `);
+      const clearEditionsDeferred = db.prepare(`
+        UPDATE AlbumEditions
+        SET refresh_deferred_reason = NULL, refresh_deferred_at = NULL
+        WHERE mbid IN ${SQL_JSON_LIST}
+      `);
+
       const needsAtomicEditionWrite = redirectsNeeded
         || editionsNeedingReconcile.size > 0
         || editionsNeedingPositionPrep.size > 0
         || releasesWithRecordingChange.size > 0;
       const hasFollowUpWork = mismatchedFileReleases.size > 0 || mismatchedMatchReleases.size > 0;
       if (!needsAtomicEditionWrite && recordingsToWrite.length === 0 && tracksToWrite.length === 0 && !hasFollowUpWork) {
+        if (deferredEditionMbids.length > 0) {
+          await withSqliteWriteGate(
+            () => clearEditionsDeferred.run(jsonList(deferredEditionMbids)),
+            "servarr:edition-deferred",
+          );
+        }
         continue;
       }
 
@@ -1324,6 +1439,12 @@ export class ServarrMetadataService {
               if (mismatchedMatchReleases.has(releaseId)) followMatchRecordings.run(releaseId);
             })();
           }, "servarr:edition-tracks");
+        }
+        if (deferredEditionMbids.length > 0) {
+          await withSqliteWriteGate(
+            () => clearEditionsDeferred.run(jsonList(deferredEditionMbids)),
+            "servarr:edition-deferred",
+          );
         }
         continue;
       }
@@ -1358,13 +1479,23 @@ export class ServarrMetadataService {
               if (followFiles) followTrackRecordings(db, "track.release_mbid", release.Id);
               if (followMatches) followMatchRecordings.run(release.Id);
             }
+            if (deferredEditionMbids.length > 0) {
+              clearEditionsDeferred.run(jsonList(deferredEditionMbids));
+            }
           })();
         }, "servarr:edition-tracks");
       } catch (error) {
         if (!isDeferredEditionWrite(error)) throw error;
         preservedIdentityConflict = true;
+        const reason = error instanceof Error ? error.message : String(error);
         const editionIds = editions.map(release => release.Id).join(",");
-        console.warn(`[Catalog] Left ${releaseGroupMbid} editions ${editionIds} unchanged: ${error instanceof Error ? error.message : error}`);
+        console.warn(`[Catalog] Left ${releaseGroupMbid} editions ${editionIds} unchanged: ${reason}`);
+        if (releaseIds.length > 0) {
+          await withSqliteWriteGate(
+            () => markEditionsDeferred.run(reason, jsonList(releaseIds)),
+            "servarr:edition-deferred",
+          );
+        }
       }
     }
     await this.writeArtistCredits(releaseGroupMbid, detail, releases);

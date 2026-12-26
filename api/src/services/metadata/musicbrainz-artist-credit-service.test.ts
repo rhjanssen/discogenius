@@ -388,3 +388,48 @@ test("resolveTrackArtistCredits prefers TrackArtistCredits, then RecordingArtist
   const map = MusicBrainzArtistCreditService.getTrackArtistCreditsMap(manyIds);
   assert.equal(map.get(soloWithStaleJson.trackId)?.[0]?.artistMbid, "res-owner-mbid");
 });
+
+test("credited-release-groups chunks writes into 25-item batches and skips lock when unchanged", async () => {
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const originalGetActive = catalogProviderRegistry.getActive;
+  const owner = "bbbbbbbb-0000-4000-8000-000000000001";
+  const guest = "bbbbbbbb-0000-4000-8000-000000000002";
+  const catalogue = Array.from({ length: 60 }, (_, index) => ({
+    id: `chunk-credit-rg-${index}`,
+    title: `Chunk Album ${index}`,
+    primaryType: "Album",
+    secondaryTypes: [],
+    artistCredits: [
+      { artistId: owner, name: "Chunk Owner", artistName: "Chunk Owner", joinPhrase: " & " },
+      { artistId: guest, name: "Chunk Guest", artistName: "Chunk Guest", joinPhrase: "" },
+    ],
+  }));
+  catalogProviderRegistry.getActive = () => ({
+    id: "test-catalog",
+    getCreditedReleaseGroupsForArtist: async () => catalogue,
+  }) as any;
+
+  try {
+    captureSqliteWriteLockLabels(true);
+    takeSqliteWriteLockLabels();
+    await creditServiceModule.MusicBrainzArtistCreditService.syncCreditedReleaseGroupsForArtist(guest);
+    const firstLabels = takeSqliteWriteLockLabels();
+    assert.ok(
+      firstLabels.filter((label) => label === "credited-release-groups").length >= 3,
+      `expected >= 3 credited-release-groups chunks (1 artist + 3 album chunks), got: ${firstLabels.length}`,
+    );
+
+    takeSqliteWriteLockLabels();
+    await creditServiceModule.MusicBrainzArtistCreditService.syncCreditedReleaseGroupsForArtist(guest);
+    const secondLabels = takeSqliteWriteLockLabels();
+    assert.equal(
+      secondLabels.filter((label) => label === "credited-release-groups").length,
+      0,
+      `expected zero credited-release-groups locks when unchanged, got: ${secondLabels.join(", ")}`,
+    );
+  } finally {
+    captureSqliteWriteLockLabels(false);
+    catalogProviderRegistry.getActive = originalGetActive;
+  }
+});
