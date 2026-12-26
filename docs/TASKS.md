@@ -7,12 +7,8 @@ Status: pending | in progress | decided | revisit
 
 ## Matching and catalogue
 
-- An edition that a refresh leaves alone (a file, download or waiting request holds a track that MusicBrainz removed)
-  is only named in the log. Persist and surface a deferred-refresh notice on the album page if it lasts.
 - Video MediaCover cache folder `Videos/{oldRecordingId}` after a recording merge. DB identity is re-keyed; on-disk
   proxies stay as orphans until a restart-safe folder rename exists. Do not delete them to finish a merge.
-- pending: verify `COALESCE(canonical, provider)` leaks remaining outside audio/video tag builders (read services,
-  organizer). Tag builders (`audio-tag-service.ts`, `video-tag-service.ts`) were swept on `fix/after-2.49.0`.
 
 ## Manual validation (needs Robert)
 
@@ -31,7 +27,7 @@ Status: pending | in progress | decided | revisit
   "Repair" from the notification.
 - pending: the artist background for Plex. It is said to read `artist-background.jpg`; not confirmed, so not written.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
-- pending: refresh the artist in Plex after a new music video (ADR-6 in `PRODUCT_VISION.md`). Needs a real server.
+- pending: live-verify Plex artist refresh after a new music video (ADR-6 in `PRODUCT_VISION.md`) on a real server.
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.
@@ -59,9 +55,7 @@ Status: pending | in progress | decided | revisit
 - decided: catalog browsing retains only 250/500 proxies. Selected full-quality
   artwork is fetched or migrated into a tracked library sidecar. Finish legacy
   source/link migration and validate source switching across all roles and embeds.
-- pending: expose cache usage by originals, proxies, database and backups, and
-  define retention for unimported artwork. Do not treat archival library covers
-  as disposable cache files.
+- pending: define retention for unimported artwork cache (storage breakdown by originals, proxies, database, and backups shipped in 2.51.0). Do not treat archival library covers as disposable cache files.
 
 ## Live library readiness and conflict review
 
@@ -75,9 +69,6 @@ Status: pending | in progress | decided | revisit
 - pending: after the artwork release, run an idempotent tag/artwork verification
   and update only mismatches. Keep Plex presentation acceptance separate from
   command completion and from folder naming.
-- pending: make Check Upgrades clearly mean media quality acquisition. Scan
-  Folders reconciles disk inventory and sidecars; it does not rewrite all tags
-  or replace audio with a higher-quality provider download.
 
 ## Managed-library cleanup
 
@@ -96,10 +87,12 @@ Not 2.12.0. After the model is stable, replace the public history with a clean i
 The measured ownership problems and remaining acceptance gates are in
 `RUNTIME_FOUNDATION_REVIEW.md`. Complete these before the 3.0 history prune:
 
-- pending: atomic replacement for embedded metadata writes and journal coverage
-  for new sidecar copies; test process crashes separately from power loss.
-- pending: bounded MoveArtist and new-artist discovery; split very large artist
-  reconciliation further if measured import waiting time requires it.
+- pending: journal coverage for new sidecar copies (atomic temp+fsync+rename for
+  embedded metadata, artwork, and sidecar writes shipped in 2.51.0); test
+  process crashes separately from power loss.
+- pending: bounded new-artist discovery (`MoveArtist` chunked/async path shipped
+  in 2.51.0); split very large artist reconciliation further if measured import
+  waiting time requires it.
 - pending: separate provider-edition matching preparation from persistence and
   move first-read ranking initialization into queued work.
 - pending: representative mixed acquisition/import/retag/scan observation across

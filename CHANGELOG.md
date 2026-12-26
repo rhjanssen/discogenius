@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.51.0] - 2026-12-26
+
+### Added
+
+- Configurable backup retention (`GET/POST /api/v1/config/backup`, Settings on Backups page) with safer defaults (`retention_count = 3`, `retention_days = 30`), protecting the newest and any restore-queued backup while cleaning stale `.db.partial{,-journal,-wal,-shm}` files.
+- Non-blocking `GET /api/v1/system/status/storage` breakdown (database + WAL/SHM, backups + partials, and `media-cover` originals vs 250/500px proxies; archival library covers stay separate) rendered in Fluent UI v9 on System > Status.
+- Deferred edition refreshes now persist `refresh_deferred_reason` and `refresh_deferred_at` on `AlbumEditions` (cleared automatically once the edition refreshes normally) and surface a concise warning `MessageBar` on the album page without deleting files or substituting providers.
+- Music video imports now queue a batched Plex artist refresh (matching MusicBrainz ID first, then exact case-insensitive title with no conflicting MBID) via the existing 30s media-server debounce timer, even when videos live outside Plex music roots.
+- Health issue `files.damaged` on System > Status links directly to `/settings/monitoring`.
+
+### Changed
+
+- `MoveArtist` now runs asynchronously with `fs.promises`, batched `readLibraryFileStat` checks, bounded 25-row write-gated transactions with event-loop yields, and reverse-order chunk rollback on failure.
+- Reduced live-measured SQLite write-lock holds on `listener-counts` (chunked via `runGatedChunkedWrite`), `servarr:artist-albums`, and `credited-release-groups` (diffed outside the write gate with hoisted SQL writers and 25-row chunks).
+- Clarified UI copy across Library, Tasks, Monitoring, Artist, Activity, and bulk maintenance dialogs so **Check Upgrades** clearly means acquiring higher-quality media from providers while **Scan Folders** reconciles disk inventory and sidecars (without rewriting tags or downloading upgrades).
+- Tightened Fluent UI v9 responsive layout, empty/loading/error states, and narrow-screen wrapping on Tasks and Backups pages while preserving existing material tokens.
+- Consolidated remaining duplicate `parseJsonObject` helpers in `download-wait-queue`, `organizer`, `media-cover-service`, and `refresh-artist-support` onto `api/src/utils/json.ts`.
+
+### Fixed
+
+- Hardened embedded tag, artwork, HLS artwork, NFO, lyric sidecar, playlist, and artwork-followup writes with crash-safe atomic temp + `fsync` + `rename` + directory `fsync`, full-write short-write checks, mode preservation, `COPYFILE_EXCL` on TagLib working copies, and cleanup on error; wrapped `carryMediaTags` FLAC writes in `rewriteMediaCopy` and deleted duplicate `writeFileInPlace` / `durableWrite` helpers.
+- Fixed `copyAndCheck()` backup worker race where the audit posted before the worker closed the target file and exited.
+- Closed remaining canonical-vs-provider fallback leaks outside tag builders (`library-scan-metadata-match`, `library-files`, `library-bulk-actions`, `manual-import-service`, `library-metadata-backfill`, `organizer`) and ensured local `TrackFiles.quality` precedes provider capability on top tracks while preserving gated `provider_catalog` video fallbacks.
+- `capPathComponent` now preserves trailing spatial suffixes (`[Dolby Atmos]`, `[360 Reality Audio]`, `[Spatial]`) alongside MusicBrainz IDs, and inline `-video.mp4` paths stay within 255 UTF-8 bytes without losing the `-video` suffix.
+
 ## [2.50.0] - 2026-12-26
 
 ### Added
