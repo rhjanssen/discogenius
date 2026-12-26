@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.52.0] - 2026-12-26
+
+### Fixed
+
+- Eliminated full table scans on `MetadataFiles`, `LyricFiles`, and `ExtraFiles` during `metadata-backfill:file` and `import:file-record` by adding partial `WHERE ... IS NOT NULL` lookup indexes (`ensureExtraFileLookupIndexes`).
+- Added a `WHEN` guard to `trg_trackfiles_canonical_fks_ai` and `trg_trackfiles_canonical_fks_au` so populated `TrackFiles` rows skip redundant follow-up `UPDATE`s (existing databases upgrade automatically).
+- Removed synchronous `fs.*` calls and redundant sidecar rewrites inside `import:file-record`, wrapped `import:file-record` and `metadata-backfill:file` in single transactions, pre-warmed `warmCaseSensitivityCache` before `import:media-commit`, and replaced `fs.statSync` + ungated `UPDATE TrackFiles` in video-thumbnail backfill and upgrade conform with async `readLibraryFileStat` inside `withSqliteWriteGate`.
+- Skipped redundant initial `command:heartbeat` DB lease renewal when `claimForExecution` just stamped a fresh lease (keeping IPC heartbeats immediate).
+- Eliminated slow read-worker `Tracks WHERE mbid IN (json_each)` lookups by passing preloaded track rows and integer `album_edition_id` lookups (`idx_tracks_edition_recording`).
+- Replaced `SCAN DownloadQueue` payload reads in upgrade counts and `nextMissingRank` with partial index `idx_download_queue_upgrades`, and removed per-batch `json_each CROSS JOIN Recordings` queries in `refreshListenerCounts` via in-memory diffing.
+
 ## [2.51.0] - 2026-12-26
 
 ### Added

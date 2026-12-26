@@ -25,18 +25,27 @@ export async function refreshListenerCounts(artistMbid: string | null = null): P
   const lists = artistMbid ? [LISTS.artists, LISTS.albums, LISTS.songs] : [LISTS.artists, LISTS.albums];
   try {
     for (const { kind, key, table, scope } of lists) {
-      const mbids = (db.prepare(`SELECT mbid FROM ${table} WHERE ${scope(artistMbid ? ARTIST : FOLLOWED)}`)
-        .pluck().all({ artistMbid }) as string[]).filter(isMusicBrainzMbid);
-      // Found outside the write lock: on a cold disk that reads a page per row.
-      const changed = db.prepare(`
-        SELECT entry.id, answer.value ->> 'total_user_count' AS listeners
-        FROM json_each(?) answer
-        CROSS JOIN ${table} entry ON entry.mbid = answer.value ->> '${key}'
-        WHERE entry.popularity IS NOT (answer.value ->> 'total_user_count')
-      `);
-      const update = db.prepare(`UPDATE ${table} SET popularity = @listeners WHERE id = @id`);
+      const currentByMbid = new Map<string, { id: number; popularity: number | null }>();
+      const mbids: string[] = [];
+      for (const row of db.prepare(`SELECT id, mbid, popularity FROM ${table} WHERE ${scope(artistMbid ? ARTIST : FOLLOWED)}`)
+        .all({ artistMbid }) as Array<{ id: number; mbid: string; popularity: number | null }>) {
+        if (!isMusicBrainzMbid(row.mbid)) continue;
+        currentByMbid.set(row.mbid, { id: row.id, popularity: row.popularity });
+        mbids.push(row.mbid);
+      }
+      const update = db.prepare(`UPDATE ${table} SET popularity = @listeners WHERE id = @id AND popularity IS NOT @listeners`);
       for await (const counts of readListenerCounts(kind, mbids)) {
-        const rows = changed.all(JSON.stringify(counts)) as Array<{ id: number; listeners: number | null }>;
+        const rows: Array<{ id: number; listeners: number | null }> = [];
+        for (const entry of counts) {
+          const entryMbid = entry[key];
+          const current = entryMbid ? currentByMbid.get(entryMbid) : undefined;
+          if (!current) continue;
+          const listeners = entry.total_user_count ?? null;
+          if (current.popularity !== listeners) {
+            rows.push({ id: current.id, listeners });
+            current.popularity = listeners;
+          }
+        }
         if (rows.length > 0) {
           await runGatedChunkedWrite(rows, (row) => {
             update.run(row);

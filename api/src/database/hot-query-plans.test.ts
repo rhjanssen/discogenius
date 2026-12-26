@@ -444,3 +444,32 @@ test("library stats materializes audio libraries once and aggregates monitored_t
   assert.equal(audioLibraryMaterializations, 1);
   assert.equal(monitoredTrackScans, 1);
 });
+
+test("DownloadQueue upgrade count and missing-rank placement use idx_download_queue_upgrades without scanning payloads", async () => {
+  const { UpgraderService } = await import("../services/mediafiles/upgrader.js");
+  db.exec("DELETE FROM DownloadQueue");
+  const insert = db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order, command_id, payload)
+    VALUES (?, 'album', 'DownloadAlbum', 'tidal', 't', ?, ?, ?)
+  `);
+  insert.run("u-wait", 10, null, JSON.stringify({ reason: "upgrade" }));
+  insert.run("u-claimed", 20, 999, JSON.stringify({ reason: "upgrade" }));
+  insert.run("m-wait", 30, null, JSON.stringify({ reason: "missing" }));
+  insert.run("m-other", 40, null, JSON.stringify({ reason: "other" }));
+  insert.run("m-empty", 50, null, "{}");
+
+  const statements = await captureStatements(() => {
+    assert.deepEqual(UpgraderService.pendingDownloadCounts(), { upgrades: 2, missing: 3 });
+  });
+  const countSql = [...statements].find((sql) => /AS upgrades/.test(sql));
+  assert.ok(countSql);
+  const countPlan = explain(countSql).join("\n");
+  assert.match(countPlan, /USING INDEX idx_download_queue_upgrades/);
+  assert.match(countPlan, /USING COVERING INDEX/);
+  assert.doesNotMatch(countPlan, /\bSCAN DownloadQueue\b(?! USING)/);
+
+  const rankPlan = explain(
+    "SELECT MIN(queue_order) AS queue_order FROM DownloadQueue WHERE command_id IS NULL AND json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade'",
+  ).join("\n");
+  assert.match(rankPlan, /SEARCH DownloadQueue USING INDEX idx_download_queue_upgrades \(command_id=\?\)/);
+});

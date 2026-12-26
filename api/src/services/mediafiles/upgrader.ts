@@ -497,9 +497,8 @@ export class UpgraderService {
     static pendingDownloadCounts(): { upgrades: number; missing: number } {
         const row = db.prepare(`
             SELECT
-              COALESCE(SUM(CASE WHEN json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade' THEN 1 ELSE 0 END), 0) AS upgrades,
-              COUNT(*) AS total
-            FROM DownloadQueue
+              (SELECT COUNT(*) FROM DownloadQueue WHERE json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade') AS upgrades,
+              (SELECT COUNT(*) FROM DownloadQueue) AS total
         `).get() as { upgrades: number; total: number };
         return { upgrades: Number(row.upgrades), missing: Number(row.total) - Number(row.upgrades) };
     }

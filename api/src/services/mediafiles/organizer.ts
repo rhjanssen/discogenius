@@ -17,7 +17,7 @@ import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmpt
 import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
 import { measureReplayGain, replayGainBackfillEnabled } from "./replaygain-backfill.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
-import { isCaseInsensitivePath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
+import { isCaseInsensitivePath, renameToCanonicalCase, sameDirectoryEntry, warmCaseSensitivityCache } from "./path-utils.js";
 import { getDefaultStreamingSource, getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { MoveArtistService } from "./move-artist-service.js";
@@ -841,6 +841,7 @@ export class OrganizerService {
     albumIdForFile = params.releaseGroupMbid || row.release_group_mbid || null;
 
     const fileStat = await readLibraryFileStat(dest);
+    await warmCaseSensitivityCache([organizedVideoRoot, dest]);
     await withSqliteWriteGate(() => db.transaction(() => {
       // Refresh ONLY the provider VIDEO offer's own facts (never canonical ids,
       // never INSERT OR REPLACE). Match authority belongs to the matcher: the
@@ -1141,12 +1142,14 @@ export class OrganizerService {
       if (!embedded) {
         console.warn(`[Organizer] Failed to embed video thumbnail for ${params.providerId}`);
       } else if (params.libraryFileId != null) {
-        const stat = fs.statSync(params.mediaPath);
-        await withSqliteWriteGate(() => db.prepare(`
-          UPDATE TrackFiles
-          SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `).run(stat.size, stat.mtime.toISOString(), params.libraryFileId), "import:sidecar-facts");
+        const stat = await readLibraryFileStat(params.mediaPath);
+        if (stat) {
+          await withSqliteWriteGate(() => db.prepare(`
+            UPDATE TrackFiles
+            SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(stat.size, stat.modifiedAt, params.libraryFileId), "import:sidecar-facts");
+        }
       }
     }
 
@@ -1927,10 +1930,20 @@ export class OrganizerService {
 
     return { stagedCoverPath, replayGainByPath, tagResults };
   }
-  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat">): Promise<number> {
+  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat" | "preloadedCoverLinks" | "existingPaths">): Promise<number> {
     return withAlbumFolder(path.dirname(params.filePath), this.importDiskMeta(), async () => {
-      const fileStat = await readLibraryFileStat(params.filePath);
-      return withSqliteWriteGate(() => this.persistLibraryFile({ ...params, fileStat }), "import:file-record");
+      const existingId = LibraryFilesService.findUnchangedTrackedAssetId(params);
+      if (
+        existingId != null
+        && !db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path = ? LIMIT 1").get(params.filePath)
+      ) {
+        return existingId;
+      }
+      const prepared = await LibraryFilesService.prepareTrackedAssetWrite(params);
+      return withSqliteWriteGate(
+        () => db.transaction(() => this.persistLibraryFile({ ...params, ...prepared }))(),
+        "import:file-record",
+      );
     });
   }
 
@@ -1968,6 +1981,8 @@ export class OrganizerService {
     canonicalTrackMbid?: string | null;
     canonicalRecordingMbid?: string | null;
     fileStat: LibraryFileStat | null;
+    preloadedCoverLinks?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["preloadedCoverLinks"];
+    existingPaths?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["existingPaths"];
     fileHash?: string | null;
     managedTagFingerprint?: string | null;
     replaygainTrackGain?: number | null;
@@ -2658,6 +2673,7 @@ export class OrganizerService {
         // This reduces ~5-6 auto-commits per track to 1 committed batch.
         const mediaIdStr = trackRow?.id ? String(trackRow.id) : trackId;
         const fileStat = await readLibraryFileStat(destFile);
+        await warmCaseSensitivityCache([targetRoot, destFile]);
         await withSqliteWriteGate(() => db.transaction(() => {
           const libraryFileId = this.persistLibraryFile({
             artistId,
@@ -3387,6 +3403,7 @@ export class OrganizerService {
       );
       // Batch all per-track DB writes in a single transaction.
       const fileStat = await readLibraryFileStat(dest);
+      await warmCaseSensitivityCache([targetRoot, dest]);
       await withSqliteWriteGate(() => db.transaction(() => {
         const libraryFileId = this.persistLibraryFile({
           artistId,
@@ -3905,6 +3922,7 @@ export class OrganizerService {
 
       // Batch all per-video DB writes in a single transaction.
       const fileStat = await readLibraryFileStat(dest);
+      await warmCaseSensitivityCache([organizedVideoRoot, dest]);
       await withSqliteWriteGate(() => db.transaction(() => {
         libraryFileId = this.persistLibraryFile({
           artistId,

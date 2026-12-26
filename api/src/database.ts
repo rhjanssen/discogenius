@@ -14,6 +14,7 @@ import {
   createCatalogSchema,
 } from "./database/schema/catalog.js";
 import {
+  ensureExtraFileLookupIndexes,
   ensureTrackFileForeignKeyTriggers,
   createMetadataIdentitySchema,
   createExtraFileSchema,
@@ -611,8 +612,6 @@ function ensureLibraryLookupIndexes(): void {
       ON ArtistTopTracks(recording_id);
     CREATE INDEX IF NOT EXISTS idx_artist_top_tracks_track
       ON ArtistTopTracks(track_id);
-    CREATE INDEX IF NOT EXISTS idx_lyric_files_canonical_track
-      ON LyricFiles(canonical_track_mbid);
     CREATE INDEX IF NOT EXISTS idx_library_videos_inline_track_fk
       ON LibraryVideos(inline_track_id);
     CREATE INDEX IF NOT EXISTS idx_provider_items_checked_artists
@@ -638,6 +637,9 @@ function ensureLibraryLookupIndexes(): void {
       ON DownloadQueue(edition_id, library_id);
     CREATE INDEX IF NOT EXISTS idx_download_queue_unclaimed_provider
       ON DownloadQueue(LOWER(COALESCE(provider, ''))) WHERE command_id IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_queue_upgrades
+      ON DownloadQueue(command_id, queue_order)
+      WHERE json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade';
     CREATE INDEX IF NOT EXISTS idx_commands_download_history
       ON commands(REPLACE(SUBSTR(COALESCE(completed_at, updated_at, started_at, created_at), 1, 19), 'T', ' ') DESC, id DESC)
       WHERE name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')
@@ -665,6 +667,7 @@ function ensureLibraryLookupIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_artwork_mutation_journal_recovery_error
       ON ArtworkMutationJournal(id) WHERE recovery_error IS NOT NULL;
   `);
+  ensureExtraFileLookupIndexes(db);
   ensureLibraryFileCounters(db);
 }
 

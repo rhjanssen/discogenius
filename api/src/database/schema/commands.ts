@@ -186,6 +186,10 @@ export function createDownloadQueueSchema(
   db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_held
     ON DownloadQueue(json_extract(payload, '$.authHold.provider'), json_extract(payload, '$.authHold.message'))
     WHERE command_id IS NULL AND json_valid(payload) AND json_extract(payload, '$.authHold.provider') IS NOT NULL`);
+  // Keep upgrade counts and missing-rank placement off the payload overflow pages.
+  db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_upgrades
+    ON DownloadQueue(command_id, queue_order)
+    WHERE json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade'`);
   db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_album_order ON DownloadQueue(album_id, queue_order, id)`);
   db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_artist_id ON DownloadQueue(artist_id)`);
   db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_provider_id ON DownloadQueue(provider_id)`);

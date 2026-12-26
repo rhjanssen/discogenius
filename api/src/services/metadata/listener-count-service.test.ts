@@ -107,3 +107,30 @@ test("listener-counts writes in bounded 25-row chunks and skips unchanged rows",
     `expected zero writes when counts are unchanged, got: ${unchangedLabels.join(", ")}`,
   );
 });
+
+test("listener-counts diffs counts in memory without a json_each CROSS JOIN lookup", async () => {
+  const Database = (await import("better-sqlite3")).default;
+  const prepared: string[] = [];
+  const originalPrepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: typeof db, source: string) {
+    prepared.push(source);
+    return originalPrepare.call(this, source);
+  } as typeof originalPrepare;
+  try {
+    answer = (path) => path === "/1/popularity/artist"
+      ? [{ artist_mbid: KNOWN, total_user_count: 460 }]
+      : path === "/1/popularity/recording"
+        ? [
+          { recording_mbid: SONG, total_user_count: 0 },
+          { recording_mbid: SONG, total_user_count: 77 },
+        ]
+        : [];
+    await refreshListenerCounts(KNOWN);
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+  }
+  assert.equal(prepared.some((sql) => /json_each/i.test(sql)), false, `unexpected json_each SQL: ${prepared.join("\n")}`);
+  assert.equal(prepared.some((sql) => /CROSS JOIN/i.test(sql)), false, `unexpected CROSS JOIN SQL: ${prepared.join("\n")}`);
+  assert.equal(songPopularity(SONG), 77);
+  assert.equal(songPopularity(OTHER_SONG), 55);
+});
