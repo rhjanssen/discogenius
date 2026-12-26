@@ -1590,7 +1590,7 @@ export class ServarrMetadataService {
     const editionIdByMbid = new Map<string, number>();
     if (editionMbidSet.size > 0) {
       const rows = db.prepare(`SELECT id, mbid FROM AlbumEditions WHERE mbid IN ${SQL_JSON_LIST}`)
-        .all(jsonList([...editionMbidSet])) as Array<{ id: number; mbid: string }>;
+        .all(jsonList(Array.from(editionMbidSet))) as Array<{ id: number; mbid: string }>;
       for (const row of rows) editionIdByMbid.set(row.mbid, row.id);
     }
     if (editionsNeedingTrackLoad.size > 0) {
