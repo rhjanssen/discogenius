@@ -33,6 +33,11 @@ const useStyles = makeStyles({
 });
 
 const count = (value: number, noun: string) => `${value.toLocaleString()} ${noun}${value === 1 ? "" : "s"}`;
+const retentionText = (days: number, subject: string) => (
+    days > 0
+        ? `${subject} stay in the recycle folder for ${count(days, "day")}.`
+        : `${subject} are permanently deleted at once and can't be brought back.`
+);
 
 /** What "Remove unmonitored files" deletes, before it does. With `onTurnOn` it also asks to switch that on. */
 export function UnmonitoredFilesDialog({ open, keepDays, onClose, onTurnOn }: {
@@ -64,10 +69,8 @@ export function UnmonitoredFilesDialog({ open, keepDays, onClose, onTurnOn }: {
                                 <Text>
                                     {data.files === 0
                                         ? "Nothing would be removed now."
-                                        : `${count(data.files, "file")} in ${count(data.folderCount, "folder")} would be removed with their covers and lyrics, ${formatFileSize(data.bytes)} in total. ${keepDays > 0
-                                            ? `They stay in the recycle folder for ${count(keepDays, "day")}.`
-                                            : "They are deleted at once and can't be brought back."}`}
-                                    {data.files === 0 && onTurnOn ? ` Files removed later stay in the recycle folder for ${count(keepDays, "day")}.` : null}
+                                        : `${count(data.files, "file")} in ${count(data.folderCount, "folder")} would be removed with their covers and lyrics, ${formatFileSize(data.bytes)} in total. ${retentionText(keepDays, "They")}`}
+                                    {data.files === 0 && onTurnOn ? ` ${retentionText(keepDays, "Files removed later")}` : null}
                                     {data.movedFiles > 0 ? ` ${count(data.movedFiles, "file")} would move to an album that misses that song.` : null}
                                 </Text>
                                 {data.folders.length > 0 ? (

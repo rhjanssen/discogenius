@@ -149,6 +149,7 @@ const MONITORING_UPDATE_KEYS = [
   "monitorNewArtists",
   "removeUnmonitoredFiles",
   "recycleBinDays",
+  "recycleBinPath",
   "removeStrayFiles",
 ] as const satisfies readonly (keyof MonitoringConfigContract)[];
 
@@ -295,5 +296,13 @@ export function parseMonitoringConfigUpdate(
   value: unknown,
   current: MonitoringConfigContract,
 ): Partial<MonitoringConfigContract> {
-  return parsePartialUpdate(value, current, MONITORING_UPDATE_KEYS, parseMonitoringConfigContract, "Monitoring config update");
+  const updates = parsePartialUpdate(value, current, MONITORING_UPDATE_KEYS, parseMonitoringConfigContract, "Monitoring config update");
+  if (updates.recycleBinPath !== undefined) {
+    const trimmed = updates.recycleBinPath.trim();
+    if (trimmed && !path.isAbsolute(trimmed)) {
+      throw new RequestValidationError("recycleBinPath must be an absolute path");
+    }
+    updates.recycleBinPath = trimmed;
+  }
+  return updates;
 }

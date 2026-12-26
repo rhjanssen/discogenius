@@ -13,6 +13,7 @@ export interface MonitoringConfig extends MonitoringProgress {
     monitor_new_artists: boolean;
     remove_unmonitored_files: boolean;
     recycle_bin_days: number;
+    recycle_bin_path: string;
     remove_stray_files: boolean;
 }
 

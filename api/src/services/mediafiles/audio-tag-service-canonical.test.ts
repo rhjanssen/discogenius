@@ -611,3 +611,99 @@ for (const extension of ["flac", "m4a", "mp3"]) {
     }
   });
 }
+
+test("scrub_audio_tags generically removes unmanaged container brand and tool tags on flac while keeping canonical tags, lyrics, ReplayGain, and cover", {
+  skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+}, async () => {
+  const metadataConfig = configModule.getConfigSection("metadata");
+  const removals = audioTagServiceModule.AudioTagService.buildManagedTagRemovals(metadataConfig)
+    .flatMap((tag) => [tag.ffmpegKey, ...(tag.aliases || [])].map((key) => key.toUpperCase()));
+  assert.equal(removals.includes("MAJOR_BRAND"), false);
+  assert.equal(removals.includes("MINOR_VERSION"), false);
+  assert.equal(removals.includes("COMPATIBLE_BRANDS"), false);
+
+  const row = dbModule.db.prepare("SELECT id, provider_item_id FROM TrackFiles WHERE canonical_recording_mbid = ?")
+    .get("recording-mbid-1") as { id: number; provider_item_id: number | null };
+  const mediaPath = path.join(tempDir, "scrub-foreign-tags.flac");
+  const coverPath = path.join(tempDir, "media-cover", "AlbumEditions", "release-mbid-1", "cover.jpg");
+  const sidecarPath = path.join(tempDir, "scrub-foreign-tags.lrc");
+  const generated = spawnSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440",
+    "-t", "0.1", "-c:a", "flac", mediaPath,
+  ], { windowsHide: true, encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+  fs.mkdirSync(path.dirname(coverPath), { recursive: true });
+  const generatedCover = spawnSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64",
+    "-frames:v", "1", coverPath,
+  ], { windowsHide: true, encoding: "utf8" });
+  assert.equal(generatedCover.status, 0, generatedCover.stderr);
+  fs.writeFileSync(sidecarPath, "[00:00.00] Keep these lyrics");
+
+  const providerTrack = dbModule.db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, replay_gain, peak)
+    VALUES ('tidal', 'track', 'scrub-rg-track', 'Canonical Song', -6.5, 0.95)
+    RETURNING id
+  `).get() as { id: number };
+  dbModule.db.prepare(`
+    UPDATE TrackFiles
+    SET file_path = ?, relative_path = ?, extension = 'flac', provider_item_id = ?,
+        provider = 'tidal', provider_id = 'scrub-rg-track', managed_tag_fingerprint = NULL
+    WHERE id = ?
+  `).run(mediaPath, path.basename(mediaPath), providerTrack.id, row.id);
+
+  const { writeMediaTagsWithTagLib } = await import("./media-tag-io.js");
+  assert.equal((await writeMediaTagsWithTagLib(mediaPath, {
+    MAJOR_BRAND: "M4A ",
+    MINOR_VERSION: "0",
+    COMPATIBLE_BRANDS: "M4A mp42isom",
+    ARBITRARY_TOOL_TAG: "SomeRipper v1.0",
+  })).success, true);
+
+  configModule.updateConfig("metadata", {
+    ...metadataConfig,
+    write_audio_tags_policy: "all_files",
+    embed_replaygain: true,
+    scrub_audio_tags: false,
+  });
+  configModule.updateConfig("quality", {
+    ...configModule.getConfigSection("quality"),
+    embed_cover: true,
+    embed_lyrics: true,
+  });
+
+  const { parseFile } = await import("music-metadata");
+  const foreignKeys = ["MAJOR_BRAND", "MINOR_VERSION", "COMPATIBLE_BRANDS", "ARBITRARY_TOOL_TAG"];
+  const nativeKeys = async () => new Set(
+    Object.values((await parseFile(mediaPath)).native).flat().map((tag) => tag.id.toUpperCase()),
+  );
+
+  // With scrub off, unmanaged foreign tags remain intact.
+  await audioTagServiceModule.AudioTagService.apply([row.id]);
+  const keptBefore = await nativeKeys();
+  for (const key of foreignKeys) assert.equal(keptBefore.has(key), true, `${key} should remain when scrub is off`);
+
+  // With scrub on, all foreign tags are detected generically and removed.
+  configModule.updateConfig("metadata", {
+    ...configModule.getConfigSection("metadata"),
+    scrub_audio_tags: true,
+  });
+  const preview = await audioTagServiceModule.AudioTagService.preview({ artistId: "artist-mbid-1" });
+  const unmanagedChange = preview.find((item) => item.id === row.id)?.changes.find((change) => change.field === "Unmanaged tags");
+  assert.ok(unmanagedChange, "preview must report Unmanaged tags");
+  for (const key of foreignKeys) assert.match(String(unmanagedChange.oldValue || ""), new RegExp(key, "i"));
+
+  assert.deepEqual(await audioTagServiceModule.AudioTagService.apply([row.id]), {
+    retagged: 1, skipped: 0, missing: 0, errors: [],
+  });
+  const parsedAfter = await parseFile(mediaPath);
+  const afterKeys = new Set(Object.values(parsedAfter.native).flat().map((tag) => tag.id.toUpperCase()));
+  for (const key of foreignKeys) assert.equal(afterKeys.has(key), false, `${key} should be scrubbed`);
+  assert.equal(parsedAfter.common.title, "Canonical Song");
+  assert.equal(parsedAfter.common.musicbrainz_recordingid, "recording-mbid-1");
+  assert.equal(afterKeys.has("LYRICS"), true);
+  assert.equal(afterKeys.has("REPLAYGAIN_TRACK_GAIN"), true);
+  assert.equal(afterKeys.has("REPLAYGAIN_TRACK_PEAK"), true);
+  assert.equal((await compareEmbeddedAudioCover(mediaPath, coverPath)).matches, true);
+  assert.equal((await audioTagServiceModule.AudioTagService.preview({ artistId: "artist-mbid-1" })).length, 0);
+});

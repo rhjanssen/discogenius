@@ -530,3 +530,39 @@ test("polled health reuses one snapshot for ten seconds, then collects a fresh o
   assert.notEqual(refreshed, first);
   assert.ok(Date.parse(refreshed.checkedAt) > Date.parse(first.checkedAt));
 });
+
+test("damaged TrackFiles emit one files.damaged warning without making health unhealthy", async () => {
+  const { getConfigSection, updateConfig } = await import("../config/config.js");
+  healthModule.recordDatabaseIntegrity({ quickCheck: ["ok"], foreignKeyViolationCount: 0, foreignKeySample: [] }, 1);
+  const prevUpgrade = getConfigSection("quality").upgrade_existing_files;
+  const insert = dbModule.db.prepare(`
+    INSERT INTO TrackFiles (
+      library_slot, file_path, relative_path, library_root, filename, extension, file_type, damage_reason
+    ) VALUES ('stereo', ?, ?, '/music', ?, 'flac', 'track', ?)
+  `);
+  try {
+    assert.equal(healthModule.collectHealthDiagnosticsSnapshot().issues.some((item) => item.scope === "files.damaged"), false);
+
+    updateConfig("quality", { upgrade_existing_files: false });
+    insert.run("/music/damaged-1.flac", "damaged-1.flac", "damaged-1.flac", "ffmpeg alac decode failed");
+    const single = healthModule.collectHealthDiagnosticsSnapshot();
+    const singleIssue = single.issues.filter((item) => item.scope === "files.damaged");
+    assert.equal(singleIssue.length, 1);
+    assert.equal(singleIssue[0].status, "warning");
+    assert.equal(singleIssue[0].details?.count, 1);
+    assert.match(singleIssue[0].message, /One library file is damaged.*Turn on Upgrade existing files/i);
+    assert.notEqual(single.status, "unhealthy");
+
+    updateConfig("quality", { upgrade_existing_files: true });
+    insert.run("/music/damaged-2.flac", "damaged-2.flac", "damaged-2.flac", "invalid audio frame");
+    const plural = healthModule.collectHealthDiagnosticsSnapshot();
+    const pluralIssue = plural.issues.filter((item) => item.scope === "files.damaged");
+    assert.equal(pluralIssue.length, 1);
+    assert.equal(pluralIssue[0].status, "warning");
+    assert.equal(pluralIssue[0].details?.count, 2);
+    assert.match(pluralIssue[0].message, /2 library files are damaged.*Check upgrades will replace them/i);
+  } finally {
+    updateConfig("quality", { upgrade_existing_files: prevUpgrade });
+    dbModule.db.prepare("DELETE FROM TrackFiles WHERE file_path IN ('/music/damaged-1.flac', '/music/damaged-2.flac')").run();
+  }
+});

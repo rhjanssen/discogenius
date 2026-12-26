@@ -2688,3 +2688,39 @@ test("checkUpgrades replaces a file that holds other music, whatever its quality
     assert.deepEqual(listDownloadJobs().map((job) => job.ref_id), item.replaced ? ["real-album"] : [], item.name);
   }
 });
+
+test("checkUpgrades replaces damaged files when upgrade_existing_files is on and skips local downconversion", async () => {
+  const artist = seedArtistAndRelease();
+  const plan = seedPlanForEdition({
+    provider: "tidal", providerReleaseId: "damaged-album", providerTrackId: "damaged-track",
+    albumEditionMbid: "release-1", trackMbid: "track-1", libraryId: 1,
+  });
+  insertTrackFile({
+    canonical_release_mbid: "release-1", canonical_track_mbid: "track-1", canonical_recording_mbid: "recording-1",
+    track_id: plan.trackId, quality: "HIRES_LOSSLESS", codec: "FLAC", bit_depth: 24, sample_rate: 96000,
+    provider: "tidal", provider_entity_type: "track", provider_id: "damaged-track",
+    file_path: path.join(tempDir, "nonexistent-damaged.flac"), relative_path: "nonexistent-damaged.flac", filename: "nonexistent-damaged.flac",
+  });
+  db.prepare("UPDATE TrackFiles SET provider_item_id = ?, damage_reason = ?").run(plan.providerTrackItemId, "ffmpeg alac decode failed");
+
+  await withQualityConfig({ audio_quality: "high" }, async () => {
+    const off = await UpgraderService.checkUpgrades(false, String(artist.id));
+    assert.deepEqual(off.details, [], "no replacement or downconvert when upgrade_existing_files is off");
+    assert.deepEqual(listDownloadJobs(), []);
+
+    const on = await UpgraderService.checkUpgrades(true, String(artist.id));
+    assert.equal(on.albums, 1);
+    assert.equal(on.tracks, 1);
+    assert.equal(on.details[0]?.action, "upgrade");
+    assert.match(on.details[0]?.reason || "", /^Damaged file: ffmpeg alac decode failed/);
+    assert.deepEqual(listDownloadJobs().map((job) => job.ref_id), ["damaged-album"]);
+  });
+
+  // Guard #123: a damaged stereo file is not replaced by a spatial-only offer.
+  resetActiveSchemaRows(db, ["DownloadQueue", "commands"]);
+  db.prepare("UPDATE ProviderItemAudioVariants SET quality_class = 'spatial', spatial_format = 'atmos', provider_quality_label = 'DOLBY_ATMOS' WHERE provider_item_id = ?")
+    .run(plan.providerTrackItemId);
+  const spatialOnly = await UpgraderService.checkUpgrades(true, String(artist.id));
+  assert.deepEqual(spatialOnly.details, []);
+  assert.deepEqual(listDownloadJobs(), []);
+});

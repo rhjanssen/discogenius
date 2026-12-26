@@ -189,6 +189,22 @@ test("config update parsers reject unsupported keys and invalid values", () => {
     }), RequestValidationError);
   }
 
+  const baseMonitoring = {
+    enabled: true,
+    monitorNewArtists: true,
+    removeUnmonitoredFiles: true,
+    recycleBinDays: 14,
+    recycleBinPath: "",
+    removeStrayFiles: false,
+  };
+  assert.deepEqual(parseMonitoringConfigUpdate({ recycleBinPath: "  /trash/discogenius  " }, baseMonitoring), {
+    recycleBinPath: "/trash/discogenius",
+  });
+  assert.deepEqual(parseMonitoringConfigUpdate({ recycleBinPath: "   " }, baseMonitoring), {
+    recycleBinPath: "",
+  });
+  assert.throws(() => parseMonitoringConfigUpdate({ recycleBinPath: "relative/bin" }, baseMonitoring), RequestValidationError);
+
   const synced = parseMetadataConfigUpdate({
     write_audio_tags_policy: "sync",
   }, {
