@@ -99,7 +99,7 @@ describe("CommandList retry eligibility", () => {
 
   it("shows the progress of a running task and why another one waits", () => {
     mockInFlightItems = [
-      { id: 1, type: "RetagArtist", name: "Retag artist", description: "Retag", status: "started", progress: 40, startTime: 1 },
+      { id: 1, type: "RetagArtist", name: "Retag artist", description: "Retag", status: "started", progress: 40, startTime: 1, statusMessage: "Writing tags for Bastille" },
       { id: 2, type: "MoveArtist", name: "Move artist", description: "Move", status: "queued", progress: 0, startTime: 1, statusMessage: 'Waiting: "Retag artist" is running' },
     ];
     container = document.createElement("div");
@@ -108,10 +108,31 @@ describe("CommandList retry eligibility", () => {
     act(() => {
       root!.render(<FluentProvider theme={webLightTheme}><MemoryRouter><CommandList /></MemoryRouter></FluentProvider>);
     });
-    expect(container.querySelector('section[aria-label="Running"] [role="progressbar"][aria-valuenow]')?.getAttribute("aria-valuenow")).toBe("0.4");
+    const running = container.querySelector('section[aria-label="Running"]');
+    expect(running?.querySelector('[role="progressbar"][aria-valuenow]')?.getAttribute("aria-valuenow")).toBe("0.4");
+    expect(running?.textContent).toContain("40%");
+    expect(running?.textContent).toContain("Writing tags for Bastille");
     const waiting = container.querySelector('section[aria-label="Waiting"]');
     expect(waiting?.textContent).toContain('Waiting: "Retag artist" is running');
+    expect(waiting?.textContent).not.toContain("%");
     expect(waiting?.querySelector('[aria-valuenow]')).toBeNull();
+  });
+
+  it("shows an indeterminate progress bar without a fake 0% while a running task has no total yet", () => {
+    mockInFlightItems = [
+      { id: 1, type: "RefreshArtist", name: "Refresh artist", description: "Bastille", status: "started", progress: 0, startTime: 1 },
+    ];
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(<FluentProvider theme={webLightTheme}><MemoryRouter><CommandList /></MemoryRouter></FluentProvider>);
+    });
+    const running = container.querySelector('section[aria-label="Running"]');
+    const bar = running?.querySelector('[role="progressbar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.hasAttribute("aria-valuenow")).toBe(false);
+    expect(running?.textContent).not.toContain("0%");
   });
 
   it("shows Retry for failed DownloadAlbum even when >100 in-flight commands exist, and hides Retry for DownloadMissing", () => {

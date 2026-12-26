@@ -3,7 +3,6 @@ import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import pLimit from "p-limit";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
-import { CONFIRMED_UNAVAILABLE_PREFIX } from "../download/offer-availability.js";
 import { CommandTrigger } from "../commands/command-trigger.js";
 import { getConfigSection } from "../config/config.js";
 import {
@@ -47,7 +46,18 @@ import {
     type ProviderArtworkCandidate,
 } from "../metadata/media-cover-service.js";
 import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-credit-service.js";
-import { ProviderCatalogRepository } from "../providers/provider-catalog-repository.js";
+import {
+    NO_LONGER_ON_PROVIDER_REASON_PREFIX,
+    preservesStoredProviderAvailability,
+    ProviderCatalogRepository,
+    resolveAudioVariantRow,
+    type ProviderArtistCreditFacts,
+    type ProviderAudioVariantInput,
+    type ProviderItemFacts,
+    type ResolvedAudioVariantRow,
+} from "../providers/provider-catalog-repository.js";
+import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import {
     providerAudioVariants,
     providerCredits,
@@ -1141,49 +1151,406 @@ export class RefreshArtistService {
             return;
         }
 
-        const normalizedCatalog = new ProviderCatalogRepository(db);
+        const trimOrNull = (value: unknown): string | null => {
+            const normalized = String(value ?? "").trim();
+            return normalized || null;
+        };
 
-        // Chunk the per-album upserts so a prolific artist's provider catalog
-        // doesn't hold the write lock for the whole batch and starve peers, and
-        // take the process-global gate so peers *wait asynchronously* rather
-        // than blocking their thread inside SQLite's busy handler — a blocked
-        // worker cannot heartbeat, and the watchdog kills it for that.
-        await runGatedChunkedWrite(albums, (album) => {
-                const providerAlbumId = String(album.provider_id);
-                const durationSeconds = Number(album.duration);
-                const itemId = normalizedCatalog.upsertItem({
-                    provider: providerId,
-                    entityType: "release",
+        type PreparedOffer = {
+            providerId: string;
+            facts: ProviderItemFacts;
+            variants: ProviderAudioVariantInput[];
+            credits: ProviderArtistCreditFacts[] | undefined;
+        };
+
+        const preparedByProviderId = new Map<string, PreparedOffer>();
+        for (const album of albums) {
+            const providerAlbumId = String(album.provider_id ?? "").trim();
+            if (!providerAlbumId) {
+                throw new Error("Provider item requires provider and providerId");
+            }
+            const durationSeconds = Number(album.duration);
+            const cover = trimOrNull(album.cover);
+            const coverIsUrl = cover !== null && /^https?:\/\//i.test(cover);
+            const facts: ProviderItemFacts = {
+                provider: providerId,
+                entityType: "release",
+                providerId: providerAlbumId,
+                title: trimOrNull(album.title),
+                version: trimOrNull(album.version),
+                providerType: trimOrNull(album.type),
+                upc: trimOrNull(album.upc),
+                durationMs: Number.isFinite(durationSeconds) && durationSeconds > 0
+                    ? Math.round(durationSeconds * 1000)
+                    : null,
+                releaseDate: trimOrNull(album.release_date),
+                explicit: album.explicit == null ? null : Boolean(album.explicit),
+                availability: "available",
+                availabilityReason: null,
+                providerUrl: trimOrNull(album.url),
+                coverId: coverIsUrl ? null : cover,
+                artworkUrl: coverIsUrl ? cover : null,
+                volumeCount: album.num_volumes ?? null,
+                copyright: trimOrNull(album.copyright),
+            };
+            const variants = providerAudioVariants(providerId, [
+                ...(Array.isArray(album.qualityTags) ? album.qualityTags : []),
+                album.quality,
+            ]);
+            const rawCredits = providerCredits(album.artists);
+            const credits = rawCredits
+                ? [...rawCredits].sort((left, right) => left.ordinal - right.ordinal)
+                : undefined;
+
+            const previous = preparedByProviderId.get(providerAlbumId);
+            if (!previous) {
+                preparedByProviderId.set(providerAlbumId, {
                     providerId: providerAlbumId,
-                    title: album.title || null,
-                    version: album.version || null,
-                    providerType: album.type || null,
-                    upc: album.upc || null,
-                    durationMs: Number.isFinite(durationSeconds) && durationSeconds > 0
-                        ? Math.round(durationSeconds * 1000)
-                        : null,
-                    releaseDate: album.release_date || null,
-                    explicit: album.explicit == null ? null : Boolean(album.explicit),
-                    availability: "available",
-                    checkedAt: new Date().toISOString(),
-                    providerUrl: album.url || null,
-                    coverId: /^https?:\/\//i.test(String(album.cover || "")) ? null : album.cover || null,
-                    artworkUrl: /^https?:\/\//i.test(String(album.cover || "")) ? album.cover || null : null,
-                    volumeCount: album.num_volumes ?? null,
-                    copyright: album.copyright || null,
+                    facts,
+                    variants,
+                    credits,
                 });
-                const variants = providerAudioVariants(providerId, [
-                    ...(Array.isArray(album.qualityTags) ? album.qualityTags : []),
-                    album.quality,
-                ]);
-                if (variants.length > 0) {
-                    normalizedCatalog.replaceAudioVariants(itemId, variants, { provider: providerId });
+            } else {
+                preparedByProviderId.set(providerAlbumId, {
+                    providerId: providerAlbumId,
+                    facts: {
+                        ...previous.facts,
+                        title: facts.title ?? previous.facts.title,
+                        version: facts.version ?? previous.facts.version,
+                        providerType: facts.providerType ?? previous.facts.providerType,
+                        upc: facts.upc ?? previous.facts.upc,
+                        durationMs: facts.durationMs ?? previous.facts.durationMs,
+                        releaseDate: facts.releaseDate ?? previous.facts.releaseDate,
+                        explicit: facts.explicit ?? previous.facts.explicit,
+                        availability: "available",
+                        availabilityReason: null,
+                        providerUrl: facts.providerUrl ?? previous.facts.providerUrl,
+                        coverId: facts.coverId ?? previous.facts.coverId,
+                        artworkUrl: facts.artworkUrl ?? previous.facts.artworkUrl,
+                        volumeCount: facts.volumeCount ?? previous.facts.volumeCount,
+                        copyright: facts.copyright ?? previous.facts.copyright,
+                    },
+                    variants: variants.length > 0 ? variants : previous.variants,
+                    credits: credits ?? previous.credits,
+                });
+            }
+        }
+
+        const preparedOffers = [...preparedByProviderId.values()];
+        const sessionCapabilities = getProviderSessionCapabilities(providerId);
+
+        // Preload existing release rows, variants, credits, and credited artists
+        // outside the write gate so cold disk reads and unchanged offers never
+        // hold SQLite's global writer lock.
+        type StoredReleaseRow = {
+            id: number;
+            provider_id: string;
+            title: string | null;
+            version: string | null;
+            provider_type: string | null;
+            upc: string | null;
+            duration_ms: number | null;
+            release_date: string | null;
+            explicit: number | null;
+            availability: string;
+            availability_reason: string | null;
+            provider_url: string | null;
+            cover_id: string | null;
+            artwork_url: string | null;
+            volume_count: number | null;
+            copyright: string | null;
+        };
+        type StoredVariantRow = ResolvedAudioVariantRow & { provider_item_id: number };
+        type StoredCreditRow = {
+            item_id: number;
+            artist_item_id: number;
+            ordinal: number;
+            credited_name: string;
+            join_phrase: string;
+            normalized_role: string;
+            provider_role: string | null;
+        };
+
+        const READ_SLICE_SIZE = 200;
+        const loadReleases = db.prepare(`
+            SELECT
+                id, provider_id, title, version, provider_type, upc, duration_ms,
+                release_date, explicit, availability, availability_reason,
+                provider_url, cover_id, artwork_url, volume_count, copyright
+            FROM ProviderItems
+            WHERE provider = ? AND entity_type = 'release' AND provider_id IN ${SQL_JSON_LIST}
+        `);
+        const loadVariants = db.prepare(`
+            SELECT
+                provider_item_id, variant_key, quality_class, codec, container, lossless,
+                bit_depth, sample_rate, bitrate, channel_count, channel_layout,
+                spatial_format, provider_quality_label, availability, availability_reason, verified_at
+            FROM ProviderItemAudioVariants
+            WHERE provider_item_id IN ${SQL_JSON_LIST}
+        `);
+        const loadCredits = db.prepare(`
+            SELECT item_id, artist_item_id, ordinal, credited_name, join_phrase, normalized_role, provider_role
+            FROM ProviderItemCredits
+            WHERE item_id IN ${SQL_JSON_LIST}
+            ORDER BY item_id, ordinal
+        `);
+        const loadArtists = db.prepare(`
+            SELECT id, provider_id, title
+            FROM ProviderItems
+            WHERE provider = ? AND entity_type = 'artist' AND provider_id IN ${SQL_JSON_LIST}
+        `);
+
+        const existingByProviderId = new Map<string, StoredReleaseRow>();
+        const releaseIds = preparedOffers.map((offer) => offer.providerId);
+        for (let i = 0; i < releaseIds.length; i += READ_SLICE_SIZE) {
+            const rows = loadReleases.all(
+                providerId,
+                jsonList(releaseIds.slice(i, i + READ_SLICE_SIZE)),
+            ) as StoredReleaseRow[];
+            for (const row of rows) existingByProviderId.set(row.provider_id, row);
+            if (i + READ_SLICE_SIZE < releaseIds.length) await yieldToEventLoop();
+        }
+
+        const existingItemIdsForVariants: number[] = [];
+        const existingItemIdsForCredits: number[] = [];
+        const creditedArtistIds = new Set<string>();
+        for (const offer of preparedOffers) {
+            const existing = existingByProviderId.get(offer.providerId);
+            if (existing && offer.variants.length > 0) existingItemIdsForVariants.push(existing.id);
+            if (existing && offer.credits) existingItemIdsForCredits.push(existing.id);
+            if (offer.credits) {
+                for (const credit of offer.credits) creditedArtistIds.add(credit.providerId);
+            }
+        }
+
+        const existingVariantsByItemId = new Map<number, StoredVariantRow[]>();
+        for (let i = 0; i < existingItemIdsForVariants.length; i += READ_SLICE_SIZE) {
+            const rows = loadVariants.all(
+                jsonList(existingItemIdsForVariants.slice(i, i + READ_SLICE_SIZE)),
+            ) as StoredVariantRow[];
+            for (const row of rows) {
+                const list = existingVariantsByItemId.get(row.provider_item_id);
+                if (list) list.push(row);
+                else existingVariantsByItemId.set(row.provider_item_id, [row]);
+            }
+            if (i + READ_SLICE_SIZE < existingItemIdsForVariants.length) await yieldToEventLoop();
+        }
+
+        const existingCreditsByItemId = new Map<number, StoredCreditRow[]>();
+        for (let i = 0; i < existingItemIdsForCredits.length; i += READ_SLICE_SIZE) {
+            const rows = loadCredits.all(
+                jsonList(existingItemIdsForCredits.slice(i, i + READ_SLICE_SIZE)),
+            ) as StoredCreditRow[];
+            for (const row of rows) {
+                const list = existingCreditsByItemId.get(row.item_id);
+                if (list) list.push(row);
+                else existingCreditsByItemId.set(row.item_id, [row]);
+            }
+            if (i + READ_SLICE_SIZE < existingItemIdsForCredits.length) await yieldToEventLoop();
+        }
+
+        const existingArtistsByProviderId = new Map<string, { id: number; title: string | null }>();
+        const artistProviderIdList = [...creditedArtistIds];
+        for (let i = 0; i < artistProviderIdList.length; i += READ_SLICE_SIZE) {
+            const rows = loadArtists.all(
+                providerId,
+                jsonList(artistProviderIdList.slice(i, i + READ_SLICE_SIZE)),
+            ) as Array<{ id: number; provider_id: string; title: string | null }>;
+            for (const row of rows) {
+                existingArtistsByProviderId.set(row.provider_id, { id: row.id, title: row.title });
+            }
+            if (i + READ_SLICE_SIZE < artistProviderIdList.length) await yieldToEventLoop();
+        }
+
+        const releaseItemChanged = (existing: StoredReleaseRow | undefined, facts: ProviderItemFacts): boolean => {
+            if (!existing) return true;
+            const incomingExplicit = facts.explicit == null ? null : Number(facts.explicit);
+            const preserve = preservesStoredProviderAvailability(existing, {
+                availability: "available",
+                availabilityReason: null,
+            });
+            const nextAvailability = preserve ? existing.availability : "available";
+            const nextReason = preserve ? existing.availability_reason : null;
+            return (
+                (facts.title ?? existing.title) !== existing.title
+                || (facts.version ?? existing.version) !== existing.version
+                || (facts.providerType ?? existing.provider_type) !== existing.provider_type
+                || (facts.upc ?? existing.upc) !== existing.upc
+                || (facts.durationMs ?? existing.duration_ms) !== existing.duration_ms
+                || (facts.releaseDate ?? existing.release_date) !== existing.release_date
+                || (incomingExplicit ?? existing.explicit) !== existing.explicit
+                || nextAvailability !== existing.availability
+                || nextReason !== existing.availability_reason
+                || (facts.providerUrl ?? existing.provider_url) !== existing.provider_url
+                || (facts.coverId ?? existing.cover_id) !== existing.cover_id
+                || (facts.artworkUrl ?? existing.artwork_url) !== existing.artwork_url
+                || (facts.volumeCount ?? existing.volume_count) !== existing.volume_count
+                || (facts.copyright ?? existing.copyright) !== existing.copyright
+            );
+        };
+
+        const variantsChanged = (
+            existingItemId: number | undefined,
+            variants: ProviderAudioVariantInput[],
+        ): boolean => {
+            if (variants.length === 0) return false;
+            if (existingItemId == null) return true;
+            const stored = existingVariantsByItemId.get(existingItemId) ?? [];
+            const incomingByKey = new Map<string, ResolvedAudioVariantRow>();
+            for (const variant of variants) {
+                incomingByKey.set(
+                    variant.variantKey,
+                    resolveAudioVariantRow(variant, providerId, sessionCapabilities),
+                );
+            }
+            for (const row of stored) {
+                if (
+                    !incomingByKey.has(row.variant_key)
+                    && row.availability_reason !== "Not reported by the latest provider refresh"
+                ) {
+                    return true;
                 }
-                const credits = providerCredits(album.artists);
-                if (credits) {
-                    normalizedCatalog.replaceArtistCredits(itemId, providerId, credits);
+            }
+            const storedByKey = new Map(stored.map((row) => [row.variant_key, row]));
+            for (const [key, next] of incomingByKey) {
+                const current = storedByKey.get(key);
+                if (!current) return true;
+                if (
+                    current.quality_class !== next.quality_class
+                    || current.codec !== next.codec
+                    || current.container !== next.container
+                    || current.lossless !== next.lossless
+                    || current.bit_depth !== next.bit_depth
+                    || current.sample_rate !== next.sample_rate
+                    || current.bitrate !== next.bitrate
+                    || current.channel_count !== next.channel_count
+                    || current.channel_layout !== next.channel_layout
+                    || current.spatial_format !== next.spatial_format
+                    || current.provider_quality_label !== next.provider_quality_label
+                    || current.availability !== next.availability
+                    || current.availability_reason !== next.availability_reason
+                    || current.verified_at !== next.verified_at
+                ) {
+                    return true;
                 }
-        }, 50, `provider-album-offers:${providerId}`);
+            }
+            return false;
+        };
+
+        const artistsToUpsert = new Map<string, string>();
+        const artistIdsByProviderId = new Map<string, number>();
+        for (const [artistProviderId, row] of existingArtistsByProviderId) {
+            artistIdsByProviderId.set(artistProviderId, row.id);
+        }
+
+        const creditsChanged = (
+            existingItemId: number | undefined,
+            credits: ProviderArtistCreditFacts[] | undefined,
+        ): boolean => {
+            if (!credits) return false;
+            for (const credit of credits) {
+                const known = existingArtistsByProviderId.get(credit.providerId);
+                if (!known || known.title !== credit.name.trim()) {
+                    artistsToUpsert.set(credit.providerId, credit.name);
+                }
+            }
+            if (existingItemId == null) return true;
+            const stored = existingCreditsByItemId.get(existingItemId) ?? [];
+            if (stored.length !== credits.length) return true;
+            for (let i = 0; i < credits.length; i += 1) {
+                const next = credits[i];
+                const current = stored[i];
+                const artistId = existingArtistsByProviderId.get(next.providerId)?.id;
+                if (artistId == null) return true;
+                if (
+                    current.artist_item_id !== artistId
+                    || current.ordinal !== next.ordinal
+                    || current.credited_name !== next.name
+                    || current.join_phrase !== (next.joinPhrase || "")
+                    || current.normalized_role !== (next.normalizedRole || "other")
+                    || current.provider_role !== trimOrNull(next.providerRole)
+                ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        type DirtyOfferWrite = PreparedOffer & {
+            existingItemId: number | undefined;
+            itemChanged: boolean;
+            variantsChanged: boolean;
+            creditsChanged: boolean;
+        };
+
+        const dirtyOffers: DirtyOfferWrite[] = [];
+        for (const offer of preparedOffers) {
+            const existing = existingByProviderId.get(offer.providerId);
+            const itemDirty = releaseItemChanged(existing, offer.facts);
+            const variantsDirty = variantsChanged(existing?.id, offer.variants);
+            const creditsDirty = creditsChanged(existing?.id, offer.credits);
+            if (itemDirty || variantsDirty || creditsDirty) {
+                dirtyOffers.push({
+                    ...offer,
+                    existingItemId: existing?.id,
+                    itemChanged: itemDirty,
+                    variantsChanged: variantsDirty,
+                    creditsChanged: creditsDirty,
+                });
+            }
+        }
+
+        if (artistsToUpsert.size === 0 && dirtyOffers.length === 0) {
+            return;
+        }
+
+        const normalizedCatalog = new ProviderCatalogRepository(db);
+        const OFFER_WRITE_CHUNK_SIZE = 25;
+
+        if (artistsToUpsert.size > 0) {
+            await runGatedChunkedWrite([...artistsToUpsert.entries()], ([artistProviderId, name]) => {
+                const artistItemId = normalizedCatalog.upsertItem({
+                    provider: providerId,
+                    entityType: "artist",
+                    providerId: artistProviderId,
+                    title: name,
+                    availability: "unknown",
+                });
+                artistIdsByProviderId.set(artistProviderId, artistItemId);
+            }, OFFER_WRITE_CHUNK_SIZE, `provider-album-offers:${providerId}`);
+        }
+
+        if (dirtyOffers.length > 0) {
+            const checkedAt = new Date().toISOString();
+            await runGatedChunkedWrite(dirtyOffers, (entry) => {
+                const itemId = entry.itemChanged || entry.existingItemId == null
+                    ? normalizedCatalog.upsertItem({ ...entry.facts, checkedAt })
+                    : entry.existingItemId;
+                if (entry.variantsChanged) {
+                    normalizedCatalog.replaceAudioVariants(itemId, entry.variants, {
+                        provider: providerId,
+                        capabilities: sessionCapabilities,
+                    });
+                }
+                if (entry.creditsChanged && entry.credits) {
+                    normalizedCatalog.replaceCredits(
+                        itemId,
+                        entry.credits.map(({ providerId: artistProviderId, name, ...credit }) => {
+                            const artistItemId = artistIdsByProviderId.get(artistProviderId)
+                                ?? normalizedCatalog.upsertItem({
+                                    provider: providerId,
+                                    entityType: "artist",
+                                    providerId: artistProviderId,
+                                    title: name,
+                                    availability: "unknown",
+                                });
+                            artistIdsByProviderId.set(artistProviderId, artistItemId);
+                            return { ...credit, artistItemId, creditedName: name };
+                        }),
+                    );
+                }
+            }, OFFER_WRITE_CHUNK_SIZE, `provider-album-offers:${providerId}`);
+        }
         // Acquire artwork after slot selection in precacheArtistMediaCovers().
         // Provisional matches can point several provider albums at one canonical
         // release group; warming them here raced unrelated covers into one cache.
@@ -1820,7 +2187,7 @@ export class RefreshArtistService {
                             UPDATE ProviderItems
                             SET availability = 'unavailable', availability_reason = ?, checked_at = ?, updated_at = CURRENT_TIMESTAMP
                             WHERE provider = ? AND entity_type = 'release' AND provider_id = ?
-                        `).run(`${CONFIRMED_UNAVAILABLE_PREFIX}no longer on ${provider.name}`, new Date().toISOString(), provider.id, providerAlbumId), "provider-album-gone");
+                        `).run(`${NO_LONGER_ON_PROVIDER_REASON_PREFIX}${provider.name}`, new Date().toISOString(), provider.id, providerAlbumId), "provider-album-gone");
                         continue;
                     }
                     console.warn(`[RefreshArtistService] Failed to look up who made ${provider.name} album ${providerAlbumId}:`, error);

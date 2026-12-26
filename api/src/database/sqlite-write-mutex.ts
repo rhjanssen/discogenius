@@ -56,6 +56,7 @@ const MUTEX_BYTE_LENGTH = (LABEL_STATS_START + LABEL_STATS_CAPACITY * LABEL_STAT
 
 export const DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS = 250;
 const HOLD_BUDGET_WARN_COOLDOWN_MS = 60 * 60 * 1000;
+const MAX_BUDGET_WARN_LABELS = 256;
 
 export interface SqliteWriteHoldBudgetOverride {
   maxHoldMs: number;
@@ -157,10 +158,21 @@ function checkHoldBudget(label: string, heldMs: number, exited: boolean): Sqlite
     return new SqliteWriteHoldBudgetError(label, heldMs, budgetMs);
   }
   const now = Date.now();
-  const lastWarnAt = lastBudgetWarnAtByLabel.get(label) ?? -Infinity;
+  let warnKey = statsLabel(label);
+  if (!lastBudgetWarnAtByLabel.has(warnKey) && lastBudgetWarnAtByLabel.size >= MAX_BUDGET_WARN_LABELS) {
+    for (const [entryKey, warnedAt] of lastBudgetWarnAtByLabel) {
+      if (now - warnedAt >= HOLD_BUDGET_WARN_COOLDOWN_MS) {
+        lastBudgetWarnAtByLabel.delete(entryKey);
+      }
+    }
+    if (lastBudgetWarnAtByLabel.size >= MAX_BUDGET_WARN_LABELS) {
+      warnKey = "<other>";
+    }
+  }
+  const lastWarnAt = lastBudgetWarnAtByLabel.get(warnKey) ?? -Infinity;
   if (now - lastWarnAt >= HOLD_BUDGET_WARN_COOLDOWN_MS) {
-    lastBudgetWarnAtByLabel.set(label, now);
-    console.warn(`[SQLITE-WRITE] hold budget exceeded: ${label} held ${heldMs}ms (budget ${budgetMs}ms)`);
+    lastBudgetWarnAtByLabel.set(warnKey, now);
+    console.warn(`[SQLITE-WRITE] hold budget exceeded: ${warnKey} held ${heldMs}ms (budget ${budgetMs}ms)`);
   }
   return null;
 }
@@ -372,13 +384,37 @@ function saturatedAdd(view: Int32Array, index: number, delta: number): void {
 }
 
 const SQL_LABEL = /^\s*(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM|WITH|CREATE|DROP|ALTER|PRAGMA|SELECT)\s+([\w."]+)?/i;
+const DYNAMIC_ID_SEGMENT = /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|(?:MPREb_|OLAK5uy_|UC)[A-Za-z0-9_-]+|.*[-_]\d+)$/i;
+const BOUNDED_TWO_SEGMENT_PREFIXES = new Set(["rematch-stored-release"]);
+
+/** Fold dynamic SQL/entity suffixes so per-label SAB slots and warning maps stay bounded. */
+function foldDynamicLabel(raw: string): string {
+  if (!raw.includes(":")) return raw;
+  const segments = raw.split(":");
+  if (segments.length >= 3 && BOUNDED_TWO_SEGMENT_PREFIXES.has(segments[0])) {
+    return `${segments[0]}:${segments[1]}`;
+  }
+  let changed = false;
+  const folded = segments.map((segment, index) => {
+    if (index === 0 || !DYNAMIC_ID_SEGMENT.test(segment)) return segment;
+    changed = true;
+    return "*";
+  });
+  if (!changed) return raw;
+  while (folded.length > 2 && folded[folded.length - 1] === "*") {
+    folded.pop();
+  }
+  return folded.join(":");
+}
 
 /** Ungated `stmt.run()` passes its SQL as the label; fold it to verb + table so the set stays bounded. */
 function statsLabel(label: string | null): string {
   if (!label) return "unlabelled";
   const sql = SQL_LABEL.exec(label);
   const verb = sql?.[1].toUpperCase().replace(/\s+/g, " ");
-  const name = sql ? `sql:${verb}${sql[2] && verb !== "WITH" ? ` ${sql[2].replace(/"/g, "")}` : ""}` : label;
+  const name = sql
+    ? `sql:${verb}${sql[2] && verb !== "WITH" ? ` ${sql[2].replace(/"/g, "")}` : ""}`
+    : foldDynamicLabel(label);
   // Keep only whole characters that fit the slot, so the stored label reads back equal to this key.
   const bytes = new Uint8Array(LABEL_STAT_LABEL_CELLS * 4 - 1);
   return new TextDecoder().decode(bytes.subarray(0, new TextEncoder().encodeInto(name, bytes).written));
@@ -617,7 +653,7 @@ function recordMutexReleased(view: Int32Array): { label: string; heldMs: number 
     saturatedAdd(view, TOTAL_HOLD_MS_INDEX, heldMs);
     recordLabelHoldStats(view, normalizedLabel, Math.min(heldMs, 0x7fffffff), waitedMs);
     if (heldMs >= Atomics.load(view, MAX_HOLD_MS_INDEX)) {
-      writeLabel(view, LONGEST_LABEL_INDEX, label ?? "");
+      writeLabel(view, LONGEST_LABEL_INDEX, normalizedLabel);
       atomicMax(view, MAX_HOLD_MS_INDEX, heldMs);
     }
     return { label: normalizedLabel, heldMs };

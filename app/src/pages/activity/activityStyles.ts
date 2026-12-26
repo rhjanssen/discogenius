@@ -345,6 +345,7 @@ export const useActivityStyles = makeStyles({
     progressText: {
         fontSize: tokens.fontSizeBase200,
         color: tokens.colorNeutralForeground2,
+        fontVariantNumeric: "tabular-nums",
         whiteSpace: "nowrap",
         minWidth: "40px",
         textAlign: "right",
@@ -555,6 +556,26 @@ export const useActivityStyles = makeStyles({
             flex: "1 1 16rem",
         },
     },
+    activityProgressRow: {
+        display: "flex",
+        alignItems: "center",
+        gap: tokens.spacingHorizontalS,
+        flexBasis: "100%",
+        width: "100%",
+        marginTop: tokens.spacingVerticalXS,
+    },
+    activityProgressBar: {
+        flex: 1,
+        minWidth: "60px",
+    },
+    activityProgressText: {
+        fontSize: tokens.fontSizeBase100,
+        color: tokens.colorNeutralForeground2,
+        fontVariantNumeric: "tabular-nums",
+        whiteSpace: "nowrap",
+        minWidth: "32px",
+        textAlign: "right",
+    },
     activityErrorText: {
         color: tokens.colorPaletteRedForeground1,
         whiteSpace: "normal",
@@ -570,9 +591,9 @@ export const useActivityStyles = makeStyles({
         gap: tokens.spacingHorizontalXS,
         flexShrink: 0,
         marginLeft: "auto",
+        minWidth: "52px",
         "@media (max-width: 699px)": {
             alignSelf: "flex-start",
-            minWidth: "52px",
         },
     },
     activityTime: {

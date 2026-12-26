@@ -112,4 +112,19 @@ describe("DataGrid row accessibility", () => {
         expect(grid).not.toHaveAttribute("aria-rowcount");
         expect((await axe.run(container)).violations).toEqual([]);
     });
+
+    it("puts column tracks only on the grid root when sharedColumns is enabled", () => {
+        const columns: DataGridColumn<TestRow>[] = [
+            { key: "name", header: "Name", width: "minmax(0, 1fr)", render: (item) => item.name },
+            { key: "actions", header: "", width: "max-content", render: () => <button>Run</button> },
+        ];
+
+        render(<DataGrid ariaLabel="Artists" columns={columns} items={rows} sharedColumns />);
+
+        const grid = screen.getByRole("grid", { name: "Artists" });
+        const [header, row] = screen.getAllByRole("row");
+        expect(grid.style.gridTemplateColumns).toBe("minmax(0, 1fr) max-content");
+        expect(header.style.gridTemplateColumns).toBe("");
+        expect(row.style.gridTemplateColumns).toBe("");
+    });
 });

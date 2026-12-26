@@ -17,10 +17,15 @@ const useStyles = makeStyles({
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
+    textAlign: "center",
     columnGap: tokens.spacingHorizontalS,
     rowGap: tokens.spacingVerticalXXS,
     color: tokens.colorNeutralForeground2,
-    "@media (min-width: 768px)": { justifyContent: "flex-start" },
+    "@media (min-width: 768px)": { justifyContent: "flex-start", textAlign: "left" },
+  },
+  text: {
+    textAlign: "center",
+    "@media (min-width: 768px)": { textAlign: "left" },
   },
 });
 
@@ -50,8 +55,8 @@ export function EditionSummary({ availability, albumTitle, decisionLabel, decisi
 
   return (
     <div className={styles.root} data-testid="edition-summary">
-      {editions ? <Text>{editions}</Text> : null}
-      {decisionLabel ? <Text>{decisionLabel}</Text> : null}
+      {editions ? <Text className={styles.text}>{editions}</Text> : null}
+      {decisionLabel ? <Text className={styles.text}>{decisionLabel}</Text> : null}
       {canReset ? <Link as="button" onClick={onBackToAutomatic}>Back to automatic</Link> : null}
     </div>
   );

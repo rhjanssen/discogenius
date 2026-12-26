@@ -60,7 +60,6 @@ import {
 } from "@/hooks/useHorizontalScrollRestore";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { readArtistViewMode, writeArtistViewMode, type ArtistViewMode } from "@/utils/artistViewMode";
-import { WarningBadge } from "@/components/ui/WarningBadge";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
@@ -80,7 +79,8 @@ import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumPath, navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { navigateToVideo } from "@/utils/videoNavigation";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
-import { DetailActions, useDetailActionButtonClass, type DetailAction } from "@/components/media/DetailActions";
+import { DetailActions, type DetailAction } from "@/components/media/DetailActions";
+import { useDetailActionButtonClass } from "@/components/media/detailStyles";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { DataGrid } from "@/components/DataGrid";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
@@ -705,9 +705,9 @@ const ArtistPage = () => {
         Locked
       </Badge>
     ) : (isRedundant && !isAlbumMonitored ? (
-      <WarningBadge>
+      <Badge appearance="filled" color="warning">
         Redundant
-      </WarningBadge>
+      </Badge>
     ) : null);
     const statusBadge = stateBadge
       ? <div className={styles.slotBadgeStack}>{stateBadge}</div>

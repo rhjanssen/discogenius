@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { resolveFfmpegBinary } from "./audioUtils.js";
+import { resolveFfmpegBinary, resolveFfprobeBinary } from "./audioUtils.js";
 import { mediaRewritePath, TRANSCODE_TIMEOUT_MS } from "./media-file-rewrite.js";
 
 /** Shown in Unmapped. */
@@ -58,4 +58,51 @@ export async function ensurePlayableAudio(filePath: string): Promise<string | nu
   } finally {
     fs.rmSync(repairedPath, { force: true });
   }
+}
+
+/**
+ * Container and stream sanity check for downloaded videos before import.
+ * Returns why the video cannot be imported, or null when a video stream and
+ * positive duration are readable (or when ffprobe is unavailable).
+ */
+export function findVideoDamage(filePath: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      resolveFfprobeBinary(),
+      [
+        "-v", "error",
+        "-show_entries", "stream=codec_type,duration:format=duration",
+        "-of", "json",
+        filePath,
+      ],
+      { windowsHide: true, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) {
+          // No ffprobe, timeout, or vanished file says nothing about container damage.
+          if (typeof error.code !== "number" || !fs.existsSync(filePath)) return resolve(null);
+          return resolve(stderr.trim().split("\n")[0].replace(/^\[[^\]]*\]\s*/, "") || `ffprobe exited with code ${error.code}`);
+        }
+        try {
+          const parsed = JSON.parse(stdout || "{}") as {
+            streams?: Array<{ codec_type?: unknown; duration?: unknown }>;
+            format?: { duration?: unknown };
+          };
+          const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+          const videoStreams = streams.filter((stream) => stream?.codec_type === "video");
+          if (videoStreams.length === 0) return resolve("missing video stream");
+          const formatDuration = Number(parsed.format?.duration);
+          const hasPositiveStreamDuration = videoStreams.some((stream) => {
+            const value = Number(stream.duration);
+            return Number.isFinite(value) && value > 0;
+          });
+          if (!(Number.isFinite(formatDuration) && formatDuration > 0) && !hasPositiveStreamDuration) {
+            return resolve("missing or zero duration");
+          }
+          return resolve(null);
+        } catch {
+          return resolve("unreadable container metadata");
+        }
+      },
+    );
+  });
 }

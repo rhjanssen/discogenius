@@ -2188,3 +2188,255 @@ test("the few searches a service allows go to the albums that no service has yet
   assert.deepEqual(searched, ["Their own, not on their page"], "the rest is for the next refresh");
   assert.ok(Date.now() - start < 5_000, "the refresh does not wait before a search by title");
 });
+
+test("a release marked unavailable after a 404 becomes available again when the service lists it", async () => {
+  const { db } = dbModule;
+  const artistMbid = "72727272-7272-4272-8272-727272727272";
+  const { PROVIDER_TRACK_MATCHER_VERSION } = await import("./provider-track-matcher.js");
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Relist Singer') RETURNING id").get(artistMbid) as { id: number };
+  const rg = db.prepare(`
+    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type) VALUES ('relist-rg', ?, ?, 'Comeback', 'Single') RETURNING id
+  `).get(artist.id, artistMbid) as { id: number };
+  const edition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, status, media_count, track_count)
+    VALUES ('relist-edition', ?, 'relist-rg', ?, 'Comeback', 'Official', 1, 1) RETURNING id
+  `).get(rg.id, artistMbid) as { id: number };
+  const recording = db.prepare("INSERT INTO Recordings (mbid, title, length_ms, artist_metadata_id) VALUES ('relist-recording', 'Comeback', 200000, ?) RETURNING id")
+    .get(artist.id) as { id: number };
+  const canonicalTrack = db.prepare(`
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position, length_ms)
+    VALUES ('relist-track', ?, 'relist-edition', ?, 'relist-recording', 'Comeback', 1, 1, 200000) RETURNING id
+  `).get(edition.id, recording.id) as { id: number };
+
+  const providerId = "relist-provider";
+  const artistItem = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
+    VALUES (?, 'artist', 'relist-artist', 'Relist Singer') RETURNING id
+  `).get(providerId) as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderArtistMatches (
+      provider_artist_item_id, artist_id, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(artistItem.id, artist.id);
+
+  const release = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES (?, 'release', 'gone-then-back', 'Comeback', 'available') RETURNING id
+  `).get(providerId) as { id: number };
+  const track = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms, availability)
+    VALUES (?, 'track', 'gone-then-back-track', 'Comeback', 200000, 'available') RETURNING id
+  `).get(providerId) as { id: number };
+  const member = db.prepare(`
+    INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position, contextual_title, contextual_duration_ms)
+    VALUES (?, ?, 1, 1, 'Comeback', 200000) RETURNING id
+  `).get(release.id, track.id) as { id: number };
+  const match = db.prepare(`
+    INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', ?) RETURNING id
+  `).get(release.id, edition.id, PROVIDER_TRACK_MATCHER_VERSION) as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderTrackMatches (provider_edition_match_id, provider_edition_member_id, provider_track_item_id, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', ?)
+  `).run(match.id, member.id, track.id, canonicalTrack.id, recording.id, PROVIDER_TRACK_MATCHER_VERSION);
+
+  db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability, availability_reason)
+    VALUES (?, 'release', 'download-blocked', 'Blocked Album', 'unavailable', 'Confirmed unavailable: Failed to dl')
+  `).run(providerId);
+
+  let relisted = false;
+  const provider = {
+    id: providerId,
+    name: "Relist Provider",
+    capabilities: { musicVideos: false },
+    getArtistAlbums: async () => relisted
+      ? [
+          {
+            providerId: "gone-then-back",
+            title: "Comeback",
+            artist: { providerId: "relist-artist", name: "Relist Singer" },
+            trackCount: 1,
+            type: "SINGLE",
+          },
+          {
+            providerId: "download-blocked",
+            title: "Blocked Album",
+            artist: { providerId: "relist-artist", name: "Relist Singer" },
+            trackCount: 1,
+            type: "ALBUM",
+          },
+        ]
+      : [],
+    getAlbum: async (id: string) => {
+      if (id === "gone-then-back") throw Object.assign(new Error("request failed (404)"), { status: 404 });
+      throw new Error(`unexpected getAlbum(${id})`);
+    },
+    getAlbumTracks: async () => [],
+    searchReleaseGroup: async () => [],
+    getAuthStatus: async () => ({
+      connected: true,
+      tokenExpired: false,
+      refreshTokenExpired: false,
+      hoursUntilExpiry: 24,
+      canAccessShell: true,
+      canAccessLocalLibrary: false,
+      remoteCatalogAvailable: true,
+      canAuthenticate: true,
+    }),
+  } as any;
+
+  const manager = providersModule.streamingProviderManager as any;
+  const originalGetAll = manager.getAllStreamingProviders;
+  manager.getAllStreamingProviders = () => [provider];
+  try {
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = ?").get(release.id),
+      { availability: "unavailable", availability_reason: "Confirmed unavailable: no longer on Relist Provider" },
+    );
+
+    relisted = true;
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = ?").get(release.id),
+      { availability: "available", availability_reason: null },
+    );
+    assert.deepEqual(
+      db.prepare(`
+        SELECT item.provider_id FROM ProviderEditionMatches m
+        JOIN ProviderItems item ON item.id = m.provider_edition_item_id
+        WHERE m.edition_id = ? AND m.match_state = 'accepted' AND item.availability <> 'unavailable'
+      `).pluck().all(edition.id),
+      ["gone-then-back"],
+    );
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE provider = ? AND provider_id = 'download-blocked'").get(providerId),
+      { availability: "unavailable", availability_reason: "Confirmed unavailable: Failed to dl" },
+    );
+  } finally {
+    manager.getAllStreamingProviders = originalGetAll;
+  }
+});
+
+test("storeProviderAlbumOffers skips SQLite write locks for unchanged albums and chunks only dirty writes", async () => {
+  const { db } = dbModule;
+  const locks = await import("../commands/worker/sqlite-write-lock.js");
+  const artistMbid = "73737373-7373-4373-8373-737373737373";
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Prolific Artist') RETURNING id").get(artistMbid) as { id: number };
+  const providerId = "tidal";
+  const artistItem = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
+    VALUES (?, 'artist', 'prolific-artist', 'Prolific Artist') RETURNING id
+  `).get(providerId) as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderArtistMatches (
+      provider_artist_item_id, artist_id, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(artistItem.id, artist.id);
+
+  const makeAlbums = (overrides: Record<number, { title?: string; qualityTags?: string[]; artistName?: string; artistId?: string }> = {}) =>
+    Array.from({ length: 60 }, (_, idx) => {
+      const override = overrides[idx];
+      return {
+        providerId: `prolific-album-${idx}`,
+        title: override?.title ?? `Album ${idx}`,
+        artist: {
+          providerId: override?.artistId ?? "prolific-artist",
+          name: override?.artistName ?? "Prolific Artist",
+        },
+        releaseDate: "2022-01-01",
+        trackCount: 10,
+        volumeCount: 1,
+        type: "ALBUM",
+        quality: "LOSSLESS",
+        qualityTags: override?.qualityTags ?? ["LOSSLESS"],
+      };
+    });
+
+  let currentAlbums = makeAlbums();
+  const provider = {
+    id: providerId,
+    name: "TIDAL",
+    capabilities: { musicVideos: false },
+    getArtistAlbums: async () => currentAlbums,
+    getAlbumTracks: async () => [],
+    searchReleaseGroup: async () => [],
+    getAuthStatus: async () => ({
+      connected: true,
+      tokenExpired: false,
+      refreshTokenExpired: false,
+      hoursUntilExpiry: 24,
+      canAccessShell: true,
+      canAccessLocalLibrary: false,
+      remoteCatalogAvailable: true,
+      canAuthenticate: true,
+    }),
+  } as any;
+
+  const manager = providersModule.streamingProviderManager as any;
+  const originalGetAll = manager.getAllStreamingProviders;
+  manager.getAllStreamingProviders = () => [provider];
+  const offerLocks = () => locks.takeSqliteWriteLockLabels().filter((label) => label === `provider-album-offers:${providerId}`);
+
+  try {
+    locks.captureSqliteWriteLockLabels(true);
+    locks.takeSqliteWriteLockLabels();
+
+    // First pass: 60 new albums written in chunks of 25 (3 chunks; artist already stored with matching title).
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    const firstLocks = offerLocks();
+    assert.equal(firstLocks.length, 3, `expected 3 chunks of 25 for 60 new albums, got ${firstLocks.length}`);
+    assert.equal(
+      db.prepare("SELECT COUNT(*) FROM ProviderItems WHERE provider = ? AND entity_type = 'release'").pluck().get(providerId),
+      60,
+    );
+
+    // Second pass: identical 60 albums acquire zero write locks.
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    assert.deepEqual(offerLocks(), [], "unchanged album offers must not acquire the SQLite write gate");
+
+    // Third pass: 3 albums change (title, audio variants, credited artist); only those dirty rows write.
+    currentAlbums = makeAlbums({
+      0: { title: "Album 0 (Remastered)" },
+      1: { qualityTags: ["LOSSLESS", "HIRES_LOSSLESS"] },
+      2: { artistId: "guest-artist", artistName: "Guest Artist" },
+    });
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    const deltaLocks = offerLocks();
+    assert.ok(deltaLocks.length >= 1 && deltaLocks.length <= 2, `expected 1-2 small writes for 3 changed albums + 1 new artist, got ${deltaLocks.length}`);
+
+    assert.equal(
+      db.prepare("SELECT title FROM ProviderItems WHERE provider = ? AND provider_id = 'prolific-album-0'").pluck().get(providerId),
+      "Album 0 (Remastered)",
+    );
+    assert.deepEqual(
+      db.prepare(`
+        SELECT v.variant_key, v.availability FROM ProviderItemAudioVariants v
+        JOIN ProviderItems item ON item.id = v.provider_item_id
+        WHERE item.provider = ? AND item.provider_id = 'prolific-album-1'
+        ORDER BY v.variant_key
+      `).all(providerId),
+      [
+        { variant_key: "stereo:hires-lossless", availability: "available" },
+        { variant_key: "stereo:lossless", availability: "unavailable" },
+      ],
+    );
+    assert.deepEqual(
+      db.prepare(`
+        SELECT c.credited_name FROM ProviderItemCredits c
+        JOIN ProviderItems item ON item.id = c.item_id
+        WHERE item.provider = ? AND item.provider_id = 'prolific-album-2'
+        ORDER BY c.ordinal
+      `).pluck().all(providerId),
+      ["Guest Artist"],
+    );
+
+    // Fourth pass with the same updated 60 albums: zero write locks again.
+    await refreshServiceModule.RefreshArtistService.matchArtistProviders(artistMbid, artistMbid, {}, true);
+    assert.deepEqual(offerLocks(), [], "re-reading the updated offers must acquire zero write locks");
+  } finally {
+    locks.captureSqliteWriteLockLabels(false);
+    manager.getAllStreamingProviders = originalGetAll;
+  }
+});

@@ -1511,3 +1511,67 @@ test("every page of an artist's albums is read, with the names of all their arti
     ["Album 2", [["9", "One & Two"]]],
   ]);
 });
+
+test("AppleMusicBackend serializes concurrent downloads so shared config.yaml downloadPath is not clobbered", async () => {
+  const { EventEmitter } = await import("node:events");
+  const os = await import("node:os");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { AppleMusicBackend } = await import("./apple-music-backend.js");
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "apple-lock-test-"));
+  const dirA = path.join(tempDir, "a");
+  const dirB = path.join(tempDir, "b");
+  const events: string[] = [];
+  let releaseFirst!: () => void;
+  const firstHold = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let spawnCount = 0;
+
+  const backend = new AppleMusicBackend({
+    loadToken: () => TEST_TOKEN,
+    preflight: async () => {},
+    syncToken: (_token, downloadPath) => {
+      events.push(`sync:${path.basename(String(downloadPath))}`);
+    },
+    listMediaFiles: () => new Set(),
+    countMediaFiles: () => 1,
+    spawn: () => {
+      const idx = ++spawnCount;
+      const cp = new EventEmitter() as any;
+      cp.stdout = new EventEmitter();
+      cp.stderr = new EventEmitter();
+      cp.kill = () => {};
+      events.push(`spawn:${idx}`);
+      if (idx === 1) {
+        void firstHold.then(() => {
+          events.push("exit:1");
+          cp.emit("close", 0);
+        });
+      } else {
+        setImmediate(() => {
+          events.push("exit:2");
+          cp.emit("close", 0);
+        });
+      }
+      return cp;
+    },
+  });
+
+  try {
+    const first = backend.download(
+      { provider: "apple-music", entityType: "track", providerId: "1", downloadPath: dirA, quality: "LOSSLESS", slot: "stereo" },
+      { onProgress: () => {} },
+    );
+    const second = backend.download(
+      { provider: "apple-music", entityType: "track", providerId: "2", downloadPath: dirB, quality: "LOSSLESS", slot: "spatial" },
+      { onProgress: () => {} },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(events, ["sync:a", "spawn:1"], "second download must wait until first releases config.yaml lock");
+    releaseFirst();
+    await Promise.all([first, second]);
+    assert.deepEqual(events, ["sync:a", "spawn:1", "exit:1", "sync:b", "spawn:2", "exit:2"]);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

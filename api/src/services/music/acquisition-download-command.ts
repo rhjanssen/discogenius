@@ -60,13 +60,16 @@ export interface AcquisitionDownloadCommand {
   refId: string;
 }
 
-export type AcquisitionWaitReason = "offer_unavailable" | "missing_sources" | "missing_requested_tracks"
-  | "missing_assignments" | "imported_files_need_verification" | "invalid_library_profile"
+export type AcquisitionWaitReason = "offer_unavailable" | "edition_unmonitored" | "offer_superseded"
+  | "missing_sources" | "missing_requested_tracks" | "missing_assignments"
+  | "imported_files_need_verification" | "invalid_library_profile"
   | "request_identity_conflict" | "library_disabled" | "ambiguous_offer" | "offer_refresh_required";
 
 export function acquisitionWaitMessage(reason: unknown): string | undefined {
   switch (reason) {
     case "offer_unavailable": return "Waiting for an available offer";
+    case "edition_unmonitored": return "Edition is no longer monitored";
+    case "offer_superseded": return "Offer was replaced by another provider";
     case "missing_sources": return "Offer needs refreshed source information";
     case "missing_requested_tracks": return "Requested tracks need a refreshed offer";
     case "missing_assignments": return "Offer needs refreshed track information";

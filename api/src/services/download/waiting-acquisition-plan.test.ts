@@ -75,3 +75,12 @@ test("waiting admission distinguishes stale offers, unavailable offers, disabled
   assert.deepEqual(evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"), { status: "blocked", reason: "library_disabled" });
   assert.deepEqual(evaluateWaitingAcquisitionPlan(db, old, { libraryId: otherLibrary }, "tidal"), { status: "blocked", reason: "request_identity_conflict" });
 }));
+
+test("waiting admission distinguishes unmonitored editions and superseded providers from missing offers", () => fixture((old, current) => {
+  db.prepare("UPDATE AcquisitionPlans SET provider='deezer' WHERE id=?").run(current);
+  assert.deepEqual(evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"), { status: "blocked", reason: "offer_superseded" });
+  db.prepare("DELETE FROM LibraryEditions WHERE library_id=? AND edition_id=1").run(library);
+  assert.deepEqual(evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"), { status: "blocked", reason: "edition_unmonitored" });
+  db.prepare("INSERT INTO LibraryEditions(library_id,edition_id,selection_mode,curation_version,preferred_plan_key) VALUES(?,1,'auto',1,NULL)").run(library);
+  assert.deepEqual(evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"), { status: "blocked", reason: "offer_unavailable" });
+}));

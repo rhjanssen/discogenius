@@ -1640,6 +1640,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
                   <DataGrid
                     columns={artistColumns}
                     items={artists}
+                    sharedColumns
                     getRowKey={(a: any) => a.id}
                     onRowClick={(a: any) => navigate(`/artist/${a.id}`)}
                     selection={isSelectionMode ? {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {after,test} from "node:test";
 import {prepareActiveSchemaEnv,openActiveSchemaDb,closeActiveSchemaDb} from "../../test-support/active-schema-fixture.js";
 import {seedTestLibrary} from "../../test-support/library-fixtures.js";
-import {isDeferredEditionWrite,isPreservedCatalogIdentityConflict,reconcileRecordingRedirects,RECORDING_OWNERS} from "./catalog-recording-reconciliation.js";
+import {hasExistingRecordingRedirects,isDeferredEditionWrite,isPreservedCatalogIdentityConflict,reconcileRecordingRedirects,RECORDING_OWNERS} from "./catalog-recording-reconciliation.js";
 import {AcquisitionPlanInUseError} from "../music/acquisition-plan-ownership.js";
 import {reconcileEditionTrackIdentities} from "./catalog-track-reconciliation.js";
 const {tempDir}=prepareActiveSchemaEnv('recording-reconciliation');
@@ -290,4 +290,30 @@ test('an exact soft recording owner acquires the canonical FK without altering i
     reconcileRecordingRedirects(db,incoming);
     assert.deepEqual(db.prepare('SELECT id,recording_id,canonical_recording_mbid,file_size FROM TrackFiles').get(),{id:1,recording_id:2,canonical_recording_mbid:'new',file_size:123});
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+}));
+test('hasExistingRecordingRedirects skips absent sources and batch redirect skips parsing unrelated active commands',()=>fixture(()=>{
+    const missing=[{...incoming[0],RecordingId:'new',OldRecordingIds:['never-stored']}];
+    assert.equal(hasExistingRecordingRedirects(db,missing),false);
+    assert.equal(reconcileRecordingRedirects(db,missing),0);
+    assert.equal(hasExistingRecordingRedirects(db,incoming),true);
+    const mixed=[
+        {...incoming[0],RecordingId:'new',OldRecordingIds:['never-stored','old']},
+    ];
+    const originalParse=JSON.parse;
+    const parsedPayloads:string[]=[];
+    JSON.parse=((text:string,reviver?:(this:unknown,key:string,value:unknown)=>unknown)=>{
+        parsedPayloads.push(text);
+        return originalParse(text,reviver);
+    }) as typeof JSON.parse;
+    try{
+        db.exec("INSERT INTO commands(name,payload,status) VALUES('DownloadAlbum','{\"albumId\":\"1001\",\"title\":\"Unrelated\"}','queued')");
+        assert.equal(reconcileRecordingRedirects(db,mixed),1);
+        assert.equal(parsedPayloads.some(text=>text.includes('Unrelated')),false);
+        db.exec("DELETE FROM commands; INSERT INTO Recordings(id,mbid,title) VALUES(1,'old-again','Old Again')");
+        const again=[{...incoming[0],RecordingId:'new',OldRecordingIds:['old-again']}];
+        db.exec("INSERT INTO commands(name,payload,status) VALUES('DownloadTrack','{\"canonicalRecordingId\":1}','queued')");
+        assert.throws(()=>reconcileRecordingRedirects(db,again),/executing media snapshot/);
+    }finally{
+        JSON.parse=originalParse;
+    }
 }));

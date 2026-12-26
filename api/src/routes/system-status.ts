@@ -130,10 +130,14 @@ router.post("/backups/:backup/restore", (_req, res) => {
   }
 });
 
-router.delete("/backups/:backup", (_req, res) => {
-  fs.rmSync(res.locals.backupPath, { force: true });
-  if (getRestoreRequest()?.name === path.basename(res.locals.backupPath)) cancelRestore();
-  res.json({ success: true });
+router.delete("/backups/:backup", async (_req, res) => {
+  try {
+    await fs.promises.rm(res.locals.backupPath, { force: true });
+    if (getRestoreRequest()?.name === path.basename(res.locals.backupPath)) cancelRestore();
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
 });
 
 export default router;
