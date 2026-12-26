@@ -913,7 +913,7 @@ export class RefreshAlbumService {
                     );
                 }
                 return true;
-            })(), `rematch-stored-release:${providerId}:${albumId}`);
+            })(), `rematch-stored-release:${providerId}`);
         } catch (error) {
             if (error instanceof AcquisitionPlanInUseError) {
                 // The matches stay stale. The next refresh retries this release

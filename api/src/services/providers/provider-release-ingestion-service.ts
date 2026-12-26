@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { invalidateAcquisitionPlans } from "../music/acquisition-plan-ownership.js";
 import {
   ProviderCatalogRepository,
+  preservesStoredProviderAvailability,
   type ProviderArtistCreditFacts,
   type ProviderAudioVariantInput,
   type ProviderItemFacts,
@@ -245,14 +246,6 @@ export interface PreparedReleaseIngest {
   }>;
 }
 
-const RESTRICTED_AVAILABILITIES = new Set([
-  "unavailable",
-  "needs_cookies",
-  "no_longer_available",
-  "geography_restricted",
-  "entitlement_restricted",
-]);
-
 function nullableText(value: string | null | undefined): string | null {
   const normalized = String(value ?? "").trim();
   return normalized || null;
@@ -262,12 +255,11 @@ function effectiveProviderItemValues(stored: StoredProviderItemRow | undefined, 
   const incomingAvailability = nullableText(facts.availability) || "unknown";
   const incomingReason = nullableText(facts.availabilityReason);
   const incomingCheckedAt = nullableText(facts.checkedAt);
-  const keepRestricted = stored != null
-    && RESTRICTED_AVAILABILITIES.has(stored.availability)
-    && stored.availability_reason != null
-    && (incomingAvailability === "available" || incomingAvailability === "unknown")
-    && incomingReason == null
-    && facts.playable !== true;
+  const keepRestricted = stored != null && preservesStoredProviderAvailability(stored, {
+    availability: incomingAvailability,
+    availabilityReason: incomingReason,
+    playable: facts.playable,
+  });
   return {
     title: nullableText(facts.title) ?? stored?.title ?? null,
     version: nullableText(facts.version) ?? stored?.version ?? null,
@@ -279,11 +271,6 @@ function effectiveProviderItemValues(stored: StoredProviderItemRow | undefined, 
     explicit: facts.explicit == null ? (stored?.explicit ?? null) : Number(facts.explicit),
     availability: keepRestricted ? stored.availability : incomingAvailability,
     availability_reason: keepRestricted ? stored.availability_reason : incomingReason,
-    // Keep stored checked_at when already populated unless availability changed.
-    clearsRestricted: stored != null
-      && RESTRICTED_AVAILABILITIES.has(stored.availability)
-      && stored.availability_reason != null
-      && !keepRestricted,
     checked_at_missing: incomingCheckedAt != null && stored?.checked_at == null,
     provider_url: nullableText(facts.providerUrl) ?? stored?.provider_url ?? null,
     cover_id: nullableText(facts.coverId) ?? stored?.cover_id ?? null,
@@ -302,8 +289,7 @@ function effectiveProviderItemValues(stored: StoredProviderItemRow | undefined, 
 function providerItemNeedsUpsert(stored: StoredProviderItemRow | undefined, facts: ProviderItemFacts): boolean {
   if (!stored) return true;
   const next = effectiveProviderItemValues(stored, facts);
-  return next.clearsRestricted
-    || next.checked_at_missing
+  return next.checked_at_missing
     || next.title !== stored.title
     || next.version !== stored.version
     || next.provider_type !== stored.provider_type
