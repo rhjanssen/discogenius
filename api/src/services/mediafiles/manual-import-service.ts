@@ -279,36 +279,8 @@ export class ManualImportService {
                             continue;
                         }
                     } else {
-                        try {
-                            trackData = await provider.getTrack(item.providerId);
-                        } catch (e: any) {
-                            console.warn(`[Bulk Import] getTrack(${item.providerId}) failed: ${e.message}. Trying getAlbumTracks...`);
-                            try {
-                                const tracks = await provider.getAlbumTracks(item.providerId);
-
-                                let bestTrack = tracks.length > 0 ? tracks[0] : null;
-                                const lowerFilename = file.filename.toLowerCase();
-                                for (const t of tracks) {
-                                    if (lowerFilename.includes(t.title.toLowerCase()) ||
-                                        lowerFilename.includes(` ${t.trackNumber} `) ||
-                                        lowerFilename.startsWith(`${t.trackNumber} -`) ||
-                                        lowerFilename.startsWith(`0${t.trackNumber}`)) {
-                                        bestTrack = t;
-                                        break;
-                                    }
-                                }
-
-                                if (bestTrack) {
-                                    trackData = await provider.getTrack(bestTrack.providerId);
-                                    console.log(`[Bulk Import] Resolved album ${item.providerId} to track ${bestTrack.providerId} for file ${file.filename}`);
-                                } else {
-                                    throw new Error("No tracks found in album");
-                                }
-                            } catch (e2: any) {
-                                console.error(`[Bulk Import] Could not resolve album ${item.providerId} for file ${file.filename}`, e2);
-                                continue;
-                            }
-                        }
+                        console.warn(`[Bulk Import] Could not resolve canonical track ${item.providerId} for file ${file.filename}`);
+                        continue;
                     }
                 }
                 if (!trackData) continue;

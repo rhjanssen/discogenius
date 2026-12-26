@@ -10,7 +10,7 @@ import { ensureEmptyArtistFoldersIfEnabled } from "../music/artist-paths.js";
 import { recordDeliveredQuality } from "./downloaded-tracks-import-service.js";
 import { clearUnmappedFilesForKnownPaths, isUnmappedFileCheckCurrent, UNMAPPED_CLEAR_BATCH_SIZE, type KnownLibraryPath } from "./unmapped-files.js";
 import {
-    AUDIO_EXTENSIONS, isUnreadableAudio, measureUnmappedMedia, NO_CATALOG_RELEASE_REASON, saveUnmappedFile, titleFromFileName,
+    AUDIO_EXTENSIONS, hasReservedDirectorySegment, measureUnmappedMedia, NO_CATALOG_RELEASE_REASON, saveUnmappedFile, titleFromFileName, unreadableAudioReason,
     type UnmappedMetrics,
 } from "./library-scan-root-review.js";
 import { relinkUnresolvedLibraryFiles } from "./library-scan-relink.js";
@@ -481,6 +481,9 @@ export class DiskScanService {
             const rows = read.all(cursor) as Array<{ id: number; file_path: string; relative_path: string | null; library_root: string }>;
             if (!rows.length) break;
             const pruneRows = rows.filter(row => {
+                if (hasReservedDirectorySegment(row.file_path, row.library_root, row.relative_path)) {
+                    return true;
+                }
                 if (isMissingLibraryFile({
                     filePath: row.file_path, relativePath: row.relative_path, libraryRoot: row.library_root,
                 })) {
@@ -493,12 +496,13 @@ export class DiskScanService {
                 unmappedOrphans += await withSqliteWriteGate(() => db.transaction(() => {
                     let removed = 0;
                     for (const row of batch) {
-                        const isMissing = isMissingLibraryFile({
+                        const isReserved = hasReservedDirectorySegment(row.file_path, row.library_root, row.relative_path);
+                        const isMissing = !isReserved && isMissingLibraryFile({
                             filePath: row.file_path,
                             relativePath: row.relative_path,
                             libraryRoot: row.library_root,
                         });
-                        if (isMissing || linkedLibraryPathExists(row.file_path)) {
+                        if (isReserved || isMissing || linkedLibraryPathExists(row.file_path)) {
                             removed += remove.run(row.id, row.file_path).changes;
                         }
                     }
@@ -1293,7 +1297,7 @@ export class DiskScanService {
                             const stats = fs.statSync(resolved);
                             const isInsensitive = isCaseInsensitivePath(resolved);
                             const existingUnmapped = db.prepare(`
-                                SELECT file_size, file_mtime_ms, ignored, updated_at
+                                SELECT file_size, file_mtime_ms, ignored, updated_at, detected_track, codec, audio_quality
                                 FROM UnmappedFiles
                                 WHERE file_path = ?
                                    OR (LOWER(file_path) = LOWER(?) AND ? = 1)
@@ -1303,12 +1307,17 @@ export class DiskScanService {
                                 file_mtime_ms: number | null;
                                 ignored: number;
                                 updated_at: string | null;
+                                detected_track: string | null;
+                                codec: string | null;
+                                audio_quality: string | null;
                             } | undefined;
                             if (existingUnmapped) {
                                 if (existingUnmapped.ignored) {
                                     continue;
                                 }
-                                if (isUnmappedFileCheckCurrent({
+                                const missingDerivedFields = !existingUnmapped.detected_track?.trim()
+                                    || (Boolean(existingUnmapped.codec?.trim()) && !existingUnmapped.audio_quality?.trim());
+                                if (!missingDerivedFields && isUnmappedFileCheckCurrent({
                                     fileSize: existingUnmapped.file_size,
                                     fileMtimeMs: existingUnmapped.file_mtime_ms,
                                     updatedAt: existingUnmapped.updated_at,
@@ -1336,7 +1345,7 @@ export class DiskScanService {
                                 const metadata = await mm.parseFile(resolved, { duration: true, skipCovers: true });
                                 if (metadata.common.artist) detectedArtist = metadata.common.artist;
                                 if (metadata.common.album) detectedAlbum = metadata.common.album;
-                                if (metadata.common.title) detectedTrack = metadata.common.title;
+                                if (metadata.common.title?.trim()) detectedTrack = metadata.common.title.trim();
                                 musicbrainzRecordingId = metadata.common.musicbrainz_recordingid || null;
                                 // music-metadata maps the MUSICBRAINZ_RELEASETRACKID tag
                                 // (Discogenius' "MusicBrainz Release Track Id" = the track
@@ -1351,7 +1360,7 @@ export class DiskScanService {
                                 // Fall back to folder guesses when tags are unreadable.
                             }
                             const metrics = await measureUnmappedMedia(resolved, format);
-                            detectedTrack ??= titleFromFileName(resolved);
+                            detectedTrack ||= titleFromFileName(resolved);
 
                             parsedForUnmapped = {
                                 detectedArtist,
@@ -1374,7 +1383,9 @@ export class DiskScanService {
                                     || extractNamingMbid(path.basename(path.dirname(resolved))),
                                 durationSeconds: metrics.duration || null,
                             };
-                            if (isUnreadableAudio(resolved, metrics)) {
+                            const damageReason = unreadableAudioReason(resolved, metrics, stats.size);
+                            if (damageReason) {
+                                console.warn(`[LibraryScan] Marking unmapped audio damaged (${damageReason}): ${resolved}`);
                                 unmappedReason = DAMAGED_FILE_REASON;
                             } else if (AUDIO_EXTENSIONS.has(ext)) {
                                 key = libraryRootKeyForFile(rootPath, resolved, metrics.audioQuality);

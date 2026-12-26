@@ -6,6 +6,7 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { invalidateAllDownloadState } from "../download/download-state.js";
 import { Config } from "../config/config.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
+import { pruneReservedUnmappedFiles } from "../mediafiles/library-scan-root-review.js";
 import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
 import { releaseUnconfirmedDownloadUnavailability } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
@@ -224,6 +225,10 @@ export function pruneOrphanDownloadFolders(): number {
       }
     };
     visit(stagingRoot, 0);
+  }
+  const prunedStagingRows = pruneReservedUnmappedFiles();
+  if (prunedStagingRows > 0) {
+    console.log(`[Maintenance] Pruned ${prunedStagingRows} reserved/staging row(s) from UnmappedFiles`);
   }
   return removed;
 }

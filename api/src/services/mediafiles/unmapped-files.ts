@@ -1,10 +1,13 @@
 import fs from "fs";
 import path from "path";
+import levenshtein from "fast-levenshtein";
 import * as mm from "music-metadata";
 import { getConfigSection } from "../config/config.js";
+import { getUnmappedMediaMetrics } from "../music/library-media-metrics.js";
 import { DAMAGED_FILE_REASON } from "./audio-damage.js";
-import { readFolderIdentity } from "./loose-file-labels.js";
-import { NO_CATALOG_RELEASE_REASON, ROOT_REVIEW_REASON } from "./library-scan-root-review.js";
+import { readFileNames, readFolderIdentity } from "./loose-file-labels.js";
+import { mapReleaseTracks, type LocalTrackInfo, type MbTrack } from "./lidarr-distance.js";
+import { NO_CATALOG_RELEASE_REASON, ROOT_REVIEW_REASON, titleFromFileName } from "./library-scan-root-review.js";
 import { unicodeSpellings } from "./path-utils.js";
 import { ensureAlbumInCatalog } from "../metadata/album-hydration.js";
 import { isReleaseStatusIncluded } from "../metadata/musicbrainz-release-group-filter.js";
@@ -54,6 +57,7 @@ import {
     parseFolderMbid,
     planFolderAutoImport,
     readTag,
+    stripFolderMbidSuffix,
     titleDistance,
     type AutoImportCandidateRelease,
     type AutoImportFile,
@@ -81,6 +85,79 @@ const TRACK_TITLE_EVIDENCE_SHARE = 0.8;
 const TRACK_TITLE_DISTANCE = 0.2;
 const ONLINE_LOOKUP_ARTIST_DISTANCE = 0.1;
 const ONLINE_LOOKUP_TITLE_DISTANCE = 0.25;
+const SUGGEST_MAX_EDITIONS = 60;
+const SUGGEST_MAX_RESULTS = 10;
+const SUGGEST_HIGH_SCORE = 85;
+const SUGGEST_MEDIUM_SCORE = 60;
+const SUGGEST_RUNNER_UP_MEDIUM_SCORE = 70;
+const SUGGEST_HIGH_MARGIN = 8;
+
+export interface UnmappedSuggestTrackMatch {
+    fileId: number;
+    trackId: number;
+    trackTitle: string;
+    score: number;
+}
+
+export interface UnmappedSuggestCandidate {
+    albumId: number;
+    albumMbid: string | null;
+    editionId: number;
+    editionMbid: string | null;
+    artistName: string;
+    albumTitle: string;
+    releaseDate: string | null;
+    score: number;
+    confidence: "high" | "medium" | "low";
+    matchedTracks: UnmappedSuggestTrackMatch[];
+    reason: string;
+}
+
+export interface UnmappedSuggestGroup {
+    groupKey: string;
+    fileIds: number[];
+    inferredArtist: string | null;
+    inferredAlbum: string | null;
+    suggestions: UnmappedSuggestCandidate[];
+}
+
+export interface UnmappedSuggestResponse {
+    groups: UnmappedSuggestGroup[];
+}
+
+interface SuggestPreparedFile {
+    file: UnmappedFile;
+    dir: string;
+    artist: string | null;
+    artistMbid: string | null;
+    album: string | null;
+    albumMbid: string | null;
+    releaseMbid: string | null;
+    recordingMbid: string | null;
+    title: string | null;
+    trackNumber: number | null;
+    discNumber: number | null;
+    durationSeconds: number | null;
+    damaged: boolean;
+}
+
+interface SuggestEditionRow {
+    editionId: number;
+    editionMbid: string | null;
+    editionTitle: string;
+    releaseDate: string | null;
+    status: string | null;
+    artistMbid: string | null;
+    artistName: string;
+    albumId: number;
+    albumMbid: string | null;
+    albumTitle: string;
+    firstReleaseDate: string | null;
+    primaryType: string | null;
+    secondaryTypes: string | null;
+    monitored: number;
+    tracks: Array<MbTrack & { releaseMbid: string | null }>;
+}
 
 type AutoImportAction =
     | { type: "review"; reason: string }
@@ -118,7 +195,7 @@ export class UnmappedFilesService {
 
     listFiles(limit?: number, offset?: number): { items: UnmappedFile[]; total: number } {
         return {
-            items: this.repository.findAll(limit, offset),
+            items: this.repository.findAll(limit, offset).map(withDerivedDisplayFields),
             total: this.repository.count(),
         };
     }
@@ -350,6 +427,304 @@ export class UnmappedFilesService {
         return mapped;
     }
 
+    async suggestForFileIds(fileIds: number[], options?: { folder?: string }): Promise<UnmappedSuggestResponse> {
+        const uniqueIds = [...new Set(fileIds)];
+        const files = this.repository.findByIds(uniqueIds);
+        if (files.length === 0) return { groups: [] };
+
+        const libraries = this.listManualImportLibraries().map((library) => ({ id: library.id, rootPath: library.rootPath }));
+        const fallbackLibraryId = libraries[0]?.id ?? -1;
+        const folderHint = options?.folder?.trim() || null;
+
+        const prepared: SuggestPreparedFile[] = [];
+        const byDir = new Map<string, UnmappedFile[]>();
+        for (const file of files) {
+            const dir = normalizeDir(path.dirname(file.file_path));
+            const list = byDir.get(dir) ?? [];
+            list.push(file);
+            byDir.set(dir, list);
+        }
+        const fileFactsById = new Map<number, { title: string; track: number | null; disc: number | null }>();
+        for (const dirFiles of byDir.values()) {
+            const facts = readFileNames(dirFiles.map((file) => file.filename));
+            dirFiles.forEach((file, index) => fileFactsById.set(file.id, facts[index]));
+        }
+
+        for (const file of files) {
+            const identity = await this.readTags(file.file_path);
+            const dir = normalizeDir(path.dirname(file.file_path));
+            const rootPath = libraryRootPathFor(file.file_path, libraries);
+            const folderIdentity = rootPath
+                ? readFolderIdentity(path.dirname(file.file_path), rootPath)
+                : folderHint && path.isAbsolute(folderHint) && dir.startsWith(normalizeDir(folderHint))
+                    ? readFolderIdentity(path.dirname(file.file_path), folderHint)
+                    : { artist: null, album: null, year: null, disc: null };
+            const hintIdentity = folderHint && !folderIdentity.artist && !folderIdentity.album
+                ? readHintFolderIdentity(folderHint)
+                : { artist: null, album: null };
+            const fileNameFacts = fileFactsById.get(file.id) ?? { title: "", track: null, disc: null };
+
+            const tagArtist = readTag(identity.tags, "albumartist", "album artist", "artist");
+            const tagAlbum = readTag(identity.tags, "album");
+            const tagTitle = readTag(identity.tags, "title");
+            const tagTrack = readTag(identity.tags, "track", "tracknumber");
+            const tagDisc = readTag(identity.tags, "disc", "discnumber", "disk");
+            const storedDuration = file.duration != null && file.duration > 0 ? file.duration : null;
+            const knownArtist = stripFolderMbidSuffix(tagArtist || file.detected_artist || folderIdentity.artist || hintIdentity.artist);
+            const folderAlbumClean = stripFolderMbidSuffix(folderIdentity.album);
+            const folderAlbumIsArtist = Boolean(
+                !folderIdentity.artist
+                && folderAlbumClean
+                && knownArtist
+                && (folderAlbumClean.toLowerCase() === knownArtist.toLowerCase()
+                    || picardSimilarity(folderAlbumClean, knownArtist) >= 0.75),
+            );
+            const inferredAlbumValue = stripFolderMbidSuffix(
+                tagAlbum || file.detected_album || (folderAlbumIsArtist ? null : folderAlbumClean) || hintIdentity.album,
+            );
+
+            prepared.push({
+                file: withDerivedDisplayFields(file),
+                dir,
+                artist: knownArtist,
+                artistMbid: (readTag(identity.tags, "musicbrainz_albumartistid", "MusicBrainz Album Artist Id")
+                    ?? parseFolderMbid(path.basename(path.dirname(file.file_path))))?.toLowerCase() ?? null,
+                album: inferredAlbumValue,
+                albumMbid: readTag(identity.tags, "musicbrainz_releasegroupid", "MusicBrainz Release Group Id")?.toLowerCase() ?? null,
+                releaseMbid: (readTag(identity.tags, "musicbrainz_albumid", "MusicBrainz Album Id")
+                    ?? parseFolderMbid(path.basename(path.dirname(file.file_path))))?.toLowerCase() ?? null,
+                recordingMbid: readTag(identity.tags, "musicbrainz_trackid", "MusicBrainz Track Id")?.toLowerCase() ?? null,
+                title: (tagTitle || file.detected_track || fileNameFacts.title || titleFromFileName(file.file_path))?.trim() || null,
+                trackNumber: parseLeadingPositiveInt(tagTrack) ?? fileNameFacts.track,
+                discNumber: parseLeadingPositiveInt(tagDisc) ?? folderIdentity.disc ?? fileNameFacts.disc,
+                durationSeconds: identity.durationSeconds ?? storedDuration,
+                damaged: file.reason === DAMAGED_FILE_REASON
+                    || file.file_size === 0
+                    || (file.duration != null && file.duration <= 0),
+            });
+        }
+
+        const groups: UnmappedSuggestGroup[] = [];
+        for (const grouped of groupTracksForSuggestion(prepared)) {
+            const inferredArtist = mostCommonString(grouped.items.map((item) => item.artist));
+            const inferredAlbum = mostCommonString(grouped.items.map((item) => item.album));
+            const activeItems = grouped.items.filter((item) => !item.damaged);
+            if (activeItems.length === 0) {
+                groups.push({
+                    groupKey: grouped.groupKey,
+                    fileIds: grouped.items.map((item) => item.file.id),
+                    inferredArtist,
+                    inferredAlbum,
+                    suggestions: [],
+                });
+                continue;
+            }
+            const groupRoot = libraryRootPathFor(activeItems[0].file.file_path, libraries);
+            const libraryId = libraries.find((library) => groupRoot && normalizeDir(library.rootPath) === normalizeDir(groupRoot))?.id
+                ?? fallbackLibraryId;
+            const editions = this.findSuggestionEditions(activeItems, inferredArtist, inferredAlbum, libraryId);
+            const suggestions = rankSuggestionEditions(activeItems, editions, inferredArtist, inferredAlbum);
+            groups.push({
+                groupKey: grouped.groupKey,
+                fileIds: grouped.items.map((item) => item.file.id),
+                inferredArtist,
+                inferredAlbum,
+                suggestions,
+            });
+        }
+        return { groups };
+    }
+
+    private findSuggestionEditions(
+        items: SuggestPreparedFile[],
+        inferredArtist: string | null,
+        inferredAlbum: string | null,
+        libraryId: number,
+    ): SuggestEditionRow[] {
+        const editionIds = new Set<number>();
+        const addId = (id: number) => {
+            if (editionIds.size < SUGGEST_MAX_EDITIONS && Number.isInteger(id) && id > 0) editionIds.add(id);
+        };
+
+        const releaseMbids = [...new Set(items.map((item) => item.releaseMbid).filter((v): v is string => Boolean(v)))];
+        if (releaseMbids.length > 0) {
+            const byMbid = db.prepare("SELECT id FROM AlbumEditions WHERE lower(mbid) = lower(?) LIMIT 1");
+            for (const mbid of releaseMbids) {
+                const row = byMbid.get(mbid) as { id: number } | undefined;
+                if (row) addId(row.id);
+            }
+        }
+
+        const artistMbids = new Set<string>(
+            items.map((item) => item.artistMbid).filter((v): v is string => Boolean(v)),
+        );
+        if (artistMbids.size === 0 && inferredArtist) {
+            const rows = db.prepare("SELECT mbid FROM ArtistMetadata WHERE name = ? COLLATE NOCASE LIMIT 5")
+                .all(inferredArtist) as Array<{ mbid: string }>;
+            for (const row of rows) artistMbids.add(row.mbid);
+        }
+
+        if (inferredAlbum && artistMbids.size > 0) {
+            const byArtist = db.prepare(`
+                SELECT edition.id, edition.title AS editionTitle, album.title AS albumTitle
+                FROM AlbumEditions edition
+                JOIN Albums album ON album.id = edition.release_group_id
+                WHERE edition.artist_mbid = ? AND edition.mbid IS NOT NULL
+                ORDER BY edition.id
+            `);
+            for (const artistMbid of artistMbids) {
+                const rows = byArtist.all(artistMbid) as Array<{ id: number; editionTitle: string; albumTitle: string }>;
+                for (const row of rows) {
+                    const sim = Math.max(
+                        picardSimilarity(inferredAlbum, row.editionTitle),
+                        picardSimilarity(inferredAlbum, row.albumTitle),
+                    );
+                    const dist = Math.min(
+                        titleDistance(inferredAlbum, row.editionTitle),
+                        titleDistance(inferredAlbum, row.albumTitle),
+                    );
+                    if (sim >= 0.55 || dist <= 0.4) addId(row.id);
+                }
+            }
+        }
+
+        const uniqueTitles = [...new Set(items.map((item) => item.title).filter((v): v is string => Boolean(v)))].slice(0, 12);
+
+        const recordingMbids = [...new Set(items.map((item) => item.recordingMbid).filter((v): v is string => Boolean(v)))].slice(0, 12);
+        if (recordingMbids.length > 0) {
+            const byRecMbid = db.prepare("SELECT DISTINCT album_edition_id AS id FROM Tracks WHERE recording_mbid = ? LIMIT 30");
+            for (const recMbid of recordingMbids) {
+                for (const row of byRecMbid.all(recMbid) as Array<{ id: number }>) addId(row.id);
+            }
+        }
+
+        if (uniqueTitles.length > 0 && artistMbids.size > 0) {
+            const byRecTitle = db.prepare(`
+                SELECT DISTINCT t.album_edition_id AS id
+                FROM Recordings r
+                JOIN Tracks t ON t.recording_id = r.id
+                WHERE r.artist_mbid = ? AND r.is_video = 0 AND r.title = ? COLLATE NOCASE
+                LIMIT 30
+            `);
+            const byTrackTitle = db.prepare(`
+                SELECT DISTINCT t.album_edition_id AS id
+                FROM Tracks t
+                JOIN AlbumEditions ae ON ae.id = t.album_edition_id
+                WHERE ae.artist_mbid = ? AND t.title = ?
+                LIMIT 30
+            `);
+            for (const artistMbid of artistMbids) {
+                for (const title of uniqueTitles) {
+                    for (const row of byRecTitle.all(artistMbid, title) as Array<{ id: number }>) addId(row.id);
+                    for (const row of byTrackTitle.all(artistMbid, title) as Array<{ id: number }>) addId(row.id);
+                }
+            }
+
+            if (editionIds.size < 10) {
+                const artistRecordings = db.prepare(`
+                    SELECT id, title FROM Recordings
+                    WHERE artist_mbid = ? AND is_video = 0
+                    LIMIT 500
+                `);
+                const byRecordingId = db.prepare("SELECT DISTINCT album_edition_id AS id FROM Tracks WHERE recording_id = ? LIMIT 30");
+                for (const artistMbid of artistMbids) {
+                    const recordings = artistRecordings.all(artistMbid) as Array<{ id: number; title: string }>;
+                    const matched = recordings
+                        .map((rec) => ({
+                            id: rec.id,
+                            sim: Math.max(...uniqueTitles.map((title) => Math.max(
+                                picardSimilarity(title, rec.title),
+                                picardSimilarity(stripBracketQualifiers(title), stripBracketQualifiers(rec.title)),
+                            ))),
+                        }))
+                        .filter((entry) => entry.sim >= 0.68)
+                        .sort((a, b) => b.sim - a.sim)
+                        .slice(0, 15);
+                    for (const entry of matched) {
+                        for (const row of byRecordingId.all(entry.id) as Array<{ id: number }>) addId(row.id);
+                    }
+                }
+            }
+        }
+
+        if (uniqueTitles.length > 0 && (artistMbids.size === 0 || editionIds.size < 10)) {
+            const byExactTrackTitle = db.prepare(`
+                SELECT DISTINCT t.album_edition_id AS id
+                FROM Tracks t
+                JOIN Recordings r ON r.id = t.recording_id
+                WHERE t.title = ? AND r.is_video = 0
+                LIMIT 40
+            `);
+            for (const title of uniqueTitles) {
+                for (const variant of titleLookupVariants(title)) {
+                    for (const row of byExactTrackTitle.all(variant) as Array<{ id: number }>) addId(row.id);
+                }
+            }
+        }
+
+        if (editionIds.size === 0) return [];
+        const ids = [...editionIds];
+        const placeholders = ids.map(() => "?").join(",");
+        const editions = db.prepare(`
+            SELECT
+                edition.id AS editionId,
+                edition.mbid AS editionMbid,
+                edition.title AS editionTitle,
+                edition.date AS releaseDate,
+                edition.status AS status,
+                edition.artist_mbid AS artistMbid,
+                COALESCE(artist.name, '') AS artistName,
+                album.id AS albumId,
+                album.mbid AS albumMbid,
+                album.title AS albumTitle,
+                album.first_release_date AS firstReleaseDate,
+                album.primary_type AS primaryType,
+                album.secondary_types AS secondaryTypes,
+                EXISTS(SELECT 1 FROM LibraryEditions le WHERE le.edition_id = edition.id AND le.library_id = ?) AS monitored
+            FROM AlbumEditions edition
+            JOIN Albums album ON album.id = edition.release_group_id
+            LEFT JOIN ArtistMetadata artist ON artist.mbid = edition.artist_mbid
+            WHERE edition.id IN (${placeholders})
+            ORDER BY edition.id
+        `).all(libraryId, ...ids) as Array<Omit<SuggestEditionRow, "tracks">>;
+
+        const tracks = db.prepare(`
+            SELECT
+                track.id,
+                track.album_edition_id AS editionId,
+                track.title,
+                track.position,
+                track.medium_position AS mediumPosition,
+                COALESCE(track.length_ms, recording.length_ms) AS durationMs,
+                recording.mbid AS recordingMbid,
+                track.release_mbid AS releaseMbid
+            FROM Tracks track
+            JOIN Recordings recording ON recording.id = track.recording_id
+            WHERE track.album_edition_id IN (${placeholders})
+              AND recording.is_video = 0
+            ORDER BY track.album_edition_id, track.medium_position, track.position, track.id
+        `).all(...ids) as Array<MbTrack & { editionId: number; releaseMbid: string | null }>;
+
+        const tracksByEdition = new Map<number, Array<MbTrack & { releaseMbid: string | null }>>();
+        for (const track of tracks) {
+            const list = tracksByEdition.get(track.editionId) ?? [];
+            list.push({
+                id: track.id,
+                title: track.title,
+                position: track.position,
+                mediumPosition: track.mediumPosition,
+                durationMs: track.durationMs,
+                recordingMbid: track.recordingMbid,
+                releaseMbid: track.releaseMbid,
+            });
+            tracksByEdition.set(track.editionId, list);
+        }
+
+        return editions
+            .map((edition) => ({ ...edition, tracks: tracksByEdition.get(edition.editionId) ?? [] }))
+            .filter((edition) => edition.tracks.length > 0);
+    }
+
     private async describeFiles(files: UnmappedFile[], libraries: Array<{ rootPath: string }>): Promise<AutoImportFile[]> {
         const described: AutoImportFile[] = [];
         for (const file of files) {
@@ -439,6 +814,7 @@ export class UnmappedFilesService {
 
             let needsRecheck = false;
             const statsById = new Map<number, fs.Stats>();
+            const missingDisplayFields: UnmappedFile[] = [];
             for (const file of files) {
                 let stats: fs.Stats;
                 try {
@@ -447,6 +823,9 @@ export class UnmappedFilesService {
                     continue;
                 }
                 statsById.set(file.id, stats);
+                if (!file.detected_track?.trim() || (!file.audio_quality?.trim() && Boolean(file.codec?.trim()))) {
+                    missingDisplayFields.push(file);
+                }
                 if (SCAN_REASONS.has(file.reason ?? "") || !isUnmappedFileCheckCurrent({
                     fileSize: file.file_size,
                     fileMtimeMs: file.file_mtime_ms ?? null,
@@ -460,6 +839,21 @@ export class UnmappedFilesService {
             }
 
             if (statsById.size === 0) continue;
+            if (!needsRecheck && missingDisplayFields.length > 0) {
+                await withSqliteWriteGate(() => {
+                    const patch = db.prepare(`
+                        UPDATE UnmappedFiles
+                        SET detected_track = COALESCE(NULLIF(TRIM(detected_track), ''), ?),
+                            audio_quality = COALESCE(NULLIF(TRIM(audio_quality), ''), ?),
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    `);
+                    for (const file of missingDisplayFields) {
+                        const derived = withDerivedDisplayFields(file);
+                        patch.run(derived.detected_track, derived.audio_quality, file.id);
+                    }
+                }, "unmapped:backfill");
+            }
             if (!needsRecheck) {
                 skippedFolders++;
                 continue;
@@ -477,12 +871,17 @@ export class UnmappedFilesService {
             await withSqliteWriteGate(() => {
                 const stamp = db.prepare(`
                     UPDATE UnmappedFiles
-                    SET file_size = ?, file_mtime_ms = ?, updated_at = CURRENT_TIMESTAMP
+                    SET file_size = ?, file_mtime_ms = ?,
+                        detected_track = COALESCE(NULLIF(TRIM(detected_track), ''), ?),
+                        audio_quality = COALESCE(NULLIF(TRIM(audio_quality), ''), ?),
+                        updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 `);
                 for (const file of planned.files) {
                     const stats = statsById.get(file.id);
-                    if (stats) stamp.run(stats.size, stats.mtimeMs, file.id);
+                    if (!stats) continue;
+                    const derived = withDerivedDisplayFields(file);
+                    stamp.run(stats.size, stats.mtimeMs, derived.detected_track, derived.audio_quality, file.id);
                 }
             }, "unmapped:write");
         }
@@ -1026,4 +1425,417 @@ export function clearUnmappedFilesForKnownPaths(paths: KnownLibraryPath[]): numb
         DELETE FROM UnmappedFiles WHERE LOWER(file_path) IN (SELECT LOWER(value) FROM json_each(?))
     `).run(JSON.stringify(insensitive));
     return exactResult.changes + foldedResult.changes;
+}
+
+const MULTI_DISC_DIR_RE = /^(.*(?:^|[\\/\s._-])(?:dis[ck]|cd)[\W_]*)\d+$/i;
+const VARIOUS_ARTIST_LABELS = new Set(["", "various artists", "various", "va", "unknown"]);
+
+function normalizeDir(dir: string): string {
+    return dir.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseLeadingPositiveInt(value: string | null): number | null {
+    if (!value) return null;
+    const match = /^\s*(\d+)/.exec(value);
+    if (!match) return null;
+    const num = Number(match[1]);
+    return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function stripBracketQualifiers(value: string): string {
+    return value.replace(/\s*[([][^()[\]]*[)\]]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function titleLookupVariants(title: string): string[] {
+    const trimmed = title.trim();
+    const stripped = stripBracketQualifiers(trimmed);
+    const titleCased = (value: string) =>
+        value.replace(/\S+/g, (word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
+    return [...new Set([trimmed, stripped, titleCased(trimmed), titleCased(stripped)].filter(Boolean))];
+}
+
+function readHintFolderIdentity(folder: string): { artist: string | null; album: string | null } {
+    const cleaned = stripFolderMbidSuffix(path.basename(folder.replace(/\\/g, "/"))) ?? "";
+    const parts = cleaned.split(/\s+-\s+/).map((part) => part.trim()).filter(Boolean);
+    if (parts.length >= 2) return { artist: parts[0], album: parts.slice(1).join(" - ") };
+    return { artist: null, album: parts[0] || null };
+}
+
+function withDerivedDisplayFields(file: UnmappedFile): UnmappedFile {
+    const detectedTrack = file.detected_track?.trim() || titleFromFileName(file.file_path);
+    const audioQuality = file.audio_quality?.trim()
+        || getUnmappedMediaMetrics({
+            codec: file.codec,
+            bitsPerSample: file.bit_depth,
+            sampleRate: file.sample_rate,
+            bitrate: file.bitrate,
+            numberOfChannels: file.channels,
+        }).audioQuality;
+    if (detectedTrack === file.detected_track && audioQuality === file.audio_quality) {
+        return file;
+    }
+    return { ...file, detected_track: detectedTrack, audio_quality: audioQuality };
+}
+
+function mostCommonString(values: Array<string | null>): string | null {
+    const counts = new Map<string, { value: string; count: number }>();
+    for (const value of values) {
+        const trimmed = value?.trim();
+        if (!trimmed) continue;
+        const key = trimmed.toLowerCase();
+        const existing = counts.get(key);
+        if (existing) existing.count++;
+        else counts.set(key, { value: trimmed, count: 1 });
+    }
+    let best: { value: string; count: number } | null = null;
+    for (const entry of counts.values()) {
+        if (!best || entry.count > best.count) best = entry;
+    }
+    return best?.value ?? null;
+}
+
+function astrcmp(left: string, right: string): number {
+    if (!left && !right) return 1;
+    if (!left || !right) return 0;
+    const maxLen = Math.max(left.length, right.length);
+    return (maxLen - levenshtein.get(left, right)) / maxLen;
+}
+
+/** Port of Picard's word-based similarity2 (picard/similarity.py). */
+export function picardSimilarity(a: string | null | undefined, b: string | null | undefined): number {
+    const left = (a ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    const right = (b ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    if (!left || !right) return 0;
+    if (left === right) return 1;
+
+    let aWords = left.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    let bWords = right.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (aWords.length === 0 || bWords.length === 0) return 0;
+    if (aWords.length > bWords.length) {
+        const swap = aWords;
+        aWords = bWords;
+        bWords = swap;
+    }
+    const remaining = [...bWords];
+    let score = 0;
+    for (const word of aWords) {
+        let bestSim = 0;
+        let bestIndex = -1;
+        for (let i = 0; i < remaining.length; i++) {
+            const sim = astrcmp(word, remaining[i]);
+            if (sim > bestSim) {
+                bestSim = sim;
+                bestIndex = i;
+            }
+        }
+        if (bestIndex >= 0) {
+            score += bestSim;
+            if (bestSim > 0.6) remaining.splice(bestIndex, 1);
+        }
+    }
+    return score / (aWords.length + remaining.length * 0.4);
+}
+
+function hasCommonEntry(values: readonly string[], threshold: number, fuzz: number): boolean {
+    if (values.length === 0) return true;
+    const counts = new Map<string, number>();
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+    const groups = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    let distinctCount = groups.length;
+    let mostCommonCount = groups[0][1];
+    const mostCommonEntry = groups[0][0];
+    for (let i = 1; i < groups.length; i++) {
+        const [entry, count] = groups[i];
+        if (mostCommonEntry && entry && astrcmp(mostCommonEntry, entry) > fuzz) {
+            distinctCount--;
+            mostCommonCount += count;
+        }
+    }
+    if (distinctCount > 1 && (distinctCount / values.length > threshold || mostCommonCount / values.length < 1 - threshold)) {
+        return false;
+    }
+    return true;
+}
+
+function isVariousArtistsGroup(items: readonly SuggestPreparedFile[]): boolean {
+    const artists = items.map((item) => (item.artist ?? "").trim().toLowerCase());
+    const mostCommon = mostCommonString(artists) ?? "";
+    if (VARIOUS_ARTIST_LABELS.has(mostCommon.toLowerCase()) && artists.some(Boolean)) {
+        return true;
+    }
+    // Without an album tag, differing artists are loose tracks rather than a VA compilation.
+    const hasAlbumTag = items.some((item) => Boolean(item.album?.trim()));
+    if (!hasAlbumTag) return false;
+    return !hasCommonEntry(artists, 0.75, 0.9);
+}
+
+function looksLikeSingleRelease(items: readonly SuggestPreparedFile[]): boolean {
+    const albumMbids = new Set(items.map((item) => item.albumMbid).filter(Boolean));
+    const releaseMbids = new Set(items.map((item) => item.releaseMbid).filter(Boolean));
+    if (albumMbids.size > 1 || releaseMbids.size > 1) return false;
+    const albums = items.map((item) => (item.album ?? "").trim().toLowerCase());
+    if (!hasCommonEntry(albums, 0.25, 0.9)) return false;
+    if (!isVariousArtistsGroup(items)) {
+        const artists = items.map((item) => (item.artist ?? "").trim().toLowerCase());
+        if (!hasCommonEntry(artists, 0.25, 0.9)) return false;
+    }
+    return true;
+}
+
+function groupByDirectoryWithMultiDisc(
+    items: readonly SuggestPreparedFile[],
+): Array<{ groupKey: string; items: SuggestPreparedFile[] }> {
+    const byDir = new Map<string, SuggestPreparedFile[]>();
+    for (const item of items) {
+        const list = byDir.get(item.dir) ?? [];
+        list.push(item);
+        byDir.set(item.dir, list);
+    }
+    const sortedDirs = [...byDir.keys()].sort((a, b) => a.localeCompare(b));
+    const groups: Array<{ groupKey: string; items: SuggestPreparedFile[] }> = [];
+    let currentKey = "";
+    let currentItems: SuggestPreparedFile[] = [];
+    let multiDiscRegex: RegExp | null = null;
+
+    const flush = () => {
+        if (currentItems.length > 0) {
+            groups.push({ groupKey: currentKey, items: currentItems });
+            currentItems = [];
+            currentKey = "";
+        }
+        multiDiscRegex = null;
+    };
+
+    for (const dir of sortedDirs) {
+        const dirItems = byDir.get(dir) ?? [];
+        if (multiDiscRegex && multiDiscRegex.test(dir)) {
+            currentItems.push(...dirItems);
+            continue;
+        }
+        flush();
+        currentItems = [...dirItems];
+        const match = MULTI_DISC_DIR_RE.exec(dir);
+        if (match) {
+            const root = match[1];
+            multiDiscRegex = new RegExp(`^${escapeRegExp(root)}\\d+$`, "i");
+            currentKey = root.replace(/[\\/\s._-]+(?:dis[ck]|cd)[\W_]*$/i, "") || dir;
+        } else {
+            currentKey = dir;
+            flush();
+        }
+    }
+    flush();
+    return groups;
+}
+
+/** Port of Lidarr TrackGroupingService: merge multi-disc subdirs, split heterogeneous folders. */
+export function groupTracksForSuggestion(
+    items: readonly SuggestPreparedFile[],
+): Array<{ groupKey: string; items: SuggestPreparedFile[] }> {
+    const out: Array<{ groupKey: string; items: SuggestPreparedFile[] }> = [];
+    const unprocessed: SuggestPreparedFile[] = [];
+
+    for (const group of groupByDirectoryWithMultiDisc(items)) {
+        if (looksLikeSingleRelease(group.items)) {
+            out.push(group);
+        } else {
+            unprocessed.push(...group.items);
+        }
+    }
+
+    const byAlbum = new Map<string, SuggestPreparedFile[]>();
+    for (const item of unprocessed) {
+        const key = (item.album ?? "").trim().toLowerCase();
+        const list = byAlbum.get(key) ?? [];
+        list.push(item);
+        byAlbum.set(key, list);
+    }
+    const unprocessed2: SuggestPreparedFile[] = [];
+    for (const [albumKey, groupItems] of byAlbum) {
+        if (albumKey && looksLikeSingleRelease(groupItems)) {
+            out.push({ groupKey: `album:${albumKey}`, items: groupItems });
+        } else {
+            unprocessed2.push(...groupItems);
+        }
+    }
+
+    const byArtistAlbum = new Map<string, SuggestPreparedFile[]>();
+    for (const item of unprocessed2) {
+        const artistKey = (item.artist ?? "").trim().toLowerCase();
+        const albumKey = (item.album ?? "").trim().toLowerCase();
+        const key = `${artistKey}::${albumKey}`;
+        const list = byArtistAlbum.get(key) ?? [];
+        list.push(item);
+        byArtistAlbum.set(key, list);
+    }
+    for (const [key, groupItems] of byArtistAlbum) {
+        out.push({
+            groupKey: groupItems.length === 1 ? `${groupItems[0].dir}#${groupItems[0].file.id}` : `group:${key}`,
+            items: groupItems,
+        });
+    }
+    return out;
+}
+
+function rankSuggestionEditions(
+    items: SuggestPreparedFile[],
+    editions: SuggestEditionRow[],
+    inferredArtist: string | null,
+    inferredAlbum: string | null,
+): UnmappedSuggestCandidate[] {
+    const locals: LocalTrackInfo[] = items.map((item) => ({
+        id: item.file.id,
+        title: item.title,
+        artist: item.artist,
+        album: item.album,
+        trackNumber: item.trackNumber,
+        discNumber: item.discNumber,
+        discCount: null,
+        year: null,
+        country: null,
+        label: null,
+        disambiguation: null,
+        releaseMbid: item.releaseMbid,
+        recordingMbid: item.recordingMbid,
+        durationSeconds: item.durationSeconds,
+    }));
+    const localById = new Map(items.map((item) => [item.file.id, item]));
+    const releaseMbids = new Set(items.map((item) => item.releaseMbid).filter((v): v is string => Boolean(v)));
+    const artistMbids = new Set(items.map((item) => item.artistMbid).filter((v): v is string => Boolean(v)));
+
+    type RankedEntry = UnmappedSuggestCandidate & {
+        exactRelease: boolean;
+        artistSim: number;
+        sortDate: string;
+    };
+
+    const bestByAlbum = new Map<number, RankedEntry>();
+    for (const edition of editions) {
+        const pairing = mapReleaseTracks(locals, edition.tracks);
+        const matchedTracks: UnmappedSuggestTrackMatch[] = [];
+        let trackSimSum = 0;
+        let exactPositionHits = 0;
+        for (const pair of pairing.mapping) {
+            const local = localById.get(pair.local.id);
+            const titleSim = Math.max(
+                picardSimilarity(pair.local.title, pair.track.title),
+                picardSimilarity(stripBracketQualifiers(pair.local.title ?? ""), stripBracketQualifiers(pair.track.title)),
+            );
+            const recordingHit = Boolean(pair.local.recordingMbid && pair.local.recordingMbid === pair.track.recordingMbid?.toLowerCase());
+            const distNorm = pair.distance.normalized();
+            if (!recordingHit && distNorm > 0.6 && titleSim < 0.65) continue;
+            const trackScore01 = recordingHit ? 1 : Math.max(0, Math.min(1, 1 - distNorm));
+            trackSimSum += trackScore01;
+            if (local?.trackNumber && local.trackNumber === pair.track.position) exactPositionHits++;
+            matchedTracks.push({
+                fileId: pair.local.id,
+                trackId: pair.track.id,
+                trackTitle: pair.track.title,
+                score: Math.round(trackScore01 * 100),
+            });
+        }
+
+        const albumSim = inferredAlbum
+            ? Math.max(
+                picardSimilarity(inferredAlbum, edition.editionTitle),
+                picardSimilarity(inferredAlbum, edition.albumTitle),
+            )
+            : 0;
+        if (matchedTracks.length === 0 && albumSim < 0.6) continue;
+
+        const artistSim = edition.artistMbid && artistMbids.has(edition.artistMbid.toLowerCase())
+            ? 1
+            : inferredArtist
+                ? picardSimilarity(inferredArtist, edition.artistName)
+                : 0;
+        const exactRelease = Boolean(edition.editionMbid && releaseMbids.has(edition.editionMbid.toLowerCase()));
+        const coverage = matchedTracks.length / items.length;
+        const avgTrackSim = matchedTracks.length > 0 ? trackSimSum / matchedTracks.length : 0;
+        const trackComponent = coverage * avgTrackSim;
+        const artistComponent = inferredArtist || artistMbids.size > 0 ? artistSim : trackComponent;
+
+        const statusLower = (edition.status ?? "").trim().toLowerCase();
+        const isCompilation = /compilation/i.test(edition.secondaryTypes ?? "");
+        const isStudioAlbum = (edition.primaryType ?? "").toLowerCase() === "album" && !isCompilation;
+        let pref = 0;
+        if (statusLower === "official") pref += 0.4;
+        else if (statusLower === "bootleg") pref -= 0.15;
+        if (matchedTracks.length > 0) pref += 0.35 * (exactPositionHits / matchedTracks.length);
+        if (edition.monitored) pref += 0.15;
+        if (isStudioAlbum) pref += 0.1;
+        pref = Math.max(0, Math.min(1, pref));
+
+        let rawScore = inferredAlbum
+            ? trackComponent * 0.5 + albumSim * 0.25 + artistComponent * 0.15 + pref * 0.1
+            : trackComponent * 0.65 + artistComponent * 0.25 + pref * 0.1;
+        if (exactRelease && matchedTracks.length > 0) rawScore = Math.max(rawScore, 0.95);
+        const score = Math.round(Math.max(0, Math.min(1, rawScore)) * 100);
+        if (score < 35 && !exactRelease) continue;
+
+        const albumTitle = edition.editionTitle || edition.albumTitle;
+        const reason = exactRelease
+            ? `Matched MusicBrainz release ID (${matchedTracks.length}/${items.length} tracks)`
+            : !inferredAlbum && matchedTracks.length > 0
+                ? `Matched track "${matchedTracks[0].trackTitle}"${edition.artistName ? ` by ${edition.artistName}` : ""}`
+                : `Matched ${matchedTracks.length}/${items.length} tracks on "${albumTitle}"`;
+
+        const candidate: RankedEntry = {
+            albumId: edition.albumId,
+            albumMbid: edition.albumMbid,
+            editionId: edition.editionId,
+            editionMbid: edition.editionMbid,
+            artistName: edition.artistName,
+            albumTitle,
+            releaseDate: edition.releaseDate || edition.firstReleaseDate || null,
+            score,
+            confidence: "low",
+            matchedTracks,
+            reason,
+            exactRelease,
+            artistSim,
+            sortDate: edition.releaseDate || edition.firstReleaseDate || "9999-99-99",
+        };
+        const existing = bestByAlbum.get(edition.albumId);
+        if (!existing
+            || (candidate.exactRelease && !existing.exactRelease)
+            || (candidate.exactRelease === existing.exactRelease && (
+                candidate.score > existing.score
+                || (candidate.score === existing.score && candidate.sortDate < existing.sortDate)
+            ))) {
+            bestByAlbum.set(edition.albumId, candidate);
+        }
+    }
+
+    const ranked = [...bestByAlbum.values()]
+        .sort((a, b) =>
+            b.score - a.score
+            || b.matchedTracks.length - a.matchedTracks.length
+            || b.artistSim - a.artistSim
+            || a.sortDate.localeCompare(b.sortDate)
+            || a.editionId - b.editionId,
+        )
+        .slice(0, SUGGEST_MAX_RESULTS);
+
+    const margin = ranked.length > 1 ? ranked[0].score - ranked[1].score : ranked[0]?.score ?? 0;
+    return ranked.map(({ exactRelease: _exact, artistSim: _artistSim, sortDate: _sortDate, ...entry }, index) => {
+        let confidence: "high" | "medium" | "low";
+        let reason = entry.reason;
+        if (index === 0 && entry.score >= SUGGEST_HIGH_SCORE && (ranked.length === 1 || margin >= SUGGEST_HIGH_MARGIN)) {
+            confidence = "high";
+        } else if (index === 0 && entry.score >= SUGGEST_MEDIUM_SCORE) {
+            confidence = "medium";
+            if (entry.score >= SUGGEST_HIGH_SCORE && ranked.length > 1 && margin < SUGGEST_HIGH_MARGIN) {
+                reason = `${reason} (close runner-up)`;
+            }
+        } else if (index > 0 && entry.score >= SUGGEST_RUNNER_UP_MEDIUM_SCORE) {
+            confidence = "medium";
+        } else {
+            confidence = "low";
+        }
+        return { ...entry, confidence, reason };
+    });
 }
