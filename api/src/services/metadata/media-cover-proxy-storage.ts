@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fsyncDirectory, writeFileSynced } from "../mediafiles/media-file-rewrite.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { artworkKey, readArtworkSource, storeArtworkSource, type ArtworkIdentity, type ArtworkSource } from "./media-cover-state.js";
 
@@ -41,7 +42,7 @@ export async function commitArtworkProxies(options: {
     temp:path.join(folder,`.${identity.coverType}-${item.height}.${nonce}.tmp`),
   }));
   try {
-    for(const file of files) fs.writeFileSync(file.temp,file.buffer);
+    for(const file of files) writeFileSynced(file.temp, file.buffer);
     const published = await withSqliteWriteGate(()=>{
       if (!options.preferenceIsCurrent() || JSON.stringify(readArtworkSource(identity,folder))!==JSON.stringify(options.expectedSource)) return false;
       db.transaction(()=>{
@@ -55,6 +56,7 @@ export async function commitArtworkProxies(options: {
     },"publish artwork display proxies");
     if (published) {
       for(const file of files) await fs.promises.rename(file.temp,file.target);
+      fsyncDirectory(folder);
     }
     return published;
   } finally {

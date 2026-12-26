@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CONFIG_DIR } from "../config/bootstrap.js";
+import { writeFileAtomic } from "../mediafiles/media-file-rewrite.js";
 import { isSqliteBusyError } from "../../database.js";
 import { tryAcquireSqliteWriteMutex, releaseSqliteWriteMutex } from "../../database/sqlite-write-mutex.js";
 
@@ -24,20 +25,6 @@ function followUpDir(): string {
   return path.join(CONFIG_DIR, "artwork-materialize-followups");
 }
 
-function durableWrite(file: string, body: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const fd = fs.openSync(file, "w");
-  try {
-    fs.writeFileSync(fd, body);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  const dirFd = fs.openSync(path.dirname(file), "r");
-  try { fs.fsyncSync(dirFd); }
-  finally { fs.closeSync(dirFd); }
-}
-
 function readFollowUps(): StoredFollowUp[] {
   let names: string[] = [];
   try { names = fs.readdirSync(followUpDir()); }
@@ -47,7 +34,7 @@ function readFollowUps(): StoredFollowUp[] {
   }
   const items: StoredFollowUp[] = [];
   for (const name of names) {
-    if (!name.endsWith(".json")) continue;
+    if (!name.endsWith(".json") || name.startsWith(".")) continue;
     const file = path.join(followUpDir(), name);
     try {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as StoredFollowUp;
@@ -65,7 +52,7 @@ export function recordArtworkMaterializeFollowUp(item: ArtworkMaterializeFollowU
   if (existing) return;
   const id = crypto.randomUUID();
   const stored = { ...item, id, at: new Date().toISOString() };
-  durableWrite(path.join(followUpDir(), `${id}.json`), JSON.stringify(stored));
+  writeFileAtomic(path.join(followUpDir(), `${id}.json`), JSON.stringify(stored));
 }
 
 export function listArtworkMaterializeFollowUps(): ArtworkMaterializeFollowUp[] {

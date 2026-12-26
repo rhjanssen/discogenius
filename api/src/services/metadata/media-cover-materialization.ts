@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import * as jpeg from "jpeg-js";
 import * as pngjs from "pngjs";
+import { writeFileSynced } from "../mediafiles/media-file-rewrite.js";
 import { decodeArtworkImage, fetchArtworkWithFallbacks } from "./media-cover-image.js";
 import { artworkFileIdentity } from "./artwork-mutation-journal.js";
 import { commitArtworkSidecar } from "./artwork-sidecar-commit.js";
@@ -76,7 +77,7 @@ export async function materializeMediaCoverToFile(options: MediaCoverSidecarOpti
   const unchanged = fs.existsSync(options.outputPath) && mediaCoverFileSha256(options.outputPath) === hash;
   fs.mkdirSync(path.dirname(options.outputPath), { recursive: true });
   const staged = `${options.outputPath}.${crypto.randomUUID()}.tmp`;
-  if (!unchanged) fs.writeFileSync(staged, master);
+  if (!unchanged) writeFileSynced(staged, master);
   const originalIdentity = artworkFileIdentity(options.outputPath);
   const replacementIdentity = unchanged ? null : artworkFileIdentity(staged);
   const sourceStillSelected = (): void => {
