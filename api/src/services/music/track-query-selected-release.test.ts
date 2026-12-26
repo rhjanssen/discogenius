@@ -246,3 +246,56 @@ test("track list and detail prefer canonical TrackArtistCredits and RecordingArt
     { id: "ghost-id", name: "Ghost Guest", join_phrase: "" },
   ]);
 });
+
+test("track list and detail do not fall back to provider duration_ms when canonical length_ms is null", async () => {
+  const { db } = dbModule;
+  const { trackIds } = seedSelectedReleaseWithoutPlanOrFiles();
+  const [trackId] = trackIds;
+  db.prepare("UPDATE Tracks SET length_ms = NULL WHERE id = ?").run(trackId);
+  db.prepare("UPDATE Recordings SET length_ms = NULL WHERE id = (SELECT recording_id FROM Tracks WHERE id = ?)").run(trackId);
+
+  const { seedSelectedAcquisitionPlan } = await import("../../test-support/acquisition-plan-fixture.js");
+  const libraryEdition = db.prepare("SELECT id FROM LibraryEditions LIMIT 1").get() as { id: number };
+  const edition = db.prepare("SELECT id FROM AlbumEditions LIMIT 1").get() as { id: number };
+  const recId = db.prepare("SELECT recording_id FROM Tracks WHERE id = ?").pluck().get(trackId) as number;
+  const providerRelease = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
+    VALUES ('tidal', 'release', 'p-rel-dur', 'Bad Blood')
+    RETURNING id
+  `).get() as { id: number };
+  const providerTrack = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms)
+    VALUES ('tidal', 'track', 'p-trk-dur', 'Pompeii', 245000)
+    RETURNING id
+  `).get() as { id: number };
+  const member = db.prepare(`
+    INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position)
+    VALUES (?, ?, 1, 1) RETURNING id
+  `).get(providerRelease.id, providerTrack.id) as { id: number };
+  const editionMatch = db.prepare(`
+    INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'test', 1) RETURNING id
+  `).get(providerRelease.id, edition.id) as { id: number };
+  const trackMatch = db.prepare(`
+    INSERT INTO ProviderTrackMatches (provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', 1) RETURNING id
+  `).get(providerTrack.id, member.id, editionMatch.id, trackId, recId) as { id: number };
+  const variant = db.prepare(`
+    INSERT INTO ProviderItemAudioVariants (provider_item_id, variant_key, quality_class, provider_quality_label, availability)
+    VALUES (?, 'lossless', 'lossless', 'LOSSLESS', 'available') RETURNING id
+  `).get(providerTrack.id) as { id: number };
+  const plan = seedSelectedAcquisitionPlan(db, { libraryEditionId: libraryEdition.id, provider: "tidal" }) as { id: number };
+  const source = db.prepare(`
+    INSERT INTO AcquisitionPlanSources (plan_id, provider_edition_match_id, role, sort_order)
+    VALUES (?, ?, 'primary', 0) RETURNING id
+  `).get(plan.id, editionMatch.id) as { id: number };
+  db.prepare(`
+    INSERT INTO AcquisitionPlanTracks (plan_id, track_id, source_id, provider_track_match_id, provider_audio_variant_id, source_quality_snapshot)
+    VALUES (?, ?, ?, ?, ?, '{"quality":"LOSSLESS"}')
+  `).run(plan.id, trackId, source.id, trackMatch.id, variant.id);
+
+  const listed = trackQueryModule.listTracks({ monitored: true, libraryFilter: "all", limit: 10, offset: 0 });
+  const item = listed.items.find((row) => row.id === "trk-rec-pompeii");
+  assert.equal(item?.duration, 0);
+  assert.equal(trackQueryModule.getTrackDetail("trk-rec-pompeii")?.duration, 0);
+});

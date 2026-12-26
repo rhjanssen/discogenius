@@ -320,3 +320,41 @@ test("following and unfollowing a playlist enqueue SyncMediaServerPlaylists inst
     else db.prepare("DELETE FROM config WHERE key = 'settings.media_servers'").run();
   }
 });
+
+test("reading a playlist batches recording resolution and skips same-artist scans for downloaded matches", async () => {
+  const { default: Database } = await import("better-sqlite3");
+  const { getPlaylist } = await import("../../services/music/playlist-service.js");
+  const count = 20;
+  for (let i = 1; i <= count; i += 1) {
+    seedAcceptedProviderTrackMatch(db, {
+      provider: "test-service",
+      providerEditionId: `batch-ed-${i}`,
+      providerTrackId: `p-batch-${i}`,
+      releaseMbid: EDITION,
+      trackMbid: mbid(7).replace(/0$/, "3"),
+    });
+  }
+  tracks = () => Array.from({ length: count }, (_, idx) => ({
+    ...listed(`Skateaway`, "Dire Straits"),
+    providerId: `p-batch-${idx + 1}`,
+  }));
+
+  const originalPrepare = Database.prototype.prepare;
+  let prepareCount = 0;
+  let sameArtistQueries = 0;
+  Database.prototype.prepare = function (this: InstanceType<typeof Database>, sql: string) {
+    prepareCount += 1;
+    if (/FROM\s+ArtistMetadata\s+artist[\s\S]*RecordingArtistCredits/i.test(sql)) sameArtistQueries += 1;
+    return originalPrepare.call(this, sql);
+  } as typeof Database.prototype.prepare;
+
+  try {
+    const detail = await getPlaylist({ provider: "test-service", category: "mix", listId: "mix:1" });
+    assert.equal(detail.tracks.length, count);
+    assert.ok(detail.tracks.every((track) => track.state === "downloaded"));
+    assert.equal(sameArtistQueries, 0, "downloaded exact matches must skip same-artist credit scans");
+    assert.ok(prepareCount <= 12, `expected batched playlist reads (<= 12 prepares), got ${prepareCount}`);
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+  }
+});

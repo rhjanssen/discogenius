@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { db } from "../../database.js";
+import { parseJsonStringList } from "../../utils/json.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { imageContainerFromImagesColumn, mapArtistArtworkToLocalUrl } from "../metadata/media-cover-service.js";
 
 const MIX_SIZE = 50;
@@ -39,13 +41,12 @@ export function weeklyOrder<Item>(items: Item[], list: string, idOf: (item: Item
 
 function artistsWithMusic(): Artist[] {
   const rows = db.prepare(`
-    SELECT artist.id, artist.mbid, artist.name, artist.images,
-      CASE WHEN json_valid(artist.genres) THEN artist.genres ELSE '[]' END AS genres
+    SELECT artist.id, artist.mbid, artist.name, artist.images, artist.genres
     FROM ArtistMetadata artist
     WHERE artist.id IN (SELECT artist_metadata_id FROM LibraryArtists)
       AND EXISTS (SELECT 1 FROM TrackFiles file WHERE file.artist_metadata_id = artist.id AND file.file_type = 'track')
-  `).all() as Array<Omit<Artist, "genres"> & { genres: string }>;
-  return rows.map((row) => ({ ...row, genres: (JSON.parse(row.genres) as unknown[]).map(String) }));
+  `).all() as Array<Omit<Artist, "genres"> & { genres: string | null }>;
+  return rows.map((row) => ({ ...row, genres: parseJsonStringList(row.genres) }));
 }
 
 function largestGenres(artists: Artist[]): string[] {
@@ -74,16 +75,21 @@ export function listLibraryMixes(now = Date.now()): LibraryMix[] {
     { listId: "new", title: "New music" },
     ...largestGenres(artists).map((genre) => ({ listId: `${GENRE_PREFIX}${genre}`, title: `${genre} mix` })),
   ];
-  return mixes.map((mix) => ({
-    ...mix,
-    image: weeklyOrder(artistsOf(mix.listId, artists), mix.listId, ({ id }) => id, now)
-      .map((artist) => mapArtistArtworkToLocalUrl({
+  return mixes.map((mix) => {
+    let image: string | null = null;
+    for (const artist of weeklyOrder(artistsOf(mix.listId, artists), mix.listId, ({ id }) => id, now)) {
+      const candidate = mapArtistArtworkToLocalUrl({
         artistMbid: artist.mbid,
         servarrMetadataData: imageContainerFromImagesColumn(artist.images),
         preferredCoverTypes: "poster",
-      }))
-      .find(Boolean) ?? null,
-  }));
+      });
+      if (candidate) {
+        image = candidate;
+        break;
+      }
+    }
+    return { ...mix, image };
+  });
 }
 
 const TRACK_COLUMNS = `recording.id AS recordingId, recording.mbid AS recordingMbid, track.title,
@@ -104,7 +110,8 @@ function newMusic(now: number): MixTrack[] {
       ORDER BY COALESCE(heard.popularity, 0) DESC, song.medium_position, song.position LIMIT 1
     )
     JOIN Recordings recording ON recording.id = track.recording_id
-    WHERE album.first_release_date BETWEEN ? AND ? AND length(album.first_release_date) = 10
+    WHERE (album.first_release_date IS NULL) = 0
+      AND album.first_release_date BETWEEN ? AND ? AND length(album.first_release_date) = 10
       AND album.artist_metadata_id IN (SELECT artist_metadata_id FROM LibraryArtists)
     ORDER BY album.first_release_date DESC, album.id
     LIMIT ?
@@ -115,31 +122,65 @@ function newMusic(now: number): MixTrack[] {
 export function readLibraryMix(listId: string, now = Date.now()): MixTrack[] | null {
   if (listId === "new") return newMusic(now);
   if (listId !== "weekly" && !listId.startsWith(GENRE_PREFIX)) return null;
-  const topTracks = db.prepare(`
-    SELECT ${TRACK_COLUMNS}
+  const topTracksBatch = db.prepare(`
+    SELECT top.artist_metadata_id AS artistId, ${TRACK_COLUMNS}
     FROM ArtistTopTracks top
     JOIN ArtistMetadata artist ON artist.id = top.artist_metadata_id
     JOIN Tracks track ON track.id = top.track_id
     JOIN Recordings recording ON recording.id = track.recording_id
     JOIN AlbumEditions edition ON edition.id = track.album_edition_id
     JOIN Albums album ON album.id = edition.release_group_id
-    WHERE top.artist_metadata_id = ? AND top.rank <= ${TOP_TRACKS_PER_ARTIST}
+    WHERE top.artist_metadata_id IN ${SQL_JSON_LIST} AND top.rank <= ${TOP_TRACKS_PER_ARTIST}
       AND EXISTS (
         SELECT 1 FROM TrackFiles file
         WHERE file.recording_id = recording.id AND file.file_type = 'track' AND file.missing_since IS NULL
       )
   `);
+  const ordered = weeklyOrder(artistsOf(listId, artistsWithMusic()), listId, ({ id }) => id, now);
   const chosen = new Map<number, MixTrack>();
-  // One song of every artist before anyone gets a second one.
-  let waiting = weeklyOrder(artistsOf(listId, artistsWithMusic()), listId, ({ id }) => id, now).map(({ id }) => ({ id, songs: null as MixTrack[] | null }));
-  while (waiting.length && chosen.size < MIX_SIZE) {
-    for (const artist of waiting) {
-      artist.songs ??= weeklyOrder(topTracks.all(artist.id) as MixTrack[], listId, ({ recordingId }) => recordingId, now);
-      const song = artist.songs.shift();
-      if (song) chosen.set(song.recordingId, song);
-      if (chosen.size === MIX_SIZE) break;
+  const batchSongs = (artistIds: number[]) => {
+    const byArtist = new Map<number, MixTrack[]>();
+    if (artistIds.length === 0) return byArtist;
+    const rows = topTracksBatch.all(jsonList(artistIds)) as Array<MixTrack & { artistId: number }>;
+    for (const { artistId, ...track } of rows) {
+      const bucket = byArtist.get(artistId) ?? [];
+      bucket.push(track);
+      byArtist.set(artistId, bucket);
     }
-    waiting = waiting.filter(({ songs }) => songs?.length);
+    for (const [artistId, tracks] of byArtist) {
+      byArtist.set(artistId, weeklyOrder(tracks, listId, ({ recordingId }) => recordingId, now));
+    }
+    return byArtist;
+  };
+
+  // One song of every artist before anyone gets a second one; fetch in
+  // MIX_SIZE batches so the common case runs a single SQL query.
+  const waiting: Array<{ songs: MixTrack[] }> = [];
+  let cursor = 0;
+  const loadNextBatch = () => {
+    const slice = ordered.slice(cursor, cursor + MIX_SIZE);
+    cursor += slice.length;
+    const loaded = batchSongs(slice.map(({ id }) => id));
+    for (const artist of slice) {
+      const songs = loaded.get(artist.id);
+      if (songs?.length) waiting.push({ songs });
+    }
+  };
+  loadNextBatch();
+  while (chosen.size < MIX_SIZE) {
+    if (waiting.length === 0) {
+      if (cursor >= ordered.length) break;
+      loadNextBatch();
+      if (waiting.length === 0) continue;
+    }
+    for (let i = 0; i < waiting.length && chosen.size < MIX_SIZE; i += 1) {
+      const song = waiting[i].songs.shift();
+      if (song) chosen.set(song.recordingId, song);
+    }
+    for (let i = waiting.length - 1; i >= 0; i -= 1) {
+      if (waiting[i].songs.length === 0) waiting.splice(i, 1);
+    }
+    if (waiting.length === 0 && cursor < ordered.length) loadNextBatch();
   }
   return [...chosen.values()];
 }

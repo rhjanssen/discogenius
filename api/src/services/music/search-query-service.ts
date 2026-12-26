@@ -378,7 +378,7 @@ export function runLocalSearch(params: LocalSearchParams): LocalSearchResult {
             selected_variant.quality_class
           ) AS quality,
           COALESCE(provider_track.explicit, 0) AS explicit,
-          COALESCE(ROUND(COALESCE(t.length_ms, recording.length_ms, provider_track.duration_ms, 0) / 1000.0), 0) AS duration,
+          COALESCE(ROUND(COALESCE(t.length_ms, recording.length_ms, 0) / 1000.0), 0) AS duration,
           COALESCE(release.date, rg.first_release_date) AS release_date,
           rg.mbid AS release_group_mbid,
           rg.images AS rg_images,
@@ -493,7 +493,13 @@ export function runLocalSearch(params: LocalSearchParams): LocalSearchResult {
           EXISTS (SELECT 1 FROM LibraryVideos selected_video JOIN Libraries selected_video_library ON selected_video_library.id = selected_video.library_id AND selected_video_library.enabled = 1 WHERE selected_video.video_recording_id = recording.id) AS monitored,
           COALESCE(recording.cover_image_id, provider_video.cover_id) AS cover,
           recording.cover_image_url AS cover_url,
-          CAST(COALESCE(recording.release_date, provider_video.release_date) AS TEXT) AS release_date,
+          CAST(
+            CASE
+              WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+              THEN COALESCE(recording.release_date, provider_video.release_date)
+              ELSE recording.release_date
+            END AS TEXT
+          ) AS release_date,
           COALESCE((
             SELECT lf.quality
             FROM TrackFiles lf

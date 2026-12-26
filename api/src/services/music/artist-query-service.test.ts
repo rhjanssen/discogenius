@@ -933,3 +933,66 @@ test("getArtistPage eliminates redundant ArtistMetadata queries, duplicate album
   assert.equal(albumCard.downloaded, 50);
   assert.equal(albumCard.is_downloaded, false);
 });
+
+test("artist page does not fall back to provider metadata for canonical videos or top tracks", async () => {
+  const { artistId, artistMetadataId } = seedCanonicalArtistPage();
+  const { db } = dbModule;
+
+  // Canonical audio track with null length_ms must not adopt provider_track duration_ms.
+  db.prepare("UPDATE Tracks SET length_ms = NULL WHERE id = 401").run();
+  db.prepare("UPDATE Recordings SET length_ms = NULL WHERE id = 301").run();
+  db.prepare("UPDATE ProviderItems SET duration_ms = 222000 WHERE provider = 'tidal' AND provider_id = 'provider-track-1'").run();
+
+  // Canonical MB video with empty/placeholder metadata must not adopt provider fields.
+  db.prepare(`
+    UPDATE Recordings
+    SET title = 'Unknown Video', length_ms = NULL, release_date = NULL
+    WHERE id = 501
+  `).run();
+  db.prepare(`
+    UPDATE ProviderItems
+    SET title = 'Provider Shadow Video', duration_ms = 333000, release_date = '2025-07-01'
+    WHERE provider = 'tidal' AND provider_id = 'provider-video-1'
+  `).run();
+
+  // Genuine provider_catalog video (no MBID) keeps provider fallbacks.
+  const catalogVideo = db.prepare(`
+    INSERT INTO Recordings (
+      artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status, release_date
+    ) VALUES (?, 'artist-mbid-1', 'Unknown Video', NULL, 1, 'provider_catalog', NULL)
+    RETURNING id
+  `).get(artistMetadataId) as { id: number };
+  const catalogOffer = db.prepare(`
+    INSERT INTO ProviderItems (
+      provider, entity_type, provider_id, title, duration_ms, release_date, provider_url
+    ) VALUES ('tidal', 'video', 'provider-video-catalog-only', 'Catalog Fallback Video', 195000, '2024-03-04', 'https://tidal.com/browse/video/provider-video-catalog-only')
+    RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderVideoMatches (
+      provider_video_item_id, recording_id, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(catalogOffer.id, catalogVideo.id);
+
+  const page = await readArtistPage(artistId, {
+    includeReleaseGroups: false,
+    includeTracks: true,
+    includeVideos: true,
+    includeStatistics: false,
+  });
+  const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
+  const topTracks = modules.find((module: any) => module.title === "Top Tracks")?.items || [];
+  const videos = modules.find((module: any) => module.title === "Videos")?.items || [];
+
+  assert.equal(topTracks[0].duration, 0);
+
+  const canonical = videos.find((video: any) => video.id === "501");
+  assert.equal(canonical.title, "Unknown Video");
+  assert.equal(canonical.duration, 0);
+  assert.equal(canonical.release_date, null);
+
+  const providerOnly = videos.find((video: any) => video.id === String(catalogVideo.id));
+  assert.equal(providerOnly.title, "Catalog Fallback Video");
+  assert.equal(providerOnly.duration, 195);
+  assert.equal(providerOnly.release_date, "2024-03-04");
+});

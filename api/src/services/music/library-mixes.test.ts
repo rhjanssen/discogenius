@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import Database from "better-sqlite3";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 import { seedCanonicalAlbum } from "../../test-support/normalized-provider-fixtures.js";
 
@@ -83,4 +84,36 @@ test("following a mix writes it as a playlist for the media server", async () =>
   assert.ok(playlist.tracks.length === 16 && playlist.tracks.every(({ state, albumMbid }) => state === "downloaded" && albumMbid));
   const file = fs.readFileSync(path.join(root, "Playlists", "Soul mix (Discogenius).m3u8"), "utf-8");
   assert.equal(file.match(/\.flac$/gm)?.length, 16);
+});
+
+test("listLibraryMixes handles invalid genres JSON and short-circuits artwork lookups, and readLibraryMix batches top-track reads", () => {
+  db.prepare("UPDATE ArtistMetadata SET genres = '{bad-json' WHERE mbid = ?").run(uuid(9, ARTISTS));
+  db.prepare("UPDATE ArtistMetadata SET images = ? WHERE name LIKE 'Artist %'")
+    .run(JSON.stringify([{ coverType: "Poster", url: "https://images.example/poster.jpg" }]));
+
+  const originalPrepare = Database.prototype.prepare;
+  let prepareCalls = 0;
+  let topTracksQueries = 0;
+  Database.prototype.prepare = function (this: Database.Database, sql: string) {
+    prepareCalls += 1;
+    if (/FROM\s+ArtistTopTracks/i.test(sql)) topTracksQueries += 1;
+    return originalPrepare.call(this, sql);
+  } as typeof Database.prototype.prepare;
+
+  try {
+    const mixes = listLibraryMixes(MONDAY);
+    assert.equal(mixes.length, 4);
+    assert.ok(mixes.every((mix) => Boolean(mix.image)));
+    // 1 artistsWithMusic query + at most 1 config lookup per mix (stopped at first artist with artwork).
+    assert.ok(prepareCalls <= mixes.length + 1, `expected short-circuited prepares <= ${mixes.length + 1}, got ${prepareCalls}`);
+
+    topTracksQueries = 0;
+    const weekly = readLibraryMix("weekly", MONDAY)!;
+    assert.equal(weekly.length, ARTISTS * 2);
+    assert.equal(topTracksQueries, 1, "expected weekly mix to batch ArtistTopTracks in a single query");
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+    db.prepare("UPDATE ArtistMetadata SET genres = ? WHERE mbid = ?").run(JSON.stringify(["Jazz"]), uuid(9, ARTISTS));
+    db.prepare("UPDATE ArtistMetadata SET images = NULL WHERE name LIKE 'Artist %'").run();
+  }
 });

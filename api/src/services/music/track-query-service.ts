@@ -371,7 +371,7 @@ function getTrackSelectSql(whereClause: string): string {
         ELSE NULL
       END AS version,
       COALESCE(
-        ROUND(COALESCE(track.length_ms, recording.length_ms, provider_track.duration_ms, 0) / 1000.0),
+        ROUND(COALESCE(track.length_ms, recording.length_ms, 0) / 1000.0),
         0
       ) AS duration,
       track.position AS track_number,

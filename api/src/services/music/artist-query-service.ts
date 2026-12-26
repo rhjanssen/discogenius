@@ -28,6 +28,7 @@ import {
 import { getConfigSection } from "../config/config.js";
 import { resolveArtistDisplayName } from "../metadata/artist-locale-names.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
+import { parseJsonStringList } from "../../utils/json.js";
 import {
     ARTIST_WANTED_RELEASE_GROUPS_SQL,
     planQualityExpression,
@@ -95,21 +96,6 @@ export interface ArtistActivitySnapshot {
     jobs: Array<{ id: number; type: string; status: string }>;
 }
 
-function parseJsonStringArray(value: unknown): string[] {
-    if (Array.isArray(value)) {
-        return value.map((entry) => String(entry || "").trim()).filter(Boolean);
-    }
-
-    try {
-        const parsed = JSON.parse(String(value || "[]"));
-        return Array.isArray(parsed)
-            ? parsed.map((entry) => String(entry || "").trim()).filter(Boolean)
-            : [];
-    } catch {
-        return [];
-    }
-}
-
 function mergeQualityTags(...groups: Array<unknown>): string[] {
     const seen = new Set<string>();
     const merged: string[] = [];
@@ -139,7 +125,7 @@ function normalizeReleaseGroupPrimaryType(value: unknown): string {
 }
 
 function releaseGroupBucket(row: any): keyof typeof RELEASE_GROUP_BUCKETS {
-    const secondaryTypes = parseJsonStringArray(row.secondary_types).map((type) => type.toLowerCase());
+    const secondaryTypes = parseJsonStringList(row.secondary_types).map((type) => type.toLowerCase());
     if (secondaryTypes.includes("live")) return "LIVE";
     if (secondaryTypes.includes("compilation")) return "COMPILATION";
     if (secondaryTypes.includes("soundtrack")) return "SOUNDTRACK";
@@ -752,22 +738,28 @@ export class ArtistQueryService {
                AND TRIM(recording.title) != ''
                AND LOWER(TRIM(recording.title)) != 'unknown video'
              THEN recording.title
-             ELSE COALESCE(
+             WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+             THEN COALESCE(
                NULLIF(TRIM(provider_item.title), ''),
                NULLIF(TRIM(recording.title), ''),
                'Unknown Video'
              )
+             ELSE COALESCE(NULLIF(TRIM(recording.title), ''), 'Unknown Video')
            END AS title,
-           COALESCE(
+           CASE
+             WHEN COALESCE(recording.length_ms, 0) > 0
+             THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
+             WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+             THEN COALESCE(provider_item.duration, 0)
+             ELSE 0
+           END AS duration,
+           CAST(
              CASE
-               WHEN COALESCE(recording.length_ms, 0) > 0
-               THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
-               ELSE NULL
-             END,
-             provider_item.duration,
-             0
-           ) AS duration,
-           CAST(COALESCE(recording.release_date, provider_item.release_date) AS TEXT) AS release_date,
+               WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+               THEN COALESCE(recording.release_date, provider_item.release_date)
+               ELSE recording.release_date
+             END AS TEXT
+           ) AS release_date,
            provider_item.version,
            provider_item.explicit,
            provider_item.provider AS provider,
@@ -790,7 +782,12 @@ export class ArtistQueryService {
           AND provider_item.rank = 1
          LEFT JOIN downloaded_videos downloaded_video
            ON downloaded_video.recording_id = recording.id
-         ORDER BY video_popularity DESC, (COALESCE(recording.release_date, provider_item.release_date) IS NULL) ASC, COALESCE(recording.release_date, provider_item.release_date) DESC, recording.title ASC, recording.id ASC
+         ORDER BY
+           video_popularity DESC,
+           (CASE WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog' THEN COALESCE(recording.release_date, provider_item.release_date) ELSE recording.release_date END IS NULL) ASC,
+           CASE WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog' THEN COALESCE(recording.release_date, provider_item.release_date) ELSE recording.release_date END DESC,
+           recording.title ASC,
+           recording.id ASC
        `).all({
             artistMetadataId: Number(artist.artist_metadata_id) || -1,
             artistMbid: String(artist.mbid || artistId),
@@ -855,7 +852,6 @@ export class ArtistQueryService {
           top_tracks.id AS track_id,
           provider_item.provider,
           provider_item.provider_id,
-          provider_item.duration_ms AS duration,
           provider_item.explicit,
           COALESCE(
             NULLIF(TRIM(CASE
@@ -1032,7 +1028,7 @@ export class ArtistQueryService {
         top_tracks.title,
         NULL AS version,
         COALESCE(
-          ROUND(COALESCE(top_tracks.length_ms, top_tracks.recording_length_ms, provider_track.duration, 0) / 1000.0),
+          ROUND(COALESCE(top_tracks.length_ms, top_tracks.recording_length_ms, 0) / 1000.0),
           0
         ) AS duration,
         top_tracks.position AS track_number,
