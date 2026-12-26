@@ -426,7 +426,9 @@ export class ArtistStatisticsService {
       const ids = batches[i];
       if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
       if (options?.isTimedOut?.()) break;
-      await yieldFn();
+      if (options?.yieldToEventLoop) {
+        await options.yieldToEventLoop();
+      }
       // The rollup reads for seconds on a slow disk, so it stays outside the
       // write gate. Somebody else may store newer numbers of the same artists
       // in the meantime; then these are counted again instead of put over them.
