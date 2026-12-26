@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import Database from "better-sqlite3";
 import {
   enableVideoLibraryForTests,
   selectVideoInVideoLibraries,
@@ -828,4 +829,105 @@ test("artist page top tracks read canonical RecordingArtistCredits over stale Re
     { id: "artist-mbid-1", name: "Canonical Artist", join_phrase: " feat. " },
     { id: "artist-guest-1", name: "Guest Artist", join_phrase: "" },
   ]);
+});
+
+test("getArtistPage eliminates redundant ArtistMetadata queries, duplicate album completion scans, and sync fs.existsSync", async () => {
+  const { artistId, artistMetadataId } = seedCanonicalArtistPage();
+  const { db } = dbModule;
+  const fanartUrl = "https://images.example/artist-fanart.jpg";
+  db.prepare("UPDATE ArtistMetadata SET images = ? WHERE id = ?").run(
+    JSON.stringify([{ coverType: "Fanart", url: fanartUrl }]),
+    artistMetadataId,
+  );
+  const stereoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  const spatialLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number };
+  const releaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = 'release-group-mbid-1'").get() as { id: number };
+  const configModule = await import("../config/config.js");
+  const prevConfig = configModule.readConfig();
+  configModule.writeConfig({ ...prevConfig, filtering: { ...prevConfig.filtering, include_spatial: true } });
+  db.prepare("UPDATE Libraries SET enabled = 1 WHERE id = ?").run(spatialLibrary.id);
+  db.prepare(`
+    INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, locked, reason, curation_version)
+    VALUES (?, ?, 'manual', 1, 'test', 1)
+  `).run(spatialLibrary.id, releaseGroup.id);
+  db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, reason, curation_version)
+    VALUES (?, 201, 'manual', 'test', 1)
+  `).run(spatialLibrary.id);
+  // Complete Stereo only (Spatial stays missing) -> 1 of 2 audio library items complete = 50%.
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension,
+      file_type, file_class, quality, library_slot, library_id
+    ) VALUES (?, 201, 401, 301, '/music/canonical.flac', 'canonical.flac', '/music', 'canonical.flac', 'flac', 'track', 'audio', 'lossless', 'stereo', ?)
+  `).run(artistMetadataId, stereoLibrary.id);
+
+  // Add an artist-level metadata file row to prove getArtistPage no longer probes it with fs.existsSync.
+  db.prepare(`
+    INSERT INTO MetadataFiles (
+      artist_id, file_path, relative_path, library_root, extension, type, file_type
+    ) VALUES (?, '/music/artist/folder.jpg', 'artist/folder.jpg', '/music', 'jpg', 'artist-cover', 'cover')
+  `).run(artistId);
+
+  const { openMediaCoverProxyToken } = await import("../metadata/media-cover-service.js");
+  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
+
+  const originalPrepare = Database.prototype.prepare;
+  const originalExistsSync = fs.existsSync;
+  const sqls: string[] = [];
+  let existsSyncCalls = 0;
+  Database.prototype.prepare = function (this: Database.Database, sql: string) {
+    sqls.push(sql);
+    return originalPrepare.call(this, sql);
+  } as typeof Database.prototype.prepare;
+  (fs as unknown as { existsSync: typeof fs.existsSync }).existsSync = ((...args: Parameters<typeof fs.existsSync>) => {
+    existsSyncCalls += 1;
+    return originalExistsSync(...args);
+  }) as typeof fs.existsSync;
+
+  let page: any;
+  try {
+    page = artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+    (fs as unknown as { existsSync: typeof fs.existsSync }).existsSync = originalExistsSync;
+    configModule.writeConfig(prevConfig);
+    db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(spatialLibrary.id);
+    db.prepare("DELETE FROM MetadataFiles").run();
+  }
+
+  assert.ok(page);
+  assert.ok(sqls.length > 0, "Expected spy to observe SQL queries during getArtistPage");
+  assert.equal(existsSyncCalls, 0, "Expected zero synchronous fs.existsSync calls during getArtistPage");
+
+  const redundantMetadataQueries = sqls.filter(
+    (sql) => /SELECT\s+images\s+FROM\s+ArtistMetadata/i.test(sql)
+      || /SELECT\s+id\s+FROM\s+ArtistMetadata\s+WHERE\s+mbid\s*=/i.test(sql),
+  );
+  assert.deepEqual(redundantMetadataQueries, [], `Found redundant ArtistMetadata queries: ${redundantMetadataQueries.join(" | ")}`);
+
+  const trackLibraryIndexQueries = sqls.filter((sql) => /TrackLibraryIndex/i.test(sql));
+  assert.equal(
+    trackLibraryIndexQueries.length,
+    1,
+    `Expected exactly 1 TrackLibraryIndex completion scan, got ${trackLibraryIndexQueries.length}`,
+  );
+
+  // Fanart URL still resolves from the single identity read, without leaking raw images JSON.
+  assert.equal(openMediaCoverProxyToken(String(page.artist.cover_image_url).split("/")[2]), fanartUrl);
+  assert.equal("images" in page.artist, false);
+  assert.deepEqual(page.artist.files, []);
+
+  // Stereo complete + Spatial incomplete = 1/2 items (50%), matching per-library completion semantics.
+  assert.equal(page.artist.downloaded, 50);
+  assert.equal(page.artist.is_downloaded, false);
+
+  const albumCard = (page.rows || [])
+    .flatMap((row: any) => row.modules || [])
+    .find((module: any) => module.title === "Albums")?.items?.[0];
+  assert.equal(albumCard.track_count, 2);
+  assert.equal(albumCard.track_file_count, 1);
+  assert.equal(albumCard.downloaded, 50);
+  assert.equal(albumCard.is_downloaded, false);
 });

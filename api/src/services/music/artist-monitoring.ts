@@ -32,6 +32,7 @@ export type ArtistMonitorRow = Record<string, unknown> & {
     mbid?: string | null;
     picture?: string | null;
     cover_image_url?: string | null;
+    images?: string | null;
     popularity?: number | null;
     overview?: string | null;
     type?: string | null;
@@ -55,6 +56,7 @@ function identityToMonitorRow(identity: NonNullable<ReturnType<typeof loadArtist
         mbid: identity.mbid,
         picture: identity.picture,
         cover_image_url: identity.cover_image_url,
+        images: identity.images,
         popularity: identity.popularity,
         overview: identity.overview,
         type: identity.type,

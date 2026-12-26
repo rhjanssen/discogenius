@@ -1,8 +1,11 @@
 import { db } from "../../database.js";
 import {
     getArtistDownloadStats,
+    getArtistVideoDownloadStats,
     getReleaseGroupDownloadStatsMap,
+    getReleaseGroupDownloadStatsWithArtistAudioSummary,
 } from "../download/download-state.js";
+import { getEnabledDownloadLibrarySlots } from "../download/download-library-slots.js";
 import { hydrateTrackRows } from "./track-query-service.js";
 import {
     buildLibraryArtistMonitoredExistsSql,
@@ -10,7 +13,6 @@ import {
     loadArtistLibraryMembershipMap,
 } from "./managed-artists.js";
 import { loadArtistWithEffectiveMonitor } from "./artist-monitoring.js";
-import { LibraryFilesService } from "../mediafiles/library-files.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import type { ArtistContract, ArtistsListResponseContract } from "../../contracts/catalog.js";
 import {
@@ -61,9 +63,8 @@ function artistArtworkUrl(artistMbid: unknown, ...values: unknown[]): string | n
 }
 
 /** The wide photo, in full size: it fills the top of a page and only the artist page shows it, so nothing stores a copy. */
-function artistPhotoUrl(artistMbid: unknown): string | null {
-    const row = db.prepare("SELECT images FROM ArtistMetadata WHERE mbid = ?").get(artistMbid ?? "") as { images: string | null } | undefined;
-    return mediaCoverProxyUrl(getServarrMetadataArtistImageUrl(imageContainerFromImagesColumn(row?.images), ["Fanart"]));
+function artistPhotoUrl(images: unknown): string | null {
+    return mediaCoverProxyUrl(getServarrMetadataArtistImageUrl(imageContainerFromImagesColumn(images == null ? null : String(images)), ["Fanart"]));
 }
 
 export interface ArtistListQuery {
@@ -525,7 +526,7 @@ export class ArtistQueryService {
             id: String(artist.id),
             name: resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist")),
             picture: artistArtworkUrl(artist.mbid, artist.picture),
-            cover_image_url: artistPhotoUrl(artist.mbid),
+            cover_image_url: artistPhotoUrl(artist.images),
             last_scanned: artist.last_scanned == null ? null : String(artist.last_scanned),
             bio: biography,
             biography,
@@ -791,17 +792,9 @@ export class ArtistQueryService {
            ON downloaded_video.recording_id = recording.id
          ORDER BY video_popularity DESC, (COALESCE(recording.release_date, provider_item.release_date) IS NULL) ASC, COALESCE(recording.release_date, provider_item.release_date) DESC, recording.title ASC, recording.id ASC
        `).all({
-            artistMetadataId: (() => {
-                const mbid = String(artist.mbid || artistId);
-                const row = db.prepare(`SELECT id FROM ArtistMetadata WHERE mbid = ? LIMIT 1`).get(mbid) as { id?: number } | undefined;
-                return Number(row?.id) || -1;
-            })(),
+            artistMetadataId: Number(artist.artist_metadata_id) || -1,
             artistMbid: String(artist.mbid || artistId),
-            artistIdNum: (() => {
-                const mbid = String(artist.mbid || artistId);
-                const row = db.prepare(`SELECT id FROM ArtistMetadata WHERE mbid = ? LIMIT 1`).get(mbid) as { id?: number } | undefined;
-                return Number(row?.id) || null;
-            })(),
+            artistIdNum: Number(artist.artist_metadata_id) || null,
             artistName: (artist as any).name ?? null,
         }) as any[] : [];
         const musicBrainzReleaseGroups = includeReleaseGroups && artist.mbid
@@ -1076,10 +1069,51 @@ export class ArtistQueryService {
       ORDER BY popularity DESC, release_date DESC, id ASC
     `).all(topTrackIdentity.artistMetadataId, ARTIST_TOP_TRACK_LIMIT) as any[] : [];
 
-        const releaseGroupDownloadStats = getReleaseGroupDownloadStatsMap(musicBrainzReleaseGroups.map((album) => album.mbid));
-        const artistDownloadStats = includeStatistics
-            ? getArtistDownloadStats(artistId)
-            : { downloadedPercent: 0, isDownloaded: false };
+        const artistMetadataId = Number(artist.artist_metadata_id) || null;
+        const {
+            releaseGroups: releaseGroupDownloadStats,
+            artistAudio: artistAudioStats,
+        } = includeReleaseGroups
+            ? getReleaseGroupDownloadStatsWithArtistAudioSummary(
+                musicBrainzReleaseGroups.map((album) => album.mbid),
+                artist.mbid ? String(artist.mbid) : null,
+            )
+            : {
+                releaseGroups: new Map(),
+                artistAudio: { totalItems: 0, downloadedItems: 0 },
+            };
+        const artistDownloadStats = (() => {
+            if (!includeStatistics) {
+                return { downloadedPercent: 0, isDownloaded: false };
+            }
+            if (!includeReleaseGroups) {
+                return getArtistDownloadStats(artistId);
+            }
+            let totalItems = artistAudioStats.totalItems;
+            let downloadedItems = artistAudioStats.downloadedItems;
+            if (getEnabledDownloadLibrarySlots().video) {
+                if (includeVideos) {
+                    for (const video of videos) {
+                        if (!video.monitored) continue;
+                        totalItems += 1;
+                        if (video.is_downloaded) downloadedItems += 1;
+                    }
+                } else {
+                    const videoStats = getArtistVideoDownloadStats(
+                        artist.mbid ? String(artist.mbid) : null,
+                        artistMetadataId,
+                    );
+                    totalItems += videoStats.totalItems;
+                    downloadedItems += videoStats.downloadedItems;
+                }
+            }
+            return {
+                downloadedPercent: totalItems > 0
+                    ? Math.min(100, Math.round((downloadedItems / totalItems) * 100))
+                    : 0,
+                isDownloaded: totalItems > 0 && downloadedItems >= totalItems,
+            };
+        })();
 
         // Exclude raw provider albums from modules to restrict discography entirely to MusicBrainz release groups.
 
@@ -1146,64 +1180,15 @@ export class ArtistQueryService {
         }
 
         const bio = artist.overview || null;
-        const artistFiles = LibraryFilesService.resolveExistingFiles(db.prepare(`
-      SELECT id AS id,
-        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
-        file_type AS file_type,
-        file_path AS file_path,
-        relative_path AS relative_path,
-        NULL AS filename,
-        extension AS extension,
-        NULL AS quality,
-        library_root AS library_root,
-        NULL AS file_size,
-        NULL AS bitrate,
-        NULL AS sample_rate,
-        NULL AS bit_depth,
-        NULL AS codec,
-        NULL AS duration
-      FROM MetadataFiles
-      WHERE artist_id = ?
-        AND canonical_release_group_mbid IS NULL
-        AND canonical_release_mbid IS NULL
-        AND canonical_track_mbid IS NULL
-        AND canonical_recording_mbid IS NULL
-        AND file_type IN ('cover', 'bio')
-
-      UNION ALL
-
-      SELECT id AS id,
-        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
-        file_type AS file_type,
-        file_path AS file_path,
-        relative_path AS relative_path,
-        NULL AS filename,
-        extension AS extension,
-        NULL AS quality,
-        library_root AS library_root,
-        NULL AS file_size,
-        NULL AS bitrate,
-        NULL AS sample_rate,
-        NULL AS bit_depth,
-        NULL AS codec,
-        NULL AS duration
-      FROM ExtraFiles
-      WHERE artist_id = ?
-        AND canonical_release_group_mbid IS NULL
-        AND canonical_release_mbid IS NULL
-        AND canonical_track_mbid IS NULL
-        AND canonical_recording_mbid IS NULL
-        AND file_type IN ('cover', 'bio')
-      ORDER BY file_type ASC, id ASC
-    `).all(artistId, artistId) as any[]);
+        const { images: artistImages, ...artistPayload } = artist;
 
         return {
             artist: {
-                ...artist,
+                ...artistPayload,
                 picture: artistArtworkUrl(artist.mbid, artist.picture),
-                cover_image_url: artistPhotoUrl(artist.mbid),
+                cover_image_url: artistPhotoUrl(artistImages),
                 bio,
-                files: artistFiles,
+                files: [],
                 downloaded: artistDownloadStats.downloadedPercent,
                 is_monitored: Boolean(artist.effective_monitor),
                 policy: artist.policy ?? null,

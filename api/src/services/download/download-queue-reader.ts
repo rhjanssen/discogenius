@@ -89,12 +89,7 @@ export const WAIT_QUEUE_LIST_SQL = `
     dq.ref_key,
     dq.media_kind,
     dq.command_name,
-    COALESCE((
-      SELECT selected.id FROM SelectedAcquisitionPlans selected
-      WHERE selected.library_id = dq.library_id
-        AND selected.edition_id = dq.edition_id
-        AND selected.provider = dq.provider
-    ), dq.plan_id) AS plan_id,
+    COALESCE(selected.id, dq.plan_id) AS plan_id,
     dq.edition_id,
     edition.title AS edition_title,
     edition.disambiguation AS edition_disambiguation,
@@ -121,6 +116,14 @@ export const WAIT_QUEUE_LIST_SQL = `
   FROM DownloadQueue dq
   LEFT JOIN commands c ON c.id = dq.command_id
   LEFT JOIN AlbumEditions edition ON edition.id = dq.edition_id
+  LEFT JOIN LibraryEditions selected_edition
+    ON selected_edition.library_id = dq.library_id
+   AND selected_edition.edition_id = dq.edition_id
+  LEFT JOIN AcquisitionPlans selected
+    ON selected.library_id = selected_edition.library_id
+   AND selected.edition_id = selected_edition.edition_id
+   AND selected.plan_key = selected_edition.preferred_plan_key
+   AND selected.provider = dq.provider
 `;
 
 function normalizeStatusFilter(status?: string): "all" | "queued" | "started" | "empty" {
