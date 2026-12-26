@@ -8,8 +8,11 @@ Status: pending | in progress | decided | revisit
 ## Matching and catalogue
 
 - An edition that a refresh leaves alone (a file, download or waiting request holds a track that MusicBrainz removed)
-  is only named in the log. If it lasts, the album page should say so. After a recording merge:
-  - Video MediaCover cache folder `Videos/{oldRecordingId}` after a recording merge. DB identity is re-keyed; on-disk proxies stay as orphans until a restart-safe folder rename exists. Do not delete them to finish a merge.
+  is only named in the log. Persist and surface a deferred-refresh notice on the album page if it lasts.
+- Video MediaCover cache folder `Videos/{oldRecordingId}` after a recording merge. DB identity is re-keyed; on-disk
+  proxies stay as orphans until a restart-safe folder rename exists. Do not delete them to finish a merge.
+- pending: verify `COALESCE(canonical, provider)` leaks remaining outside audio/video tag builders (read services,
+  organizer). Tag builders (`audio-tag-service.ts`, `video-tag-service.ts`) were swept on `fix/after-2.49.0`.
 
 ## Manual validation (needs Robert)
 
@@ -20,26 +23,20 @@ Status: pending | in progress | decided | revisit
 - pending: video download → import → placement, any provider, end to end.
 - pending: unmapped-file / manual import on a real root.
 - pending: restart / idempotence of a completed download+import (must be a no-op).
-- pending: confirm 2.6.11 embedded-MBID linking on a live root scan (`[DiskScan] Artist …: N files updated`).
+- pending: live-verify Wave 4 rejected-offers disclosure and Wave 1–3 performance fixes on Bastille and Bakermat after deploying `fix/after-2.49.0`.
 
 ## Features and architecture, still open
 
 - pending: after the live check of "Compare" in Media servers, run it by itself after a large import, and offer
   "Repair" from the notification.
-- pending: a music video is still listed twice when MusicBrainz and YouTube time it more than eight seconds apart
-  (Bastille, "Bad Blood": 3:47 and 3:34).
 - pending: the artist background for Plex. It is said to read `artist-background.jpg`; not confirmed, so not written.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
 - pending: refresh the artist in Plex after a new music video (ADR-6 in `PRODUCT_VISION.md`). Needs a real server.
 - pending: medley / multi-recording video UX (one video of several tracks).
-- pending: `COALESCE(canonical, provider)` sweep in read services, tag builder, organizer. Provider values are match-time only.
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.
 - pending: Housekeeping progress/cancel if large catalogs block user commands too long.
 - pending: catalog mode-switch UX (optional "refresh monitored now"). Do not implement flush-on-switch.
-- pending: hand a followed playlist to Plex, which does not read `.m3u8` files
-  from a folder (`.ref_tidarr/api/src/services/plex-monitor.ts` waits for the scan first). Playlists of ListenBrainz
-  itself need a user name, so they are not used.
 - pending: artist-wide coverage before edition pick (recording MBID → ISRC → shape). Per-edition set cover is already in `acquisition-plan-optimizer.ts`.
 - pending: Docker image size vs `.ref_lidarr` / `.ref_jellyfin` packaging.
 - revisit: new-release detection cadence vs folding it into the 24h refresh.
@@ -48,21 +45,8 @@ Status: pending | in progress | decided | revisit
 ## Performance and metadata refresh
 
 - pending: measure broad one/two-character search and cold track-list filters separately from selective album searches.
-- pending: profile cold statistics reads and video-update transactions during concurrent catalogue refresh; the scale run still recorded 2.3 s and 6.5 s respectively.
-
-## UI and terminology pass after runtime stability
-
-- pending: use one status contract across Activity and Queue. Show durable
-  completed/total counts, the current artist/album/file, and a percentage only
-  when the total is known. Keep these updated through events plus reconciliation;
-  show the last confirmed state when no fresh progress is available.
-- pending: compare Jellyfin's scheduled-task progress and current-item display.
-  Exercise rename, retag, scan, metadata refresh, download and import in both
-  desktop and mobile layouts, including yielded work and restart recovery.
-- pending: name the two metadata modes clearly: MusicBrainz metadata through
-  Servarr, and the local MusicBrainz database. Show the selected mode and mirror
-  freshness. Detailed transport, matching and edition explanations belong in
-  help popovers, while useful edition distinctions remain visible.
+- pending: profile cold statistics reads and video-update transactions during concurrent catalogue refresh after the
+  Wave 2–4 read-worker and query fixes land on Primula.
 
 ## Artwork storage and embedding acceptance
 
@@ -85,17 +69,9 @@ Status: pending | in progress | decided | revisit
   canonical edition/track identities, current tracking ownership and technical
   quality. Preview a safe association correction or an explicit keep/replace
   choice; never hide an identity collision with an arbitrary suffix.
-- pending: reverify the earlier audio rename conflicts from command 14723.
-  Seven destinations are now owned by TrackFiles with matching track, edition
-  and stereo quality. Recheck current ownership and physical duplicate witnesses,
-  retain sidecar associations and repair the two stale edition tags through retag.
-  Edition-MBID folders do not solve two files targeting the same track within the
-  same edition. Historical unowned-destination observations are superseded.
 - pending: reconcile the nonempty plain Bastille directory, whose music and
   artwork are not tracked under either its container or host path. Preserve
   unknown media until it has been matched or explicitly reviewed.
-- pending: retry the 33 sidecars refused by the old rename plan through a fresh
-  scoped preview; verify album/edition/recording/track ownership first.
 - pending: after the artwork release, run an idempotent tag/artwork verification
   and update only mismatches. Keep Plex presentation acceptance separate from
   command completion and from folder naming.
@@ -107,17 +83,9 @@ Status: pending | in progress | decided | revisit
 
 Evidence and boundaries: `MANAGED_LIBRARY_CLEANUP.md`.
 
-- requested, October 6: after inventory, identity, duplicate and sidecar handling
-  are fixed and validated, run a fresh library-wide rename followed by retag,
-  then strict unowned/duplicate cleanup and empty-parent pruning. Verify outcomes
-  and no-change repeat previews. This is authorized follow-up work; incomplete
-  inventory or a conflicting edition must be resolved before deletion.
-- authorized final reconciliation: after identification and validated complete inventory, explicitly dispose of remaining Unmapped media as requested by the active goal, separately from default review-preserving strict cleanup. Verify all surviving files have catalogue/sidecar ownership, then complete library-wide rename/retag acceptance before clearing and resuming downloads.
 - pending: automatic canonical identification of media in unknown folders, grouped unmapped album review, exact sidecar ownership and bounded journaled strict cleanup before enabling that policy. An empty mount point must not count as a healthy root.
 - pending: after Discogenius reconciliation, snapshot Lidarr and test read-only rescans on Bastille/Bakermat before library-wide edition reassignment.
-- pending: audit scan counter accuracy and repeat work. Live command 15214 completed all 518 artists on October 4 at 20:45 UTC (592 indexed, 21,048 updated, none removed). Scheduled follow-up 15496 already reports 9 indexed and 35 updated after 3 artists. Duplicate-extra re-evaluation increments indexed even when an existing row is upserted; distinguish new owned files from reclassification, and verify why file facts change on the repeat before declaring the scan idempotent. The mutation journal is empty and downloads remain paused.
-- pending: expose a clear review/replan action for catalog changes blocked by a selected, queued or active acquisition plan. Preserve the standing manual choice and imported file identities; do not silently substitute a provider or delete held assignments. Complete live foundation/library acceptance before resuming downloads or strict cleanup. Bounded failed-refresh retries are part of controlled deployment validation.
-- decided, October 7: move toward exclusively disposable 250/500 MediaCover proxies, with full-resolution role-specific assets fetched into tracked library sidecars during download/import. Durable source/revision/sidecar links belong in the DB, not disposable cache markers. Keep retag local-only and source changes as chunked library replacement/embedding work. Add Jellyfin album/artist backdrop/logo/cdart ownership and stable naming before producing those assets. Pending implementation and cache-wipe/source-switch/import acceptance; the live cache has not been erased. Full design and recovery boundaries are in MANAGED_LIBRARY_CLEANUP.md.
+- pending: expose a clear review/replan action for catalog changes blocked by a selected, queued or active acquisition plan. Preserve the standing manual choice and imported file identities; do not silently substitute a provider or delete held assignments.
 
 ## 3.0.0: later GitHub prune
 

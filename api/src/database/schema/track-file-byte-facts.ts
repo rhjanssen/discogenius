@@ -13,18 +13,24 @@ export const TRACK_FILE_REPLAYGAIN_COLUMNS = [
  * or a trial encode showed the saving is below the threshold. `lyrics_state`
  * is the lyrics settings key the lyrics reconcile last applied to the file.
  */
-const BYTE_FACT_COLUMNS = [...TRACK_FILE_REPLAYGAIN_COLUMNS, "flac_level8_checked", "lyrics_state"] as const;
+const BYTE_FACT_COLUMNS = [
+  ...TRACK_FILE_REPLAYGAIN_COLUMNS,
+  "flac_level8_checked",
+  "lyrics_state",
+  "damage_reason",
+  "damaged_at",
+] as const;
 
 /**
  * Stereo track files "Always store lossless audio as FLAC" converts: ALAC by
  * codec, WAV/AIFF/WavPack/APE by extension. The same text is the partial
  * index predicate, so the pass reads the index, not TrackFiles.
  */
-export const LOSSLESS_SOURCE_PENDING_SQL = `file_type = 'track' AND library_slot = 'stereo'
+export const LOSSLESS_SOURCE_PENDING_SQL = `damage_reason IS NULL AND file_type = 'track' AND library_slot = 'stereo'
   AND (codec IN ('ALAC', 'alac') OR LOWER(extension) IN ('wav', 'aif', 'aiff', 'wv', 'ape'))`;
 
 /** FLAC track files no level-8 trial encode has looked at yet. Partial index predicate. */
-export const FLAC_LEVEL8_PENDING_SQL = `flac_level8_checked IS NULL AND codec IN ('FLAC', 'flac')
+export const FLAC_LEVEL8_PENDING_SQL = `damage_reason IS NULL AND flac_level8_checked IS NULL AND codec IN ('FLAC', 'flac')
   AND file_type = 'track' AND library_slot = 'stereo'`;
 
 /**
@@ -45,6 +51,16 @@ export function migrateTrackFileByteFacts(db: Database.Database): void {
   }
   if (!columns.has("flac_level8_checked")) db.exec("ALTER TABLE TrackFiles ADD COLUMN flac_level8_checked INTEGER");
   if (!columns.has("lyrics_state")) db.exec("ALTER TABLE TrackFiles ADD COLUMN lyrics_state TEXT");
+  if (!columns.has("damage_reason")) db.exec("ALTER TABLE TrackFiles ADD COLUMN damage_reason TEXT");
+  if (!columns.has("damaged_at")) db.exec("ALTER TABLE TrackFiles ADD COLUMN damaged_at DATETIME");
+  // Existing databases may already hold these partial indexes without damage_reason IS NULL.
+  for (const indexName of ["idx_track_files_flac_level8_pending", "idx_track_files_lossless_source"]) {
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?")
+      .pluck().get(indexName) as string | undefined;
+    if (sql && !sql.includes("damage_reason IS NULL")) {
+      db.exec(`DROP INDEX IF EXISTS ${indexName}`);
+    }
+  }
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_track_files_replaygain_pending
       ON TrackFiles(album_edition_id, library_id)
@@ -53,6 +69,7 @@ export function migrateTrackFileByteFacts(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_track_files_flac_level8_pending ON TrackFiles(id) WHERE ${FLAC_LEVEL8_PENDING_SQL};
     CREATE INDEX IF NOT EXISTS idx_track_files_lyrics_state ON TrackFiles(lyrics_state, id) WHERE file_type = 'track';
     CREATE INDEX IF NOT EXISTS idx_track_files_lossless_source ON TrackFiles(id) WHERE ${LOSSLESS_SOURCE_PENDING_SQL};
+    CREATE INDEX IF NOT EXISTS idx_track_files_damaged ON TrackFiles(id) WHERE damage_reason IS NOT NULL;
   `);
 }
 

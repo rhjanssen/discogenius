@@ -3,6 +3,7 @@ import type { AlbumTrackContract, LibraryFileContract, TrackRemoteOfferContract 
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { getConfigSection } from "../config/config.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
+import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-credit-service.js";
 import { toFtsPrefixQuery } from "../../utils/fts.js";
 import { qualityTierSqlCondition } from "../../utils/quality-tier-sql.js";
 import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
@@ -111,6 +112,7 @@ const canonicalTrackStereoQualityPredicate = `
 export interface TrackRow {
   id: number | string;
   track_row_id?: number;
+  recording_row_id?: number | null;
   album_id: number | string | null;
   title: string;
   version?: string | null;
@@ -357,6 +359,7 @@ function getTrackSelectSql(whereClause: string): string {
   return `
     SELECT
       track.id AS track_row_id,
+      track.recording_id AS recording_row_id,
       track.mbid AS id,
       release_group.mbid AS album_id,
       track.title,
@@ -368,7 +371,7 @@ function getTrackSelectSql(whereClause: string): string {
         ELSE NULL
       END AS version,
       COALESCE(
-        ROUND(COALESCE(track.length_ms, recording.length_ms, provider_track.duration_ms, 0) / 1000.0),
+        ROUND(COALESCE(track.length_ms, recording.length_ms, 0) / 1000.0),
         0
       ) AS duration,
       track.position AS track_number,
@@ -740,7 +743,19 @@ export function hydrateTrackRows(tracks: TrackRow[]): AlbumTrackContract[] {
     }
   }
 
-  const hydrated = tracks.map((track) => {
+  const resolvedCredits = MusicBrainzArtistCreditService.resolveTrackArtistCredits(
+    tracks.map((track) => ({
+      trackRowId: track.track_row_id,
+      recordingRowId: track.recording_row_id,
+      recordingCredits: track.recording_credits,
+      fallbackArtist: {
+        id: track.artist_id != null ? String(track.artist_id) : "",
+        name: track.artist_name || "Unknown Artist",
+      },
+    })),
+  );
+
+  const hydrated = tracks.map((track, index) => {
     const trackId = String(track.id);
     const files = filesByTrack.get(trackId) || [];
     const isDownloaded = Boolean(track.is_downloaded) || files.some((file) => file.file_type === "track");
@@ -750,29 +765,7 @@ export function hydrateTrackRows(tracks: TrackRow[]): AlbumTrackContract[] {
       skipStoredImageLookup: true,
     }) ?? track.album_cover ?? null;
 
-    let artist_credits: Array<{ id: string; name: string; join_phrase: string }> = [];
-    if (track.recording_credits) {
-      try {
-        const parsed = JSON.parse(track.recording_credits);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          artist_credits = parsed.map((credit: any) => ({
-            id: credit.id || credit.artist?.id || credit.artistId || "",
-            name: credit.name || credit.artist?.name || "",
-            join_phrase: credit.join_phrase || "",
-          })).filter(credit => credit.name);
-        }
-      } catch {
-        // Ignore malformed recording credits and fall back to the primary artist.
-      }
-    }
-
-    if (artist_credits.length === 0) {
-      artist_credits = [{
-        id: track.artist_id != null ? String(track.artist_id) : "",
-        name: track.artist_name || "Unknown Artist",
-        join_phrase: "",
-      }];
-    }
+    const artist_credits = resolvedCredits[index];
 
     return {
       ...track,

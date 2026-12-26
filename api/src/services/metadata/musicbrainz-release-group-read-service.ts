@@ -1,7 +1,11 @@
 import { leftJoinSelectedPlanSql } from "../music/selected-plan-sql.js";
 import { db } from "../../database.js";
 import { albumDecisionView } from "../music/library-user-decisions.js";
-import type { AlbumContract } from "../../contracts/catalog.js";
+import type {
+    AlbumContract,
+    CurationOutcomeContract,
+    RejectedOfferContract,
+} from "../../contracts/catalog.js";
 import type { AlbumPageContract } from "../../contracts/pages.js";
 import type { AlbumTrackContract, AlbumVersionContract } from "../../contracts/media.js";
 import {
@@ -557,10 +561,187 @@ export function normalizeMusicBrainzReleaseGroupAlbum(
     };
 }
 
+function parseEvidenceObject(raw: unknown): Record<string, unknown> | null {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+        const parsed = JSON.parse(trimmed);
+        return parsed != null && typeof parsed === "object" && !Array.isArray(parsed)
+            ? parsed as Record<string, unknown>
+            : null;
+    } catch {
+        return null;
+    }
+}
+
+function formatRejectedOfferReason(row: {
+    availability: string | null;
+    availability_reason: string | null;
+    decision_source: string | null;
+    method: string | null;
+    matched_track_count: number | null;
+    source_track_count: number | null;
+    target_track_count: number | null;
+}, evidence: Record<string, unknown> | null): string {
+    const explicitReason = typeof evidence?.reason === "string" ? evidence.reason.trim() : "";
+    if (explicitReason) return explicitReason;
+
+    const availability = String(row.availability || "").trim().toLowerCase();
+    const availabilityReason = String(row.availability_reason || "").trim();
+    if (availability === "geography_restricted") return "Not available in your region";
+    if (availability === "entitlement_restricted") return "Requires a different subscription tier";
+    if (availability === "quality_unavailable") return "Required audio quality is unavailable";
+    if (availability === "unavailable" || availability === "no_longer_available") {
+        return availabilityReason || "No longer available on this service";
+    }
+
+    const method = String(row.method || "").trim().toLowerCase();
+    if (method === "superseded") return "Replaced by a better match";
+    if (method === "playlist-tracklist-coverage") return "Playlist coverage no longer matches this edition";
+    if (method.includes("derivative") || method.includes("karaoke")) return "Karaoke, tribute, or cover version";
+    if (method.includes("another_artist") || method.includes("wrong_artist")) return "Credited to another artist";
+    if (row.decision_source === "manual") return "Rejected manually";
+
+    const matched = Number(row.matched_track_count || 0);
+    const source = Number(row.source_track_count || 0);
+    const target = Number(row.target_track_count || 0);
+    if (matched === 0 && target > 0) {
+        return source > 0
+            ? `Tracklist did not match (${source} vs ${target} tracks)`
+            : "No matching tracks found";
+    }
+    if (matched > 0 && target > matched) {
+        return `Incomplete track match (${matched} of ${target} tracks)`;
+    }
+
+    const normalizedMethod = method.replace(/[_-]+/g, " ").trim();
+    return normalizedMethod ? `Rejected (${normalizedMethod})` : "Offer rejected";
+}
+
+function loadRejectedOffers(releaseGroupMbid: string): RejectedOfferContract[] {
+    const rows = db.prepare(`
+      SELECT
+        pem.id,
+        ae.mbid AS edition_mbid,
+        ae.title AS edition_title,
+        pi.provider,
+        pi.provider_id,
+        pi.title AS provider_title,
+        pi.version AS provider_version,
+        pi.provider_url,
+        pi.availability,
+        pi.availability_reason,
+        pem.relation,
+        pem.decision_source,
+        pem.confidence,
+        pem.method,
+        pem.evidence,
+        pem.matched_track_count,
+        pem.source_track_count,
+        pem.target_track_count,
+        pem.updated_at
+      FROM Albums rg
+      JOIN AlbumEditions ae ON ae.release_group_id = rg.id
+      JOIN ProviderEditionMatches pem
+        ON pem.edition_id = ae.id
+       AND pem.match_state = 'rejected'
+      JOIN ProviderItems pi ON pi.id = pem.provider_edition_item_id
+      WHERE rg.mbid = ?
+      ORDER BY pem.updated_at DESC, pem.id DESC
+    `).all(releaseGroupMbid) as Array<{
+        id: number;
+        edition_mbid: string;
+        edition_title: string;
+        provider: string;
+        provider_id: string;
+        provider_title: string | null;
+        provider_version: string | null;
+        provider_url: string | null;
+        availability: string | null;
+        availability_reason: string | null;
+        relation: string;
+        decision_source: "automatic" | "manual";
+        confidence: number;
+        method: string | null;
+        evidence: string | null;
+        matched_track_count: number | null;
+        source_track_count: number | null;
+        target_track_count: number | null;
+        updated_at: string;
+    }>;
+
+    return rows.map((row) => {
+        const evidence = parseEvidenceObject(row.evidence);
+        return {
+            id: Number(row.id),
+            editionMbid: String(row.edition_mbid),
+            editionTitle: String(row.edition_title || ""),
+            provider: String(row.provider),
+            providerId: String(row.provider_id),
+            providerTitle: row.provider_title == null ? null : String(row.provider_title),
+            providerVersion: row.provider_version == null ? null : String(row.provider_version),
+            providerUrl: row.provider_url == null ? null : String(row.provider_url),
+            availability: String(row.availability || "unknown"),
+            relation: String(row.relation),
+            decisionSource: row.decision_source === "manual" ? "manual" : "automatic",
+            confidence: Number(row.confidence || 0),
+            method: String(row.method || ""),
+            reason: formatRejectedOfferReason(row, evidence),
+            matchedTrackCount: Number(row.matched_track_count || 0),
+            sourceTrackCount: Number(row.source_track_count || 0),
+            targetTrackCount: Number(row.target_track_count || 0),
+            evidence,
+            updatedAt: String(row.updated_at),
+        };
+    });
+}
+
+function loadCurationOutcomes(releaseGroupMbid: string): CurationOutcomeContract[] {
+    if (getConfigSection("filtering").enable_redundancy_filter === false) {
+        return [];
+    }
+    const rows = db.prepare(`
+      SELECT
+        lco.library_id,
+        l.name AS library_name,
+        lco.outcome,
+        lco.replacement_title,
+        lco.covered,
+        lco.total,
+        lco.updated_at
+      FROM Albums rg
+      JOIN LibraryCurationOutcomes lco ON lco.release_group_id = rg.id
+      JOIN Libraries l ON l.id = lco.library_id AND l.enabled = 1
+      WHERE rg.mbid = ?
+      ORDER BY lco.updated_at DESC, lco.library_id ASC
+    `).all(releaseGroupMbid) as Array<{
+        library_id: number;
+        library_name: string;
+        outcome: "replaced" | "waiting";
+        replacement_title: string | null;
+        covered: number | null;
+        total: number | null;
+        updated_at: string;
+    }>;
+
+    return rows.map((row) => ({
+        libraryId: Number(row.library_id),
+        libraryName: String(row.library_name),
+        outcome: row.outcome === "waiting" ? "waiting" : "replaced",
+        replacementTitle: row.replacement_title == null ? null : String(row.replacement_title),
+        covered: row.covered == null ? null : Number(row.covered),
+        total: row.total == null ? null : Number(row.total),
+        updatedAt: String(row.updated_at),
+    }));
+}
+
 function applyAlbumDownloadStats(album: AlbumContract): AlbumContract {
     const decision = albumDecisionView(db, album.id);
     album.decision_label = decision.label;
     album.decision_action = decision.action;
+    album.rejectedOffers = loadRejectedOffers(album.id);
+    album.curationOutcomes = loadCurationOutcomes(album.id);
     const stats = getReleaseGroupDownloadStatsMap([album.id]).get(album.id);
     if (!stats) {
         return album;
@@ -570,27 +751,6 @@ function applyAlbumDownloadStats(album: AlbumContract): AlbumContract {
     album.track_file_count = stats.downloadedTracks;
     album.track_count = stats.totalTracks;
     return album;
-}
-
-/**
- * Parse the structured `Recordings.credits` column (`[{id, name, join_phrase}]`)
- * into the artist-credit shape the album page uses.
- */
-function parseRecordingArtistCredits(creditsStr: string | null | undefined): Array<{ id: string; name: string; join_phrase: string }> | null {
-    if (!creditsStr) return null;
-    try {
-        const parsed = JSON.parse(creditsStr);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map((c: any) => ({
-                id: c.id || c.artist?.id || c.artistId || "",
-                name: c.name || c.artist?.name || "",
-                join_phrase: c.join_phrase || "",
-            })).filter((c) => c.name);
-        }
-    } catch {
-        // Ignore malformed credits and fall back to the primary artist.
-    }
-    return null;
 }
 
 function getReleaseTrackContracts(
@@ -603,6 +763,8 @@ function getReleaseTrackContracts(
 ): AlbumTrackContract[] {
     const rows = db.prepare(`
       SELECT
+        t.id AS track_row_id,
+        COALESCE(t.recording_id, r.id) AS recording_row_id,
         t.mbid,
         t.recording_mbid,
         t.release_mbid,
@@ -620,11 +782,17 @@ function getReleaseTrackContracts(
       ORDER BY t.medium_position ASC, t.position ASC
     `).all(releaseMbid) as any[];
 
-    return rows.map((track) => {
-        const parsedCredits = parseRecordingArtistCredits(track.recording_credits);
-        const artist_credits = parsedCredits && parsedCredits.length > 0
-            ? parsedCredits
-            : [{ id: artistMbid, name: artistName, join_phrase: "" }];
+    const resolvedCredits = MusicBrainzArtistCreditService.resolveTrackArtistCredits(
+        rows.map((track) => ({
+            trackRowId: Number(track.track_row_id),
+            recordingRowId: track.recording_row_id == null ? null : Number(track.recording_row_id),
+            recordingCredits: track.recording_credits,
+            fallbackArtist: { id: artistMbid, name: artistName },
+        })),
+    );
+
+    return rows.map((track, index) => {
+        const artist_credits = resolvedCredits[index];
 
         return {
             id: String(track.mbid),

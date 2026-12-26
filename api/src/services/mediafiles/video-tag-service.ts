@@ -5,10 +5,12 @@ import { resolveStoredLibraryPath } from "./library-paths.js";
 import { writeMetadata } from "./audioUtils.js";
 import { AudioTagService, parseArtistCreditNames, parseArtistCreditIds, parseArtistCreditString, type ManagedTag, type RetagApplyResult } from "./audio-tag-service.js";
 import { loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
+import { MusicBrainzArtistCreditService, type CanonicalArtistCreditPart } from "../metadata/musicbrainz-artist-credit-service.js";
 import { relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
 import { getConfigSection } from "../config/config.js";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
+import { parseJsonStringList } from "../../utils/json.js";
 
 type VideoTagRow = {
   id: number;
@@ -25,8 +27,10 @@ type VideoTagRow = {
   copyright: string | null;
   artist_name: string | null;
   artist_mbid: string | null;
+  recording_id?: number | null;
   recording_mbid: string | null;
   recording_credits: string | null;
+  canonical_credits?: CanonicalArtistCreditPart[];
   isrcs?: string | null;
   youtube_video_id?: string | null;
   album_title?: string | null;
@@ -39,17 +43,6 @@ function dottedExtension(extension: string | null | undefined): string {
   const raw = String(extension || "").trim().toLowerCase();
   if (!raw) return "";
   return raw.startsWith(".") ? raw : `.${raw}`;
-}
-
-function jsonNames(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((item) => (typeof item === "string" ? item.trim() : "")).filter((item) => item.length > 0);
-  } catch {
-    return [];
-  }
 }
 
 const MP4_FAMILY = new Set([".mp4", ".m4v", ".mov", ".m4a"]);
@@ -76,11 +69,21 @@ function normalizedDate(value: string | null): string {
 }
 
 export function buildVideoManagedTags(row: VideoTagRow): ManagedTag[] {
-  const creditedArtists = parseArtistCreditNames(null, row.recording_credits);
-  const artistMbids = parseArtistCreditIds(row.recording_credits);
-  const artist = parseArtistCreditString(row.recording_credits)
-    || creditedArtists.join("; ")
-    || String(row.artist_name || "Unknown Artist");
+  const canonicalCredits = (row.canonical_credits ?? []).filter((credit) =>
+    credit.creditedName.trim() || credit.artistName.trim());
+  const creditedArtists = canonicalCredits.length > 0
+    ? Array.from(new Set(canonicalCredits.map((credit) => credit.artistName.trim() || credit.creditedName.trim())))
+    : parseArtistCreditNames(null, row.recording_credits);
+  const artistMbids = canonicalCredits.length > 0
+    ? Array.from(new Set(canonicalCredits.map((credit) => credit.artistMbid.trim()).filter(Boolean)))
+    : parseArtistCreditIds(row.recording_credits);
+  const artist = canonicalCredits.length > 0
+    ? canonicalCredits.map((credit) => `${credit.creditedName.trim() || credit.artistName.trim()}${credit.joinPhrase}`).join("").trim()
+      || creditedArtists.join("; ")
+      || String(row.artist_name || "Unknown Artist")
+    : parseArtistCreditString(row.recording_credits)
+      || creditedArtists.join("; ")
+      || String(row.artist_name || "Unknown Artist");
   const artistList = creditedArtists.length > 0 ? creditedArtists : [artist];
   const tags: ManagedTag[] = [
     { key: "title", label: "Title", ffmpegKey: "title", targetValue: String(row.title || "Unknown Video") },
@@ -98,7 +101,7 @@ export function buildVideoManagedTags(row: VideoTagRow): ManagedTag[] {
 
   add("album", "Album", "album", row.album_title);
   add("date", "Date", "date", normalizedDate(row.release_date));
-  add("genre", "Genre", "genre", jsonNames(row.album_genres).join("; "));
+  add("genre", "Genre", "genre", parseJsonStringList(row.album_genres).join("; "));
   add("musicbrainz_recordingid", "MusicBrainz Recording ID", "MUSICBRAINZ_TRACKID", row.recording_mbid);
   add("musicbrainz_artistid", "MusicBrainz Artist ID", "MUSICBRAINZ_ARTISTID", artistMbids.join("; ") || row.artist_mbid);
   add("isrc", "ISRC", "ISRC", parseRecordingIsrcs(row.isrcs).join("; "));
@@ -137,14 +140,15 @@ export class VideoTagService {
         COALESCE(file.provider_id, provider_item.provider_id) AS provider_id,
         provider_item.provider_url,
         file.quality,
-        COALESCE(recording.title, provider_item.title) AS title,
-        CAST(COALESCE(recording.release_date, edition.date, provider_item.release_date) AS TEXT) AS release_date,
+        recording.title AS title,
+        CAST(COALESCE(recording.release_date, edition.date) AS TEXT) AS release_date,
         COALESCE(recording.copyright, provider_item.copyright) AS copyright,
         COALESCE(artist.name, artist_metadata.name) AS artist_name,
         COALESCE(file.canonical_artist_mbid, artist.mbid, artist_metadata.mbid) AS artist_mbid,
+        recording.id AS recording_id,
         recording.mbid AS recording_mbid,
         recording.credits AS recording_credits,
-        COALESCE(NULLIF(recording.isrcs, '[]'), provider_item.isrc) AS isrcs,
+        NULLIF(recording.isrcs, '[]') AS isrcs,
         recording.youtube_video_id,
         COALESCE(edition.title, album.title) AS album_title,
         album.genres AS album_genres,
@@ -196,6 +200,9 @@ export class VideoTagService {
     const result: RetagApplyResult = { retagged: 0, skipped: 0, missing: 0, errors: [] };
     const config = getConfigSection("metadata");
     if ((config.write_audio_tags_policy ?? "no") === "no") return { ...result, skipped: rows.length };
+    const canonicalCreditsByRecording = MusicBrainzArtistCreditService.getRecordingArtistCreditsMap(
+      rows.map((row) => row.recording_id),
+    );
     const creditSnapshot = loadCreditSnapshot(
       db,
       rows.map((row) => row.recording_mbid),
@@ -219,7 +226,8 @@ export class VideoTagService {
         }
 
         const extension = row.extension || path.extname(resolvedPath);
-        const taggedRow = { ...row, extension };
+        const canonicalCredits = row.recording_id != null ? canonicalCreditsByRecording.get(row.recording_id) : undefined;
+        const taggedRow = { ...row, extension, canonical_credits: canonicalCredits };
         const knownCredits = relationshipTagsForVideo(taggedRow, creditSnapshot);
         const creditsKnown = creditSnapshot?.known.has(String(row.recording_mbid || "").trim().toLowerCase()) === true;
         const managedTags = [...buildVideoManagedTags(taggedRow), ...knownCredits];

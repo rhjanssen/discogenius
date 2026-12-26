@@ -914,3 +914,88 @@ test("the artist folder gets the portrait and the wide background, and loses bot
         setArtworkHttpFetcher(null);
     }
 });
+
+test("artist-pictures:file and metadata-backfill:file execute zero fs.*Sync calls inside the SQLite write gate", async () => {
+    seedCanonicalLibraryFiles();
+    const { holdsSqliteWriteMutex, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+    const { saveArtistPictures } = await import("./artist-pictures.js");
+    const { getMediaCoverFolder } = await import("../metadata/media-cover-service.js");
+    const crypto = await import("node:crypto");
+
+    const artistDir = path.join(configModule.Config.getMusicPath(), "The Example Artist");
+    const folderJpg = path.join(artistDir, "folder.jpg");
+    const fanartJpg = path.join(artistDir, "fanart.jpg");
+    const coverBytes = Buffer.from(jpeg.encode({ width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4, 90) }, 90).data);
+    fs.writeFileSync(folderJpg, coverBytes);
+    fs.writeFileSync(fanartJpg, coverBytes);
+
+    // Seed a legacy .poster.library.json manifest with no ArtworkLibraryLinks row so
+    // linkCachedMediaCoverSidecar would have called fs.readFileSync inside the write gate
+    // without prepareTrackedAssetWrite().
+    const coverHash = crypto.createHash("sha256").update(coverBytes).digest("hex");
+    const artistCacheDir = getMediaCoverFolder("artist-mbid-100", "Artist");
+    fs.mkdirSync(artistCacheDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(artistCacheDir, ".poster.library.json"),
+        JSON.stringify({ sidecars: [{ path: folderJpg, hash: coverHash }] }),
+        "utf8",
+    );
+
+    const syncCallsInWriteGate: string[] = [];
+    const watched = ["readFileSync", "existsSync", "statSync", "lstatSync"] as const;
+    const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+    const recordIfInTargetGate = (name: string, target: unknown) => {
+        if (!holdsSqliteWriteMutex()) return;
+        const label = sqliteWriteMutexDiagnostics().heldByLabel;
+        if (label === "artist-pictures:file" || label === "metadata-backfill:file") {
+            syncCallsInWriteGate.push(`${label}:${name}(${String(target)})`);
+        }
+    };
+    for (const name of watched) {
+        (fs as any)[name] = (...args: any[]) => {
+            recordIfInTargetGate(name, args[0]);
+            return originals[name].apply(fs, args);
+        };
+    }
+
+    try {
+        configModule.updateConfig("metadata", {
+            artwork_preference: "canonical",
+            save_album_cover: true,
+            save_artist_picture: true,
+            save_video_thumbnail: false,
+            embed_video_thumbnail: false,
+            save_nfo: true,
+            save_lyrics: false,
+        });
+
+        await saveArtistPictures({
+            artistId: "artist-mbid-100",
+            artistMbid: "artist-mbid-100",
+            artistDir,
+            libraryRoot: configModule.Config.getMusicPath(),
+            missingOnly: true,
+        });
+
+        const seededTrack = dbModule.db.prepare("SELECT file_path FROM TrackFiles WHERE file_type = 'track' LIMIT 1").get() as { file_path: string };
+        const albumDir = path.dirname(seededTrack.file_path);
+        const albumCover = path.join(albumDir, "cover.jpg");
+        fs.writeFileSync(albumCover, coverBytes);
+
+        await backfillModule.libraryMetadataBackfillService.fillMissingMetadataFiles("artist-mbid-100", {
+            repairMissingOnly: true,
+            writeEmbeddedMediaMetadata: false,
+        });
+
+        assert.deepEqual(syncCallsInWriteGate, [], `Unexpected fs.*Sync inside write gate: ${syncCallsInWriteGate.join(", ")}`);
+        const linked = dbModule.db.prepare(`
+            SELECT metadata_file_id FROM ArtworkLibraryLinks
+            WHERE cover_entity = 'Artist' AND entity_id = 'artist-mbid-100' AND cover_type = 'poster' AND file_path = ?
+        `).get(folderJpg) as { metadata_file_id: number | null } | undefined;
+        assert.ok(linked?.metadata_file_id && linked.metadata_file_id > 0, "legacy manifest link should be promoted without sync disk reads in the write gate");
+    } finally {
+        for (const name of watched) {
+            (fs as any)[name] = originals[name];
+        }
+    }
+});

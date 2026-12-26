@@ -735,7 +735,7 @@ test("video detail appears-on prefers selected multi-disc release over earliest 
   assert.equal(detail?.albums?.[0]?.media_count, 3);
 });
 
-test("video detail prefers provider title when recording title is Unknown Video", () => {
+test("provider-catalog videos keep provider title, duration, and release date fallbacks", () => {
   const artist = dbModule.db.prepare(`
     INSERT INTO ArtistMetadata (mbid, name)
     VALUES ('artist-mbid', 'Video Artist')
@@ -744,8 +744,8 @@ test("video detail prefers provider title when recording title is Unknown Video"
 
   const recording = dbModule.db.prepare(`
     INSERT INTO Recordings (
-      mbid, artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status
-    ) VALUES ('mb-video-provider-title', ?, 'artist-mbid', 'Unknown Video', 307000, 1, 'musicbrainz')
+      artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status, release_date
+    ) VALUES (?, 'artist-mbid', 'Unknown Video', NULL, 1, 'provider_catalog', NULL)
     RETURNING id
   `).get(artist.id) as { id: number };
 
@@ -755,13 +755,52 @@ test("video detail prefers provider title when recording title is Unknown Video"
     recordingId: recording.id,
     title: "Happy Endings",
     durationMs: 307_000,
+    releaseDate: "2024-05-01",
   });
 
   const detail = videoQueryModule.getVideoDetail(String(recording.id));
   assert.equal(detail?.title, "Happy Endings");
+  assert.equal(detail?.duration, 307);
+  assert.equal(detail?.release_date, "2024-05-01");
 
   const list = videoQueryModule.listVideos({ limit: 10, offset: 0 });
   assert.equal(list.items[0]?.title, "Happy Endings");
+  assert.equal(list.items[0]?.duration, 307);
+  assert.equal(list.items[0]?.release_date, "2024-05-01");
+});
+
+test("canonical MusicBrainz videos do not fall back to provider title, duration, or release date", () => {
+  const artist = dbModule.db.prepare(`
+    INSERT INTO ArtistMetadata (mbid, name)
+    VALUES ('artist-mbid', 'Video Artist')
+    RETURNING id
+  `).get() as { id: number };
+
+  const recording = dbModule.db.prepare(`
+    INSERT INTO Recordings (
+      mbid, artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status, release_date
+    ) VALUES ('mb-video-canonical-empty', ?, 'artist-mbid', 'Unknown Video', NULL, 1, 'musicbrainz', NULL)
+    RETURNING id
+  `).get(artist.id) as { id: number };
+
+  seedVideoOffer({
+    provider: "tidal",
+    providerId: "prov-mb-shadow",
+    recordingId: recording.id,
+    title: "Provider Shadow Title",
+    durationMs: 307_000,
+    releaseDate: "2024-05-01",
+  });
+
+  const detail = videoQueryModule.getVideoDetail(String(recording.id));
+  assert.equal(detail?.title, "Unknown Video");
+  assert.equal(detail?.duration, 0);
+  assert.equal(detail?.release_date, null);
+
+  const list = videoQueryModule.listVideos({ limit: 10, offset: 0 });
+  assert.equal(list.items[0]?.title, "Unknown Video");
+  assert.equal(list.items[0]?.duration, 0);
+  assert.equal(list.items[0]?.release_date, null);
 });
 
 test("album associated videos follow provider_video_for audio tracks on the RG", () => {

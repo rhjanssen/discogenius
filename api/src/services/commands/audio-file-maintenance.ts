@@ -92,6 +92,7 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   let converted = 0;
   let recompressed = 0;
   let skipped = 0;
+  let damaged = 0;
   let savedBytes = 0;
   let shortage: string | null = null;
   const failures: string[] = [];
@@ -111,6 +112,10 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
       const outcome = await convertLibraryLosslessFile(id, meta, { isCancelled: () => cancelled(job) });
       if (outcome.status === "skipped") {
         skipped += 1;
+      } else if (outcome.status === "damaged") {
+        damaged += 1;
+        failures.push(`#${id}: ${outcome.error}`);
+        console.warn(`[ConvertLossless] TrackFiles #${id} marked damaged (will not retry): ${outcome.error}`);
       } else {
         if (outcome.status === "converted") converted += 1;
         else recompressed += 1;
@@ -134,7 +139,9 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
     progress: 100,
     description: (shortage ? `Stopped, the next run goes on: ${shortage} ` : "")
       + `Converted ${converted} file(s) to FLAC, recompressed ${recompressed} FLAC file(s) at level 8 `
-      + `(${gib(savedBytes)} saved), ${skipped} left as is, ${failures.length} failed; ${progress.summary()}`
+      + `(${gib(savedBytes)} saved), ${skipped} left as is, ${failures.length} failed`
+      + (damaged > 0 ? ` (${damaged} damaged)` : "")
+      + `; ${progress.summary()}`
       + (failures.length > 0 ? ` (first: ${failures[0]})` : ""),
   });
 }

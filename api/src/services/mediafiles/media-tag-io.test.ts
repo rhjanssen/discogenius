@@ -25,7 +25,9 @@ process.env.DISCOGENIUS_CONFIG_DIR = configDir;
 after(() => fs.rmSync(configDir, { recursive: true, force: true }));
 const {
   MULTI_VALUE_TAG_KEYS,
+  carryMediaTags,
   clearMediaTagsWithTagLib,
+  readSourceTagsAsVorbis,
   splitReleaseTypeValues,
   writeMediaTagsWithTagLib,
 } = await import("./media-tag-io.js");
@@ -663,3 +665,120 @@ async function assertKilledInPlaceWriteRestores(filePath: string, tags: Record<s
   assert.equal(hasPendingInPlaceTagUndo(), false);
   assert.deepEqual(fs.readdirSync(path.dirname(filePath)).filter((name) => name.startsWith(".discogenius-")), []);
 }
+
+test("carryMediaTags strips MP4 container brand atoms while preserving musical tags and cover art", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-strip-mp4-brands-"));
+  try {
+    const sourceM4a = path.join(tempDir, "source.m4a");
+    const destFlac = path.join(tempDir, "dest.flac");
+    generateAudio(sourceM4a, ["-c:a", "alac", "-f", "mp4"]);
+    generateAudio(destFlac, ["-c:a", "flac"]);
+
+    const pngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const sourceFile = TagLibFile.createFromPath(sourceM4a, undefined, ReadStyle.None);
+    try {
+      const apple = sourceFile.getTag(TagTypes.Apple, true) as Mpeg4AppleTag;
+      const box = (name: string) => ByteVector.fromString(name, StringType.Latin1);
+      apple.setQuickTimeString(box("©nam"), "I Can't Explain");
+      apple.setQuickTimeString(box("©ART"), "The Who");
+      apple.setQuickTimeString(box("cprt"), "(P) 1965 Polydor");
+      apple.setQuickTimeString(box("©lyr"), "Got a feeling inside");
+      apple.setQuickTimeString(box("©cmt"), "Classic single");
+      apple.setItunesStrings("com.apple.iTunes", "major_brand", "iso8");
+      apple.setItunesStrings("com.apple.iTunes", "minor_version", "0");
+      apple.setItunesStrings("com.apple.iTunes", "compatible_brands", "mp41dashcmfc");
+      apple.setItunesStrings("com.apple.iTunes", "major brand", "iso8");
+      apple.setItunesStrings("com.apple.iTunes", "MusicBrainz Track Id", "11111111-2222-3333-4444-555555555555");
+      apple.setItunesStrings("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-7.50 dB");
+      apple.setItunesStrings("com.apple.iTunes", "ISRC", "GBF086500001");
+      apple.setItunesStrings("com.apple.iTunes", "BARCODE", "00602517000000");
+      apple.pictures = [
+        {
+          data: ByteVector.fromByteArray(pngBytes),
+          mimeType: "image/png",
+          type: 3,
+          description: "cover",
+        } as never,
+      ];
+      sourceFile.save();
+    } finally {
+      sourceFile.dispose();
+    }
+
+    const vorbis = await readSourceTagsAsVorbis(sourceM4a);
+    assert.equal(vorbis.has("MAJOR_BRAND"), false);
+    assert.equal(vorbis.has("MINOR_VERSION"), false);
+    assert.equal(vorbis.has("COMPATIBLE_BRANDS"), false);
+    assert.deepEqual(vorbis.get("TITLE"), ["I Can't Explain"]);
+    assert.deepEqual(vorbis.get("ARTIST"), ["The Who"]);
+    assert.deepEqual(vorbis.get("MUSICBRAINZ_TRACKID"), ["11111111-2222-3333-4444-555555555555"]);
+    assert.deepEqual(vorbis.get("REPLAYGAIN_TRACK_GAIN"), ["-7.50 dB"]);
+    assert.deepEqual(vorbis.get("LYRICS"), ["Got a feeling inside"]);
+    assert.deepEqual(vorbis.get("ISRC"), ["GBF086500001"]);
+    assert.deepEqual(vorbis.get("BARCODE"), ["00602517000000"]);
+    assert.deepEqual(vorbis.get("COPYRIGHT"), ["(P) 1965 Polydor"]);
+    assert.deepEqual(vorbis.get("COMMENT"), ["Classic single"]);
+
+    await carryMediaTags(sourceM4a, destFlac);
+
+    const flacFile = TagLibFile.createFromPath(destFlac, undefined, ReadStyle.None);
+    try {
+      const xiph = flacFile.getTag(TagTypes.Xiph, false) as XiphComment;
+      assert.equal(xiph.getFieldFirstValue("MAJOR_BRAND"), undefined);
+      assert.equal(xiph.getFieldFirstValue("MINOR_VERSION"), undefined);
+      assert.equal(xiph.getFieldFirstValue("COMPATIBLE_BRANDS"), undefined);
+      assert.equal(xiph.getFieldFirstValue("TITLE"), "I Can't Explain");
+      assert.equal(xiph.getFieldFirstValue("ARTIST"), "The Who");
+      assert.equal(xiph.getFieldFirstValue("MUSICBRAINZ_TRACKID"), "11111111-2222-3333-4444-555555555555");
+      assert.equal(xiph.getFieldFirstValue("REPLAYGAIN_TRACK_GAIN"), "-7.50 dB");
+      assert.equal(xiph.getFieldFirstValue("LYRICS"), "Got a feeling inside");
+      assert.equal(xiph.getFieldFirstValue("ISRC"), "GBF086500001");
+      assert.equal(xiph.getFieldFirstValue("BARCODE"), "00602517000000");
+      assert.equal(xiph.getFieldFirstValue("COPYRIGHT"), "(P) 1965 Polydor");
+      assert.equal(xiph.getFieldFirstValue("COMMENT"), "Classic single");
+      assert.equal(flacFile.tag.pictures.length, 1);
+    } finally {
+      flacFile.dispose();
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("readSourceTagsAsVorbis strips MP4 container brand tags from ID3 TXXX frames", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-strip-txxx-brands-"));
+  try {
+    const mp3Path = path.join(tempDir, "source.mp3");
+    generateAudio(mp3Path, ["-c:a", "libmp3lame"]);
+    const mp3File = TagLibFile.createFromPath(mp3Path, undefined, ReadStyle.None);
+    try {
+      const id3 = mp3File.getTag(TagTypes.Id3v2, true) as Id3v2Tag;
+      id3.title = "My Generation";
+      for (const [key, value] of [
+        ["major_brand", "iso8"],
+        ["minor_version", "0"],
+        ["compatible_brands", "mp41dashcmfc"],
+        ["BARCODE", "00602517000001"],
+      ]) {
+        const frame = Id3v2UserTextInformationFrame.fromDescription(key);
+        frame.text = [value];
+        id3.addFrame(frame);
+      }
+      mp3File.save();
+    } finally {
+      mp3File.dispose();
+    }
+
+    const vorbis = await readSourceTagsAsVorbis(mp3Path);
+    assert.equal(vorbis.has("MAJOR_BRAND"), false);
+    assert.equal(vorbis.has("MINOR_VERSION"), false);
+    assert.equal(vorbis.has("COMPATIBLE_BRANDS"), false);
+    assert.deepEqual(vorbis.get("TITLE"), ["My Generation"]);
+    assert.deepEqual(vorbis.get("BARCODE"), ["00602517000001"]);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

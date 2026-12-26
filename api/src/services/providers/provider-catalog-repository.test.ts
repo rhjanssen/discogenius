@@ -230,3 +230,97 @@ test("the same facts a second time write nothing, and a changed fact writes only
     assert.equal(db.prepare("SELECT contextual_title FROM ProviderEditionMembers").pluck().get(), "Song (live)");
   });
 });
+
+test("re-listing a release clears a stale 'no longer on' mark while preserving other unavailable reasons", async () => {
+  await fixture((db, repository) => {
+    const gone = repository.upsertItem({ provider: "tidal", entityType: "release", providerId: "gone", availability: "available" });
+    db.prepare(`
+      UPDATE ProviderItems
+      SET availability = 'unavailable',
+          availability_reason = 'Confirmed unavailable: no longer on TIDAL',
+          checked_at = '2026-12-24T00:00:00.000Z'
+      WHERE id = ?
+    `).run(gone);
+
+    // An unknown stub does not clear the 404 mark.
+    repository.upsertItem({ provider: "tidal", entityType: "release", providerId: "gone", availability: "unknown" });
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason, checked_at FROM ProviderItems WHERE id = ?").get(gone),
+      {
+        availability: "unavailable",
+        availability_reason: "Confirmed unavailable: no longer on TIDAL",
+        checked_at: "2026-12-24T00:00:00.000Z",
+      },
+    );
+
+    // Explicitly listing the release available again clears the stale 404 mark.
+    repository.upsertItem({
+      provider: "tidal",
+      entityType: "release",
+      providerId: "gone",
+      availability: "available",
+      checkedAt: "2026-12-26T00:00:00.000Z",
+    });
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason, checked_at FROM ProviderItems WHERE id = ?").get(gone),
+      {
+        availability: "available",
+        availability_reason: null,
+        checked_at: "2026-12-26T00:00:00.000Z",
+      },
+    );
+
+    // Other unavailable reasons (download failure, SoundCloud drm-only, unplayable track) remain protected.
+    const downloadFailed = repository.upsertItem({
+      provider: "tidal",
+      entityType: "release",
+      providerId: "dl-fail",
+      availability: "unavailable",
+      availabilityReason: "Confirmed unavailable: Failed to dl",
+    });
+    const drmOnly = repository.upsertItem({
+      provider: "soundcloud",
+      entityType: "release",
+      providerId: "drm-release",
+      availability: "unavailable",
+      availabilityReason: "drm-only",
+    });
+    const track = repository.upsertItem({
+      provider: "apple-music",
+      entityType: "track",
+      providerId: "unplayable-track",
+      availability: "unavailable",
+      availabilityReason: "Confirmed unavailable: ripper",
+    });
+
+    repository.upsertItem({ provider: "tidal", entityType: "release", providerId: "dl-fail", availability: "available" });
+    repository.upsertItem({ provider: "soundcloud", entityType: "release", providerId: "drm-release", availability: "available" });
+    repository.upsertItem({ provider: "apple-music", entityType: "track", providerId: "unplayable-track", availability: "available" });
+
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = ?").get(downloadFailed),
+      { availability: "unavailable", availability_reason: "Confirmed unavailable: Failed to dl" },
+    );
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = ?").get(drmOnly),
+      { availability: "unavailable", availability_reason: "drm-only" },
+    );
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = ?").get(track),
+      { availability: "unavailable", availability_reason: "Confirmed unavailable: ripper" },
+    );
+
+    // Explicit playable=true still clears track-level unplayable state.
+    repository.upsertItem({
+      provider: "apple-music",
+      entityType: "track",
+      providerId: "unplayable-track",
+      availability: "available",
+      playable: true,
+    });
+    assert.deepEqual(
+      db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = ?").get(track),
+      { availability: "available", availability_reason: null },
+    );
+  });
+});

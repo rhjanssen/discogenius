@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import Database from "better-sqlite3";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 import { seedCanonicalAlbum } from "../../test-support/normalized-provider-fixtures.js";
 
@@ -83,4 +84,79 @@ test("following a mix writes it as a playlist for the media server", async () =>
   assert.ok(playlist.tracks.length === 16 && playlist.tracks.every(({ state, albumMbid }) => state === "downloaded" && albumMbid));
   const file = fs.readFileSync(path.join(root, "Playlists", "Soul mix (Discogenius).m3u8"), "utf-8");
   assert.equal(file.match(/\.flac$/gm)?.length, 16);
+});
+
+test("listLibraryMixes handles invalid genres JSON and short-circuits artwork lookups, and readLibraryMix batches top-track reads", () => {
+  db.prepare("UPDATE ArtistMetadata SET genres = '{bad-json' WHERE mbid = ?").run(uuid(9, ARTISTS));
+  db.prepare("UPDATE ArtistMetadata SET images = ? WHERE name LIKE 'Artist %'")
+    .run(JSON.stringify([{ coverType: "Poster", url: "https://images.example/poster.jpg" }]));
+
+  const originalPrepare = Database.prototype.prepare;
+  let prepareCalls = 0;
+  let topTracksQueries = 0;
+  Database.prototype.prepare = function (this: Database.Database, sql: string) {
+    prepareCalls += 1;
+    if (/FROM\s+ArtistTopTracks/i.test(sql)) topTracksQueries += 1;
+    return originalPrepare.call(this, sql);
+  } as typeof Database.prototype.prepare;
+
+  try {
+    const mixes = listLibraryMixes(MONDAY);
+    assert.equal(mixes.length, 4);
+    assert.ok(mixes.every((mix) => Boolean(mix.image)));
+    // 1 artistsWithMusic query + at most 1 config lookup per mix (stopped at first artist with artwork).
+    assert.ok(prepareCalls <= mixes.length + 1, `expected short-circuited prepares <= ${mixes.length + 1}, got ${prepareCalls}`);
+
+    topTracksQueries = 0;
+    const weekly = readLibraryMix("weekly", MONDAY)!;
+    assert.equal(weekly.length, ARTISTS * 2);
+    assert.equal(topTracksQueries, 1, "expected weekly mix to batch ArtistTopTracks in a single query");
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+    db.prepare("UPDATE ArtistMetadata SET genres = ? WHERE mbid = ?").run(JSON.stringify(["Jazz"]), uuid(9, ARTISTS));
+    db.prepare("UPDATE ArtistMetadata SET images = NULL WHERE name LIKE 'Artist %'").run();
+  }
+});
+
+test("weekly mix gives 50 distinct artists a first song before any gets a second when slice 1 has artists without top tracks", () => {
+  const library = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").pluck().get();
+  const createdMbids: string[] = [];
+  const totalNew = 45;
+  for (let i = 1; i <= totalNew; i += 1) {
+    const artistNum = ARTISTS + i;
+    const artistMbid = uuid(9, artistNum);
+    createdMbids.push(artistMbid);
+    seedCanonicalAlbum(db, {
+      artistMbid,
+      artistName: `Extra Artist ${artistNum}`,
+      releaseGroupMbid: uuid(1, artistNum),
+      releaseMbid: uuid(2, artistNum),
+      title: `Extra Album ${artistNum}`,
+      tracks: [
+        { trackMbid: uuid(3, artistNum, 0), recordingMbid: uuid(4, artistNum, 0), title: `Extra Hit ${artistNum}`, position: 1 },
+        { trackMbid: uuid(3, artistNum, 1), recordingMbid: uuid(4, artistNum, 1), title: `Extra B ${artistNum}`, position: 2 },
+      ],
+    });
+    db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) SELECT ?, id, 'all' FROM ArtistMetadata WHERE mbid = ?")
+      .run(library, artistMbid);
+    db.prepare(`
+      INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, track_id, recording_id, library_id, library_root, library_slot,
+        file_path, relative_path, filename, extension, file_type, file_class)
+      SELECT album.artist_metadata_id, album.id, edition.id, track.id, track.recording_id, ?, ?, 'stereo', ? || track.title || '.flac', 'x', 'x', 'flac', 'track', 'audio'
+      FROM Tracks track JOIN AlbumEditions edition ON edition.id = track.album_edition_id JOIN Albums album ON album.id = edition.release_group_id
+      WHERE album.artist_mbid = ?
+    `).run(library, root, `${root}/`, artistMbid);
+    // Leave 4 artists without ArtistTopTracks so batch 1 (50 artists) yields only 46 qualifying artists.
+    if (i <= 4) continue;
+    db.prepare(`
+      INSERT INTO ArtistTopTracks (artist_metadata_id, track_id, recording_id, rank)
+      SELECT album.artist_metadata_id, track.id, track.recording_id, track.position
+      FROM Tracks track JOIN AlbumEditions edition ON edition.id = track.album_edition_id JOIN Albums album ON album.id = edition.release_group_id
+      WHERE album.artist_mbid = ?
+    `).run(artistMbid);
+  }
+  const songs = readLibraryMix("weekly", MONDAY)!;
+  // ARTISTS (9) + totalNew (45) - 4 without top tracks = 50 qualifying artists across two batches.
+  assert.equal(songs.length, 50);
+  assert.equal(new Set(songs.map(({ artistName }) => artistName)).size, 50);
 });

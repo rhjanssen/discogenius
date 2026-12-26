@@ -130,3 +130,12 @@ it("says that no service is connected, instead of that every album is unavailabl
   expect(screen.queryByText("Not available from a connected service")).toBeNull();
   expect(screen.getByRole("button", { name: "Download all" }).getAttribute("aria-disabled")).toBe("true");
 });
+
+it("keeps artist and reason on one compact metadata line for mobile rows", async () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+  renderPage([edition(1, { reason: "available", provider: "tidal" })]);
+  const matches = await screen.findAllByText(
+    (_content, element) => element?.tagName === "DIV" && element.textContent === "Bastille · Available on TIDAL",
+  );
+  expect(matches.length).toBeGreaterThanOrEqual(1);
+});

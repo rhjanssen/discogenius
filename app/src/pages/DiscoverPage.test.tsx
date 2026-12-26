@@ -119,3 +119,28 @@ it("keeps the place of a list that is still loading, and gives it up when nothin
   answer([]);
   await waitFor(() => expect(screen.queryByRole("region", { name: "Artists you may like" })).toBeNull());
 });
+
+it("uses the 500px proxy for local album covers and keeps cover-proxy URLs unchanged", async () => {
+  const localAlbum: DiscoverAlbumContract = {
+    ...album("local-1"),
+    cover: "/media-cover/Albums/local-1/cover.jpg?source=provider&rev=abc",
+  };
+  const proxiedAlbum: DiscoverAlbumContract = {
+    ...album("proxy-1"),
+    cover: "/media-cover-proxy/token/cover-250.jpg",
+  };
+  renderPage([localAlbum], { enabled: true, freshReleases: [proxiedAlbum], albums: [], artists: [] });
+
+  const recent = await screen.findByRole("region", { name: "New from your artists" });
+  const fresh = await screen.findByRole("region", { name: "Fresh releases" });
+  await waitFor(() => {
+    expect(recent.querySelector("img")).toHaveAttribute(
+      "src",
+      "/media-cover/Albums/local-1/cover-500.jpg?source=provider&rev=abc",
+    );
+    expect(fresh.querySelector("img")).toHaveAttribute(
+      "src",
+      "/media-cover-proxy/token/cover-250.jpg",
+    );
+  });
+});

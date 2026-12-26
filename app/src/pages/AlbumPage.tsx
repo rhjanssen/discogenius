@@ -81,6 +81,7 @@ import { useFileActions } from "@/components/mediafiles/useFileActions";
 import {
   EditionSummary,
 } from "@/pages/album/EditionSummary";
+import { RejectedOffersDisclosure } from "@/pages/album/RejectedOffersDisclosure";
 import {
   ManageEditionsDialog,
 } from "@/pages/album/ManageEditionsDialog";
@@ -1199,6 +1200,12 @@ const AlbumPage = () => {
             decisionLabel={album.decision_label}
             decisionAction={album.decision_action}
             onBackToAutomatic={() => void handleBackToAutomatic()}
+          />
+
+          <RejectedOffersDisclosure
+            rejectedOffers={album.rejectedOffers}
+            curationOutcomes={album.curationOutcomes}
+            decisionLabel={album.decision_label}
           />
 
           {/* Album Review Section */}

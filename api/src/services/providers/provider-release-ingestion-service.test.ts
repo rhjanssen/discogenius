@@ -1541,3 +1541,212 @@ test("the barcode says which edition a remix single is, whatever the titles say"
     assert.equal(result.acceptedTrackCount, 1);
   });
 });
+
+test("prepareIngest is read-only and skips unchanged re-ingestion matches while commitIngestMatch matches ingest parity", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-p', 'Bastille');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (1, 'group-p', 1, 'Wild World', 'artist-p');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+      VALUES (1, 'release-p', 1, 'Wild World', 'group-p', 'artist-p');
+      INSERT INTO Recordings (id, mbid, title, length_ms, isrcs) VALUES (1, 'rec-p1', 'Good Grief', 206000, '["GBUM71602700"]');
+      INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid)
+      VALUES (1, 'trk-p1', 1, 1, 1, 1, 'Good Grief', 206000, 'release-p', 'rec-p1');
+    `);
+    const service = new ProviderReleaseIngestionService(db);
+    const input = {
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release" as const, providerId: "rel-p", title: "Wild World", availability: "available" as const },
+      members: [trackMember({ providerId: "song-p1", title: "Good Grief", isrc: "GBUM71602700", durationMs: 206000, mediumPosition: 1, position: 1 })],
+    };
+
+    const before = JSON.stringify(db.prepare("SELECT * FROM ProviderItems").all());
+    const prepared = service.prepareIngest(input);
+    const after = JSON.stringify(db.prepare("SELECT * FROM ProviderItems").all());
+    assert.equal(after, before, "prepareIngest must not mutate ProviderItems");
+    assert.equal(prepared.skipMatchCommit, false);
+    assert.equal(prepared.writes.releaseItemNeedsUpsert, true);
+    assert.equal(prepared.writes.memberWritesToPersist.length, 1);
+
+    const releaseItemId = Number(db.prepare(
+      "INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability) VALUES ('tidal', 'release', 'rel-p', 'Wild World', 'available') RETURNING id",
+    ).pluck().get());
+    const trackItemId = Number(db.prepare(
+      "INSERT INTO ProviderItems (provider, entity_type, provider_id, title, isrc, duration_ms, availability) VALUES ('tidal', 'track', 'song-p1', 'Good Grief', 'GBUM71602700', 206000, 'available') RETURNING id",
+    ).pluck().get());
+    const committed = service.commitIngestMatch(prepared, releaseItemId, new Map([["track:song-p1", trackItemId]]));
+    assert.equal(committed.acceptedTrackCount, 1);
+    assert.ok(committed.releaseMatchId != null);
+
+    const replay = service.prepareIngest(input);
+    assert.equal(replay.skipMatchCommit, true);
+    assert.equal(replay.writes.releaseItemNeedsUpsert, false);
+    assert.equal(replay.writes.memberWritesToPersist.length, 0);
+    assert.equal(replay.writes.membersChanged, false);
+    assert.equal(replay.storedResult?.releaseMatchId, committed.releaseMatchId);
+    assert.equal(replay.storedResult?.acceptedTrackCount, 1);
+
+    const changed = service.prepareIngest({
+      ...input,
+      members: [trackMember({ providerId: "song-p1", title: "Good Grief", isrc: "GBUM71602700", durationMs: 215000, mediumPosition: 1, position: 1 })],
+    });
+    assert.equal(changed.skipMatchCommit, false);
+    assert.equal(changed.writes.matchFactsChanged, true);
+  });
+});
+
+test("commitIngestMatch re-syncs when a peer alters members or facts after prepareIngest", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-d', 'Bastille');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (1, 'group-d', 1, 'Bad Blood', 'artist-d');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+      VALUES (1, 'release-d', 1, 'Bad Blood', 'group-d', 'artist-d');
+      INSERT INTO Recordings (id, mbid, title, length_ms, isrcs) VALUES
+        (1, 'rec-d1', 'Pompeii', 214000, '["GBUM71207980"]'),
+        (2, 'rec-d2', 'Laura Palmer', 186000, '["GBUM71207981"]');
+      INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid)
+      VALUES
+        (1, 'trk-d1', 1, 1, 1, 1, 'Pompeii', 214000, 'release-d', 'rec-d1'),
+        (2, 'trk-d2', 1, 2, 1, 2, 'Laura Palmer', 186000, 'release-d', 'rec-d2');
+    `);
+    const service = new ProviderReleaseIngestionService(db);
+    const input = {
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release" as const, providerId: "rel-d", title: "Bad Blood", availability: "available" as const },
+      members: [trackMember({ providerId: "song-d1", title: "Pompeii", isrc: "GBUM71207980", durationMs: 214000, mediumPosition: 1, position: 1 })],
+    };
+    service.ingest(input);
+    const releaseItemId = Number(db.prepare("SELECT id FROM ProviderItems WHERE provider = 'tidal' AND entity_type = 'release' AND provider_id = 'rel-d'").pluck().get());
+    const song1Id = Number(db.prepare("SELECT id FROM ProviderItems WHERE provider = 'tidal' AND entity_type = 'track' AND provider_id = 'song-d1'").pluck().get());
+    const song2Id = Number(db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, isrc, duration_ms, availability) VALUES ('tidal', 'track', 'song-d2', 'Laura Palmer', 'GBUM71207981', 186000, 'available') RETURNING id").pluck().get());
+
+    // Force precomputedMatches path via a stale stored matcher version.
+    db.prepare("UPDATE ProviderTrackMatches SET matcher_version = 1").run();
+    const prepared = service.prepareIngest(input);
+    assert.ok(prepared.precomputedMatches != null);
+
+    // Simulate a concurrent RefreshArtist moving the stored member to another track.
+    db.prepare("UPDATE ProviderEditionMembers SET member_item_id = ? WHERE provider_edition_item_id = ?").run(song2Id, releaseItemId);
+    const committed = service.commitIngestMatch(prepared, releaseItemId, new Map([["track:song-d1", song1Id]]));
+    assert.equal(committed.acceptedTrackCount, 1);
+    assert.equal(
+      db.prepare("SELECT member_item_id FROM ProviderEditionMembers WHERE provider_edition_item_id = ?").pluck().get(releaseItemId),
+      song1Id,
+      "drift fallback must restore input membership instead of committing stale member ids",
+    );
+    assert.equal(
+      db.prepare("SELECT track_id FROM ProviderTrackMatches WHERE provider_edition_match_id = ? AND match_state = 'accepted'").pluck().get(committed.releaseMatchId),
+      1,
+    );
+  });
+});
+
+test("prepareProviderReleaseWrites merges dirty flags when a release lists the same item twice", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title, duration_ms, availability)
+      VALUES (1, 'tidal', 'release', 'dup-rel', 'Dup', 180000, 'available'),
+             (2, 'tidal', 'track', 'dup-trk', 'Dup Song', 180000, 'available'),
+             (3, 'tidal', 'artist', 'dup-art', 'Bastille', NULL, 'unknown');
+      INSERT INTO ProviderItemCredits (item_id, artist_item_id, ordinal, credited_name, join_phrase, normalized_role)
+      VALUES (2, 3, 0, 'Bastille', '', 'other');
+    `);
+    const service = new ProviderReleaseIngestionService(db);
+    const prepared = service.prepareIngest({
+      canonicalReleaseId: 999,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "dup-rel", title: "Dup", availability: "available" },
+      members: [
+        {
+          ...trackMember({ providerId: "dup-trk", title: "Dup Song", durationMs: 180000, mediumPosition: 1, position: 1 }),
+          credits: [{ providerId: "dup-art", name: "Bastille", ordinal: 0, joinPhrase: "", normalizedRole: "other" }],
+        },
+        {
+          ...trackMember({ providerId: "dup-trk", title: "Dup Song", durationMs: 180000, mediumPosition: 1, position: 2 }),
+          credits: [{ providerId: "dup-art", name: "Bastille (Updated)", ordinal: 0, joinPhrase: "", normalizedRole: "other" }],
+          audioVariants: [{ variantKey: "stereo:lossless", qualityClass: "lossless", availability: "available" }],
+        },
+      ],
+    });
+    assert.equal(prepared.writes.memberWritesToPersist.length, 1);
+    assert.equal(prepared.writes.memberWritesToPersist[0].creditsChanged, true);
+    assert.equal(prepared.writes.memberWritesToPersist[0].variantsChanged, true);
+    assert.equal(prepared.writes.memberWritesToPersist[0].member.credits?.[0].name, "Bastille (Updated)");
+    assert.equal(prepared.writes.memberWritesToPersist[0].member.audioVariants?.[0].variantKey, "stereo:lossless");
+  });
+});
+
+test("prepareIngest reuses preservesStoredProviderAvailability for relisted and restricted rows", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-relist', 'Bastille');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid)
+        VALUES (1, 'group-relist', 1, 'Relisted', 'artist-relist');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+        VALUES (1, 'ed-relist', 1, 'Relisted', 'group-relist', 'artist-relist');
+      INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title, availability, availability_reason, checked_at)
+      VALUES
+        (1, 'tidal', 'release', 'relist-rel', 'Relisted', 'unavailable', 'Confirmed unavailable: no longer on TIDAL', '2026-01-01T00:00:00Z'),
+        (2, 'tidal', 'release', 'geo-rel', 'Geo Blocked', 'unavailable', 'Confirmed unavailable: geo blocked', '2026-01-01T00:00:00Z');
+    `);
+    const service = new ProviderReleaseIngestionService(db);
+
+    const relistedAvailable = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "relist-rel", title: "Relisted", availability: "available" },
+      members: [],
+    });
+    assert.equal(relistedAvailable.writes.releaseItemNeedsUpsert, true);
+
+    const relistedUnknown = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "relist-rel", title: "Relisted", availability: "unknown" },
+      members: [],
+    });
+    assert.equal(relistedUnknown.writes.releaseItemNeedsUpsert, false);
+
+    const geoAvailable = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "geo-rel", title: "Geo Blocked", availability: "available" },
+      members: [],
+    });
+    assert.equal(geoAvailable.writes.releaseItemNeedsUpsert, false);
+
+    const geoPlayable = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "geo-rel", title: "Geo Blocked", availability: "available", playable: true },
+      members: [],
+    });
+    assert.equal(geoPlayable.writes.releaseItemNeedsUpsert, true);
+
+    const geoSameRefusal = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: {
+        provider: "tidal",
+        entityType: "release",
+        providerId: "geo-rel",
+        title: "Geo Blocked",
+        availability: "unavailable",
+        availabilityReason: "Confirmed unavailable: geo blocked",
+      },
+      members: [],
+    });
+    assert.equal(geoSameRefusal.writes.releaseItemNeedsUpsert, false);
+
+    service.ingest(relistedAvailable.input);
+    const updated = db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = 1").get() as {
+      availability: string;
+      availability_reason: string | null;
+    };
+    assert.equal(updated.availability, "available");
+    assert.equal(updated.availability_reason, null);
+  });
+});

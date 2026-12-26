@@ -1,21 +1,20 @@
 import { useState } from "react";
-import { Button, Field, Input, Spinner, makeStyles } from "@fluentui/react-components";
+import { Button, Field, Input, Spinner, Text, makeStyles } from "@fluentui/react-components";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsLabelWithHelp } from "@/components/settings/SettingsHelpPopover";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
 import { SettingsChoices, SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { useConfigQuery } from "@/hooks/useConfigQuery";
 import { useUserSettings } from "@/hooks/useUserSettings";
 import { api } from "@/services/api";
-
-const SOURCES = [
-    { value: "servarr", label: "Online catalog", description: "Works right away. Some releases match less precisely." },
-    { value: "musicbrainz", label: "MusicBrainz (local)", description: "Your own MusicBrainz mirror. More detail and better matches." },
-] as const;
+import { CATALOG_SOURCE_OPTIONS } from "@/utils/catalogSource";
 
 type ConnectionTest = { status: "idle" | "testing" | "ok" | "error"; message?: string };
 
-const useStyles = makeStyles({ test: { alignSelf: "flex-start" } });
+const useStyles = makeStyles({
+    test: { alignSelf: "flex-start" },
+});
 
 export function MetadataSourceSettingsSection() {
     const styles = useStyles();
@@ -49,7 +48,7 @@ export function MetadataSourceSettingsSection() {
                             <SettingsChoices
                                 label="Metadata source"
                                 value={catalog.data?.source ?? "servarr"}
-                                options={SOURCES}
+                                options={CATALOG_SOURCE_OPTIONS}
                                 onChange={(source) => {
                                     setTest({ status: "idle" });
                                     void catalog.update({ source });
@@ -58,8 +57,15 @@ export function MetadataSourceSettingsSection() {
                             {catalog.data?.source === "musicbrainz" ? (
                                 <SettingsFields>
                                     <Field
-                                        label="MusicBrainz host"
-                                        hint="The name or IP address of the computer that runs musicbrainz-docker. Not localhost when Discogenius runs in Docker itself. It uses ports 5432 and 5000."
+                                        label={(
+                                            <SettingsLabelWithHelp label="MusicBrainz host" helpLabel="About MusicBrainz host">
+                                                <Text size={200} weight="semibold">Local MusicBrainz database</Text>
+                                                <Text size={200}>
+                                                    Enter the name or IP address of the computer running musicbrainz-docker.
+                                                    Avoid localhost when Discogenius runs inside Docker. Connects on ports 5432 and 5000.
+                                                </Text>
+                                            </SettingsLabelWithHelp>
+                                        )}
                                         validationState={test.status === "ok" ? "success" : test.status === "error" ? "error" : "none"}
                                         validationMessage={test.message}
                                     >

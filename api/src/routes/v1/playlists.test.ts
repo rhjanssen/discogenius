@@ -287,3 +287,74 @@ test("a kind of playlist or a service that does not exist is not found", async (
   assert.equal((await ask("nobody/mix/1")).status, 404);
   assert.equal((await ask("test-service/mix/gone")).status, 404);
 });
+
+test("following and unfollowing a playlist enqueue SyncMediaServerPlaylists instead of calling Plex or Jellyfin inline", async () => {
+  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  const prev = db.prepare("SELECT value FROM config WHERE key = 'settings.media_servers'").pluck().get() as string | undefined;
+  let mediaServerCalls = 0;
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith("http://media-server.invalid")) {
+      mediaServerCalls += 1;
+      throw new Error("route must not call media server inline");
+    }
+    return savedFetch(input, init);
+  };
+  try {
+    updateConfig("media_servers", { plex_enabled: true, plex_url: "http://media-server.invalid", plex_token: "tok" });
+    db.prepare("DELETE FROM commands WHERE name = 'SyncMediaServerPlaylists'").run();
+    resetSqliteWriteMutexStatsForTests();
+    tracks = () => [listed("Skateaway", "Dire Straits")];
+    assert.equal((await ask(MIX, "PUT")).status, 200);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'SyncMediaServerPlaylists' AND status = 'queued'").pluck().get(), 1);
+    assert.ok(sqliteWriteMutexDiagnostics().byLabel.some((entry) => entry.label === "playlists:media-server-sync" && entry.grants >= 1));
+    db.prepare("DELETE FROM commands WHERE name = 'SyncMediaServerPlaylists'").run();
+    resetSqliteWriteMutexStatsForTests();
+    assert.equal((await ask(MIX, "DELETE")).status, 200);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'SyncMediaServerPlaylists' AND status = 'queued'").pluck().get(), 1);
+    assert.ok(sqliteWriteMutexDiagnostics().byLabel.some((entry) => entry.label === "playlists:media-server-sync" && entry.grants >= 1));
+    assert.equal(mediaServerCalls, 0);
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (prev !== undefined) db.prepare("UPDATE config SET value = ? WHERE key = 'settings.media_servers'").run(prev);
+    else db.prepare("DELETE FROM config WHERE key = 'settings.media_servers'").run();
+  }
+});
+
+test("reading a playlist batches recording resolution and skips same-artist scans for downloaded matches", async () => {
+  const { default: Database } = await import("better-sqlite3");
+  const { getPlaylist } = await import("../../services/music/playlist-service.js");
+  const count = 20;
+  for (let i = 1; i <= count; i += 1) {
+    seedAcceptedProviderTrackMatch(db, {
+      provider: "test-service",
+      providerEditionId: `batch-ed-${i}`,
+      providerTrackId: `p-batch-${i}`,
+      releaseMbid: EDITION,
+      trackMbid: mbid(7).replace(/0$/, "3"),
+    });
+  }
+  tracks = () => Array.from({ length: count }, (_, idx) => ({
+    ...listed(`Skateaway`, "Dire Straits"),
+    providerId: `p-batch-${idx + 1}`,
+  }));
+
+  const originalPrepare = Database.prototype.prepare;
+  let prepareCount = 0;
+  let sameArtistQueries = 0;
+  Database.prototype.prepare = function (this: InstanceType<typeof Database>, sql: string) {
+    prepareCount += 1;
+    if (/FROM\s+ArtistMetadata\s+artist[\s\S]*RecordingArtistCredits/i.test(sql)) sameArtistQueries += 1;
+    return originalPrepare.call(this, sql);
+  } as typeof Database.prototype.prepare;
+
+  try {
+    const detail = await getPlaylist({ provider: "test-service", category: "mix", listId: "mix:1" });
+    assert.equal(detail.tracks.length, count);
+    assert.ok(detail.tracks.every((track) => track.state === "downloaded"));
+    assert.equal(sameArtistQueries, 0, "downloaded exact matches must skip same-artist credit scans");
+    assert.ok(prepareCount <= 12, `expected batched playlist reads (<= 12 prepares), got ${prepareCount}`);
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+  }
+});

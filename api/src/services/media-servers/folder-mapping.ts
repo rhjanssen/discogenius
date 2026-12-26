@@ -1,6 +1,9 @@
 import type { MediaServerFolderKey } from "../../contracts/config.js";
 
-const normalizeFolder = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "");
+export const normalizeFolder = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "");
+
+/** Case-folded slash-normalized path for matching local and media-server file paths. */
+export const comparablePath = (value: string) => normalizeFolder(value).toLowerCase();
 
 /** Windows folders, and only those, are the same in any case. */
 const comparable = (folder: string) => {

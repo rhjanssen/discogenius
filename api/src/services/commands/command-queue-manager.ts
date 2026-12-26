@@ -710,22 +710,53 @@ LIMIT ? OFFSET ?
      * Live queue only. Sorts ids first so finished-history payloads never hide
      * queued/started rows the way `all("%", "%", 200)` did.
      */
-    static listLive(limit: number = 200): CommandModel[] {
+    static listLive(
+        limit: number = 200,
+        offset: number = 0,
+        filters?: { types?: readonly CommandName[]; statuses?: readonly ("queued" | "started")[] },
+    ): CommandModel[] {
+        const statuses = filters?.statuses ?? ["queued", "started"];
+        if (limit <= 0 || statuses.length === 0 || (filters?.types && filters.types.length === 0)) {
+            return [];
+        }
+        const safeOffset = Math.max(0, Math.floor(offset));
+        const statusPlaceholders = statuses.map(() => "?").join(",");
+        const typeClause = filters?.types?.length ? `AND name IN (${buildTypeInClause(filters.types)})` : "";
+        const params: unknown[] = [...statuses, ...(filters?.types ?? []), limit, safeOffset];
         const orderBy = buildExecutionOrderClause();
         const jobs = db.prepare(`
             SELECT * FROM commands
             WHERE id IN (
                 SELECT id FROM commands
-                WHERE status IN ('queued', 'started')
+                WHERE status IN (${statusPlaceholders})
+                  ${typeClause}
                 ORDER BY ${orderBy}
-                LIMIT ?
+                LIMIT ? OFFSET ?
             )
             ORDER BY ${orderBy}
-        `).all(limit) as any[];
+        `).all(...params) as any[];
 
         return jobs
             .map((job) => hydrateJobRow(job as { name: string; payload: unknown; id: number } & Record<string, unknown>))
             .filter((job): job is CommandModel => job !== null);
+    }
+
+    static countLive(
+        filters?: { types?: readonly CommandName[]; statuses?: readonly ("queued" | "started")[] },
+    ): number {
+        const statuses = filters?.statuses ?? ["queued", "started"];
+        if (statuses.length === 0 || (filters?.types && filters.types.length === 0)) {
+            return 0;
+        }
+        const statusPlaceholders = statuses.map(() => "?").join(",");
+        const typeClause = filters?.types?.length ? `AND name IN (${buildTypeInClause(filters.types)})` : "";
+        const params: unknown[] = [...statuses, ...(filters?.types ?? [])];
+        const row = db.prepare(`
+            SELECT COUNT(*) AS count FROM commands
+            WHERE status IN (${statusPlaceholders})
+              ${typeClause}
+        `).get(...params) as { count?: number } | undefined;
+        return Number(row?.count ?? 0);
     }
 
     static listJobsByTypesAndStatuses(

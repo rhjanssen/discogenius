@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { Button, makeStyles, mergeClasses, Overflow, OverflowItem, tokens, useRestoreFocusTarget } from "@fluentui/react-components";
 import { ActionOverflowMenu, type OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import { AppTooltip } from "@/components/ui/AppTooltip";
+import { useDetailActionButtonClass } from "./detailStyles";
 
 export interface DetailAction extends OverflowAction {
   tooltip?: string;
@@ -52,32 +53,7 @@ const useStyles = makeStyles({
     "@media (min-width: 768px)": { marginLeft: `calc(-1 * ${tokens.spacingHorizontalM})` },
   },
   control: { display: "flex", "& > *": { flex: 1 } },
-  button: {
-    borderRadius: tokens.borderRadiusXLarge,
-    flexDirection: "column",
-    justifyContent: "flex-start",
-    gap: tokens.spacingVerticalXXS,
-    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
-    fontSize: tokens.fontSizeBase100,
-    lineHeight: tokens.lineHeightBase100,
-    whiteSpace: "normal",
-    overflowWrap: "anywhere",
-    "& .fui-Button__icon": { marginRight: 0 },
-    "@media (min-width: 768px)": {
-      flexDirection: "row",
-      justifyContent: "center",
-      gap: tokens.spacingHorizontalSNudge,
-      padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-      fontSize: tokens.fontSizeBase300,
-      lineHeight: tokens.lineHeightBase300,
-      whiteSpace: "nowrap",
-      overflowWrap: "normal",
-    },
-  },
 });
-
-/** The look of a button in this row, for an action with its own `control`. */
-export const useDetailActionButtonClass = () => useStyles().button;
 
 /**
  * The action row of a detail page. `actions` move into More from the end when
@@ -85,6 +61,7 @@ export const useDetailActionButtonClass = () => useStyles().button;
  */
 export function DetailActions({ actions, menuActions = [] }: { actions: DetailAction[]; menuActions?: OverflowAction[] }) {
   const styles = useStyles();
+  const buttonClass = useDetailActionButtonClass();
   // An action may open a dialog; closing it returns focus here.
   const restoreFocusTarget = useRestoreFocusTarget();
   return (
@@ -99,7 +76,7 @@ export function DetailActions({ actions, menuActions = [] }: { actions: DetailAc
                   icon={action.icon}
                   disabledFocusable={action.disabled}
                   onClick={action.onClick}
-                  className={styles.button}
+                  className={buttonClass}
                   {...restoreFocusTarget}
                 >
                   {action.label}
@@ -108,7 +85,7 @@ export function DetailActions({ actions, menuActions = [] }: { actions: DetailAc
             )}
           </OverflowItem>
         ))}
-        <ActionOverflowMenu actions={[...actions, ...menuActions]} className={styles.button} alwaysVisible={menuActions.length > 0} />
+        <ActionOverflowMenu actions={[...actions, ...menuActions]} className={buttonClass} alwaysVisible={menuActions.length > 0} />
       </div>
     </Overflow>
   );

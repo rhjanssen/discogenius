@@ -3,7 +3,7 @@ import type { MediaServer } from "../../contracts/config.js";
 import { getConfigSection } from "../config/config.js";
 import { runRead } from "../database/read-workers.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
-import { isInside, toLocalFolder } from "./folder-mapping.js";
+import { comparablePath, isInside, toLocalFolder } from "./folder-mapping.js";
 import { JellyfinClient } from "./jellyfin-client.js";
 import type { IdentifiedFile } from "./identified-files.js";
 import { mediaServerFolders } from "./media-server-paths.js";
@@ -23,8 +23,6 @@ export interface ServerMatchReport {
   fixed: number;
   errors: string[];
 }
-
-const comparable = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
 const emptyReport = (): ServerMatchReport => ({ albums: 0, split: [], misidentified: [], mixed: [], fixed: 0, errors: [] });
 
@@ -51,7 +49,7 @@ async function comparePlex(fix: boolean): Promise<ServerMatchReport> {
   const config = getConfigSection("media_servers")!;
   const plex = new PlexClient(config.plex_url, config.plex_token);
   const folders = mediaServerFolders("plex");
-  const files = new Map((await runRead("identifiedFiles")).map((file) => [comparable(file.file_path), file]));
+  const files = new Map((await runRead("identifiedFiles")).map((file) => [comparablePath(file.file_path), file]));
   const report = emptyReport();
   const sections = (await plex.getSections()).filter((section) => section.type === "artist"
     && section.locations.some((location) => folders.some(({ remote }) => isInside(remote, location))));
@@ -60,7 +58,7 @@ async function comparePlex(fix: boolean): Promise<ServerMatchReport> {
     const albums = new Map<string, Shown>();
     const artists = new Map<string, Shown>();
     for await (const track of plex.tracks(section.key)) {
-      const file = track.files.map((name) => files.get(comparable(toLocalFolder(name, folders) ?? name))).find(Boolean);
+      const file = track.files.map((name) => files.get(comparablePath(toLocalFolder(name, folders) ?? name))).find(Boolean);
       if (!file) continue;
       note(albums, track.albumKey, `${file.library}:${file.edition}`, file);
       if (file.artist !== VARIOUS_ARTISTS_MBID) note(artists, track.artistKey, file.artist, file);
@@ -117,12 +115,12 @@ async function compareJellyfin(fix: boolean): Promise<ServerMatchReport> {
   const folders = mediaServerFolders("jellyfin");
   const editions = new Map<string, Set<string>>();
   for (const file of await runRead("identifiedFiles")) {
-    const folder = comparable(path.dirname(file.file_path));
+    const folder = comparablePath(path.dirname(file.file_path));
     editions.set(folder, (editions.get(folder) ?? new Set()).add(file.edition));
   }
   const report = emptyReport();
   for (const album of await jellyfin.listAlbums()) {
-    const inFolder = album.path ? editions.get(comparable(toLocalFolder(album.path, folders) ?? album.path)) : undefined;
+    const inFolder = album.path ? editions.get(comparablePath(toLocalFolder(album.path, folders) ?? album.path)) : undefined;
     if (!inFolder) continue;
     report.albums += 1;
     if (inFolder.size > 1) {

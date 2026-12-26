@@ -99,7 +99,14 @@ type TrackFileRow = {
 
 export type LosslessFileOutcome =
   | { status: "converted" | "recompressed"; filePath: string; savedBytes: number }
+  | { status: "damaged"; error: string }
   | { status: "skipped"; reason: string };
+
+/** True for unrepairable ffmpeg decode failures after `alacfix`, not I/O or timeouts. */
+export function isUnrepairableDecodeError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /^ffmpeg .+ decode failed \(/i.test(message);
+}
 
 /** Retag inside the folder lock and HDD permit; persist facts outside the permit. */
 export async function retagUnderDiskAdmission(
@@ -180,10 +187,26 @@ export async function convertLibraryLosslessFile(
   const replayGain = recompress ? null : await readCarriedReplayGain(source);
   // Encode directly to a hidden temp file next to `target` (same dataset) so
   // replacement is an atomic same-filesystem rename with zero config/tmp churn.
-  const encoded = await encodeLosslessAsFlac(source, stream, {
-    isCancelled: options.isCancelled,
-    lowPriority: true,
-  });
+  let encoded: Awaited<ReturnType<typeof encodeLosslessAsFlac>>;
+  try {
+    encoded = await encodeLosslessAsFlac(source, stream, {
+      isCancelled: options.isCancelled,
+      lowPriority: true,
+    });
+  } catch (error) {
+    if (!options.isCancelled?.() && isUnrepairableDecodeError(error)) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await withSqliteWriteGate(() => {
+        db.prepare(`
+          UPDATE TrackFiles
+          SET damage_reason = ?, damaged_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND file_path = ? AND file_size IS ?
+        `).run(reason.slice(0, 500), fileId, row.file_path, stamp.size);
+      }, "lossless:damaged");
+      return { status: "damaged", error: reason };
+    }
+    throw error;
+  }
 
   let written: { filePath: string; savedBytes: number } | null = null;
   try {

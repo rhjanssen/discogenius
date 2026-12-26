@@ -6,8 +6,10 @@ import { ArtistQueryService } from "../music/artist-query-service.js";
 import { readStaleReleases } from "../music/matcher-replay-service.js";
 import { listTracks } from "../music/track-query-service.js";
 import { listVideos } from "../music/video-query-service.js";
+import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
-import { getActivityEventsPage, getActivityPage, getCommandHistory } from "../commands/command-history.js";
+import { getActivityEventsPage, getActivityPage, getCommandHistory, mapJob } from "../commands/command-history.js";
+import { CommandQueueManager, type CommandName } from "../commands/command-queue-manager.js";
 import { listFileHistory } from "../commands/history-events.js";
 import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
 import { listDerivativeSourceFiles, readDerivativeMatches } from "../metadata/derivative-release.js";
@@ -31,11 +33,21 @@ export const READ_QUERIES = {
   albumPage: AlbumQueryService.getAlbumPage.bind(AlbumQueryService),
   tracks: listTracks,
   videos: listVideos,
+  localSearch: runLocalSearch,
+  remoteSearchLocalStatus: resolveRemoteSearchLocalStatus,
   queuePage: DownloadQueueQueryService.getQueue.bind(DownloadQueueQueryService),
   queueHistory: DownloadQueueQueryService.getQueueHistory.bind(DownloadQueueQueryService),
   queueCounts: DownloadQueueQueryService.getQueueCounts.bind(DownloadQueueQueryService),
   activeProgress: DownloadQueueQueryService.getActiveProgress.bind(DownloadQueueQueryService),
   commandHistory: getCommandHistory,
+  liveCommands: (
+    limit: number,
+    offset: number,
+    filters?: { types?: readonly CommandName[]; statuses?: readonly ("queued" | "started")[] },
+  ) => ({
+    total: CommandQueueManager.countLive(filters),
+    items: CommandQueueManager.listLive(limit, offset, filters).map((job) => mapJob(job)),
+  }),
   activity: getActivityPage,
   activityEvents: getActivityEventsPage,
   fileHistory: listFileHistory,

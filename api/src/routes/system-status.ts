@@ -21,17 +21,41 @@ import {
 } from "../services/metadata/provider-artist-manual-match.js";
 
 const router = Router();
+const SQLITE_WRITE_LOCK_TOP_LABELS = 25;
+
+type HealthSnapshot = Awaited<ReturnType<typeof getRecentHealthDiagnosticsSnapshot>>;
+
+function capWriteLockLabels(health: HealthSnapshot, verbose: boolean): HealthSnapshot {
+  const commands = health.runtime?.commands;
+  const writeLock = commands?.sqliteWriteLock;
+  if (verbose || !commands || !writeLock || writeLock.byLabel.length <= SQLITE_WRITE_LOCK_TOP_LABELS) {
+    return health;
+  }
+  const byLabel = [...writeLock.byLabel]
+    .sort((left, right) => right.totalHoldMs - left.totalHoldMs)
+    .slice(0, SQLITE_WRITE_LOCK_TOP_LABELS);
+  return {
+    ...health,
+    runtime: {
+      ...health.runtime,
+      commands: {
+        ...commands,
+        sqliteWriteLock: { ...writeLock, byLabel },
+      },
+    },
+  };
+}
 
 /** The anti-join over every provider artist is too heavy to repeat on each status poll. */
 const unmatchedArtists = new SharedRead(HEALTH_SNAPSHOT_MAX_AGE_MS, () => runRead("unmatchedArtists"));
 
-router.get("/", async (_req, res) => {
+router.get("/", async (req, res) => {
   try {
     // Import counts stay off the diagnostic snapshot. GET /health is liveness
     // (HTTP 200, status "ok") and must not run catalog queries. Provider auth
     // on that snapshot is a warning, never unhealthy.
     const [health, imports] = await Promise.all([getRecentHealthDiagnosticsSnapshot(), unmatchedArtists.get()]);
-    res.json({ ...health, imports });
+    res.json({ ...capWriteLockLabels(health, req.query.verbose === "1"), imports });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -130,10 +154,14 @@ router.post("/backups/:backup/restore", (_req, res) => {
   }
 });
 
-router.delete("/backups/:backup", (_req, res) => {
-  fs.rmSync(res.locals.backupPath, { force: true });
-  if (getRestoreRequest()?.name === path.basename(res.locals.backupPath)) cancelRestore();
-  res.json({ success: true });
+router.delete("/backups/:backup", async (_req, res) => {
+  try {
+    await fs.promises.rm(res.locals.backupPath, { force: true });
+    if (getRestoreRequest()?.name === path.basename(res.locals.backupPath)) cancelRestore();
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
 });
 
 export default router;

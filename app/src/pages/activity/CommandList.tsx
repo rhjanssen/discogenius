@@ -35,6 +35,7 @@ import CachedRefreshNotice from "./CachedRefreshNotice";
 import { useActivityStyles } from "./activityStyles";
 import {
     formatJobDescription,
+    formatProgressStatus,
     formatRelativeTime,
     getActivityTypeIcon,
     matchesActivityFilter,
@@ -125,8 +126,9 @@ function formatActivityDescription(job: ActivityJob, source: ActivitySource): st
         parts.push(description);
     }
 
-    if (source === "queued" && job.statusMessage) {
-        parts.push(job.statusMessage);
+    const statusMessage = job.statusMessage?.trim() ?? "";
+    if (statusMessage && (source === "queued" || (source === "running" && !parts.some((part) => part.includes(statusMessage))))) {
+        parts.push(statusMessage);
     }
 
     const reason = humanizeActivityReason(payload?.reason);
@@ -304,6 +306,10 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
             && !hasSupersedingSuccess(job);
         const description = formatActivityDescription(job, source);
 
+        const progressView = source === "running"
+            ? formatProgressStatus({ progress: job.progress })
+            : null;
+
         return (
             <div key={`${source}-${String(job.id)}`} className={styles.activityItem}>
                 <div className={styles.activityLeading}>
@@ -325,8 +331,17 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                     {description}
                                 </Text>
                             ) : null}
-                            {source === "running" && Number(job.progress) > 0 ? (
-                                <ProgressBar value={Number(job.progress) / 100} aria-label={`Progress of ${job.name}`} />
+                            {progressView ? (
+                                <div className={styles.activityProgressRow}>
+                                    <ProgressBar
+                                        className={styles.activityProgressBar}
+                                        value={progressView.barValue}
+                                        aria-label={`Progress of ${job.name}`}
+                                    />
+                                    {progressView.label ? (
+                                        <Text className={styles.activityProgressText}>{progressView.label}</Text>
+                                    ) : null}
+                                </div>
                             ) : null}
                             {currentError ? (
                                 <FailureNotice failure={job.failure} fallbackText={currentError} className={styles.activityErrorText} />

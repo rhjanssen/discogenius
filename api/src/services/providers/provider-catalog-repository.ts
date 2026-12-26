@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { CONFIRMED_UNAVAILABLE_PREFIX } from "../download/offer-availability.js";
 import type { NormalizedAudioQuality } from "../music/acquisition-plan-optimizer.js";
 import {
   expectedFactsForProviderTier,
@@ -6,6 +7,41 @@ import {
 } from "./audio-facts.js";
 import { getProviderSessionCapabilities } from "./provider-session-capabilities.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
+
+/** Availability reason prefix written when a service stops listing a previously matched release (404). */
+export const NO_LONGER_ON_PROVIDER_REASON_PREFIX = `${CONFIRMED_UNAVAILABLE_PREFIX}no longer on `;
+
+const PRESERVED_UNAVAILABLE_STATUSES = new Set([
+  "unavailable",
+  "needs_cookies",
+  "no_longer_available",
+  "geography_restricted",
+  "entitlement_restricted",
+]);
+
+/**
+ * Whether an existing availability/reason on a ProviderItems row must survive
+ * an incoming upsert. Downloader-confirmed and policy refusals stay until the
+ * service says the item plays (`playable: true`), except a stale "no longer on
+ * <provider>" mark, which clears as soon as the service lists the item available again.
+ */
+export function preservesStoredProviderAvailability(
+  stored: { availability: string; availability_reason: string | null },
+  incoming: { availability: string; availabilityReason: string | null; playable?: boolean },
+): boolean {
+  if (!PRESERVED_UNAVAILABLE_STATUSES.has(stored.availability)) return false;
+  if (stored.availability_reason == null) return false;
+  if (incoming.availability !== "available" && incoming.availability !== "unknown") return false;
+  if (incoming.availabilityReason != null) return false;
+  if (incoming.playable === true) return false;
+  if (
+    incoming.availability === "available"
+    && stored.availability_reason.toLowerCase().startsWith(NO_LONGER_ON_PROVIDER_REASON_PREFIX.toLowerCase())
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export type ProviderEntityType = "artist" | "release" | "track" | "video";
 
@@ -80,6 +116,55 @@ function text(value: string | null | undefined): string | null {
   return normalized || null;
 }
 
+export interface ResolvedAudioVariantRow {
+  variant_key: string;
+  quality_class: NormalizedAudioQuality;
+  codec: string | null;
+  container: string | null;
+  lossless: number | null;
+  bit_depth: number | null;
+  sample_rate: number | null;
+  bitrate: number | null;
+  channel_count: number | null;
+  channel_layout: string | null;
+  spatial_format: string | null;
+  provider_quality_label: string | null;
+  availability: string;
+  availability_reason: string | null;
+  verified_at: string | null;
+}
+
+export function resolveAudioVariantRow(
+  variant: ProviderAudioVariantInput,
+  provider?: string | null,
+  capabilities?: ProviderSessionCapabilities,
+): ResolvedAudioVariantRow {
+  const expectedFacts = expectedFactsForProviderTier(
+    provider,
+    variant.variantKey,
+    capabilities ?? getProviderSessionCapabilities(provider),
+  );
+  return {
+    variant_key: variant.variantKey,
+    quality_class: variant.qualityClass,
+    codec: text(variant.codec) || expectedFacts?.codec || null,
+    container: text(variant.container) || expectedFacts?.container || null,
+    lossless: variant.lossless == null
+      ? (expectedFacts?.lossless == null ? null : Number(expectedFacts.lossless))
+      : Number(variant.lossless),
+    bit_depth: variant.bitDepth ?? expectedFacts?.bitDepth ?? null,
+    sample_rate: variant.sampleRate ?? expectedFacts?.sampleRateHz ?? null,
+    bitrate: variant.bitrate ?? expectedFacts?.bitrateKbps ?? null,
+    channel_count: variant.channelCount ?? expectedFacts?.channelCount ?? null,
+    channel_layout: text(variant.channelLayout) || expectedFacts?.channelLayout || null,
+    spatial_format: text(variant.spatialFormat) || expectedFacts?.immersiveFormat || null,
+    provider_quality_label: text(variant.providerQualityLabel),
+    availability: text(variant.availability) || "unknown",
+    availability_reason: text(variant.availabilityReason),
+    verified_at: text(variant.verifiedAt),
+  };
+}
+
 export interface ProviderArtistCreditFacts {
   providerId: string;
   name: string;
@@ -125,6 +210,10 @@ export class ProviderCatalogRepository {
             AND excluded.availability IN ('available', 'unknown')
             AND excluded.availability_reason IS NULL
             AND @playable = 0
+            AND NOT (
+              excluded.availability = 'available'
+              AND ProviderItems.availability_reason LIKE @relistableReasonPattern
+            )
           THEN ProviderItems.availability
           ELSE excluded.availability
         END,
@@ -134,6 +223,10 @@ export class ProviderCatalogRepository {
             AND excluded.availability IN ('available', 'unknown')
             AND excluded.availability_reason IS NULL
             AND @playable = 0
+            AND NOT (
+              excluded.availability = 'available'
+              AND ProviderItems.availability_reason LIKE @relistableReasonPattern
+            )
           THEN ProviderItems.availability_reason
           ELSE excluded.availability_reason
         END,
@@ -143,6 +236,10 @@ export class ProviderCatalogRepository {
             AND excluded.availability IN ('available', 'unknown')
             AND excluded.availability_reason IS NULL
             AND @playable = 0
+            AND NOT (
+              excluded.availability = 'available'
+              AND ProviderItems.availability_reason LIKE @relistableReasonPattern
+            )
           THEN ProviderItems.checked_at
           ELSE COALESCE(excluded.checked_at, ProviderItems.checked_at)
         END,
@@ -174,6 +271,7 @@ export class ProviderCatalogRepository {
       availability: text(facts.availability) || "unknown",
       availabilityReason: text(facts.availabilityReason),
       playable: Number(facts.playable === true),
+      relistableReasonPattern: `${NO_LONGER_ON_PROVIDER_REASON_PREFIX}%`,
       checkedAt: text(facts.checkedAt),
       providerUrl: text(facts.providerUrl),
       coverId: text(facts.coverId),
@@ -372,6 +470,7 @@ export class ProviderCatalogRepository {
         OR ProviderItemAudioVariants.verified_at IS NOT excluded.verified_at
     `);
     const selectId = this.db.prepare("SELECT id FROM ProviderItemAudioVariants WHERE provider_item_id = ? AND variant_key = ?");
+    const capabilities = context?.capabilities ?? getProviderSessionCapabilities(context?.provider);
     return this.db.transaction(() => {
       // Variant ids are durable provenance. Acquisition plans and imported files
       // retain the exact source row, so deleting and recreating an unchanged tier
@@ -387,32 +486,24 @@ export class ProviderCatalogRepository {
           AND availability_reason IS NOT 'Not reported by the latest provider refresh'
       `).run(providerItemId, jsonList(variants.map((variant) => variant.variantKey)));
       return variants.map((variant) => {
-        const expectedFacts = expectedFactsForProviderTier(
-          context?.provider,
-          variant.variantKey,
-          // The entitlement is a session property published by the provider, so
-          // callers holding only a provider id still get the right expectation.
-          context?.capabilities ?? getProviderSessionCapabilities(context?.provider),
-        );
+        const resolved = resolveAudioVariantRow(variant, context?.provider, capabilities);
         insert.run(
-        providerItemId,
-        variant.variantKey,
-        variant.qualityClass,
-        text(variant.codec) || expectedFacts?.codec || null,
-        text(variant.container) || expectedFacts?.container || null,
-        variant.lossless == null
-          ? (expectedFacts?.lossless == null ? null : Number(expectedFacts.lossless))
-          : Number(variant.lossless),
-        variant.bitDepth ?? expectedFacts?.bitDepth ?? null,
-        variant.sampleRate ?? expectedFacts?.sampleRateHz ?? null,
-        variant.bitrate ?? expectedFacts?.bitrateKbps ?? null,
-        variant.channelCount ?? expectedFacts?.channelCount ?? null,
-        text(variant.channelLayout) || expectedFacts?.channelLayout || null,
-        text(variant.spatialFormat) || expectedFacts?.immersiveFormat || null,
-        text(variant.providerQualityLabel),
-        text(variant.availability) || "unknown",
-        text(variant.availabilityReason),
-        text(variant.verifiedAt),
+          providerItemId,
+          resolved.variant_key,
+          resolved.quality_class,
+          resolved.codec,
+          resolved.container,
+          resolved.lossless,
+          resolved.bit_depth,
+          resolved.sample_rate,
+          resolved.bitrate,
+          resolved.channel_count,
+          resolved.channel_layout,
+          resolved.spatial_format,
+          resolved.provider_quality_label,
+          resolved.availability,
+          resolved.availability_reason,
+          resolved.verified_at,
         );
         return (selectId.get(providerItemId, variant.variantKey) as { id: number }).id;
       });

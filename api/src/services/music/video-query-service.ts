@@ -175,10 +175,8 @@ function persistedPlacementForDetail(videoRecordingId: string): VideoDetailContr
 }
 
 /**
- * Prefer a real recording/provider title over the "Unknown Video" placeholder.
- * Provider refresh can leave Recordings.title stuck on the placeholder while
- * ProviderItems.title was later filled — artist cards and the video page must
- * agree on the same display title.
+ * Prefer a provider title over the "Unknown Video" placeholder only for
+ * provider-catalog videos that lack a canonical MusicBrainz identity.
  */
 function videoDisplayTitleSql(alias: string, providerAlias = "provider_item"): string {
   return `
@@ -193,11 +191,13 @@ function videoDisplayTitleSql(alias: string, providerAlias = "provider_item"): s
       THEN ${alias}.title || ' (' || TRIM(${alias}.disambiguation) || ')'
       ELSE ${alias}.title
     END
-    ELSE COALESCE(
+    WHEN ${alias}.mbid IS NULL AND ${alias}.metadata_status = 'provider_catalog'
+    THEN COALESCE(
       NULLIF(TRIM(${providerAlias}.title), ''),
       NULLIF(TRIM(${alias}.title), ''),
       'Unknown Video'
     )
+    ELSE COALESCE(NULLIF(TRIM(${alias}.title), ''), 'Unknown Video')
   END
 `;
 }
@@ -209,16 +209,20 @@ function getCanonicalVideoSelectSql(whereClause: string): string {
     SELECT
       CAST(recording.id AS TEXT) AS id,
       ${VIDEO_DISPLAY_TITLE_SQL} AS title,
-      COALESCE(
+      CASE
+        WHEN COALESCE(recording.length_ms, 0) > 0
+        THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
+        WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+        THEN COALESCE(CAST(ROUND(provider_item.duration_ms / 1000.0) AS INT), 0)
+        ELSE 0
+      END AS duration,
+      CAST(
         CASE
-          WHEN COALESCE(recording.length_ms, 0) > 0
-          THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
-          ELSE NULL
-        END,
-        CAST(ROUND(provider_item.duration_ms / 1000.0) AS INT),
-        0
-      ) AS duration,
-      CAST(COALESCE(recording.release_date, provider_item.release_date) AS TEXT) AS release_date,
+          WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+          THEN COALESCE(recording.release_date, provider_item.release_date)
+          ELSE recording.release_date
+        END AS TEXT
+      ) AS release_date,
       provider_item.version AS version,
       recording.video_variant AS video_variant,
       provider_item.explicit AS explicit,

@@ -1162,6 +1162,26 @@ export function collectHealthDiagnosticsSnapshot(
         details: { count: failures.count },
       };
     }),
+    safeCheck("files.damaged", "Damaged library files", () => {
+      const row = db.prepare(
+        "SELECT COUNT(*) AS count FROM TrackFiles INDEXED BY idx_track_files_damaged WHERE damage_reason IS NOT NULL",
+      ).get() as { count: number };
+      const count = Number(row?.count) || 0;
+      const upgradeEnabled = getConfigSection("quality").upgrade_existing_files === true;
+      const subject = count === 1 ? "One library file is" : `${count} library files are`;
+      const pronoun = count === 1 ? "it" : "them";
+      const nextStep = upgradeEnabled
+        ? `Check upgrades will replace ${pronoun} when available`
+        : `Turn on Upgrade existing files to replace ${pronoun} automatically`;
+      return {
+        scope: "files.damaged",
+        status: count > 0 ? "warning" : "ok",
+        message: count > 0
+          ? `${subject} damaged and could not be decoded. ${nextStep}`
+          : "No damaged library files",
+        details: { count },
+      };
+    }),
   ].filter((check) => check.status !== "ok");
 
   return {

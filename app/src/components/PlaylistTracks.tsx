@@ -31,6 +31,18 @@ const PersonAdd24 = bundleIcon(PersonAdd24Filled, PersonAdd24Regular);
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground2 },
   link: { color: "inherit", textDecorationLine: "none", ":hover": { textDecorationLine: "underline" } },
+  mobileMeta: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+    color: tokens.colorNeutralForeground3,
+    "@media (min-width: 768px)": {
+      display: "none",
+    },
+  },
+  metaSeparator: { color: tokens.colorNeutralForeground4 },
 });
 
 const STATE_LABELS: Record<PlaylistTrackState, string> = {
@@ -147,8 +159,11 @@ export function PlaylistTracks({ playlist, limit, virtualized }: PlaylistTracksP
       render: (track) => (
         <div className={dgCell.nameStack}>
           <span className={dgCell.nameCell}>{track.title}</span>
-          <span className={mergeClasses(dgCell.subtitleText, dgCell.showOnMobileOnly)}>{artistName(track)}</span>
-          <div className={dgCell.mobileMetaLine}><span className={dgCell.mobileMetaText}>{describe(track)}</span></div>
+          <div className={styles.mobileMeta}>
+            {artistName(track)}
+            <span className={styles.metaSeparator}> · </span>
+            {describe(track)}
+          </div>
         </div>
       ),
     },

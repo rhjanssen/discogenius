@@ -131,3 +131,12 @@ it("lets you choose what happens to new tracks of a followed playlist", async ()
   await waitFor(() => expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, "artists"));
   expect(await screen.findByRole("button", { name: "Auto-download on" })).toBeInTheDocument();
 });
+
+it("keeps artist and status on one compact metadata line for mobile rows", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  open(getPlaylistPath(mix));
+  const matches = await screen.findAllByText(
+    (_content, element) => element?.tagName === "DIV" && element.textContent === "Bakermat · Artist not in your library",
+  );
+  expect(matches.length).toBeGreaterThanOrEqual(1);
+});

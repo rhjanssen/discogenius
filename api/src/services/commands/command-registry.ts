@@ -390,6 +390,14 @@ export const COMMAND_DEFINITIONS = {
     isExclusive: false,
     isLongRunning: true,
   },
+  [CommandNames.SyncMediaServerPlaylists]: {
+    type: CommandNames.SyncMediaServerPlaylists,
+    name: "Sync media server playlists",
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
   [CommandNames.CurateArtist]: {
     type: CommandNames.CurateArtist,
     name: "Curate artist",

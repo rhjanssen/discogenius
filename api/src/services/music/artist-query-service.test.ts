@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import Database from "better-sqlite3";
 import {
   enableVideoLibraryForTests,
   selectVideoInVideoLibraries,
@@ -792,4 +793,206 @@ test("an artist's wide photo is the catalog's original, and only when there is o
   const url = artistQueryModule.ArtistQueryService.getArtistById(withPhoto)?.cover_image_url;
   assert.equal(openMediaCoverProxyToken(String(url).split("/")[2]), photo);
   assert.equal(artistQueryModule.ArtistQueryService.getArtistById(portraitOnly)?.cover_image_url, null);
+});
+
+test("artist page top tracks read canonical RecordingArtistCredits over stale Recordings.credits JSON", async () => {
+  const { artistId, artistMetadataId } = seedCanonicalArtistPage();
+  const { db } = dbModule;
+  const guest = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-guest-1', 'Guest Artist') RETURNING id").get() as { id: number };
+  const releaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = 'release-group-mbid-1'").get() as { id: number };
+  db.prepare("UPDATE Albums SET artist_metadata_id = ? WHERE id = ?").run(artistMetadataId, releaseGroup.id);
+  db.prepare("UPDATE AlbumEditions SET release_group_id = ?, artist_metadata_id = ? WHERE id = 201").run(releaseGroup.id, artistMetadataId);
+
+  const rec = db.prepare(`
+    INSERT INTO Recordings (mbid, artist_mbid, artist_metadata_id, title, length_ms, popularity, credits)
+    VALUES ('rec-top-credit', 'artist-mbid-1', ?, 'Top Credit Track', 200000, 90, ?)
+    RETURNING id
+  `).get(artistMetadataId, JSON.stringify([{ id: "stale-id", name: "Stale Provider Artist", join_phrase: "" }])) as { id: number };
+  db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, album_edition_id, recording_mbid, recording_id, medium_position, position, title, length_ms)
+    VALUES ('trk-top-credit', 'release-mbid-1', 201, 'rec-top-credit', ?, 1, 2, 'Top Credit Track', 200000)
+  `).run(rec.id);
+  db.prepare(`
+    INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase)
+    VALUES (?, ?, 0, 'Canonical Artist', ' feat. '), (?, ?, 1, 'Guest Artist', '')
+  `).run(rec.id, artistMetadataId, rec.id, guest.id);
+
+  const page = await readArtistPage(artistId, {
+    includeTracks: true,
+    includeReleaseGroups: false,
+    includeVideos: false,
+    includeStatistics: false,
+  });
+  const topTrackModule = page?.rows?.flatMap((row: any) => row.modules ?? []).find((mod: any) => mod.type === "TRACK_LIST");
+  const track = topTrackModule?.items?.find((item: any) => item.id === "trk-top-credit");
+  assert.deepEqual(track?.artist_credits, [
+    { id: "artist-mbid-1", name: "Canonical Artist", join_phrase: " feat. " },
+    { id: "artist-guest-1", name: "Guest Artist", join_phrase: "" },
+  ]);
+});
+
+test("getArtistPage eliminates redundant ArtistMetadata queries, duplicate album completion scans, and sync fs.existsSync", async () => {
+  const { artistId, artistMetadataId } = seedCanonicalArtistPage();
+  const { db } = dbModule;
+  const fanartUrl = "https://images.example/artist-fanart.jpg";
+  db.prepare("UPDATE ArtistMetadata SET images = ? WHERE id = ?").run(
+    JSON.stringify([{ coverType: "Fanart", url: fanartUrl }]),
+    artistMetadataId,
+  );
+  const stereoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  const spatialLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number };
+  const releaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = 'release-group-mbid-1'").get() as { id: number };
+  const configModule = await import("../config/config.js");
+  const prevConfig = configModule.readConfig();
+  configModule.writeConfig({ ...prevConfig, filtering: { ...prevConfig.filtering, include_spatial: true } });
+  db.prepare("UPDATE Libraries SET enabled = 1 WHERE id = ?").run(spatialLibrary.id);
+  db.prepare(`
+    INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, locked, reason, curation_version)
+    VALUES (?, ?, 'manual', 1, 'test', 1)
+  `).run(spatialLibrary.id, releaseGroup.id);
+  db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, reason, curation_version)
+    VALUES (?, 201, 'manual', 'test', 1)
+  `).run(spatialLibrary.id);
+  // Complete Stereo only (Spatial stays missing) -> 1 of 2 audio library items complete = 50%.
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension,
+      file_type, file_class, quality, library_slot, library_id
+    ) VALUES (?, 201, 401, 301, '/music/canonical.flac', 'canonical.flac', '/music', 'canonical.flac', 'flac', 'track', 'audio', 'lossless', 'stereo', ?)
+  `).run(artistMetadataId, stereoLibrary.id);
+
+  // Add an artist-level metadata file row to prove getArtistPage no longer probes it with fs.existsSync.
+  db.prepare(`
+    INSERT INTO MetadataFiles (
+      artist_id, file_path, relative_path, library_root, extension, type, file_type
+    ) VALUES (?, '/music/artist/folder.jpg', 'artist/folder.jpg', '/music', 'jpg', 'artist-cover', 'cover')
+  `).run(artistId);
+
+  const { openMediaCoverProxyToken } = await import("../metadata/media-cover-service.js");
+  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
+
+  const originalPrepare = Database.prototype.prepare;
+  const originalExistsSync = fs.existsSync;
+  const sqls: string[] = [];
+  let existsSyncCalls = 0;
+  Database.prototype.prepare = function (this: Database.Database, sql: string) {
+    sqls.push(sql);
+    return originalPrepare.call(this, sql);
+  } as typeof Database.prototype.prepare;
+  (fs as unknown as { existsSync: typeof fs.existsSync }).existsSync = ((...args: Parameters<typeof fs.existsSync>) => {
+    existsSyncCalls += 1;
+    return originalExistsSync(...args);
+  }) as typeof fs.existsSync;
+
+  let page: any;
+  try {
+    page = artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+    (fs as unknown as { existsSync: typeof fs.existsSync }).existsSync = originalExistsSync;
+    configModule.writeConfig(prevConfig);
+    db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(spatialLibrary.id);
+    db.prepare("DELETE FROM MetadataFiles").run();
+  }
+
+  assert.ok(page);
+  assert.ok(sqls.length > 0, "Expected spy to observe SQL queries during getArtistPage");
+  assert.equal(existsSyncCalls, 0, "Expected zero synchronous fs.existsSync calls during getArtistPage");
+
+  const redundantMetadataQueries = sqls.filter(
+    (sql) => /SELECT\s+images\s+FROM\s+ArtistMetadata/i.test(sql)
+      || /SELECT\s+id\s+FROM\s+ArtistMetadata\s+WHERE\s+mbid\s*=/i.test(sql),
+  );
+  assert.deepEqual(redundantMetadataQueries, [], `Found redundant ArtistMetadata queries: ${redundantMetadataQueries.join(" | ")}`);
+
+  const trackLibraryIndexQueries = sqls.filter((sql) => /TrackLibraryIndex/i.test(sql));
+  assert.equal(
+    trackLibraryIndexQueries.length,
+    1,
+    `Expected exactly 1 TrackLibraryIndex completion scan, got ${trackLibraryIndexQueries.length}`,
+  );
+
+  // Fanart URL still resolves from the single identity read, without leaking raw images JSON.
+  assert.equal(openMediaCoverProxyToken(String(page.artist.cover_image_url).split("/")[2]), fanartUrl);
+  assert.equal("images" in page.artist, false);
+  assert.equal(page.artist.files.length, 1);
+  assert.equal(page.artist.files[0].file_type, "cover");
+  assert.equal(page.artist.files[0].file_path, "/music/artist/folder.jpg");
+
+  // Stereo complete + Spatial incomplete = 1/2 items (50%), matching per-library completion semantics.
+  assert.equal(page.artist.downloaded, 50);
+  assert.equal(page.artist.is_downloaded, false);
+
+  const albumCard = (page.rows || [])
+    .flatMap((row: any) => row.modules || [])
+    .find((module: any) => module.title === "Albums")?.items?.[0];
+  assert.equal(albumCard.track_count, 2);
+  assert.equal(albumCard.track_file_count, 1);
+  assert.equal(albumCard.downloaded, 50);
+  assert.equal(albumCard.is_downloaded, false);
+});
+
+test("artist page does not fall back to provider metadata for canonical videos or top tracks", async () => {
+  const { artistId, artistMetadataId } = seedCanonicalArtistPage();
+  const { db } = dbModule;
+
+  // Canonical audio track with null length_ms must not adopt provider_track duration_ms.
+  db.prepare("UPDATE Tracks SET length_ms = NULL WHERE id = 401").run();
+  db.prepare("UPDATE Recordings SET length_ms = NULL WHERE id = 301").run();
+  db.prepare("UPDATE ProviderItems SET duration_ms = 222000 WHERE provider = 'tidal' AND provider_id = 'provider-track-1'").run();
+
+  // Canonical MB video with empty/placeholder metadata must not adopt provider fields.
+  db.prepare(`
+    UPDATE Recordings
+    SET title = 'Unknown Video', length_ms = NULL, release_date = NULL
+    WHERE id = 501
+  `).run();
+  db.prepare(`
+    UPDATE ProviderItems
+    SET title = 'Provider Shadow Video', duration_ms = 333000, release_date = '2025-07-01'
+    WHERE provider = 'tidal' AND provider_id = 'provider-video-1'
+  `).run();
+
+  // Genuine provider_catalog video (no MBID) keeps provider fallbacks.
+  const catalogVideo = db.prepare(`
+    INSERT INTO Recordings (
+      artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status, release_date
+    ) VALUES (?, 'artist-mbid-1', 'Unknown Video', NULL, 1, 'provider_catalog', NULL)
+    RETURNING id
+  `).get(artistMetadataId) as { id: number };
+  const catalogOffer = db.prepare(`
+    INSERT INTO ProviderItems (
+      provider, entity_type, provider_id, title, duration_ms, release_date, provider_url
+    ) VALUES ('tidal', 'video', 'provider-video-catalog-only', 'Catalog Fallback Video', 195000, '2024-03-04', 'https://tidal.com/browse/video/provider-video-catalog-only')
+    RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderVideoMatches (
+      provider_video_item_id, recording_id, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(catalogOffer.id, catalogVideo.id);
+
+  const page = await readArtistPage(artistId, {
+    includeReleaseGroups: false,
+    includeTracks: true,
+    includeVideos: true,
+    includeStatistics: false,
+  });
+  const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
+  const topTracks = modules.find((module: any) => module.title === "Top Tracks")?.items || [];
+  const videos = modules.find((module: any) => module.title === "Videos")?.items || [];
+
+  assert.equal(topTracks[0].duration, 0);
+
+  const canonical = videos.find((video: any) => video.id === "501");
+  assert.equal(canonical.title, "Unknown Video");
+  assert.equal(canonical.duration, 0);
+  assert.equal(canonical.release_date, null);
+
+  const providerOnly = videos.find((video: any) => video.id === String(catalogVideo.id));
+  assert.equal(providerOnly.title, "Catalog Fallback Video");
+  assert.equal(providerOnly.duration, 195);
+  assert.equal(providerOnly.release_date, "2024-03-04");
 });

@@ -15,6 +15,7 @@ import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import { getAlbumPath } from "@/utils/albumNavigation";
+import { mediaCoverProxySrc } from "@/utils/artwork";
 import { dispatchActivityRefresh, dispatchLibraryUpdated } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 import { getPlaylistPath } from "@/utils/playlistPath";
@@ -100,7 +101,7 @@ function AlbumRow(props: RowProps<DiscoverAlbumContract>) {
         <MediaCard
           key={album.mbid}
           to={getAlbumPath(album.mbid)}
-          imageUrl={album.cover}
+          imageUrl={mediaCoverProxySrc({ cover: album.cover })}
           alt={album.title}
           title={album.title}
           subtitle={[album.releaseDate, album.artistName].filter(Boolean).join(" · ")}

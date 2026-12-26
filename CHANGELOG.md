@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.50.0] - 2026-12-26
+
+### Added
+
+- Followed playlists sync directly to Plex and Jellyfin through their APIs (marking managed playlists via description/overview so user playlists are never touched).
+- Album pages show a collapsible "Why other services weren't chosen" disclosure with structured provider rejection reasons and curation outcomes.
+- Settings > Monitoring adds an explicit "Use recycle bin" toggle (off deletes permanently at once, on shows cleanup days) and an optional custom recycle bin folder, matching Lidarr's model.
+- System > Status shows the active metadata mode (*MusicBrainz metadata through Servarr* or *Local MusicBrainz database*) and warns when unrepairable damaged files remain; "Upgrade existing files" replaces damaged files once a provider offer exists.
+
+### Changed
+
+- Track and album API responses, video tags, NFO files, and audio tags now read canonical MusicBrainz `TrackArtistCredits` and `RecordingArtistCredits` directly, matching audio tagging and removing provider metadata `COALESCE` fallbacks for canonical title, duration, ISRC, UPC, and release date fields (while keeping allowed supplements such as copyright, ReplayGain, peak, and artwork).
+- On a phone, the artist and album of a track stay on one line (also on playlist tracks), and a track you have shows the quality of your file instead of what the service offers.
+- Activity, Tasks, and Queue share one progress-status contract (rounded percentages only when totals are known, durable counts, indeterminate bars otherwise), and Settings > Metadata Source moves verbose host/port transport details into a help popover.
+- Blocked queue items distinguish "Edition is no longer monitored" and "Offer was replaced by another provider" from genuine "Waiting for an available offer".
+- `GET /api/v1/command` supports bounded `liveLimit`/`liveOffset`/`type`/`status` filtering with `X-Live-Total-Count` and runs off the main event loop via `runRead`; read workers are split into isolated status, page, and heavy lanes.
+- `GET /api/v1/system/status` caps `sqliteWriteLock.byLabel` to the top 25 labels unless `?verbose=1` is requested.
+- Removed unused dead code (`cards/index.ts`, `commands/handlers/index.ts`, `WarningBadge.tsx`), consolidated shared JSON parsing helpers, and fixed both pre-existing ESLint warnings.
+
+### Fixed
+
+- Prepared catalog, credit, provider-release, and album-offer diffs outside `withSqliteWriteGate` and bounded dynamic write-lock labels, eliminating multi-second write-lock stalls and SAB label exhaustion during full-library refreshes.
+- Moved cover/sidecar SHA-256 hashing and `path-utils` case-sensitivity disk probes outside SQLite write gates, removed all `fs.*Sync` calls from API routes, and moved `/api/v1/search` local SQLite queries onto `runRead`.
+- Eliminated N+1 queries and duplicate scans in `GET /api/v1/queue`, `GET /api/v1/artist/:mbid/page`, playlists, library mixes (keeping round-robin fairness across batches), and cold `/api/v1/stats`.
+- An album that a service took down (404) counts as unavailable at once and clears back to available when the service lists it again.
+- Stereo-only library imports now hard-reject spatial/Dolby Atmos files even when stereo tracks succeed in the same album.
+- Video imports verify container/stream readability via `ffprobe`, and catalog video dedup bridges exact-title non-live MusicBrainz/YouTube entries up to 20 s apart (e.g. Bastille *Bad Blood*).
+- Unrepairable decode failures during FLAC conversion record `damage_reason`/`damaged_at` instead of looping forever; transient `ffprobe` timeouts/empty JSON retry once cleanly; leftover MP4 brand tags (`MAJOR_BRAND`, `MINOR_VERSION`, `COMPATIBLE_BRANDS`) are stripped during FLAC conversion.
+- Apple Music downloads serialize access to the shared `config.yaml` file.
+- Storing listener counts writes in small steps so other work is not stalled on a slow disk.
+- Fixed Artists table header alignment, `CompletionProgressPill` contrast (3.3:1 to 10:1 in light mode), invisible `DownloadedBadge` checkmark in light mode, Discover album cover proxy consistency, and the Monitoring silent override that re-enabled the recycle bin when turning on "Remove unmonitored files".
+- Fixed a missing `idx_artist_top_tracks_recording` index in standalone projection schema creation.
+
 ## [2.49.0] - 2026-12-25
 
 ### Added

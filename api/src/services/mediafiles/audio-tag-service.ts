@@ -33,7 +33,9 @@ import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from ".
 import { CREDIT_TAG_KEYS, relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
 import type { RecordingWorkLink, RelationshipCredit } from "../catalog/relationship-credit-model.js";
 import { loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
+import { MusicBrainzArtistCreditService, type CanonicalArtistCreditPart } from "../metadata/musicbrainz-artist-credit-service.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
+import { parseJsonStringList } from "../../utils/json.js";
 
 export type ManagedTag = {
   key: string;
@@ -208,6 +210,11 @@ type RetagTrackRow = {
   canonical_release_mbid: string | null;
   canonical_track_mbid: string | null;
   canonical_recording_mbid: string | null;
+  canonical_track_row_id?: number | null;
+  canonical_recording_row_id?: number | null;
+  canonical_track_credits?: CanonicalArtistCreditPart[];
+  canonical_recording_credits?: CanonicalArtistCreditPart[];
+  fallback_artist_identities?: Map<string, { name: string; sortName: string | null }>;
   recording_artist_credit: string | null;
   recording_data: string | null;
   /** True after a mirror refresh has stored this recording's relationship credits. */
@@ -941,20 +948,6 @@ function restoreReleaseTypeParts(parts: string[]): string[] {
     restored.push(current);
   }
   return restored;
-}
-
-/** Parse Albums.genres / AlbumEditions.label JSON arrays into trimmed strings. */
-function parseJsonStringList(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((item) => (typeof item === "string" ? item.trim() : ""))
-      .filter((item) => item.length > 0);
-  } catch {
-    return [];
-  }
 }
 
 function normalizeValue(value: unknown): string | null {
@@ -1838,16 +1831,68 @@ export class AudioTagService {
 
   private static attachRelationshipCredits(rows: RetagTrackRow[]): RetagTrackRow[] {
     if (rows.length === 0) return rows;
+    const trackCreditsById = MusicBrainzArtistCreditService.getTrackArtistCreditsMap(
+      rows.map((row) => row.canonical_track_row_id),
+    );
+    const missingRecordingIds: Array<number | null | undefined> = [];
+    for (const row of rows) {
+      const trackId = row.canonical_track_row_id;
+      if (!(trackId != null && (trackCreditsById.get(trackId)?.length ?? 0) > 0)) {
+        missingRecordingIds.push(row.canonical_recording_row_id);
+      }
+    }
+    const recordingCreditsById = MusicBrainzArtistCreditService.getRecordingArtistCreditsMap(missingRecordingIds);
+
+    const fallbackMbids = new Set<string>();
+    for (const row of rows) {
+      const trackParts = row.canonical_track_row_id != null ? trackCreditsById.get(row.canonical_track_row_id) : undefined;
+      const recordingParts = row.canonical_recording_row_id != null ? recordingCreditsById.get(row.canonical_recording_row_id) : undefined;
+      if ((trackParts?.length ?? 0) > 0 || (recordingParts?.length ?? 0) > 0) continue;
+      for (const part of parseRecordingCreditParts(row.recording_data)) {
+        if (part.artistMbid) fallbackMbids.add(part.artistMbid);
+      }
+      const ownerMbid = String(row.artist_mbid || "").trim();
+      if (ownerMbid) fallbackMbids.add(ownerMbid);
+    }
+
+    const fallbackArtistIdentities = new Map<string, { name: string; sortName: string | null }>();
+    if (fallbackMbids.size > 0) {
+      const mbids = Array.from(fallbackMbids);
+      const found = db.prepare(
+        `SELECT mbid, name, sort_name FROM ArtistMetadata WHERE mbid IN ${SQL_JSON_LIST}`,
+      ).all(jsonList(mbids)) as Array<{ mbid: string; name: string | null; sort_name: string | null }>;
+      for (const artist of found) {
+        const name = String(artist.name || "").trim();
+        if (!name) continue;
+        fallbackArtistIdentities.set(artist.mbid, {
+          name,
+          sortName: String(artist.sort_name || "").trim() || null,
+        });
+      }
+    }
+
     const snapshot = loadCreditSnapshot(
       db,
       rows.map((row) => row.canonical_recording_mbid),
       rows.map((row) => row.canonical_release_mbid),
     );
-    if (!snapshot || snapshot.known.size === 0) return rows;
     return rows.map((row) => {
+      const canonical_track_credits = row.canonical_track_row_id != null
+        ? trackCreditsById.get(row.canonical_track_row_id) ?? []
+        : [];
+      const canonical_recording_credits = row.canonical_recording_row_id != null
+        ? recordingCreditsById.get(row.canonical_recording_row_id) ?? []
+        : [];
+      const base: RetagTrackRow = {
+        ...row,
+        canonical_track_credits,
+        canonical_recording_credits,
+        fallback_artist_identities: fallbackArtistIdentities,
+      };
+      if (!snapshot || snapshot.known.size === 0) return base;
       const recording = String(row.canonical_recording_mbid || "").trim().toLowerCase();
       const release = String(row.canonical_release_mbid || "").trim().toLowerCase();
-      if (!recording || !snapshot.known.has(recording)) return row;
+      if (!recording || !snapshot.known.has(recording)) return base;
       const works = snapshot.works.filter((work) => work.recordingMbid === recording);
       const workIds = new Set(works.map((work) => work.workMbid));
       const credits = snapshot.credits.filter((credit) =>
@@ -1855,7 +1900,7 @@ export class AudioTagService {
         || (credit.scope === "release" && credit.entityMbid === release)
         || (credit.scope === "work" && workIds.has(credit.entityMbid)));
       return {
-        ...row,
+        ...base,
         relationship_credits_known: true,
         relationship_credits: credits,
         recording_works: works,
@@ -1892,22 +1937,18 @@ export class AudioTagService {
         lf.file_size AS file_size,
         lf.modified_at AS file_modified_at,
         artist.name AS primary_artist_name,
-        COALESCE(canonical_track.title, canonical_recording.title, provider_track.title) AS media_title,
+        COALESCE(canonical_track.title, canonical_recording.title) AS media_title,
         NULL AS media_version,
         COALESCE(
           CASE WHEN canonical_track.length_ms IS NOT NULL THEN ROUND(canonical_track.length_ms / 1000.0) END,
-          CASE WHEN canonical_recording.length_ms IS NOT NULL THEN ROUND(canonical_recording.length_ms / 1000.0) END,
-          CASE WHEN provider_track.duration_ms IS NOT NULL THEN ROUND(provider_track.duration_ms / 1000.0) END
+          CASE WHEN canonical_recording.length_ms IS NOT NULL THEN ROUND(canonical_recording.length_ms / 1000.0) END
         ) AS media_duration,
         canonical_release.date AS media_release_date,
         canonical_track.position AS media_track_number,
         canonical_track.medium_position AS media_volume_number,
-        COALESCE(
-          CASE WHEN json_valid(canonical_recording.isrcs)
-            THEN (SELECT group_concat(value, '; ') FROM json_each(canonical_recording.isrcs))
-            ELSE NULLIF(canonical_recording.isrcs, '') END,
-          provider_track.isrc
-        ) AS media_isrc,
+        CASE WHEN json_valid(canonical_recording.isrcs)
+          THEN (SELECT group_concat(value, '; ') FROM json_each(canonical_recording.isrcs))
+          ELSE NULLIF(canonical_recording.isrcs, '') END AS media_isrc,
         COALESCE(
           canonical_recording.copyright,
           provider_track.copyright,
@@ -1920,11 +1961,11 @@ export class AudioTagService {
         lf.replaygain_album_gain AS file_replaygain_album_gain,
         lf.replaygain_album_peak AS file_replaygain_album_peak,
         provider_track.musical_key AS media_musical_key,
-        COALESCE(NULLIF(TRIM(canonical_release.title), ''), canonical_group.title, provider_album.title) AS album_title,
+        COALESCE(NULLIF(TRIM(canonical_release.title), ''), canonical_group.title) AS album_title,
         NULL AS album_version,
         canonical_release.date AS album_release_date,
         canonical_release.media_count AS album_num_volumes,
-        COALESCE(canonical_release.barcode, provider_album.upc) AS album_upc,
+        canonical_release.barcode AS album_upc,
         COALESCE(canonical_group.genres, artist.genres) AS album_genres,
         canonical_group.first_release_date AS album_original_date,
         COALESCE(
@@ -1979,6 +2020,8 @@ export class AudioTagService {
         COALESCE(lf.canonical_release_mbid, canonical_release.mbid) AS canonical_release_mbid,
         COALESCE(lf.canonical_track_mbid, canonical_track.mbid) AS canonical_track_mbid,
         COALESCE(lf.canonical_recording_mbid, canonical_recording.mbid) AS canonical_recording_mbid,
+        canonical_track.id AS canonical_track_row_id,
+        canonical_recording.id AS canonical_recording_row_id,
         canonical_recording.artist_credit AS recording_artist_credit,
         canonical_recording.credits AS recording_data
       FROM ${fromClause}
@@ -2303,43 +2346,29 @@ export class AudioTagService {
    *     exposes no per-track credit).
    */
   private static getTrackArtistCreditParts(row: RetagTrackRow): TrackArtistCreditPart[] {
+    if (row.canonical_track_credits && row.canonical_track_credits.length > 0) {
+      return row.canonical_track_credits;
+    }
+
+    if (row.canonical_recording_credits && row.canonical_recording_credits.length > 0) {
+      return row.canonical_recording_credits;
+    }
+
+    const identities = row.fallback_artist_identities;
     const recordingCredit = parseRecordingCreditParts(row.recording_data).map((part) => {
-      const artist = part.artistMbid ? this.getArtistIdentity(part.artistMbid) : null;
+      const artist = part.artistMbid ? identities?.get(part.artistMbid) : undefined;
       return {
         ...part,
         artistName: artist?.name || part.artistName || part.creditedName,
         artistSortName: artist?.sortName ?? part.artistSortName ?? null,
       };
     });
-    const ownerMbid = String(row.artist_mbid || "").trim();
-    const normalizedOwnerMbid = ownerMbid.toLowerCase();
-    const isPlainOwnerStub = (parts: TrackArtistCreditPart[]) =>
-      parts.length === 1
-      && parts[0].artistMbid.toLowerCase() === normalizedOwnerMbid
-      && parts[0].creditedName === parts[0].artistName
-      && !parts[0].joinPhrase;
-
-    const trackMbid = String(row.canonical_track_mbid || "").trim().toLowerCase();
-    if (trackMbid) {
-      const published = readTrackArtistCreditNames(trackMbid);
-      if (published.length > 0 && !(recordingCredit.length > 0 && isPlainOwnerStub(published))) {
-        return published;
-      }
-    }
-
-    const recordingMbid = String(row.canonical_recording_mbid || "").trim().toLowerCase();
-    if (recordingMbid) {
-      const publishedRecording = readRecordingArtistCreditNames(recordingMbid);
-      if (publishedRecording.length > 0 && !(recordingCredit.length > 0 && isPlainOwnerStub(publishedRecording))) {
-        return publishedRecording;
-      }
-    }
-
     if (recordingCredit.length > 0) {
       return recordingCredit;
     }
 
-    const owner = ownerMbid ? this.getArtistIdentity(ownerMbid) : null;
+    const ownerMbid = String(row.artist_mbid || "").trim();
+    const owner = ownerMbid ? identities?.get(ownerMbid) : undefined;
     const ownerName = owner?.name || String(row.primary_artist_name || "").trim();
     if (!ownerName) return [];
     return [{
@@ -2349,14 +2378,6 @@ export class AudioTagService {
       creditedName: ownerName,
       joinPhrase: "",
     }];
-  }
-
-  private static getArtistIdentity(mbid: string): { name: string; sortName: string | null } | null {
-    const found = db.prepare("SELECT name, sort_name FROM ArtistMetadata WHERE mbid = ? LIMIT 1")
-      .get(mbid) as { name?: string | null; sort_name?: string | null } | undefined;
-    const name = String(found?.name || "").trim();
-    if (!name) return null;
-    return { name, sortName: String(found?.sort_name || "").trim() || null };
   }
 
   private static getTrackArtistTagPlan(row: RetagTrackRow): TrackArtistTagPlan {

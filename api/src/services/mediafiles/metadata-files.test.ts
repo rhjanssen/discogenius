@@ -678,3 +678,23 @@ test("a video without its own MusicBrainz ID keeps the provider's, and the album
     assert.match(nfo, /<musicbrainzalbumid>album-mbid-200<\/musicbrainzalbumid>/);
     assert.throws(() => metadataFilesModule.saveVideoNfoFile("tidal", "unknown", nfoPath), /not in the catalogue/);
 });
+
+test("video NFO prefers canonical RecordingArtistCredits over stale Recordings.credits JSON", () => {
+    seedMusicBrainzMetadata();
+    const { db } = dbModule;
+    const videoRec = db.prepare("SELECT id FROM Recordings WHERE mbid = 'video-mbid-400'").get() as { id: number };
+    const main = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('nfo-main-mbid', 'Canonical Main') RETURNING id").get() as { id: number };
+    const guest = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('nfo-guest-mbid', 'Canonical Guest') RETURNING id").get() as { id: number };
+    db.prepare("UPDATE Recordings SET credits = ? WHERE id = ?")
+        .run(JSON.stringify([{ name: "Stale Provider Artist" }]), videoRec.id);
+    db.prepare(`INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase)
+        VALUES (?, ?, 0, 'Canonical Main', ' & '), (?, ?, 1, 'Canonical Guest', '')`)
+        .run(videoRec.id, main.id, videoRec.id, guest.id);
+
+    const nfoPath = path.join(tempDir, "video-canonical-credits.nfo");
+    metadataFilesModule.saveVideoNfoFile("tidal", "400", nfoPath);
+    const nfo = fs.readFileSync(nfoPath, "utf-8");
+    assert.match(nfo, /<artist>Canonical Main<\/artist>/);
+    assert.match(nfo, /<artist>Canonical Guest<\/artist>/);
+    assert.doesNotMatch(nfo, /Stale Provider Artist/);
+});

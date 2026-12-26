@@ -3,6 +3,7 @@ import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { getConfigSection } from "../config/config.js";
 import { readListenerCounts } from "./listenbrainz.js";
 
+const ROWS_PER_WRITE = 100;
 const FOLLOWED = "SELECT artist_metadata_id FROM LibraryArtists WHERE policy <> 'none'";
 const ARTIST = "SELECT id FROM ArtistMetadata WHERE mbid = @artistMbid";
 const LISTS = {
@@ -26,13 +27,20 @@ export async function refreshListenerCounts(artistMbid: string | null = null): P
     for (const { kind, key, table, scope } of lists) {
       const mbids = (db.prepare(`SELECT mbid FROM ${table} WHERE ${scope(artistMbid ? ARTIST : FOLLOWED)}`)
         .pluck().all({ artistMbid }) as string[]).filter(isMusicBrainzMbid);
-      const update = db.prepare(`
-        UPDATE ${table} SET popularity = answer.value ->> 'total_user_count'
+      // Found outside the write lock: on a cold disk that reads a page per row.
+      const changed = db.prepare(`
+        SELECT entry.id, answer.value ->> 'total_user_count' AS listeners
         FROM json_each(?) answer
-        WHERE mbid = answer.value ->> '${key}' AND popularity IS NOT (answer.value ->> 'total_user_count')
+        CROSS JOIN ${table} entry ON entry.mbid = answer.value ->> '${key}'
+        WHERE entry.popularity IS NOT (answer.value ->> 'total_user_count')
       `);
+      const update = db.prepare(`UPDATE ${table} SET popularity = @listeners WHERE id = @id`);
       for await (const counts of readListenerCounts(kind, mbids)) {
-        await withSqliteWriteGate(() => update.run(JSON.stringify(counts)), "listener-counts");
+        const rows = changed.all(JSON.stringify(counts));
+        for (let start = 0; start < rows.length; start += ROWS_PER_WRITE) {
+          const chunk = rows.slice(start, start + ROWS_PER_WRITE);
+          await withSqliteWriteGate(() => db.transaction(() => chunk.forEach((row) => update.run(row)))(), "listener-counts");
+        }
       }
     }
   } catch (error) {

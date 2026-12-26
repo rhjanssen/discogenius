@@ -29,6 +29,24 @@ const useStyles = makeStyles({
   reason: { overflowWrap: "anywhere" },
   error: { color: tokens.colorStatusDangerForeground1 },
   muted: { color: tokens.colorNeutralForeground2 },
+  mobileMeta: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+    color: tokens.colorNeutralForeground3,
+    "@media (min-width: 768px)": {
+      display: "none",
+    },
+  },
+  metaSeparator: { color: tokens.colorNeutralForeground4 },
+  desktopSubtitle: {
+    display: "none",
+    "@media (min-width: 768px)": {
+      display: "block",
+    },
+  },
 });
 
 const tracks = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
@@ -121,9 +139,11 @@ export default function MissingPage() {
       render: (item) => (
         <div className={dgCell.nameStack}>
           <span className={dgCell.nameCell}>{item.editionTitle ?? item.title}</span>
-          <span className={dgCell.subtitleText}>{item.artistName}</span>
-          <div className={dgCell.mobileMetaLine}>
-            <span className={mergeClasses(dgCell.mobileMetaText, item.reason === "failed" && styles.error)}>
+          <span className={mergeClasses(dgCell.subtitleText, styles.desktopSubtitle)}>{item.artistName}</span>
+          <div className={styles.mobileMeta}>
+            {item.artistName}
+            <span className={styles.metaSeparator}> · </span>
+            <span className={item.reason === "failed" ? styles.error : undefined}>
               {item.slot === "spatial" ? `${item.libraryName} · ` : ""}{describeReason(item, noService)}
             </span>
           </div>

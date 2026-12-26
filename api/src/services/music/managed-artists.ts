@@ -47,6 +47,7 @@ export interface ArtistMetadataIdentity {
   name: string;
   picture: string | null;
   cover_image_url: string | null;
+  images: string | null;
   popularity: number | null;
   overview: string | null;
   type: string | null;
@@ -96,6 +97,7 @@ export function loadArtistMetadataIdentity(artistKey: string): ArtistMetadataIde
       metadata.name,
       metadata.picture,
       metadata.cover_image_url,
+      metadata.images,
       metadata.popularity,
       metadata.overview,
       metadata.type

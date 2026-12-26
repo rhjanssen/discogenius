@@ -116,4 +116,13 @@ describe("MediaServersSettingsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Repair in Jellyfin" }));
     await waitFor(() => expect(compare).toHaveBeenLastCalledWith("jellyfin", true));
   });
+
+  it("mentions playlist sync and moves compare/repair explanation into a help popover", async () => {
+    Object.assign(config, { plex_enabled: true, plex_url: "http://plex:32400", plex_token_configured: true });
+    expect(await screen.findAllByText(/syncs followed playlists via its API/)).toHaveLength(2);
+    expect(screen.queryByText(/never modifies Plex/)).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: /Update Plex/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "About Plex compare and repair" }));
+    expect(await screen.findByText(/never modifies Plex/)).toBeInTheDocument();
+  });
 });
