@@ -201,3 +201,63 @@ test("seeded scale fixture serves all S1 UI read paths accurately and under 300 
   assert.ok(tracksMs < 300, `track list took ${tracksMs.toFixed(1)}ms`);
   assert.equal(tracks.items.length, 50);
 });
+
+test("readLibraryStats counts only monitored edition tracks and legacy file_class-null audio files", () => {
+  const stereoId = (db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number }).id;
+  const spatialId = (db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number }).id;
+  const prevSpatialEnabled = (db.prepare("SELECT enabled FROM Libraries WHERE id = ?").get(spatialId) as { enabled: number }).enabled;
+
+  db.prepare("UPDATE Libraries SET enabled = 1 WHERE id = ?").run(spatialId);
+  try {
+    const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('stats-edge-artist', 'Stats Edge') RETURNING id").get() as { id: number };
+    const artist2 = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('stats-legacy-artist', 'Stats Legacy') RETURNING id").get() as { id: number };
+    const album = db.prepare("INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title) VALUES ('stats-edge-rg', ?, 'stats-edge-artist', 'Stats Edge Album') RETURNING id").get(artist.id) as { id: number };
+    const monitoredEd = db.prepare("INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES ('stats-ed-mon', ?, 'stats-edge-rg', 'stats-edge-artist', 'Monitored') RETURNING id").get(album.id) as { id: number };
+    const unmonitoredEd = db.prepare("INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES ('stats-ed-unmon', ?, 'stats-edge-rg', 'stats-edge-artist', 'Unmonitored') RETURNING id").get(album.id) as { id: number };
+    const rec1 = db.prepare("INSERT INTO Recordings (mbid, artist_mbid, title, is_video) VALUES ('stats-rec-1', 'stats-edge-artist', 'T1', 0) RETURNING id").get() as { id: number };
+    const rec2 = db.prepare("INSERT INTO Recordings (mbid, artist_mbid, title, is_video) VALUES ('stats-rec-2', 'stats-edge-artist', 'T2', 0) RETURNING id").get() as { id: number };
+    const trk1 = db.prepare("INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES ('stats-trk-1', ?, 'stats-ed-mon', ?, 'stats-rec-1', 1, 1, 'T1') RETURNING id").get(monitoredEd.id, rec1.id) as { id: number };
+    db.prepare("INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES ('stats-trk-2', ?, 'stats-ed-unmon', ?, 'stats-rec-2', 1, 1, 'T2')").run(unmonitoredEd.id, rec2.id);
+
+    db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) VALUES (?, ?, 'all')").run(stereoId, artist.id);
+    db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) VALUES (?, ?, 'all')").run(stereoId, artist2.id);
+    db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(stereoId, album.id);
+    db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(stereoId, monitoredEd.id);
+    db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(spatialId, album.id);
+    db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(spatialId, monitoredEd.id);
+
+    const before = readLibraryStats(db);
+    // Stereo has track 1; Spatial does NOT -> album stays incomplete, track 1 stays incomplete.
+    db.prepare(`
+      INSERT INTO TrackFiles (library_id, artist_metadata_id, album_edition_id, track_id, recording_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class, file_size)
+      VALUES (?, ?, ?, ?, ?, 'stereo', '/music/stats-t1.flac', 'stats-t1.flac', '/music', 'stats-t1.flac', '.flac', 'track', 'audio', 100)
+    `).run(stereoId, artist.id, monitoredEd.id, trk1.id, rec1.id);
+    // Legacy row with file_class IS NULL and file_type = 'track' must still count for artist_downloaded.
+    db.prepare(`
+      INSERT INTO TrackFiles (library_id, artist_metadata_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class, file_size)
+      VALUES (?, ?, 'stereo', '/music/stats-legacy.flac', 'stats-legacy.flac', '/music', 'stats-legacy.flac', '.flac', 'track', NULL, 100)
+    `).run(stereoId, artist2.id);
+
+    const after = readLibraryStats(db);
+    assert.equal(after.artists.downloaded - before.artists.downloaded, 2);
+    assert.equal(after.albums.downloaded - before.albums.downloaded, 0);
+    assert.equal(after.tracks.downloaded - before.tracks.downloaded, 0);
+
+    // Completing Spatial marks both the album and its monitored track downloaded (unmonitored sibling edition ignored).
+    db.prepare(`
+      INSERT INTO TrackFiles (library_id, artist_metadata_id, album_edition_id, track_id, recording_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class, file_size)
+      VALUES (?, ?, ?, ?, ?, 'spatial', '/spatial/stats-t1.m4a', 'stats-t1.m4a', '/spatial', 'stats-t1.m4a', '.m4a', 'track', 'audio', 100)
+    `).run(spatialId, artist.id, monitoredEd.id, trk1.id, rec1.id);
+
+    const completed = readLibraryStats(db);
+    assert.equal(completed.albums.downloaded - before.albums.downloaded, 1);
+    assert.equal(completed.tracks.downloaded - before.tracks.downloaded, 1);
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE relative_path IN ('stats-t1.flac', 'stats-legacy.flac')").run();
+    db.prepare("DELETE FROM TrackFiles WHERE relative_path = 'stats-t1.m4a'").run();
+    db.prepare("DELETE FROM Albums WHERE mbid = 'stats-edge-rg'").run();
+    db.prepare("DELETE FROM Recordings WHERE mbid IN ('stats-rec-1', 'stats-rec-2')").run();
+    db.prepare("DELETE FROM ArtistMetadata WHERE mbid IN ('stats-edge-artist', 'stats-legacy-artist')").run();
+    db.prepare("UPDATE Libraries SET enabled = ? WHERE id = ?").run(prevSpatialEnabled, spatialId);
+  }
+});

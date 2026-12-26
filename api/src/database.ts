@@ -619,6 +619,9 @@ function ensureLibraryLookupIndexes(): void {
       WHERE entity_type = 'artist' AND (checked_at IS NOT NULL OR availability != 'unknown');
     CREATE INDEX IF NOT EXISTS idx_track_files_artist_metadata
       ON TrackFiles(artist_metadata_id);
+    CREATE INDEX IF NOT EXISTS idx_track_files_artist_audio
+      ON TrackFiles(artist_metadata_id)
+      WHERE file_class = 'audio' OR file_type = 'track';
     CREATE INDEX IF NOT EXISTS idx_tracks_edition_recording
       ON Tracks(album_edition_id, recording_id);
     CREATE INDEX IF NOT EXISTS idx_tracks_title

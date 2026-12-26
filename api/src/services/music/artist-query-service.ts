@@ -219,13 +219,12 @@ export function mapReleaseGroupCard(row: Record<string, any>, options: {
 function loadArtistReleaseGroupRows(artistMbid: string): any[] {
     const stereoQuality = planQualityExpression("stereo.selected_plan_id");
     const spatialQuality = planQualityExpression("spatial.selected_plan_id");
-    return db.prepare(`
+    const rows = db.prepare(`
       ${releaseGroupLibraryStateCte(ARTIST_WANTED_RELEASE_GROUPS_SQL)}
       SELECT
         release_group.*,
         COALESCE(stereo.selected_provider, spatial.selected_provider) AS selected_provider,
         COALESCE(stereo.selected_provider_id, spatial.selected_provider_id) AS selected_provider_id,
-        COALESCE(${stereoQuality}, ${spatialQuality}) AS selected_quality,
         stereo.selected_provider AS stereo_provider,
         stereo.selected_provider_id AS stereo_provider_id,
         stereo.provider_url AS stereo_provider_url,
@@ -274,6 +273,11 @@ function loadArtistReleaseGroupRows(artistMbid: string): any[] {
         release_group.first_release_date DESC,
         release_group.title ASC
     `).all(artistMbid, artistMbid) as any[];
+    // Derived in JS so SQLite evaluates planQualityExpression once per library class, not twice.
+    for (const row of rows) {
+        row.selected_quality = row.stereo_quality ?? row.spatial_quality ?? null;
+    }
+    return rows;
 }
 
 const RELEASE_GROUP_BUCKETS = {
@@ -814,6 +818,19 @@ export class ArtistQueryService {
       -- these joins previously walked every selected acquisition plan before
       -- checking whether its tracks belonged to the requested artist's page.
       WITH
+      library_meta AS MATERIALIZED (
+        SELECT
+          library.id,
+          library.enabled,
+          CASE WHEN EXISTS (
+            SELECT 1
+            FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
+            WHERE allowed.value = 'spatial'
+          ) THEN 1 ELSE 0 END AS is_spatial
+        FROM Libraries library
+        JOIN quality_profiles quality_profile
+          ON quality_profile.id = library.quality_profile_id
+      ),
       top_tracks AS MATERIALIZED (
         SELECT
           projection.popularity,
@@ -847,9 +864,34 @@ export class ArtistQueryService {
         ORDER BY projection.rank
         LIMIT ?
       ),
-      provider_tracks AS (
+      -- Resolve monitored editions and their current selected plan once so
+      -- provider_tracks probes AcquisitionPlanTracks by UNIQUE (plan_id, track_id)
+      -- instead of scanning every alternative/stale plan for track_id.
+      selected_editions AS MATERIALIZED (
         SELECT
           top_tracks.id AS track_id,
+          top_tracks.track_row_id,
+          top_tracks.release_group_row_id,
+          library_release.id AS library_edition_id,
+          library_release.library_id,
+          library_release.updated_at AS library_release_updated_at,
+          library_meta.is_spatial,
+          plan.id AS plan_id
+        FROM top_tracks
+        CROSS JOIN LibraryEditions library_release
+          ON library_release.edition_id = top_tracks.album_release_row_id
+        CROSS JOIN library_meta
+          ON library_meta.id = library_release.library_id
+         AND library_meta.enabled = 1
+        LEFT JOIN AcquisitionPlans plan
+          ON plan.library_id = library_release.library_id
+         AND plan.edition_id = library_release.edition_id
+         AND plan.plan_key = library_release.preferred_plan_key
+         AND plan.state = 'current'
+      ),
+      provider_tracks AS (
+        SELECT
+          selected_editions.track_id,
           provider_item.provider,
           provider_item.provider_id,
           provider_item.explicit,
@@ -863,31 +905,17 @@ export class ArtistQueryService {
             variant.quality_class
           ) AS quality,
           ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
+            PARTITION BY selected_editions.track_id
             ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
+              selected_editions.is_spatial,
               ${providerPreferenceOrderSql},
-              library_release.updated_at DESC,
+              selected_editions.library_release_updated_at DESC,
               plan_track.id DESC
           ) AS rank
-        FROM top_tracks
+        FROM selected_editions
         CROSS JOIN AcquisitionPlanTracks plan_track
-          ON plan_track.track_id = top_tracks.track_row_id
-        CROSS JOIN SelectedAcquisitionPlans plan
-          ON plan.id = plan_track.plan_id
-         AND plan.state = 'current'
-        CROSS JOIN LibraryEditions library_release
-          ON library_release.id = plan.library_edition_id
-         AND library_release.edition_id = top_tracks.album_release_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_release.library_id
-         AND library.enabled = 1
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
+          ON plan_track.plan_id = selected_editions.plan_id
+         AND plan_track.track_id = selected_editions.track_row_id
         CROSS JOIN ProviderTrackMatches track_match
           ON track_match.id = plan_track.provider_track_match_id
          AND track_match.match_state = 'accepted'
@@ -897,91 +925,72 @@ export class ArtistQueryService {
           ON provider_item.id = member.member_item_id
         CROSS JOIN ProviderItemAudioVariants variant
           ON variant.id = plan_track.provider_audio_variant_id
+        WHERE selected_editions.plan_id IS NOT NULL
       ),
       provider_albums AS (
         SELECT
-          top_tracks.id AS track_id,
+          selected_editions.track_id,
           provider_item.cover_id AS asset_id,
           ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
+            PARTITION BY selected_editions.track_id
             ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
+              selected_editions.is_spatial,
               ${providerPreferenceOrderSql},
-              library_release.updated_at DESC,
+              selected_editions.library_release_updated_at DESC,
               source.sort_order,
               source.id
         ) AS rank
-        FROM top_tracks
-        CROSS JOIN LibraryEditions library_release
-          ON library_release.edition_id = top_tracks.album_release_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_release.library_id
-         AND library.enabled = 1
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
-        CROSS JOIN SelectedAcquisitionPlans plan
-          ON plan.library_edition_id = library_release.id
-         AND plan.state = 'current'
+        FROM selected_editions
         CROSS JOIN AcquisitionPlanSources source
-          ON source.plan_id = plan.id
+          ON source.plan_id = selected_editions.plan_id
         CROSS JOIN ProviderEditionMatches release_match
           ON release_match.id = source.provider_edition_match_id
          AND release_match.match_state = 'accepted'
         CROSS JOIN ProviderItems provider_item
           ON provider_item.id = release_match.provider_edition_item_id
+        WHERE selected_editions.plan_id IS NOT NULL
       ),
       selected_libraries AS (
         SELECT
-          top_tracks.id AS track_id,
+          selected_editions.track_id,
           library_group.locked AS monitored_lock,
           ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
+            PARTITION BY selected_editions.track_id
             ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
-              library_release.updated_at DESC,
-              library_release.id DESC
+              selected_editions.is_spatial,
+              selected_editions.library_release_updated_at DESC,
+              selected_editions.library_edition_id DESC
         ) AS rank
-        FROM top_tracks
-        CROSS JOIN LibraryEditions library_release
-          ON library_release.edition_id = top_tracks.album_release_row_id
+        FROM selected_editions
         CROSS JOIN LibraryAlbums library_group
-          ON library_group.library_id = library_release.library_id
-         AND library_group.release_group_id = top_tracks.release_group_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_release.library_id
-         AND library.enabled = 1
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
+          ON library_group.library_id = selected_editions.library_id
+         AND library_group.release_group_id = selected_editions.release_group_row_id
+      ),
+      track_files AS MATERIALIZED (
+        SELECT
+          top_tracks.id AS track_id,
+          top_tracks.track_row_id,
+          file.id AS file_id,
+          file.library_id,
+          file.quality
+        FROM top_tracks
+        CROSS JOIN TrackFiles file INDEXED BY idx_track_files_track_id
+          ON file.track_id = top_tracks.track_row_id
+        WHERE file.file_class = 'audio' OR file.file_type = 'track'
       ),
       primary_files AS (
         SELECT
-          top_tracks.id AS track_id,
-          file.quality,
+          track_files.track_id,
+          track_files.quality,
           ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
+            PARTITION BY track_files.track_id
             ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
-              file.id ASC
+              library_meta.is_spatial,
+              track_files.file_id ASC
           ) AS rank
-        FROM top_tracks
-        CROSS JOIN TrackFiles file
-          ON file.track_id = top_tracks.track_row_id
-         AND (file.file_class = 'audio' OR file.file_type = 'track')
-        CROSS JOIN Libraries library ON library.id = file.library_id
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
+        FROM track_files
+        CROSS JOIN library_meta
+          ON library_meta.id = track_files.library_id
       ),
       quality_values(track_id, quality) AS (
         SELECT provider_track.track_id, provider_track.quality
@@ -989,11 +998,10 @@ export class ArtistQueryService {
         WHERE provider_track.quality IS NOT NULL
           AND TRIM(provider_track.quality) != ''
         UNION
-        SELECT top_tracks.id, file.quality
-        FROM top_tracks
-        CROSS JOIN TrackFiles file ON file.track_id = top_tracks.track_row_id
-        WHERE (file.file_class = 'audio' OR file.file_type = 'track')
-          AND file.quality IS NOT NULL AND TRIM(file.quality) != ''
+        SELECT track_files.track_id, track_files.quality
+        FROM track_files
+        WHERE track_files.quality IS NOT NULL
+          AND TRIM(track_files.quality) != ''
       ),
       quality_tags AS (
         SELECT track_id, GROUP_CONCAT(quality) AS tags
@@ -1005,20 +1013,28 @@ export class ArtistQueryService {
         FROM top_tracks
         CROSS JOIN LibraryAlbums library_group
           ON library_group.release_group_id = top_tracks.release_group_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_group.library_id
-         AND library.enabled = 1
+        CROSS JOIN library_meta
+          ON library_meta.id = library_group.library_id
+         AND library_meta.enabled = 1
       ),
       downloaded_tracks(track_id) AS (
-        SELECT DISTINCT top_tracks.id
-        FROM top_tracks
-        CROSS JOIN TrackFiles file ON file.track_id = top_tracks.track_row_id
-        WHERE file.file_class = 'audio' OR file.file_type = 'track'
+        SELECT DISTINCT track_id
+        FROM track_files
         UNION
-        SELECT DISTINCT top_tracks.id
+        SELECT top_tracks.id
         FROM top_tracks
-        CROSS JOIN TrackFiles file ON file.recording_id = top_tracks.recording_row_id
-        WHERE file.file_class = 'audio' OR file.file_type = 'track'
+        WHERE top_tracks.recording_row_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM track_files
+            WHERE track_files.track_row_id = top_tracks.track_row_id
+          )
+          AND EXISTS (
+            SELECT 1
+            FROM TrackFiles file INDEXED BY idx_track_files_recording_id
+            WHERE file.recording_id = top_tracks.recording_row_id
+              AND (file.file_class = 'audio' OR file.file_type = 'track')
+          )
       )
       SELECT
         top_tracks.id,

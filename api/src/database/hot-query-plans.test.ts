@@ -114,8 +114,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: "Counts every followed artist, one index row each." },
   { path: "library stats", table: "LibraryAlbums", sql: /FROM LibraryAlbums library_album/,
     why: "Counts every monitored album, one index row each." },
-  { path: "library stats", table: "LibraryEditions", sql: /FROM LibraryEditions library_edition/,
-    why: "Walks monitored editions directly instead of probing unmonitored sibling editions." },
   { path: "library stats", table: "LibraryVideos", sql: /FROM LibraryVideos selected/,
     why: "Counts every monitored video." },
   { path: "missing editions", table: "Albums", sql: /FROM Albums album INDEXED BY idx_albums_release_date/,
@@ -432,17 +430,52 @@ test("ArtistTopTracks recording_id lookups use idx_artist_top_tracks_recording i
   }
 });
 
-test("library stats materializes audio libraries once and aggregates monitored_tracks in a single pass", async () => {
+test("library stats stays on covering indexes without reading AlbumEditions or TrackFiles table heaps", async () => {
   const statements = await captureStatements(() => {
     readLibraryStats(db);
   });
   const statsSql = [...statements].find((sql) => /monitored_tracks/.test(sql));
   assert.ok(statsSql);
   const plan = explain(statsSql);
-  const audioLibraryMaterializations = plan.filter((line) => /MATERIALIZE audio_libraries/.test(line)).length;
-  const monitoredTrackScans = plan.filter((line) => /SCAN monitored_tracks/.test(line)).length;
-  assert.equal(audioLibraryMaterializations, 1);
-  assert.equal(monitoredTrackScans, 1);
+  const planText = plan.join("\n");
+  assert.equal(plan.filter((line) => /MATERIALIZE audio_libraries/.test(line)).length, 1);
+  assert.equal(plan.filter((line) => /MATERIALIZE monitored_albums/.test(line)).length, 1);
+  assert.equal(plan.filter((line) => /SCAN monitored_tracks/.test(line)).length, 1);
+  assert.match(planText, /SEARCH edition USING COVERING INDEX idx_album_releases_release_group_id/);
+  assert.match(planText, /SEARCH library_edition USING COVERING INDEX sqlite_autoindex_LibraryEditions_1/);
+  assert.match(planText, /SEARCH entry USING COVERING INDEX idx_track_library_edition/);
+  assert.match(planText, /SEARCH track_file USING COVERING INDEX idx_track_files_audio_completion/);
+  assert.match(planText, /SEARCH file EXISTS USING INDEX idx_track_files_artist_audio/);
+  assert.doesNotMatch(planText, /SEARCH edition USING INTEGER PRIMARY KEY/);
+
+  // Verify SQLite never opens any TrackFiles table-heap column when using partial index idx_track_files_artist_audio.
+  const tfRoot = (db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'TrackFiles'").get() as { rootpage: number }).rootpage;
+  const ops = db.prepare(`EXPLAIN ${statsSql}`).all() as Array<{ opcode: string; p1: number; p2: number }>;
+  const tfCursors = new Set(ops.filter((op) => op.opcode === "OpenRead" && op.p2 === tfRoot).map((op) => op.p1));
+  assert.deepEqual(ops.filter((op) => op.opcode === "Column" && tfCursors.has(op.p1)), []);
+});
+
+test("artist page release-group and top-track queries avoid duplicate plan scans and alternate-plan fanout", async () => {
+  const statements = await captureStatements(() => {
+    ArtistQueryService.getArtistPage(artistId, { includeVideos: false, includeStatistics: false });
+  });
+  const wantedGroupsSql = [...statements].find((sql) => /wanted_groups AS MATERIALIZED/.test(sql));
+  assert.ok(wantedGroupsSql);
+  const wantedPlan = explain(wantedGroupsSql).join("\n");
+  assert.equal((wantedPlan.match(/SEARCH headline_track USING INDEX/g) ?? []).length, 2);
+  assert.match(wantedPlan, /MATERIALIZE library_classes/);
+  assert.equal((wantedPlan.match(/SCAN allowed VIRTUAL TABLE/g) ?? []).length, 1);
+  assert.match(wantedGroupsSql, /LEFT JOIN AlbumEditions matched_release\s+ON matched_release\.id = CASE\s+WHEN release_match\.edition_id != library_release\.edition_id/);
+
+  const topTracksSql = [...statements].find((sql) => /FROM ArtistTopTracks projection/.test(sql));
+  assert.ok(topTracksSql);
+  const topTracksPlan = explain(topTracksSql).join("\n");
+  assert.match(topTracksPlan, /MATERIALIZE selected_editions/);
+  assert.match(topTracksPlan, /SEARCH plan_track USING INDEX sqlite_autoindex_AcquisitionPlanTracks_1 \(plan_id=\? AND track_id=\?\)/);
+  assert.doesNotMatch(topTracksPlan, /idx_acquisition_tracks_track/);
+  assert.doesNotMatch(topTracksPlan, /SEARCH monitored_edition/);
+  assert.equal((topTracksPlan.match(/idx_track_files_track_id/g) ?? []).length, 1);
+  assert.match(topTracksPlan, /CORRELATED SCALAR SUBQUERY[\s\S]*track_files[\s\S]*idx_track_files_recording_id/);
 });
 
 test("DownloadQueue upgrade count and missing-rank placement use idx_download_queue_upgrades without scanning payloads", async () => {

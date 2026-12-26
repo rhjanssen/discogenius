@@ -8,6 +8,11 @@ const spatialLibraryClassSql = `CASE WHEN EXISTS (
         WHERE allowed.value = 'spatial'
       ) THEN 'spatial' ELSE 'stereo' END`;
 
+const matchBelongsToGroupSql = `(
+        release_match.edition_id = library_release.edition_id
+        OR matched_release.release_group_id = library_group.release_group_id
+      )`;
+
 /**
  * Selected stereo/spatial library state for a *bounded* set of release groups.
  *
@@ -20,32 +25,41 @@ const spatialLibraryClassSql = `CASE WHEN EXISTS (
  */
 export function releaseGroupLibraryStateCte(wantedGroupsSql: string): string {
   return `
-  WITH wanted_groups AS MATERIALIZED (
+  WITH library_classes AS MATERIALIZED (
+    SELECT
+      library.id,
+      ${spatialLibraryClassSql} AS library_class
+    FROM Libraries library
+    JOIN quality_profiles quality_profile
+      ON quality_profile.id = library.quality_profile_id
+    WHERE library.enabled = 1
+  ),
+  wanted_groups AS MATERIALIZED (
     ${wantedGroupsSql}
   ),
   ranked_library_state AS MATERIALIZED (
     SELECT
       library_group.release_group_id,
-      ${spatialLibraryClassSql} AS library_class,
+      library_class.library_class,
       1 AS monitored,
       MAX(CASE WHEN library_group.locked = 1 THEN 1 ELSE 0 END) OVER (
         PARTITION BY
           library_group.release_group_id,
-          ${spatialLibraryClassSql}
+          library_class.library_class
       ) AS monitored_lock,
       release.id AS selected_album_release_id,
       release.mbid AS selected_release_mbid,
-      CASE WHEN matched_release.release_group_id = library_group.release_group_id
+      CASE WHEN ${matchBelongsToGroupSql}
         AND ${PROVIDER_REPRESENTS_EDITION_SQL}
         THEN COALESCE(provider_item.provider, plan.provider)
         ELSE plan.provider END AS selected_provider,
-      CASE WHEN matched_release.release_group_id = library_group.release_group_id
+      CASE WHEN ${matchBelongsToGroupSql}
         AND ${PROVIDER_REPRESENTS_EDITION_SQL}
         THEN provider_item.id END AS selected_provider_item_id,
-      CASE WHEN matched_release.release_group_id = library_group.release_group_id
+      CASE WHEN ${matchBelongsToGroupSql}
         AND ${PROVIDER_REPRESENTS_EDITION_SQL}
         THEN provider_item.provider_id END AS selected_provider_id,
-      CASE WHEN matched_release.release_group_id = library_group.release_group_id
+      CASE WHEN ${matchBelongsToGroupSql}
         AND ${PROVIDER_REPRESENTS_EDITION_SQL}
         THEN provider_item.provider_url END AS provider_url,
       plan.id AS selected_plan_id,
@@ -57,32 +71,29 @@ export function releaseGroupLibraryStateCte(wantedGroupsSql: string): string {
       plan.target_track_count AS plan_target_track_count,
       -- A composite donor (overlap or source_subset, including one matched
       -- onto this edition) is not this album. Its cover is not ours.
-      CASE WHEN matched_release.release_group_id = library_group.release_group_id
+      CASE WHEN ${matchBelongsToGroupSql}
         AND ${PROVIDER_REPRESENTS_EDITION_SQL}
         THEN COALESCE(provider_item.artwork_url, provider_item.cover_id) END AS cover,
-      CASE WHEN matched_release.release_group_id = library_group.release_group_id
+      CASE WHEN ${matchBelongsToGroupSql}
         AND ${PROVIDER_REPRESENTS_EDITION_SQL}
         THEN provider_item.cover_id END AS asset_id,
       provider_item.explicit,
       ROW_NUMBER() OVER (
         PARTITION BY
           library_group.release_group_id,
-          ${spatialLibraryClassSql}
+          library_class.library_class
         ORDER BY
           CASE WHEN plan.state = 'current' AND provider_item.id IS NOT NULL THEN 0 ELSE 1 END,
           library_release.representative DESC,
           library_release.updated_at DESC,
           library_release.id DESC,
-          library.id ASC
+          library_class.id ASC
       ) AS state_rank
     FROM wanted_groups
     CROSS JOIN LibraryAlbums library_group
       ON library_group.release_group_id = wanted_groups.id
-    CROSS JOIN Libraries library
-      ON library.id = library_group.library_id
-     AND library.enabled = 1
-    CROSS JOIN quality_profiles quality_profile
-      ON quality_profile.id = library.quality_profile_id
+    CROSS JOIN library_classes library_class
+      ON library_class.id = library_group.library_id
     LEFT JOIN LibraryEditions library_release
       ON library_release.library_id = library_group.library_id
      AND library_release.edition_id IN (
@@ -107,8 +118,13 @@ export function releaseGroupLibraryStateCte(wantedGroupsSql: string): string {
     LEFT JOIN ProviderEditionMatches release_match
       ON release_match.id = plan_source.provider_edition_match_id
      AND release_match.match_state = 'accepted'
+    -- Only probe AlbumEditions for cross-edition matches; same-edition matches
+    -- already belong to library_group.release_group_id via library_release.
     LEFT JOIN AlbumEditions matched_release
-      ON matched_release.id = release_match.edition_id
+      ON matched_release.id = CASE
+        WHEN release_match.edition_id != library_release.edition_id
+        THEN release_match.edition_id
+      END
     LEFT JOIN ProviderItems provider_item
       ON provider_item.id = release_match.provider_edition_item_id
      AND (
