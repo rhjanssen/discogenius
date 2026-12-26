@@ -141,21 +141,26 @@ export function downloadedAlbumIdsQuery(slot?: "stereo" | "spatial" | null): { s
   };
 }
 
-export function getReleaseGroupDownloadStatsMap(
-  releaseGroupMbids: Array<string | number>,
-  slot?: "stereo" | "spatial" | null,
-): Map<string, AlbumDownloadStats> {
-  const ids = uniqueIds(releaseGroupMbids);
-  const result = new Map<string, AlbumDownloadStats>();
-  if (ids.length === 0) return result;
+interface ReleaseGroupLibraryStatsRow {
+  release_group_mbid: string;
+  artist_mbid: string | null;
+  library_id: number;
+  total_tracks: number;
+  downloaded_tracks: number;
+}
 
+function queryReleaseGroupDownloadStatsByLibrary(
+  releaseGroupMbids: string[],
+  slot?: "stereo" | "spatial" | null,
+): ReleaseGroupLibraryStatsRow[] {
+  if (releaseGroupMbids.length === 0) return [];
   const libraryClasses = getAudioLibraryClassFlags(slot);
   // One edition in two libraries is two independent completion requirements.
   // TrackLibraryIndex holds the audio tracks of monitored editions, small and
   // close together; Tracks and Recordings are spread over the whole disk.
   // CROSS JOIN keeps the album outermost: from LibraryEditions the same answer
   // costs a second on an artist with thousands of albums.
-  const rows = db.prepare(`
+  return db.prepare(`
     WITH audio_libraries AS MATERIALIZED (
       SELECT library.id
       FROM Libraries library
@@ -164,6 +169,8 @@ export function getReleaseGroupDownloadStatsMap(
     )
     SELECT
       album.mbid AS release_group_mbid,
+      album.artist_mbid AS artist_mbid,
+      library_group.library_id AS library_id,
       COUNT(*) AS total_tracks,
       SUM(${buildTrackFileCompletionExistsPredicate("entry.track_id", "library_release.library_id", "release_group_file")}) AS downloaded_tracks
     FROM json_each(?) target
@@ -175,31 +182,172 @@ export function getReleaseGroupDownloadStatsMap(
       ON library_release.edition_id = release.id
      AND library_release.library_id = library_group.library_id
     CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = release.id
-    GROUP BY album.id
+    GROUP BY album.id, library_group.library_id
   `).all(
     libraryClasses.includeStereo,
     libraryClasses.includeSpatial,
-    jsonList(ids),
-  ) as Array<{
-    release_group_mbid: string;
-    total_tracks: number;
-    downloaded_tracks: number;
-  }>;
+    jsonList(releaseGroupMbids),
+  ) as ReleaseGroupLibraryStatsRow[];
+}
 
-  const statsByReleaseGroup = new Map(rows.map((row) => [String(row.release_group_mbid), row]));
+function aggregateReleaseGroupStats(
+  ids: string[],
+  rows: ReleaseGroupLibraryStatsRow[],
+): Map<string, AlbumDownloadStats> {
+  const totalsByReleaseGroup = new Map<string, { total: number; downloaded: number }>();
+  for (const row of rows) {
+    const key = String(row.release_group_mbid);
+    const current = totalsByReleaseGroup.get(key) ?? { total: 0, downloaded: 0 };
+    current.total += Number(row.total_tracks || 0);
+    current.downloaded += Number(row.downloaded_tracks || 0);
+    totalsByReleaseGroup.set(key, current);
+  }
+  const result = new Map<string, AlbumDownloadStats>();
   for (const releaseGroupMbid of ids) {
-    const row = statsByReleaseGroup.get(releaseGroupMbid);
+    const totals = totalsByReleaseGroup.get(releaseGroupMbid);
     result.set(
       releaseGroupMbid,
-      toAlbumStats(
-        releaseGroupMbid,
-        Number(row?.total_tracks || 0),
-        Number(row?.downloaded_tracks || 0),
-      ),
+      toAlbumStats(releaseGroupMbid, totals?.total ?? 0, totals?.downloaded ?? 0),
     );
   }
-
   return result;
+}
+
+export function getReleaseGroupDownloadStatsMap(
+  releaseGroupMbids: Array<string | number>,
+  slot?: "stereo" | "spatial" | null,
+): Map<string, AlbumDownloadStats> {
+  const ids = uniqueIds(releaseGroupMbids);
+  if (ids.length === 0) return new Map<string, AlbumDownloadStats>();
+  return aggregateReleaseGroupStats(ids, queryReleaseGroupDownloadStatsByLibrary(ids, slot));
+}
+
+export function getReleaseGroupDownloadStatsWithArtistAudioSummary(
+  releaseGroupMbids: Array<string | number>,
+  artistMbid: string | null | undefined,
+  slot?: "stereo" | "spatial" | null,
+): {
+  releaseGroups: Map<string, AlbumDownloadStats>;
+  artistAudio: { totalItems: number; downloadedItems: number };
+} {
+  const ids = uniqueIds(releaseGroupMbids);
+  if (ids.length === 0) {
+    return {
+      releaseGroups: new Map<string, AlbumDownloadStats>(),
+      artistAudio: { totalItems: 0, downloadedItems: 0 },
+    };
+  }
+  const rows = queryReleaseGroupDownloadStatsByLibrary(ids, slot);
+  const releaseGroups = aggregateReleaseGroupStats(ids, rows);
+  let totalItems = 0;
+  let downloadedItems = 0;
+  if (artistMbid) {
+    for (const row of rows) {
+      if (row.artist_mbid !== artistMbid) continue;
+      totalItems += 1;
+      const total = Number(row.total_tracks || 0);
+      const downloaded = Number(row.downloaded_tracks || 0);
+      if (total > 0 && downloaded >= total) downloadedItems += 1;
+    }
+  }
+  return {
+    releaseGroups,
+    artistAudio: { totalItems, downloadedItems },
+  };
+}
+
+function queryMonitoredVideoDownloadStats(
+  mbids: string[],
+  metadataIds: number[],
+): {
+  videosByMbid: Map<string, Set<number>>;
+  videosByMetadataId: Map<number, Set<number>>;
+  downloadedVideoIds: Set<number>;
+} {
+  const enabledLibrarySlots = getEnabledDownloadLibrarySlots();
+  const videosByMbid = new Map<string, Set<number>>();
+  const videosByMetadataId = new Map<number, Set<number>>();
+  const downloadedVideoIds = new Set<number>();
+  if (!enabledLibrarySlots.video) {
+    return { videosByMbid, videosByMetadataId, downloadedVideoIds };
+  }
+
+  // Monitored videos — one indexed query per artist-link column instead of
+  // an OR-join that defeats both indexes.
+  // A LibraryVideos row IS the monitoring statement for a canonical video.
+  const monitoredVideoFlag = `EXISTS (SELECT 1 FROM LibraryVideos selected_video JOIN Libraries selected_video_library ON selected_video_library.id = selected_video.library_id AND selected_video_library.enabled = 1 WHERE selected_video.video_recording_id = recording.id)`;
+  if (mbids.length > 0) {
+    const mbidMarks = mbids.map(() => "?").join(", ");
+    const rows = db.prepare(`
+      SELECT recording.artist_mbid AS link, recording.id AS recording_id
+      FROM Recordings recording
+      WHERE recording.is_video = 1
+        AND recording.artist_mbid IN (${mbidMarks})
+        AND ${monitoredVideoFlag}
+    `).all(...mbids) as Array<{ link: string; recording_id: number }>;
+    for (const row of rows) {
+      const set = videosByMbid.get(String(row.link)) ?? new Set<number>();
+      set.add(Number(row.recording_id));
+      videosByMbid.set(String(row.link), set);
+    }
+  }
+  if (metadataIds.length > 0) {
+    const rows = db.prepare(`
+      SELECT recording.artist_metadata_id AS link, recording.id AS recording_id
+      FROM Recordings recording
+      WHERE recording.is_video = 1
+        AND recording.artist_metadata_id IN (${metadataIds.map(() => "?").join(", ")})
+        AND ${monitoredVideoFlag}
+    `).all(...metadataIds) as Array<{ link: number; recording_id: number }>;
+    for (const row of rows) {
+      const set = videosByMetadataId.get(Number(row.link)) ?? new Set<number>();
+      set.add(Number(row.recording_id));
+      videosByMetadataId.set(Number(row.link), set);
+    }
+  }
+
+  const candidateVideoIds = new Set<number>();
+  for (const ids of videosByMbid.values()) {
+    for (const id of ids) candidateVideoIds.add(id);
+  }
+  for (const ids of videosByMetadataId.values()) {
+    for (const id of ids) candidateVideoIds.add(id);
+  }
+  if (candidateVideoIds.size > 0) {
+    const videoIds = Array.from(candidateVideoIds);
+    const marks = videoIds.map(() => "?").join(", ");
+    const downloadedRows = db.prepare(`
+      SELECT DISTINCT recording_id
+      FROM TrackFiles
+      WHERE file_class = 'video'
+        AND recording_id IN (${marks})
+    `).all(...videoIds) as Array<{ recording_id: number }>;
+    for (const row of downloadedRows) {
+      downloadedVideoIds.add(Number(row.recording_id));
+    }
+  }
+  return { videosByMbid, videosByMetadataId, downloadedVideoIds };
+}
+
+export function getArtistVideoDownloadStats(
+  artistMbid: string | null | undefined,
+  artistMetadataId: number | null | undefined,
+): { totalItems: number; downloadedItems: number } {
+  const mbids = artistMbid ? [artistMbid] : [];
+  const metadataIds = artistMetadataId != null && artistMetadataId > 0 ? [artistMetadataId] : [];
+  if (mbids.length === 0 && metadataIds.length === 0) {
+    return { totalItems: 0, downloadedItems: 0 };
+  }
+  const { videosByMbid, videosByMetadataId, downloadedVideoIds } = queryMonitoredVideoDownloadStats(mbids, metadataIds);
+  const videoIds = new Set<number>(artistMbid ? (videosByMbid.get(artistMbid) ?? []) : []);
+  if (artistMetadataId != null && artistMetadataId > 0) {
+    for (const id of videosByMetadataId.get(artistMetadataId) ?? []) videoIds.add(id);
+  }
+  let downloadedItems = 0;
+  for (const id of videoIds) {
+    if (downloadedVideoIds.has(id)) downloadedItems += 1;
+  }
+  return { totalItems: videoIds.size, downloadedItems };
 }
 
 export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Map<string, ArtistDownloadStats> {
@@ -230,7 +378,6 @@ export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Ma
     targets.map((target) => target.artistMetadataId).filter((id): id is number => id != null),
   ));
   const mbidMarks = mbids.map(() => "?").join(", ");
-  const enabledLibrarySlots = getEnabledDownloadLibrarySlots();
   const libraryClasses = getAudioLibraryClassFlags();
 
   // 1. Monitored release-group completeness, once per selected library.
@@ -265,69 +412,15 @@ export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Ma
     libraryClasses.includeSpatial,
   ) as Array<{ artist_mbid: string; total_tracks: number; downloaded_tracks: number }>;
 
-  // 2. Monitored videos — one indexed query per artist-link column instead of
-  //    an OR-join that defeats both indexes.
-  // A LibraryVideos row IS the monitoring statement for a canonical video.
-  const monitoredVideoFlag = `EXISTS (SELECT 1 FROM LibraryVideos selected_video JOIN Libraries selected_video_library ON selected_video_library.id = selected_video.library_id AND selected_video_library.enabled = 1 WHERE selected_video.video_recording_id = recording.id)`;
-  const videosLinkedByMbid = !enabledLibrarySlots.video || mbids.length === 0 ? [] : db.prepare(`
-    SELECT recording.artist_mbid AS link, recording.id AS recording_id
-    FROM Recordings recording
-    WHERE recording.is_video = 1
-      AND recording.artist_mbid IN (${mbidMarks})
-      AND ${monitoredVideoFlag}
-  `).all(...mbids) as Array<{ link: string; recording_id: number }>;
-  const videosLinkedByMetadataId = !enabledLibrarySlots.video || metadataIds.length === 0 ? [] : db.prepare(`
-    SELECT recording.artist_metadata_id AS link, recording.id AS recording_id
-    FROM Recordings recording
-    WHERE recording.is_video = 1
-      AND recording.artist_metadata_id IN (${metadataIds.map(() => "?").join(", ")})
-      AND ${monitoredVideoFlag}
-  `).all(...metadataIds) as Array<{ link: number; recording_id: number }>;
-
-  // Combine per requested artist in JS.
   const librariesByMbid = new Map<string, Array<{ total: number; downloaded: number }>>();
   for (const row of libraryRows) {
     const list = librariesByMbid.get(row.artist_mbid) ?? [];
     list.push({ total: Number(row.total_tracks), downloaded: Number(row.downloaded_tracks) });
     librariesByMbid.set(row.artist_mbid, list);
   }
-  const videosByMbid = new Map<string, Set<number>>();
-  for (const row of videosLinkedByMbid) {
-    const set = videosByMbid.get(String(row.link)) ?? new Set<number>();
-    set.add(Number(row.recording_id));
-    videosByMbid.set(String(row.link), set);
-  }
-  const videosByMetadataId = new Map<number, Set<number>>();
-  for (const row of videosLinkedByMetadataId) {
-    const set = videosByMetadataId.get(Number(row.link)) ?? new Set<number>();
-    set.add(Number(row.recording_id));
-    videosByMetadataId.set(Number(row.link), set);
-  }
 
-  // 3. Downloaded video recordings among the artist's monitored videos only.
-  //    Walking every video TrackFiles row on each artist page used to stall
-  //    the event loop on a mature library.
-  const candidateVideoIds = new Set<number>();
-  for (const ids of videosByMbid.values()) {
-    for (const id of ids) candidateVideoIds.add(id);
-  }
-  for (const ids of videosByMetadataId.values()) {
-    for (const id of ids) candidateVideoIds.add(id);
-  }
-  const downloadedVideoIds = new Set<number>();
-  if (enabledLibrarySlots.video && candidateVideoIds.size > 0) {
-    const videoIds = Array.from(candidateVideoIds);
-    const marks = videoIds.map(() => "?").join(", ");
-    const downloadedRows = db.prepare(`
-      SELECT DISTINCT recording_id
-      FROM TrackFiles
-      WHERE file_class = 'video'
-        AND recording_id IN (${marks})
-    `).all(...videoIds) as Array<{ recording_id: number }>;
-    for (const row of downloadedRows) {
-      downloadedVideoIds.add(Number(row.recording_id));
-    }
-  }
+  // 2. Monitored & downloaded videos among the artist's monitored videos only.
+  const { videosByMbid, videosByMetadataId, downloadedVideoIds } = queryMonitoredVideoDownloadStats(mbids, metadataIds);
 
   const rows = targets.map((target) => {
     const libraries = librariesByMbid.get(target.artistMbid) ?? [];

@@ -1515,9 +1515,10 @@ const TIPL_TO_VORBIS: Record<string, string> = {
   arranger: "ARRANGER", engineer: "ENGINEER", producer: "PRODUCER", mix: "MIXER", "DJ-mix": "DJMIXER",
 };
 
-/** Native fields that are not text, or that Discogenius reads from elsewhere (pictures, encoder state). */
+/** Native fields that are not text, or that Discogenius reads from elsewhere (pictures, encoder state, MP4 container brands). */
 const NOT_CARRIED = new Set(["covr", "apic", "pic", "cover art (front)", "cover art (back)", "metadata_block_picture",
-  "stik", "pgap", "akid", "cnid", "atid", "plid", "geid", "sfid", "cmid", "xid ", "purd", "ownr", "apid"]);
+  "stik", "pgap", "akid", "cnid", "atid", "plid", "geid", "sfid", "cmid", "xid ", "purd", "ownr", "apid",
+  "major_brand", "minor_version", "compatible_brands"]);
 
 function vorbisFieldForFreeform(name: string): string {
   const lower = name.trim().toLowerCase();
@@ -1528,9 +1529,12 @@ function vorbisFieldForFreeform(name: string): string {
 
 function vorbisFieldForNative(id: string): string | null {
   const freeform = /^(?:----:com\.apple\.itunes:|txxx:)(.+)$/i.exec(id);
-  if (freeform) return vorbisFieldForFreeform(freeform[1]);
-  if (NOT_CARRIED.has(id.toLowerCase())) return null;
-  return NATIVE_TO_VORBIS[id] ?? NATIVE_TO_VORBIS[id.toLowerCase()] ?? (/^[A-Za-z0-9_ ]+$/.test(id) ? vorbisFieldForFreeform(id) : null);
+  const field = freeform
+    ? vorbisFieldForFreeform(freeform[1])
+    : NOT_CARRIED.has(id.toLowerCase())
+      ? null
+      : (NATIVE_TO_VORBIS[id] ?? NATIVE_TO_VORBIS[id.toLowerCase()] ?? (/^[A-Za-z0-9_ ]+$/.test(id) ? vorbisFieldForFreeform(id) : null));
+  return field && !NOT_CARRIED.has(field.toLowerCase()) ? field : null;
 }
 
 function lrcTimestamp(milliseconds: number): string {

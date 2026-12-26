@@ -49,21 +49,19 @@ router.get("/", async (req, res) => {
     const liveLimit = parseBoundedInt(req.query.liveLimit, 200, 0, 1000);
     const liveOffset = parseBoundedInt(req.query.liveOffset, 0, 0, Number.MAX_SAFE_INTEGER);
     const liveFilters = { types: types as CommandName[] | undefined, statuses: liveStatuses };
-    const liveTotal = CommandQueueManager.countLive(liveFilters);
-    res.setHeader?.("X-Live-Total-Count", String(liveTotal));
-
-    const active = CommandQueueManager.listLive(liveLimit, liveOffset, liveFilters)
-      .map((job) => mapJob(job));
-
     const wantsOnlyLive = requestedStatuses.length > 0
       && requestedStatuses.every((value) => value === "queued" || value === "started");
     const historyLimit = parseBoundedInt(req.query.limit, 50, 0, 1000);
     const historyOffset = parseBoundedInt(req.query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-    const history = (wantsOnlyLive || historyLimit === 0 || types !== undefined)
-      ? []
-      : await runRead("commandHistory", historyLimit, historyOffset);
+    const [live, history] = await Promise.all([
+      runRead("liveCommands", liveLimit, liveOffset, liveFilters),
+      (wantsOnlyLive || historyLimit === 0 || types !== undefined)
+        ? Promise.resolve([])
+        : runRead("commandHistory", historyLimit, historyOffset),
+    ]);
+    res.setHeader?.("X-Live-Total-Count", String(live.total));
 
-    res.json([...active, ...history]);
+    res.json([...live.items, ...history]);
   } catch (error: any) {
     res.status(commandMutationHttpStatus(error)).json({ detail: error.message });
   }

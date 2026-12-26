@@ -1678,3 +1678,75 @@ test("prepareProviderReleaseWrites merges dirty flags when a release lists the s
     assert.equal(prepared.writes.memberWritesToPersist[0].member.audioVariants?.[0].variantKey, "stereo:lossless");
   });
 });
+
+test("prepareIngest reuses preservesStoredProviderAvailability for relisted and restricted rows", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-relist', 'Bastille');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid)
+        VALUES (1, 'group-relist', 1, 'Relisted', 'artist-relist');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+        VALUES (1, 'ed-relist', 1, 'Relisted', 'group-relist', 'artist-relist');
+      INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title, availability, availability_reason, checked_at)
+      VALUES
+        (1, 'tidal', 'release', 'relist-rel', 'Relisted', 'unavailable', 'Confirmed unavailable: no longer on TIDAL', '2026-01-01T00:00:00Z'),
+        (2, 'tidal', 'release', 'geo-rel', 'Geo Blocked', 'unavailable', 'Confirmed unavailable: geo blocked', '2026-01-01T00:00:00Z');
+    `);
+    const service = new ProviderReleaseIngestionService(db);
+
+    const relistedAvailable = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "relist-rel", title: "Relisted", availability: "available" },
+      members: [],
+    });
+    assert.equal(relistedAvailable.writes.releaseItemNeedsUpsert, true);
+
+    const relistedUnknown = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "relist-rel", title: "Relisted", availability: "unknown" },
+      members: [],
+    });
+    assert.equal(relistedUnknown.writes.releaseItemNeedsUpsert, false);
+
+    const geoAvailable = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "geo-rel", title: "Geo Blocked", availability: "available" },
+      members: [],
+    });
+    assert.equal(geoAvailable.writes.releaseItemNeedsUpsert, false);
+
+    const geoPlayable = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: { provider: "tidal", entityType: "release", providerId: "geo-rel", title: "Geo Blocked", availability: "available", playable: true },
+      members: [],
+    });
+    assert.equal(geoPlayable.writes.releaseItemNeedsUpsert, true);
+
+    const geoSameRefusal = service.prepareIngest({
+      canonicalReleaseId: 1,
+      matcherVersion: 6,
+      release: {
+        provider: "tidal",
+        entityType: "release",
+        providerId: "geo-rel",
+        title: "Geo Blocked",
+        availability: "unavailable",
+        availabilityReason: "Confirmed unavailable: geo blocked",
+      },
+      members: [],
+    });
+    assert.equal(geoSameRefusal.writes.releaseItemNeedsUpsert, false);
+
+    service.ingest(relistedAvailable.input);
+    const updated = db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE id = 1").get() as {
+      availability: string;
+      availability_reason: string | null;
+    };
+    assert.equal(updated.availability, "available");
+    assert.equal(updated.availability_reason, null);
+  });
+});

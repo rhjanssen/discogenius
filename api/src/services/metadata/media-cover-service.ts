@@ -901,6 +901,7 @@ export function mapAlbumArtworkToLocalUrl(options: {
   servarrMetadataData?: ServarrMetadataImageContainer | null;
   providerCandidates?: ProviderArtworkCandidate[];
   includeExpectedProviderFallback?: boolean;
+  artworkPreference?: "canonical" | "provider";
 }): string | null {
   const coverTypes = preferredTypes("Cover", ["Cover"]);
   const allImages = getServarrMetadataImages(options.servarrMetadataData);
@@ -920,7 +921,7 @@ export function mapAlbumArtworkToLocalUrl(options: {
     : currentProviderSource || storedProviderFallback;
   const canonicalUrl = expectedMediaCoverUrl(options.albumMbid, "Album", "Cover", canonicalSource);
   const providerUrl = expectedMediaCoverUrl(options.albumMbid, "Album", "Cover", providerSource);
-  const preference = configuredArtworkPreference();
+  const preference = options.artworkPreference ?? configuredArtworkPreference();
   const selected = preference === "provider"
     ? (providerUrl ? { url: providerUrl, source: providerSource } : { url: canonicalUrl, source: canonicalSource })
     : (canonicalUrl ? { url: canonicalUrl, source: canonicalSource } : { url: providerUrl, source: providerSource });
@@ -1361,6 +1362,7 @@ export function albumCoverLocalUrl(options: {
   images?: ServarrMetadataImageContainer | null;
   providerCandidates?: ProviderArtworkCandidate[];
   skipStoredImageLookup?: boolean;
+  artworkPreference?: "canonical" | "provider";
 }): string | null {
   let images = options.images;
   if (!images && options.albumMbid && options.skipStoredImageLookup !== true) {
@@ -1376,6 +1378,7 @@ export function albumCoverLocalUrl(options: {
     albumMbid: options.albumMbid,
     servarrMetadataData: images,
     providerCandidates: options.providerCandidates,
+    artworkPreference: options.artworkPreference,
   });
 }
 
