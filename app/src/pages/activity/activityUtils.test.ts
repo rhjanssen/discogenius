@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatProgressStatus } from "./activityUtils";
+import { formatJobDescription, formatProgressStatus } from "./activityUtils";
 
 describe("formatProgressStatus", () => {
   it("formats rounded percentage and clamped counts when total is known", () => {
@@ -33,5 +33,22 @@ describe("formatProgressStatus", () => {
       barValue: 1,
       label: "100%",
     });
+  });
+});
+
+describe("formatJobDescription fallbacks", () => {
+  it("distinguishes scan, upgrade, rename, and retag jobs clearly", () => {
+    expect(formatJobDescription({ type: "RescanFolders", status: "queued" })).toBe(
+      "Reconcile library folders and sidecars on disk",
+    );
+    expect(formatJobDescription({ type: "CheckUpgrades", status: "queued" })).toBe(
+      "Check services for higher-quality downloads",
+    );
+    expect(formatJobDescription({ type: "RenameFiles", status: "queued" })).toBe(
+      "Rename and organize files to match your naming scheme",
+    );
+    expect(formatJobDescription({ type: "RetagFiles", status: "queued" })).toBe(
+      "Write embedded metadata tags to media files",
+    );
   });
 });

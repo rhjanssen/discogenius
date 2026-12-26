@@ -32,6 +32,7 @@ import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { ignoreProgressTickEvents } from "@/hooks/useInfiniteFeed";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
+import { cardSurfaceStyles } from "@/theme/materials";
 import { formatFileSize } from "@/utils/format";
 
 const ArrowCounterclockwise24 = bundleIcon(ArrowCounterclockwise24Filled, ArrowCounterclockwise24Regular);
@@ -39,9 +40,25 @@ const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const Save24 = bundleIcon(Save24Filled, Save24Regular);
 
 const QUERY_KEY = ["backups"];
+const BACKUP_COLUMNS_TEMPLATE = "minmax(0, 1fr) 84px 80px";
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalL, minWidth: 0 },
+  card: {
+    ...cardSurfaceStyles,
+    width: "100%",
+    minWidth: 0,
+    boxSizing: "border-box",
+    overflow: "hidden",
+  },
+  timeText: { overflowWrap: "anywhere" },
+  sizeText: { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" },
+  actions: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: tokens.spacingHorizontalXXS,
+  },
   note: { color: tokens.colorNeutralForeground2, overflowWrap: "anywhere" },
 });
 
@@ -53,7 +70,7 @@ export default function BackupsPage() {
   const queryClient = useQueryClient();
   const [question, setQuestion] = useState<{ action: "restore" | "delete"; backup: BackupContract } | null>(null);
   const [busy, setBusy] = useState(false);
-  const { data, isLoading, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: () => api.getBackups() });
+  const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: () => api.getBackups() });
   const showSkeleton = useDelayedVisible(isLoading);
   useDebouncedQueryInvalidation({
     queryKeys: [QUERY_KEY],
@@ -82,15 +99,27 @@ export default function BackupsPage() {
   const restoreName = restoreTime ? `the backup of ${formatTime(restoreTime)}` : restore?.name;
 
   const columns: DataGridColumn<BackupContract>[] = [
-    { key: "time", header: "Made", width: "minmax(0, 1fr)", render: (backup) => <Text>{formatTime(backup.time)}</Text> },
-    { key: "size", header: "Size", width: "110px", render: (backup) => <Text size={200}>{formatFileSize(backup.size)}</Text> },
+    {
+      key: "time",
+      header: "Made",
+      width: "minmax(0, 1fr)",
+      wrap: true,
+      render: (backup) => <Text className={styles.timeText}>{formatTime(backup.time)}</Text>,
+    },
+    {
+      key: "size",
+      header: "Size",
+      width: "84px",
+      align: "right",
+      render: (backup) => <Text size={200} className={styles.sizeText}>{formatFileSize(backup.size)}</Text>,
+    },
     {
       key: "actions",
       header: "",
-      width: "88px",
+      width: "80px",
       align: "right",
       render: (backup) => (
-        <>
+        <div className={styles.actions}>
           <AppTooltip content="Restore" relationship="label">
             <Button
               appearance="subtle"
@@ -107,7 +136,7 @@ export default function BackupsPage() {
               onClick={() => setQuestion({ action: "delete", backup })}
             />
           </AppTooltip>
-        </>
+        </div>
       ),
     },
   ];
@@ -143,24 +172,45 @@ export default function BackupsPage() {
         </MessageBar>
       ) : null}
       {isLoading ? (
-        showSkeleton ? <DataGridSkeleton /> : null
+        showSkeleton ? (
+          <div className={styles.card}>
+            <DataGridSkeleton
+              columns={3}
+              rows={3}
+              columnTemplate={BACKUP_COLUMNS_TEMPLATE}
+              actionColumns={[2]}
+              actionsPerColumn={2}
+            />
+          </div>
+        ) : null
       ) : isError || !data ? (
-        <ErrorState title="Backups unavailable" actions={<Button onClick={() => void refetch()}>Retry</Button>} />
+        <ErrorState
+          title="Backups unavailable"
+          error={error instanceof Error ? error : undefined}
+          minHeight="220px"
+          actions={<Button appearance="primary" onClick={() => void refetch()}>Retry</Button>}
+        />
       ) : (
         <>
-          <DataGrid
-            ariaLabel="Backups"
-            columns={columns}
-            items={data.backups}
-            getRowKey={(backup) => backup.name}
-            emptyContent={(
+          <div className={styles.card}>
+            {data.backups.length === 0 ? (
               <EmptyState
                 title="No backups yet"
                 description="Discogenius makes one every week."
                 icon={<DocumentDatabase24Regular />}
+                minHeight="180px"
+                compactMobile
+              />
+            ) : (
+              <DataGrid
+                ariaLabel="Backups"
+                columns={columns}
+                items={data.backups}
+                getRowKey={(backup) => backup.name}
+                disableStickyHeader
               />
             )}
-          />
+          </div>
           <Text size={200} className={styles.note}>
             {data.retentionDays > 0
               ? `Discogenius makes a backup every week and keeps the newest ${data.kept} (up to ${data.retentionDays} days old), in ${data.folder}.`

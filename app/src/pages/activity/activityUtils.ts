@@ -140,7 +140,7 @@ export function formatJobDescription(job: JobLike): string {
             if (subject) {
                 return subject;
             }
-            return detail || "Managed library task";
+            return detail || "Reconcile library folders and sidecars on disk";
         }
         case "RefreshMetadata":
         case "ApplyCuration":
@@ -159,7 +159,7 @@ export function formatJobDescription(job: JobLike): string {
             if (type === "RefreshMetadata") return desc || "MusicBrainz metadata and what the services have";
             if (type === "ApplyCuration") return desc || "Release monitoring and inclusion rules";
             if (type === "DownloadMissing") return summarizeQueuedDownloads(desc) || "Monitored library items";
-            return desc || "Quality profile upgrades";
+            return desc || "Check services for higher-quality downloads";
         }
         case "Housekeeping":
             return "Library maintenance and cleanup";
@@ -172,10 +172,10 @@ export function formatJobDescription(job: JobLike): string {
             return desc || "Moving tracked artist files";
         case "RenameArtist":
         case "RenameFiles":
-            return (job.status !== "queued" && desc) || "Applying the current library naming plan";
+            return (job.status !== "queued" && desc) || "Rename and organize files to match your naming scheme";
         case "RetagArtist":
         case "RetagFiles":
-            return (job.status !== "queued" && desc) || "Applying configured audio metadata tags";
+            return (job.status !== "queued" && desc) || "Write embedded metadata tags to media files";
         default:
             return desc;
     }

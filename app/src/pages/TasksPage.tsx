@@ -13,11 +13,19 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { Pause20Filled, Pause20Regular, Play20Filled, Play20Regular, bundleIcon } from "@fluentui/react-icons";
+import {
+  Clock24Regular,
+  Pause20Filled,
+  Pause20Regular,
+  Play20Filled,
+  Play20Regular,
+  bundleIcon,
+} from "@fluentui/react-icons";
 import type { SystemTaskContract } from "@contracts/system-task";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { ErrorState } from "@/components/ui/ContentState";
+import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { breakpointMedia } from "@/hooks/useBreakpoint";
 import { useSystemTasks } from "@/hooks/useSystemTasks";
 import CommandList from "@/pages/activity/CommandList";
 import { formatRelativeTime } from "@/pages/activity/activityUtils";
@@ -26,39 +34,85 @@ import { cardSurfaceStyles } from "@/theme/materials";
 const Pause20 = bundleIcon(Pause20Filled, Pause20Regular);
 const Play20 = bundleIcon(Play20Filled, Play20Regular);
 
+const TASK_DESCRIPTIONS: Partial<Record<string, string>> = {
+  "check-upgrades": "Acquires higher-quality media from connected services when files are below your quality setting (or hold the wrong music). Scheduled runs queue a small batch; Run now checks every eligible file.",
+  "root-scan": "Reconciles library folders with tracked media files and sidecars (covers, NFO, existing lyrics). Does not rewrite embedded tags or download quality upgrades.",
+};
+
+function getTaskDescription(task: SystemTaskContract): string {
+  return TASK_DESCRIPTIONS[task.id] ?? task.description;
+}
+
 const useStyles = makeStyles({
   page: {
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalXXL,
+    minWidth: 0,
   },
-  card: { ...cardSurfaceStyles },
+  card: {
+    ...cardSurfaceStyles,
+    width: "100%",
+    minWidth: 0,
+    boxSizing: "border-box",
+    overflow: "hidden",
+  },
   row: {
     display: "flex",
     alignItems: "center",
     columnGap: tokens.spacingHorizontalL,
     rowGap: tokens.spacingVerticalXS,
     padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
-    "@media (max-width: 640px)": { flexWrap: "wrap" },
+    minWidth: 0,
+    [breakpointMedia.compactOnly]: {
+      flexWrap: "wrap",
+      rowGap: tokens.spacingVerticalS,
+      padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
+    },
   },
   main: {
     display: "flex",
     flexDirection: "column",
+    gap: tokens.spacingVerticalXXS,
     flex: "1 1 280px",
     minWidth: 0,
+    overflowWrap: "anywhere",
+    [breakpointMedia.compactOnly]: {
+      flex: "1 1 100%",
+    },
   },
   muted: { color: tokens.colorNeutralForeground3 },
   times: {
     display: "flex",
     flexDirection: "column",
-    flex: "0 0 240px",
+    flex: "0 1 240px",
+    minWidth: 0,
+    overflowWrap: "anywhere",
+    [breakpointMedia.compactOnly]: {
+      flex: "1 1 140px",
+    },
   },
   actions: {
     display: "flex",
     alignItems: "center",
     justifyContent: "flex-end",
+    flexWrap: "wrap",
+    flexShrink: 0,
     gap: tokens.spacingHorizontalS,
     marginLeft: "auto",
+  },
+  loadingState: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: tokens.spacingVerticalXL,
+    minHeight: "140px",
+  },
+  emptyGroupRow: {
+    padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
+    [breakpointMedia.compactOnly]: {
+      padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
+    },
   },
 });
 
@@ -91,6 +145,15 @@ function TaskRows({ tasks, runningTaskId, onRun, onToggle }: {
   onToggle?: (id: string, enabled: boolean) => void;
 }) {
   const styles = useStyles();
+  if (tasks.length === 0) {
+    return (
+      <div className={styles.card}>
+        <div className={styles.emptyGroupRow}>
+          <Caption1 className={styles.muted}>No tasks in this group.</Caption1>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={styles.card}>
       {tasks.map((task, index) => (
@@ -99,7 +162,7 @@ function TaskRows({ tasks, runningTaskId, onRun, onToggle }: {
           <div className={styles.row}>
             <div className={styles.main}>
               <Text weight="semibold">{task.name}</Text>
-              <Caption1 className={styles.muted}>{task.description}</Caption1>
+              <Caption1 className={styles.muted}>{getTaskDescription(task)}</Caption1>
             </div>
             <div className={styles.times}>
               {task.kind === "scheduled" ? (
@@ -150,7 +213,7 @@ export default function TasksPage() {
         )}
       />
       {isPaused ? (
-        <MessageBar intent="warning">
+        <MessageBar intent="warning" layout="multiline">
           <MessageBarBody>
             <MessageBarTitle>Tasks are paused</MessageBarTitle>
             Refreshing, curation, conversion and maintenance wait in the queue until you resume. Downloads have their own
@@ -165,13 +228,23 @@ export default function TasksPage() {
       ) : null}
       <CommandList>
         {isLoading ? (
-          <Spinner label="Loading tasks…" />
-        ) : errorMessage && scheduledTasks.length === 0 ? (
+          <div className={styles.loadingState}>
+            <Spinner label="Loading tasks…" />
+          </div>
+        ) : errorMessage && scheduledTasks.length === 0 && manualTasks.length === 0 ? (
           <ErrorState
             title="Tasks unavailable"
             description={errorMessage}
             minHeight="220px"
             actions={<Button appearance="primary" onClick={() => void refetch()}>Retry</Button>}
+          />
+        ) : scheduledTasks.length === 0 && manualTasks.length === 0 ? (
+          <EmptyState
+            title="No tasks available"
+            description="Scheduled and on-demand maintenance tasks will appear here."
+            icon={<Clock24Regular />}
+            minHeight="180px"
+            compactMobile
           />
         ) : (
           <>
