@@ -140,6 +140,7 @@ export function comparePrimaryEditionCandidates(
   return (left.secondaryTypeRank ?? 0) - (right.secondaryTypeRank ?? 0)
     || Number(Boolean(right.hasUsablePlan)) - Number(Boolean(left.hasUsablePlan))
     || Number(Boolean(right.albumTitleMatch)) - Number(Boolean(left.albumTitleMatch))
+    || Number(left.editionExplicitPreferenceRank === 0) - Number(right.editionExplicitPreferenceRank === 0)
     || rightUnits.size - leftUnits.size
     || (left.unwantedUnitCount ?? 0) - (right.unwantedUnitCount ?? 0)
     || (right.statusRank ?? 0) - (left.statusRank ?? 0)
@@ -518,10 +519,17 @@ export function curateLibraryReleases(
   for (const unitId of suppressedUnitIds) novelSupplementalUnits.delete(unitId);
 
   if (redundancyEnabled && novelSupplementalUnits.size > 0) {
+    const isDispreferredEditionOfRepresentative = (candidate: CurationEditionCandidate): boolean => {
+      const rep = representatives.get(candidate.releaseGroupId);
+      if (!rep || rep.editionId === candidate.editionId) return false;
+      return candidate.editionExplicitPreferenceRank === 0
+        && rep.editionExplicitPreferenceRank > 0;
+    };
     const eligibleSupplemental = candidates.filter(
       (c) =>
         !representativeSet.has(c.editionId)
         && !c.protected
+        && !isDispreferredEditionOfRepresentative(c)
         && [...c.attainableUnitIds].some((u) => novelSupplementalUnits.has(u)),
     );
 
