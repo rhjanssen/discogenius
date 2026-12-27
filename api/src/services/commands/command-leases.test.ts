@@ -1317,3 +1317,188 @@ test("CommandExecutor loop leaves 1 worker free for a live importPending handoff
         "expired importPending lease must not reserve a worker slot",
     );
 });
+
+test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (fast DB + slow media) allows it and pins file pass to 1", async () => {
+    const { CommandManager } = await import("./command.js");
+    const { shouldDeferConcurrentRefreshArtist } = await import("./command-executor.js");
+    const { updateConfig } = await import("../config/config.js");
+    const {
+        resetSqliteWriteGateContentionForTests,
+        sqliteWritePressure,
+        withSqliteWriteMutexSync,
+    } = await import("../../database/sqlite-write-mutex.js");
+    const {
+        resetMediaIoTelemetryForTests,
+        withAlbumFolder,
+        withHddIoPermit,
+    } = await import("./disk-admission.js");
+    const { runAdaptivePool } = await import("../mediafiles/file-pass-pool.js");
+
+    const prevSource = (await import("../config/config.js")).getConfigSection("catalog").source;
+    const prevEnv = process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+    const actualNow = Date.now;
+    delete process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+    updateConfig("catalog", { source: "musicbrainz" });
+    resetSqliteWriteGateContentionForTests();
+    resetMediaIoTelemetryForTests();
+
+    try {
+        // Pure helper assertions.
+        assert.equal(shouldDeferConcurrentRefreshArtist({
+            candidateName: queueModule.CommandNames.RefreshArtist,
+            activeRefreshArtistCount: 0,
+            dbWritePressure: true,
+        }), false, "first RefreshArtist must still run under DB pressure");
+        assert.equal(shouldDeferConcurrentRefreshArtist({
+            candidateName: queueModule.CommandNames.RefreshArtist,
+            activeRefreshArtistCount: 1,
+            dbWritePressure: true,
+        }), true, "2nd RefreshArtist must defer when SQLite write pressure is true");
+        assert.equal(shouldDeferConcurrentRefreshArtist({
+            candidateName: queueModule.CommandNames.RefreshArtist,
+            activeRefreshArtistCount: 1,
+            dbWritePressure: false,
+        }), false, "2nd RefreshArtist is allowed when DB is healthy");
+
+        // Start 1 RefreshArtist in DB.
+        const firstId = queueNamedCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-1", artistName: "Artist 1" },
+            "artist-1",
+        );
+        claim(firstId, "refresh-owner-1", new Date(), 60_000);
+
+        // Split-tier scenario: fast DB (!sqliteWritePressure()) + slow media (> 1000ms permit hold).
+        let now = Date.now();
+        Date.now = () => now;
+        await withAlbumFolder("/library/split-tier-slow-hdd", { role: "other", commandId: 99 }, () =>
+            withHddIoPermit({ role: "other", commandId: 99 }, async () => {
+                now += 1_200;
+            }),
+        );
+        Date.now = actualNow;
+
+        assert.equal(sqliteWritePressure(), false, "slow media must not create DB write pressure");
+        assert.equal(
+            CommandManager.canStartCommand(
+                queueModule.CommandNames.RefreshArtist,
+                { artistId: "artist-2" },
+                "artist-2",
+            ).canStart,
+            true,
+            "split-tier fast DB + slow media must still allow a 2nd concurrent RefreshArtist",
+        );
+
+        let peakWorkers = 0;
+        let runningWorkers = 0;
+        await runAdaptivePool(
+            [1, 2, 3, 4, 5, 6],
+            { maxConcurrency: 4 },
+            async () => {
+                runningWorkers += 1;
+                peakWorkers = Math.max(peakWorkers, runningWorkers);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                runningWorkers -= 1;
+            },
+        );
+        assert.equal(peakWorkers, 1, "split-tier slow media must hold adaptive file pass at 1 worker");
+
+        // Slow-DB scenario: simulate a >= 250ms SQLite write hold ending right now -> sqliteWritePressure() becomes true.
+        now = actualNow() - 300;
+        Date.now = () => now;
+        withSqliteWriteMutexSync(() => {
+            now += 300;
+        }, "test:slow-db-refresh");
+        Date.now = actualNow;
+
+        assert.equal(sqliteWritePressure(), true, "300ms SQLite hold must set sqliteWritePressure()");
+        const secondDecision = CommandManager.canStartCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-2" },
+            "artist-2",
+        );
+        assert.equal(
+            secondDecision.canStart,
+            false,
+            "slow DB (sqliteWritePressure() === true) must defer a 2nd concurrent RefreshArtist",
+        );
+
+        // With 0 active RefreshArtist runs, even a slow DB still lets the 1st RefreshArtist start.
+        dbModule.db.prepare("DELETE FROM commands WHERE id = ?").run(firstId);
+        now = actualNow() - 300;
+        Date.now = () => now;
+        withSqliteWriteMutexSync(() => {
+            now += 300;
+        }, "test:slow-db-refresh-first-allowed");
+        Date.now = actualNow;
+        assert.equal(sqliteWritePressure(), true, "pressure must remain active after deleting prior command");
+        assert.equal(
+            CommandManager.canStartCommand(
+                queueModule.CommandNames.RefreshArtist,
+                { artistId: "artist-2" },
+                "artist-2",
+            ).canStart,
+            true,
+            "slow DB must still allow the 1st RefreshArtist to run",
+        );
+
+        // Verify CommandExecutor.loop() itself defers the 2nd queued RefreshArtist when sqliteWritePressure() is true.
+        const { CommandExecutor } = await import("./command-executor.js");
+        const executorAny = CommandExecutor as any;
+        const firstQueued = queueNamedCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-loop-1", artistName: "Loop 1" },
+            "artist-loop-1",
+        );
+        const secondQueued = queueNamedCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-loop-2", artistName: "Loop 2" },
+            "artist-loop-2",
+        );
+        now = actualNow() - 300;
+        Date.now = () => now;
+        withSqliteWriteMutexSync(() => {
+            now += 300;
+        }, "test:slow-db-executor-loop");
+        Date.now = actualNow;
+        assert.equal(sqliteWritePressure(), true);
+
+        const startedInLoop: number[] = [];
+        const origIsActive = poolModule.CommandWorkerPool.isActive;
+        const origGetSnapshot = poolModule.CommandWorkerPool.getSnapshot;
+        const origRecover = executorAny.maybeRecoverStaleJobs;
+        const origStartJob = executorAny.startJob;
+        const origSleep = executorAny.sleep;
+        try {
+            poolModule.CommandWorkerPool.isActive = () => true;
+            poolModule.CommandWorkerPool.getSnapshot = () => ({
+                workers: [{ workerIndex: 0, busy: false }, { workerIndex: 1, busy: false }],
+                queued: 0,
+            }) as any;
+            executorAny.maybeRecoverStaleJobs = async () => {};
+            executorAny.startJob = async (job: { id: number }) => { startedInLoop.push(job.id); };
+            executorAny.sleep = async () => { executorAny.isRunning = false; };
+            executorAny.isRunning = true;
+            await executorAny.loop();
+        } finally {
+            executorAny.isRunning = false;
+            poolModule.CommandWorkerPool.isActive = origIsActive;
+            poolModule.CommandWorkerPool.getSnapshot = origGetSnapshot;
+            executorAny.maybeRecoverStaleJobs = origRecover;
+            executorAny.startJob = origStartJob;
+            executorAny.sleep = origSleep;
+        }
+        assert.deepEqual(
+            startedInLoop,
+            [firstQueued],
+            `CommandExecutor.loop() must start only the 1st RefreshArtist under DB pressure (not ${secondQueued})`,
+        );
+    } finally {
+        Date.now = actualNow;
+        resetSqliteWriteGateContentionForTests();
+        resetMediaIoTelemetryForTests();
+        if (prevEnv === undefined) delete process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+        else process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY = prevEnv;
+        updateConfig("catalog", { source: prevSource });
+    }
+});

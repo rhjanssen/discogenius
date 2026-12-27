@@ -17,6 +17,7 @@ const {
   getCommandDefinition,
   getCommandTypesForQueueCategory,
   PENDING_ACTIVITY_COMMAND_NAMES,
+  resolveEffectiveRefreshArtistMaxConcurrent,
   resolveRefreshArtistMaxConcurrent,
 } = await import("./command-registry.js");
 const { listSystemTasks } = await import("./system-task-service.js");
@@ -112,4 +113,22 @@ test("RefreshArtist concurrency stays conservative for Servarr and exposes a bou
 
   delete process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
   updateConfig("catalog", { source: "servarr" });
+});
+
+test("resolveEffectiveRefreshArtistMaxConcurrent serializes RefreshArtist to 1 under SQLite write pressure", () => {
+  const prevEnv = process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+  try {
+    delete process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+    updateConfig("catalog", { source: "musicbrainz" });
+    assert.equal(resolveEffectiveRefreshArtistMaxConcurrent({ dbWritePressure: false }), 2);
+    assert.equal(resolveEffectiveRefreshArtistMaxConcurrent({ dbWritePressure: true }), 1);
+
+    process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY = "4";
+    assert.equal(resolveEffectiveRefreshArtistMaxConcurrent({ dbWritePressure: false }), 4);
+    assert.equal(resolveEffectiveRefreshArtistMaxConcurrent({ dbWritePressure: true }), 1);
+  } finally {
+    if (prevEnv === undefined) delete process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+    else process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY = prevEnv;
+    updateConfig("catalog", { source: "servarr" });
+  }
 });

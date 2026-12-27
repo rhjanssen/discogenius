@@ -859,8 +859,15 @@ test("explicit artwork preference job replaces existing full-resolution sidecar 
         assert.deepEqual(fs.readFileSync(cover),selected,"selected source must replace an existing cover, not only fill missing files");
         assert.deepEqual(dbModule.db.prepare("SELECT id FROM MetadataFiles WHERE file_path=?").get(cover),owner);
         const { parseFile } = await import("music-metadata");
+        const { prepareEmbeddedAudioCover } = await import("./audioUtils.js");
         const metadata = await parseFile(track.file_path);
-        assert.deepEqual(Buffer.from(metadata.common.picture?.[0]?.data ?? []),selected,"embedded artwork must follow the full-resolution sidecar");
+        const tempDirs: string[] = [];
+        try {
+            const expectedEmbedded = fs.readFileSync(await prepareEmbeddedAudioCover(track.file_path, cover, tempDirs));
+            assert.deepEqual(Buffer.from(metadata.common.picture?.[0]?.data ?? []),expectedEmbedded,"embedded artwork must match the deterministic derivative of the full-resolution sidecar");
+        } finally {
+            for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+        }
         assert.equal(pcm(),before,"artwork replacement must preserve decoded audio");
         const image = jpeg.decode(fs.readFileSync(cover));
         assert.equal(image.width,800); assert.equal(image.height,600);

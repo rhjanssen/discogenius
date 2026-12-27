@@ -1,50 +1,33 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
+import { mediaIoLatencyEwmaMs, mediaIoWaiters } from "../commands/disk-admission.js";
 import { getConfigSection } from "../config/config.js";
 
 /**
  * Library file passes (ALAC to FLAC, FLAC level-8 recompress, ReplayGain) run
- * several jobs at once, at low CPU and disk priority.
+ * at low CPU and disk priority, using an AIMD adaptive worker pool driven by
+ * runtime media-tier and SQLite-tier telemetry rather than OS disk-type probes.
  */
 
-/** A rotational disk serves more than a few interleaved readers badly. */
-const ROTATIONAL_WORKER_CAP = 1;
-
-export function automaticWorkerCount(threads: number, rotational: boolean): number {
-  const half = Math.max(1, Math.floor(threads / 2));
-  return rotational ? Math.min(half, ROTATIONAL_WORKER_CAP) : half;
-}
+export const MAX_AUTO_FILE_PASS_WORKERS = 6;
+export const ADAPTIVE_POOL_FAST_MS = 200;
+export const ADAPTIVE_POOL_SLOW_MS = 1_000;
+export const ADAPTIVE_POOL_FAST_STREAK = 3;
 
 /**
- * True unless the block device behind `dir` says it is not rotational. ZFS,
- * mergerfs, NFS and overlay mounts have no such device, so they count as
- * rotational: the safe answer for a library on spinning disks.
+ * Upper bound for library file-pass workers: explicit `quality.file_pass_workers`
+ * when `>= 1` (clamped to available CPUs), else `Math.max(1, Math.min(6, Math.floor(cpus / 2)))`.
  */
-export function isRotationalPath(dir: string): boolean {
-  try {
-    const dev = fs.statSync(dir).dev;
-    const major = Math.floor(dev / 256) & 0xfff;
-    const minor = (dev & 0xff) | ((Math.floor(dev / 4096) & 0xfff00));
-    let device = fs.realpathSync(`/sys/dev/block/${major}:${minor}`);
-    for (let depth = 0; depth < 2; depth += 1) {
-      const flag = path.join(device, "queue", "rotational");
-      if (fs.existsSync(flag)) return fs.readFileSync(flag, "utf8").trim() !== "0";
-      device = path.dirname(device);
-    }
-  } catch {
-    // No sysfs entry: treated as rotational.
-  }
-  return true;
-}
-
-/** Setting `quality.file_pass_workers`, or half the threads (at most 1 when a library root is rotational). */
-export function filePassWorkerCount(libraryRoots: readonly string[]): number {
-  const threads = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+export function maxFilePassWorkers(cpus?: number): number {
+  const threads = Math.max(
+    1,
+    Math.floor(cpus ?? (typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length)),
+  );
   const configured = getConfigSection("quality").file_pass_workers ?? 0;
-  if (configured >= 1) return Math.min(Math.floor(configured), Math.max(1, threads));
-  const rotational = libraryRoots.length === 0 || libraryRoots.some((root) => isRotationalPath(root));
-  return automaticWorkerCount(threads, rotational);
+  if (configured >= 1) return Math.min(Math.floor(configured), threads);
+  return Math.max(1, Math.min(MAX_AUTO_FILE_PASS_WORKERS, Math.floor(threads / 2)));
 }
 
 /**
@@ -72,33 +55,176 @@ export function assertUnchanged(file: string, stamp: SourceStamp): void {
   }
 }
 
-/**
- * Pull items from `source` and run up to `concurrency` of them at once. The
- * first error stops new items from starting; running ones finish, then it is
- * rethrown. A worker that wants to skip a failed item catches it itself.
- */
-export async function runPool<T>(
+export interface AdaptivePoolOptions {
+  /** Upper bound on concurrent workers (`>= 1`). */
+  maxConcurrency: number;
+  /** Starting concurrency (defaults to `1`, cold-safe on slow HDD/NAS). */
+  initialConcurrency?: number;
+  /** Media-tier hold latency in ms (defaults to `mediaIoLatencyEwmaMs`). */
+  sampleMediaLatencyMs?: () => number;
+  /** Current media-tier permit waiters (defaults to `mediaIoWaiters`). */
+  sampleMediaWaiters?: () => number;
+  /** True when SQLite writer tier is under pressure (defaults to `sqliteWritePressure`). */
+  isDbContended?: () => boolean;
+  /** True when a foreground import is active or pending handoff. */
+  isImportActive?: () => boolean;
+  /** Called whenever AIMD adjusts target concurrency. */
+  onConcurrencyChange?: (concurrency: number) => void;
+}
+
+async function runManagedPool<T>(
   source: AsyncIterable<T> | Iterable<T>,
-  concurrency: number,
+  config: {
+    adaptive: boolean;
+    maxConcurrency: number;
+    initialConcurrency: number;
+    sampleMediaLatencyMs: () => number;
+    sampleMediaWaiters: () => number;
+    isDbContended: () => boolean;
+    isImportActive: () => boolean;
+    onConcurrencyChange?: (concurrency: number) => void;
+  },
   worker: (item: T) => Promise<void>,
 ): Promise<void> {
   const iterator = Symbol.asyncIterator in source
     ? (source as AsyncIterable<T>)[Symbol.asyncIterator]()
     : (source as Iterable<T>)[Symbol.iterator]();
+
+  const maxConcurrency = Math.max(1, Math.floor(config.maxConcurrency));
+  let target = Math.min(maxConcurrency, Math.max(1, Math.floor(config.initialConcurrency)));
+  let fastStreak = 0;
+  let activeLanes = 0;
+  let exhausted = false;
   let failure: { error: unknown } | null = null;
-  const lane = async () => {
-    while (!failure) {
-      const next = await iterator.next();
-      if (next.done || failure) return;
-      try {
-        await worker(next.value);
-      } catch (error) {
-        failure ??= { error };
+  const lanes = new Set<Promise<void>>();
+
+  const onItemCompleted = () => {
+    const latencyMs = config.sampleMediaLatencyMs();
+    const waiters = config.sampleMediaWaiters();
+    const dbContended = config.isDbContended();
+    const importActive = config.isImportActive();
+
+    if (latencyMs > ADAPTIVE_POOL_SLOW_MS || waiters > 0 || dbContended || importActive) {
+      fastStreak = 0;
+      const decreased = Math.max(1, Math.floor(target / 2));
+      if (decreased !== target) {
+        target = decreased;
+        config.onConcurrencyChange?.(target);
       }
+      return;
+    }
+
+    if (latencyMs < ADAPTIVE_POOL_FAST_MS) {
+      fastStreak += 1;
+      if (fastStreak >= ADAPTIVE_POOL_FAST_STREAK) {
+        fastStreak = 0;
+        if (target < maxConcurrency) {
+          target += 1;
+          config.onConcurrencyChange?.(target);
+        }
+      }
+      return;
+    }
+
+    fastStreak = 0;
+  };
+
+  const spawnLanes = () => {
+    while (!failure && !exhausted && activeLanes < target) {
+      activeLanes += 1;
+      const lanePromise = runLane();
+      lanes.add(lanePromise);
+      void lanePromise.finally(() => {
+        lanes.delete(lanePromise);
+      });
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.floor(concurrency)) }, lane));
+
+  const runLane = async () => {
+    try {
+      while (!failure && !exhausted) {
+        if (activeLanes > target) return;
+        const next = await iterator.next();
+        if (next.done) {
+          exhausted = true;
+          return;
+        }
+        if (failure) return;
+        try {
+          await worker(next.value);
+        } catch (error) {
+          failure ??= { error };
+          return;
+        }
+        if (config.adaptive && !failure) {
+          onItemCompleted();
+          spawnLanes();
+        }
+      }
+    } finally {
+      activeLanes -= 1;
+    }
+  };
+
+  spawnLanes();
+  while (lanes.size > 0) {
+    await Promise.all([...lanes]);
+  }
   if (failure) throw (failure as { error: unknown }).error;
+}
+
+/**
+ * Pull items from `source` and run up to `concurrency` of them at once. The
+ * first error stops new items from starting; running ones finish, then it is
+ * rethrown. A worker that wants to skip a failed item catches it itself.
+ */
+export function runPool<T>(
+  source: AsyncIterable<T> | Iterable<T>,
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  const cap = Math.max(1, Math.floor(concurrency));
+  return runManagedPool(
+    source,
+    {
+      adaptive: false,
+      maxConcurrency: cap,
+      initialConcurrency: cap,
+      sampleMediaLatencyMs: () => 0,
+      sampleMediaWaiters: () => 0,
+      isDbContended: () => false,
+      isImportActive: () => false,
+    },
+    worker,
+  );
+}
+
+/**
+ * AIMD adaptive worker pool: starts at `1` (cold-safe on HDD/NAS), adds `+1`
+ * after 3 consecutive fast completions (`< 200ms`, 0 media waiters, no SQLite
+ * write pressure, no active/pending import), and halves immediately
+ * (`max(1, floor(c / 2))`) on slow media (`> 1000ms`), media waiters, SQLite
+ * write pressure, or foreground import activity.
+ */
+export function runAdaptivePool<T>(
+  source: AsyncIterable<T> | Iterable<T>,
+  options: AdaptivePoolOptions,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  return runManagedPool(
+    source,
+    {
+      adaptive: true,
+      maxConcurrency: options.maxConcurrency,
+      initialConcurrency: options.initialConcurrency ?? 1,
+      sampleMediaLatencyMs: options.sampleMediaLatencyMs ?? mediaIoLatencyEwmaMs,
+      sampleMediaWaiters: options.sampleMediaWaiters ?? mediaIoWaiters,
+      isDbContended: options.isDbContended ?? (() => sqliteWritePressure()),
+      isImportActive: options.isImportActive ?? (() => false),
+      onConcurrencyChange: options.onConcurrencyChange,
+    },
+    worker,
+  );
 }
 
 /** Throughput line for a pass: `files/hour`, items left and an ETA. */

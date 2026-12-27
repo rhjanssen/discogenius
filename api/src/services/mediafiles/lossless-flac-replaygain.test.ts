@@ -717,7 +717,7 @@ test("pending lossless files reach the pool one whole album at a time", () => {
   }
 });
 
-test("the worker pool never runs more jobs than its cap and sizes itself from threads and disk type", async () => {
+test("the worker pool never runs more jobs than its cap and sizes its upper bound from CPUs or manual override", async () => {
   let running = 0;
   let peak = 0;
   const done: number[] = [];
@@ -730,13 +730,14 @@ test("the worker pool never runs more jobs than its cap and sizes itself from th
   });
   assert.equal(peak, 3);
   assert.equal(done.length, 12);
-  assert.equal(pool.automaticWorkerCount(16, false), 8);
-  assert.equal(pool.automaticWorkerCount(16, true), 1, "a rotational library is capped at 1 worker");
-  assert.equal(pool.automaticWorkerCount(1, true), 1);
   const previousWorkers = config.getConfigSection("quality").file_pass_workers;
   try {
+    config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: 0 });
+    assert.equal(pool.maxFilePassWorkers(16), 6, "auto cap is min(6, floor(cpus / 2))");
+    assert.equal(pool.maxFilePassWorkers(8), 4);
+    assert.equal(pool.maxFilePassWorkers(1), 1);
     config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: 3 });
-    assert.equal(pool.filePassWorkerCount([tempDir]), Math.min(3, Math.max(1, os.cpus().length)), "manual override still applies");
+    assert.equal(pool.maxFilePassWorkers(), Math.min(3, Math.max(1, os.cpus().length)), "manual override still applies");
   } finally {
     config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: previousWorkers });
   }

@@ -89,7 +89,17 @@ const IO_QUEUE_START = IO_TICKET + 1;
 const FMJ_OWNER_SLOTS = 32;
 const FMJ_ID_BYTES = 48;
 const FMJ_OWNER_START = IO_QUEUE_START + IO_QUEUE_CAPACITY * IO_QUEUE_STRIDE;
-const INT_COUNT = FMJ_OWNER_START + FMJ_OWNER_SLOTS;
+// Media-tier adaptive telemetry appended after FMJ slots so HEADER (13) and
+// lane offsets remain unchanged.
+const IO_MANUAL_OVERRIDE = FMJ_OWNER_START + FMJ_OWNER_SLOTS;
+const IO_ADAPTIVE_LIMIT = IO_MANUAL_OVERRIDE + 1;
+const MEDIA_HOLD_EWMA_MS = IO_ADAPTIVE_LIMIT + 1;
+const MEDIA_HOLD_SAMPLES = MEDIA_HOLD_EWMA_MS + 1;
+const INT_COUNT = MEDIA_HOLD_SAMPLES + 1;
+
+export const MEDIA_IO_FAST_EWMA_MS = 150;
+export const MEDIA_IO_SLOW_OP_MS = 750;
+export const MEDIA_IO_ADAPTIVE_MAX = 4;
 
 const PATH_REGION = INT_COUNT * 4;
 const REASON_REGION = PATH_REGION + LANES * PATH_BYTES;
@@ -255,11 +265,11 @@ function runHold<T>(fn: () => T, release: () => void): T {
 }
 let ownerToken = 0;
 
-function configuredLimit(): number {
+function explicitEnvLimit(): number | null {
   const raw = process.env.DISCOGENIUS_HDD_IO_LIMIT;
-  if (raw == null || raw.trim() === "") return 1;
+  if (raw == null || raw.trim() === "") return null;
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed)) return 1;
+  if (!Number.isInteger(parsed)) return null;
   return Math.min(MAX_IO, Math.max(1, parsed));
 }
 
@@ -288,7 +298,11 @@ function ints(): Int32Array {
   // Publish the limit and the token seed before INIT so a later reader cannot
   // observe a zero token allocator. Main-thread JavaScript does not interleave
   // this sequence with itself; workers only attach after workerData() returns.
-  Atomics.store(view, IO_LIMIT, configuredLimit());
+  Atomics.store(view, IO_LIMIT, explicitEnvLimit() ?? 1);
+  Atomics.store(view, IO_MANUAL_OVERRIDE, 0);
+  Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+  Atomics.store(view, MEDIA_HOLD_EWMA_MS, 0);
+  Atomics.store(view, MEDIA_HOLD_SAMPLES, 0);
   Atomics.store(view, TOKEN, 1);
   Atomics.store(view, INIT, 1);
   return view;
@@ -330,12 +344,87 @@ export function diskAdmissionWorkerData(): Record<string, SharedArrayBuffer | nu
   };
 }
 
+/** Atomic EWMA of `withHddIoPermit` hold latency in integer milliseconds. */
+export function mediaIoLatencyEwmaMs(): number {
+  return Math.max(0, Atomics.load(ints(), MEDIA_HOLD_EWMA_MS));
+}
+
+/** Current count of callers waiting for an HDD I/O permit. */
+export function mediaIoWaiters(): number {
+  return Math.max(0, Atomics.load(ints(), IO_WAITERS));
+}
+
+/**
+ * Effective concurrent HDD I/O permit limit:
+ * - Honors explicit `configureHddIoLimit(n)` or `DISCOGENIUS_HDD_IO_LIMIT` as a fixed cap.
+ * - Otherwise scales adaptively between `1` and `min(4, maxCap)` based on
+ *   `mediaHoldEwmaMs` and `IO_WAITERS`, dropping back to `1` immediately on
+ *   any slow op (`> 750 ms`) or active waiter.
+ */
+export function effectiveIoLimit(maxCap = MEDIA_IO_ADAPTIVE_MAX): number {
+  const view = ints();
+  const manual = Atomics.load(view, IO_MANUAL_OVERRIDE);
+  if (manual > 0) return manual;
+  const envLimit = explicitEnvLimit();
+  if (envLimit !== null) return envLimit;
+  if (Atomics.load(view, IO_WAITERS) > 0) return 1;
+  const adaptive = Math.max(1, Atomics.load(view, IO_ADAPTIVE_LIMIT));
+  const cap = Math.min(MEDIA_IO_ADAPTIVE_MAX, Math.max(1, Math.floor(maxCap)));
+  return Math.min(adaptive, cap);
+}
+
 export function hddIoLimit(): number {
-  return Atomics.load(ints(), IO_LIMIT);
+  return effectiveIoLimit();
+}
+
+function syncPublishedIoLimit(view: Int32Array): void {
+  Atomics.store(view, IO_LIMIT, effectiveIoLimit());
+}
+
+function recordMediaIoHold(holdMs: number): void {
+  const view = ints();
+  const ms = Math.max(0, Math.min(0x7fffffff, Math.round(holdMs)));
+  let nextEwma = ms;
+  const previousSamples = Atomics.add(view, MEDIA_HOLD_SAMPLES, 1);
+  if (previousSamples === 0) {
+    Atomics.store(view, MEDIA_HOLD_EWMA_MS, ms);
+  } else {
+    while (true) {
+      const prev = Atomics.load(view, MEDIA_HOLD_EWMA_MS);
+      // Directional rounding prevents integer EWMA from stalling 1ms away from target.
+      nextEwma = ms < prev
+        ? Math.floor((prev * 3 + ms) / 4)
+        : ms > prev
+          ? Math.ceil((prev * 3 + ms) / 4)
+          : prev;
+      if (Atomics.compareExchange(view, MEDIA_HOLD_EWMA_MS, prev, nextEwma) === prev) break;
+    }
+  }
+
+  if (ms > MEDIA_IO_SLOW_OP_MS || Atomics.load(view, IO_WAITERS) > 0) {
+    Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+  } else if (nextEwma < MEDIA_IO_FAST_EWMA_MS && Atomics.load(view, IO_WAITERS) === 0) {
+    while (true) {
+      const current = Math.max(1, Atomics.load(view, IO_ADAPTIVE_LIMIT));
+      if (current >= MEDIA_IO_ADAPTIVE_MAX) break;
+      if (Atomics.compareExchange(view, IO_ADAPTIVE_LIMIT, current, current + 1) === current) break;
+    }
+  }
+  syncPublishedIoLimit(view);
+}
+
+/** Test hook to reset adaptive media telemetry and clear any manual limit override. */
+export function resetMediaIoTelemetryForTests(): void {
+  const view = ints();
+  Atomics.store(view, IO_MANUAL_OVERRIDE, 0);
+  Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+  Atomics.store(view, MEDIA_HOLD_EWMA_MS, 0);
+  Atomics.store(view, MEDIA_HOLD_SAMPLES, 0);
+  syncPublishedIoLimit(view);
 }
 
 /** Test and operator hook. Refuses while any permit is outstanding. */
-export function configureHddIoLimit(limit: number): void {
+export function configureHddIoLimit(limit: number | null): void {
   const view = ints();
   if (Atomics.load(view, IO_IN_USE) !== 0) {
     throw new Error("cannot change the HDD I/O limit while permits are held");
@@ -345,7 +434,13 @@ export function configureHddIoLimit(limit: number): void {
       throw new Error("cannot change the HDD I/O limit while permits are held");
     }
   }
+  if (limit === null) {
+    Atomics.store(view, IO_MANUAL_OVERRIDE, 0);
+    syncPublishedIoLimit(view);
+    return;
+  }
   const clamped = Math.min(MAX_IO, Math.max(1, Math.floor(limit)));
+  Atomics.store(view, IO_MANUAL_OVERRIDE, clamped);
   Atomics.store(view, IO_LIMIT, clamped);
 }
 
@@ -459,7 +554,7 @@ function folderWaitReason(lane: number, meta: DiskAdmissionMeta): string {
 
 function ioWaitReason(): string {
   const view = ints();
-  return `HDD I/O permit (${Atomics.load(view, IO_IN_USE)}/${Atomics.load(view, IO_LIMIT)} in use)`;
+  return `HDD I/O permit (${Atomics.load(view, IO_IN_USE)}/${effectiveIoLimit()} in use)`;
 }
 
 function beginWait(draft: WaitDraft): number {
@@ -675,14 +770,14 @@ function ticketsAhead(view: Int32Array, request: IoRequest): number | null {
 function tryTakePermit(view: Int32Array, token: number, request: IoRequest): number {
   const ahead = ticketsAhead(view, request);
   if (ahead == null) return -1;
-  const limit = Atomics.load(view, IO_LIMIT);
+  const limit = effectiveIoLimit();
   const inUse = Atomics.load(view, IO_IN_USE);
   if (ahead >= limit - inUse) return -1;
   for (let slot = 0; slot < limit; slot += 1) {
     if (Atomics.compareExchange(view, IO_OWNER_START + slot, 0, token) !== 0) continue;
     Atomics.add(view, IO_IN_USE, 1);
     const stillAhead = ticketsAhead(view, request);
-    const freeBeforeUs = Atomics.load(view, IO_LIMIT) - (Atomics.load(view, IO_IN_USE) - 1);
+    const freeBeforeUs = effectiveIoLimit() - (Atomics.load(view, IO_IN_USE) - 1);
     if (stillAhead != null && stillAhead < freeBeforeUs) {
       clearIoRequest(view, request);
       return slot;
@@ -718,6 +813,8 @@ async function acquirePermit(meta: DiskAdmissionMeta, folder: string): Promise<n
       if (slot >= 0) return slot;
       if (!waiting) {
         Atomics.add(view, IO_WAITERS, 1);
+        Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+        syncPublishedIoLimit(view);
         waiting = true;
       }
       const observed = Atomics.load(view, IO_IN_USE);
@@ -762,13 +859,16 @@ export async function withHddIoPermit<T>(meta: DiskAdmissionMeta, fn: () => Prom
   // write gate while the permit is still held.
   if (ctx.permitDepth > 0) return fn();
   const slot = await acquirePermit(meta, ctx.folders.join(", "));
+  const startedAt = Date.now();
   const holding: AdmissionContext = {
     lanes: ctx.lanes, folders: ctx.folders, permitDepth: 1, released: false, parent: ctx,
   };
   try {
     return await admissionContext.run(holding, fn);
   } finally {
+    const holdMs = Math.max(0, Date.now() - startedAt);
     holding.released = true;
+    recordMediaIoHold(holdMs);
     releasePermitSlot(slot);
   }
 }
@@ -804,7 +904,7 @@ export function diskAdmissionSnapshot(): DiskAdmissionSnapshot {
     });
   }
   return {
-    ioLimit: Atomics.load(view, IO_LIMIT),
+    ioLimit: effectiveIoLimit(),
     ioInUse: Atomics.load(view, IO_IN_USE),
     ioWaiters: Atomics.load(view, IO_WAITERS),
     holders,

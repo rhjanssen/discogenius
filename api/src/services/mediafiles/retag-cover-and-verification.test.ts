@@ -313,3 +313,148 @@ test("a read-only album directory reports the permission cause", { skip: !ffmpeg
     fs.chmodSync(albumDir, 0o755);
   }
 });
+
+test("RetagFiles shrinks oversized embedded covers in one pass, skips pass 2, and prepares the cover once per album", { skip: !ffmpeg }, async (t) => {
+  const albumGroup = "rg-wave15-cover-shrink";
+  const albumRelease = "rel-wave15-cover-shrink";
+  const albumArtist = "artist-wave15-cover";
+  const tracks = Array.from({ length: 5 }, (_, index) => ({
+    trackMbid: `track-w15-${index + 1}`,
+    recordingMbid: `rec-w15-${index + 1}`,
+    title: `Song ${index + 1}`,
+    position: index + 1,
+  }));
+  seedCanonicalAlbum(dbModule.db, {
+    artistMbid: albumArtist,
+    artistName: "Wave15 Artist",
+    releaseGroupMbid: albumGroup,
+    releaseMbid: albumRelease,
+    title: "Oversized Cover Album",
+    tracks,
+  });
+
+  const previousMetadata = configModule.getConfigSection("metadata");
+  const previousQuality = configModule.getConfigSection("quality");
+  const ownerId = (dbModule.db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get(albumArtist) as { id: number }).id;
+  const library = stereoLibrary();
+  const albumDir = path.join(musicRoot, "Wave15 Artist", "Oversized Cover Album");
+  fs.mkdirSync(albumDir, { recursive: true });
+
+  // Create a 1200x1200 high-detail JPEG > 512 KiB (under 2 MiB) to simulate a legacy oversized archival cover.
+  const coverPath = path.join(albumDir, "cover.jpg");
+  const madeCover = spawnSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "testsrc2=s=1200x1200,noise=alls=35:allf=t",
+    "-frames:v", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj444p", "-q:v", "1",
+    coverPath,
+  ], { windowsHide: true, encoding: "utf8" });
+  assert.equal(madeCover.status, 0, madeCover.stderr);
+  const archivalBytes = fs.readFileSync(coverPath);
+  const archivalHash = sha256(archivalBytes);
+  assert.ok(archivalBytes.length > 512 * 1024 && archivalBytes.length <= 2 * 1024 * 1024);
+
+  const ids: number[] = [];
+  const filePaths: string[] = [];
+  for (const track of tracks) {
+    const filePath = path.join(albumDir, `0${track.position} ${track.title}.flac`);
+    writeFlac(filePath);
+    filePaths.push(filePath);
+    const id = (dbModule.db.prepare(`
+      INSERT INTO TrackFiles (
+        artist_metadata_id, library_id, track_id, recording_id,
+        canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid,
+        canonical_track_mbid, canonical_recording_mbid,
+        file_path, relative_path, library_root, filename, extension, file_type, library_slot, quality
+      ) VALUES (
+        ?, ?, (SELECT id FROM Tracks WHERE mbid = ?), (SELECT id FROM Recordings WHERE mbid = ?),
+        ?, ?, ?,
+        ?, ?,
+        ?, ?, ?, ?, 'flac', 'track', 'stereo', 'LOSSLESS'
+      ) RETURNING id
+    `).get(
+      ownerId, library.id, track.trackMbid, track.recordingMbid,
+      albumArtist, albumGroup, albumRelease,
+      track.trackMbid, track.recordingMbid,
+      filePath, path.relative(library.root_path, filePath), library.root_path, path.basename(filePath),
+    ) as { id: number }).id;
+    ids.push(id);
+  }
+
+  // Embed the oversized raw JPEG directly into every track and stamp a legacy pre-coverProfile fingerprint.
+  const { replaceMediaCoverWithTagLib } = await import("./media-tag-io.js");
+  for (const [idx, filePath] of filePaths.entries()) {
+    const replaced = await replaceMediaCoverWithTagLib(filePath, coverPath);
+    assert.equal(replaced.success, true, replaced.error);
+    const stat = fs.statSync(filePath);
+    dbModule.db.prepare(`
+      UPDATE TrackFiles
+      SET file_size = ?, modified_at = ?, managed_tag_fingerprint = ?
+      WHERE id = ?
+    `).run(stat.size, stat.mtime.toISOString(), "retag:v1:legacy-no-cover-profile", ids[idx]);
+  }
+
+  const createdTempDirs: string[] = [];
+  const realMkdtempSync = fs.mkdtempSync.bind(fs);
+  t.mock.method(fs, "mkdtempSync", (prefix: string, options?: fs.EncodingOption) => {
+    const dir = realMkdtempSync(prefix, options);
+    if (String(prefix).includes("discogenius-embedded-cover-")) createdTempDirs.push(dir);
+    return dir;
+  });
+
+  try {
+    configModule.updateConfig("metadata", {
+      ...previousMetadata,
+      write_audio_tags_policy: "all_files",
+      scrub_audio_tags: false,
+      album_cover_resolution: 1200,
+      save_lyrics: false,
+    });
+    configModule.updateConfig("quality", {
+      ...previousQuality,
+      embed_cover: true,
+      embed_lyrics: false,
+    });
+
+    // Legacy fingerprint must be invalidated so all 5 tracks are returned as work.
+    assert.equal(tags.AudioTagService.unchangedManagedFiles(ids).size, 0);
+    assert.equal(tags.AudioTagService.getRetagWorkIds({ albumId: albumGroup }).length, 5);
+
+    // Pass 1: prepares/encodes the cover once for the entire 5-track album and shrinks every track.
+    const pass1 = await tags.AudioTagService.apply(ids);
+    assert.equal(pass1.retagged, 5, JSON.stringify(pass1));
+    assert.equal(pass1.errors.length, 0, JSON.stringify(pass1.errors));
+    assert.equal(createdTempDirs.length, 1, `expected 1 ffmpeg cover encode for 5-track album, got ${createdTempDirs.length}`);
+    for (const tempDirPath of createdTempDirs) {
+      assert.equal(fs.existsSync(tempDirPath), false, `temp cover dir must be cleaned up: ${tempDirPath}`);
+    }
+
+    // Verify archival sidecar stayed untouched and embedded covers shrunk substantially.
+    assert.equal(sha256(fs.readFileSync(coverPath)), archivalHash);
+    for (const filePath of filePaths) {
+      const compared = await dimensions.compareEmbeddedAudioCover(filePath, coverPath);
+      assert.equal(compared.matches, true);
+      assert.ok(compared.current && compared.current.bytes < archivalBytes.length * 0.5,
+        `expected embedded cover shrink on ${filePath}: ${compared.current?.bytes} vs ${archivalBytes.length}`);
+    }
+
+    // Pass 2: 100% no-op with 0 additional ffmpeg encodes.
+    const encodesAfterPass1 = createdTempDirs.length;
+    assert.equal(tags.AudioTagService.unchangedManagedFiles(ids).size, 5);
+    assert.equal(tags.AudioTagService.getRetagWorkIds({ albumId: albumGroup }).length, 0);
+    const pass2 = await tags.AudioTagService.apply(ids);
+    assert.equal(pass2.retagged, 0);
+    assert.equal(pass2.skipped, 5);
+    assert.equal(createdTempDirs.length, encodesAfterPass1, "pass 2 must not run ffmpeg");
+
+    // Changing album_cover_resolution invalidates retagFingerprint immediately.
+    configModule.updateConfig("metadata", {
+      ...configModule.getConfigSection("metadata"),
+      album_cover_resolution: 600,
+    });
+    assert.equal(tags.AudioTagService.unchangedManagedFiles(ids).size, 0);
+    assert.equal(tags.AudioTagService.getRetagWorkIds({ albumId: albumGroup }).length, 5);
+  } finally {
+    configModule.updateConfig("metadata", previousMetadata);
+    configModule.updateConfig("quality", previousQuality);
+  }
+});

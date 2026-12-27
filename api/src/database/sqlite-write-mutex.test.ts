@@ -29,6 +29,7 @@ import {
   setSqliteWriteHoldBudgetTestModeForTests,
   sqliteWriteMutexDiagnostics,
   sqliteWriteMutexWorkerData,
+  sqliteWritePressure,
   withSqliteWriteMutexAsync,
   withSqliteWriteMutexSync,
 } from "./sqlite-write-mutex.js";
@@ -631,5 +632,64 @@ test("dynamic entity-id write-lock labels fold into bounded SAB buckets without 
     resetSqliteWriteMutexStatsForTests();
     Date.now = actualNow;
     console.warn = actualWarn;
+  }
+});
+
+test("sqliteWritePressure reports queued writers, slow waits (>=100ms), slow active/recent holds (>=250ms), and stays false for brief uncontended writes", async () => {
+  const actualNow = Date.now;
+  let now = 1_960_000_000_000;
+  Date.now = () => now;
+  resetSqliteWriteGateContentionForTests();
+  resetSqliteWriteMutexStatsForTests();
+  try {
+    assert.equal(sqliteWritePressure(now), false, "idle mutex has no write pressure");
+
+    // Brief uncontended write (< 250ms, 0 waiters) must NOT report pressure (even while held).
+    withSqliteWriteMutexSync(() => {
+      assert.equal(sqliteWritePressure(now), false, "0ms uncontended write must not report pressure");
+      now += 15;
+      assert.equal(sqliteWritePressure(now), false, "15ms uncontended write must not report pressure");
+    }, "test:fast-write");
+    assert.equal(sqliteWritePressure(now), false, "completed fast write leaves no pressure");
+
+    // Active hold >= 250ms reports pressure while held and during the post-release grace window.
+    withSqliteWriteMutexSync(() => {
+      now += 260;
+      assert.equal(sqliteWritePressure(now), true, "active hold >= 250ms must report pressure");
+    }, "test:slow-hold");
+    assert.equal(sqliteWritePressure(now), true, "recent >= 250ms release must keep pressure active");
+    assert.equal(sqliteWritePressure(now + 20_000), false, "pressure must expire after grace window");
+
+    // A queued writer reports pressure immediately while waiting.
+    resetSqliteWriteGateContentionForTests();
+    let releaseFirst!: () => void;
+    let firstEntered!: () => void;
+    const firstHold = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const entered = new Promise<void>((resolve) => { firstEntered = resolve; });
+    Date.now = actualNow;
+    const first = withSqliteWriteMutexAsync(async () => {
+      firstEntered();
+      await firstHold;
+    }, "test:pressure-holder");
+    await entered;
+    const second = withSqliteWriteMutexAsync(() => undefined, "test:pressure-waiter");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(sqliteWritePressure(), true, "queued writer must report write pressure");
+    releaseFirst();
+    await Promise.all([first, second]);
+
+    // A slow acquire wait (>= 100ms in CURRENT_WAIT_MS_INDEX) reports pressure while held.
+    resetSqliteWriteGateContentionForTests();
+    const view = new Int32Array(getOrCreateSqliteWriteMutexSab());
+    Atomics.store(view, 16, 120); // CURRENT_WAIT_MS_INDEX
+    try {
+      assert.equal(sqliteWritePressure(), true, "current wait >= 100ms must report write pressure");
+    } finally {
+      Atomics.store(view, 16, 0);
+    }
+  } finally {
+    Date.now = actualNow;
+    resetSqliteWriteGateContentionForTests();
+    resetSqliteWriteMutexStatsForTests();
   }
 });
