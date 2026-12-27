@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { toRemoteFolder } from "./folder-mapping.js";
+import { comparablePath, isInside, toLocalFolder, toRemoteFolder } from "./folder-mapping.js";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-media-servers-"));
 const configDir = path.join(tempRoot, "config");
@@ -46,9 +46,11 @@ let plexTracks: object[] = [];
 let failingPlexRequest: string | null = null;
 let jellyfinAlbums: object[] = [];
 let jellyfinAudioItems: object[] = [];
+let failNextJellyfinItemOverviewPost = false;
 const jellyfinUsers: object[] = [{ Id: "jf-admin", Policy: { IsAdministrator: true, IsDisabled: false } }];
 let mockPlexPlaylists: Array<{ ratingKey: string; title: string; summary: string; smart: boolean; items: string[] }> = [];
-let mockJellyfinPlaylists: Array<{ Id: string; Name: string; Overview: string; items: Array<{ Id: string; PlaylistItemId: string }> }> = [];
+let mockJellyfinPlaylists: Array<{ Id: string; Name: string; Overview: string; Genres?: string[]; Tags?: string[]; items: Array<{ Id: string; PlaylistItemId: string }> }> = [];
+let failNextPlexPlaylistMetaPut = false;
 let nextPlaylistId = 900;
 
 function startServer(
@@ -174,6 +176,12 @@ before(async () => {
         return;
       }
       if (req.method === "PUT") {
+        if (failNextPlexPlaylistMetaPut) {
+          failNextPlexPlaylistMetaPut = false;
+          res.writeHead(500);
+          res.end();
+          return;
+        }
         const params = new URL(req.url!, "http://plex").searchParams;
         if (params.has("title")) mockPlexPlaylists[index].title = params.get("title")!;
         if (params.has("summary")) mockPlexPlaylists[index].summary = params.get("summary")!;
@@ -233,8 +241,14 @@ before(async () => {
     }
 
     if (req.url?.startsWith("/Items?Recursive=true&IncludeItemTypes=Audio")) {
+      const params = new URL(req.url, "http://jf").searchParams;
+      const startIndex = Number(params.get("StartIndex") ?? 0);
+      const limit = Number(params.get("Limit") ?? jellyfinAudioItems.length);
+      const page = Number.isFinite(limit) && limit >= 0
+        ? jellyfinAudioItems.slice(startIndex, startIndex + limit)
+        : jellyfinAudioItems.slice(startIndex);
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ Items: jellyfinAudioItems }));
+      res.end(JSON.stringify({ Items: page, TotalRecordCount: jellyfinAudioItems.length }));
       return;
     }
 
@@ -291,15 +305,8 @@ before(async () => {
 
     const jfPlaylistMeta = /^\/Playlists\/([^/?]+)$/.exec(req.url ?? "");
     if (jfPlaylistMeta && req.method === "POST") {
-      const target = mockJellyfinPlaylists.find((p) => p.Id === decodeURIComponent(jfPlaylistMeta[1]));
-      if (!target) {
-        res.writeHead(404);
-        res.end();
-        return;
-      }
-      const payload = JSON.parse(body) as { Name?: string };
-      if (payload.Name) target.Name = payload.Name;
-      res.writeHead(204);
+      // Real Jellyfin rejects POST /Playlists/{id} for API keys (Guid.Empty != OwnerUserId).
+      res.writeHead(403);
       res.end();
       return;
     }
@@ -320,9 +327,17 @@ before(async () => {
         return;
       }
       if (req.method === "POST") {
-        const payload = JSON.parse(body) as { Overview?: string; Name?: string };
+        if (failNextJellyfinItemOverviewPost) {
+          failNextJellyfinItemOverviewPost = false;
+          res.writeHead(500);
+          res.end();
+          return;
+        }
+        const payload = JSON.parse(body) as { Overview?: string; Name?: string; Genres?: string[]; Tags?: string[] };
         if (payload.Overview !== undefined) mockJellyfinPlaylists[index].Overview = payload.Overview;
         if (payload.Name !== undefined) mockJellyfinPlaylists[index].Name = payload.Name;
+        if (payload.Genres !== undefined) mockJellyfinPlaylists[index].Genres = payload.Genres;
+        if (payload.Tags !== undefined) mockJellyfinPlaylists[index].Tags = payload.Tags;
         res.writeHead(204);
         res.end();
         return;
@@ -374,6 +389,8 @@ beforeEach(() => {
   mockPlexPlaylists = [];
   mockJellyfinPlaylists = [];
   failingPlexRequest = null;
+  failNextPlexPlaylistMetaPut = false;
+  failNextJellyfinItemOverviewPost = false;
   for (const table of ["PlaylistTracks", "Playlists", "TrackFiles", "Recordings", "AlbumEditions", "Albums", "ArtistMetadata"]) {
     database.db.prepare(`DELETE FROM ${table}`).run();
   }
@@ -691,7 +708,7 @@ test("only albums that Jellyfin takes for another release are read again", async
   await seedLibrary();
   jellyfinAlbums = [
     { Id: "right", Name: "Making Movies", Path: "D:\\Media\\albums\\Dire\\Standard", ProviderIds: { MusicBrainzAlbum: STANDARD.toUpperCase() } },
-    { Id: "wrong", Name: "Making Movies (Deluxe)", Path: "D:\\Media\\albums\\Dire\\Deluxe", ProviderIds: { MusicBrainzAlbum: STANDARD } },
+    { Id: "wrong", Name: "Making Movies (Deluxe)", Path: "D:\\Media\\albums\\Dire\\Deluxe", ProviderIds: { MusicBrainzAlbum: COMPILATION } },
     { Id: "other", Name: "Not ours", Path: "D:\\Other\\Album", ProviderIds: {} },
   ];
 
@@ -851,4 +868,219 @@ test("Jellyfin playlist sync creates with chunks and overview marker, stays idem
   assert.equal(synced.Name, "Evening (Deezer)");
   assert.equal(synced.items.length, 101);
   assert.equal(description, describePlaylistSyncReport([{ server: "jellyfin", created: 0, updated: 1, unchanged: 0, deleted: 0, skippedTracks: 1, errors: [] }]));
+});
+
+test("Jellyfin playlist rename uses POST /Items/{id} preserving existing metadata fields", async () => {
+  const roots = await libraryRoots();
+  const { syncPlaylistsToMediaServer, playlistSyncMarker } = await import("./playlist-sync.js");
+  const { db } = database;
+  const stereo = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  db.prepare("UPDATE Libraries SET enabled = 1").run();
+
+  const rec = db.prepare("INSERT INTO Recordings (mbid, title) VALUES ('jf-rename-rec', 'Song') RETURNING id").get() as { id: number };
+  db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(rec.id, stereo.id, path.join(roots.music, "Artist", "Rename", "1.flac"));
+  jellyfinAudioItems = [{ Id: "jf-rename-a1", Path: "D:\\Media\\albums\\Artist\\Rename\\1.flac" }];
+
+  const pl = db.prepare("INSERT INTO Playlists (provider, category, list_id, title) VALUES ('tidal', 'playlist', 'rename-1', 'New Name') RETURNING id").get() as { id: number };
+  db.prepare("INSERT INTO PlaylistTracks (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, duration, recording_id) VALUES (?, 1, 'rp-1', 'Song', 'A', 'ap', 'Alb', 180, ?)").run(pl.id, rec.id);
+
+  const marker = playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "rename-1" });
+  mockJellyfinPlaylists.push({
+    Id: "jf-rename-pl",
+    Name: "Old Name (TIDAL)",
+    Overview: marker,
+    Genres: ["Rock"],
+    Tags: ["curated"],
+    items: [{ Id: "jf-rename-a1", PlaylistItemId: "e-1" }],
+  });
+
+  const report = await syncPlaylistsToMediaServer("jellyfin");
+  assert.equal(report.updated, 1);
+  assert.deepEqual(report.errors, []);
+  const postPlaylistCalls = jellyfinRequests.filter((r) => r.method === "POST" && r.url === "/Playlists/jf-rename-pl");
+  assert.deepEqual(postPlaylistCalls, []);
+  const postItem = jellyfinRequests.find((r) => r.method === "POST" && r.url === "/Items/jf-rename-pl");
+  assert.ok(postItem);
+  const body = JSON.parse(postItem!.body) as { Name?: string; Overview?: string; Genres?: string[]; Tags?: string[] };
+  assert.equal(body.Name, "New Name (TIDAL)");
+  assert.equal(body.Overview, marker);
+  assert.deepEqual(body.Genres, ["Rock"]);
+  assert.deepEqual(body.Tags, ["curated"]);
+});
+
+test("Jellyfin listAudioItems paginates with StartIndex and Limit until all records are loaded", async () => {
+  const { JellyfinClient } = await import("./jellyfin-client.js");
+  const total = 4_001;
+  jellyfinAudioItems = Array.from({ length: total }, (_, idx) => ({
+    Id: `audio-${idx}`,
+    Path: `D:\\Media\\albums\\Artist\\Album\\${idx}.flac`,
+  }));
+
+  const client = new JellyfinClient(jellyfinUrl, JELLYFIN_KEY);
+  const items = await client.listAudioItems();
+  assert.equal(items.length, total);
+  assert.equal(items[0].id, "audio-0");
+  assert.equal(items[total - 1].id, `audio-${total - 1}`);
+
+  const audioRequests = jellyfinRequests
+    .filter((r) => r.method === "GET" && r.url.startsWith("/Items?Recursive=true&IncludeItemTypes=Audio"))
+    .map((r) => {
+      const p = new URL(r.url, "http://jf").searchParams;
+      return { start: p.get("StartIndex"), limit: p.get("Limit") };
+    });
+  assert.deepEqual(audioRequests, [
+    { start: "0", limit: "2000" },
+    { start: "2000", limit: "2000" },
+    { start: "4000", limit: "2000" },
+  ]);
+
+  // Exact page multiple stops using TotalRecordCount without an extra empty fetch.
+  jellyfinRequests = [];
+  jellyfinAudioItems = jellyfinAudioItems.slice(0, 2_000);
+  const exact = await client.listAudioItems();
+  assert.equal(exact.length, 2_000);
+  assert.equal(
+    jellyfinRequests.filter((r) => r.method === "GET" && r.url.startsWith("/Items?Recursive=true&IncludeItemTypes=Audio")).length,
+    1,
+  );
+});
+
+test("playlist sync recovers from failed marker writes, deletes duplicate managed playlists, ignores recycle bin paths, and resolves coverage-unit siblings", async () => {
+  const roots = await libraryRoots();
+  const { syncPlaylistsToMediaServer, loadFollowedPlaylistFiles, playlistSyncMarker } = await import("./playlist-sync.js");
+  const { RECYCLE_BIN_DIR_NAME } = await import("../mediafiles/recycle-bin.js");
+  const { db } = database;
+  const stereo = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  db.prepare("UPDATE Libraries SET enabled = 1").run();
+
+  // Two recordings of the same song sharing an ISRC: playlist references recA, disk owns recB.
+  db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, ?, 'Shared Artist')").run(id("a"));
+  const recA = db.prepare("INSERT INTO Recordings (mbid, artist_metadata_id, title, length_ms, isrcs) VALUES (?, 1, 'Echoes', 200000, ?) RETURNING id")
+    .get(id("b"), JSON.stringify(["GBAAA0000001"])) as { id: number };
+  const recB = db.prepare("INSERT INTO Recordings (mbid, artist_metadata_id, title, length_ms, isrcs) VALUES (?, 1, 'Echoes', 200500, ?) RETURNING id")
+    .get(id("c"), JSON.stringify(["GBAAA0000001"])) as { id: number };
+  const realFile = path.join(roots.music, "Shared Artist", "Echoes", "01.flac");
+  const recycledFile = path.join(roots.music, RECYCLE_BIN_DIR_NAME, "2026-01-01", "Shared Artist", "Echoes", "01.flac");
+  // Recycled file has a lower id and must NOT shadow the real on-disk file.
+  db.prepare(`INSERT INTO TrackFiles (recording_id, artist_metadata_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, 1, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(recB.id, stereo.id, recycledFile);
+  db.prepare(`INSERT INTO TrackFiles (recording_id, artist_metadata_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, 1, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(recB.id, stereo.id, realFile);
+
+  const pl = db.prepare("INSERT INTO Playlists (provider, category, list_id, title) VALUES ('tidal', 'playlist', 'cov-1', 'Coverage List') RETURNING id").get() as { id: number };
+  db.prepare("INSERT INTO PlaylistTracks (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, duration, recording_id) VALUES (?, 1, 'cp-1', 'Echoes', 'Shared Artist', 'ap', 'Alb', 200, ?)").run(pl.id, recA.id);
+
+  const loaded = loadFollowedPlaylistFiles();
+  assert.deepEqual(loaded[0].filePaths, [realFile]);
+
+  // Both servers only see the recycled copy? It is ignored. When real copy is present, it is used.
+  plexTracks = [
+    plexTrack("1", "10", `${RECYCLE_BIN_DIR_NAME}/2026-01-01/Shared Artist/Echoes/01.flac`),
+    plexTrack("1", "10", "Shared Artist/Echoes/01.flac"),
+  ];
+  jellyfinAudioItems = [
+    { Id: "jf-recycled", Path: `D:\\Media\\albums\\${RECYCLE_BIN_DIR_NAME}\\2026-01-01\\Shared Artist\\Echoes\\01.flac` },
+    { Id: "jf-real", Path: "D:\\Media\\albums\\Shared Artist\\Echoes\\01.flac" },
+  ];
+
+  // Fail marker write on first attempt on both Plex and Jellyfin -> retry adopts the unmarked playlist instead of duplicating it.
+  failNextPlexPlaylistMetaPut = true;
+  const plexFirst = await syncPlaylistsToMediaServer("plex");
+  assert.equal(plexFirst.errors.length, 1);
+  assert.equal(mockPlexPlaylists.length, 1);
+  const plexSecond = await syncPlaylistsToMediaServer("plex");
+  assert.deepEqual(plexSecond.errors, []);
+  assert.equal(mockPlexPlaylists.length, 1);
+  assert.equal(plexSecond.created, 0);
+  assert.equal(plexSecond.updated, 1);
+  const marker = playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "cov-1" });
+  assert.equal(mockPlexPlaylists[0].summary, marker);
+  assert.deepEqual(mockPlexPlaylists[0].items, ["Shared Artist/Echoes/01.flac"]);
+
+  // Duplicate managed playlists with the same marker are deduplicated.
+  mockPlexPlaylists.push({ ratingKey: "plex-dup", title: "Coverage List (TIDAL)", summary: marker, smart: false, items: [] });
+  const plexDedup = await syncPlaylistsToMediaServer("plex");
+  assert.equal(plexDedup.deleted, 1);
+  assert.equal(mockPlexPlaylists.length, 1);
+
+  failNextJellyfinItemOverviewPost = true;
+  const jfFirst = await syncPlaylistsToMediaServer("jellyfin");
+  assert.equal(jfFirst.errors.length, 1);
+  assert.equal(mockJellyfinPlaylists.length, 1);
+  const jfSecond = await syncPlaylistsToMediaServer("jellyfin");
+  assert.deepEqual(jfSecond.errors, []);
+  assert.equal(mockJellyfinPlaylists.length, 1);
+  assert.equal(jfSecond.created, 0);
+  assert.equal(jfSecond.updated, 1);
+  assert.equal(mockJellyfinPlaylists[0].Overview, marker);
+  assert.deepEqual(mockJellyfinPlaylists[0].items.map((item) => item.Id), ["jf-real"]);
+
+  mockJellyfinPlaylists.push({ Id: "jf-dup", Name: "Coverage List (TIDAL)", Overview: marker, items: [] });
+  const jfDedup = await syncPlaylistsToMediaServer("jellyfin");
+  assert.equal(jfDedup.deleted, 1);
+  assert.equal(mockJellyfinPlaylists.length, 1);
+});
+
+test("reconcile excludes missing files, recycle bin paths, and disabled roots; Jellyfin matches multi-disc albums and same-RG editions", async () => {
+  await seedLibrary();
+  const roots = await libraryRoots();
+  const { RECYCLE_BIN_DIR_NAME } = await import("../mediafiles/recycle-bin.js");
+  const { mediaServerFolders } = await import("./media-server-paths.js");
+  const { db } = database;
+
+  // Missing file on another edition must NOT cause false mixed album reporting.
+  db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, file_path, relative_path, library_root, filename, extension, file_type, quality, missing_since)
+    VALUES (1, 10, 21, ?, 'Dire/Standard/missing.flac', 'music', 'missing.flac', 'flac', 'track', 'LOSSLESS', '2026-01-01T00:00:00Z')
+  `).run(path.join(roots.music, "Dire/Standard/missing.flac"));
+
+  // Multi-disc album under Disc 1 / Disc 2 subfolders.
+  db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (23, ?, 10, ?, ?, 'Making Movies Multi')").run(id("7"), ALBUM, DIRE);
+  db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, file_path, relative_path, library_root, filename, extension, file_type, quality)
+    VALUES (1, 10, 23, ?, 'Dire/Multi/Disc 1/1.flac', 'music', '1.flac', 'flac', 'track', 'LOSSLESS'),
+           (1, 10, 23, ?, 'Dire/Multi/Disc 2/1.flac', 'music', '1.flac', 'flac', 'track', 'LOSSLESS')
+  `).run(
+    path.join(roots.music, "Dire/Multi/Disc 1/1.flac"),
+    path.join(roots.music, "Dire/Multi/Disc 2/1.flac"),
+  );
+
+  // Recycled file must be ignored by reconcile.
+  db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, file_path, relative_path, library_root, filename, extension, file_type, quality)
+    VALUES (1, 10, 21, ?, 'recycle/1.flac', 'music', '1.flac', 'flac', 'track', 'LOSSLESS')
+  `).run(path.join(roots.music, RECYCLE_BIN_DIR_NAME, "2026-01-01", "Dire/Standard/1.flac"));
+
+  jellyfinAlbums = [
+    // Exact edition match with no mixed warning because missing_since row is excluded.
+    { Id: "std-ok", Name: "Making Movies", Path: "D:\\Media\\albums\\Dire\\Standard", ProviderIds: { MusicBrainzAlbum: STANDARD } },
+    // Multi-disc album matched via ancestor folder; Deluxe MBID is same release_group (isEditionOf).
+    { Id: "multi-ok", Name: "Making Movies Multi", Path: "D:\\Media\\albums\\Dire\\Multi", ProviderIds: { MusicBrainzAlbum: DELUXE } },
+    // Recycled album must be skipped.
+    { Id: "recycled", Name: "Recycled", Path: `D:\\Media\\albums\\${RECYCLE_BIN_DIR_NAME}\\2026-01-01\\Dire\\Standard`, ProviderIds: { MusicBrainzAlbum: id("9") } },
+    // Disabled spatial root must be ignored.
+    { Id: "spatial-disabled", Name: "Atmos Album", Path: "D:\\Media\\atmos\\Dire\\Standard", ProviderIds: { MusicBrainzAlbum: id("9") } },
+  ];
+
+  db.prepare("UPDATE Libraries SET enabled = 0 WHERE name IN ('Spatial', 'Video')").run();
+  assert.deepEqual(mediaServerFolders("plex", { enabledOnly: true }).map((f) => f.key), ["music"]);
+  assert.deepEqual(mediaServerFolders("jellyfin", { enabledOnly: true }).map((f) => f.key), ["music"]);
+
+  const report = await reconcile.compareWithServer("jellyfin", true);
+  assert.equal(report.albums, 2);
+  assert.deepEqual(report.mixed, []);
+  assert.deepEqual(report.misidentified, []);
+  assert.equal(jellyfinRequests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("folder-mapping comparablePath, isInside, and toLocalFolder agree on POSIX case sensitivity", () => {
+  const posixFolders = [{ key: "music" as const, local: "/music", remote: "/media" }];
+  assert.notEqual(comparablePath("/music/Artist/01.flac"), comparablePath("/music/artist/01.flac"));
+  assert.equal(isInside("/media/Artist/Album", "/media"), true);
+  assert.equal(isInside("/Media/Artist/Album", "/media"), false);
+  assert.equal(toLocalFolder("/media/Artist/Album", posixFolders), "/music/Artist/Album");
+  assert.equal(toLocalFolder("/Media/Artist/Album", posixFolders), null);
+  assert.equal(isInside("/anything", ""), false);
+  assert.equal(comparablePath("D:\\Media\\Albums\\Track.flac"), "d:/media/albums/track.flac");
 });
