@@ -53,10 +53,15 @@ export class FileMutationJournal {
         return db.prepare(`SELECT * FROM ${intent.table_name} WHERE ${tableIdColumn(intent.table_name)} = ?`)
             .get(intent.row_id) as Record<string, unknown> | undefined;
     }
-    static hasPending(): boolean {
-        return Boolean(db.prepare("SELECT 1 FROM FileMutationJournal LIMIT 1").get())
+    static hasPending(options: { ignoreLiveOwners?: boolean } = {}): boolean {
+        const ignoreLiveOwners = options.ignoreLiveOwners === true;
+        const hasFmjPending = ignoreLiveOwners
+            ? (db.prepare("SELECT id FROM FileMutationJournal").all() as Array<{ id: string }>)
+                .some(({ id }) => !isFileMutationOwnedByLiveThread(id))
+            : Boolean(db.prepare("SELECT 1 FROM FileMutationJournal LIMIT 1").get());
+        return hasFmjPending
             || LibraryCleanupJournal.hasPending()
-            || ArtworkMutationJournal.hasBlocking()
+            || ArtworkMutationJournal.hasBlocking({ ignoreLiveOwners })
             || hasPendingInPlaceTagUndo();
     }
     static async prepare(table: RenameTableName, rowId: number, storedPath: string, source: string,

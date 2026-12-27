@@ -52,8 +52,10 @@ import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { libraryNameForSlot, SPATIAL_LIBRARY_NAME } from "../music/library-settings-sync.js";
 import { renderAudioRelativePathForLibrary } from "./audio-library-path.js";
 import { getCanonicalAlbumMetadata, getCanonicalMediumNaming } from "../metadata/canonical-album-metadata.js";
-import { ExtraFileService, FOLDER_SCOPED_METADATA_TYPES, isExtraFileType, isLyricExtraFileType, isMetadataExtraFileType } from "../extras/files/extra-file-service.js";
-import { captureLinkedExtras, releaseExtrasForDeletedTrackFiles } from "../extras/files/extra-file-deletion.js";
+import { ExtraFileService, FOLDER_SCOPED_METADATA_TYPES, isExtraFileType, isLyricExtraFileType, isMetadataExtraFileType, type ExtraFileTableName } from "../extras/files/extra-file-service.js";
+import { captureLinkedExtras, releaseExtrasForDeletedTrackFiles, type LinkedExtraSnapshot } from "../extras/files/extra-file-deletion.js";
+import { currentDiskAdmissionCommandId, withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { LyricFileService } from "../extras/lyrics/lyric-file-service.js";
 import { MetadataFileService, getMetadataType } from "../extras/metadata/files/metadata-file-service.js";
 import { resolveVideoTypeSuffix } from "./video-naming.js";
@@ -3485,6 +3487,148 @@ export class LibraryFilesService {
     return { rebound };
   }
 
+  private static readonly UNMONITORED_DELETE_CHUNK_SIZE = 25;
+  private static readonly EXTRA_FILE_TABLES: readonly ExtraFileTableName[] = ["MetadataFiles", "LyricFiles", "ExtraFiles"];
+
+  private static pruneDiskMeta(reason: string): DiskAdmissionMeta {
+    return {
+      role: "other",
+      commandId: currentDiskAdmissionCommandId(),
+      reason,
+    };
+  }
+
+  private static selectUnmonitoredDeleteRows(
+    artistId: string,
+    options?: {
+      mode?: "coverage" | "immediate";
+      releaseGroupIds?: readonly number[];
+      editionIds?: readonly number[];
+      recordingIds?: readonly number[];
+      fileIds?: readonly number[];
+      /** Skip artist-wide folder sweeps. Used after one import. */
+      filesOnly?: boolean;
+    },
+  ): Array<{
+    id: number;
+    artist_metadata_id: number;
+    file_type: string;
+    quality: string | null;
+    file_path: string;
+    library_root: string;
+    album_id: number | null;
+    media_id: number | null;
+  }> | null {
+    const artistMonitored = isArtistLibraryMonitored(artistId);
+
+    // Unmonitoring an artist does not implicitly wipe the artist folder.
+    // Automatic cleanup only applies while the artist remains managed and curation explicitly unmonitors child items.
+    // Do not rebind here: that would absorb an unmonitored edition's files onto
+    // the remaining selected edition instead of deleting them.
+    if (!artistMonitored) {
+      return null;
+    }
+
+    const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId);
+    const decisions = classifyUnmonitoredFiles(db, candidates.map((row) => row.id), {
+      mode: options?.mode ?? "coverage",
+      releaseGroupIds: options?.releaseGroupIds,
+      editionIds: options?.editionIds,
+      recordingIds: options?.recordingIds,
+    }).filter((decision) => decision.action === "delete" && (!options?.fileIds || options.fileIds.includes(decision.id)));
+    for (const decision of decisions) console.log(`[unmonitored-files] delete ${decision.filePath}: ${decision.reason}`);
+    const deleteIds = new Set(decisions.map((decision) => decision.id));
+    return candidates.filter((row) => deleteIds.has(row.id));
+  }
+
+  private static removePhysicalLibraryFile(
+    resolvedFilePath: string,
+    logPrefix: string,
+  ): "deleted" | "missing" | "error" {
+    if (!fs.existsSync(resolvedFilePath)) return "missing";
+    try {
+      removeLibraryFile(resolvedFilePath);
+      return "deleted";
+    } catch (error) {
+      console.warn(`${logPrefix} ${resolvedFilePath}:`, error);
+      return "error";
+    }
+  }
+
+  private static commitDeletedTrackFileRows(
+    outcomes: ReadonlyArray<{
+      row: {
+        id: number;
+        artist_metadata_id: number;
+        file_type: string;
+        quality: string | null;
+        file_path: string;
+        library_root: string;
+        album_id: number | null;
+        media_id: number | null;
+      };
+      resolvedFilePath: string;
+      existed: boolean;
+    }>,
+  ): void {
+    if (outcomes.length === 0) return;
+    db.transaction(() => {
+      const deleteTrackFile = db.prepare("DELETE FROM TrackFiles WHERE id = ?");
+      for (const { row, resolvedFilePath, existed } of outcomes) {
+        deleteTrackFile.run(row.id);
+        try {
+          recordHistoryEvent({
+            artistId: row.artist_metadata_id,
+            albumId: row.album_id,
+            mediaId: row.media_id,
+            libraryFileId: row.id,
+            eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
+            quality: row.quality,
+            data: {
+              deletedPath: resolvedFilePath,
+              fileType: row.file_type,
+              missing: !existed,
+            },
+          });
+        } catch (historyError) {
+          console.warn(`[TrackFiles] Failed to record prune history for row ${row.id}:`, historyError);
+        }
+      }
+    })();
+  }
+
+  private static emitDeletedTrackFileEvents(
+    outcomes: ReadonlyArray<{
+      row: {
+        id: number;
+        artist_metadata_id: number;
+        file_type: string;
+        quality: string | null;
+        file_path: string;
+        library_root: string;
+        album_id: number | null;
+        media_id: number | null;
+      };
+      resolvedFilePath: string;
+      existed: boolean;
+    }>,
+  ): void {
+    for (const { row, resolvedFilePath, existed } of outcomes) {
+      this.emitFileDeleted({
+        libraryFileId: row.id,
+        artistId: row.artist_metadata_id,
+        albumId: row.album_id,
+        mediaId: row.media_id,
+        fileType: row.file_type,
+        filePath: resolvedFilePath,
+        libraryRoot: row.library_root,
+        quality: row.quality,
+        reason: "prune-unmonitored",
+        missing: !existed,
+      });
+    }
+  }
+
   static pruneUnmonitoredFiles(
     artistId: string,
     options?: {
@@ -3497,26 +3641,10 @@ export class LibraryFilesService {
       filesOnly?: boolean;
     },
   ): { deleted: number; missing: number; errors: number } {
-    const artistMonitored = isArtistLibraryMonitored(artistId);
-
-    // Unmonitoring an artist does not implicitly wipe the artist folder.
-    // Automatic cleanup only applies while the artist remains managed and curation explicitly unmonitors child items.
-    // Do not rebind here: that would absorb an unmonitored edition's files onto
-    // the remaining selected edition instead of deleting them.
-    if (!artistMonitored) {
+    const rows = this.selectUnmonitoredDeleteRows(artistId, options);
+    if (rows === null) {
       return { deleted: 0, missing: 0, errors: 0 };
     }
-
-    const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId);
-    const decisions = classifyUnmonitoredFiles(db, candidates.map((row) => row.id), {
-      mode: options?.mode ?? "coverage",
-      releaseGroupIds: options?.releaseGroupIds,
-      editionIds: options?.editionIds,
-      recordingIds: options?.recordingIds,
-    }).filter((decision) => decision.action === "delete" && (!options?.fileIds || options.fileIds.includes(decision.id)));
-    for (const decision of decisions) console.log(`[unmonitored-files] delete ${decision.filePath}: ${decision.reason}`);
-    const deleteIds = new Set(decisions.map((decision) => decision.id));
-    const rows = candidates.filter((row) => deleteIds.has(row.id));
     const prunedDirectories = new Map<string, { directory: string; libraryRoot: string }>();
 
     if (rows.length === 0) {
@@ -3533,65 +3661,26 @@ export class LibraryFilesService {
     let errors = 0;
 
     for (const row of rows) {
-      let canRemove = true;
       const resolvedFilePath = resolveStoredLibraryPath({
         filePath: row.file_path,
         libraryRoot: row.library_root,
       });
-      const exists = fs.existsSync(resolvedFilePath);
-      if (exists) {
-        try {
-          removeLibraryFile(resolvedFilePath);
-        } catch (error) {
-          console.warn(`[TrackFiles] Failed to delete ${resolvedFilePath}:`, error);
-          canRemove = false;
-          errors += 1;
-        }
-      } else {
-        missing += 1;
+      const status = this.removePhysicalLibraryFile(resolvedFilePath, "[TrackFiles] Failed to delete");
+      if (status === "error") {
+        errors += 1;
+        continue;
       }
+      const existed = status === "deleted";
+      if (existed) deleted += 1;
+      else missing += 1;
 
-      if (!canRemove) continue;
-
-      db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(row.id);
+      const outcome = { row, resolvedFilePath, existed };
+      this.commitDeletedTrackFileRows([outcome]);
       deletedTrackFileIds.push(row.id);
       storedFilePaths.push(row.file_path);
-
-      try {
-        recordHistoryEvent({
-          artistId: row.artist_metadata_id,
-          albumId: row.album_id,
-          mediaId: row.media_id,
-          libraryFileId: row.id,
-          eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
-          quality: row.quality,
-          data: {
-            deletedPath: resolvedFilePath,
-            fileType: row.file_type,
-            missing: !exists,
-          },
-        });
-      } catch (historyError) {
-        console.warn(`[TrackFiles] Failed to record prune history for row ${row.id}:`, historyError);
-      }
-
-      this.emitFileDeleted({
-        libraryFileId: row.id,
-        artistId: row.artist_metadata_id,
-        albumId: row.album_id,
-        mediaId: row.media_id,
-        fileType: row.file_type,
-        filePath: resolvedFilePath,
-        libraryRoot: row.library_root,
-        quality: row.quality,
-        reason: "prune-unmonitored",
-        missing: !exists,
-      });
-
-      deleted += exists ? 1 : 0;
+      this.emitDeletedTrackFileEvents([outcome]);
 
       const root = resolveLibraryRootPath(row.library_root, row.file_path);
-
       if (root) {
         const directory = path.dirname(resolvedFilePath);
         prunedDirectories.set(normalizeResolvedPath(directory), { directory, libraryRoot: row.library_root });
@@ -3618,6 +3707,252 @@ export class LibraryFilesService {
       deleted += rest.deleted;
       missing += rest.missing;
       errors += rest.errors;
+    }
+
+    return { deleted, missing, errors };
+  }
+
+  /**
+   * Async variant of {@link pruneUnmonitoredFiles} for background settlement:
+   * physical recycle/unlink, empty-parent cleanup, and directory walks run
+   * under per-folder admission (`withAlbumFolder` -> `withHddIoPermit`) and
+   * never inside `withSqliteWriteGate`; DB row deletes + history events commit
+   * in bounded chunks (`<= 25` rows) after the I/O permit is dropped.
+   */
+  static async pruneUnmonitoredFilesAsync(
+    artistId: string,
+    options?: {
+      mode?: "coverage" | "immediate";
+      releaseGroupIds?: readonly number[];
+      editionIds?: readonly number[];
+      recordingIds?: readonly number[];
+      fileIds?: readonly number[];
+      /** Skip artist-wide folder sweeps. Used after one import. */
+      filesOnly?: boolean;
+    },
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    const rows = this.selectUnmonitoredDeleteRows(artistId, options);
+    if (rows === null) {
+      return { deleted: 0, missing: 0, errors: 0 };
+    }
+    if (rows.length === 0) {
+      if (options?.filesOnly) return { deleted: 0, missing: 0, errors: 0 };
+      return this.pruneArtistLeftoversAsync(artistId);
+    }
+
+    const linkedExtras = captureLinkedExtras(rows.map((row) => row.id));
+    const prunedDirectories = new Map<string, { directory: string; libraryRoot: string }>();
+    const deletedTrackFileIds: number[] = [];
+    const storedFilePaths: string[] = [];
+
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+
+    type PlannedDelete = {
+      row: (typeof rows)[number];
+      resolvedFilePath: string;
+      directory: string;
+    };
+    const byFolder = new Map<string, { directory: string; items: PlannedDelete[] }>();
+    for (const row of rows) {
+      const resolvedFilePath = resolveStoredLibraryPath({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+      });
+      const directory = path.dirname(resolvedFilePath);
+      const key = normalizeResolvedPath(directory);
+      const group = byFolder.get(key) ?? { directory, items: [] };
+      group.items.push({ row, resolvedFilePath, directory });
+      byFolder.set(key, group);
+    }
+
+    const diskMeta = this.pruneDiskMeta("prune unmonitored files");
+    for (const { directory, items } of byFolder.values()) {
+      for (let start = 0; start < items.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = items.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const isLastChunkInFolder = start + this.UNMONITORED_DELETE_CHUNK_SIZE >= items.length;
+        const outcomes: Array<{
+          row: (typeof rows)[number];
+          resolvedFilePath: string;
+          existed: boolean;
+        }> = [];
+        const rootsToClean = new Set<string>();
+
+        await withAlbumFolder(directory, diskMeta, async () => {
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolvedFilePath, "[TrackFiles] Failed to delete");
+              if (status === "error") {
+                errors += 1;
+                continue;
+              }
+              const existed = status === "deleted";
+              if (existed) deleted += 1;
+              else missing += 1;
+              outcomes.push({ row: item.row, resolvedFilePath: item.resolvedFilePath, existed });
+              const root = resolveLibraryRootPath(item.row.library_root, item.row.file_path);
+              if (root) {
+                prunedDirectories.set(normalizeResolvedPath(directory), { directory, libraryRoot: item.row.library_root });
+                rootsToClean.add(root);
+              }
+            }
+            if (isLastChunkInFolder) {
+              for (const root of rootsToClean) {
+                removeEmptyParents(directory, root);
+              }
+            }
+          });
+          if (outcomes.length > 0) {
+            await withSqliteWriteGate(
+              () => this.commitDeletedTrackFileRows(outcomes),
+              "unmonitored-files:delete",
+            );
+          }
+        });
+
+        for (const outcome of outcomes) {
+          deletedTrackFileIds.push(outcome.row.id);
+          storedFilePaths.push(outcome.row.file_path);
+        }
+        this.emitDeletedTrackFileEvents(outcomes);
+        await yieldToEventLoop();
+      }
+    }
+
+    const extras = await this.releaseExtrasForDeletedTrackFilesAsync({
+      deletedTrackFileIds,
+      storedFilePaths,
+      linkedExtras,
+    });
+    deleted += extras.deleted;
+    missing += extras.missing;
+    errors += extras.errors;
+
+    const leftovers = await this.pruneLeftoversInEditionDirectoriesAsync(prunedDirectories);
+    deleted += leftovers.deleted;
+    missing += leftovers.missing;
+    errors += leftovers.errors;
+
+    if (!options?.filesOnly) {
+      const rest = await this.pruneArtistLeftoversAsync(artistId);
+      deleted += rest.deleted;
+      missing += rest.missing;
+      errors += rest.errors;
+    }
+
+    return { deleted, missing, errors };
+  }
+
+  private static directoryHasAnyTrackFiles(normalizedDir: string): boolean {
+    const bounds = directorySqlPrefixBounds(normalizedDir);
+    const column = comparablePathColumnSql("file_path");
+    const rows = db.prepare(`
+      SELECT file_path
+      FROM TrackFiles
+      ${bounds ? `WHERE ${column} >= @lower AND ${column} < @upper` : ""}
+    `).all(bounds ?? {}) as Array<{ file_path: string }>;
+    return rows.some((row) => normalizeComparablePath(path.dirname(row.file_path)) === normalizedDir);
+  }
+
+  private static async releaseExtrasForDeletedTrackFilesAsync(input: {
+    deletedTrackFileIds: readonly number[];
+    storedFilePaths: readonly string[];
+    linkedExtras: LinkedExtraSnapshot;
+  }): Promise<{ deleted: number; missing: number; errors: number }> {
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+
+    type PlannedExtra = {
+      table: ExtraFileTableName;
+      id: number;
+      filePath: string;
+      resolvedPath: string;
+      directory: string;
+    };
+    const seen = new Set<string>();
+    const planned: PlannedExtra[] = [];
+    const addExtra = (table: ExtraFileTableName, row: { id: number; file_path: string; library_root: string }) => {
+      const key = `${table}:${row.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const resolvedPath = resolveStoredLibraryPath({ filePath: row.file_path, libraryRoot: row.library_root });
+      planned.push({
+        table,
+        id: row.id,
+        filePath: row.file_path,
+        resolvedPath,
+        directory: path.dirname(resolvedPath),
+      });
+    };
+
+    const deletedIds = new Set(input.deletedTrackFileIds);
+    for (const { table, row } of input.linkedExtras) {
+      if (row.track_file_id == null || !deletedIds.has(row.track_file_id)) continue;
+      addExtra(table, row);
+    }
+
+    const storedDirs = new Set(input.storedFilePaths.map((filePath) => normalizeComparablePath(path.dirname(filePath))));
+    for (const directory of storedDirs) {
+      if (!directory || this.directoryHasAnyTrackFiles(directory)) continue;
+      const likePattern = `${directory.replace(/([\\%_])/g, "\\$1")}/%`;
+      for (const table of this.EXTRA_FILE_TABLES) {
+        const rows = db.prepare(`
+          SELECT id, file_path, library_root
+          FROM ${table}
+          WHERE track_file_id IS NULL
+            AND ${comparablePathColumnSql("file_path")} LIKE ? ESCAPE '\\'
+        `).all(likePattern) as Array<{ id: number; file_path: string; library_root: string }>;
+        for (const row of rows) {
+          if (normalizeComparablePath(path.dirname(row.file_path)) === directory) {
+            addExtra(table, row);
+          }
+        }
+      }
+    }
+
+    if (planned.length === 0) return { deleted, missing, errors };
+
+    const byFolder = new Map<string, { directory: string; items: PlannedExtra[] }>();
+    for (const item of planned) {
+      const key = normalizeResolvedPath(item.directory);
+      const group = byFolder.get(key) ?? { directory: item.directory, items: [] };
+      group.items.push(item);
+      byFolder.set(key, group);
+    }
+
+    const diskMeta = this.pruneDiskMeta("prune unmonitored extras");
+    for (const { directory, items } of byFolder.values()) {
+      for (let start = 0; start < items.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = items.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const toCommit: PlannedExtra[] = [];
+        await withAlbumFolder(directory, diskMeta, async () => {
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolvedPath, "[LibraryDelete] Failed to delete extra");
+              if (status === "error") {
+                errors += 1;
+                continue;
+              }
+              if (status === "deleted") deleted += 1;
+              else missing += 1;
+              toCommit.push(item);
+            }
+          });
+          if (toCommit.length > 0) {
+            await withSqliteWriteGate(() => db.transaction(() => {
+              for (const item of toCommit) {
+                for (const libraryId of ExtraFileService.libraryIds(item.table, item.id)) {
+                  ExtraFileService.releaseLibrary(item.table, item.id, libraryId);
+                }
+                db.prepare(`DELETE FROM ${item.table} WHERE id = ?`).run(item.id);
+              }
+            })(), "unmonitored-files:delete");
+          }
+        });
+        await yieldToEventLoop();
+      }
     }
 
     return { deleted, missing, errors };
@@ -3687,6 +4022,17 @@ export class LibraryFilesService {
     return rows.some((row) => normalizeComparablePath(path.dirname(row.file_path), caseInsensitive) === normalizedDir);
   }
 
+  private static deleteLeftoverPathRows(filePath: string, resolved: string): void {
+    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(resolved);
+    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(filePath);
+    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(resolved);
+    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(filePath);
+    for (const table of this.EXTRA_FILE_TABLES) {
+      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(resolved);
+      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(filePath);
+    }
+  }
+
   private static deleteLeftoverPath(filePath: string, libraryRoot: string): boolean {
     const resolved = resolveStoredLibraryPath({ filePath, libraryRoot });
     let deletedPhysical = false;
@@ -3694,14 +4040,7 @@ export class LibraryFilesService {
       removeLibraryFile(resolved);
       deletedPhysical = true;
     }
-    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(resolved);
-    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(filePath);
-    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(resolved);
-    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(filePath);
-    for (const table of ["MetadataFiles", "LyricFiles", "ExtraFiles"] as const) {
-      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(resolved);
-      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(filePath);
-    }
+    this.deleteLeftoverPathRows(filePath, resolved);
     return deletedPhysical;
   }
 
@@ -3737,6 +4076,73 @@ export class LibraryFilesService {
         console.warn(`[TrackFiles] Failed leftover sweep of ${directory}:`, error);
         errors += 1;
       }
+    }
+    return { deleted, missing, errors };
+  }
+
+  /** Async variant of {@link pruneLeftoversInEditionDirectories} keeping disk I/O outside `withSqliteWriteGate`. */
+  static async pruneLeftoversInEditionDirectoriesAsync(
+    directories: Map<string, { directory: string; libraryRoot: string }>,
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+    const diskMeta = this.pruneDiskMeta("prune leftover files");
+    for (const { directory, libraryRoot } of directories.values()) {
+      if (this.directoryHasMonitoredAudio(directory) || this.directoryHasTrackedMedia(directory)) continue;
+      await withAlbumFolder(directory, diskMeta, async () => {
+        if (this.directoryHasMonitoredAudio(directory) || this.directoryHasTrackedMedia(directory)) return;
+        let files: Array<{ filePath: string; resolved: string }> = [];
+        let listFailed = false;
+        await withHddIoPermit(diskMeta, async () => {
+          if (!fs.existsSync(directory)) return;
+          try {
+            files = fs.readdirSync(directory, { withFileTypes: true })
+              .filter((entry) => entry.isFile())
+              .map((entry) => {
+                const fullPath = path.join(directory, entry.name);
+                return {
+                  filePath: fullPath,
+                  resolved: resolveStoredLibraryPath({ filePath: fullPath, libraryRoot }),
+                };
+              });
+          } catch (error) {
+            console.warn(`[TrackFiles] Failed leftover sweep of ${directory}:`, error);
+            errors += 1;
+            listFailed = true;
+          }
+        });
+        if (listFailed) return;
+
+        for (let start = 0; start < files.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+          const chunk = files.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+          const removed: Array<{ filePath: string; resolved: string }> = [];
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolved, "[TrackFiles] Failed leftover delete");
+              if (status === "error") {
+                errors += 1;
+                continue;
+              }
+              if (status === "deleted") deleted += 1;
+              else missing += 1;
+              removed.push(item);
+            }
+          });
+          if (removed.length > 0) {
+            await withSqliteWriteGate(() => db.transaction(() => {
+              for (const item of removed) this.deleteLeftoverPathRows(item.filePath, item.resolved);
+            })(), "unmonitored-files:delete");
+          }
+          await yieldToEventLoop();
+        }
+
+        await withHddIoPermit(diskMeta, async () => {
+          const root = resolveLibraryRootPath(libraryRoot, directory);
+          if (root) removeEmptyParents(directory, root);
+        });
+      });
+      await yieldToEventLoop();
     }
     return { deleted, missing, errors };
   }
@@ -3942,6 +4348,76 @@ export class LibraryFilesService {
     return folders;
   }
 
+  private static async wipeDirectoryContentsAsync(
+    directory: string,
+    libraryRoot: string,
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+    const diskMeta = this.pruneDiskMeta("wipe leftover folder");
+    await withAlbumFolder(directory, diskMeta, async () => {
+      const files: Array<{ filePath: string; resolved: string }> = [];
+      const subdirectories: string[] = [];
+      const collect = (dir: string): void => {
+        if (!fs.existsSync(dir)) return;
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch (error) {
+          console.warn(`[TrackFiles] Failed leftover-folder sweep of ${dir}:`, error);
+          errors += 1;
+          return;
+        }
+        for (const entry of entries) {
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            collect(fullPath);
+            subdirectories.push(fullPath);
+          } else {
+            files.push({
+              filePath: fullPath,
+              resolved: resolveStoredLibraryPath({ filePath: fullPath, libraryRoot }),
+            });
+          }
+        }
+      };
+
+      await withHddIoPermit(diskMeta, async () => {
+        collect(directory);
+      });
+
+      for (let start = 0; start < files.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = files.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const removed: Array<{ filePath: string; resolved: string }> = [];
+        await withHddIoPermit(diskMeta, async () => {
+          for (const item of chunk) {
+            const status = this.removePhysicalLibraryFile(item.resolved, "[TrackFiles] Failed leftover-folder delete");
+            if (status === "error") {
+              errors += 1;
+              continue;
+            }
+            if (status === "deleted") deleted += 1;
+            else missing += 1;
+            removed.push(item);
+          }
+        });
+        if (removed.length > 0) {
+          await withSqliteWriteGate(() => db.transaction(() => {
+            for (const item of removed) this.deleteLeftoverPathRows(item.filePath, item.resolved);
+          })(), "unmonitored-files:delete");
+        }
+        await yieldToEventLoop();
+      }
+
+      await withHddIoPermit(diskMeta, async () => {
+        for (const subdir of subdirectories) removeEmptyParents(subdir, libraryRoot);
+        removeEmptyParents(directory, libraryRoot);
+      });
+    });
+    return { deleted, missing, errors };
+  }
+
   /** What unmonitored editions, renamed folders and deleted albums left in the artist's folder. */
   private static pruneArtistLeftovers(artistId: string): { deleted: number; missing: number; errors: number } {
     const total = { deleted: 0, missing: 0, errors: 0 };
@@ -3961,6 +4437,63 @@ export class LibraryFilesService {
       total.errors += wiped.errors;
     }
     const sidecars = this.pruneLeftoversInEditionDirectories(this.albumFoldersWithoutMedia(artistId));
+    return {
+      deleted: total.deleted + sidecars.deleted,
+      missing: total.missing + sidecars.missing,
+      errors: total.errors + sidecars.errors,
+    };
+  }
+
+  private static async pruneArtistLeftoversAsync(
+    artistId: string,
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    const total = { deleted: 0, missing: 0, errors: 0 };
+    const diskMeta = this.pruneDiskMeta("prune artist leftovers");
+
+    const untrackedByFolder = new Map<string, { directory: string; items: Array<{ filePath: string; resolved: string }> }>();
+    for (const { filePath, libraryRoot } of this.untrackedMediaInUnmonitoredEditionFolders(artistId)) {
+      const resolved = resolveStoredLibraryPath({ filePath, libraryRoot });
+      const directory = path.dirname(resolved);
+      const key = normalizeResolvedPath(directory);
+      const group = untrackedByFolder.get(key) ?? { directory, items: [] };
+      group.items.push({ filePath, resolved });
+      untrackedByFolder.set(key, group);
+    }
+    for (const { directory, items } of untrackedByFolder.values()) {
+      for (let start = 0; start < items.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = items.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const removed: Array<{ filePath: string; resolved: string }> = [];
+        await withAlbumFolder(directory, diskMeta, async () => {
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolved, "[TrackFiles] Failed untracked extra delete");
+              if (status === "error") {
+                total.errors += 1;
+                continue;
+              }
+              if (status === "deleted") total.deleted += 1;
+              else total.missing += 1;
+              removed.push(item);
+            }
+          });
+          if (removed.length > 0) {
+            await withSqliteWriteGate(() => db.transaction(() => {
+              for (const item of removed) this.deleteLeftoverPathRows(item.filePath, item.resolved);
+            })(), "unmonitored-files:delete");
+          }
+        });
+        await yieldToEventLoop();
+      }
+    }
+
+    for (const { directory, libraryRoot } of this.leftoverRenamedAlbumFolders(artistId)) {
+      const wiped = await this.wipeDirectoryContentsAsync(directory, libraryRoot);
+      total.deleted += wiped.deleted;
+      total.missing += wiped.missing;
+      total.errors += wiped.errors;
+    }
+
+    const sidecars = await this.pruneLeftoversInEditionDirectoriesAsync(this.albumFoldersWithoutMedia(artistId));
     return {
       deleted: total.deleted + sidecars.deleted,
       missing: total.missing + sidecars.missing,

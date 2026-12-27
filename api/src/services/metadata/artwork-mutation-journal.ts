@@ -7,6 +7,7 @@ import { CONFIG_DIR } from "../config/bootstrap.js";
 import { artworkKey, type ArtworkIdentity } from "./media-cover-state.js";
 import { fsyncDirectory } from "../mediafiles/media-file-rewrite.js";
 import { artworkLinkOwnsTrackedPath } from "./media-cover-library-storage.js";
+import { isFileMutationOwnedByLiveThread } from "../commands/disk-admission.js";
 
 /** Longer than any synchronous commit holding an intent: hashes, one rename,
  * and short bounded write retries. */
@@ -104,8 +105,12 @@ export class ArtworkMutationJournal {
    * already failed is isolated: it concerns one image, keeps its reason in
    * recovery_error, is retried by abandoned recovery, and guards only its own
    * destination (recordIntent). It must never park every import. */
-  static hasBlocking(): boolean {
-    return Boolean(db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE recovery_error IS NULL LIMIT 1").get());
+  static hasBlocking(options: { ignoreLiveOwners?: boolean } = {}): boolean {
+    if (!options.ignoreLiveOwners) {
+      return Boolean(db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE recovery_error IS NULL LIMIT 1").get());
+    }
+    const rows = db.prepare("SELECT id FROM ArtworkMutationJournal WHERE recovery_error IS NULL").all() as Array<{ id: string }>;
+    return rows.some(({ id }) => !isFileMutationOwnedByLiveThread(id));
   }
 
   private static get(id: string): Intent {
@@ -128,6 +133,7 @@ export class ArtworkMutationJournal {
     staged: string,
     originalIdentity: string | null,
     replacementIdentity: string,
+    id: string = randomUUID(),
   ): string {
     if (db.inTransaction) throw new Error("Artwork replacement intent must commit before file publication");
     if (db.prepare("SELECT 1 FROM FileMutationJournal WHERE source_path=? OR destination_path=? LIMIT 1").get(destination,destination)
@@ -142,7 +148,6 @@ export class ArtworkMutationJournal {
     }
     if (!artworkStatMatchesIdentity(staged, replacementIdentity)) throw new Error("Staged artwork is missing");
     if (!artworkStatMatchesIdentity(destination, originalIdentity)) throw new Error("Artwork or ownership changed before publication");
-    const id = randomUUID();
     db.prepare(`INSERT INTO ArtworkMutationJournal
       (id,cover_entity,entity_id,cover_type,destination_path,staged_path,backup_path,original_identity,replacement_identity,database_snapshot)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id,...artworkKey(scope),destination,staged,
@@ -270,6 +275,7 @@ export class ArtworkMutationJournal {
       : db.prepare("SELECT id FROM ArtworkMutationJournal ORDER BY created_at,id").all()) as Array<{id:string}>;
     const errors: string[] = [];
     for (const {id} of rows) {
+      if (options.abandonedOnly && isFileMutationOwnedByLiveThread(id)) continue;
       const wasSetAside = (db.prepare("SELECT recovery_error FROM ArtworkMutationJournal WHERE id=?").get(id) as {recovery_error:string|null}|undefined)?.recovery_error != null;
       // Hashes and renames stay outside the write lock. Each statement takes it
       // only for its own write.
