@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.55.0] - 2026-12-27
+
+### Added
+
+- Exported `computeAvailableCommandSlots` in `CommandExecutor` to reserve 1 `CommandWorkerPool` worker thread whenever a live `importPending` download handoff is waiting and no import is actively executing (`poolTotalWorkers > 1`), preventing background `RefreshArtist` bursts from starving imports and halting downloads.
+- Created `.ignore` and `.plexignore` (`*\n`) markers inside `.discogenius-recycle` and custom recycle bins (`flag: "wx"`, skipped during purge/cleanup) and added `isRecycleBinPath()` filtering across compare/repair and playlist sync.
+
+### Changed
+
+- Moved `GET /health`, `GET /provider/auth-state`, and `GET /api/v1/status` database reads onto the `STATUS_READS` worker pool.
+- Chunked `unmonitored-file-settlement.ts` move assignments to `<= 25` rows per `withSqliteWriteGate` call and moved physical recycle/unlink, extra-file, and leftover folder cleanup outside `withSqliteWriteGate` under strict `albumFolderLock -> hddIoPermit -> sqliteWriteGate` order.
+- Split `nameArtistCredits` out of `servarr:release-group-header` and `servarr:artist-metadata` write gates and added a `WHERE` diff guard to `insertRelease`.
+- Removed the blocking startup `countPendingLyricsFiles` scan and replaced `listPendingLyricsFileIds` with the 3-branch covering cursor `listPendingLyricsFilePage` (`idx_track_files_lyrics_state`, 0 heap reads).
+- Paginated Jellyfin `listAudioItems` at `2000` items per request and switched Jellyfin playlist metadata/rename updates to read-modify-write `POST /Items/{id}` (`updateItemMetadata`) so API-key sync succeeds without `403`.
+- Filtered disabled `Stereo`/`Spatial`/`Video` library roots out of media-server compare/repair and playlist sync (`enabledOnly: true`).
+
+### Fixed
+
+- Unblocked concurrent folder-scoped `ImportDownload` and `RenameFiles` during `ApplyCuration` by making `FileMutationJournal.hasPending({ ignoreLiveOwners })` and `ArtworkMutationJournal.hasBlocking({ ignoreLiveOwners })` skip live-owned intents (with cross-thread ownership tracking in `commitArtworkSidecar`), while global disk commands and abandoned intents remain strictly guarded.
+- Aligned `DownloadQueue` `heldCount` / `stampHeld` with `idx_download_queue_unclaimed_provider` (`LOWER(COALESCE(provider, '')) = ?`, 0 heap reads) and replaced `config` `LIKE` scans for `download.offer_bug.` / `download.offer_failure.` with primary-key range seeks.
+- Enforced `skip_single_versions` (`singleVersionsAreDuplicates`) and `unwantedUnitIds` cleanup in `unmonitored-file-policy.ts` while preserving stale-match, user-lock, and video-file guards.
+- Allowed missing `remix`/`mix` qualifiers on same-place `gap <= 2000 ms` twins in `sameSongOnAlbum`, stripped MusicBrainz `part of ... dj mix` boilerplate in `statedOccasionOf`, and blocked dispreferred clean editions from outranking or `gap_fill`ing non-dispreferred same-release-group representatives.
+- Fixed media-server playlist sync idempotency (adopting unmarked playlists after partial create/marker failure, deduplicating managed playlists), expanded followed-playlist track lookup across `loadCoverageUnitsForRecordings`, added `missing_since IS NULL` in `identified-files.ts`, added multi-disc ancestor + `isEditionOf` matching in `compareJellyfin`, and unified POSIX case sensitivity in `folder-mapping.ts`.
+
 ## [2.54.0] - 2026-12-27
 
 ### Added
