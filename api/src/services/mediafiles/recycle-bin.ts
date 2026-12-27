@@ -1,15 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isInside, normalizeFolder } from "../media-servers/folder-mapping.js";
 import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { getConfigSection } from "../config/config.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 import { getCurrentLibraryRootPath } from "./library-paths.js";
 
 /**
- * Inside the library root, so a deletion is a rename and media servers skip
- * it. Files are grouped by the day they were deleted.
+ * Inside the library root, so a deletion is a rename. `.ignore` (Jellyfin) and
+ * `.plexignore` (Plex) are written inside the root so media servers skip it.
+ * Files are grouped by the day they were deleted.
  */
 export const RECYCLE_BIN_DIR_NAME = ".discogenius-recycle";
+const RECYCLE_BIN_IGNORE_FILES: ReadonlyArray<readonly [string, string]> = [
+  [".ignore", ""],
+  [".plexignore", "*\n"],
+];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type LibraryRootEntry = { key: "music" | "spatial" | "videos"; root: string };
@@ -24,6 +30,28 @@ function libraryRoots(): LibraryRootEntry[] {
 function configuredRecycleBinPath(): string | null {
   const configured = getConfigSection("monitoring").recycle_bin_path?.trim() || "";
   return configured ? path.resolve(configured) : null;
+}
+
+function ensureRecycleBinIgnoreFiles(binRoot: string): void {
+  fs.mkdirSync(binRoot, { recursive: true });
+  for (const [name, content] of RECYCLE_BIN_IGNORE_FILES) {
+    try {
+      fs.writeFileSync(path.join(binRoot, name), content, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+export function isRecycleBinPath(filePath: string): boolean {
+  const normalized = normalizeFolder(filePath);
+  const isWindows = /^([a-z]:|\/\/)/i.test(normalized);
+  const target = isWindows ? RECYCLE_BIN_DIR_NAME.toLowerCase() : RECYCLE_BIN_DIR_NAME;
+  if (normalized.split("/").some((segment) => (isWindows ? segment.toLowerCase() : segment) === target)) {
+    return true;
+  }
+  const customBin = configuredRecycleBinPath();
+  return Boolean(customBin && isInside(filePath, customBin));
 }
 
 function unusedPath(filePath: string): string {
@@ -48,11 +76,13 @@ export function recycleLibraryFile(filePath: string): boolean {
   const day = new Date().toISOString().slice(0, 10);
   const relative = path.relative(matched.root, source);
   const customBin = configuredRecycleBinPath();
+  const binRoot = customBin ?? path.join(matched.root, RECYCLE_BIN_DIR_NAME);
   const destination = unusedPath(
     customBin
-      ? path.join(customBin, day, matched.key, relative)
-      : path.join(matched.root, RECYCLE_BIN_DIR_NAME, day, relative),
+      ? path.join(binRoot, day, matched.key, relative)
+      : path.join(binRoot, day, relative),
   );
+  ensureRecycleBinIgnoreFiles(binRoot);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   try {
     fs.renameSync(filePath, destination);

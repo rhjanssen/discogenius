@@ -162,7 +162,7 @@ export async function runRenameWorkUnit(job: CommandModel, ctx: CommandHandlerCo
     const resumed = job.payload?.restartResume ? "resumed after restart - " : "";
     while (plan.cursor < plan.total || !renamePlanComplete(plan)) {
         if (CommandQueueManager.stopRequested(job.id)) throw new Error("Rename cancellation requested");
-        if (FileMutationJournal.hasPending()) throw new Error("Recover pending file mutations before continuing rename");
+        if (FileMutationJournal.hasPending({ ignoreLiveOwners: true })) throw new Error("Recover pending file mutations before continuing rename");
         if (plan.cursor >= plan.total) {
             const planned = new Set((db.prepare("SELECT file_id FROM CommandRenameWork WHERE command_id = ? AND generation = ?")
                 .all(job.id, plan.generation) as Array<{ file_id: number }>).map(row => row.file_id));
@@ -210,7 +210,7 @@ export async function runRenameWorkUnit(job: CommandModel, ctx: CommandHandlerCo
         for (const row of album) {
             await ctx.yieldToEventLoop();
             assertOwner(job);
-            if (FileMutationJournal.hasPending()) throw new Error("Recover pending file mutations before continuing rename");
+            if (FileMutationJournal.hasPending({ ignoreLiveOwners: true })) throw new Error("Recover pending file mutations before continuing rename");
             const current = identity(row.file_id);
             const refused = current !== "null" && current !== row.identity_snapshot;
             const result: RenameApplyResult = refused

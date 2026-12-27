@@ -1088,7 +1088,7 @@ ${orderBy}
             excludeCommandId: job?.id, excludeRunningTypes: DOWNLOAD_COMMAND_NAMES,
         });
         if (!canStart) {
-            if (!FileMutationJournal.hasPending()) return { reason: reason ?? "Another command is running", running: true };
+            if (!FileMutationJournal.hasPending({ ignoreLiveOwners: true })) return { reason: reason ?? "Another command is running", running: true };
             const writer = CommandManager.runningLibraryFileWriter();
             return writer
                 ? { reason: `"${writer}" is changing library files`, running: true }

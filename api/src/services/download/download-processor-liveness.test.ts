@@ -1609,3 +1609,163 @@ test('yieldToPendingImports keeps yielding while an import is actively heartbeat
     assert.ok(Date.now() - expiredStarted < 250);
     CommandQueueManager.cancel(expired.id);
 });
+
+test('live-owned FMJ and artwork intents during ApplyCuration do not block ImportDownload or importBlocker', async (t) => {
+    const { ArtworkMutationJournal, artworkFileIdentity } = await import('../metadata/artwork-mutation-journal.js');
+    const { commitArtworkSidecar } = await import('../metadata/artwork-sidecar-commit.js');
+
+    const workDir = path.join(tempDir, 'live-owner-fmj');
+    fs.mkdirSync(workDir, { recursive: true });
+    const source = path.join(workDir, 'track.flac');
+    const target = path.join(workDir, 'track-moved.flac');
+    fs.writeFileSync(source, 'live fmj audio');
+    const fileId = Number(db.prepare(`
+        INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, file_type, library_slot)
+        VALUES (?, 'track.flac', 'track.flac', ?, 'flac', 'track', 'stereo')
+    `).run(source, workDir).lastInsertRowid);
+
+    const curationId = CommandQueueManager.push(CommandNames.ApplyCuration, {});
+    claim(curationId, 'curation-owner', new Date());
+
+    const liveFmjId = await FileMutationJournal.prepare('TrackFiles', fileId, source, source, target, { liveOwner: true });
+    try {
+        assert.equal(
+            FileMutationJournal.hasPending({ ignoreLiveOwners: true }),
+            false,
+            'live-owned FMJ intent must be ignored when ignoreLiveOwners is true',
+        );
+        assert.equal(
+            FileMutationJournal.hasPending(),
+            true,
+            'default hasPending() must still report live-owned FMJ intents',
+        );
+        assert.equal(
+            CommandManager.canStartCommand(CommandNames.ImportDownload).canStart,
+            true,
+            'folder-scoped ImportDownload must not be blocked by live-owned ApplyCuration FMJ intent',
+        );
+        assert.equal(
+            CommandQueueManager.importBlocker(),
+            null,
+            'importBlocker must allow pending imports while ApplyCuration holds a live FMJ intent',
+        );
+        assert.equal(
+            CommandManager.canStartCommand(CommandNames.CleanupTempFiles).canStart,
+            false,
+            'global disk command must still wait while a live FMJ intent is active',
+        );
+    } finally {
+        FileMutationJournal.releaseLiveOwner(liveFmjId);
+        await FileMutationJournal.recoverOne(liveFmjId);
+    }
+
+    // Live-owned ArtworkMutationJournal intent via commitArtworkSidecar must also not block ImportDownload.
+    const artistMbid = 'artist-live-artwork';
+    db.prepare(`INSERT OR IGNORE INTO ArtistMetadata (mbid, name) VALUES (?, 'Live Art Artist')`).run(artistMbid);
+    const coverDest = path.join(workDir, 'cover.jpg');
+    const coverStaged = path.join(workDir, '.staged-cover.jpg');
+    fs.writeFileSync(coverStaged, 'staged-cover-bytes');
+    const replacementIdentity = artworkFileIdentity(coverStaged)!;
+    const replacementHash = (JSON.parse(replacementIdentity) as { hash: string }).hash;
+    db.prepare(`
+        INSERT INTO MetadataFiles (artist_id, file_path, relative_path, library_root, extension, type, file_type, canonical_artist_mbid)
+        VALUES (?, ?, 'cover.jpg', ?, 'jpg', 'ArtistImage', 'cover', ?)
+    `).run(artistMbid, coverDest, workDir, artistMbid);
+
+    const observedDuringPublish: Array<{
+        hasPendingIgnoreLive: boolean;
+        canStartImport: boolean;
+        importBlocker: ReturnType<typeof CommandQueueManager.importBlocker>;
+        canStartGlobal: boolean;
+    }> = [];
+    const originalPublish = ArtworkMutationJournal.publish.bind(ArtworkMutationJournal);
+    t.mock.method(ArtworkMutationJournal, 'publish', (id: string) => {
+        observedDuringPublish.push({
+            hasPendingIgnoreLive: FileMutationJournal.hasPending({ ignoreLiveOwners: true }),
+            canStartImport: CommandManager.canStartCommand(CommandNames.ImportDownload).canStart,
+            importBlocker: CommandQueueManager.importBlocker(),
+            canStartGlobal: CommandManager.canStartCommand(CommandNames.CleanupTempFiles).canStart,
+        });
+        return originalPublish(id);
+    });
+
+    const outcome = commitArtworkSidecar({
+        unchanged: false,
+        stagedPath: coverStaged,
+        destination: coverDest,
+        scope: { coverEntity: 'Artist', entityId: artistMbid, coverType: 'cover' },
+        folder: workDir,
+        hash: replacementHash,
+        source: null,
+        originalIdentity: null,
+        replacementIdentity,
+        assertWitnesses: () => {},
+        assertSource: () => {},
+        followUp: {
+            entityId: artistMbid,
+            coverEntity: 'Artist',
+            coverTypes: ['cover'],
+            outputPath: coverDest,
+            reason: 'test',
+        },
+    });
+    assert.equal(outcome, 'written');
+    assert.equal(observedDuringPublish.length, 1, 'publish hook must have executed');
+    assert.equal(observedDuringPublish[0].hasPendingIgnoreLive, false);
+    assert.equal(observedDuringPublish[0].canStartImport, true);
+    assert.equal(observedDuringPublish[0].importBlocker, null);
+    assert.equal(observedDuringPublish[0].canStartGlobal, false);
+
+    CommandQueueManager.complete(curationId, 'curation-owner');
+    db.prepare('DELETE FROM TrackFiles WHERE id = ?').run(fileId);
+    db.prepare('DELETE FROM ArtworkLibraryLinks WHERE file_path = ?').run(coverDest);
+    db.prepare('DELETE FROM MetadataFiles WHERE file_path = ?').run(coverDest);
+    fs.rmSync(workDir, { recursive: true, force: true });
+});
+
+test('unowned FMJ and artwork intents still block ImportDownload, importBlocker, and RenameFiles', async () => {
+    const { ArtworkMutationJournal } = await import('../metadata/artwork-mutation-journal.js');
+
+    const workDir = path.join(tempDir, 'unowned-fmj');
+    fs.mkdirSync(workDir, { recursive: true });
+    const source = path.join(workDir, 'abandoned.flac');
+    const target = path.join(workDir, 'abandoned-moved.flac');
+    fs.writeFileSync(source, 'abandoned audio');
+    const fileId = Number(db.prepare(`
+        INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, file_type, library_slot)
+        VALUES (?, 'abandoned.flac', 'abandoned.flac', ?, 'flac', 'track', 'stereo')
+    `).run(source, workDir).lastInsertRowid);
+
+    const abandonedFmjId = await FileMutationJournal.prepare('TrackFiles', fileId, source, source, target);
+    try {
+        assert.equal(FileMutationJournal.hasPending({ ignoreLiveOwners: true }), true);
+        assert.equal(CommandManager.canStartCommand(CommandNames.ImportDownload).canStart, false);
+        assert.equal(CommandManager.canStartCommand(CommandNames.RenameFiles).canStart, false);
+        const blocker = CommandQueueManager.importBlocker();
+        assert.ok(blocker, 'unowned FMJ intent must block importBlocker');
+        assert.equal(blocker.running, false);
+    } finally {
+        await FileMutationJournal.recoverOne(abandonedFmjId);
+    }
+
+    const coverDest = path.join(workDir, 'abandoned-cover.jpg');
+    const coverStaged = path.join(workDir, '.abandoned-staged.jpg');
+    fs.writeFileSync(coverStaged, 'abandoned cover');
+    const abandonedArtId = ArtworkMutationJournal.prepare(
+        { coverEntity: 'Artist', entityId: 'abandoned-artist', coverType: 'cover' },
+        coverDest,
+        coverStaged,
+    );
+    try {
+        assert.equal(FileMutationJournal.hasPending({ ignoreLiveOwners: true }), true);
+        assert.equal(CommandManager.canStartCommand(CommandNames.ImportDownload).canStart, false);
+        assert.equal(CommandManager.canStartCommand(CommandNames.RenameFiles).canStart, false);
+        const blocker = CommandQueueManager.importBlocker();
+        assert.ok(blocker, 'unowned artwork intent must block importBlocker');
+        assert.equal(blocker.running, false);
+    } finally {
+        ArtworkMutationJournal.recoverOneSync(abandonedArtId);
+        db.prepare('DELETE FROM TrackFiles WHERE id = ?').run(fileId);
+        fs.rmSync(workDir, { recursive: true, force: true });
+    }
+});

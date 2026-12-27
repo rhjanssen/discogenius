@@ -62,8 +62,12 @@ export class CommandManager {
         const definition = this.getDefinition(jobType);
         const diskScope = commandDiskScope(definition);
         // A pending journal is a half-finished rename. Folder-scoped retag and
-        // import must wait for it too; they no longer take the global disk slot.
-        if (commandWritesLibraryFiles(definition) && FileMutationJournal.hasPending()) {
+        // import skip live-owned intents (another folder-scoped writer in flight)
+        // and wait only for abandoned/global recovery; global commands wait on all.
+        if (
+            commandWritesLibraryFiles(definition)
+            && FileMutationJournal.hasPending(diskScope === "folder" ? { ignoreLiveOwners: true } : undefined)
+        ) {
             return { canStart: false, reason: 'Interrupted file changes are recovered first' };
         }
         // An aged import waits ahead of backup and other global maintenance.

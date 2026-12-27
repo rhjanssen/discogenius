@@ -697,3 +697,47 @@ test("a rename killed after the move restores the file and renames it once", asy
     const stored = JSON.parse((database.db.prepare("SELECT result FROM CommandRenameWork WHERE command_id = ?").get(job.id) as { result: string }).result) as { renamed: number };
     assert.equal(stored.renamed, 1);
 });
+
+test("live-owned FMJ intent does not abort concurrent folder-scoped rename, while unowned intent does", async (t) => {
+    const dir = path.join(tempDir, "concurrent-rename-live-fmj");
+    fs.mkdirSync(dir, { recursive: true });
+    const fileA = path.join(dir, "a.flac");
+    const fileB = path.join(dir, "b.flac");
+    const fileBMoved = path.join(dir, "b-moved.flac");
+    fs.writeFileSync(fileA, "track a");
+    fs.writeFileSync(fileB, "track b");
+    const artist = (database.db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'restart-artist'").get() as { id: number }).id;
+    const recording = (database.db.prepare("SELECT id FROM Recordings WHERE mbid = 'restart-recording'").get() as { id: number }).id;
+    const idA = Number(database.db.prepare(`
+        INSERT INTO TrackFiles (artist_metadata_id, recording_id, file_path, filename, relative_path, library_root, extension, file_type, library_slot)
+        VALUES (?, ?, ?, 'a.flac', 'a.flac', ?, 'flac', 'track', 'stereo')
+    `).run(artist, recording, fileA, dir).lastInsertRowid);
+    const idB = Number(database.db.prepare(`
+        INSERT INTO TrackFiles (artist_metadata_id, recording_id, file_path, filename, relative_path, library_root, extension, file_type, library_slot)
+        VALUES (?, ?, ?, 'b.flac', 'b.flac', ?, 'flac', 'track', 'stereo')
+    `).run(artist, recording, fileB, dir).lastInsertRowid);
+
+    const liveIntent = await journal.FileMutationJournal.prepare("TrackFiles", idB, fileB, fileB, fileBMoved, { liveOwner: true });
+    try {
+        t.mock.method(renames.RenameTrackFileService, "executeRenameFiles", async (fileIds: number[]) => ({
+            renamed: fileIds.length, skipped: 0, conflicts: 0, missing: 0, cleanedDirectories: 0, errors: [],
+        }));
+        const jobLive = claim(queue.CommandNames.RenameFiles, { ids: [idA] });
+        const result = await rename.runRenameWorkUnit(jobLive, context.buildHandlerContext(), () => [idA], false);
+        assert.equal(result.renamed, 1, "live-owned FMJ intent must not abort concurrent rename work");
+    } finally {
+        journal.FileMutationJournal.releaseLiveOwner(liveIntent);
+    }
+
+    // Now the same intent is unowned/abandoned and MUST abort rename work.
+    try {
+        const jobAbandoned = claim(queue.CommandNames.RenameFiles, { ids: [idA] });
+        await assert.rejects(
+            rename.runRenameWorkUnit(jobAbandoned, context.buildHandlerContext(), () => [idA], false),
+            /Recover pending file mutations/,
+        );
+    } finally {
+        await journal.FileMutationJournal.recoverOne(liveIntent);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

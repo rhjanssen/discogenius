@@ -624,3 +624,134 @@ test("a cover and lyrics leave an album folder that has no music any more", () =
   assert.equal(fs.existsSync(path.join(tempDir, "Prune Artist", "folder.jpg")), true);
   assert.deepEqual(db.prepare("SELECT file_path FROM MetadataFiles").pluck().all(), [path.join(kept, "cover.jpg")]);
 });
+
+test("skip_single_versions lets unmonitored single-edit files delete as duplicates of the monitored album track", async () => {
+  const { updateConfig } = await import("../config/config.js");
+  const { classifyUnmonitoredFiles } = await import("./unmonitored-file-policy.js");
+  seedArtist();
+  seedLibraryGroup("rg-album", 1);
+  seedLibraryGroup("rg-single", 0);
+  db.prepare("UPDATE Albums SET primary_type = 'Album' WHERE mbid = 'rg-album'").run();
+  db.prepare("UPDATE Albums SET primary_type = 'Single' WHERE mbid = 'rg-single'").run();
+  const albumId = (db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-album'").get() as { id: number }).id;
+  const singleId = (db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-single'").get() as { id: number }).id;
+  const albumEdition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+    VALUES ('ed-album-sv', ?, 'rg-album', 'artist-mbid', 'The Album') RETURNING id
+  `).get(albumId) as { id: number };
+  const singleEdition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+    VALUES ('ed-single-sv', ?, 'rg-single', 'artist-mbid', 'Hit Song') RETURNING id
+  `).get(singleId) as { id: number };
+  const albumRec = db.prepare(`
+    INSERT INTO Recordings (mbid, title, artist_mbid, length_ms, is_video)
+    VALUES ('rec-album-sv', 'Hit Song', 'artist-mbid', 240000, 0) RETURNING id
+  `).get() as { id: number };
+  const singleRec = db.prepare(`
+    INSERT INTO Recordings (mbid, title, artist_mbid, length_ms, is_video)
+    VALUES ('rec-single-sv', 'Hit Song (Radio Edit)', 'artist-mbid', 195000, 0) RETURNING id
+  `).get() as { id: number };
+  const albumTrack = db.prepare(`
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title, length_ms)
+    VALUES ('tr-album-sv', ?, 'ed-album-sv', ?, 'rec-album-sv', 1, 1, 'Hit Song', 240000) RETURNING id
+  `).get(albumEdition.id, albumRec.id) as { id: number };
+  const singleTrack = db.prepare(`
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title, length_ms)
+    VALUES ('tr-single-sv', ?, 'ed-single-sv', ?, 'rec-single-sv', 1, 1, 'Hit Song (Radio Edit)', 195000) RETURNING id
+  `).get(singleEdition.id, singleRec.id) as { id: number };
+  db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version)
+    VALUES (?, ?, 'auto', 1, 1)
+  `).run(testLibraryId, albumEdition.id);
+  const albumFile = insertFile({
+    fileType: "track", slot: "stereo", rg: "rg-album", folder: "C:/lib/Album",
+    albumEditionId: albumEdition.id, recordingId: albumRec.id, rec: "rec-album-sv",
+  });
+  db.prepare("UPDATE TrackFiles SET track_id = ? WHERE id = ?").run(albumTrack.id, albumFile);
+  const singleFile = insertFile({
+    fileType: "track", slot: "stereo", rg: "rg-single", folder: "C:/lib/Single",
+    albumEditionId: singleEdition.id, recordingId: singleRec.id, rec: "rec-single-sv",
+  });
+  db.prepare("UPDATE TrackFiles SET track_id = ? WHERE id = ?").run(singleTrack.id, singleFile);
+
+  try {
+    updateConfig("filtering", { skip_single_versions: false });
+    assert.equal(classifyUnmonitoredFiles(db, [singleFile], { mode: "coverage" })[0].action, "keep");
+
+    updateConfig("filtering", { skip_single_versions: true });
+    assert.equal(classifyUnmonitoredFiles(db, [singleFile], { mode: "coverage" })[0].action, "delete");
+  } finally {
+    updateConfig("filtering", { skip_single_versions: false });
+  }
+});
+
+test("unmonitored excluded remix, live and demo files delete when uncovered, while stale matches and videos stay", async () => {
+  const { updateConfig } = await import("../config/config.js");
+  const { classifyUnmonitoredFiles } = await import("./unmonitored-file-policy.js");
+  seedArtist();
+  seedLibraryGroup("rg-alt", 0);
+  const altAlbumId = (db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-alt'").get() as { id: number }).id;
+  const altEdition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+    VALUES ('ed-alt', ?, 'rg-alt', 'artist-mbid', 'Alt Cuts') RETURNING id
+  `).get(altAlbumId) as { id: number };
+  const staleEdition = db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title)
+    VALUES ('ed-stale-alt', ?, 'rg-alt', 'artist-mbid', 'Stale Alt') RETURNING id
+  `).get(altAlbumId) as { id: number };
+
+  const mkRec = (mbid: string, title: string, isVideo = 0) => db.prepare(`
+    INSERT INTO Recordings (mbid, title, artist_mbid, length_ms, is_video)
+    VALUES (?, ?, 'artist-mbid', 210000, ?) RETURNING id
+  `).get(mbid, title, isVideo) as { id: number };
+  const remixRec = mkRec("rec-remix", "Song (Club Remix)");
+  const liveRec = mkRec("rec-live", "Song (Live)");
+  const demoRec = mkRec("rec-demo", "Song (Demo)");
+  const studioRec = mkRec("rec-studio-unmon", "Song");
+  const staleRemixRec = mkRec("rec-stale-remix", "Song (Stale Remix)");
+  const liveVideoRec = mkRec("rec-live-video", "Song (Live)", 1);
+
+  const staleTrack = db.prepare(`
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title, length_ms)
+    VALUES ('tr-stale-remix', ?, 'ed-stale-alt', ?, 'rec-stale-remix', 1, 1, 'Song (Stale Remix)', 210000) RETURNING id
+  `).get(staleEdition.id, staleRemixRec.id) as { id: number };
+  const staleProviderItem = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title)
+    VALUES ('tidal', 'track', 'stale-track-1', 'Song (Stale Remix)') RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderTrackMatches (
+      provider_track_item_id, recording_id, track_id, match_state, decision_source, confidence, method, matcher_version
+    ) VALUES (?, ?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(staleProviderItem.id, staleRemixRec.id, staleTrack.id);
+
+  const remixFile = insertFile({ fileType: "track", slot: "stereo", rg: "rg-alt", albumEditionId: altEdition.id, recordingId: remixRec.id, rec: "rec-remix" });
+  const liveFile = insertFile({ fileType: "track", slot: "stereo", rg: "rg-alt", albumEditionId: altEdition.id, recordingId: liveRec.id, rec: "rec-live" });
+  const demoFile = insertFile({ fileType: "track", slot: "stereo", rg: "rg-alt", albumEditionId: altEdition.id, recordingId: demoRec.id, rec: "rec-demo" });
+  const studioFile = insertFile({ fileType: "track", slot: "stereo", rg: "rg-alt", albumEditionId: altEdition.id, recordingId: studioRec.id, rec: "rec-studio-unmon" });
+  const staleRemixFile = insertFile({ fileType: "track", slot: "stereo", rg: "rg-alt", albumEditionId: staleEdition.id, recordingId: staleRemixRec.id, rec: "rec-stale-remix" });
+  const liveVideoFile = insertFile({ fileType: "video", slot: "video", rg: "rg-alt", albumEditionId: altEdition.id, recordingId: liveVideoRec.id, rec: "rec-live-video" });
+  const ids = [remixFile, liveFile, demoFile, studioFile, staleRemixFile, liveVideoFile];
+
+  const actionById = () => new Map(
+    classifyUnmonitoredFiles(db, ids, { mode: "coverage" }).map((decision) => [decision.id, decision.action]),
+  );
+
+  try {
+    updateConfig("filtering", { include_remix: true, include_live: true, include_demo: true });
+    assert.deepEqual([...actionById().values()], ["keep", "keep", "keep", "keep", "keep", "keep"]);
+
+    updateConfig("filtering", { include_remix: false, include_live: false, include_demo: false });
+    const actions = actionById();
+    assert.equal(actions.get(remixFile), "delete");
+    assert.equal(actions.get(liveFile), "delete");
+    assert.equal(actions.get(demoFile), "delete");
+    assert.equal(actions.get(studioFile), "keep");
+    assert.equal(actions.get(staleRemixFile), "keep", "stale automatic match must not be deleted");
+    assert.equal(actions.get(liveVideoFile), "keep", "audio version filters must not delete video files");
+  } finally {
+    updateConfig("filtering", { include_remix: true, include_live: true, include_demo: true });
+    db.prepare("DELETE FROM ProviderTrackMatches").run();
+    db.prepare("DELETE FROM ProviderItems").run();
+  }
+});

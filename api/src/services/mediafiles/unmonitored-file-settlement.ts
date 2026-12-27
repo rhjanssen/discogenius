@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { UnmonitoredFilesPreviewContract } from "../../contracts/config.js";
 import { db, withSqliteWriteGate } from "../../database.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
@@ -17,6 +18,8 @@ export interface SettlementResult {
   missing: number;
   errors: number;
 }
+
+const SETTLEMENT_MOVE_CHUNK_SIZE = 25;
 
 const isEnabled = () => getConfigSection("monitoring")?.remove_unmonitored_files === true;
 
@@ -39,7 +42,13 @@ export async function settleArtistFiles(artistId: string, options: {
       .all(jsonList(moves.map((move) => move.id))) as Array<{ file_path: string; library_root: string }>) {
       oldFolders.set(path.dirname(file_path), { directory: path.dirname(file_path), libraryRoot: library_root });
     }
-    await withSqliteWriteGate(() => assignMoves(moves), "unmonitored-files:move");
+    for (let start = 0; start < moves.length; start += SETTLEMENT_MOVE_CHUNK_SIZE) {
+      const chunk = moves.slice(start, start + SETTLEMENT_MOVE_CHUNK_SIZE);
+      await withSqliteWriteGate(() => assignMoves(chunk), "unmonitored-files:move");
+      if (start + SETTLEMENT_MOVE_CHUNK_SIZE < moves.length) {
+        await yieldToEventLoop();
+      }
+    }
   }
   const kept = new Map<string, number>();
   for (const decision of decisions) {
@@ -48,10 +57,7 @@ export async function settleArtistFiles(artistId: string, options: {
   for (const [reason, count] of kept) console.log(`[unmonitored-files] ${artistId}: ${count} kept, ${reason}`);
 
   const moved = moves.length > 0 ? await renameMovedFiles(artistId, moves, oldFolders) : 0;
-  // Ungated deletes fail at once while a worker holds the shared writer.
-  const pruned = await withSqliteWriteGate(
-    () => LibraryFilesService.pruneUnmonitoredFiles(artistId, options), "unmonitored-files:delete",
-  );
+  const pruned = await LibraryFilesService.pruneUnmonitoredFilesAsync(artistId, options);
   return { moved, ...pruned };
 }
 
@@ -87,12 +93,10 @@ async function renameMovedFiles(
   const ids = moves.map((move) => move.id).reverse();
   const replaced = moves.flatMap((move) => move.replacesFileId ?? []);
   if (replaced.length > 0) {
-    await withSqliteWriteGate(
-      () => LibraryFilesService.pruneUnmonitoredFiles(artistId, { fileIds: replaced, filesOnly: true }), "unmonitored-files:delete",
-    );
+    await LibraryFilesService.pruneUnmonitoredFilesAsync(artistId, { fileIds: replaced, filesOnly: true });
   }
   const { renamed } = await RenameTrackFileService.executeRenameFiles(ids);
-  await withSqliteWriteGate(() => LibraryFilesService.pruneLeftoversInEditionDirectories(oldFolders), "unmonitored-files:delete");
+  await LibraryFilesService.pruneLeftoversInEditionDirectoriesAsync(oldFolders);
   await withSqliteWriteGate(
     () => CommandQueueManager.push(CommandNames.RetagFiles, { ids }, `retag-files:moved:${ids.join(",")}`), "unmonitored-files:retag",
   );

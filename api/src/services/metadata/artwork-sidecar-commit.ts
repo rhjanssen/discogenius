@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import { db, isSqliteBusyError } from "../../database.js";
+import { claimFileMutationOwner, releaseFileMutationOwner } from "../commands/disk-admission.js";
 import { ArtworkMutationJournal } from "./artwork-mutation-journal.js";
 import { claimPublishedArtworkRow, rememberLibraryCoverSidecar } from "./media-cover-library-storage.js";
 import { storeArtworkSource, type ArtworkIdentity, type ArtworkSource } from "./media-cover-state.js";
@@ -38,6 +40,7 @@ export function commitArtworkSidecar(options: {
   followUp: ArtworkMaterializeFollowUp;
 }): ArtworkSidecarCommitResult {
   let intentId: string | null = null;
+  let claimedIntentId: string | null = null;
   const restore = (id: string): void => {
     try { ArtworkMutationJournal.recoverOneSync(id); }
     catch (error) {
@@ -47,6 +50,9 @@ export function commitArtworkSidecar(options: {
   try {
     if (!options.unchanged) {
       if (!options.replacementIdentity) throw new Error("Staged artwork is missing");
+      const candidateId = randomUUID();
+      claimFileMutationOwner(candidateId);
+      claimedIntentId = candidateId;
       const recorded = tryShortSqliteWrite(() => {
         options.assertWitnesses();
         return ArtworkMutationJournal.recordIntent(
@@ -55,6 +61,7 @@ export function commitArtworkSidecar(options: {
           options.stagedPath,
           options.originalIdentity,
           options.replacementIdentity!,
+          candidateId,
         );
       }, "artwork:intent");
       if (!recorded.ok) {
@@ -96,6 +103,7 @@ export function commitArtworkSidecar(options: {
     }
     throw error;
   } finally {
+    if (claimedIntentId) releaseFileMutationOwner(claimedIntentId);
     // Once an intent exists, recovery owns its paths, including a failed restore.
     if (!intentId) fs.rmSync(options.stagedPath, { force: true });
   }
