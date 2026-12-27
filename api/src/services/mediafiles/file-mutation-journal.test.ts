@@ -89,9 +89,7 @@ test("intent without a filesystem mutation clears safely after reopening the dat
     assert.deepEqual(await journal.recoverPending(), []);
     assert.equal(fs.readFileSync(source, "utf8"), "untouched audio file fixture");
     assert.equal(journal.hasPending(), false);
-});
-
-test("a process interruption after moving restores the exact original path before file jobs start", async () => {
+});test("a process interruption after moving restores the exact original path before file jobs start", async () => {
     const id = await prepare();
     await journal.move(id);
     assert.equal(fs.existsSync(source), false);
@@ -144,9 +142,7 @@ test("duplicate deletion restores before commit and cleans only its staged file 
     assert.equal(fs.existsSync(source), false);
     assert.equal(fs.existsSync(committedStage), false);
     assert.equal(journal.hasPending(), false);
-});
-
-test("changed destination bytes are preserved and reported instead of guessed away", async () => {
+});test("changed destination bytes are preserved and reported instead of guessed away", async () => {
     const id = await prepare();
     await journal.move(id);
     fs.writeFileSync(target, "changed externally");
@@ -317,5 +313,3 @@ test("per-intent live ownership protects FileMutationJournal intents even when n
     assert.equal(fs.existsSync(target), false);
     assert.equal(journal.hasPending(), false);
 });
-
-

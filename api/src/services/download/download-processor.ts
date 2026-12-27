@@ -2131,6 +2131,20 @@ export class DownloadProcessor {
                 const plan = DownloadWaitQueue.planNextPage(fullProviders, this.admissionCursor);
                 this.admissionCursor = plan.nextCursor;
 
+                if (plan.obsoleteWaits.length > 0) {
+                    let retired = 0;
+                    await runGatedChunkedWrite(
+                        plan.obsoleteWaits,
+                        (obsolete) => {
+                            if (DownloadWaitQueue.retireObsoleteWait(obsolete.wait)) retired += 1;
+                        },
+                        25,
+                        'download:retire-obsolete',
+                    );
+                    if (retired > 0) DownloadWaitQueue.notifyQueueChanged();
+                    if (await this.stopAdmissionIfHalted()) return;
+                }
+
                 if (plan.reasonUpdates.length > 0) {
                     await runGatedChunkedWrite(
                         plan.reasonUpdates,
