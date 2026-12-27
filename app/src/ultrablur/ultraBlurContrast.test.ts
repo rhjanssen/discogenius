@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WAVEFORM_FOREGROUND_ALPHA } from "@/components/ui/SeekBar";
 import { acrylicRecipe, createDiscogeniusTheme, getArtworkBrand, getMaterialPalette, accentColors, type MaterialFill } from "@/theme/theme";
 import { acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
@@ -251,12 +252,10 @@ describe("contrast on Acrylic over any backdrop", () => {
         expect(worstContrast(theme[token], [seekTrack]), `${token} against SeekBar track`).toBeGreaterThanOrEqual(WCAG_UI);
         expect(worstContrast(theme.colorNeutralForegroundOnBrand, [hexToRgb(theme[token])]), `label on ${token}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }
-      if (mode === "dark") {
-        // Dark waveform track is 50% of colorNeutralForeground1 over the wash/chrome.
-        const fg1 = hexToRgb(theme.colorNeutralForeground1);
-        for (const surface of [...panes, ...washes]) {
-          expect(contrast(over(fg1, 0.5, surface), surface), "dark waveform on chrome/wash").toBeGreaterThanOrEqual(WCAG_UI);
-        }
+      const fg1 = hexToRgb(theme.colorNeutralForeground1);
+      const waveformAlpha = WAVEFORM_FOREGROUND_ALPHA[mode];
+      for (const surface of [...panes, ...washes]) {
+        expect(contrast(over(fg1, waveformAlpha, surface), surface), `${mode} waveform on chrome/wash`).toBeGreaterThanOrEqual(WCAG_UI);
       }
     });
 
