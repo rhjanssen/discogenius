@@ -52,7 +52,7 @@ import {
 import { runRuntimeMaintenance } from "./services/commands/runtime-maintenance.js";
 import { getRecentHealthDiagnosticsSnapshot } from "./services/commands/health.js";
 import { startPushMessages } from "./services/notifications/push-messages.js";
-import { listProviderAuthPublic } from "./services/providers/provider-auth-state.js";
+import { runRead } from "./services/database/read-workers.js";
 import { CommandExecutor } from "./services/commands/command-executor.js";
 import { CommandWorkerPool } from "./services/commands/worker/command-worker-pool.js";
 import { readIntEnv } from "./utils/env.js";
@@ -275,16 +275,16 @@ app.get("/api/ping", (_req, res) => {
   res.status(200).type("text/plain").send("pong");
 });
 
-app.get("/health", (_req, res) => {
+app.get("/health", async (_req, res) => {
   // Liveness only. Diagnostic snapshots (queue, WAL, imports) live on
   // /api/health so a stale command or last week's failed import cannot 503
   // a reverse-proxy probe and restart a busy process. providerAuth is a
   // read of the persisted login state. status stays "ok" even when a
   // provider needs a new login.
   res.setHeader("cache-control", "no-store");
-  let providerAuth: ReturnType<typeof listProviderAuthPublic> = [];
+  let providerAuth: Awaited<ReturnType<typeof runRead<"providerAuth">>> = [];
   try {
-    providerAuth = listProviderAuthPublic();
+    providerAuth = await runRead("providerAuth");
   } catch {
     providerAuth = [];
   }

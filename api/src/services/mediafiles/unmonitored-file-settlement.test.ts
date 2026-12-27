@@ -246,6 +246,182 @@ test("files of an album the user removed do not move to another edition", async 
   assert.deepEqual(onDisk(), on(102, "2018"));
 });
 
+test("settleArtistFiles never holds the SQLite write gate during filesystem deletions and preserves recycle/history/leftover semantics", async (t) => {
+  const { writeGateIsHeld } = await import("../commands/disk-admission.js");
+  const { HISTORY_EVENT_TYPES } = await import("../commands/history-events.js");
+  const { sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+
+  db.prepare("DELETE FROM history_events").run();
+  updateConfig("monitoring", { remove_unmonitored_files: true, recycle_bin_days: 7 });
+
+  // Seed 30 tracks on both editions (101 unmonitored, 102 monitored) so settlement deletes > 25 files in chunks
+  // plus linked lyrics and an untracked cover.jpg leftover in edition 101's folder.
+  db.prepare("INSERT OR IGNORE INTO LibraryAlbums (library_id, release_group_id, selection_mode) VALUES (?, 1, 'auto')").run(stereo);
+  db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version) VALUES (?, 102, 'auto', 1, 1)").run(stereo);
+
+  const trackCount = 30;
+  for (let i = 2; i <= trackCount; i += 1) {
+    const recId = 200 + i;
+    db.prepare("INSERT INTO Recordings (id, mbid, title, artist_mbid, length_ms, is_video) VALUES (?, ?, ?, ?, 240000, 0)")
+      .run(recId, `recording-${recId}`, `Song ${i}`, ARTIST);
+    for (const edition of [101, 102]) {
+      const trackId = edition * 100 + i;
+      db.prepare(`
+        INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+      `).run(trackId, `track-${trackId}`, edition, `edition-${edition}`, recId, `recording-${recId}`, i, `Song ${i}`);
+    }
+  }
+
+  const insertTrackFile = (edition: number, index: number, recordingId: number, trackId: number, content: string): number => {
+    const name = `${String(index).padStart(2, "0")} - Song ${index}.flac`;
+    const relative = `Bastille/Album 1 {mbid-edition-${edition}}/${name}`;
+    const filePath = path.join(root, relative);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, content);
+    return Number(db.prepare(`
+      INSERT INTO TrackFiles (
+        artist_metadata_id, library_id, release_group_id, album_edition_id, track_id, recording_id,
+        canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid,
+        file_path, relative_path, library_root, filename, extension, file_type, codec, bit_depth, sample_rate
+      ) VALUES (1, ?, 1, ?, ?, ?, ?, 'group-1', ?, ?, ?, ?, ?, ?, ?, 'flac', 'track', 'FLAC', 16, 44100)
+    `).run(
+      stereo, edition, trackId, recordingId, ARTIST, `edition-${edition}`, `track-${trackId}`, `recording-${recordingId}`,
+      filePath, relative, root, name,
+    ).lastInsertRowid);
+  };
+
+  // Track 1 uses existing seeded track/recording ids (101/102, recording 102).
+  const firstUnmonId = file(101, CD, "unmon-1");
+  file(102, CD, "mon-1");
+  for (let i = 2; i <= trackCount; i += 1) {
+    insertTrackFile(101, i, 200 + i, 101 * 100 + i, `unmon-${i}`);
+    insertTrackFile(102, i, 200 + i, 102 * 100 + i, `mon-${i}`);
+  }
+
+  // Add linked lyrics and an untracked cover.jpg in unmonitored edition 101's folder.
+  const unmonDir = path.join(root, "Bastille/Album 1 {mbid-edition-101}");
+  const lrcPath = path.join(unmonDir, "01 - Skateaway.lrc");
+  const coverPath = path.join(unmonDir, "cover.jpg");
+  fs.writeFileSync(lrcPath, "lyrics-101");
+  fs.writeFileSync(coverPath, "cover-101");
+  db.prepare(`
+    INSERT INTO LyricFiles (artist_id, track_file_id, relative_path, file_path, library_root, extension,
+      canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid)
+    VALUES (?, ?, ?, ?, ?, 'lrc', ?, 'group-1', 'edition-101', 'track-101', 'recording-102')
+  `).run(ARTIST, firstUnmonId, path.relative(root, lrcPath), lrcPath, root, ARTIST);
+
+  const fsOpsUnderWriteGate: string[] = [];
+  const fsOpsTotal = { rename: 0, rm: 0, unlink: 0, rmdir: 0 };
+  const wrapFs = <K extends "renameSync" | "rmSync" | "unlinkSync" | "rmdirSync">(
+    method: K,
+    counterKey: keyof typeof fsOpsTotal,
+  ) => {
+    const orig = fs[method].bind(fs) as (...args: any[]) => any;
+    t.mock.method(fs, method, (...args: any[]) => {
+      fsOpsTotal[counterKey] += 1;
+      if (writeGateIsHeld()) {
+        fsOpsUnderWriteGate.push(`${method}(${String(args[0])})`);
+      }
+      return orig(...args);
+    });
+  };
+  wrapFs("renameSync", "rename");
+  wrapFs("rmSync", "rm");
+  wrapFs("unlinkSync", "unlink");
+  wrapFs("rmdirSync", "rmdir");
+
+  const beforeDeleteGrants = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "unmonitored-files:delete")?.grants ?? 0;
+  const result = await settleArtistFiles(ARTIST);
+  const afterDeleteGrants = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "unmonitored-files:delete")?.grants ?? 0;
+
+  assert.deepEqual(
+    fsOpsUnderWriteGate,
+    [],
+    `filesystem deletion/recycle must never run while holding the SQLite write gate; observed: ${fsOpsUnderWriteGate.slice(0, 5).join(", ")}`,
+  );
+  assert.ok(afterDeleteGrants - beforeDeleteGrants >= 3, "30 deletes + extras + leftovers must commit in multiple bounded write-gate chunks");
+  assert.ok(fsOpsTotal.rename >= trackCount + 2, "expected files + lyrics + cover to be recycled via renameSync");
+  assert.equal(result.errors, 0);
+  assert.equal(result.deleted, trackCount + 2, "30 tracks + 1 linked lyric + 1 leftover cover");
+  assert.equal(fs.existsSync(unmonDir), false, "unmonitored edition folder should be removed after cleanup");
+
+  // Recycled files exist in the recycle bin.
+  const recycleDir = path.join(root, ".discogenius-recycle");
+  assert.equal(fs.existsSync(recycleDir), true, "recycled files must be moved to the recycle bin");
+
+  // Remaining TrackFiles belong only to monitored edition 102.
+  const remainingEditions = db.prepare("SELECT DISTINCT album_edition_id FROM TrackFiles").pluck().all();
+  assert.deepEqual(remainingEditions, [102]);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM TrackFiles").pluck().get(), trackCount);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM LyricFiles").pluck().get(), 0);
+
+  // History recorded TrackFileDeleted for every deleted TrackFile.
+  const historyDeletes = db.prepare("SELECT COUNT(*) FROM history_events WHERE event_type = ?").pluck().get(HISTORY_EVENT_TYPES.TrackFileDeleted);
+  assert.equal(historyDeletes, trackCount);
+});
+
+test("settleArtistFiles chunks move assignments into bounded <= 25 transactions without holding write gate during renames", async (t) => {
+  const { writeGateIsHeld } = await import("../commands/disk-admission.js");
+
+  updateConfig("monitoring", { remove_unmonitored_files: true, recycle_bin_days: 0 });
+  db.prepare("INSERT OR IGNORE INTO LibraryAlbums (library_id, release_group_id, selection_mode) VALUES (?, 1, 'auto')").run(stereo);
+  db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version) VALUES (?, 102, 'auto', 1, 1)").run(stereo);
+
+  // Seed 28 tracks on both editions; put files only on unmonitored edition 101 so all 28 move to monitored edition 102.
+  const moveCount = 28;
+  for (let i = 2; i <= moveCount; i += 1) {
+    const recId = 300 + i;
+    db.prepare("INSERT INTO Recordings (id, mbid, title, artist_mbid, length_ms, is_video) VALUES (?, ?, ?, ?, 240000, 0)")
+      .run(recId, `recording-${recId}`, `Move Song ${i}`, ARTIST);
+    for (const edition of [101, 102]) {
+      const trackId = edition * 1000 + i;
+      db.prepare(`
+        INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+      `).run(trackId, `track-${trackId}`, edition, `edition-${edition}`, recId, `recording-${recId}`, i, `Move Song ${i}`);
+    }
+  }
+
+  file(101, CD, "move-1");
+  for (let i = 2; i <= moveCount; i += 1) {
+    const name = `${String(i).padStart(2, "0")} - Move Song ${i}.flac`;
+    const relative = `Bastille/Album 1 {mbid-edition-101}/${name}`;
+    const filePath = path.join(root, relative);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, `move-${i}`);
+    const trackId = 101 * 1000 + i;
+    const recId = 300 + i;
+    db.prepare(`
+      INSERT INTO TrackFiles (
+        artist_metadata_id, library_id, release_group_id, album_edition_id, track_id, recording_id,
+        canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid,
+        file_path, relative_path, library_root, filename, extension, file_type, codec, bit_depth, sample_rate
+      ) VALUES (1, ?, 1, 101, ?, ?, ?, 'group-1', 'edition-101', ?, ?, ?, ?, ?, ?, 'flac', 'track', 'FLAC', 16, 44100)
+    `).run(stereo, trackId, recId, ARTIST, `track-${trackId}`, `recording-${recId}`, filePath, relative, root, name);
+  }
+
+  // Track how many times `unmonitored-files:move` enters the write gate via sqliteWriteMutexDiagnostics.
+  const { sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  const beforeMoveCount = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "unmonitored-files:move")?.grants ?? 0;
+
+  const fsUnderGate: string[] = [];
+  const origRename = fs.renameSync.bind(fs);
+  t.mock.method(fs, "renameSync", (...args: Parameters<typeof fs.renameSync>) => {
+    if (writeGateIsHeld()) fsUnderGate.push(String(args[0]));
+    return origRename(...args);
+  });
+
+  const result = await settleArtistFiles(ARTIST);
+  const afterMoveCount = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "unmonitored-files:move")?.grants ?? 0;
+
+  assert.deepEqual(fsUnderGate, [], "no renameSync may run while holding the SQLite write gate");
+  assert.equal(result.moved, moveCount);
+  assert.equal(result.errors, 0);
+  assert.equal(afterMoveCount - beforeMoveCount, 2, "28 moves must be chunked into 2 write-gate transactions (25 + 3)");
+  assert.equal(db.prepare("SELECT COUNT(*) FROM TrackFiles WHERE album_edition_id = 102").pluck().get(), moveCount);
+});
+
 function resetFiles() {
   db.prepare("DELETE FROM TrackFiles").run();
   fs.rmSync(root, { recursive: true, force: true });

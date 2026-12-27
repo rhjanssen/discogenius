@@ -1077,11 +1077,11 @@ export class RenameTrackFileService {
           }
         }
         });
-        if (FileMutationJournal.hasPending()) break;
+        if (FileMutationJournal.hasPending({ ignoreLiveOwners: true })) break;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         result.errors.push({ id, error: message });
-        if (FileMutationJournal.hasPending()) break;
+        if (FileMutationJournal.hasPending({ ignoreLiveOwners: true })) break;
       }
       await yieldRenameLoop();
     }

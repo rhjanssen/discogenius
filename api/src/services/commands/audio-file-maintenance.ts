@@ -18,7 +18,7 @@ import {
   nextPendingReplayGainAlbum,
   replayGainBackfillEnabled,
 } from "../mediafiles/replaygain-backfill.js";
-import { countPendingLyricsFiles, listPendingLyricsFileIds, lyricsStateKey, reconcileLyricsBatch } from "../mediafiles/lyrics-reconcile.js";
+import { listPendingLyricsFilePage, lyricsStateKey, reconcileLyricsBatch, type PendingLyricsCursor } from "../mediafiles/lyrics-reconcile.js";
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
 import { freeSpaceShortage } from "../mediafiles/free-space.js";
 import { filePassWorkerCount, PassProgress, runPool } from "../mediafiles/file-pass-pool.js";
@@ -164,28 +164,33 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
 export async function runReconcileLyrics(job: CommandModel, context: SchedulerMaintenanceHandlerContext): Promise<void> {
   const meta: DiskAdmissionMeta = { role: "other", commandId: job.id, reason: "reconcile lyrics" };
   const state = lyricsStateKey();
-  const progress = new PassProgress(countPendingLyricsFiles(state), "files");
-  const totals = { written: 0, removed: 0, embedded: 0, failed: 0 };
-  const summary = () => `${totals.written} sidecar(s) written, ${totals.removed} removed, `
-    + `${totals.embedded} file(s) embedded, ${totals.failed} failed; ${progress.summary()}`;
-  let cursor = 0;
+  const startedAt = Date.now();
+  const totals = { files: 0, written: 0, removed: 0, embedded: 0, failed: 0 };
+  const summary = () => {
+    const hours = (Date.now() - startedAt) / 3_600_000;
+    const rate = totals.files > 0 && hours > 0 ? `, ${Math.round(totals.files / hours)} files/hour` : "";
+    return `${totals.written} sidecar(s) written, ${totals.removed} removed, `
+      + `${totals.embedded} file(s) embedded, ${totals.failed} failed; ${totals.files} file(s)${rate}`;
+  };
+  let cursor: PendingLyricsCursor | null = null;
   for (;;) {
     await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("Lyrics reconcile cancelled");
-    const ids = listPendingLyricsFileIds(cursor, PAGE, state);
-    if (ids.length === 0) break;
-    cursor = ids[ids.length - 1];
-    const counts = await reconcileLyricsBatch(ids, meta, {
+    const page = listPendingLyricsFilePage(cursor, PAGE, state);
+    if (page.ids.length === 0) break;
+    cursor = page.nextCursor;
+    const counts = await reconcileLyricsBatch(page.ids, meta, {
       isCancelled: () => cancelled(job),
       onBeforeFile: () => yieldToPendingImports(job),
     });
     if (cancelled(job)) throw new Error("Lyrics reconcile cancelled");
+    totals.files += page.ids.length;
     totals.written += counts.written;
     totals.removed += counts.removed;
     totals.embedded += counts.embedded;
     totals.failed += counts.failed;
-    progress.done += ids.length;
-    context.updateCommandDescription({ progress: progress.percent(), description: `Reconciling lyrics: ${summary()}` });
+    context.updateCommandDescription({ progress: 1, description: `Reconciling lyrics: ${summary()}` });
+    if (!cursor) break;
   }
   context.updateCommandDescription({ progress: 100, description: `Lyrics reconciled: ${summary()}` });
 }

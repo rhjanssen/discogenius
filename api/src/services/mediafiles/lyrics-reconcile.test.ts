@@ -46,11 +46,16 @@ function seedTrackFile(filePath: string, editionId: number, n: number): number {
 
 async function runPass(): Promise<{ written: number; removed: number; embedded: number }> {
   const totals = { written: 0, removed: 0, embedded: 0 };
-  for (let ids = reconcile.listPendingLyricsFileIds(0, 100); ids.length > 0; ids = reconcile.listPendingLyricsFileIds(ids[ids.length - 1], 100)) {
-    const counts = await reconcile.reconcileLyricsBatch(ids, meta);
+  let cursor: import("./lyrics-reconcile.js").PendingLyricsCursor | null = null;
+  for (;;) {
+    const page = reconcile.listPendingLyricsFilePage(cursor, 100);
+    if (page.ids.length === 0) break;
+    const counts = await reconcile.reconcileLyricsBatch(page.ids, meta);
     totals.written += counts.written;
     totals.removed += counts.removed;
     totals.embedded += counts.embedded;
+    cursor = page.nextCursor;
+    if (!cursor) break;
   }
   return totals;
 }
@@ -84,7 +89,7 @@ test("lyrics sidecars follow save-lyrics: written from the embedded tag, removed
   assert.equal(fs.existsSync(none.replace(/\.m4a$/, ".txt")) || fs.existsSync(none.replace(/\.m4a$/, ".lrc")), false);
   assert.equal(on.written, 2);
   assert.deepEqual(indexedLyrics(), [plainSidecar, syncedSidecar]);
-  assert.deepEqual(reconcile.listPendingLyricsFileIds(0, 100), [], "every file is stamped");
+  assert.deepEqual(reconcile.listPendingLyricsFilePage(null, 100).ids, [], "every file is stamped");
 
   db.prepare("UPDATE TrackFiles SET lyrics_state = NULL").run();
   const again = await runPass();
@@ -226,4 +231,30 @@ test("reconcileLyricsBatch uses chunked lyrics:reconciled writes", async () => {
   } finally {
     captureSqliteWriteLockLabels(false);
   }
+});
+
+test("listPendingLyricsFilePage pages across NULL, < state, and > state rows without looping or returning stamped rows", () => {
+  const rows = db.prepare("SELECT id FROM TrackFiles WHERE file_type = 'track' ORDER BY id LIMIT 6").all() as Array<{ id: number }>;
+  assert.ok(rows.length >= 6);
+  const [nullA, nullB, ltA, currentRow, gtA, gtB] = rows.map((row) => row.id);
+  const state = "save=1;embed=0";
+  const update = db.prepare("UPDATE TrackFiles SET lyrics_state = ? WHERE id = ?");
+  db.prepare("UPDATE TrackFiles SET lyrics_state = ? WHERE file_type = 'track'").run(state);
+  update.run(null, nullA);
+  update.run(null, nullB);
+  update.run("save=0;embed=0", ltA);
+  update.run(state, currentRow);
+  update.run("save=1;embed=1", gtA);
+  update.run("save=1;embed=1;lrclib", gtB);
+
+  const visited: number[] = [];
+  let cursor: import("./lyrics-reconcile.js").PendingLyricsCursor | null = null;
+  for (let steps = 0; steps < 10; steps += 1) {
+    const page = reconcile.listPendingLyricsFilePage(cursor, 2, state);
+    visited.push(...page.ids);
+    cursor = page.nextCursor;
+    if (!cursor) break;
+  }
+  assert.deepEqual(visited, [nullA, nullB, ltA, gtA, gtB]);
+  assert.equal(cursor, null);
 });

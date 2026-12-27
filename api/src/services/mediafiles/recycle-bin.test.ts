@@ -161,3 +161,36 @@ test("a configured recycle bin path receives files by library key and expires al
     fs.rmSync(spatial, { recursive: true, force: true });
   }
 });
+
+test("creating or using default and custom recycle bins writes .ignore and .plexignore idempotently without counting them in purge", async () => {
+  const customBin = path.join(tempDir, "custom-ignore-bin");
+  try {
+    keepFor(7);
+    bin.removeLibraryFile(write("Artist", "Album", "01.flac"));
+    assert.equal(fs.readFileSync(recycled(".ignore"), "utf8"), "");
+    assert.equal(fs.readFileSync(recycled(".plexignore"), "utf8"), "*\n");
+
+    // Pre-existing marker content is preserved (idempotent, never fails or overwrites).
+    fs.writeFileSync(recycled(".plexignore"), "*.flac\n");
+    bin.removeLibraryFile(write("Artist", "Album", "02.flac"));
+    assert.equal(fs.readFileSync(recycled(".ignore"), "utf8"), "");
+    assert.equal(fs.readFileSync(recycled(".plexignore"), "utf8"), "*.flac\n");
+
+    // Purge with retention 0 does not delete or count marker files.
+    keepFor(0);
+    assert.equal(await bin.emptyExpiredRecycleBins(Date.now() + 30 * DAY_MS), 1);
+    assert.equal(fs.existsSync(recycled(".ignore")), true);
+    assert.equal(fs.existsSync(recycled(".plexignore")), true);
+
+    // Custom recycle bin gets the same marker files.
+    keepFor(7, customBin);
+    bin.removeLibraryFile(write("Artist", "Album", "03.flac"));
+    assert.equal(fs.readFileSync(path.join(customBin, ".ignore"), "utf8"), "");
+    assert.equal(fs.readFileSync(path.join(customBin, ".plexignore"), "utf8"), "*\n");
+    assert.equal(bin.isRecycleBinPath(recycled(today, "Artist", "Album", "01.flac")), true);
+    assert.equal(bin.isRecycleBinPath(path.join(customBin, today, "music", "Artist", "Album", "03.flac")), true);
+    assert.equal(bin.isRecycleBinPath(path.join(music, "Artist", "Album", "04.flac")), false);
+  } finally {
+    fs.rmSync(customBin, { recursive: true, force: true });
+  }
+});

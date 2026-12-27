@@ -396,6 +396,8 @@ const VENUE = / (?:stadium|arena|coliseum|hall|theatre|theater|auditorium|festiv
 /** A date next to one of these is the date of studio work, not of a concert. */
 const STUDIO_WORK = / (?:studios?|takes?|outtakes?|demos?|rehearsals?|sessions?|recorded|mix|master|karaoke|video|overdubs?)(?= )/;
 const GUEST_CREDIT = /^(?:feat|ft|featuring) /;
+/** MusicBrainz marks mix-CD appearances with boilerplate like `part of "ASOT 2024" DJ-mix`. */
+const DJ_MIX_PART = /\bpart of .+? dj ?mix\b/g;
 const SAYS_NOTHING = new Set((
   "a an and at by for from in of on or the to with uk us usa part source version album single original studio stereo mono "
   + "master mastered mastering remaster remastered remastering digital digitally live recorded recording recordings take takes mix remix edit "
@@ -403,9 +405,13 @@ const SAYS_NOTHING = new Set((
 ).split(" "));
 
 function statedOccasionOf(segments: readonly string[]): { occasion: StatedOccasion; isConcert: boolean; isNamedVersion: boolean } {
+  const withoutBoilerplate = segments
+    .filter((segment) => !GUEST_CREDIT.test(segment))
+    .map((segment) => segment.replace(DJ_MIX_PART, " ").trim())
+    .filter(Boolean);
   const text = MIX_FORMAT_QUALIFIERS.reduce(
     (rest: string, format) => rest.replaceAll(` ${format} `, "  "),
-    ` ${segments.filter((segment) => !GUEST_CREDIT.test(segment)).join("  ")} `,
+    ` ${withoutBoilerplate.join("  ")} `,
   ).replace(REISSUE_YEAR, "$1");
   const dates = [...text.matchAll(DATE)].map(([, ...parts]) => parts.filter(Boolean).join("-"));
   const shows = [...text.matchAll(SHOW)].map(([, name, number]) => name ?? number);
@@ -664,16 +670,16 @@ function oneTitleHoldsOther(left: RecordingFacts, right: RecordingFacts): boolea
 function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const a = left.recording;
   const b = right.recording;
+  const gap = lengthGap(a, b);
   const samePlace = left.sameSongAcrossReleases && b.albumPlaces?.some((place) => a.albumPlaces?.includes(place)) === true;
-  const sameTrack = shareTrackTitle(left, right)
-    || (samePlace && lengthGap(a, b) <= SAME_TRACK_LENGTH_MS && oneTitleHoldsOther(left, right));
+  const samePlaceCloseTitle = samePlace && gap <= SAME_TRACK_LENGTH_MS && oneTitleHoldsOther(left, right);
+  const sameTrack = shareTrackTitle(left, right) || samePlaceCloseTitle;
   if (statementsConflict(left, right)) return false;
   if (!sameTrack && (otherArtist(left, right) || !titlesMatch(left.baseTitle, right.baseTitle))) return false;
   const albums = new Set(a.albumIds);
   if (!b.albumIds?.some((id) => albums.has(id))) return false;
   const editions = new Set(a.editionIds);
   if (b.editionIds?.some((id) => editions.has(id))) return false;
-  const gap = lengthGap(a, b);
   const lengths = [...candidateLengths(a), ...candidateLengths(b)];
   if (left.versionKey === right.versionKey) {
     return (gap === Number.POSITIVE_INFINITY && !left.unsureIsDifferent) || gap <= (samePlace ? SAME_PLACE_LENGTH_RATIO : ALBUM_TWIN_LENGTH_RATIO) * Math.max(...lengths);
@@ -682,13 +688,20 @@ function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   // (Sentient version)" is the track "Whatever Happens" on every edition of Sentient.
   const markers = (facts: RecordingFacts) => new Set(facts.versionKey.split(",").filter(Boolean));
   const [ours, theirs] = [markers(left), markers(right)];
+  const onlyOneSide = (marker: string) => ours.has(marker) !== theirs.has(marker);
+  const isMixQualifier = (marker: string) => marker === "remix" || marker === "mix";
   const onlyOccasion = [...ours, ...theirs]
-    .every((marker) => (ours.has(marker) && theirs.has(marker)) || OCCASION_QUALIFIERS.has(marker)
+    .every((marker) => !onlyOneSide(marker) || OCCASION_QUALIFIERS.has(marker)
       || (sameTrack && marker === "version"));
+  const onlyOccasionOrMissingMix = [...ours, ...theirs]
+    .every((marker) => !onlyOneSide(marker) || OCCASION_QUALIFIERS.has(marker)
+      || (sameTrack && marker === "version")
+      || (samePlaceCloseTitle && isMixQualifier(marker)));
   // What is on a studio album and does not say it is live is the studio version, however long the concert took.
   const isStudio = (facts: RecordingFacts, own: Set<string>, other: Set<string>) => facts.recording.foundOn === "own release"
     && [...other].some((marker) => OCCASION_QUALIFIERS.has(marker) && !own.has(marker));
-  return onlyOccasion && gap < 1000 && !isStudio(left, ours, theirs) && !isStudio(right, theirs, ours);
+  const withinGap = onlyOccasion ? gap < 1000 : gap <= SAME_TRACK_LENGTH_MS;
+  return onlyOccasionOrMissingMix && withinGap && !isStudio(left, ours, theirs) && !isStudio(right, theirs, ours);
 }
 
 /** Pairs that are one song on an album, closest in length first. */

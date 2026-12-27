@@ -6,7 +6,7 @@ import { streamingProviderManager } from "../services/providers/index.js";
 import { canImportArtists, getImportSourceArtists } from "../services/providers/import-source-artists.js";
 import { getProviderDiagnostics } from "../services/providers/provider-diagnostics.js";
 import { providerSupportsAppAuthentication } from "../services/providers/provider-auth-support.js";
-import { listProviderAuthPublic } from "../services/providers/provider-auth-state.js";
+import { runRead } from "../services/database/read-workers.js";
 import type { ProviderAuthStatus, ProviderImportSelection, StreamingProvider } from "../services/providers/streaming-provider.js";
 import { markAcquisitionPlanningStale } from "../services/music/acquisition-planning-control.js";
 import { appEvents, AppEvent } from "../services/commands/app-events.js";
@@ -223,9 +223,9 @@ router.put("/priority", async (req, res) => {
   }
 });
 
-router.get("/auth-state", (_req, res) => {
+router.get("/auth-state", async (_req, res) => {
   try {
-    res.json({ providers: listProviderAuthPublic() });
+    res.json({ providers: await runRead("providerAuth") });
   } catch (error: any) {
     res.status(500).json({ detail: error.message || "Unable to read provider auth" });
   }

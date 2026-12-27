@@ -29,6 +29,7 @@ export interface JellyfinUser {
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const LIST_TIMEOUT_MS = 120_000;
+const ITEM_PAGE_SIZE = 2_000;
 const PLAYLIST_ID_CHUNK = 100;
 
 export class JellyfinClient {
@@ -121,10 +122,28 @@ export class JellyfinClient {
   }
 
   async listAudioItems(): Promise<JellyfinAudioItem[]> {
-    const data = await this.request<{
-      Items?: Array<{ Id?: string; Path?: string }>;
-    }>("GET", "/Items?Recursive=true&IncludeItemTypes=Audio&Fields=Path", undefined, LIST_TIMEOUT_MS);
-    return (data?.Items ?? []).flatMap((item) => item.Id && item.Path ? [{ id: item.Id, path: item.Path }] : []);
+    const out: JellyfinAudioItem[] = [];
+    for (let startIndex = 0; ; startIndex += ITEM_PAGE_SIZE) {
+      const params = new URLSearchParams({
+        Recursive: "true",
+        IncludeItemTypes: "Audio",
+        Fields: "Path",
+        StartIndex: String(startIndex),
+        Limit: String(ITEM_PAGE_SIZE),
+      });
+      const data = await this.request<{
+        Items?: Array<{ Id?: string; Path?: string }>;
+        TotalRecordCount?: number;
+      }>("GET", `/Items?${params.toString()}`, undefined, LIST_TIMEOUT_MS);
+      const page = data?.Items ?? [];
+      for (const item of page) {
+        if (item.Id && item.Path) out.push({ id: item.Id, path: item.Path });
+      }
+      if (page.length === 0 || page.length < ITEM_PAGE_SIZE) break;
+      const total = data?.TotalRecordCount;
+      if (typeof total === "number" && startIndex + page.length >= total) break;
+    }
+    return out;
   }
 
   async listPlaylists(): Promise<JellyfinPlaylist[]> {
@@ -166,15 +185,25 @@ export class JellyfinClient {
     return playlistId;
   }
 
-  async setItemOverview(itemId: string, overview: string, userId?: string): Promise<void> {
+  /**
+   * Jellyfin rejects POST /Playlists/{id} for API keys (Guid.Empty != OwnerUserId).
+   * Read-modify-write via POST /Items/{id} preserves all other item fields.
+   */
+  async updateItemMetadata(
+    itemId: string,
+    fields: { Name?: string; Overview?: string },
+    userId?: string,
+  ): Promise<void> {
     const query = userId ? `?userId=${encodeURIComponent(userId)}` : "";
     const item = await this.request<Record<string, unknown>>("GET", `/Items/${encodeURIComponent(itemId)}${query}`);
-    if (!item || typeof item !== "object") return;
-    await this.request("POST", `/Items/${encodeURIComponent(itemId)}`, { ...item, Overview: overview });
-  }
-
-  async updatePlaylist(playlistId: string, payload: { Name?: string; Ids?: string[]; IsPublic?: boolean }): Promise<void> {
-    await this.request("POST", `/Playlists/${encodeURIComponent(playlistId)}`, payload);
+    if (!item || typeof item !== "object") {
+      throw new Error(`Jellyfin GET /Items/${itemId} returned no item to update`);
+    }
+    await this.request("POST", `/Items/${encodeURIComponent(itemId)}`, {
+      ...item,
+      ...(fields.Name !== undefined ? { Name: fields.Name } : {}),
+      ...(fields.Overview !== undefined ? { Overview: fields.Overview } : {}),
+    });
   }
 
   async addPlaylistItems(playlistId: string, itemIds: string[], userId?: string): Promise<void> {

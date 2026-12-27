@@ -647,3 +647,53 @@ test("a concert version that is as long as the studio version is another perform
   assert.ok(!merged([studio, wembley])(1, 2));
   assert.ok(merged([{ ...studio, foundOn: "live album" }, { ...wembley, foundOn: "live album" }])(1, 2), "an edition of a live album that does not write it down");
 });
+
+test("same place on two editions allows a missing remix/mix qualifier when titles hold each other within 2s", () => {
+  const asot = (editionId: number, place: string): Partial<CoverageRecording> =>
+    ({ editionIds: [editionId], albumIds: [4134], albumPlaces: [place], foundOn: "own release" });
+  const isSame = merged([
+    rec(1, "Losing My Mind (Paul van Dyk remix)", 215000, asot(9278, "4134 disc 1 track 5")),
+    rec(2, "Losing My Mind", 215001, asot(9279, "4134 disc 1 track 5")),
+    rec(3, "Follow Me (Club mix)", 240000, asot(9278, "4134 disc 1 track 6")),
+    rec(4, "Follow Me", 241500, asot(9279, "4134 disc 1 track 6")),
+    rec(5, "In and Out of Love (Push remix)", 230000, { ...asot(9278, "4134 disc 1 track 7"), ...says("part of 'A State of Trance 2024' DJ-mix") }),
+    rec(6, "In and Out of Love", 230001, { ...asot(9279, "4134 disc 1 track 7"), ...says("part of 'A State of Trance 2024' DJ-mix") }),
+    rec(7, "Hold On (acoustic)", 200000, asot(9278, "4134 disc 1 track 8")),
+    rec(8, "Hold On", 200001, asot(9279, "4134 disc 1 track 8")),
+    rec(9, "Blah (Ferry Corsten remix)", 215000, asot(9280, "4134 disc 1 track 5")),
+    rec(10, "Too Far (Paul van Dyk remix)", 215000, asot(9278, "4134 disc 1 track 9")),
+    rec(11, "Too Far", 217500, asot(9279, "4134 disc 1 track 9")),
+    rec(12, "Moved (Paul van Dyk remix)", 215000, asot(9278, "4134 disc 1 track 10")),
+    rec(13, "Moved", 215001, asot(9279, "4134 disc 1 track 11")),
+    rec(14, "Concert Song (live)", 210000, asot(9278, "4134 disc 1 track 12")),
+    rec(15, "Concert Song", 210001, asot(9279, "4134 disc 1 track 12")),
+  ]);
+  assert.ok(isSame(1, 2), "missing (X remix) at same place within 1ms");
+  assert.ok(isSame(3, 4), "missing (Club mix) at same place within 1500ms");
+  assert.ok(isSame(5, 6), "missing (X remix) on DJ-mix twins");
+  assert.ok(!isSame(7, 8), "acoustic vs studio stays distinct");
+  assert.ok(!isSame(10, 11), "gap > 2000ms stays distinct");
+  assert.ok(!isSame(12, 13), "different places stay distinct");
+  assert.ok(!isSame(14, 15), "live vs studio stays distinct");
+  assert.ok(!isSame(1, 9), "unrelated titles stay distinct");
+
+  const differentRemixers = merged([
+    rec(1, "Losing My Mind (Paul van Dyk remix)", 215000, asot(9278, "4134 disc 1 track 5")),
+    rec(2, "Losing My Mind (Ferry Corsten remix)", 215000, asot(9281, "4134 disc 1 track 5")),
+  ]);
+  assert.ok(!differentRemixers(1, 2), "different remixers stay distinct");
+});
+
+test("MusicBrainz 'part of ... DJ-mix' disambiguation boilerplate does not cause false occasion conflicts", () => {
+  const isSame = merged([
+    rec(1, "Right Away", 215000, says("part of 'A State of Trance 2024' DJ-mix")),
+    rec(2, "Right Away", 215001, says("Part of \"A State of Trance, Year Mix 2023\" dj mix")),
+    rec(3, "Blue Fear (Eelke Kleijn Day mix)", 216000, says("part of 'ASOT 2024' DJ-mix")),
+    rec(4, "Blue Fear (Eelke Kleijn Night mix)", 216000, says("part of 'ASOT 2024' DJ-mix")),
+    rec(5, "Shivers", 205000, says("part of 'ASOT 2024' DJ-mix; live, 2024-03-01: Amsterdam")),
+    rec(6, "Shivers", 205000, says("part of 'ASOT 2024' DJ-mix; live, 2023-10-15: London")),
+  ]);
+  assert.ok(isSame(1, 2), "different DJ-mix release names do not conflict");
+  assert.ok(!isSame(3, 4), "different mix qualifiers still conflict");
+  assert.ok(!isSame(5, 6), "different concert dates alongside boilerplate still conflict");
+});

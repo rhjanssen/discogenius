@@ -2,6 +2,7 @@ import path from "node:path";
 import type { MediaServer } from "../../contracts/config.js";
 import { getConfigSection } from "../config/config.js";
 import { runRead } from "../database/read-workers.js";
+import { isRecycleBinPath } from "../mediafiles/recycle-bin.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 import { comparablePath, isInside, toLocalFolder } from "./folder-mapping.js";
 import { JellyfinClient } from "./jellyfin-client.js";
@@ -48,8 +49,12 @@ function note(shown: Map<string, Shown>, key: string, identity: string, file: Id
 async function comparePlex(fix: boolean): Promise<ServerMatchReport> {
   const config = getConfigSection("media_servers")!;
   const plex = new PlexClient(config.plex_url, config.plex_token);
-  const folders = mediaServerFolders("plex");
-  const files = new Map((await runRead("identifiedFiles")).map((file) => [comparablePath(file.file_path), file]));
+  const folders = mediaServerFolders("plex", { enabledOnly: true });
+  const files = new Map(
+    (await runRead("identifiedFiles"))
+      .filter((file) => !isRecycleBinPath(file.file_path))
+      .map((file) => [comparablePath(file.file_path), file]),
+  );
   const report = emptyReport();
   const sections = (await plex.getSections()).filter((section) => section.type === "artist"
     && section.locations.some((location) => folders.some(({ remote }) => isInside(remote, location))));
@@ -58,7 +63,11 @@ async function comparePlex(fix: boolean): Promise<ServerMatchReport> {
     const albums = new Map<string, Shown>();
     const artists = new Map<string, Shown>();
     for await (const track of plex.tracks(section.key)) {
-      const file = track.files.map((name) => files.get(comparablePath(toLocalFolder(name, folders) ?? name))).find(Boolean);
+      const file = track.files
+        .map((name) => toLocalFolder(name, folders))
+        .filter((local): local is string => local !== null && !isRecycleBinPath(local))
+        .map((local) => files.get(comparablePath(local)))
+        .find(Boolean);
       if (!file) continue;
       note(albums, track.albumKey, `${file.library}:${file.edition}`, file);
       if (file.artist !== VARIOUS_ARTISTS_MBID) note(artists, track.artistKey, file.artist, file);
@@ -112,20 +121,47 @@ async function comparePlex(fix: boolean): Promise<ServerMatchReport> {
 async function compareJellyfin(fix: boolean): Promise<ServerMatchReport> {
   const config = getConfigSection("media_servers")!;
   const jellyfin = new JellyfinClient(config.jellyfin_url, config.jellyfin_api_key);
-  const folders = mediaServerFolders("jellyfin");
-  const editions = new Map<string, Set<string>>();
+  const folders = mediaServerFolders("jellyfin", { enabledOnly: true });
+  const enabledRoots = folders.map((folder) => folder.local);
+  const byFolder = new Map<string, Map<string, IdentifiedFile>>();
+  const byAncestor = new Map<string, Map<string, IdentifiedFile>>();
+  const record = (map: Map<string, Map<string, IdentifiedFile>>, folder: string, file: IdentifiedFile) => {
+    const key = comparablePath(folder);
+    const group = map.get(key) ?? new Map<string, IdentifiedFile>();
+    if (!group.has(file.edition)) group.set(file.edition, file);
+    map.set(key, group);
+  };
   for (const file of await runRead("identifiedFiles")) {
-    const folder = comparablePath(path.dirname(file.file_path));
-    editions.set(folder, (editions.get(folder) ?? new Set()).add(file.edition));
+    if (isRecycleBinPath(file.file_path)) continue;
+    const dir = path.dirname(file.file_path);
+    record(byFolder, dir, file);
+    let parent = path.dirname(dir);
+    for (let depth = 0; depth < 3 && parent && parent !== dir; depth++) {
+      if (enabledRoots.some((root) => isInside(root, parent))) break;
+      record(byAncestor, parent, file);
+      const next = path.dirname(parent);
+      if (next === parent) break;
+      parent = next;
+    }
   }
   const report = emptyReport();
   for (const album of await jellyfin.listAlbums()) {
-    const inFolder = album.path ? editions.get(comparablePath(toLocalFolder(album.path, folders) ?? album.path)) : undefined;
+    const localPath = album.path ? toLocalFolder(album.path, folders) : null;
+    if (!localPath || isRecycleBinPath(localPath)) continue;
+    const key = comparablePath(localPath);
+    const inFolder = byFolder.get(key) ?? byAncestor.get(key);
     if (!inFolder) continue;
     report.albums += 1;
     if (inFolder.size > 1) {
       report.mixed.push(album.name);
-    } else if (album.releaseMbid?.toLowerCase() !== [...inFolder][0]) {
+      continue;
+    }
+    const [[editionMbid, file]] = inFolder;
+    const found = album.releaseMbid?.toLowerCase() ?? null;
+    const right = found
+      ? found === editionMbid || await runRead("isEditionOf", found, file.release_group)
+      : false;
+    if (!right) {
       report.misidentified.push({ kind: "album", title: album.name });
       if (fix) await attempt(report, () => jellyfin.readAgain(album.id));
     }

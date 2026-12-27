@@ -1123,3 +1123,197 @@ test("command whose DB lease expired is protected while worker IPC heartbeat is 
         await running.catch(() => {});
     }
 });
+
+test("computeAvailableCommandSlots reserves 1 worker for pending import handoffs without deadlocking", async () => {
+    const { computeAvailableCommandSlots } = await import("./command-executor.js");
+
+    // 3-worker pool with 1 idle worker and a pending import handoff (no active import): reserve the last worker.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 1,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 1,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        0,
+    );
+
+    // 3-worker pool with all 3 idle and a pending import handoff: allow at most 2 non-download commands.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 3,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 3,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        2,
+    );
+
+    // Pool of size 1: never reserve 1 (would deadlock all non-download commands).
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 1,
+            poolActive: true,
+            poolTotalWorkers: 1,
+            poolIdleWorkers: 1,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        1,
+    );
+
+    // Import already executing: do not reserve an extra worker.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 2,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 2,
+            hasPendingImportHandoff: true,
+            importExecutionActive: true,
+        }),
+        2,
+    );
+
+    // No pending import handoff (or expired lease): full idle capacity available.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 3,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 1,
+            hasPendingImportHandoff: false,
+            importExecutionActive: false,
+        }),
+        1,
+    );
+
+    // Paused background work returns 0; inactive pool returns executorSlots.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: true,
+            executorSlots: 3,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 3,
+            hasPendingImportHandoff: false,
+            importExecutionActive: false,
+        }),
+        0,
+    );
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 2,
+            poolActive: false,
+            poolTotalWorkers: 0,
+            poolIdleWorkers: 0,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        2,
+    );
+});
+
+test("CommandExecutor loop leaves 1 worker free for a live importPending handoff when RefreshArtist is queued", async (t) => {
+    const { CommandExecutor } = await import("./command-executor.js");
+    const executorAny = CommandExecutor as any;
+
+    const runSingleLoopPass = async (workers: Array<{ busy: boolean }>): Promise<number[]> => {
+        const startedIds: number[] = [];
+        const isActiveMock = t.mock.method(poolModule.CommandWorkerPool, "isActive", () => true);
+        const snapshotMock = t.mock.method(poolModule.CommandWorkerPool, "getSnapshot", () => ({
+            workers: workers.map((w, idx) => ({ workerIndex: idx, busy: w.busy })),
+            queued: 0,
+        }) as any);
+        const recoverMock = t.mock.method(executorAny, "maybeRecoverStaleJobs", async () => {});
+        const startJobMock = t.mock.method(executorAny, "startJob", async (job: { id: number }) => {
+            startedIds.push(job.id);
+        });
+        const sleepMock = t.mock.method(executorAny, "sleep", async () => {
+            executorAny.isRunning = false;
+        });
+
+        try {
+            executorAny.isRunning = true;
+            await executorAny.loop();
+            return startedIds;
+        } finally {
+            executorAny.isRunning = false;
+            isActiveMock.mock.restore();
+            snapshotMock.mock.restore();
+            recoverMock.mock.restore();
+            startJobMock.mock.restore();
+            sleepMock.mock.restore();
+        }
+    };
+
+    const seedDownloadHandoff = (suffix: string, options: { lease: "live" | "expired"; state: "importPending" | "importing" }) => {
+        const id = queueNamedCommand(queueModule.CommandNames.DownloadAlbum, {
+            provider: "tidal",
+            providerId: `handoff-${suffix}`,
+            downloadState: { state: options.state, progress: 100 },
+            downloadImportHandoff: {
+                readyAt: new Date().toISOString(),
+                importPayload: { target: suffix },
+                ...(options.state === "importing" ? { executionStartedAt: new Date().toISOString() } : {}),
+            },
+        }, `handoff-${suffix}`);
+        const leaseMs = options.lease === "live" ? 60_000 : -60_000;
+        const leaseExpiry = new Date(Date.now() + leaseMs).toISOString();
+        dbModule.db.prepare(`
+            UPDATE commands
+            SET status = 'started', worker_id = ?, lease_expires_at = ?, progress_phase = ?
+            WHERE id = ?
+        `).run(`download-worker-${suffix}`, leaseExpiry, options.state === "importing" ? "importing" : "waiting to import", id);
+        return id;
+    };
+
+    const refreshId = queueNamedCommand(
+        queueModule.CommandNames.RefreshArtist,
+        { artistId: "artist-reserve", artistName: "Reserve Artist" },
+        "artist-reserve",
+    );
+
+    // 1. Live importPending handoff + 3 workers (2 busy, 1 idle): RefreshArtist must leave the last worker free.
+    const liveHandoffId = seedDownloadHandoff("live", { lease: "live", state: "importPending" });
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: true }, { busy: true }, { busy: false }]),
+        [],
+        "queued RefreshArtist must not take the last idle worker while an importPending handoff is waiting",
+    );
+
+    // 2. Same live handoff, but poolSize === 1 (1 idle): must NOT deadlock.
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: false }]),
+        [refreshId],
+        "single-worker pool must not deadlock on pending import reservation",
+    );
+
+    // 3. Another import is already executing (live lease): RefreshArtist may take the idle worker.
+    const activeImportId = seedDownloadHandoff("active-import", { lease: "live", state: "importing" });
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: true }, { busy: true }, { busy: false }]),
+        [refreshId],
+        "queued RefreshArtist may proceed when an import is already actively executing",
+    );
+    dbModule.db.prepare("DELETE FROM commands WHERE id = ?").run(activeImportId);
+
+    // 4. Handoff lease expired: RefreshArtist must NOT stay blocked.
+    dbModule.db.prepare("UPDATE commands SET lease_expires_at = ? WHERE id = ?")
+        .run(new Date(Date.now() - 60_000).toISOString(), liveHandoffId);
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: true }, { busy: true }, { busy: false }]),
+        [refreshId],
+        "expired importPending lease must not reserve a worker slot",
+    );
+});

@@ -6,6 +6,8 @@ import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { getConfigSection } from "../config/config.js";
+import { isRecycleBinPath } from "../mediafiles/recycle-bin.js";
+import { loadCoverageUnitsForRecordings } from "../music/coverage-identity-repository.js";
 import { streamingProviderManager } from "../providers/index.js";
 import { comparablePath, isInside, toLocalFolder, toRemoteFolder, type MediaServerFolder } from "./folder-mapping.js";
 import { JellyfinClient, type JellyfinPlaylist } from "./jellyfin-client.js";
@@ -65,6 +67,19 @@ function isServerEnabled(server: MediaServer): boolean {
     : Boolean(config.jellyfin_enabled && config.jellyfin_url && config.jellyfin_api_key);
 }
 
+interface TrackFileCandidate {
+  id: number;
+  recording_id: number;
+  file_path: string;
+  is_spatial: number;
+}
+
+function isBetterTrackFile(candidate: TrackFileCandidate, current: TrackFileCandidate | undefined): boolean {
+  if (!current) return true;
+  if (candidate.is_spatial !== current.is_spatial) return candidate.is_spatial < current.is_spatial;
+  return candidate.id < current.id;
+}
+
 /** Batch-load every followed playlist and its ordered on-disk audio file paths (stereo preferred over spatial). */
 export function loadFollowedPlaylistFiles(): FollowedPlaylistForSync[] {
   const playlists = db.prepare(`
@@ -74,43 +89,174 @@ export function loadFollowedPlaylistFiles(): FollowedPlaylistForSync[] {
   `).all() as Array<{ id: number; provider: string; category: string; listId: string; title: string }>;
   if (playlists.length === 0) return [];
 
-  const fileRows = db.prepare(`
-    SELECT
-      pt.playlist_id,
-      (
-        SELECT file.file_path
-        FROM TrackFiles file
-        JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
-        LEFT JOIN quality_profiles profile ON profile.id = library.quality_profile_id
-        WHERE file.recording_id = pt.recording_id
-          AND file.file_class = 'audio'
-          AND file.missing_since IS NULL
-        ORDER BY
-          CASE WHEN EXISTS (
-            SELECT 1 FROM json_each(COALESCE(profile.allowed_source_formats, '[]')) allowed
-            WHERE allowed.value = 'spatial'
-          ) THEN 1 ELSE 0 END,
-          file.id ASC
-        LIMIT 1
-      ) AS file_path
+  const trackRows = db.prepare(`
+    SELECT pt.playlist_id, pt.recording_id
     FROM PlaylistTracks pt
     WHERE pt.playlist_id IN ${SQL_JSON_LIST}
       AND pt.recording_id IS NOT NULL
     ORDER BY pt.playlist_id ASC, pt.position ASC
-  `).all(jsonList(Array.from(playlists, (playlist) => playlist.id))) as Array<{ playlist_id: number; file_path: string | null }>;
+  `).all(jsonList(Array.from(playlists, (playlist) => playlist.id))) as Array<{ playlist_id: number; recording_id: number }>;
+
+  if (trackRows.length === 0) {
+    return playlists.map((playlist) => ({ ...playlist, filePaths: [] }));
+  }
+
+  const playlistRecordingIds = [...new Set(trackRows.map((row) => row.recording_id))];
+  const loadFilesForRecordings = (recordingIds: readonly number[]): TrackFileCandidate[] => {
+    if (recordingIds.length === 0) return [];
+    return (db.prepare(`
+      SELECT
+        file.id,
+        file.recording_id,
+        file.file_path,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM json_each(COALESCE(profile.allowed_source_formats, '[]')) allowed
+          WHERE allowed.value = 'spatial'
+        ) THEN 1 ELSE 0 END AS is_spatial
+      FROM TrackFiles file
+      JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+      LEFT JOIN quality_profiles profile ON profile.id = library.quality_profile_id
+      WHERE file.recording_id IN ${SQL_JSON_LIST}
+        AND file.file_class = 'audio'
+        AND file.missing_since IS NULL
+    `).all(jsonList(recordingIds)) as TrackFileCandidate[])
+      .filter((row) => !isRecycleBinPath(row.file_path));
+  };
+
+  const bestFileByRecording = new Map<number, TrackFileCandidate>();
+  for (const row of loadFilesForRecordings(playlistRecordingIds)) {
+    const current = bestFileByRecording.get(row.recording_id);
+    if (isBetterTrackFile(row, current)) bestFileByRecording.set(row.recording_id, row);
+  }
+
+  const missingRecordingIds = playlistRecordingIds.filter((recordingId) => !bestFileByRecording.has(recordingId));
+  if (missingRecordingIds.length > 0) {
+    const missingJson = jsonList(missingRecordingIds);
+    const artistIds = db.prepare(`
+      SELECT DISTINCT artist_metadata_id
+      FROM Recordings
+      WHERE id IN ${SQL_JSON_LIST} AND artist_metadata_id IS NOT NULL
+    `).pluck().all(missingJson) as number[];
+    const releaseGroupIds = db.prepare(`
+      SELECT DISTINCT edition.release_group_id
+      FROM Tracks track
+      JOIN AlbumEditions edition ON edition.id = track.album_edition_id
+      WHERE track.recording_id IN ${SQL_JSON_LIST}
+    `).pluck().all(missingJson) as number[];
+
+    const candidateRecordingIds = new Set<number>();
+    if (artistIds.length > 0) {
+      for (const row of db.prepare(`
+        SELECT DISTINCT file.recording_id
+        FROM Recordings recording
+        JOIN TrackFiles file ON file.recording_id = recording.id
+        JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+        WHERE recording.artist_metadata_id IN ${SQL_JSON_LIST}
+          AND recording.is_video = 0
+          AND file.file_class = 'audio'
+          AND file.missing_since IS NULL
+      `).all(jsonList(artistIds)) as Array<{ recording_id: number }>) {
+        candidateRecordingIds.add(row.recording_id);
+      }
+    }
+    if (releaseGroupIds.length > 0) {
+      for (const row of db.prepare(`
+        SELECT DISTINCT file.recording_id
+        FROM TrackFiles file
+        JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+        WHERE file.release_group_id IN ${SQL_JSON_LIST}
+          AND file.recording_id IS NOT NULL
+          AND file.file_class = 'audio'
+          AND file.missing_since IS NULL
+      `).all(jsonList(releaseGroupIds)) as Array<{ recording_id: number }>) {
+        candidateRecordingIds.add(row.recording_id);
+      }
+    }
+
+    const extraRecordingIds = [...candidateRecordingIds].filter((recordingId) => !bestFileByRecording.has(recordingId));
+    if (extraRecordingIds.length > 0) {
+      const siblingFiles = new Map<number, TrackFileCandidate>();
+      for (const row of loadFilesForRecordings(extraRecordingIds)) {
+        const current = siblingFiles.get(row.recording_id);
+        if (isBetterTrackFile(row, current)) siblingFiles.set(row.recording_id, row);
+      }
+      if (siblingFiles.size > 0) {
+        const { unitByRecording } = loadCoverageUnitsForRecordings(
+          db,
+          [...missingRecordingIds, ...siblingFiles.keys()],
+          { singleVersionsAreDuplicates: getConfigSection("filtering").skip_single_versions === true },
+        );
+        const bestFileByUnit = new Map<number, TrackFileCandidate>();
+        for (const [recordingId, candidate] of siblingFiles) {
+          const unitId = unitByRecording.get(recordingId);
+          if (!unitId) continue;
+          const current = bestFileByUnit.get(unitId);
+          if (isBetterTrackFile(candidate, current)) bestFileByUnit.set(unitId, candidate);
+        }
+        for (const missingId of missingRecordingIds) {
+          const unitId = unitByRecording.get(missingId);
+          const resolved = unitId ? bestFileByUnit.get(unitId) : undefined;
+          if (resolved) bestFileByRecording.set(missingId, resolved);
+        }
+      }
+    }
+  }
 
   const filesByPlaylist = new Map<number, string[]>();
-  for (const row of fileRows) {
-    if (!row.file_path) continue;
+  for (const row of trackRows) {
+    const file = bestFileByRecording.get(row.recording_id);
+    if (!file) continue;
     const bucket = filesByPlaylist.get(row.playlist_id);
-    if (bucket) bucket.push(row.file_path);
-    else filesByPlaylist.set(row.playlist_id, [row.file_path]);
+    if (bucket) bucket.push(file.file_path);
+    else filesByPlaylist.set(row.playlist_id, [file.file_path]);
   }
 
   return playlists.map((playlist) => ({
     ...playlist,
     filePaths: filesByPlaylist.get(playlist.id) ?? [],
   }));
+}
+
+function indexPlaylists<T>(
+  playlists: readonly T[],
+  getInfo: (playlist: T) => { title: string; marker: string; eligible: boolean },
+): {
+  managedByMarker: Map<string, T[]>;
+  unmarkedByTitle: Map<string, T[]>;
+} {
+  const managedByMarker = new Map<string, T[]>();
+  const unmarkedByTitle = new Map<string, T[]>();
+  for (const playlist of playlists) {
+    const { title, marker, eligible } = getInfo(playlist);
+    if (!eligible) continue;
+    if (marker.startsWith(MANAGED_PLAYLIST_MARKER_PREFIX)) {
+      const bucket = managedByMarker.get(marker);
+      if (bucket) bucket.push(playlist);
+      else managedByMarker.set(marker, [playlist]);
+    } else if (marker.trim() === "") {
+      const bucket = unmarkedByTitle.get(title);
+      if (bucket) bucket.push(playlist);
+      else unmarkedByTitle.set(title, [playlist]);
+    }
+  }
+  return { managedByMarker, unmarkedByTitle };
+}
+
+function claimExistingPlaylist<T>(
+  marker: string,
+  title: string,
+  hasItems: boolean,
+  index: { managedByMarker: Map<string, T[]>; unmarkedByTitle: Map<string, T[]> },
+): { existing: T | undefined; duplicates: T[] } {
+  const marked = index.managedByMarker.get(marker) ?? [];
+  if (marked.length > 0) {
+    if (!hasItems) return { existing: undefined, duplicates: marked };
+    const [existing, ...duplicates] = marked;
+    return { existing, duplicates };
+  }
+  if (!hasItems) return { existing: undefined, duplicates: [] };
+  const unmarked = index.unmarkedByTitle.get(title);
+  return { existing: unmarked?.shift(), duplicates: [] };
 }
 
 async function attemptPlaylist(report: PlaylistSyncReport, label: string, work: () => Promise<void>): Promise<void> {
@@ -148,7 +294,7 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
   const report = emptyReport("plex");
   const config = getConfigSection("media_servers")!;
   const plex = new PlexClient(config.plex_url, config.plex_token);
-  const folders = mediaServerFolders("plex");
+  const folders = mediaServerFolders("plex", { enabledOnly: true });
   const sections = matchingPlexAudioSections(await plex.getSections(), folders);
   if (sections.length === 0) {
     report.errors.push("No Plex music library matches the configured folders.");
@@ -160,7 +306,9 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
     for await (const track of plex.tracks(section.key)) {
       if (!track.ratingKey) continue;
       for (const file of track.files) {
-        trackByLocalPath.set(comparablePath(toLocalFolder(file, folders) ?? file), track.ratingKey);
+        const local = toLocalFolder(file, folders);
+        if (!local || isRecycleBinPath(local)) continue;
+        trackByLocalPath.set(comparablePath(local), track.ratingKey);
       }
     }
   }
@@ -169,12 +317,11 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
     plex.getMachineIdentifier(),
     plex.listPlaylists(),
   ]);
-  const managedByMarker = new Map<string, PlexPlaylist>();
-  for (const playlist of existingPlaylists) {
-    if (!playlist.smart && playlist.summary.startsWith(MANAGED_PLAYLIST_MARKER_PREFIX)) {
-      managedByMarker.set(playlist.summary, playlist);
-    }
-  }
+  const indexed = indexPlaylists<PlexPlaylist>(existingPlaylists, (playlist) => ({
+    title: playlist.title,
+    marker: playlist.summary,
+    eligible: !playlist.smart,
+  }));
 
   const seenMarkers = new Set<string>();
   const missingFolders = new Set<string>();
@@ -192,15 +339,15 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
         missingFolders.add(path.dirname(filePath));
       }
     }
-    const existing = managedByMarker.get(marker);
+    const { existing, duplicates } = claimExistingPlaylist(marker, title, ratingKeys.length > 0, indexed);
+    for (const duplicate of duplicates) {
+      await attemptPlaylist(report, duplicate.title, async () => {
+        await plex.deletePlaylist(duplicate.ratingKey);
+        report.deleted += 1;
+      });
+    }
     await attemptPlaylist(report, title, async () => {
-      if (ratingKeys.length === 0) {
-        if (existing) {
-          await plex.deletePlaylist(existing.ratingKey);
-          report.deleted += 1;
-        }
-        return;
-      }
+      if (ratingKeys.length === 0) return;
       if (!existing) {
         const createdKey = await plex.createPlaylist(title, machineId, ratingKeys);
         await plex.updatePlaylistMetadata(createdKey, { summary: marker });
@@ -226,12 +373,14 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
     });
   }
 
-  for (const [marker, stale] of managedByMarker) {
+  for (const [marker, staleList] of indexed.managedByMarker) {
     if (seenMarkers.has(marker)) continue;
-    await attemptPlaylist(report, stale.title, async () => {
-      await plex.deletePlaylist(stale.ratingKey);
-      report.deleted += 1;
-    });
+    for (const stale of staleList) {
+      await attemptPlaylist(report, stale.title, async () => {
+        await plex.deletePlaylist(stale.ratingKey);
+        report.deleted += 1;
+      });
+    }
   }
 
   if (missingFolders.size > 0) await scanMissingPlexFolders(plex, sections, folders, missingFolders);
@@ -254,7 +403,7 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
   const report = emptyReport("jellyfin");
   const config = getConfigSection("media_servers")!;
   const jellyfin = new JellyfinClient(config.jellyfin_url, config.jellyfin_api_key);
-  const folders = mediaServerFolders("jellyfin");
+  const folders = mediaServerFolders("jellyfin", { enabledOnly: true });
   const [userId, audioItems, existingPlaylists] = await Promise.all([
     resolveJellyfinUserId(jellyfin),
     jellyfin.listAudioItems(),
@@ -263,15 +412,16 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
 
   const itemByLocalPath = new Map<string, string>();
   for (const item of audioItems) {
-    itemByLocalPath.set(comparablePath(toLocalFolder(item.path, folders) ?? item.path), item.id);
+    const local = toLocalFolder(item.path, folders);
+    if (!local || isRecycleBinPath(local)) continue;
+    itemByLocalPath.set(comparablePath(local), item.id);
   }
 
-  const managedByMarker = new Map<string, JellyfinPlaylist>();
-  for (const playlist of existingPlaylists) {
-    if (playlist.overview.startsWith(MANAGED_PLAYLIST_MARKER_PREFIX)) {
-      managedByMarker.set(playlist.overview, playlist);
-    }
-  }
+  const indexed = indexPlaylists<JellyfinPlaylist>(existingPlaylists, (playlist) => ({
+    title: playlist.name,
+    marker: playlist.overview,
+    eligible: true,
+  }));
 
   const seenMarkers = new Set<string>();
   const missingFolders = new Set<string>();
@@ -289,18 +439,18 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
         missingFolders.add(path.dirname(filePath));
       }
     }
-    const existing = managedByMarker.get(marker);
+    const { existing, duplicates } = claimExistingPlaylist(marker, title, itemIds.length > 0, indexed);
+    for (const duplicate of duplicates) {
+      await attemptPlaylist(report, duplicate.name, async () => {
+        await jellyfin.deleteItem(duplicate.id);
+        report.deleted += 1;
+      });
+    }
     await attemptPlaylist(report, title, async () => {
-      if (itemIds.length === 0) {
-        if (existing) {
-          await jellyfin.deleteItem(existing.id);
-          report.deleted += 1;
-        }
-        return;
-      }
+      if (itemIds.length === 0) return;
       if (!existing) {
         const createdId = await jellyfin.createPlaylist(title, itemIds, userId);
-        await jellyfin.setItemOverview(createdId, marker, userId);
+        await jellyfin.updateItemMetadata(createdId, { Overview: marker }, userId);
         report.created += 1;
         return;
       }
@@ -318,18 +468,24 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
         }
         await jellyfin.addPlaylistItems(existing.id, itemIds, userId);
       }
-      if (!titleMatch) await jellyfin.updatePlaylist(existing.id, { Name: title });
-      if (!overviewMatch) await jellyfin.setItemOverview(existing.id, marker, userId);
+      if (!titleMatch || !overviewMatch) {
+        await jellyfin.updateItemMetadata(existing.id, {
+          ...(titleMatch ? {} : { Name: title }),
+          ...(overviewMatch ? {} : { Overview: marker }),
+        }, userId);
+      }
       report.updated += 1;
     });
   }
 
-  for (const [marker, stale] of managedByMarker) {
+  for (const [marker, staleList] of indexed.managedByMarker) {
     if (seenMarkers.has(marker)) continue;
-    await attemptPlaylist(report, stale.name, async () => {
-      await jellyfin.deleteItem(stale.id);
-      report.deleted += 1;
-    });
+    for (const stale of staleList) {
+      await attemptPlaylist(report, stale.name, async () => {
+        await jellyfin.deleteItem(stale.id);
+        report.deleted += 1;
+      });
+    }
   }
 
   const remoteMissing = Array.from(missingFolders)

@@ -2,16 +2,19 @@ import type { MediaServerFolderKey } from "../../contracts/config.js";
 
 export const normalizeFolder = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "");
 
-/** Case-folded slash-normalized path for matching local and media-server file paths. */
-export const comparablePath = (value: string) => normalizeFolder(value).toLowerCase();
+const isWindowsPath = (normalized: string) => /^([a-z]:|\/\/)/i.test(normalized);
 
-/** Windows folders, and only those, are the same in any case. */
-const comparable = (folder: string) => {
-  const normalized = normalizeFolder(folder);
-  return `${/^([a-z]:|\/\/)/i.test(normalized) ? normalized.toLowerCase() : normalized}/`;
+/** Slash-normalized path for matching local and media-server file paths; case-folded only for Windows paths. */
+export const comparablePath = (value: string) => {
+  const normalized = normalizeFolder(value);
+  return isWindowsPath(normalized) ? normalized.toLowerCase() : normalized;
 };
 
-export const isInside = (folder: string, root: string) => comparable(folder).startsWith(comparable(root));
+export const isInside = (folder: string, root: string) => {
+  const normalizedRoot = normalizeFolder(root);
+  if (!normalizedRoot) return false;
+  return `${comparablePath(folder)}/`.startsWith(`${comparablePath(normalizedRoot)}/`);
+};
 
 export interface MediaServerFolder {
   key: MediaServerFolderKey;

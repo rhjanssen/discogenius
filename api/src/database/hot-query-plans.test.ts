@@ -506,3 +506,98 @@ test("DownloadQueue upgrade count and missing-rank placement use idx_download_qu
   ).join("\n");
   assert.match(rankPlan, /SEARCH DownloadQueue USING INDEX idx_download_queue_upgrades \(command_id=\?\)/);
 });
+
+function tableHeapReads(table: string, sql: string): string[] {
+  const tableRoot = (db.prepare("SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { rootpage: number }).rootpage;
+  const named = [...new Set([...sql.matchAll(/[@:$](\w+)/g)].map((match) => match[1]))];
+  const stmt = db.prepare(`EXPLAIN ${sql}`);
+  let ops: Array<{ opcode: string; p1: number; p2: number }> = [];
+  for (let positional = 0; positional <= 60; positional += 1) {
+    try {
+      const args = named.length > 0 ? [Object.fromEntries(named.map((name) => [name, null]))] : Array(positional).fill(null);
+      ops = stmt.all(...args) as Array<{ opcode: string; p1: number; p2: number }>;
+      break;
+    } catch (error) {
+      if (!(error instanceof RangeError) || named.length > 0) throw error;
+    }
+  }
+  const cursors = new Set(ops.filter((op) => (op.opcode === "OpenRead" || op.opcode === "OpenWrite") && op.p2 === tableRoot).map((op) => op.p1));
+  return ops
+    .filter((op) => (op.opcode === "Column" || op.opcode === "Rowid" || op.opcode === "DeferredSeek" || op.opcode === "SeekRowid") && cursors.has(op.p1))
+    .map((op) => `${op.opcode}(p1=${op.p1},p2=${op.p2})`);
+}
+
+test("provider auth heldCount and stampHeld use idx_download_queue_unclaimed_provider without opening the DownloadQueue heap", async () => {
+  db.exec("DELETE FROM ProviderAuthState");
+  db.exec("DELETE FROM DownloadQueue");
+  db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order, command_id, payload)
+    VALUES ('auth-null', 'album', 'DownloadAlbum', NULL, 'Null', 1, NULL, '{}'),
+           ('auth-tidal-wait', 'album', 'DownloadAlbum', 'Tidal', 'Tidal wait', 2, NULL, '{}'),
+           ('auth-tidal-claimed', 'album', 'DownloadAlbum', 'tidal', 'Tidal claimed', 3, 999, '{}')
+  `).run();
+
+  const { readProviderAuthPublic } = await import("../services/providers/provider-auth-state.js");
+  const statements = await captureStatements(async () => {
+    await recordProviderAuthFailure("tidal", "expired");
+    assert.equal(readProviderAuthPublic("tidal")?.held, 1, "counts only matching unclaimed non-null provider rows");
+    await recordProviderAuthOk("tidal");
+  });
+  const countSql = [...statements].find((sql) => /COUNT\(\*\) AS count\s+FROM DownloadQueue/i.test(sql));
+  const stampSql = [...statements].find((sql) => /SELECT id\s+FROM DownloadQueue[\s\S]*authHold\.provider/i.test(sql) && /NOT IN/i.test(sql));
+  assert.ok(countSql, "expected heldCount query");
+  assert.ok(stampSql, "expected stampHeld query");
+  assert.match(explain(countSql).join("\n"), /idx_download_queue_unclaimed_provider/);
+  assert.deepEqual(tableHeapReads("DownloadQueue", countSql), []);
+  assert.match(explain(stampSql).join("\n"), /idx_download_queue_unclaimed_provider/);
+  assert.deepEqual(tableHeapReads("DownloadQueue", stampSql), []);
+});
+
+test("health offer-bugs check seeks config primary key range instead of scanning config", () => {
+  db.prepare("DELETE FROM config WHERE key >= 'download.offer_bug.' AND key < 'download.offer_bug/'").run();
+  db.prepare("INSERT INTO config (key, value, description) VALUES ('download.offer_bug.tidal.track.1', '{}', 'bug')").run();
+  return captureStatements(() => collectHealthDiagnosticsSnapshot()).then((statements) => {
+    const bugSql = [...statements].find((sql) => /download\.offer_bug\./.test(sql));
+    assert.ok(bugSql, "expected offer bug config count query");
+    const plan = explain(bugSql).join("\n");
+    assert.match(plan, /SEARCH config USING COVERING INDEX sqlite_autoindex_config_1 \(key>\? AND key<\?\)/);
+  });
+});
+
+test("commands queue stats and taskQueueStats use covering index idx_commands_status_name_started without heap reads", async () => {
+  const { CommandManager } = await import("../services/commands/command.js");
+  const statements = await captureStatements(() => {
+    CommandQueueManager.getStats();
+    CommandManager.getTaskQueueStats();
+    CommandQueueManager.countJobsByTypesAndStatuses([CommandNames.DownloadAlbum], ["completed", "failed", "cancelled"]);
+  });
+  const statsSql = [...statements].find((sql) => /GROUP BY name, status/.test(sql) && !/WHERE status IN/.test(sql));
+  const taskStatsSql = [...statements].find((sql) => /WHERE status IN \('queued', 'started', 'failed'\)/.test(sql));
+  const activitySql = [...statements].find((sql) => /COUNT\(\*\)/.test(sql) && /FROM commands/i.test(sql) && /status IN/i.test(sql) && !/GROUP BY/.test(sql));
+  assert.ok(statsSql, "expected CommandQueueManager.getStats query");
+  assert.ok(taskStatsSql, "expected CommandManager.getTaskQueueStats query");
+  assert.ok(activitySql, "expected countJobsByTypesAndStatuses query");
+  assert.match(explain(statsSql).join("\n"), /USING COVERING INDEX idx_commands_status_name_started\b/);
+  assert.match(explain(taskStatsSql).join("\n"), /USING COVERING INDEX idx_commands_status_name_started\b/);
+  assert.match(explain(activitySql).join("\n"), /USING COVERING INDEX idx_commands_(?:queue_view|status_name_started)\b/);
+  assert.deepEqual(tableHeapReads("commands", statsSql), []);
+  assert.deepEqual(tableHeapReads("commands", taskStatsSql), []);
+  assert.deepEqual(tableHeapReads("commands", activitySql), []);
+});
+
+test("pending lyrics paging uses idx_track_files_lyrics_state covering index without heap reads or sorting", async () => {
+  const { listPendingLyricsFilePage } = await import("../services/mediafiles/lyrics-reconcile.js");
+  const statements = await captureStatements(() => {
+    listPendingLyricsFilePage(null, 25, "save=1;embed=0");
+    listPendingLyricsFilePage({ phase: "lt", lyricsState: "a", id: 1 }, 25, "save=1;embed=0");
+    listPendingLyricsFilePage({ phase: "gt", lyricsState: "z", id: 1 }, 25, "save=1;embed=0");
+  });
+  const pageQueries = [...statements].filter((sql) => /FROM TrackFiles/i.test(sql));
+  assert.ok(pageQueries.length >= 4, `expected all covering-index cursor branches, got ${pageQueries.length}`);
+  for (const sql of pageQueries) {
+    const plan = explain(sql).join("\n");
+    assert.match(plan, /USING COVERING INDEX idx_track_files_lyrics_state/);
+    assert.doesNotMatch(plan, /TEMP B-TREE/);
+    assert.deepEqual(tableHeapReads("TrackFiles", sql), []);
+  }
+});

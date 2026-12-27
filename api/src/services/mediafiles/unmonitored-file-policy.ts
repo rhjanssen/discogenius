@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
+import { getConfigSection } from "../config/config.js";
 import { loadCoverageUnitsForRecordings, loadDeliveredRecordings } from "../music/coverage-identity-repository.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "../music/provider-track-matcher.js";
 import { QualityProfileRepository, type QualityProfilePolicy } from "../music/quality-profile-policy.js";
@@ -133,6 +134,7 @@ class MonitoredMusic {
   private readonly unitOf: (row: { recording_id: number | null; provider_item_id: number | null }) => number;
   /** The delivered music, and the tracks the provider track of this file was matched to. */
   private readonly unitsFor: (row: FileRow) => number[];
+  private readonly unwantedUnitIds: ReadonlySet<number>;
   private readonly files = new Map<string, FileRow[]>();
   private readonly emptyTracks = new Map<string, MonitoredTrack[]>();
   private readonly profiles = new Map<number, QualityProfilePolicy>();
@@ -170,9 +172,19 @@ class MonitoredMusic {
       [row.recording_id, ...matched.get(row.provider_item_id)!]
         .map((recordingId) => new Map([[recordingId, row.provider_item_id!]])));
     const delivered = loadDeliveredRecordings(database, sources);
-    const { unitByRecording } = loadCoverageUnitsForRecordings(database, [
+    const filtering = getConfigSection("filtering");
+    const { unitByRecording, unitsOfKind } = loadCoverageUnitsForRecordings(database, [
       ...[...rows, ...files, ...tracks].flatMap((row) => row.recording_id ?? []), ...delivered.values(), ...[...matched.values()].flat(),
-    ], { unsureIsDifferent: true, sameSongAcrossReleases: true });
+    ], {
+      unsureIsDifferent: true,
+      sameSongAcrossReleases: true,
+      singleVersionsAreDuplicates: filtering.skip_single_versions === true,
+    });
+    this.unwantedUnitIds = new Set([
+      ...(filtering.include_live === false ? unitsOfKind.live : []),
+      ...(filtering.include_demo === false ? unitsOfKind.demo : []),
+      ...(filtering.include_remix === false ? unitsOfKind.remix : []),
+    ]);
     this.unitOf = (row) => {
       const recordingId = delivered.get(row.provider_item_id ?? 0) ?? row.recording_id!;
       return unitByRecording.get(recordingId) ?? recordingId;
@@ -226,7 +238,11 @@ class MonitoredMusic {
         reason: copy ? `better than the copy on ${track.edition_title}` : `${track.edition_title} has no copy yet`,
       };
     }
-    if (copies.length === 0) return { action: "keep", reason: "not on a monitored edition" };
+    if (copies.length === 0) {
+      return row.file_type === "track" && this.unwantedUnitIds.has(this.unitOf(row))
+        ? { action: "delete", reason: "excluded version" }
+        : { action: "keep", reason: "not on a monitored edition" };
+    }
     if (row.track_id == null && canMove && better.length === copies.length) return { action: "keep", reason: "better than the monitored copy, track unknown" };
     return { action: "delete", reason: `also on ${copies[0].edition_title}` };
   }

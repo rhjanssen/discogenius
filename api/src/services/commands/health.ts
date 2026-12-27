@@ -1132,7 +1132,7 @@ export function collectHealthDiagnosticsSnapshot(
     providerAuthCheck,
     safeCheck("downloads.offerBugs", "Download failures after a working preview", () => {
       const row = db.prepare(
-        "SELECT COUNT(*) AS count FROM config WHERE key LIKE 'download.offer_bug.%'",
+        "SELECT COUNT(*) AS count FROM config WHERE key >= 'download.offer_bug.' AND key < 'download.offer_bug/'",
       ).get() as { count: number };
       const count = Number(row?.count) || 0;
       return {

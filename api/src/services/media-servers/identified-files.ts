@@ -15,7 +15,7 @@ export function identifiedFiles(): IdentifiedFile[] {
       LOWER(edition.release_group_mbid) AS release_group, LOWER(edition.artist_mbid) AS artist
     FROM TrackFiles file
     JOIN AlbumEditions edition ON edition.id = file.album_edition_id
-    WHERE file.file_type = 'track' AND edition.mbid IS NOT NULL
+    WHERE file.file_type = 'track' AND file.missing_since IS NULL AND edition.mbid IS NOT NULL
   `).all() as IdentifiedFile[];
 }
 
