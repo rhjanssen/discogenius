@@ -236,7 +236,7 @@ function heldCount(provider: string): number {
   }
 }
 
-const AUTH_HOLD_QUEUE_CHUNK_SIZE = 100;
+const AUTH_HOLD_QUEUE_CHUNK_SIZE = 25;
 
 async function stampHeld(provider: string, message: string): Promise<void> {
   const rows = db.prepare(`

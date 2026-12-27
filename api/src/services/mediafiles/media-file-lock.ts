@@ -17,6 +17,11 @@ function heldLanes(): Set<number> | undefined {
   while (hold && hold.released) hold = hold.parent;
   return hold?.lanes;
 }
+
+export function mediaFileLockIsHeld(): boolean {
+  const held = heldLanes();
+  return held !== undefined && held.size > 0;
+}
 let owner = 0;
 
 function view(): Int32Array {
@@ -73,13 +78,19 @@ export async function acquireMediaFileLocks(files: string[]): Promise<() => void
   } catch (error) { release(); throw error; }
 }
 
-export async function withMediaFileLock<T>(file: string, run: () => Promise<T>): Promise<T> {
-  const release = await acquireMediaFileLocks([file]);
+export async function withMediaFileLocks<T>(files: readonly string[], run: () => Promise<T>): Promise<T> {
+  const unique = [...new Set(files.filter((file) => file.length > 0))];
+  if (unique.length === 0) return run();
+  const release = await acquireMediaFileLocks(unique);
   const parent = context.getStore() ?? null;
   const lanes = new Set(heldLanes());
-  lanes.add(lane(file));
+  for (const file of unique) lanes.add(lane(file));
   const hold: FileLockHold = { lanes, released: false, parent };
   try { return await context.run(hold, run); } finally { hold.released = true; release(); }
+}
+
+export async function withMediaFileLock<T>(file: string, run: () => Promise<T>): Promise<T> {
+  return withMediaFileLocks([file], run);
 }
 
 /** Call only after the physical worker has exited, never on a logical timeout. */

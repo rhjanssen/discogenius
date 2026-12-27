@@ -3,7 +3,16 @@ import path from "node:path";
 import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { createHash, randomUUID } from "node:crypto";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { withAlbumFolders, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import {
+    claimFileMutationOwner,
+    currentDiskAdmissionCommandId,
+    isFileMutationOwnedByLiveThread,
+    releaseFileMutationOwner,
+    withAlbumFolders,
+    withHddIoPermit,
+    type DiskAdmissionMeta,
+} from "../commands/disk-admission.js";
+import { withMediaFileLocks } from "./media-file-lock.js";
 import { tableIdColumn, type RenameTableName } from "./rename-track-file-paths.js";
 import { LibraryCleanupJournal } from "./library-cleanup-journal.js";
 import { ArtworkMutationJournal } from "../metadata/artwork-mutation-journal.js";
@@ -51,34 +60,48 @@ export class FileMutationJournal {
             || hasPendingInPlaceTagUndo();
     }
     static async prepare(table: RenameTableName, rowId: number, storedPath: string, source: string,
-        destination: string | null): Promise<string> {
+        destination: string | null, options: { liveOwner?: boolean } = {}): Promise<string> {
         const id = randomUUID();
         const operation = destination === null ? "delete" : "move";
         const target = destination ?? path.join(path.dirname(source), `.discogenius-delete-${id}${path.extname(source)}`);
         const temporary = path.join(path.dirname(target), `.discogenius-move-${id}.partial`);
         const sourceStat = statIdentity(source);
         if (fs.existsSync(target)) throw new Error(`Mutation destination already exists: ${target}`);
-        await withSqliteWriteGate(() => {
-            const row = db.prepare(`SELECT * FROM ${table} WHERE ${tableIdColumn(table)} = ?`).get(rowId) as Record<string, unknown> | undefined;
-            if (!row || row.file_path !== storedPath) throw new Error("File row changed before move intent");
-            db.prepare(`INSERT INTO FileMutationJournal
-                (id, table_name, row_id, operation, source_path, destination_path, temporary_path, source_stat, row_snapshot)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, table, rowId, operation, source, target, temporary, sourceStat, snapshot(row));
-        }, "file-mutation:intent");
+        if (options.liveOwner) claimFileMutationOwner(id);
+        try {
+            await withSqliteWriteGate(() => {
+                const row = db.prepare(`SELECT * FROM ${table} WHERE ${tableIdColumn(table)} = ?`).get(rowId) as Record<string, unknown> | undefined;
+                if (!row || row.file_path !== storedPath) throw new Error("File row changed before move intent");
+                db.prepare(`INSERT INTO FileMutationJournal
+                    (id, table_name, row_id, operation, source_path, destination_path, temporary_path, source_stat, row_snapshot)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, table, rowId, operation, source, target, temporary, sourceStat, snapshot(row));
+            }, "file-mutation:intent");
+        } catch (error) {
+            if (options.liveOwner) releaseFileMutationOwner(id);
+            throw error;
+        }
         return id;
+    }
+    static releaseLiveOwner(id: string): void {
+        releaseFileMutationOwner(id);
     }
     static async move(id: string): Promise<string> {
         const intent = this.get(id);
         if (statIdentity(intent.source_path) !== intent.source_stat || fs.existsSync(intent.destination_path)) {
             throw new Error("File changed after its move intent");
         }
-        const meta: DiskAdmissionMeta = { role: "rename", commandId: 0, reason: "rename file" };
+        const meta: DiskAdmissionMeta = {
+            role: "rename",
+            commandId: currentDiskAdmissionCommandId(),
+            reason: "rename file",
+        };
         // Source and destination folders, sorted by withAlbumFolders. The HDD
-        // permit covers the bytes and is dropped before the hash is recorded.
+        // permit covers the bytes and is dropped before the hash is recorded;
+        // media file locks stay inside the permit so lock order never inverts.
         const folders = [path.dirname(intent.source_path), path.dirname(intent.destination_path)];
         return withAlbumFolders(folders, meta, async () => {
             let needsCopy = false;
-            await withHddIoPermit(meta, async () => {
+            await withHddIoPermit(meta, () => withMediaFileLocks([intent.source_path, intent.destination_path], async () => {
                 fs.mkdirSync(path.dirname(intent.destination_path), { recursive: true });
                 try {
                     moveFileNoOverwrite(intent.source_path, intent.destination_path);
@@ -86,18 +109,18 @@ export class FileMutationJournal {
                     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
                     needsCopy = true;
                 }
-            });
+            }));
             if (!needsCopy) {
                 libraryFoldersChanged(...folders);
                 return intent.destination_path;
             }
             // Cross-device copying needs byte identity, whereas an ordinary
             // rename retains the original inode and requires no full-file read.
-            const digest = await withHddIoPermit(meta, () => sha256(intent.source_path));
+            const digest = await withHddIoPermit(meta, () => withMediaFileLocks([intent.source_path], () => sha256(intent.source_path)));
             if (statIdentity(intent.source_path) !== intent.source_stat) throw new Error("Source changed during move hashing");
             await withSqliteWriteGate(() => db.prepare("UPDATE FileMutationJournal SET source_sha256 = ? WHERE id = ? AND phase = 'prepared'")
                 .run(digest, id), "file-mutation:copy-intent");
-            await withHddIoPermit(meta, async () => {
+            await withHddIoPermit(meta, () => withMediaFileLocks([intent.source_path, intent.destination_path], async () => {
                 fs.copyFileSync(intent.source_path, intent.temporary_path, fs.constants.COPYFILE_EXCL);
                 if (await sha256(intent.temporary_path) !== digest) throw new Error("Cross-device copy verification failed");
                 if (statIdentity(intent.source_path) !== intent.source_stat) throw new Error("Source changed during move copying");
@@ -106,7 +129,7 @@ export class FileMutationJournal {
                 moveFileNoOverwrite(intent.temporary_path, intent.destination_path);
                 if (statIdentity(intent.source_path) !== intent.source_stat) throw new Error("Source changed before move removal");
                 fs.unlinkSync(intent.source_path);
-            });
+            }));
             libraryFoldersChanged(...folders);
             return intent.destination_path;
         });
@@ -130,10 +153,17 @@ export class FileMutationJournal {
     }
     private static async recoverIntent(id: string): Promise<void> {
         const intent = this.get(id);
-        const meta: DiskAdmissionMeta = { role: "rename", commandId: 0, reason: "recover file mutation" };
+        const meta: DiskAdmissionMeta = {
+            role: "rename",
+            commandId: currentDiskAdmissionCommandId(),
+            reason: "recover file mutation",
+        };
         const folders = [intent.source_path, intent.destination_path, intent.temporary_path].map((file) => path.dirname(file));
         await withAlbumFolders(folders, meta, async () => {
-            await withHddIoPermit(meta, () => this.restoreIntentFiles(intent));
+            await withHddIoPermit(meta, () => withMediaFileLocks(
+                [intent.source_path, intent.destination_path],
+                () => this.restoreIntentFiles(intent),
+            ));
             await withSqliteWriteGate(() => db.prepare("DELETE FROM FileMutationJournal WHERE id = ?").run(id), "file-mutation:settled");
         });
     }
@@ -200,16 +230,18 @@ export class FileMutationJournal {
             throw error;
         }
     }
-    /** `abandonedArtworkOnly` leaves artwork intents a live commit may still own. */
-    static async recoverPending(options: { abandonedArtworkOnly?: boolean } = {}): Promise<string[]> {
+    /** `abandonedArtworkOnly` / `abandonedOnly` leaves intents a live owner still holds. */
+    static async recoverPending(options: { abandonedArtworkOnly?: boolean; abandonedOnly?: boolean } = {}): Promise<string[]> {
+        const abandonedOnly = Boolean(options.abandonedOnly ?? options.abandonedArtworkOnly);
         const ids = db.prepare("SELECT id FROM FileMutationJournal ORDER BY created_at, id").all() as Array<{ id: string }>;
         // In-place tag undos live in a config spool, not this table: recording
         // them would take the write gate while the retag still holds the HDD
         // permit. This is still the only startup recovery entry.
-        const errors: string[] = await recoverInPlaceTagUndos();
-        errors.push(...await ArtworkMutationJournal.recoverPending({ abandonedOnly: options.abandonedArtworkOnly }));
+        const errors: string[] = await recoverInPlaceTagUndos({ abandonedOnly });
+        errors.push(...await ArtworkMutationJournal.recoverPending({ abandonedOnly }));
         errors.push(...await LibraryCleanupJournal.recoverPending());
         for (const { id } of ids) {
+            if (isFileMutationOwnedByLiveThread(id, { otherThreadOnly: !abandonedOnly })) continue;
             try { await this.recoverOne(id); }
             catch (error) { errors.push(`${id}: ${error instanceof Error ? error.message : String(error)}`); }
         }

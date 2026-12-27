@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import type { AudioPlayback } from "@/hooks/useAudioPlayback";
-import type { SeekBarShape } from "@/providers/themeContext";
+import { ThemeProviderContext, type SeekBarShape } from "@/providers/themeContext";
 import { forcedColorsMedia } from "@/theme/materials";
 import { formatDurationSeconds } from "@/utils/format";
+
+/** Foreground tint opacity for the unfilled waveform so dark and light modes both stay >= 3:1 on any wash/chrome. */
+export const WAVEFORM_FOREGROUND_ALPHA = {
+  dark: 0.5,
+  light: 0.6,
+} as const;
 
 const useStyles = makeStyles({
   root: {
@@ -34,11 +40,13 @@ const useStyles = makeStyles({
   waveform: {
     height: "100%",
     borderRadius: 0,
-    // Tinted by what is behind it; 3:1 and more on any wash.
-    backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralForeground1} 50%, transparent)`,
+    backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralForeground1} ${WAVEFORM_FOREGROUND_ALPHA.dark * 100}%, transparent)`,
     maskSize: "100% 100%",
     maskRepeat: "no-repeat",
     [forcedColorsMedia]: { forcedColorAdjust: "none", backgroundColor: "GrayText" },
+  },
+  waveformLight: {
+    backgroundColor: `color-mix(in srgb, ${tokens.colorNeutralForeground1} ${WAVEFORM_FOREGROUND_ALPHA.light * 100}%, transparent)`,
   },
   fill: {
     height: "100%",
@@ -109,6 +117,7 @@ export interface SeekBarProps {
 
 export function SeekBar({ playback: { currentTime, duration, seek, scrub }, source, waveform, size = "medium" }: SeekBarProps) {
   const styles = useStyles();
+  const isDarkMode = useContext(ThemeProviderContext)?.isDarkMode ?? false;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<AbortController | null>(null);
   const [width, setWidth] = useState(300);
@@ -170,7 +179,7 @@ export function SeekBar({ playback: { currentTime, duration, seek, scrub }, sour
       onPointerDown={handlePointerDown}
       onKeyDown={handleKeyDown}
     >
-      <div className={mergeClasses(styles.track, mask && styles.waveform)} style={mask ? { maskImage: mask } : undefined}>
+      <div className={mergeClasses(styles.track, mask && styles.waveform, mask && !isDarkMode && styles.waveformLight)} style={mask ? { maskImage: mask } : undefined}>
         <div className={styles.fill} style={{ width: `${progress}%` }} />
       </div>
       {mask ? null : <div className={styles.handle} style={{ left: `${progress}%` }} aria-hidden="true" />}

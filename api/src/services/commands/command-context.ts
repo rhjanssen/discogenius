@@ -9,6 +9,7 @@ import { normalizeUnclassifiedRemoteError } from "../../utils/remote-operation-e
 import { CommandContinuation } from "./command-continuation.js";
 import { isBackgroundWorkPaused } from "./runtime-control.js";
 import { AcquisitionPlanInUseError } from "../music/acquisition-plan-ownership.js";
+import { withDiskAdmissionCommand } from "./disk-admission.js";
 
 const SQLITE_BUSY_RETRY_MS = 5_000;
 
@@ -172,7 +173,7 @@ export async function executeCommand(job: CommandModel): Promise<void> {
     try {
         const handler = (commandHandlers as Partial<Record<string, CommandHandler>>)[job.name];
         if (handler) {
-            await handler(job, buildHandlerContext());
+            await withDiskAdmissionCommand(job.id, () => handler(job, buildHandlerContext()));
         } else {
             console.warn(`CommandExecutor picked up unhandled command: ${job.name}`);
         }

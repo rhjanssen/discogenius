@@ -814,3 +814,101 @@ test("retrying a failed history job strips transient failure state and preserves
   }
 });
 
+test("obsolete edition_unmonitored and offer_superseded waits are retired while monitored waits stay visible and claimed rows stay untouched", () => {
+  const { db } = dbModule;
+  const libraryId = Number((db.prepare("SELECT MIN(id) AS id FROM Libraries").get() as { id: number }).id);
+  db.exec(`
+    INSERT OR IGNORE INTO ArtistMetadata(id, mbid, name) VALUES (900, 'obs-artist', 'Obs Artist');
+    INSERT OR IGNORE INTO Albums(id, mbid, artist_mbid, title) VALUES (900, 'obs-rg', 'obs-artist', 'Obs Group');
+    INSERT OR IGNORE INTO AlbumEditions(id, mbid, release_group_mbid, artist_mbid, title) VALUES
+      (901, 'obs-unmon', 'obs-rg', 'obs-artist', 'Unmonitored'),
+      (902, 'obs-super', 'obs-rg', 'obs-artist', 'Superseded'),
+      (903, 'obs-stale', 'obs-rg', 'obs-artist', 'Stale'),
+      (904, 'obs-unavail', 'obs-rg', 'obs-artist', 'Unavailable'),
+      (905, 'obs-claimed', 'obs-rg', 'obs-artist', 'Claimed');
+  `);
+  const insertPlan = (editionId: number, provider: string, key: string, state: string) => Number(db.prepare(`
+    INSERT INTO AcquisitionPlans(library_id, edition_id, provider, composition, download_mode, state, plan_key, planner_version, policy_hash, computed_at)
+    VALUES (?, ?, ?, 'single_source', 'album', ?, ?, 1, 'policy', CURRENT_TIMESTAMP)
+  `).run(libraryId, editionId, provider, state, key).lastInsertRowid);
+
+  const unmonPlan = insertPlan(901, "tidal", "obs-unmon-key", "current");
+  const superOldPlan = insertPlan(902, "tidal", "obs-super-old", "stale");
+  insertPlan(902, "deezer", "obs-super-new", "current");
+  const stalePlan = insertPlan(903, "tidal", "obs-stale-key", "stale");
+  const unavailPlan = insertPlan(904, "tidal", "obs-unavail-key", "unavailable");
+  const claimedPlan = insertPlan(905, "tidal", "obs-claimed-key", "current");
+
+  // Only keep 902, 903, 904 monitored; 901 and 905 are unmonitored.
+  const insertMonitor = db.prepare(`
+    INSERT INTO LibraryEditions(library_id, edition_id, selection_mode, curation_version, preferred_plan_key)
+    VALUES (?, ?, 'auto', 1, ?)
+  `);
+  insertMonitor.run(libraryId, 902, "obs-super-new");
+  insertMonitor.run(libraryId, 903, "obs-stale-key");
+  insertMonitor.run(libraryId, 904, "obs-unavail-key");
+
+  const unmonWait = waitQueueModule.DownloadWaitQueue.enqueue({
+    refKey: "obs-unmon", mediaKind: "album", commandName: queueModule.CommandNames.DownloadAlbum,
+    planId: unmonPlan, provider: "tidal", albumId: "obs-rg", payload: { libraryId, releaseMbid: "obs-unmon" },
+  });
+  const superWait = waitQueueModule.DownloadWaitQueue.enqueue({
+    refKey: "obs-super", mediaKind: "album", commandName: queueModule.CommandNames.DownloadAlbum,
+    planId: superOldPlan, provider: "tidal", albumId: "obs-rg", payload: { libraryId, releaseMbid: "obs-super" },
+  });
+  const staleWait = waitQueueModule.DownloadWaitQueue.enqueue({
+    refKey: "obs-stale", mediaKind: "album", commandName: queueModule.CommandNames.DownloadAlbum,
+    planId: stalePlan, provider: "tidal", albumId: "obs-rg", payload: { libraryId, releaseMbid: "obs-stale" },
+  });
+  const unavailWait = waitQueueModule.DownloadWaitQueue.enqueue({
+    refKey: "obs-unavail", mediaKind: "album", commandName: queueModule.CommandNames.DownloadAlbum,
+    planId: unavailPlan, provider: "tidal", albumId: "obs-rg", payload: { libraryId, releaseMbid: "obs-unavail" },
+  });
+  const claimedWait = waitQueueModule.DownloadWaitQueue.enqueue({
+    refKey: "obs-claimed", mediaKind: "album", commandName: queueModule.CommandNames.DownloadAlbum,
+    planId: claimedPlan, provider: "tidal", albumId: "obs-rg", payload: { libraryId, releaseMbid: "obs-claimed" },
+  });
+  const claimedCmdId = queueModule.CommandQueueManager.push(queueModule.CommandNames.DownloadAlbum, { provider: "tidal", type: "album" }, "obs-claimed");
+  db.prepare("UPDATE DownloadQueue SET command_id = ? WHERE id = ?").run(claimedCmdId, claimedWait.id);
+
+  const plan = waitQueueModule.DownloadWaitQueue.planNextPage();
+  assert.deepEqual(
+    plan.obsoleteWaits.map((item) => [item.wait.id, item.reason]),
+    [[unmonWait.id, "edition_unmonitored"], [superWait.id, "offer_superseded"]],
+  );
+  assert.deepEqual(
+    plan.reasonUpdates.map((item) => [item.wait.id, item.reason]),
+    [[staleWait.id, "offer_refresh_required"], [unavailWait.id, "offer_unavailable"]],
+  );
+
+  for (const obsolete of plan.obsoleteWaits) {
+    assert.equal(waitQueueModule.DownloadWaitQueue.retireObsoleteWait(obsolete.wait), true);
+  }
+  assert.equal(waitQueueModule.DownloadWaitQueue.get(unmonWait.id), null, "edition_unmonitored wait retired");
+  assert.equal(waitQueueModule.DownloadWaitQueue.get(superWait.id), null, "offer_superseded wait retired");
+  assert.ok(waitQueueModule.DownloadWaitQueue.get(staleWait.id), "offer_refresh_required stays visible");
+  assert.ok(waitQueueModule.DownloadWaitQueue.get(unavailWait.id), "offer_unavailable stays visible");
+
+  // Claimed rows must never be retired even if the edition is unmonitored.
+  const fakeClaimedObsolete = waitQueueModule.DownloadWaitQueue.get(claimedWait.id)!;
+  assert.equal(waitQueueModule.DownloadWaitQueue.retireObsoleteWait(fakeClaimedObsolete), false);
+  assert.ok(waitQueueModule.DownloadWaitQueue.get(claimedWait.id), "claimed wait stays untouched");
+
+  // Direct claim() on an obsolete row also retires it cleanly.
+  const directUnmon = waitQueueModule.DownloadWaitQueue.enqueue({
+    refKey: "obs-unmon-direct", mediaKind: "album", commandName: queueModule.CommandNames.DownloadAlbum,
+    planId: unmonPlan, provider: "tidal", albumId: "obs-rg", payload: { libraryId, releaseMbid: "obs-unmon" },
+  });
+  assert.equal(waitQueueModule.DownloadWaitQueue.claim(directUnmon.id), null);
+  assert.equal(waitQueueModule.DownloadWaitQueue.get(directUnmon.id), null, "direct claim retires edition_unmonitored");
+
+  // Clean up test rows so foreign keys stay clean for subsequent tests.
+  db.prepare("DELETE FROM DownloadQueue").run();
+  db.prepare("DELETE FROM commands WHERE id = ?").run(claimedCmdId);
+  db.prepare("DELETE FROM LibraryEditions WHERE edition_id IN (901,902,903,904,905)").run();
+  db.prepare("DELETE FROM AcquisitionPlans WHERE edition_id IN (901,902,903,904,905)").run();
+  db.prepare("DELETE FROM AlbumEditions WHERE id IN (901,902,903,904,905)").run();
+  db.prepare("DELETE FROM Albums WHERE id = 900").run();
+  db.prepare("DELETE FROM ArtistMetadata WHERE id = 900").run();
+});
+

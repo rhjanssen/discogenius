@@ -10,7 +10,12 @@
 
 import { CommandTrigger } from "./command-trigger.js";
 import type { CommandBodyCommon } from "./command-bodies.js";
-import { isCatalogHydrationCommand, isCommandName, type CommandName } from "./command-names.js";
+import {
+    isBackgroundMaintenanceCommand,
+    isCatalogHydrationCommand,
+    isCommandName,
+    type CommandName,
+} from "./command-names.js";
 import type { AnyCommandBody, CommandModel, CommandModelRecordBase } from "./command-model.js";
 
 export function isObjectPayload(value: unknown): value is CommandBodyCommon {
@@ -240,7 +245,26 @@ export function shouldDeferCatalogHydration(options: {
 }): boolean {
     if (options.remainingSlotsIncludingThis > 1) return false;
     if (!isCatalogHydrationCommand(options.candidateName)) return false;
-    return options.pendingNames.some((name) => !isCatalogHydrationCommand(name));
+    return options.pendingNames.some((name) =>
+        !isCatalogHydrationCommand(name) && !isBackgroundMaintenanceCommand(name),
+    );
+}
+
+/**
+ * Prevent queued post-import enrichment and long background maintenance passes
+ * from occupying every worker slot while catalog hydration has zero active runs.
+ */
+export function shouldDeferBackgroundMaintenance(options: {
+    candidateName: string;
+    candidatePriority: number;
+    remainingSlotsIncludingThis: number;
+    activeCatalogHydrationCount: number;
+    pendingHydrationPriorities: readonly number[];
+}): boolean {
+    if (options.remainingSlotsIncludingThis > 1) return false;
+    if (options.activeCatalogHydrationCount > 0) return false;
+    if (!isBackgroundMaintenanceCommand(options.candidateName)) return false;
+    return options.pendingHydrationPriorities.some((priority) => priority >= options.candidatePriority);
 }
 
 export function sortJobsByExecutionOrder<T extends CommandModel>(jobs: T[]): T[] {

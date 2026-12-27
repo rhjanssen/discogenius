@@ -30,6 +30,9 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
     const failures: NonNullable<ApplyCurationCommand["curationFailures"]> = [];
 
     for (let i = 0; i < artists.length; i++) {
+        if (CommandQueueManager.stopRequested(job.id)) {
+            throw new Error("Apply curation cancellation requested");
+        }
         const artist = artists[i];
         const artistId = String(artist.id);
         const artistName = String((artist as any).name || '').trim();
@@ -147,6 +150,9 @@ export const handleCheckUpgrades: CommandHandler<"CheckUpgrades"> = async (job, 
 };
 
 export const handleCurateArtist: CommandHandler<"CurateArtist"> = async (job, ctx) => {
+    if (CommandQueueManager.stopRequested(job.id)) {
+        throw new Error("Curate artist cancellation requested");
+    }
     ctx.updateCommandDescription(job, {
         progress: 10,
         description: ctx.formatArtistPhaseDescription(job, "applying release monitoring rules"),
@@ -154,6 +160,9 @@ export const handleCurateArtist: CommandHandler<"CurateArtist"> = async (job, ct
     // Curation only selects slots and acquisition plans. The workflow
     // orchestrator owns any later DownloadMissing command.
     await CurationService.processAll(job.payload.artistId);
+    if (CommandQueueManager.stopRequested(job.id)) {
+        throw new Error("Curate artist cancellation requested");
+    }
     ctx.updateCommandDescription(job, {
         progress: 90,
         description: ctx.formatArtistPhaseDescription(job, "updating artist statistics"),

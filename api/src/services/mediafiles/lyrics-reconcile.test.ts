@@ -174,3 +174,56 @@ test("a reconcile batch never asks a provider: database-indexed lyrics are used,
     tidal.getLyrics = originalGetLyrics;
   }
 });
+
+test("reconcileLyricsBatch stops between files on cancel and invokes onBeforeFile before each file", async () => {
+  const editionId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get("rel-lyr") as { id: number }).id;
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Cancel Batch Album");
+  const ids = [1, 2, 3].map((n) => {
+    const file = path.join(album, `0${n} - Cancel ${n}.m4a`);
+    appleAlac(file, `Lyrics ${n}`);
+    return seedTrackFile(file, editionId, 10 + n);
+  });
+  settings(true, false);
+
+  let cancelled = false;
+  let beforeCount = 0;
+  const counts = await reconcile.reconcileLyricsBatch(ids, meta, {
+    isCancelled: () => cancelled,
+    onBeforeFile: async () => {
+      beforeCount += 1;
+      if (beforeCount === 2) cancelled = true;
+    },
+  });
+
+  assert.equal(beforeCount, 2, "checks before each file and stops as soon as cancel is raised");
+  assert.equal(counts.written, 1, "only the first file is processed before cancel");
+  const sidecars = [1, 2, 3].map((n) => fs.existsSync(path.join(album, `0${n} - Cancel ${n}.txt`)));
+  assert.deepEqual(sidecars, [true, false, false], "remaining files are untouched after cancel");
+  const stamped = (db.prepare(
+    `SELECT COUNT(*) AS count FROM TrackFiles WHERE id IN (${ids.map(() => "?").join(",")}) AND lyrics_state IS NOT NULL`,
+  ).get(...ids) as { count: number }).count;
+  assert.equal(stamped, 0, "an interrupted batch does not stamp unprocessed rows as reconciled");
+});
+
+test("reconcileLyricsBatch uses chunked lyrics:reconciled writes", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const editionId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get("rel-lyr") as { id: number }).id;
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Chunk Album");
+  const ids: number[] = [];
+  for (let i = 1; i <= 30; i += 1) {
+    const file = path.join(album, `${String(i).padStart(2, "0")} - Track ${i}.m4a`);
+    appleAlac(file, "Line");
+    ids.push(seedTrackFile(file, editionId, 100 + i));
+  }
+
+  settings(true, false);
+  captureSqliteWriteLockLabels(true);
+  try {
+    await reconcile.reconcileLyricsBatch(ids, meta);
+    const labels = takeSqliteWriteLockLabels();
+    const chunkedLabels = labels.filter((label) => label === "lyrics:reconciled");
+    assert.ok(chunkedLabels.length >= 2, `expected chunked lyrics:reconciled writes (chunk size 25 for 30 rows), got ${chunkedLabels.length} (all: ${labels.join(", ")})`);
+  } finally {
+    captureSqliteWriteLockLabels(false);
+  }
+});

@@ -153,3 +153,34 @@ test("an artist whose download is still running gets its own curation, and the c
     db.prepare("DELETE FROM Libraries WHERE id=?").run(library);
   }
 });
+
+test("ApplyCuration stops at the next artist when cancellation is requested", async () => {
+  const { db } = dbModule;
+  const { seedTestLibrary } = await import("../../../test-support/library-fixtures.js");
+  const library = seedTestLibrary(db, { name: "Curation cancel test", rootPath: tempDir });
+  const artist1 = Number(db.prepare("INSERT INTO ArtistMetadata(mbid,name) VALUES('cancel-artist-1','Cancel One')").run().lastInsertRowid);
+  const artist2 = Number(db.prepare("INSERT INTO ArtistMetadata(mbid,name) VALUES('cancel-artist-2','Cancel Two')").run().lastInsertRowid);
+  db.prepare("INSERT INTO LibraryArtists(library_id,artist_metadata_id,policy) VALUES(?,?,'all')").run(library, artist1);
+  db.prepare("INSERT INTO LibraryArtists(library_id,artist_metadata_id,policy) VALUES(?,?,'all')").run(library, artist2);
+  const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.ApplyCuration, {});
+  const job = queueModule.CommandQueueManager.claimForExecution(id, "cancel-test", 60000)!;
+  const original = curationModule.CurationService.processAll;
+  const curated: string[] = [];
+  curationModule.CurationService.processAll = async (artistId: string) => {
+    curated.push(artistId);
+    queueModule.CommandQueueManager.updateState(id, { workerId: "cancel-test", payloadPatch: { cancelRequested: true } });
+    return { newAlbums: 0, upgradedAlbums: 0 };
+  };
+  try {
+    await assert.rejects(
+      handlerModule.handleApplyCuration(job as any, { updateCommandDescription: () => undefined, yieldToEventLoop: async () => undefined } as any),
+      /cancellation requested/i,
+    );
+    assert.equal(curated.length, 1, "ApplyCuration must stop before starting the next artist after cancelRequested");
+  } finally {
+    curationModule.CurationService.processAll = original;
+    db.prepare("DELETE FROM LibraryArtists WHERE artist_metadata_id IN (?, ?)").run(artist1, artist2);
+    db.prepare("DELETE FROM ArtistMetadata WHERE id IN (?, ?)").run(artist1, artist2);
+    db.prepare("DELETE FROM Libraries WHERE id=?").run(library);
+  }
+});

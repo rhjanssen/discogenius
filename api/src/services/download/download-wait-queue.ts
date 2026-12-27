@@ -235,6 +235,14 @@ export function assertStereoWantNotFilledBySpatialOffer(input: DownloadWaitEnque
   }
 }
 
+export type ObsoleteAcquisitionWaitReason = "edition_unmonitored" | "offer_superseded";
+
+export function isObsoleteAcquisitionWaitReason(
+  reason: AcquisitionWaitReason,
+): reason is ObsoleteAcquisitionWaitReason {
+  return reason === "edition_unmonitored" || reason === "offer_superseded";
+}
+
 export class DownloadWaitQueue {
   static get(id: number): DownloadWaitRow | null {
     const row = db.prepare(`SELECT * FROM DownloadQueue WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
@@ -559,6 +567,7 @@ export class DownloadWaitQueue {
       refId: string;
     } | null;
     reasonUpdates: Array<{ wait: DownloadWaitRow; reason: AcquisitionWaitReason | null }>;
+    obsoleteWaits: Array<{ wait: DownloadWaitRow; reason: ObsoleteAcquisitionWaitReason }>;
     satisfiedWaits: Array<{
       wait: DownloadWaitRow;
       command: { name: CommandName; body: AnyCommandBody; refId: string };
@@ -568,6 +577,7 @@ export class DownloadWaitQueue {
   } {
     const { candidates, bound } = this.readCandidatePage(excludeProviders, after);
     const reasonUpdates: Array<{ wait: DownloadWaitRow; reason: AcquisitionWaitReason | null }> = [];
+    const obsoleteWaits: Array<{ wait: DownloadWaitRow; reason: ObsoleteAcquisitionWaitReason }> = [];
     const satisfiedWaits: Array<{
       wait: DownloadWaitRow;
       command: { name: CommandName; body: AnyCommandBody; refId: string };
@@ -587,6 +597,10 @@ export class DownloadWaitQueue {
           : evaluateAcquisitionDownload(db, plan.planId, { trackIds: wait.track_ids });
 
         if (result.status === "blocked") {
+          if (isObsoleteAcquisitionWaitReason(result.reason)) {
+            obsoleteWaits.push({ wait, reason: result.reason });
+            continue;
+          }
           if ((wait.payload.acquisitionWaitReason ?? null) !== result.reason) {
             reasonUpdates.push({ wait, reason: result.reason });
           }
@@ -594,6 +608,7 @@ export class DownloadWaitQueue {
             return {
               winner: null,
               reasonUpdates,
+              obsoleteWaits,
               satisfiedWaits,
               nextCursor: { id: wait.id, queue_order: wait.queue_order },
               verificationWait: wait,
@@ -619,6 +634,7 @@ export class DownloadWaitQueue {
             refId: result.command.refId,
           },
           reasonUpdates,
+          obsoleteWaits,
           satisfiedWaits,
           nextCursor: null,
         };
@@ -646,12 +662,28 @@ export class DownloadWaitQueue {
           refId: wait.ref_key,
         },
         reasonUpdates,
+        obsoleteWaits,
         satisfiedWaits,
         nextCursor: null,
       };
     }
 
-    return { winner: null, reasonUpdates, satisfiedWaits, nextCursor: bound };
+    return { winner: null, reasonUpdates, obsoleteWaits, satisfiedWaits, nextCursor: bound };
+  }
+
+  static retireObsoleteWait(wait: DownloadWaitRow): boolean {
+    const current = this.get(wait.id);
+    if (!current || current.command_id != null || current.plan_id == null) return false;
+    if (
+      current.plan_id !== wait.plan_id
+      || (current.provider ?? null) !== (wait.provider ?? null)
+      || JSON.stringify(current.track_ids) !== JSON.stringify(wait.track_ids)
+    ) {
+      return false;
+    }
+    const plan = evaluateWaitingAcquisitionPlan(db, current.plan_id, current.payload, current.provider);
+    if (plan.status !== "blocked" || !isObsoleteAcquisitionWaitReason(plan.reason)) return false;
+    return db.prepare("DELETE FROM DownloadQueue WHERE id = ? AND command_id IS NULL").run(current.id).changes > 0;
   }
 
   static notifyQueueChanged(): void {
@@ -867,6 +899,11 @@ export class DownloadWaitQueue {
       // Unavailable, stale or ambiguous plans are not cancelled requests.
       // Keep their exact intent until replanning or an explicit user cancellation.
       if (result.status === "blocked") {
+        if (isObsoleteAcquisitionWaitReason(result.reason)) {
+          const deleted = db.prepare("DELETE FROM DownloadQueue WHERE id = ? AND command_id IS NULL").run(wait.id).changes > 0;
+          if (deleted) notifyQueueChanged();
+          return null;
+        }
         this.setAdmissionReason(wait, result.reason);
         return null;
       }

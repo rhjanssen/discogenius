@@ -743,53 +743,66 @@ export class RefreshArtistService {
             ? unmatchedTargets
             : unmatchedTargets.slice(0, MAX_COLLABORATION_SEARCHES_PER_REFRESH);
 
-        for (const [targetIndex, target] of targets.entries()) {
-            await yieldSearch();
-            const releaseGroup = cachedReleaseGroups.get(target.mbid);
-            if (!releaseGroup) {
-                continue;
-            }
-            const phaseMessage = `${provider.name}: searching collaborations (${targetIndex + 1}/${targets.length})`;
-            reportPhase?.(phaseMessage);
-            options?.progress?.({ kind: "status", message: phaseMessage });
-
-            let matchedTarget = false;
-            let hadSearchError = false;
-            try {
-                const providerAlbums = await this.retryOnRateLimit(
-                    () => provider.searchReleaseGroup!({
-                        artistName: String(target.artist_name || ""),
-                        releaseGroupMbid: target.mbid,
-                        releaseGroupTitle: target.title,
-                        releaseDate: target.first_release_date || null,
-                        preferredTrackCount: target.preferred_track_count || null,
-                        preferredVolumeCount: target.preferred_volume_count || null,
-                    }),
-                    {
-                        provider,
-                        action: `search canonical collaboration ${target.title}`,
-                        options,
-                        maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
-                    },
-                );
-                matchedTarget = keepMatches(providerAlbums, [releaseGroup]).size > 0;
-            } catch (error) {
-                if (error instanceof ProviderRateLimitError) {
-                    console.warn(`[RefreshArtistService] Deferring ${provider.name} collaboration searches: ${error.message}`);
-                    return { albums: Array.from(albumsByProviderId.values()), matches };
+        const missedReleaseGroupIds: number[] = [];
+        try {
+            for (const [targetIndex, target] of targets.entries()) {
+                await yieldSearch();
+                const releaseGroup = cachedReleaseGroups.get(target.mbid);
+                if (!releaseGroup) {
+                    continue;
                 }
-                hadSearchError = true;
-                console.warn(
-                    `[RefreshArtistService] Failed to search ${provider.name} for canonical collaboration ` +
-                    `${target.title} (${target.mbid}):`,
-                    error,
-                );
+                const phaseMessage = `${provider.name}: searching collaborations (${targetIndex + 1}/${targets.length})`;
+                reportPhase?.(phaseMessage);
+                options?.progress?.({ kind: "status", message: phaseMessage });
+
+                let matchedTarget = false;
+                let hadSearchError = false;
+                try {
+                    const providerAlbums = await this.retryOnRateLimit(
+                        () => provider.searchReleaseGroup!({
+                            artistName: String(target.artist_name || ""),
+                            releaseGroupMbid: target.mbid,
+                            releaseGroupTitle: target.title,
+                            releaseDate: target.first_release_date || null,
+                            preferredTrackCount: target.preferred_track_count || null,
+                            preferredVolumeCount: target.preferred_volume_count || null,
+                        }),
+                        {
+                            provider,
+                            action: `search canonical collaboration ${target.title}`,
+                            options,
+                            maxWaitMs: MAX_COLLABORATION_SEARCH_WAIT_MS,
+                        },
+                    );
+                    matchedTarget = keepMatches(providerAlbums, [releaseGroup]).size > 0;
+                } catch (error) {
+                    if (error instanceof ProviderRateLimitError) {
+                        console.warn(`[RefreshArtistService] Deferring ${provider.name} collaboration searches: ${error.message}`);
+                        return { albums: Array.from(albumsByProviderId.values()), matches };
+                    }
+                    hadSearchError = true;
+                    console.warn(
+                        `[RefreshArtistService] Failed to search ${provider.name} for canonical collaboration ` +
+                        `${target.title} (${target.mbid}):`,
+                        error,
+                    );
+                }
+                if (!matchedTarget && !hadSearchError) {
+                    missedReleaseGroupIds.push(target.id);
+                }
             }
-            if (!matchedTarget && !hadSearchError) {
-                await withSqliteWriteGate(() => db.prepare(`
+        } finally {
+            if (missedReleaseGroupIds.length > 0) {
+                const upsertMiss = db.prepare(`
                     INSERT INTO ProviderSearchMisses (provider, release_group_id) VALUES (?, ?)
                     ON CONFLICT (release_group_id, provider) DO UPDATE SET searched_at = CURRENT_TIMESTAMP
-                `).run(provider.id, target.id), "refresh-artist:search-miss");
+                `);
+                await runGatedChunkedWrite(
+                    missedReleaseGroupIds,
+                    (releaseGroupId) => { upsertMiss.run(provider.id, releaseGroupId); },
+                    25,
+                    "refresh-artist:search-miss",
+                );
             }
         }
 

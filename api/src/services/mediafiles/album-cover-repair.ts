@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ioPermitIsHeld, withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import { mediaFileLockIsHeld } from "./media-file-lock.js";
 import { getConfigSection } from "../config/config.js";
 import { prepareEmbeddedAudioCover } from "./audioUtils.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
@@ -96,7 +97,7 @@ async function tryPrepare(
 
 async function removeCoverFile(filePath: string): Promise<void> {
   if (!fs.existsSync(filePath)) return;
-  if (ioPermitIsHeld()) {
+  if (ioPermitIsHeld() || mediaFileLockIsHeld()) {
     fs.rmSync(filePath, { force: true });
     return;
   }
