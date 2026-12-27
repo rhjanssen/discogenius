@@ -283,6 +283,56 @@ export function isSqliteWriteMutexWaiter(ownerToken: number): boolean {
 }
 
 export const DEFAULT_WRITE_GATE_SHIELD_CAP_MS = 120_000;
+export const SQLITE_WRITE_PRESSURE_WAIT_MS = 100;
+export const SQLITE_WRITE_PRESSURE_HOLD_MS = DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS;
+export const SQLITE_WRITE_PRESSURE_GRACE_MS = 15_000;
+
+/**
+ * True when the SQLite writer tier is experiencing contention or slow commits:
+ * - at least one writer is queued (`WAITING_WRITERS_INDEX > 0`),
+ * - the current holder waited >= 100ms to acquire (`CURRENT_WAIT_MS_INDEX >= 100`),
+ * - an active hold has already exceeded 250ms (below the hung-worker shield cap),
+ * - or the most recent release held >= 250ms within the grace window (including
+ *   `isSqliteWriteGateContended()`'s post-release grace after >= 1s holds).
+ *
+ * A brief, uncontended write (< 250ms with 0 waiters, e.g. `commands:claim`)
+ * does not report pressure so SSD-backed DBs run concurrent work without false
+ * throttling.
+ */
+export function sqliteWritePressure(
+  now: number = Date.now(),
+  gracePeriodMs = SQLITE_WRITE_PRESSURE_GRACE_MS,
+): boolean {
+  const view = mutexView();
+  if (Atomics.load(view, WAITING_WRITERS_INDEX) > 0) return true;
+  if (Atomics.load(view, CURRENT_WAIT_MS_INDEX) >= SQLITE_WRITE_PRESSURE_WAIT_MS) return true;
+
+  const rawOwner = Atomics.load(view, OWNER_INDEX);
+  if (rawOwner !== 0) {
+    const acquiredSeconds = Atomics.load(view, ACQUIRED_AT_SECONDS_INDEX);
+    const acquiredMs = Atomics.load(view, ACQUIRED_AT_MILLISECOND_INDEX);
+    if (acquiredSeconds > 0) {
+      const heldMs = Math.max(0, now - (acquiredSeconds * 1000 + acquiredMs));
+      if (heldMs >= SQLITE_WRITE_PRESSURE_HOLD_MS && heldMs < DEFAULT_WRITE_GATE_SHIELD_CAP_MS) {
+        return true;
+      }
+    }
+  } else if (isSqliteWriteGateContended(now, gracePeriodMs)) {
+    return true;
+  }
+
+  const lastHoldMs = Atomics.load(view, LAST_HOLD_MS_INDEX);
+  const lastReleasedSeconds = Atomics.load(view, LAST_RELEASED_AT_SECONDS_INDEX);
+  if (lastHoldMs >= SQLITE_WRITE_PRESSURE_HOLD_MS && lastReleasedSeconds > 0) {
+    const releasedAt = lastReleasedSeconds * 1000 + Atomics.load(view, LAST_RELEASED_AT_MILLISECOND_INDEX);
+    const grace = Math.min(Math.max(lastHoldMs, gracePeriodMs), 60_000);
+    if (now >= releasedAt && now - releasedAt < grace) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /**
  * True when the SQLite write gate is actively held (and younger than maxHoldCapMs),

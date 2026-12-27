@@ -27,6 +27,7 @@ import {
 } from "./scheduler.js";
 import { getConfigSection } from "../config/config.js";
 import { readIntEnv } from "../../utils/env.js";
+import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
 
 /**
  * Local-MB Postgres is not public-API rate-limited, so two RefreshArtist
@@ -51,6 +52,20 @@ export function resolveRefreshArtistMaxConcurrent(): number {
   } catch {
     return 1;
   }
+}
+
+/**
+ * Effective RefreshArtist concurrency: auto-serializes to 1 when SQLite write
+ * pressure is elevated (slow-DB hosts), while SSD-DB hosts run up to
+ * `resolveRefreshArtistMaxConcurrent()`.
+ */
+export function resolveEffectiveRefreshArtistMaxConcurrent(
+  options: { dbWritePressure?: boolean } = {},
+): number {
+  const configured = resolveRefreshArtistMaxConcurrent();
+  if (configured <= 1) return 1;
+  const pressured = options.dbWritePressure ?? sqliteWritePressure();
+  return pressured ? 1 : configured;
 }
 
 export interface CommandDefinition {
@@ -295,7 +310,7 @@ export const COMMAND_DEFINITIONS = {
     isLongRunning: true,
     isPerRefExclusive: true,
     maxConcurrent: 1,
-    resolveMaxConcurrent: resolveRefreshArtistMaxConcurrent,
+    resolveMaxConcurrent: resolveEffectiveRefreshArtistMaxConcurrent,
   },
   [CommandNames.RefreshMetadata]: {
     type: CommandNames.RefreshMetadata,

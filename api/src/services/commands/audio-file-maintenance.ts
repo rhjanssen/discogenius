@@ -1,4 +1,3 @@
-import { db } from "../../database.js";
 import type { CommandModel } from "./command-model.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import type { DiskAdmissionMeta } from "./disk-admission.js";
@@ -21,7 +20,12 @@ import {
 import { listPendingLyricsFilePage, lyricsStateKey, reconcileLyricsBatch, type PendingLyricsCursor } from "../mediafiles/lyrics-reconcile.js";
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
 import { freeSpaceShortage } from "../mediafiles/free-space.js";
-import { filePassWorkerCount, PassProgress, runPool } from "../mediafiles/file-pass-pool.js";
+import {
+  maxFilePassWorkers,
+  PassProgress,
+  runAdaptivePool,
+  type AdaptivePoolOptions,
+} from "../mediafiles/file-pass-pool.js";
 import { hasPendingImportHandoff, importExecutionIsActive } from "./import-admission.js";
 
 const PAGE = 100;
@@ -66,9 +70,8 @@ export async function yieldToPendingImports(
   return true;
 }
 
-function libraryRoots(): string[] {
-  return (db.prepare("SELECT root_path FROM Libraries WHERE enabled = 1 AND root_path IS NOT NULL")
-    .all() as Array<{ root_path: string }>).map((row) => row.root_path);
+function importContending(): boolean {
+  return importExecutionIsActive({ liveLeaseOnly: true }) || hasPendingImportHandoff();
 }
 
 function gib(bytes: number): string {
@@ -94,7 +97,8 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
     return;
   }
   const meta: DiskAdmissionMeta = { role: "other", commandId: job.id, reason: "store lossless as FLAC" };
-  const workers = filePassWorkerCount(libraryRoots());
+  const maxWorkers = maxFilePassWorkers();
+  let activeWorkers = 1;
   const progress = new PassProgress(
     (convert ? countLosslessSourceFiles() : 0) + (recompress ? countUncheckedFlacFiles() : 0),
     "files",
@@ -108,9 +112,18 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   const failures: string[] = [];
   const report = () => context.updateCommandDescription({
     progress: progress.percent(),
-    description: `Storing lossless as FLAC level 8 with ${workers} worker(s): ${progress.summary()}`,
+    description: `Storing lossless as FLAC level 8 with ${activeWorkers}/${maxWorkers} worker(s): ${progress.summary()}`,
   });
   report();
+
+  const poolOptions: AdaptivePoolOptions = {
+    maxConcurrency: maxWorkers,
+    isImportActive: importContending,
+    onConcurrencyChange: (next) => {
+      activeWorkers = next;
+      report();
+    },
+  };
 
   const convertFile = async (id: number) => {
     await yieldToPendingImports(job);
@@ -142,8 +155,8 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   const convertAlbum = async (fileIds: number[]) => {
     for (const id of fileIds) await convertFile(id);
   };
-  if (convert) await runPool(pendingLosslessSourceAlbums(), workers, convertAlbum);
-  if (recompress) await runPool(pendingUncheckedFlacAlbums(), workers, convertAlbum);
+  if (convert) await runAdaptivePool(pendingLosslessSourceAlbums(), poolOptions, convertAlbum);
+  if (recompress) await runAdaptivePool(pendingUncheckedFlacAlbums(), poolOptions, convertAlbum);
 
   context.updateCommandDescription({
     progress: 100,
@@ -206,13 +219,14 @@ export async function runBackfillReplayGain(job: CommandModel, context: Schedule
     return;
   }
   const meta: DiskAdmissionMeta = { role: "other", commandId: job.id, reason: "measure ReplayGain" };
-  const workers = filePassWorkerCount(libraryRoots());
+  const maxWorkers = maxFilePassWorkers();
+  let activeWorkers = 1;
   const progress = new PassProgress(countPendingReplayGainAlbums(), "albums");
   let files = 0;
   const failures: string[] = [];
   const report = () => context.updateCommandDescription({
     progress: progress.percent(),
-    description: `Measuring ReplayGain with ${workers} worker(s): ${progress.summary()}, ${files} files`,
+    description: `Measuring ReplayGain with ${activeWorkers}/${maxWorkers} worker(s): ${progress.summary()}, ${files} files`,
   });
   report();
 
@@ -221,19 +235,30 @@ export async function runBackfillReplayGain(job: CommandModel, context: Schedule
       yield editionId;
     }
   }
-  await runPool(pendingAlbums(), workers, async (editionId) => {
-    await yieldToPendingImports(job);
-    if (cancelled(job)) throw new Error("ReplayGain backfill cancelled");
-    try {
-      files += await backfillAlbumReplayGain(editionId, meta, () => cancelled(job));
-    } catch (error) {
-      if (cancelled(job)) throw error;
-      failures.push(`edition ${editionId}: ${errorText(error)}`);
-      console.warn(`[BackfillReplayGain] Edition ${editionId}: ${errorText(error)}`);
-    }
-    progress.done += 1;
-    report();
-  });
+  await runAdaptivePool(
+    pendingAlbums(),
+    {
+      maxConcurrency: maxWorkers,
+      isImportActive: importContending,
+      onConcurrencyChange: (next) => {
+        activeWorkers = next;
+        report();
+      },
+    },
+    async (editionId) => {
+      await yieldToPendingImports(job);
+      if (cancelled(job)) throw new Error("ReplayGain backfill cancelled");
+      try {
+        files += await backfillAlbumReplayGain(editionId, meta, () => cancelled(job));
+      } catch (error) {
+        if (cancelled(job)) throw error;
+        failures.push(`edition ${editionId}: ${errorText(error)}`);
+        console.warn(`[BackfillReplayGain] Edition ${editionId}: ${errorText(error)}`);
+      }
+      progress.done += 1;
+      report();
+    },
+  );
   context.updateCommandDescription({
     progress: 100,
     description: `Measured ReplayGain for ${files} file(s); ${progress.summary()}, ${failures.length} album(s) failed`
@@ -245,7 +270,7 @@ export async function runCheckFlacCompression(job: CommandModel, context: Schedu
   context.updateCommandDescription({ progress: 5, description: "Re-encoding a sample of library FLAC files at level 8" });
   const report = await buildFlacCompressionReport({
     meta: { role: "other", commandId: job.id, reason: "check FLAC compression" },
-    workers: filePassWorkerCount(libraryRoots()),
+    workers: maxFilePassWorkers(),
     isCancelled: () => cancelled(job),
   });
   context.updateCommandDescription({ progress: 100, description: report.summary });
