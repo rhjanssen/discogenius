@@ -450,7 +450,7 @@ export async function releaseUnconfirmedDownloadUnavailability(
       WHERE id IN ${SQL_JSON_LIST} AND ${RETRYABLE_UNAVAILABLE_SQL}
     `).run(new Date().toISOString(), jsonList(ids)).changes;
     const streaks = database.prepare(
-      "DELETE FROM config WHERE key LIKE 'download.offer_failure.%'",
+      "DELETE FROM config WHERE key >= 'download.offer_failure.' AND key < 'download.offer_failure/'",
     ).run().changes;
     if (items > 0) markAcquisitionPlanningStale();
     return { items, streaks };

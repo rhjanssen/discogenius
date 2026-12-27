@@ -8,12 +8,14 @@ import { listTracks } from "../music/track-query-service.js";
 import { listVideos } from "../music/video-query-service.js";
 import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
-import { getActivityEventsPage, getActivityPage, getCommandHistory, mapJob } from "../commands/command-history.js";
+import { getActivityEventsPage, getActivityPage, getActivitySummary, getCommandHistory, mapJob } from "../commands/command-history.js";
+import { CommandManager } from "../commands/command.js";
 import { CommandQueueManager, type CommandName } from "../commands/command-queue-manager.js";
 import { listFileHistory } from "../commands/history-events.js";
 import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
 import { listDerivativeSourceFiles, readDerivativeMatches } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
+import { listProviderAuthPublic } from "../providers/provider-auth-state.js";
 import { identifiedFiles, isEditionOf } from "../media-servers/identified-files.js";
 import { previewUnmonitoredFiles } from "../mediafiles/unmonitored-file-settlement.js";
 import { RenameTrackFileService } from "../mediafiles/rename-track-file-service.js";
@@ -52,6 +54,20 @@ export const READ_QUERIES = {
   activityEvents: getActivityEventsPage,
   fileHistory: listFileHistory,
   health: collectHealthDiagnosticsSnapshot,
+  providerAuth: listProviderAuthPublic,
+  statusOverview: () => ({
+    taskQueueStats: CommandQueueManager.getStats(),
+    activity: getActivitySummary(),
+    commandStats: CommandManager.getTaskQueueStats(),
+    runningCommands: CommandManager.getRunningCommands().map((c) => ({
+      id: c.id,
+      type: c.name,
+      name: c.definition.name,
+      isExclusive: c.definition.isExclusive,
+      isTypeExclusive: c.definition.isTypeExclusive,
+      requiresDiskAccess: c.definition.requiresDiskAccess,
+    })),
+  }),
   staleReleases: readStaleReleases,
   derivativeMatches: (after: number, to: number) => readDerivativeMatches(db, after, to),
   derivativeSourceFiles: () => listDerivativeSourceFiles(db),

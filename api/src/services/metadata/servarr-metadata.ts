@@ -697,8 +697,13 @@ export class ServarrMetadataService {
         JSON.stringify(raw.artistaliases ?? raw.aliases ?? []),
         JSON.stringify(raw.oldids ?? raw.oldIds ?? []),
       );
-      if (existing?.name === artist.id) MusicBrainzArtistCreditService.nameArtistCredits(artist.id);
     }, "servarr:artist-metadata");
+    if (existing?.name === artist.id) {
+      await withSqliteWriteGate(
+        () => MusicBrainzArtistCreditService.nameArtistCredits(artist.id),
+        "credits:name-artist",
+      );
+    }
 
     // Prepare and diff all summary album rows outside the write gate so
     // unchanged albums acquire zero writer locks and cold HDD SELECTs never
@@ -1053,6 +1058,37 @@ export class ServarrMetadataService {
           ELSE excluded.language
         END,
         updated_at = CURRENT_TIMESTAMP
+      WHERE AlbumEditions.title IS NOT excluded.title
+        OR AlbumEditions.status IS NOT excluded.status
+        OR AlbumEditions.country IS NOT excluded.country
+        OR AlbumEditions.date IS NOT excluded.date
+        OR AlbumEditions.barcode IS NOT COALESCE(excluded.barcode, AlbumEditions.barcode)
+        OR AlbumEditions.disambiguation IS NOT excluded.disambiguation
+        OR AlbumEditions.media_count IS NOT excluded.media_count
+        OR AlbumEditions.track_count IS NOT excluded.track_count
+        OR AlbumEditions.label IS NOT excluded.label
+        OR AlbumEditions.media IS NOT excluded.media
+        OR AlbumEditions.old_foreign_ids IS NOT excluded.old_foreign_ids
+        OR AlbumEditions.catalog_numbers IS NOT CASE
+          WHEN excluded.catalog_numbers IS NULL THEN AlbumEditions.catalog_numbers
+          WHEN excluded.catalog_numbers = '' THEN NULL
+          ELSE excluded.catalog_numbers
+        END
+        OR AlbumEditions.asin IS NOT CASE
+          WHEN excluded.asin IS NULL THEN AlbumEditions.asin
+          WHEN excluded.asin = '' THEN NULL
+          ELSE excluded.asin
+        END
+        OR AlbumEditions.script IS NOT CASE
+          WHEN excluded.script IS NULL THEN AlbumEditions.script
+          WHEN excluded.script = '' THEN NULL
+          ELSE excluded.script
+        END
+        OR AlbumEditions.language IS NOT CASE
+          WHEN excluded.language IS NULL THEN AlbumEditions.language
+          WHEN excluded.language = '' THEN NULL
+          ELSE excluded.language
+        END
     `);
 
     const insertRecording = db.prepare(`
@@ -1122,7 +1158,6 @@ export class ServarrMetadataService {
     await withSqliteWriteGate(() => {
       db.transaction(() => {
         MusicBrainzArtistCreditService.ensureArtist(ownerArtistMbid, ownerArtistName);
-        if (existing?.ownerUnnamed) MusicBrainzArtistCreditService.nameArtistCredits(ownerArtistMbid);
 
         insertRg.run(
           releaseGroupMbid,
@@ -1168,6 +1203,12 @@ export class ServarrMetadataService {
         }
       })();
     }, "servarr:release-group-header");
+    if (existing?.ownerUnnamed) {
+      await withSqliteWriteGate(
+        () => MusicBrainzArtistCreditService.nameArtistCredits(ownerArtistMbid),
+        "credits:name-artist",
+      );
+    }
 
     // Cross-edition moves connect their source and destination into one atomic
     // unit. Unrelated editions still yield admission separately. Stage every

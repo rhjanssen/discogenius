@@ -17,7 +17,7 @@ import type { ReadName, ReadQueries } from "./read-queries.js";
 import type { ReadReply, ReadRequest } from "./read-worker-entry.js";
 
 const PAGE_THREADS = 3;
-const STATUS_READS: ReadonlySet<ReadName> = new Set(["queueCounts", "activeProgress", "health"]);
+const STATUS_READS: ReadonlySet<ReadName> = new Set(["queueCounts", "activeProgress", "health", "providerAuth", "statusOverview"]);
 const HEAVY_READS: ReadonlySet<ReadName> = new Set([
   "libraryStats",
   "libraryMixes",

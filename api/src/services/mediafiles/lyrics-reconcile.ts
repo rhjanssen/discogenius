@@ -18,18 +18,78 @@ export function lyricsStateKey(): string {
   return `save=${Number(save)};embed=${Number(embed)}${lrclibEnabled() ? ";lrclib" : ""}`;
 }
 
-/** Track files not yet reconciled under `state`, in id order. Reads idx_track_files_lyrics_state. */
-export function listPendingLyricsFileIds(afterId: number, limit: number, state = lyricsStateKey()): number[] {
-  return (db.prepare(`
-    SELECT id FROM TrackFiles
-    WHERE file_type = 'track' AND (lyrics_state IS NULL OR lyrics_state <> ?) AND id > ?
-    ORDER BY id LIMIT ?
-  `).all(state, afterId, limit) as Array<{ id: number }>).map((row) => row.id);
-}
+export type PendingLyricsCursor = {
+  phase: "null" | "lt" | "gt";
+  lyricsState: string | null;
+  id: number;
+};
 
-export function countPendingLyricsFiles(state = lyricsStateKey()): number {
-  return (db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles
-    WHERE file_type = 'track' AND (lyrics_state IS NULL OR lyrics_state <> ?)`).get(state) as { count: number }).count;
+/**
+ * Track files not yet reconciled under `state`, in `idx_track_files_lyrics_state`
+ * order (`NULL`, then `< state`, then `> state`, ordered by `(lyrics_state, id)`).
+ * Reads only the partial covering index without opening the TrackFiles heap.
+ */
+export function listPendingLyricsFilePage(
+  cursor: PendingLyricsCursor | null,
+  limit: number,
+  state = lyricsStateKey(),
+): { ids: number[]; nextCursor: PendingLyricsCursor | null } {
+  const ids: number[] = [];
+  let remaining = Math.max(0, limit);
+  let phase: PendingLyricsCursor["phase"] = cursor?.phase ?? "null";
+  let lastState: string | null = cursor?.lyricsState ?? null;
+  let lastId = cursor?.id ?? 0;
+
+  if (remaining > 0 && phase === "null") {
+    const rows = db.prepare(`
+      SELECT id FROM TrackFiles INDEXED BY idx_track_files_lyrics_state
+      WHERE file_type = 'track' AND lyrics_state IS NULL AND id > ?
+      ORDER BY id ASC LIMIT ?
+    `).all(lastId, remaining) as Array<{ id: number }>;
+    for (const row of rows) {
+      ids.push(row.id);
+      lastId = row.id;
+    }
+    remaining -= rows.length;
+    if (remaining > 0) {
+      phase = "lt";
+      lastState = null;
+      lastId = 0;
+    }
+  }
+
+  for (const bound of ["lt", "gt"] as const) {
+    if (remaining <= 0) break;
+    if (phase !== bound) continue;
+    const op = bound === "lt" ? "<" : ">";
+    const rows = (lastState === null
+      ? db.prepare(`
+          SELECT id, lyrics_state FROM TrackFiles INDEXED BY idx_track_files_lyrics_state
+          WHERE file_type = 'track' AND lyrics_state ${op} ?
+          ORDER BY lyrics_state ASC, id ASC LIMIT ?
+        `).all(state, remaining)
+      : db.prepare(`
+          SELECT id, lyrics_state FROM TrackFiles INDEXED BY idx_track_files_lyrics_state
+          WHERE file_type = 'track' AND lyrics_state ${op} ? AND (lyrics_state, id) > (?, ?)
+          ORDER BY lyrics_state ASC, id ASC LIMIT ?
+        `).all(state, lastState, lastId, remaining)) as Array<{ id: number; lyrics_state: string }>;
+    for (const row of rows) {
+      ids.push(row.id);
+      lastState = row.lyrics_state;
+      lastId = row.id;
+    }
+    remaining -= rows.length;
+    if (remaining > 0 && bound === "lt") {
+      phase = "gt";
+      lastState = null;
+      lastId = 0;
+    }
+  }
+
+  const nextCursor = ids.length > 0 && ids.length >= limit
+    ? { phase, lyricsState: lastState, id: lastId }
+    : null;
+  return { ids, nextCursor };
 }
 
 export type LyricsReconcileCounts = { files: number; written: number; removed: number; embedded: number; failed: number };

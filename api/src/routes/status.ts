@@ -1,28 +1,19 @@
 import { Router } from "express";
-import {CommandQueueManager} from "../services/commands/command-queue-manager.js";
-import { CommandManager } from "../services/commands/command.js";
 import { streamingProviderManager } from "../services/providers/index.js";
-import { getActivitySummary } from "../services/commands/command-history.js";
+import { runRead } from "../services/database/read-workers.js";
 import type { StatusOverviewContract, TaskQueueStatContract } from "../contracts/status.js";
 
 const router = Router();
 
-router.get("/", (req, res) => {
+router.get("/", async (_req, res) => {
     try {
-        const taskQueueStats = CommandQueueManager.getStats() as TaskQueueStatContract[];
+        const snapshot = await runRead("statusOverview");
 
         const payload: StatusOverviewContract = {
-            taskQueueStats,
-            activity: getActivitySummary(),
-            commandStats: CommandManager.getTaskQueueStats(),
-            runningCommands: CommandManager.getRunningCommands().map(c => ({
-                id: c.id,
-                type: c.name,
-                name: c.definition.name,
-                isExclusive: c.definition.isExclusive,
-                isTypeExclusive: c.definition.isTypeExclusive,
-                requiresDiskAccess: c.definition.requiresDiskAccess,
-            })),
+            taskQueueStats: snapshot.taskQueueStats as TaskQueueStatContract[],
+            activity: snapshot.activity,
+            commandStats: snapshot.commandStats,
+            runningCommands: snapshot.runningCommands,
             rateLimitMetrics: streamingProviderManager.getDefaultStreamingProvider().getRateLimitMetrics?.(),
         };
         res.json(payload);
