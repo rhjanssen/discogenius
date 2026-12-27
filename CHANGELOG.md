@@ -4,14 +4,34 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.54.0] - 2026-12-27
+
 ### Added
 
 - After switching catalog mode (online MusicBrainz vs. local MusicBrainz DB), Settings > Metadata Source shows a dismissible `MessageBar` reassuring that existing library data and manual choices stay intact and offering an optional **Refresh monitored artists now** button (no auto-flush or deletion).
 - Deferred edition refresh notices on album pages now offer **Retry refresh**, **Re-evaluate plan**, and **Review editions** actions while keeping standing manual choices and imported file identities intact.
+- Added `POST /api/v1/unmapped/suggest` with multi-disc grouping, Picard margin ranking, and loose-track lookup wired into `ManualImportModal`, plus shared `<QualityBadge />` local-file quality tooltips on `UnmappedFilesPage`.
+- Added 2×2 `PlaylistCoverCollage` artwork and UltraBlur for library mixes on Discover.
+- Added cross-thread `SharedArrayBuffer` live `FileMutationJournal` ownership tracking, active in-place tag undo guards, and `withDiskAdmissionCommand` so disk-admission waits report real command IDs instead of `0`.
+
+### Changed
+
+- Lowered `ROTATIONAL_WORKER_CAP` from `4` to `1` so spinning HDD pools run one background FLAC/maintenance stream at a time (manual `quality.file_pass_workers` overrides remain available).
+- `yieldToPendingImports` now yields while an import is actively executing on a live lease instead of resuming mid-import after 30 seconds on busy disks.
+- Heavy library file passes (`ConvertLossless`, `ReconcileLyrics`, `BackfillReplayGain`, `CheckFlacCompression`) now serialize to one active pass at a time without setting `isExclusive`.
+- Cancelled scheduled tasks now apply their cancellation timestamp as a cooldown anchor so cancelling `ConvertLossless` does not immediately re-queue it on the next scheduler tick (manual **Run now** still starts immediately).
+- Chunked `lyrics:reconciled`, `refresh-artist:search-miss`, and `provider-auth:stamp-held` writes to 25-row batches via `runGatedChunkedWrite` / `AUTH_HOLD_QUEUE_CHUNK_SIZE = 25`.
+- Automatically retired unclaimed `DownloadQueue` waiting rows whose acquisition wait reason is definitively obsolete (`edition_unmonitored` or `offer_superseded`), keeping monitored `offer_refresh_required` and `offer_unavailable` rows visible and leaving claimed rows untouched.
 
 ### Fixed
 
+- Fixed the live P0 AB-BA deadlock between `RenameTrackFileService.executeRenameFiles` and `retagUnderDiskAdmission` by enforcing one global lock order (`albumFolderLock -> hddIoPermit -> mediaFileLock -> sqliteWriteGate`), throwing on inversion, setting `diskScope: "folder"` with safe-point stop checks on `ApplyCuration`, `CurateArtist`, and `Housekeeping`, preventing `recoverAbandonedFileMutations()` from hijacking live intents, and fixing the `IMPORT_RESERVED` lane leak on dead import waiters.
+- Added per-file `isCancelled` and `onBeforeFile` hooks in `reconcileLyricsBatch` so cancelling `ReconcileLyrics` stops promptly instead of waiting for an entire 100-file batch.
+- Split `scan:root-review-file` ownership checks into indexed exact (`UNIQUE(file_path)`) and expression-indexed folded queries with `fs.promises.stat`, eliminating full table scans on `MetadataFiles`, `LyricFiles`, and `ExtraFiles` (0 `SCAN` nodes on 5.5 GB lab DB, `2.28 ms` cold / `0.04 ms` warm).
+- Prevented `EnrichImportedFiles` and long background maintenance tasks from starving `RefreshArtist` (`shouldDeferCatalogHydration` ignores background maintenance and `shouldDeferBackgroundMaintenance` yields the last slot to queued hydration).
 - Eliminated cold HDD heap reads in `GET /api/v1/stats` (`monitored_albums AS MATERIALIZED` covering scans + partial index `idx_track_files_artist_audio`), artist `/page` `wanted_groups` / `ranked_library_state` (`selected_quality` derived in JS, `library_classes AS MATERIALIZED`, `CASE WHEN` matched-release join skipping same-edition `SeekRowid`), and `ArtistTopTracks` (`library_meta` / `selected_editions` / `track_files` materialized CTEs with gated `idx_track_files_recording_id` lookup).
+- Excluded `.discogenius-staging/` from unmapped discovery with `pruneReservedUnmappedFiles()`, backfilled filename `detected_track` + probed `audio_quality`, refused 0-byte/0-duration/corrupt audio in `/unmapped/suggest`, and deleted dead provider manual-import fallback code.
+- Improved UI contrast and responsive layout across Discover, grids, Top Tracks (`showCover` + `showArtist`), compact phone margins (`8px`), `playerEdge` z-index (`35`), consistent 6 cards/row on Full HD, and light-mode `SeekBar` waveform contrast (`0.50 -> 0.60`, gated >= 3:1 in both themes).
 
 ## [2.53.0] - 2026-12-26
 
