@@ -648,7 +648,6 @@ async function writeMp4MetadataWithMutagen(
 // Embedded copies are disposable derivatives; the original sidecar is archival.
 // Stay well below FLAC's 24-bit block limit and avoid oversized ID3/covr/Xiph art.
 export const EMBEDDED_AUDIO_COVER_MAX_BYTES = 2 * 1024 * 1024;
-export const EMBEDDED_AUDIO_COVER_PASSTHROUGH_MAX_BYTES = 512 * 1024;
 export const EMBEDDED_AUDIO_COVER_PROFILE = 'jpeg-420-q4-v1';
 const embeddedCoverEncoder = pLimit(1);
 export async function prepareEmbeddedAudioCover(filePath: string, coverPath: string,
@@ -670,10 +669,7 @@ export async function prepareEmbeddedAudioCover(filePath: string, coverPath: str
     const longest = Math.max(dimensions.width, dimensions.height);
     let scale = maxResolution === 'origin' ? 1 : Math.min(1, maxResolution / longest);
     const isJpeg = header[0] === 0xff && header[1] === 0xd8;
-    const passthroughLimit = maxResolution === 'origin'
-        ? EMBEDDED_AUDIO_COVER_MAX_BYTES
-        : EMBEDDED_AUDIO_COVER_PASSTHROUGH_MAX_BYTES;
-    if (isJpeg && scale === 1 && bytes <= passthroughLimit) return coverPath;
+    if (maxResolution === 'origin' && isJpeg && bytes <= EMBEDDED_AUDIO_COVER_MAX_BYTES) return coverPath;
     return embeddedCoverEncoder(async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'discogenius-embedded-cover-'));
     temporaryDirectories.push(directory);

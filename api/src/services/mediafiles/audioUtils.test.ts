@@ -17,7 +17,6 @@ import {
     compareEmbeddedAudioCover,
     prepareEmbeddedAudioCover,
     EMBEDDED_AUDIO_COVER_MAX_BYTES,
-    EMBEDDED_AUDIO_COVER_PASSTHROUGH_MAX_BYTES,
     EMBEDDED_AUDIO_COVER_PROFILE,
     readImageDimensionsFromBuffer,
     getMetadataRewriteContainerArgs,
@@ -379,7 +378,7 @@ test("a noisy 1200-pixel PNG is converted to a byte-bounded JPEG for MP3 and ori
       assert.deepEqual(readImageDimensionsFromBuffer(bytes), { width: 1200, height: 1200 });
       const repeated = await prepareEmbeddedAudioCover("track.mp3", cover, directories, resolution);
       assert.deepEqual(fs.readFileSync(repeated), bytes, "re-preparing from the archival sidecar must be deterministic");
-      if (resolution === "origin" || bytes.length <= EMBEDDED_AUDIO_COVER_PASSTHROUGH_MAX_BYTES) {
+      if (resolution === "origin") {
         assert.equal(await prepareEmbeddedAudioCover("track.mp3", prepared, directories, resolution), prepared);
       }
     }
@@ -592,10 +591,9 @@ test("parseAudioFile probes ffprobe format bitrate for Opus files", async (t) =>
     }
 });
 
-test("1200px JPEG covers over 512 KiB re-encode once to yuvj420p -q:v 4 while small JPEGs and origin <= 2 MiB pass through", {
+test("numeric cap always derives deterministic yuvj420p -q:v 4 JPEGs while origin <= 2 MiB passes through", {
   skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
 }, async (t) => {
-  assert.equal(EMBEDDED_AUDIO_COVER_PASSTHROUGH_MAX_BYTES, 512 * 1024);
   assert.equal(EMBEDDED_AUDIO_COVER_PROFILE, "jpeg-420-q4-v1");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-cover-profile-"));
   const directories: string[] = [];
@@ -619,34 +617,45 @@ test("1200px JPEG covers over 512 KiB re-encode once to yuvj420p -q:v 4 while sm
     assert.equal(madeLarge.status, 0, madeLarge.stderr);
     const largeBytes = fs.readFileSync(largeJpeg);
     assert.ok(
-      largeBytes.length > EMBEDDED_AUDIO_COVER_PASSTHROUGH_MAX_BYTES && largeBytes.length <= EMBEDDED_AUDIO_COVER_MAX_BYTES,
+      largeBytes.length > 512 * 1024 && largeBytes.length <= EMBEDDED_AUDIO_COVER_MAX_BYTES,
       `fixture must sit between 512 KiB and 2 MiB, got ${largeBytes.length}`,
     );
 
-    // Small 1200x1200 JPEG <= 512 KiB passes through untouched with 0 re-encodes.
+    // Small 1200x1200 JPEG < 512 KiB must still be deterministically derived at numeric cap 1200.
     const smallJpeg = path.join(root, "small-1200.jpg");
     const madeSmall = spawnSync("ffmpeg", [
       "-v", "error", "-y",
       "-f", "lavfi", "-i", "color=c=navy:s=1200x1200",
-      "-frames:v", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", "4",
+      "-frames:v", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj444p", "-q:v", "2",
       smallJpeg,
     ], { windowsHide: true, encoding: "utf8" });
     assert.equal(madeSmall.status, 0, madeSmall.stderr);
-    assert.ok(fs.statSync(smallJpeg).size <= EMBEDDED_AUDIO_COVER_PASSTHROUGH_MAX_BYTES);
+    const smallBytes = fs.readFileSync(smallJpeg);
+    assert.ok(smallBytes.length < 512 * 1024, `fixture must be under 512 KiB, got ${smallBytes.length}`);
 
-    const smallPrepared = await prepareEmbeddedAudioCover("track.flac", smallJpeg, directories, 1200);
-    assert.equal(smallPrepared, smallJpeg, "1200x1200 JPEG <= 512 KiB must pass through untouched");
-    assert.equal(createdTempDirs.length, 0, "passthrough must not spawn ffmpeg");
-
-    // In "origin" mode, JPEGs up to 2 MiB pass through untouched.
-    const originPrepared = await prepareEmbeddedAudioCover("track.flac", largeJpeg, directories, "origin");
-    assert.equal(originPrepared, largeJpeg, "origin mode must pass through JPEG <= 2 MiB");
+    // In "origin" mode, JPEGs up to 2 MiB pass through untouched with 0 encodes.
+    assert.equal(await prepareEmbeddedAudioCover("track.flac", smallJpeg, directories, "origin"), smallJpeg);
+    assert.equal(await prepareEmbeddedAudioCover("track.flac", largeJpeg, directories, "origin"), largeJpeg);
     assert.equal(createdTempDirs.length, 0, "origin passthrough must not spawn ffmpeg");
 
-    // At 1200px, JPEG > 512 KiB is re-encoded once to yuvj420p and shrunk markedly.
+    // At numeric cap 1200, even a < 512 KiB JPEG is derived to yuvj420p deterministically.
+    const smallPrepared = await prepareEmbeddedAudioCover("track.flac", smallJpeg, directories, 1200);
+    assert.notEqual(smallPrepared, smallJpeg, "numeric cap must not pass through archival JPEGs verbatim");
+    assert.equal(createdTempDirs.length, 1, "expected 1 encode for small JPEG");
+    const smallProbe = spawnSync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=pix_fmt,width,height", "-of", "json", smallPrepared,
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(smallProbe.status, 0, smallProbe.stderr);
+    assert.deepEqual(JSON.parse(smallProbe.stdout).streams[0], { pix_fmt: "yuvj420p", width: 1200, height: 1200 });
+    const smallRepeated = await prepareEmbeddedAudioCover("track.flac", smallJpeg, directories, 1200);
+    assert.deepEqual(fs.readFileSync(smallRepeated), fs.readFileSync(smallPrepared), "derivative must be byte-deterministic");
+    assert.equal(createdTempDirs.length, 2);
+
+    // At numeric cap 1200, JPEG > 512 KiB is re-encoded once to yuvj420p and shrunk markedly.
     const prepared = await prepareEmbeddedAudioCover("track.flac", largeJpeg, directories, 1200);
     assert.notEqual(prepared, largeJpeg, "1200x1200 JPEG > 512 KiB must be re-encoded");
-    assert.equal(createdTempDirs.length, 1, "expected exactly 1 encode");
+    assert.equal(createdTempDirs.length, 3, "expected exactly 1 encode for large JPEG");
     const encodedBytes = fs.readFileSync(prepared);
     assert.ok(encodedBytes.length < largeBytes.length * 0.5, `expected substantial shrink: ${encodedBytes.length} vs ${largeBytes.length}`);
     assert.deepEqual(readImageDimensionsFromBuffer(encodedBytes), { width: 1200, height: 1200 });

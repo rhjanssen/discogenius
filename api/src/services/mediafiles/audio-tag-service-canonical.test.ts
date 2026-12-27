@@ -14,13 +14,14 @@ let dbModule: typeof import("../../database.js");
 let configModule: typeof import("../config/config.js");
 let audioTagServiceModule: typeof import("./audio-tag-service.js");
 let compareEmbeddedAudioCover: typeof import("./audioUtils.js").compareEmbeddedAudioCover;
+let prepareEmbeddedAudioCover: typeof import("./audioUtils.js").prepareEmbeddedAudioCover;
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
   configModule = await import("../config/config.js");
   audioTagServiceModule = await import("./audio-tag-service.js");
-  ({ compareEmbeddedAudioCover } = await import("./audioUtils.js"));
+  ({ compareEmbeddedAudioCover, prepareEmbeddedAudioCover } = await import("./audioUtils.js"));
 });
 
 after(() => {
@@ -352,17 +353,25 @@ test("embedded cover resolution reads the exact edition cache", async () => {
   const secondCache = path.join(tempDir, "media-cover", "AlbumEditions", "release-mbid-2");
   fs.mkdirSync(firstCache, { recursive: true });
   fs.mkdirSync(secondCache, { recursive: true });
-  fs.writeFileSync(path.join(firstCache, "cover.jpg"), firstCover);
-  fs.writeFileSync(path.join(secondCache, "cover.jpg"), secondCover);
+  const firstPath = path.join(firstCache, "cover.jpg");
+  const secondPath = path.join(secondCache, "cover.jpg");
+  fs.writeFileSync(firstPath, firstCover);
+  fs.writeFileSync(secondPath, secondCover);
 
-  assert.deepEqual(
-    await audioTagServiceModule.AudioTagService.readPreferredEmbeddedCoverForTest("release-mbid-1"),
-    firstCover,
-  );
-  assert.deepEqual(
-    await audioTagServiceModule.AudioTagService.readPreferredEmbeddedCoverForTest("release-mbid-2"),
-    secondCover,
-  );
+  const tempDirs: string[] = [];
+  try {
+    const expectedFirst = fs.readFileSync(await prepareEmbeddedAudioCover("track.flac", firstPath, tempDirs, 1200));
+    const expectedSecond = fs.readFileSync(await prepareEmbeddedAudioCover("track.flac", secondPath, tempDirs, 1200));
+    const resolvedFirst = await audioTagServiceModule.AudioTagService.readPreferredEmbeddedCoverForTest("release-mbid-1");
+    const resolvedSecond = await audioTagServiceModule.AudioTagService.readPreferredEmbeddedCoverForTest("release-mbid-2");
+    assert.deepEqual(resolvedFirst, expectedFirst);
+    assert.deepEqual(resolvedSecond, expectedSecond);
+    assert.notDeepEqual(resolvedFirst, resolvedSecond);
+    assert.deepEqual(fs.readFileSync(firstPath), firstCover);
+    assert.deepEqual(fs.readFileSync(secondPath), secondCover);
+  } finally {
+    for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("embedded cover respects 1200 pixels while preserving the full-resolution original", {
