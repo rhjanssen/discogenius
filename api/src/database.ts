@@ -643,8 +643,6 @@ function ensureLibraryLookupIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_download_queue_upgrades
       ON DownloadQueue(command_id, queue_order)
       WHERE json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade';
-    CREATE INDEX IF NOT EXISTS idx_commands_status_name
-      ON commands(status, name);
     CREATE INDEX IF NOT EXISTS idx_commands_download_history
       ON commands(REPLACE(SUBSTR(COALESCE(completed_at, updated_at, started_at, created_at), 1, 19), 'T', ' ') DESC, id DESC)
       WHERE name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')

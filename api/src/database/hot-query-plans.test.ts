@@ -564,7 +564,7 @@ test("health offer-bugs check seeks config primary key range instead of scanning
   });
 });
 
-test("commands queue stats and taskQueueStats use compact covering index idx_commands_status_name", async () => {
+test("commands queue stats and taskQueueStats use covering index idx_commands_status_name_started without heap reads", async () => {
   const { CommandManager } = await import("../services/commands/command.js");
   const statements = await captureStatements(() => {
     CommandQueueManager.getStats();
@@ -577,9 +577,12 @@ test("commands queue stats and taskQueueStats use compact covering index idx_com
   assert.ok(statsSql, "expected CommandQueueManager.getStats query");
   assert.ok(taskStatsSql, "expected CommandManager.getTaskQueueStats query");
   assert.ok(activitySql, "expected countJobsByTypesAndStatuses query");
-  assert.match(explain(statsSql).join("\n"), /USING COVERING INDEX idx_commands_status_name\b/);
-  assert.match(explain(taskStatsSql).join("\n"), /USING COVERING INDEX idx_commands_status_name\b/);
-  assert.match(explain(activitySql).join("\n"), /USING COVERING INDEX idx_commands_status_name\b/);
+  assert.match(explain(statsSql).join("\n"), /USING COVERING INDEX idx_commands_status_name_started\b/);
+  assert.match(explain(taskStatsSql).join("\n"), /USING COVERING INDEX idx_commands_status_name_started\b/);
+  assert.match(explain(activitySql).join("\n"), /USING COVERING INDEX idx_commands_(?:queue_view|status_name_started)\b/);
+  assert.deepEqual(tableHeapReads("commands", statsSql), []);
+  assert.deepEqual(tableHeapReads("commands", taskStatsSql), []);
+  assert.deepEqual(tableHeapReads("commands", activitySql), []);
 });
 
 test("pending lyrics paging uses idx_track_files_lyrics_state covering index without heap reads or sorting", async () => {
