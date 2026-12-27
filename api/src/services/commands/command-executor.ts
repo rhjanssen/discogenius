@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import {CommandModel} from "./command-model.js";
 import {
+    CATALOG_HYDRATION_COMMAND_NAMES,
     NON_DOWNLOAD_COMMAND_NAMES,
     DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
     isCatalogHydrationCommand,
@@ -18,7 +19,7 @@ import { isBackgroundWorkPaused } from "./runtime-control.js";
 import { readIntEnv } from "../../utils/env.js";
 import { executeCommand } from "./command-context.js";
 import { CommandWorkerPool, isPoolShutdownError } from "./worker/command-worker-pool.js";
-import { shouldDeferCatalogHydration } from "./command-ordering.js";
+import { shouldDeferBackgroundMaintenance, shouldDeferCatalogHydration } from "./command-ordering.js";
 import { FileMutationJournal } from "../mediafiles/file-mutation-journal.js";
 import { prepareFileCheckpointResume } from "./command-file-checkpoint.js";
 import { commandResumesFromFileCheckpoint, commandWritesLibraryFiles } from "./command-registry.js";
@@ -294,6 +295,10 @@ export class CommandExecutor {
                         return cached;
                     };
                     let started = 0;
+                    let activeCatalogHydrationCount = CommandQueueManager.listJobsByTypesAndStatuses(
+                        CATALOG_HYDRATION_COMMAND_NAMES,
+                        ["started"],
+                    ).length;
 
                     for (const candidate of candidates) {
                         if (started >= slotsAvailable) break;
@@ -316,10 +321,30 @@ export class CommandExecutor {
                             continue;
                         }
 
+                        if (shouldDeferBackgroundMaintenance({
+                            candidateName: candidate.name,
+                            candidatePriority: candidate.priority,
+                            remainingSlotsIncludingThis,
+                            activeCatalogHydrationCount,
+                            pendingHydrationPriorities: candidates
+                                .filter((other) => other.id !== candidate.id && !this.activeJobs.has(other.id))
+                                .filter((other) => isCatalogHydrationCommand(other.name) && getCanStart(other).canStart)
+                                .map((other) => other.priority),
+                        })) {
+                            this.logBlocked(
+                                candidate.name,
+                                "Keeping one worker free for queued catalog hydration",
+                            );
+                            continue;
+                        }
+
                         const { canStart, reason } = getCanStart(candidate);
                         if (canStart) {
                             await this.startJob(candidate);
                             started++;
+                            if (isCatalogHydrationCommand(candidate.name)) {
+                                activeCatalogHydrationCount += 1;
+                            }
                             canStartCache.clear();
                         } else {
                             this.logBlocked(candidate.name, reason);

@@ -122,6 +122,22 @@ export function isCatalogHydrationCommand(type: string): boolean {
     return (CATALOG_HYDRATION_COMMAND_NAMES as readonly string[]).includes(type);
 }
 
+/**
+ * Automated background enrichment and maintenance passes that must neither
+ * claim the slot reserved for operator work nor starve catalog hydration.
+ */
+export const BACKGROUND_MAINTENANCE_COMMAND_NAMES = [
+    CommandNames.EnrichImportedFiles,
+    CommandNames.ConvertLossless,
+    CommandNames.ReconcileLyrics,
+    CommandNames.BackfillReplayGain,
+    CommandNames.CheckFlacCompression,
+] as const;
+
+export function isBackgroundMaintenanceCommand(type: string): boolean {
+    return (BACKGROUND_MAINTENANCE_COMMAND_NAMES as readonly string[]).includes(type);
+}
+
 export function isCommandName(value: string): value is CommandName {
     return (Object.values(CommandNames) as string[]).includes(value);
 }

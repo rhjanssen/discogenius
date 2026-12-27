@@ -1,7 +1,6 @@
 import path from "node:path";
 
-import { db } from "../../database.js";
-import { queueBatchedWrite } from "../../database/write-batcher.js";
+import { db, runGatedChunkedWrite } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { lrclibEnabled } from "../extras/lyrics/lrclib.js";
 import type { DiskAdmissionMeta } from "../commands/disk-admission.js";
@@ -41,6 +40,8 @@ export type LyricsReconcileCounts = { files: number; written: number; removed: n
  * lyrics embedded per album folder (embed on), then the batch is stamped so a
  * restart continues after it. Re-running a stamped batch changes nothing.
  */
+const LYRICS_RECONCILE_CHUNK_SIZE = 25;
+
 export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMeta): Promise<LyricsReconcileCounts> {
   const state = lyricsStateKey();
   const counts: LyricsReconcileCounts = { files: ids.length, written: 0, removed: 0, embedded: 0, failed: 0 };
@@ -75,9 +76,14 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
     }
   }
 
-  await queueBatchedWrite("lyrics:reconciled", () => {
+  if (done.size > 0) {
     const stamp = db.prepare("UPDATE TrackFiles SET lyrics_state = ? WHERE id = ?");
-    for (const id of done) stamp.run(state, id);
-  });
+    await runGatedChunkedWrite(
+      [...done],
+      (id) => { stamp.run(state, id); },
+      LYRICS_RECONCILE_CHUNK_SIZE,
+      "lyrics:reconciled",
+    );
+  }
   return counts;
 }

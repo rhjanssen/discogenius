@@ -13,6 +13,28 @@ import { DAMAGED_FILE_REASON } from "./audio-damage.js";
 import { stripFolderMbidSuffix } from "./folder-auto-import-plan.js";
 import { isReservedLibraryDirectory } from "./library-paths.js";
 import { readFileNames, readFolderIdentity } from "./loose-file-labels.js";
+import { isCaseInsensitivePath } from "./path-utils.js";
+
+/** Exact UNIQUE-index ownership check across all library file tables. */
+export const OWNED_FILE_EXACT_SQL = `SELECT 1 FROM TrackFiles WHERE file_path = ?
+        UNION ALL SELECT 1 FROM MetadataFiles WHERE file_path = ?
+        UNION ALL SELECT 1 FROM LyricFiles WHERE file_path = ?
+        UNION ALL SELECT 1 FROM ExtraFiles WHERE file_path = ?
+        LIMIT 1`;
+
+/** Case/slash-folded ownership check using only expression indexes on every table. */
+export const OWNED_FILE_FOLDED_SQL = `SELECT 1 FROM TrackFiles
+            WHERE LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        UNION ALL SELECT 1 FROM MetadataFiles
+            WHERE LOWER(REPLACE(relative_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+              AND LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        UNION ALL SELECT 1 FROM LyricFiles
+            WHERE LOWER(REPLACE(relative_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+              AND LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        UNION ALL SELECT 1 FROM ExtraFiles
+            WHERE LOWER(REPLACE(relative_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+              AND LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
+        LIMIT 1`;
 
 /** Set on a file a scan only registered; the folder import replaces it with its verdict. */
 export const ROOT_REVIEW_REASON = "Manual review required after root folder scan";
@@ -169,25 +191,22 @@ export async function registerUnmappedMedia(file: {
     libraryRoot: library_root;
     metadata?: mm.IAudioMetadata;
 }): Promise<boolean> {
-    const alreadyOwned = db.prepare(`SELECT 1 FROM TrackFiles
-            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
-        UNION ALL SELECT 1 FROM MetadataFiles
-            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
-        UNION ALL SELECT 1 FROM LyricFiles
-            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
-        UNION ALL SELECT 1 FROM ExtraFiles
-            WHERE file_path = ? OR LOWER(REPLACE(file_path, '\\', '/')) = LOWER(REPLACE(?, '\\', '/'))
-        LIMIT 1`);
-    const owned = (file: string) => {
-        const exact = path.resolve(file);
-        return Boolean(alreadyOwned.get(exact, exact, exact, exact, exact, exact, exact, exact));
+    const exact = path.resolve(file.path);
+    const relativePath = path.relative(file.rootPath, file.path);
+    const caseInsensitive = isCaseInsensitivePath(exact);
+    const exactOwned = db.prepare(OWNED_FILE_EXACT_SQL);
+    const foldedOwned = caseInsensitive ? db.prepare(OWNED_FILE_FOLDED_SQL) : null;
+    const owned = () => {
+        if (exactOwned.get(exact, exact, exact, exact)) return true;
+        if (!foldedOwned) return false;
+        return Boolean(foldedOwned.get(exact, relativePath, exact, relativePath, exact, relativePath, exact));
     };
 
     if (hasReservedDirectorySegment(file.path, file.rootPath)) return false;
-    if (owned(file.path)) return false;
+    if (owned()) return false;
     let stats: fs.Stats;
     try {
-        stats = fs.statSync(file.path);
+        stats = await fs.promises.stat(file.path);
     } catch {
         return false;
     }
@@ -203,11 +222,11 @@ export async function registerUnmappedMedia(file: {
     // ownership again under the gate: an import may have finished while
     // those reads were in flight. Preserve an existing ignore decision.
     return withSqliteWriteGate(() => {
-        if (owned(file.path)) return false;
+        if (owned()) return false;
         const alreadyReviewed = db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path = ?").get(file.path) !== undefined;
         saveUnmappedFile({
             path: file.path,
-            relativePath: path.relative(file.rootPath, file.path),
+            relativePath,
             libraryRoot: file.libraryRoot,
             stats,
             metrics,

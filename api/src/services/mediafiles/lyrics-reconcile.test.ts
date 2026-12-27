@@ -174,3 +174,26 @@ test("a reconcile batch never asks a provider: database-indexed lyrics are used,
     tidal.getLyrics = originalGetLyrics;
   }
 });
+
+test("reconcileLyricsBatch uses chunked lyrics:reconciled writes", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const editionId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get("rel-lyr") as { id: number }).id;
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Chunk Album");
+  const ids: number[] = [];
+  for (let i = 1; i <= 30; i += 1) {
+    const file = path.join(album, `${String(i).padStart(2, "0")} - Track ${i}.m4a`);
+    appleAlac(file, "Line");
+    ids.push(seedTrackFile(file, editionId, 100 + i));
+  }
+
+  settings(true, false);
+  captureSqliteWriteLockLabels(true);
+  try {
+    await reconcile.reconcileLyricsBatch(ids, meta);
+    const labels = takeSqliteWriteLockLabels();
+    const chunkedLabels = labels.filter((label) => label === "lyrics:reconciled");
+    assert.ok(chunkedLabels.length >= 2, `expected chunked lyrics:reconciled writes (chunk size 25 for 30 rows), got ${chunkedLabels.length} (all: ${labels.join(", ")})`);
+  } finally {
+    captureSqliteWriteLockLabels(false);
+  }
+});
