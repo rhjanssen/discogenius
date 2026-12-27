@@ -41,15 +41,29 @@ export type LyricsReconcileCounts = { files: number; written: number; removed: n
  * lyrics embedded per album folder (embed on), then the batch is stamped so a
  * restart continues after it. Re-running a stamped batch changes nothing.
  */
-export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMeta): Promise<LyricsReconcileCounts> {
+export type LyricsReconcileOptions = {
+  isCancelled?: () => boolean;
+  onBeforeFile?: () => Promise<unknown>;
+};
+
+export async function reconcileLyricsBatch(
+  ids: number[],
+  meta: DiskAdmissionMeta,
+  options?: LyricsReconcileOptions,
+): Promise<LyricsReconcileCounts> {
   const state = lyricsStateKey();
   const counts: LyricsReconcileCounts = { files: ids.length, written: 0, removed: 0, embedded: 0, failed: 0 };
   if (ids.length === 0) return counts;
   // A library-wide pass must not walk provider lyric endpoints: the file's tag,
   // its sidecar, lyrics already indexed in the database and LRCLIB are the sources.
-  const materialized = await TrackLyricsMaterializer.materializeForFileIds(ids, { network: false });
+  const materialized = await TrackLyricsMaterializer.materializeForFileIds(ids, {
+    network: false,
+    isCancelled: options?.isCancelled,
+    onBeforeFile: options?.onBeforeFile,
+  });
   counts.written = materialized.saved;
   counts.removed = materialized.removed;
+  if (options?.isCancelled?.()) return counts;
 
   const done = new Set(ids.filter((id) => !materialized.unanswered.has(id)));
   if (getConfigSection("quality").embed_lyrics) {
@@ -63,6 +77,8 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
       byFolder.set(folder, [...(byFolder.get(folder) ?? []), row.id]);
     }
     for (const [folder, folderIds] of byFolder) {
+      await options?.onBeforeFile?.();
+      if (options?.isCancelled?.()) return counts;
       const result = await retagUnderDiskAdmission(folder, folderIds, meta, {
         onlyTagKeys: LYRICS_TAG_KEYS,
         lyricsByFileId: materialized.lyricsByFileId,

@@ -22,7 +22,7 @@ import { countPendingLyricsFiles, listPendingLyricsFileIds, lyricsStateKey, reco
 import { buildFlacCompressionReport } from "../mediafiles/flac-compression-report.js";
 import { freeSpaceShortage } from "../mediafiles/free-space.js";
 import { filePassWorkerCount, PassProgress, runPool } from "../mediafiles/file-pass-pool.js";
-import { hasPendingImportHandoff } from "./import-admission.js";
+import { hasPendingImportHandoff, importExecutionIsActive } from "./import-admission.js";
 
 const PAGE = 100;
 
@@ -38,8 +38,10 @@ const IMPORT_YIELD_POLL_MS = 1_000;
 export const IMPORT_YIELD_MAX_WAIT_MS = 30_000;
 
 /**
- * Before a job starts, step aside while a finished download waits for its
- * import, bounded so a stranded handoff cannot starve maintenance forever.
+ * Before a job starts, step aside while a download is actively importing or
+ * waits for its import. Actively heartbeating imports keep maintenance paused
+ * so it does not wake mid-import on a busy HDD; unstarted pending handoffs are
+ * still bounded so a stranded handoff cannot starve maintenance forever.
  */
 export async function yieldToPendingImports(
   job: CommandModel,
@@ -47,9 +49,17 @@ export async function yieldToPendingImports(
 ): Promise<boolean> {
   const pollMs = Math.max(1, options.pollMs ?? IMPORT_YIELD_POLL_MS);
   const maxWaitMs = Math.max(0, options.maxWaitMs ?? IMPORT_YIELD_MAX_WAIT_MS);
-  const deadline = Date.now() + maxWaitMs;
-  while (hasPendingImportHandoff() && !cancelled(job)) {
-    const remaining = deadline - Date.now();
+  let pendingDeadline: number | null = null;
+  while (!cancelled(job)) {
+    if (importExecutionIsActive({ liveLeaseOnly: true })) {
+      pendingDeadline = null;
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      continue;
+    }
+    if (!hasPendingImportHandoff()) return true;
+    const now = Date.now();
+    pendingDeadline ??= now + maxWaitMs;
+    const remaining = pendingDeadline - now;
     if (remaining <= 0) return false;
     await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, remaining)));
   }
@@ -165,7 +175,11 @@ export async function runReconcileLyrics(job: CommandModel, context: SchedulerMa
     const ids = listPendingLyricsFileIds(cursor, PAGE, state);
     if (ids.length === 0) break;
     cursor = ids[ids.length - 1];
-    const counts = await reconcileLyricsBatch(ids, meta);
+    const counts = await reconcileLyricsBatch(ids, meta, {
+      isCancelled: () => cancelled(job),
+      onBeforeFile: () => yieldToPendingImports(job),
+    });
+    if (cancelled(job)) throw new Error("Lyrics reconcile cancelled");
     totals.written += counts.written;
     totals.removed += counts.removed;
     totals.embedded += counts.embedded;

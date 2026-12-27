@@ -133,3 +133,32 @@ test("a finished download is imported while background work is paused, also with
     await control.pauseBackgroundWork();
     assert.equal(queue.CommandQueueManager.claimImportForExecution(download, "download-owner"), true);
 });
+
+test("only one heavy library file pass runs at a time without making it globally exclusive", async () => {
+    const { CommandManager } = await import("./command.js");
+    const passes = [
+        queue.CommandNames.ConvertLossless,
+        queue.CommandNames.ReconcileLyrics,
+        queue.CommandNames.BackfillReplayGain,
+        queue.CommandNames.CheckFlacCompression,
+    ] as const;
+
+    for (const pass of passes) {
+        assert.equal(CommandManager.getDefinition(pass).isExclusive, false, `${pass} must not be exclusive`);
+    }
+
+    const convertId = queue.CommandQueueManager.push(queue.CommandNames.ConvertLossless, {});
+    queue.CommandQueueManager.claimForExecution(convertId, "convert-owner", 60_000);
+
+    for (const other of passes) {
+        if (other === queue.CommandNames.ConvertLossless) continue;
+        const decision = CommandManager.canStartCommand(other);
+        assert.equal(decision.canStart, false, `${other} must wait while ConvertLossless is running`);
+        assert.match(decision.reason ?? "", /Store lossless as FLAC/);
+    }
+
+    assert.equal(CommandManager.canStartCommand(queue.CommandNames.ConvertLossless, {}, null, { excludeCommandId: convertId }).canStart, true);
+    assert.equal(CommandManager.canStartCommand(queue.CommandNames.Housekeeping).canStart, true, "Housekeeping must not be starved");
+    assert.equal(CommandManager.canStartCommand(queue.CommandNames.RefreshArtist, { artistId: "a1" } as never, "a1").canStart, true);
+    assert.equal(CommandManager.canStartCommand(queue.CommandNames.ImportDownload).canStart, true);
+});

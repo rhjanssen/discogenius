@@ -37,6 +37,17 @@ export interface CanStartCommandOptions {
     excludeRunningTypes?: readonly string[];
 }
 
+const HEAVY_LIBRARY_FILE_PASSES: ReadonlySet<string> = new Set([
+    CommandNames.ConvertLossless,
+    CommandNames.ReconcileLyrics,
+    CommandNames.BackfillReplayGain,
+    CommandNames.CheckFlacCompression,
+]);
+
+function isHeavyLibraryFilePass(jobType: string, definition: CommandDefinition): boolean {
+    return definition.stopsAtSafePoint === true && HEAVY_LIBRARY_FILE_PASSES.has(jobType);
+}
+
 // ============================================================================
 // Command Manager Service
 // ============================================================================
@@ -144,6 +155,20 @@ export class CommandManager {
                 return {
                     canStart: false,
                     reason: `${runningSameTypeCount} of these run at the same time at most`,
+                };
+            }
+        }
+
+        // Heavy library file passes (ConvertLossless, ReconcileLyrics,
+        // BackfillReplayGain, CheckFlacCompression) share disk I/O and worker
+        // slots without holding global exclusivity; run at most one at a time.
+        if (isHeavyLibraryFilePass(jobType, definition)) {
+            const runningPass = processingJobs.find(job => isHeavyLibraryFilePass(job.name, this.getDefinition(job.name)));
+            if (runningPass) {
+                const runningDef = this.getDefinition(runningPass.name);
+                return {
+                    canStart: false,
+                    reason: `"${runningDef.name}" is running`,
                 };
             }
         }

@@ -1565,3 +1565,47 @@ test('dead import handoff leases do not block maintenance, and yieldToPendingImp
     assert.equal(yieldedCleanly, false, 'should time out instead of waiting forever');
     assert.ok(elapsedMs < 500, `bounded yield took ${elapsedMs}ms`);
 });
+
+test('yieldToPendingImports keeps yielding while an import is actively heartbeating past maxWaitMs', async () => {
+    const active = seedImportHandoff('live-active-import', {
+        lease: 'live',
+        executionStartedAt: new Date().toISOString(),
+    });
+    db.prepare(`
+        UPDATE commands
+        SET progress_phase = 'importing',
+            payload = json_set(payload, '$.downloadState.state', 'importing')
+        WHERE id = ?
+    `).run(active.id);
+
+    const maintenanceId = CommandQueueManager.push(CommandNames.ConvertLossless, {});
+    const maintenanceJob = CommandQueueManager.get(maintenanceId)!;
+    let resolved = false;
+    const waitPromise = yieldToPendingImports(maintenanceJob, { pollMs: 10, maxWaitMs: 30 }).then((result) => {
+        resolved = true;
+        return result;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.equal(resolved, false, 'must not wake mid-import after maxWaitMs while the import has a live lease');
+
+    // Once the import finishes, maintenance resumes immediately.
+    CommandQueueManager.complete(active.id, active.owner);
+    assert.equal(await waitPromise, true);
+
+    // An actively-marked import with an expired lease must not trap maintenance.
+    const expired = seedImportHandoff('expired-active-import', {
+        lease: 'dead',
+        executionStartedAt: new Date().toISOString(),
+    });
+    db.prepare(`
+        UPDATE commands
+        SET progress_phase = 'importing',
+            payload = json_set(payload, '$.downloadState.state', 'importing')
+        WHERE id = ?
+    `).run(expired.id);
+    const expiredStarted = Date.now();
+    assert.equal(await yieldToPendingImports(maintenanceJob, { pollMs: 10, maxWaitMs: 30 }), true);
+    assert.ok(Date.now() - expiredStarted < 250);
+    CommandQueueManager.cancel(expired.id);
+});

@@ -174,3 +174,33 @@ test("a reconcile batch never asks a provider: database-indexed lyrics are used,
     tidal.getLyrics = originalGetLyrics;
   }
 });
+
+test("reconcileLyricsBatch stops between files on cancel and invokes onBeforeFile before each file", async () => {
+  const editionId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get("rel-lyr") as { id: number }).id;
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Cancel Batch Album");
+  const ids = [1, 2, 3].map((n) => {
+    const file = path.join(album, `0${n} - Cancel ${n}.m4a`);
+    appleAlac(file, `Lyrics ${n}`);
+    return seedTrackFile(file, editionId, 10 + n);
+  });
+  settings(true, false);
+
+  let cancelled = false;
+  let beforeCount = 0;
+  const counts = await reconcile.reconcileLyricsBatch(ids, meta, {
+    isCancelled: () => cancelled,
+    onBeforeFile: async () => {
+      beforeCount += 1;
+      if (beforeCount === 2) cancelled = true;
+    },
+  });
+
+  assert.equal(beforeCount, 2, "checks before each file and stops as soon as cancel is raised");
+  assert.equal(counts.written, 1, "only the first file is processed before cancel");
+  const sidecars = [1, 2, 3].map((n) => fs.existsSync(path.join(album, `0${n} - Cancel ${n}.txt`)));
+  assert.deepEqual(sidecars, [true, false, false], "remaining files are untouched after cancel");
+  const stamped = (db.prepare(
+    `SELECT COUNT(*) AS count FROM TrackFiles WHERE id IN (${ids.map(() => "?").join(",")}) AND lyrics_state IS NOT NULL`,
+  ).get(...ids) as { count: number }).count;
+  assert.equal(stamped, 0, "an interrupted batch does not stamp unprocessed rows as reconciled");
+});
