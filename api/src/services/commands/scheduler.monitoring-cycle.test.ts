@@ -507,3 +507,56 @@ test("only monitoring-tagged child jobs keep the monitoring cycle active", () =>
     assert.ok(monitoringCurationJobId > 0);
     assert.equal(taskStateModule.hasActiveMonitoringCycleWorkflow(), true);
 });
+
+test("cancelling a scheduled task cools down the schedule until the next window without blocking manual Run now", async () => {
+    taskSchedulerModule.getScheduledTaskSnapshots();
+    dbModule.db.prepare("UPDATE scheduled_tasks SET last_queued_at = CURRENT_TIMESTAMP").run();
+    dbModule.db.prepare(`
+        UPDATE scheduled_tasks
+        SET last_queued_at = '2000-01-01 00:00:00'
+        WHERE task_key IN ('convert-lossless', 'root-scan')
+    `).run();
+
+    const convertId = taskSchedulerModule.queueConvertLossless({ trigger: 2 });
+    assert.ok(convertId > 0);
+    assert.equal(queueModule.CommandQueueManager.cancel(convertId), true);
+
+    // Cancelling a per-artist RescanFolders must NOT suppress the daily root-scan.
+    const scopedScanId = queueModule.CommandQueueManager.push(
+        queueModule.CommandNames.RescanFolders,
+        { artistId: "artist-1", artistIds: ["artist-1"], filter: "matched" },
+        "artist-1",
+    );
+    assert.equal(queueModule.CommandQueueManager.cancel(scopedScanId), true);
+
+    await taskSchedulerModule.pollScheduledTasks();
+
+    const pendingConverts = queueModule.CommandQueueManager.getTopPendingJobsByTypes(
+        [queueModule.CommandNames.ConvertLossless],
+        10,
+    );
+    assert.equal(pendingConverts.length, 0, "cancelled ConvertLossless must not re-queue on the next scheduler tick");
+    const convertSnapshot = taskSchedulerModule.getScheduledTaskSnapshots().find((task) => task.key === "convert-lossless")!;
+    assert.ok(convertSnapshot.nextRunAt && Date.parse(convertSnapshot.nextRunAt) > Date.now() + 23 * 60 * 60_000);
+
+    const pendingScans = queueModule.CommandQueueManager.getTopPendingJobsByTypes(
+        [queueModule.CommandNames.RescanFolders],
+        10,
+    );
+    assert.equal(pendingScans.length, 1, "per-artist cancelled RescanFolders must not suppress whole-library root-scan");
+
+    // Cancelling the whole-library RescanFolders DOES suppress the next scheduled root-scan.
+    assert.equal(queueModule.CommandQueueManager.cancel(pendingScans[0].id), true);
+    dbModule.db.prepare("UPDATE scheduled_tasks SET last_queued_at = '2000-01-01 00:00:00' WHERE task_key = 'root-scan'").run();
+    await taskSchedulerModule.pollScheduledTasks();
+    assert.equal(
+        queueModule.CommandQueueManager.getTopPendingJobsByTypes([queueModule.CommandNames.RescanFolders], 10).length,
+        0,
+        "whole-library cancelled RescanFolders must cool down root-scan until the next window",
+    );
+
+    // Manual "Run now" still queues immediately.
+    const manualId = taskSchedulerModule.queueConvertLossless({ trigger: 1 });
+    assert.ok(manualId > 0);
+    assert.equal(queueModule.CommandQueueManager.get(manualId)?.status, "queued");
+});

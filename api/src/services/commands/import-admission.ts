@@ -79,7 +79,12 @@ export function importHandoffWaitingSinceMs(row: ImportPendingHandoff): number |
     return parsed > 0 ? parsed : null;
 }
 
-function importExecutionIsActive(): boolean {
+export function importExecutionIsActive(options: { liveLeaseOnly?: boolean } = {}): boolean {
+    const liveClause = options.liveLeaseOnly
+        ? `AND worker_id IS NOT NULL
+          AND lease_expires_at IS NOT NULL
+          AND julianday(lease_expires_at) > julianday('now')`
+        : "";
     return Boolean(db.prepare(`
         SELECT 1
         FROM commands INDEXED BY idx_commands_status_name_started
@@ -90,6 +95,7 @@ function importExecutionIsActive(): boolean {
             json_extract(payload, '$.downloadState.state') = 'importing'
             OR json_extract(payload, '$.downloadImportHandoff.executionStartedAt') IS NOT NULL
           )
+          ${liveClause}
         LIMIT 1
     `).get(...DOWNLOAD_COMMAND_NAMES));
 }

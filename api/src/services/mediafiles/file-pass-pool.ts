@@ -9,7 +9,7 @@ import { getConfigSection } from "../config/config.js";
  */
 
 /** A rotational disk serves more than a few interleaved readers badly. */
-const ROTATIONAL_WORKER_CAP = 4;
+const ROTATIONAL_WORKER_CAP = 1;
 
 export function automaticWorkerCount(threads: number, rotational: boolean): number {
   const half = Math.max(1, Math.floor(threads / 2));
@@ -38,7 +38,7 @@ export function isRotationalPath(dir: string): boolean {
   return true;
 }
 
-/** Setting `quality.file_pass_workers`, or half the threads (at most 4 when a library root is rotational). */
+/** Setting `quality.file_pass_workers`, or half the threads (at most 1 when a library root is rotational). */
 export function filePassWorkerCount(libraryRoots: readonly string[]): number {
   const threads = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
   const configured = getConfigSection("quality").file_pass_workers ?? 0;

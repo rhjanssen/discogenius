@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import * as mm from "music-metadata";
@@ -730,8 +731,15 @@ test("the worker pool never runs more jobs than its cap and sizes itself from th
   assert.equal(peak, 3);
   assert.equal(done.length, 12);
   assert.equal(pool.automaticWorkerCount(16, false), 8);
-  assert.equal(pool.automaticWorkerCount(16, true), 4, "a rotational library is capped");
+  assert.equal(pool.automaticWorkerCount(16, true), 1, "a rotational library is capped at 1 worker");
   assert.equal(pool.automaticWorkerCount(1, true), 1);
+  const previousWorkers = config.getConfigSection("quality").file_pass_workers;
+  try {
+    config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: 3 });
+    assert.equal(pool.filePassWorkerCount([tempDir]), Math.min(3, Math.max(1, os.cpus().length)), "manual override still applies");
+  } finally {
+    config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: previousWorkers });
+  }
 });
 
 test("lossless and unchecked FLAC count queries use their partial indexes", async () => {
