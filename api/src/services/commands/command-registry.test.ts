@@ -53,6 +53,9 @@ test("command registry exposes canonical command and task metadata", () => {
   assert.equal(retagArtist.requiresDiskAccess, false);
   assert.equal(retagArtist.diskScope, "folder");
   assert.equal(getCommandDefinition("ImportDownload").diskScope, "folder");
+  assert.equal(getCommandDefinition("ApplyCuration").diskScope, "folder");
+  assert.equal(getCommandDefinition("CurateArtist").diskScope, "folder");
+  assert.equal(getCommandDefinition("Housekeeping").diskScope, "folder");
   assert.equal(databaseBackup.isTypeExclusive, true);
   assert.ok(NON_DOWNLOAD_COMMAND_NAMES.includes("BackupDatabase"));
 

@@ -228,3 +228,94 @@ test("recovery never unlinks a single file when source and destination alias the
     assert.equal(fs.readFileSync(source, "utf8"), "untouched audio file fixture");
 });
 
+test("recoverAbandonedFileMutations never hijacks live intents while ApplyCuration, CurateArtist, or Housekeeping is running", async () => {
+    const { CommandManager } = await import("../commands/command.js");
+    const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+    const { CommandNames } = await import("../commands/command-names.js");
+    const { recoverAbandonedFileMutations } = await import("../commands/command-executor.js");
+
+    for (const name of [CommandNames.ApplyCuration, CommandNames.CurateArtist, CommandNames.Housekeeping]) {
+        database.db.prepare("DELETE FROM commands").run();
+        database.db.prepare("DELETE FROM FileMutationJournal").run();
+        if (!fs.existsSync(source)) fs.writeFileSync(source, "untouched audio file fixture");
+        if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+
+        const commandId = CommandQueueManager.push(name, name === CommandNames.CurateArtist ? { artistId: "artist-1" } as never : {} as never);
+        CommandQueueManager.claimForExecution(commandId, `worker-${name}`, 60_000);
+
+        const intentId = await prepare();
+        await journal.move(intentId);
+
+        assert.ok(CommandManager.runningLibraryFileWriter(), `${name} must count as a running library file writer`);
+        assert.equal(await recoverAbandonedFileMutations(), null, `recoverAbandonedFileMutations must skip while ${name} is running`);
+        assert.equal(fs.existsSync(target), true, `live move target for ${name} must remain untouched`);
+        assert.equal(fs.existsSync(source), false, `live move source for ${name} must not be rolled back`);
+        const row = database.db.prepare("SELECT recovery_error FROM FileMutationJournal WHERE id = ?").get(intentId) as { recovery_error: string | null } | undefined;
+        assert.deepEqual(row, { recovery_error: null });
+
+        // Once the command is no longer running, recovery restores the abandoned intent cleanly.
+        CommandQueueManager.complete(commandId, `worker-${name}`);
+        assert.deepEqual(await recoverAbandonedFileMutations(), []);
+        assert.equal(fs.existsSync(source), true);
+        assert.equal(fs.existsSync(target), false);
+    }
+});
+
+test("recoverAbandonedFileMutations leaves an active in-place tag undo untouched while its writer thread is alive", async () => {
+    const { threadId } = await import("node:worker_threads");
+    const undo = await import("./in-place-tag-undo.js");
+    const { recoverAbandonedFileMutations } = await import("../commands/command-executor.js");
+    const original = fs.readFileSync(source);
+    const armed = undo.armInPlaceUndo(source, 0, original, original.length, { active: true });
+    const patched = Buffer.from(original);
+    patched[0] = patched[0] ^ 0xff;
+    fs.writeFileSync(source, patched);
+
+    // An unrelated abandoned FMJ intent triggers recoverAbandonedFileMutations
+    // while ConvertLossless/ReconcileLyrics still holds an active in-place undo on `source`.
+    const otherSource = path.join(tempDir, "files", "other.flac");
+    const otherTarget = path.join(tempDir, "files", "other-target.flac");
+    fs.writeFileSync(otherSource, "other audio file");
+    const otherId = Number(database.db.prepare(`INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, file_type, library_slot)
+        VALUES (?, 'other.flac', 'other.flac', ?, 'flac', 'track', 'stereo')`).run(otherSource, path.dirname(otherSource)).lastInsertRowid);
+    await journal.prepare("TrackFiles", otherId, otherSource, otherSource, otherTarget);
+
+    assert.deepEqual(await recoverAbandonedFileMutations(), []);
+    assert.ok(fs.readFileSync(source).equals(patched), "active in-place tag write must not be rolled back while alive");
+    assert.equal(fs.existsSync(path.join(tempDir, "tag-undo", armed.id)), true);
+
+    undo.markThreadInPlaceUndosOrphaned(threadId);
+    assert.deepEqual(await recoverAbandonedFileMutations(), []);
+    assert.ok(fs.readFileSync(source).equals(original), "orphaned in-place tag write must be restored");
+    assert.equal(fs.existsSync(path.join(tempDir, "tag-undo", armed.id)), false);
+});
+
+test("per-intent live ownership protects FileMutationJournal intents even when no folder-scoped command is started", async () => {
+    const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+    const { CommandNames } = await import("../commands/command-names.js");
+    const { recoverAbandonedFileMutations } = await import("../commands/command-executor.js");
+
+    database.db.prepare("DELETE FROM commands").run();
+    // RefreshArtist is not folder-scoped, yet executes CurationService.processAll -> settleArtistFiles.
+    const refreshId = CommandQueueManager.push(CommandNames.RefreshArtist, { artistId: "artist-1" } as never, "artist-1");
+    CommandQueueManager.claimForExecution(refreshId, "refresh-worker", 60_000);
+
+    const intentId = await journal.prepare("TrackFiles", fileId, source, source, target, { liveOwner: true });
+    try {
+        await journal.move(intentId);
+        assert.deepEqual(await recoverAbandonedFileMutations(), []);
+        assert.equal(fs.existsSync(target), true, "live owned move target must not be rolled back");
+        assert.equal(fs.existsSync(source), false, "live owned move source must not be restored mid-flight");
+        assert.equal(journal.hasPending(), true);
+    } finally {
+        journal.releaseLiveOwner(intentId);
+    }
+
+    // Once the live owner releases (or its worker exits), abandoned recovery settles the intent.
+    assert.deepEqual(await recoverAbandonedFileMutations(), []);
+    assert.equal(fs.existsSync(source), true);
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(journal.hasPending(), false);
+});
+
+

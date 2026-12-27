@@ -309,6 +309,8 @@ export const COMMAND_DEFINITIONS = {
     type: CommandNames.ApplyCuration,
     name: "Apply curation",
     requiresDiskAccess: false,
+    // Curation settles unmonitored files via RenameTrackFileService -> FileMutationJournal.
+    diskScope: "folder",
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,
@@ -337,6 +339,8 @@ export const COMMAND_DEFINITIONS = {
     name: "Housekeeping",
     stopsAtSafePoint: true,
     requiresDiskAccess: false,
+    // Housekeeping settles unmonitored files via settleFollowedArtists -> FileMutationJournal.
+    diskScope: "folder",
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,
@@ -402,6 +406,8 @@ export const COMMAND_DEFINITIONS = {
     type: CommandNames.CurateArtist,
     name: "Curate artist",
     requiresDiskAccess: false,
+    // Curation settles unmonitored files via RenameTrackFileService -> FileMutationJournal.
+    diskScope: "folder",
     isTypeExclusive: false,
     isExclusive: false,
     isLongRunning: true,

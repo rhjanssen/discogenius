@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1963,4 +1964,110 @@ test("the rename preview lists every file that is not in place, and none that is
   dbModule.db.prepare("UPDATE TrackFiles SET file_path = ?, relative_path = ?").run(expectedPath, path.relative(root, expectedPath));
   assert.deepEqual((await preview({ artistId: "1" })).body.items, []);
   assert.equal((await preview({})).statusCode, 400);
+});
+
+test("executeRenameFiles does not AB-BA deadlock with a concurrent tagger holding the HDD I/O permit on a colliding media-file-lock lane", async () => {
+  const { Worker } = await import("node:worker_threads");
+  const { fileURLToPath } = await import("node:url");
+  const {
+    albumFolderLane,
+    configureHddIoLimit,
+    diskAdmissionSnapshot,
+    diskAdmissionWorkerData,
+    DISK_ADMISSION_OWNER_KEY,
+    hddIoLimit,
+    releaseExitedDiskAdmissionOwner,
+    withDiskAdmissionCommand,
+  } = await import("../commands/disk-admission.js");
+  const {
+    mediaFileLockWorkerData,
+    MEDIA_FILE_LOCK_OWNER_KEY,
+    releaseExitedMediaFileOwner,
+  } = await import("./media-file-lock.js");
+  const { normalizeResolvedPath } = await import("./path-utils.js");
+
+  const { musicRoot, sourcePath, expectedPath } = seedTrackedFile();
+  const row = dbModule.db.prepare("SELECT id FROM TrackFiles WHERE file_path = ?").get(sourcePath) as { id: number };
+
+  const mediaLane = (file: string): number => {
+    let hash = 2166136261;
+    for (const char of normalizeResolvedPath(file)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    return (hash >>> 0) % 256 + 1;
+  };
+  const renameFolderLanes = new Set([albumFolderLane(path.dirname(sourcePath)), albumFolderLane(path.dirname(expectedPath))]);
+  const targetMediaLane = mediaLane(sourcePath);
+  let otherFolder = "";
+  let collidingFile = "";
+  for (let i = 0; i < 50000; i += 1) {
+    const candidateFolder = path.join(musicRoot, `Other Artist ${i}`, "Other Album");
+    if (renameFolderLanes.has(albumFolderLane(candidateFolder))) continue;
+    const candidateFile = path.join(candidateFolder, `01 - Track ${i}.flac`);
+    if (mediaLane(candidateFile) === targetMediaLane) {
+      otherFolder = candidateFolder;
+      collidingFile = candidateFile;
+      break;
+    }
+  }
+  assert.ok(collidingFile, "must find a file on a different album folder lane with a colliding media-file-lock lane");
+
+  const previousLimit = hddIoLimit();
+  configureHddIoLimit(1);
+  const diskData = diskAdmissionWorkerData();
+  const fileLockData = mediaFileLockWorkerData();
+  const diskEntry = fileURLToPath(new URL("../commands/disk-admission.ts", import.meta.url));
+  const mediaLockEntry = fileURLToPath(new URL("./media-file-lock.ts", import.meta.url));
+
+  const taggerWorker = new Worker(`
+    require("tsx/cjs");
+    const { parentPort, workerData } = require("node:worker_threads");
+    const { withAlbumFolder, withHddIoPermit } = require(workerData.diskEntry);
+    const { withMediaFileLock } = require(workerData.mediaLockEntry);
+    let releaseGo = () => {};
+    const go = new Promise((resolve) => { releaseGo = resolve; });
+    parentPort.on("message", (msg) => { if (msg === "go") releaseGo(); });
+    const meta = { role: "other", commandId: 56882, reason: "reconcile lyrics" };
+    withAlbumFolder(workerData.otherFolder, meta, () =>
+      withHddIoPermit(meta, async () => {
+        parentPort.postMessage("permit-held");
+        await go;
+        await withMediaFileLock(workerData.collidingFile, async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+      }),
+    ).then(() => parentPort.postMessage("done"))
+     .catch((error) => parentPort.postMessage({ error: String(error) }));
+  `, {
+    eval: true,
+    workerData: { ...diskData, ...fileLockData, diskEntry, mediaLockEntry, otherFolder, collidingFile },
+  });
+
+  try {
+    assert.deepEqual(await once(taggerWorker, "message"), ["permit-held"]);
+    const renamePromise = withDiskAdmissionCommand(58364, () =>
+      renameTrackFileServiceModule.RenameTrackFileService.executeRenameFiles([row.id]));
+    const waitStart = Date.now();
+    while (!diskAdmissionSnapshot().waits.some((wait) => wait.kind === "io") && Date.now() - waitStart < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const ioWait = diskAdmissionSnapshot().waits.find((wait) => wait.kind === "io");
+    assert.equal(ioWait?.commandId, 58364, "rename wait must report the live command id instead of 0");
+
+    const workerDone = once(taggerWorker, "message");
+    taggerWorker.postMessage("go");
+
+    const outcome = await Promise.race([
+      Promise.all([workerDone, renamePromise]).then(([workerMsg, renameResult]) => ({ status: "ok" as const, workerMsg, renameResult })),
+      new Promise<{ status: "deadlock" }>((resolve) => setTimeout(() => resolve({ status: "deadlock" }), 2000)),
+    ]);
+
+    assert.equal(outcome.status, "ok", `rename and tagger deadlocked: ${JSON.stringify(diskAdmissionSnapshot())}`);
+    assert.deepEqual(outcome.workerMsg, ["done"]);
+    assert.equal(outcome.renameResult.renamed, 1);
+    assert.equal(fs.existsSync(expectedPath), true);
+  } finally {
+    await taggerWorker.terminate();
+    releaseExitedDiskAdmissionOwner(Number(diskData[DISK_ADMISSION_OWNER_KEY]));
+    releaseExitedMediaFileOwner(Number(fileLockData[MEDIA_FILE_LOCK_OWNER_KEY]));
+    configureHddIoLimit(previousLimit);
+  }
 });

@@ -4,20 +4,26 @@ import { Worker } from "node:worker_threads";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  claimFileMutationOwner,
   configureHddIoLimit,
+  currentDiskAdmissionCommandId,
   diskAdmissionSnapshot,
   diskAdmissionWorkerData,
   DISK_ADMISSION_KEY,
   DISK_ADMISSION_OWNER_KEY,
   enterWriteGate,
   hddIoLimit,
+  isFileMutationOwnedByLiveThread,
   releaseExitedDiskAdmissionOwner,
+  releaseFileMutationOwner,
   albumFolderLane,
   withAlbumFolder,
   withAlbumFolders,
+  withDiskAdmissionCommand,
   withHddIoPermit,
   type DiskAdmissionMeta,
 } from "./disk-admission.js";
+import { withMediaFileLock, withMediaFileLocks } from "../mediafiles/media-file-lock.js";
 
 function distinctFolders(prefix: string, count: number): string[] {
   const chosen: string[] = [];
@@ -606,15 +612,124 @@ test("work scheduled inside a folder lock or permit does not inherit them after 
   assert.equal(afterPermit, "gate entered");
 
   // Released permit inside a still-held folder: the folder lock still counts.
-  await withAlbumFolder("/library/permit-then-folder", retag(18), async () => {
-    const spawned = await spawnedAfter(
-      async (spawn) => withHddIoPermit(retag(18), async () => { spawn(); }),
-      async () => {
-        assert.equal(enterWriteGate(() => "gate"), "gate");
-        await withAlbumFolder("/library/permit-then-folder", retag(18), async () => undefined);
-        return withHddIoPermit(retag(18), async () => "permit");
-      },
-    );
-    assert.equal(spawned, "permit");
+    await withAlbumFolder("/library/permit-then-folder", retag(18), async () => {
+      const spawned = await spawnedAfter(
+        async (spawn) => withHddIoPermit(retag(18), async () => { spawn(); }),
+        async () => {
+          assert.equal(enterWriteGate(() => "gate"), "gate");
+          await withAlbumFolder("/library/permit-then-folder", retag(18), async () => undefined);
+          return withHddIoPermit(retag(18), async () => "permit");
+        },
+      );
+      assert.equal(spawned, "permit");
+    });
   });
+
+test("a dead import waiter does not leave a released folder lane stuck in IMPORT_RESERVED", async () => {
+  const [folder] = distinctFolders("/library/dead-import-reserved", 1);
+  const entry = fileURLToPath(new URL("./disk-admission.ts", import.meta.url));
+  let releaseHold: () => void = () => {};
+  const hold = new Promise<void>((resolve) => { releaseHold = resolve; });
+  const holder = withAlbumFolder(folder, retag(51), () => hold);
+  await waitFor(() => diskAdmissionSnapshot().holders.some((h) => h.commandId === 51), "holder lane lock");
+
+  const importWorkerData = diskAdmissionWorkerData();
+  const importWorker = new Worker(`
+    require("tsx/cjs");
+    const { parentPort, workerData } = require("node:worker_threads");
+    const { withAlbumFolder } = require(workerData.entry);
+    setInterval(() => {}, 1000);
+    withAlbumFolder(workerData.folder, { role: "import", commandId: 52, reason: "dead-reserved-import" }, async () => {
+      parentPort.postMessage("entered");
+      await new Promise(() => {});
+    }).catch((error) => parentPort.postMessage(String(error)));
+  `, { eval: true, workerData: { ...importWorkerData, entry, folder } });
+
+  try {
+    await waitFor(
+      () => diskAdmissionSnapshot().waits.some((wait) => wait.kind === "folder" && wait.commandId === 52),
+      "folder import waiter",
+    );
+    // Simulate a lane transitioning to IMPORT_RESERVED while the import waiter is about to die:
+    // directly test releaseExitedDiskAdmissionOwner clearing IMPORT_RESERVED when the last import waiter exits.
+    const view = new Int32Array(importWorkerData[DISK_ADMISSION_KEY] as SharedArrayBuffer);
+    const lane = albumFolderLane(folder);
+    const base = 13 + lane * 5;
+    await importWorker.terminate();
+    // Holder releases before exit cleanup runs, leaving LANE_STATE = IMPORT_RESERVED (-2).
+    releaseHold();
+    await holder;
+    assert.equal(Atomics.load(view, base), -2, "lane should be IMPORT_RESERVED before exited import waiter cleanup");
+
+    releaseExitedDiskAdmissionOwner(Number(importWorkerData[DISK_ADMISSION_OWNER_KEY]));
+
+    const next = await Promise.race([
+      withAlbumFolder(folder, retag(53), async () => "retag-acquired"),
+      delay(1000).then(() => "timed-out"),
+    ]);
+    assert.equal(next, "retag-acquired", "non-import waiter must not hang on stale IMPORT_RESERVED lane");
+    assert.equal(diskAdmissionSnapshot().holders.length, 0);
+  } finally {
+    await importWorker.terminate();
+    releaseExitedDiskAdmissionOwner(Number(importWorkerData[DISK_ADMISSION_OWNER_KEY]));
+    releaseHold();
+    await holder.catch(() => {});
+  }
+});
+
+test("folder locks and HDD I/O permits reject acquisition while a media file lock is held", async () => {
+  const folder = "/library/lock-order-media";
+  const file = "/library/lock-order-media/01 - Track.flac";
+  await withMediaFileLock(file, async () => {
+    await assert.rejects(
+      withAlbumFolder(folder, retag(61), async () => undefined),
+      /media file lock is held/,
+    );
+  });
+  await withAlbumFolder(folder, retag(62), async () => {
+    await withMediaFileLocks([file], async () => {
+      await assert.rejects(
+        withHddIoPermit(retag(62), async () => undefined),
+        /media file lock is held/,
+      );
+    });
+  });
+});
+
+test("withDiskAdmissionCommand propagates commandId and dead worker FMJ owner claims are cleared on exit", async () => {
+  assert.equal(currentDiskAdmissionCommandId(), 0);
+  const seen = await withDiskAdmissionCommand(58364, async () => {
+    await delay(1);
+    return currentDiskAdmissionCommandId();
+  });
+  assert.equal(seen, 58364);
+  assert.equal(currentDiskAdmissionCommandId(), 0);
+
+  claimFileMutationOwner("local-intent-1");
+  assert.equal(isFileMutationOwnedByLiveThread("local-intent-1"), true);
+  assert.equal(isFileMutationOwnedByLiveThread("local-intent-1", { otherThreadOnly: true }), false);
+  releaseFileMutationOwner("local-intent-1");
+  assert.equal(isFileMutationOwnedByLiveThread("local-intent-1"), false);
+
+  const data = diskAdmissionWorkerData();
+  const entry = fileURLToPath(new URL("./disk-admission.ts", import.meta.url));
+  const worker = new Worker(`
+    require("tsx/cjs");
+    const { parentPort, workerData } = require("node:worker_threads");
+    const { claimFileMutationOwner } = require(workerData.entry);
+    setInterval(() => {}, 1000);
+    claimFileMutationOwner("worker-intent-99");
+    parentPort.postMessage("claimed");
+  `, { eval: true, workerData: { ...data, entry } });
+  try {
+    assert.deepEqual(await once(worker, "message"), ["claimed"]);
+    assert.equal(isFileMutationOwnedByLiveThread("worker-intent-99"), true);
+    assert.equal(isFileMutationOwnedByLiveThread("worker-intent-99", { otherThreadOnly: true }), true);
+    await worker.terminate();
+    releaseExitedDiskAdmissionOwner(Number(data[DISK_ADMISSION_OWNER_KEY]));
+    assert.equal(isFileMutationOwnedByLiveThread("worker-intent-99"), false);
+  } finally {
+    await worker.terminate();
+    releaseExitedDiskAdmissionOwner(Number(data[DISK_ADMISSION_OWNER_KEY]));
+  }
 });
