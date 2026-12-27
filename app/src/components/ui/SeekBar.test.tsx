@@ -19,7 +19,9 @@ beforeAll(() => {
 });
 
 afterEach(cleanup);
-afterAll(() => vi.restoreAllMocks());
+afterAll(() => {
+  vi.restoreAllMocks();
+});
 
 function makeThemeState(isDarkMode: boolean): ThemeProviderState {
   return {
