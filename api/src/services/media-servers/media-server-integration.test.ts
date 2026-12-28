@@ -1084,3 +1084,51 @@ test("folder-mapping comparablePath, isInside, and toLocalFolder agree on POSIX 
   assert.equal(isInside("/anything", ""), false);
   assert.equal(comparablePath("D:\\Media\\Albums\\Track.flac"), "d:/media/albums/track.flac");
 });
+
+test("media server playlists-sync routes report status and queue SyncMediaServerPlaylists per server", async () => {
+  const express = (await import("express")).default;
+  const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+  const { handleSyncMediaServerPlaylists } = await import("../commands/handlers/maintenance-handlers.js");
+  database.db.prepare("DELETE FROM Commands WHERE name = 'SyncMediaServerPlaylists'").run();
+
+  const app = express().use(express.json()).use("/config", (await import("../../routes/v1/config.js")).default);
+  const server = await new Promise<http.Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/config/media-servers`;
+  try {
+    assert.equal((await fetch(`${baseUrl}/kodi/playlists-sync`)).status, 404);
+    assert.equal((await fetch(`${baseUrl}/kodi/playlists-sync`, { method: "POST" })).status, 404);
+
+    const beforePlex = await fetch(`${baseUrl}/plex/playlists-sync`);
+    assert.equal(beforePlex.status, 200);
+    assert.deepEqual(await beforePlex.json(), { status: "never", message: "" });
+
+    const queued = await fetch(`${baseUrl}/plex/playlists-sync`, { method: "POST" });
+    assert.equal(queued.status, 202);
+    assert.deepEqual(await queued.json(), { status: "running", message: "Waiting to start" });
+
+    const beforeJellyfin = await fetch(`${baseUrl}/jellyfin/playlists-sync`);
+    assert.equal(beforeJellyfin.status, 200);
+    assert.deepEqual(await beforeJellyfin.json(), { status: "never", message: "" });
+
+    const row = database.db.prepare(
+      "SELECT id FROM Commands WHERE name = 'SyncMediaServerPlaylists' AND ref_id = 'plex' ORDER BY id DESC LIMIT 1",
+    ).get() as { id: number } | undefined;
+    assert.ok(row, "SyncMediaServerPlaylists command should be queued for plex");
+
+    await handleSyncMediaServerPlaylists(CommandQueueManager.get(row.id) as any, {
+      updateCommandDescription: (job: { id: number }, { description }: { description?: string }) =>
+        CommandQueueManager.updateState(job.id, { payloadPatch: { description } }),
+    } as any);
+    CommandQueueManager.complete(row.id);
+
+    const afterPlex = await fetch(`${baseUrl}/plex/playlists-sync`);
+    assert.equal(afterPlex.status, 200);
+    assert.deepEqual(await afterPlex.json(), {
+      status: "done",
+      message: "Plex: 0 created, 0 updated, 0 deleted, 0 unchanged",
+    });
+  } finally {
+    database.db.prepare("DELETE FROM Commands WHERE name = 'SyncMediaServerPlaylists'").run();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

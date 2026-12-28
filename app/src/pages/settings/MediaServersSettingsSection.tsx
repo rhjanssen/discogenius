@@ -16,6 +16,7 @@ import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLabelWithHelp } from "@/components/settings/SettingsHelpPopover";
 import { SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
@@ -107,6 +108,7 @@ function FolderField({ label, value, check, folder, serverName, videoHint, onSav
 function ComparisonField({ server, name, ready }: { server: MediaServer; name: string; ready: boolean }) {
     const styles = useStyles();
     const queryClient = useQueryClient();
+    const [confirmRepairOpen, setConfirmRepairOpen] = useState(false);
     const queryKey = ["mediaServerComparison", server];
     const { data: last } = useQuery({
         queryKey,
@@ -119,32 +121,81 @@ function ComparisonField({ server, name, ready }: { server: MediaServer; name: s
     });
     const running = start.isPending || last?.status === "running";
     return (
+        <>
+            <Field
+                label={(
+                    <SettingsLabelWithHelp label={`Albums in ${name}`} helpLabel={`About ${name} compare and repair`}>
+                        <Text size={200} weight="semibold">{`Compare and repair in ${name}`}</Text>
+                        <Text size={200}>
+                            Compare checks albums by MusicBrainz ID and never modifies {name}.
+                            Repair only appears after a completed comparison so you can review duplicates before fixing them.
+                        </Text>
+                    </SettingsLabelWithHelp>
+                )}
+                validationState={start.isError || last?.status === "failed" ? "error" : "none"}
+                validationMessage={start.isError ? "The comparison could not be started." : last?.message}
+            >
+                <div className={styles.buttons}>
+                    <Button
+                        disabledFocusable={!ready || running}
+                        icon={running ? <Spinner size="tiny" /> : undefined}
+                        onClick={() => start.mutate(false)}
+                    >
+                        Compare
+                    </Button>
+                    {last?.status === "done" ? (
+                        <Button disabledFocusable={!ready || running} onClick={() => setConfirmRepairOpen(true)}>
+                            {`Repair in ${name}`}
+                        </Button>
+                    ) : null}
+                </div>
+            </Field>
+            <ConfirmDialog
+                open={confirmRepairOpen}
+                busy={start.isPending}
+                title={`Repair albums in ${name}?`}
+                confirm={{ children: "Repair" }}
+                onCancel={() => setConfirmRepairOpen(false)}
+                onConfirm={() => {
+                    setConfirmRepairOpen(false);
+                    start.mutate(true);
+                }}
+            >
+                {`This modifies ${name} by merging split artists or albums and updating MusicBrainz matches on the server.`}
+            </ConfirmDialog>
+        </>
+    );
+}
+
+/** Sync followed playlists to the media server on demand. */
+function PlaylistSyncField({ server, name, ready }: { server: MediaServer; name: string; ready: boolean }) {
+    const styles = useStyles();
+    const queryClient = useQueryClient();
+    const queryKey = ["mediaServerPlaylistSync", server];
+    const { data: last } = useQuery({
+        queryKey,
+        queryFn: () => api.getMediaServerPlaylistSync(server),
+        refetchInterval: (query) => query.state.data?.status === "running" ? 2_000 : false,
+    });
+    const start = useMutation({
+        mutationFn: () => api.syncMediaServerPlaylists(server),
+        onSuccess: (syncStatus) => queryClient.setQueryData(queryKey, syncStatus),
+    });
+    const running = start.isPending || last?.status === "running";
+    return (
         <Field
-            label={(
-                <SettingsLabelWithHelp label={`Albums in ${name}`} helpLabel={`About ${name} compare and repair`}>
-                    <Text size={200} weight="semibold">{`Compare and repair in ${name}`}</Text>
-                    <Text size={200}>
-                        Compare checks albums by MusicBrainz ID and never modifies {name}.
-                        Repair only appears after a completed comparison so you can review duplicates before fixing them.
-                    </Text>
-                </SettingsLabelWithHelp>
-            )}
+            label={`Playlists in ${name}`}
             validationState={start.isError || last?.status === "failed" ? "error" : "none"}
-            validationMessage={start.isError ? "The comparison could not be started." : last?.message}
+            validationMessage={start.isError ? "The playlist sync could not be started." : (last?.message || undefined)}
         >
             <div className={styles.buttons}>
                 <Button
                     disabledFocusable={!ready || running}
                     icon={running ? <Spinner size="tiny" /> : undefined}
-                    onClick={() => start.mutate(false)}
+                    onClick={() => start.mutate()}
                 >
-                    Compare
+                    Sync playlists
                 </Button>
-                {last?.status === "done" ? (
-                    <Button disabledFocusable={!ready || running} onClick={() => start.mutate(true)}>
-                        {`Repair in ${name}`}
-                    </Button>
-                ) : null}
             </div>
         </Field>
     );
@@ -233,6 +284,7 @@ function MediaServerCard({ definition, config, onSave }: {
                         ))}
                     </div>
                     <ComparisonField server={server} name={name} ready={ready} />
+                    <PlaylistSyncField server={server} name={name} ready={ready} />
                 </SettingsFields>
             ) : null}
         </SettingsCard>

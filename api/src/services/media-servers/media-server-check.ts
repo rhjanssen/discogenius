@@ -1,5 +1,11 @@
 import { db } from "../../database.js";
-import { MEDIA_SERVER_NAMES, type MediaServer, type MediaServerCheckContract, type MediaServerComparisonContract } from "../../contracts/config.js";
+import {
+  MEDIA_SERVER_NAMES,
+  type MediaServer,
+  type MediaServerCheckContract,
+  type MediaServerComparisonContract,
+  type MediaServerPlaylistSyncContract,
+} from "../../contracts/config.js";
 import { CommandNames } from "../commands/command-names.js";
 import { Config, getConfigSection } from "../config/config.js";
 import { JellyfinClient } from "./jellyfin-client.js";
@@ -49,14 +55,26 @@ export async function checkMediaServer(server: MediaServer): Promise<MediaServer
   };
 }
 
-export function lastComparison(server: MediaServer): MediaServerComparisonContract {
+function lastMediaServerCommand(
+  commandName: string,
+  server: MediaServer,
+  stoppedMessage: string,
+): MediaServerComparisonContract {
   const last = db.prepare(`
     SELECT status, error, json_extract(payload, '$.description') AS description
     FROM Commands WHERE name = ? AND ref_id = ? ORDER BY id DESC LIMIT 1
-  `).get(CommandNames.ReconcileMediaServers, server) as { status: string; error: string | null; description: string | null } | undefined;
+  `).get(commandName, server) as { status: string; error: string | null; description: string | null } | undefined;
   if (!last) return { status: "never", message: "" };
   if (last.status === "queued" || last.status === "started") return { status: "running", message: last.description ?? "Waiting to start" };
   return last.status === "completed"
     ? { status: "done", message: last.description ?? "" }
-    : { status: "failed", message: last.error ?? "The comparison was stopped." };
+    : { status: "failed", message: last.error ?? stoppedMessage };
+}
+
+export function lastComparison(server: MediaServer): MediaServerComparisonContract {
+  return lastMediaServerCommand(CommandNames.ReconcileMediaServers, server, "The comparison was stopped.");
+}
+
+export function lastPlaylistSync(server: MediaServer): MediaServerPlaylistSyncContract {
+  return lastMediaServerCommand(CommandNames.SyncMediaServerPlaylists, server, "The playlist sync was stopped.");
 }

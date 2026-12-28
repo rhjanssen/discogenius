@@ -32,6 +32,7 @@ import type {
   MediaServer,
   MediaServerCheckContract,
   MediaServerComparisonContract,
+  MediaServerPlaylistSyncContract,
   MediaServersConfigContract,
   MediaServersConfigUpdateContract,
   NotificationsConfigContract,
@@ -54,6 +55,7 @@ import {
   parseFilteringConfigContract,
   parseMediaServerCheckContract,
   parseMediaServerComparisonContract,
+  parseMediaServerPlaylistSyncContract,
   parseMediaServersConfigContract,
   parseNotificationsConfigContract,
   parseMetadataConfigContract,
@@ -729,6 +731,14 @@ class ApiClient {
 
   compareMediaServer(server: MediaServer, fix: boolean): Promise<MediaServerComparisonContract> {
     return this.request(`/v1/config/media-servers/${server}/comparison`, { method: 'POST', body: JSON.stringify({ fix }) }, parseMediaServerComparisonContract);
+  }
+
+  getMediaServerPlaylistSync(server: MediaServer): Promise<MediaServerPlaylistSyncContract> {
+    return this.request(`/v1/config/media-servers/${server}/playlists-sync`, {}, parseMediaServerPlaylistSyncContract);
+  }
+
+  syncMediaServerPlaylists(server: MediaServer): Promise<MediaServerPlaylistSyncContract> {
+    return this.request(`/v1/config/media-servers/${server}/playlists-sync`, { method: 'POST' }, parseMediaServerPlaylistSyncContract);
   }
 
   getNotificationsConfig(): Promise<NotificationsConfigContract> {
@@ -1693,6 +1703,12 @@ class ApiClient {
     return this.request(`/v1/system/task/${id}/run`, {
       method: 'POST',
     }, parseRunSystemTaskResponseContract);
+  }
+
+  async cancelCommand(id: number): Promise<{ success: boolean; cancellationRequested?: boolean; status?: string }> {
+    return this.request(`/v1/command/${id}`, {
+      method: 'DELETE',
+    });
   }
 
   async addToQueue(url: string | null | undefined, type: string, providerId?: string | null, payload?: Partial<QueueDownloadRequest> | Record<string, unknown>) {

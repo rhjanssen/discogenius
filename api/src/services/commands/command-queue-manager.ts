@@ -770,6 +770,106 @@ export class CommandQueueManager {
         return this.push(CommandNames.RetagFiles, { ids: uniqueIds }, dedupKey);
     }
 
+    /**
+     * Collapse fragmented queued ids-only RetagFiles rows into bounded
+     * <= RETAG_FILES_COALESCE_MAX_IDS survivor rows in one transaction.
+     * Never touches started, scoped/optioned, or malformed rows.
+     */
+    static coalesceQueuedRetagFiles(): { collapsed: number; survivors: number } {
+        const coalesce = db.transaction(() => {
+            const queuedRows = db.prepare(`
+                SELECT id, payload, progress
+                FROM commands
+                WHERE name = ? AND status = 'queued'
+                ORDER BY id ASC
+            `).all(CommandNames.RetagFiles) as Array<{ id: number; payload: unknown; progress: number | null }>;
+
+            const eligible: Array<{
+                id: number;
+                progress: number;
+                payload: Record<string, unknown>;
+                rawIds: number[];
+            }> = [];
+            const uniqueIdSet = new Set<number>();
+
+            for (const row of queuedRows) {
+                const existingPayload = safeParsePayload(row.payload, row.id) as Record<string, unknown>;
+                if (!isIdsOnlyRetagFilesPayload(existingPayload)) continue;
+                const rawIds = existingPayload.ids as unknown[];
+                if (rawIds.some((id) => typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)) continue;
+                const ids = normalizePositiveIntegerIds(rawIds);
+                if (ids.length === 0) continue;
+                eligible.push({
+                    id: row.id,
+                    progress: Number(row.progress) || 0,
+                    payload: existingPayload,
+                    rawIds: rawIds as number[],
+                });
+                for (const id of ids) uniqueIdSet.add(id);
+            }
+
+            if (eligible.length <= 1) {
+                return { collapsed: 0, survivors: eligible.length, updated: [] as Array<{ id: number; progress: number; payload: Record<string, unknown> }> };
+            }
+
+            const uniqueIds = Array.from(uniqueIdSet);
+            const chunks: number[][] = [];
+            for (let offset = 0; offset < uniqueIds.length; offset += RETAG_FILES_COALESCE_MAX_IDS) {
+                chunks.push(uniqueIds.slice(offset, offset + RETAG_FILES_COALESCE_MAX_IDS));
+            }
+            if (chunks.length > eligible.length) {
+                return { collapsed: 0, survivors: eligible.length, updated: [] as Array<{ id: number; progress: number; payload: Record<string, unknown> }> };
+            }
+
+            const updateSurvivor = db.prepare(`
+                UPDATE commands
+                SET payload = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'queued'
+            `);
+            const deleteAbsorbed = db.prepare(`
+                DELETE FROM commands
+                WHERE id = ? AND status = 'queued'
+            `);
+
+            const updated: Array<{ id: number; progress: number; payload: Record<string, unknown> }> = [];
+            for (let index = 0; index < chunks.length; index += 1) {
+                const survivor = eligible[index];
+                const chunk = chunks[index];
+                const unchanged = survivor.rawIds.length === chunk.length
+                    && survivor.rawIds.every((id, idIndex) => id === chunk[idIndex]);
+                if (unchanged) continue;
+                const nextPayload = { ...survivor.payload, ids: chunk };
+                const result = updateSurvivor.run(JSON.stringify(nextPayload), survivor.id);
+                if (result.changes === 1) {
+                    updated.push({ id: survivor.id, progress: survivor.progress, payload: nextPayload });
+                }
+            }
+
+            let collapsed = 0;
+            for (let index = chunks.length; index < eligible.length; index += 1) {
+                const result = deleteAbsorbed.run(eligible[index].id);
+                if (result.changes === 1) collapsed += 1;
+            }
+
+            return { collapsed, survivors: chunks.length, updated };
+        });
+
+        const result = coalesce();
+        for (const survivor of result.updated) {
+            appEvents.emit(AppEvent.COMMAND_UPDATED, {
+                id: survivor.id,
+                type: CommandNames.RetagFiles,
+                status: "queued",
+                progress: survivor.progress,
+                payload: survivor.payload,
+            } as CommandEventPayload);
+        }
+        if (result.collapsed > 0) {
+            appEvents.emit(AppEvent.QUEUE_CLEARED);
+        }
+        return { collapsed: result.collapsed, survivors: result.survivors };
+    }
+
     static all(
         typePattern: string = '%',
         statusPattern: string = '%',

@@ -1561,3 +1561,116 @@ test("enqueueOrCoalesceRetagFiles merges ids-only queued rows, enforces cap, ski
     assert.equal(batchC, batchB);
     assert.equal(queue.get(batchB)?.payload.ids?.length, 11);
 });
+
+test("coalesceQueuedRetagFiles collapses fragmented queued ids-only rows into bounded survivors and is idempotent", async (t) => {
+    const queue = queueModule.CommandQueueManager;
+    const { appEvents, AppEvent } = await import("./app-events.js");
+
+    // 5 fragmented queued ids-only rows with duplicates (unique IDs: 1..10).
+    const frag1 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [1, 2, 2] }, "legacy:1");
+    const frag2 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [2, 3, 4] }, "legacy:2");
+    const frag3 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [4, 5, 6] }, "legacy:3");
+    const frag4 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [7, 8] }, "legacy:4");
+    const frag5 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8, 9, 10] }, "legacy:5");
+
+    // 1 overflow > 2000-ID set (unique IDs: 11..2015, total unique across eligible = 2015).
+    const overflowIds = Array.from({ length: 2005 }, (_, index) => 11 + index);
+    const overflowRow = queue.push(queueModule.CommandNames.RetagFiles, { ids: overflowIds }, "legacy:overflow");
+
+    // 1 started RetagFiles row — must never be touched.
+    const startedRow = queue.push(queueModule.CommandNames.RetagFiles, { ids: [9001, 9002] }, "legacy:started");
+    claim(startedRow, "retag-started-worker", new Date(), 60_000);
+
+    // Scoped rows — must never be touched.
+    const scopedArtist = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8001], artistId: "artist-1" }, "legacy:artist");
+    const scopedAlbum = queue.push(queueModule.CommandNames.RetagFiles, { albumId: "album-1", applyAll: true }, "legacy:album");
+    const scopedLibrary = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8002], library: true }, "legacy:library");
+    const scopedStrip = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8003], stripOnly: true }, "legacy:strip");
+    const scopedDescribed = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8004], description: "Manual retag" }, "legacy:desc");
+
+    // Malformed rows — must never be touched.
+    const malformedShapeInfo = dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('RetagFiles', '[]', 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run();
+    const malformedShapeId = Number(malformedShapeInfo.lastInsertRowid);
+    const malformedIdsInfo = dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('RetagFiles', ?, 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run(JSON.stringify({ ids: [7001, -5] }));
+    const malformedIdsId = Number(malformedIdsInfo.lastInsertRowid);
+
+    const updatedEvents: number[] = [];
+    let queueClearedEvents = 0;
+    const onUpdated = (event: { id: number }) => updatedEvents.push(event.id);
+    const onCleared = () => { queueClearedEvents += 1; };
+    appEvents.on(AppEvent.COMMAND_UPDATED, onUpdated);
+    appEvents.on(AppEvent.QUEUE_CLEARED, onCleared);
+
+    try {
+        const first = queue.coalesceQueuedRetagFiles();
+        assert.deepEqual(first, { collapsed: 4, survivors: 2 });
+
+        assert.deepEqual(updatedEvents, [frag1, frag2]);
+        assert.equal(queueClearedEvents, 1);
+
+        const expectedAllIds = Array.from({ length: 2015 }, (_, index) => index + 1);
+        const survivor1 = queue.get(frag1);
+        const survivor2 = queue.get(frag2);
+        assert.deepEqual(survivor1?.payload.ids, expectedAllIds.slice(0, queueModule.RETAG_FILES_COALESCE_MAX_IDS));
+        assert.deepEqual(survivor2?.payload.ids, expectedAllIds.slice(queueModule.RETAG_FILES_COALESCE_MAX_IDS));
+
+        for (const deletedId of [frag3, frag4, frag5, overflowRow]) {
+            assert.equal(queue.get(deletedId), null, `absorbed row #${deletedId} must be deleted`);
+        }
+
+        // Started, scoped, and malformed rows remain untouched.
+        assert.equal(queue.get(startedRow)?.status, "started");
+        assert.deepEqual(queue.get(startedRow)?.payload.ids, [9001, 9002]);
+        assert.deepEqual(queue.get(scopedArtist)?.payload.ids, [8001]);
+        assert.equal(queue.get(scopedArtist)?.payload.artistId, "artist-1");
+        assert.equal(queue.get(scopedAlbum)?.payload.albumId, "album-1");
+        assert.deepEqual(queue.get(scopedLibrary)?.payload.ids, [8002]);
+        assert.deepEqual(queue.get(scopedStrip)?.payload.ids, [8003]);
+        assert.deepEqual(queue.get(scopedDescribed)?.payload.ids, [8004]);
+        const rawMalformedShape = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedShapeId) as { payload: string };
+        assert.equal(rawMalformedShape.payload, "[]");
+        const rawMalformedIds = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedIdsId) as { payload: string };
+        assert.deepEqual(JSON.parse(rawMalformedIds.payload).ids, [7001, -5]);
+
+        // Second run is strictly idempotent and emits no events.
+        updatedEvents.length = 0;
+        queueClearedEvents = 0;
+        const second = queue.coalesceQueuedRetagFiles();
+        assert.deepEqual(second, { collapsed: 0, survivors: 2 });
+        assert.deepEqual(updatedEvents, []);
+        assert.equal(queueClearedEvents, 0);
+
+        // Executor startup calls coalesceQueuedRetagFiles() and logs only when collapsed > 0.
+        const { CommandExecutor } = await import("./command-executor.js");
+        const loop = t.mock.method(CommandExecutor as any, "loop", async () => {});
+        const logs: string[] = [];
+        const logMock = t.mock.method(console, "log", (...args: unknown[]) => {
+            logs.push(args.map(String).join(" "));
+        });
+        try {
+            await CommandExecutor.start();
+            assert.equal(loop.mock.callCount(), 1);
+            assert.equal(logs.some((line) => line.includes("Coalesced")), false, "startup must not log when collapsed === 0");
+            CommandExecutor.stop();
+
+            // Add 2 more fragmented queued ids-only rows and verify startup collapses & logs.
+            queue.push(queueModule.CommandNames.RetagFiles, { ids: [3001, 3002] }, "legacy:startup-a");
+            queue.push(queueModule.CommandNames.RetagFiles, { ids: [3002, 3003] }, "legacy:startup-b");
+            logs.length = 0;
+            await CommandExecutor.start();
+            assert.equal(logs.some((line) => /Coalesced 2 queued RetagFiles/.test(line)), true);
+        } finally {
+            CommandExecutor.stop();
+            logMock.mock.restore();
+        }
+    } finally {
+        appEvents.off(AppEvent.COMMAND_UPDATED, onUpdated);
+        appEvents.off(AppEvent.QUEUE_CLEARED, onCleared);
+    }
+});
