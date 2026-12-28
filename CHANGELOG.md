@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.56.0] - 2026-12-28
+
+### Added
+
+- Exported `runAdaptivePool` (sharing `runManagedPool` with `runPool`) and `maxFilePassWorkers()` in `api/src/services/mediafiles/file-pass-pool.ts` for hardware-class-generic closed-loop AIMD background file-pass concurrency (starts at `1`, ramps `+1` every 3 consecutive fast completions `< 200 ms`, halves immediately on `> 1000 ms`, I/O waiters, SQLite write pressure, or active/pending imports).
+- Exported `mediaIoLatencyEwmaMs()`, `mediaIoWaiters()`, `effectiveIoLimit()`, and `sqliteWritePressure()` on existing `SharedArrayBuffer` headers to adapt media-tier and DB-tier concurrency independently (including split-tier SSD `/config` + HDD `/library` hosts), while honoring explicit `quality.file_pass_workers` and `DISCOGENIUS_HDD_IO_LIMIT` overrides.
+- Exported `EMBEDDED_AUDIO_COVER_PROFILE = "jpeg-420-q4-v1"` and added `coverResolution` + `coverProfile` to `AudioTagService.retagFingerprint()` (when `embed_cover` is enabled) so library-wide `RetagFiles` converges oversized embedded covers in one clean pass and skips them on pass 2.
+- Added `CommandQueueManager.enqueueOrCoalesceRetagFiles()` (`RETAG_FILES_COALESCE_MAX_IDS = 2000`, atomic `WHERE status = 'queued'`, leaving `started` and scoped/optioned/described rows untouched) and migrated `unmonitored-file-settlement.ts` and `download-processor.ts` to coalesce queued `RetagFiles` batches.
+
+### Changed
+
+- Replaced OS/sysfs `/sys/dev/block/.../queue/rotational` probing and `ROTATIONAL_WORKER_CAP` with generic 2-tier AIMD adaptive concurrency across `ConvertLossless`, `BackfillReplayGain`, and `CheckFlacCompression`, and gated concurrent `RefreshArtist` runs on `!sqliteWritePressure()` in both `command-registry.ts` and `command-executor.ts`.
+- Switched `prepareEmbeddedAudioCover` encoding to universal `-pix_fmt yuvj420p` and `-q:v` stepping `[4, 6, 8]`, removing any arbitrary byte passthrough cutoff: only `maxResolution === 'origin' && isJpeg && bytes <= EMBEDDED_AUDIO_COVER_MAX_BYTES` (`2 MiB`) passes through verbatim, while numeric caps (default `1200`) always derive deterministically from the untouched archival sidecar.
+- Reused one prepared embedded cover per album (`{ coverPrepared: true }`) across evaluation, writing, and verification in `audio-tag-service.ts` and `audioUtils.ts`.
+- Split `AcquisitionPlanningService.compute()` into read-only `preparePlan()` (outside `withSqliteWriteGate`) and no-op-skipping `commitPreparedPlan()`, added `replanMonitoredEditionsAsync()` with per-edition `AcquisitionPlanInUseError` deferral, and moved monitored-edition replanning out of `rematch-stored-release` (retaining `assertAcquisitionPlansQuiescent` inside the gate).
+- Pre-flushed additive `recordingsToWrite` in chunk-25 gates before atomic edition swaps in `servarr:edition-tracks`, restricted atomic transactions strictly to editions needing redirect/reconcile/position-prep/recording changes, pre-checked `onlyFirstArtist` outside the gate, and lowered `artistsToUpsert` (`50 -> 25`) and `creditWrites` (`100 -> 25`) chunk sizes.
+- Pre-resolved catalog, library, and existing-row lookups outside `withSqliteWriteGate` across all 4 `import:media-commit` sites (`prepareLibraryFileUpsert` / `prepareMediaFileWrite`), using `INSERT ... ON CONFLICT(file_path) DO UPDATE ... WHERE ... RETURNING id` with cross-library conflict guard.
+- Unified `RetagFiles` progress on `PassProgress` with upfront scope count (`countScopeFiles`), monotonic %, `retagged/unchanged` counts, `files/hour`, `ETA`, and current album folder, and surfaced live `savedBytes` in `ConvertLossless`.
+
+### Fixed
+
+- Added a NULL-safe `IS NOT` change predicate in `ProviderTrackTagSupplementService.refresh()`, skipped queueing `EnrichImportedFiles` when nothing is enabled (`shouldQueueImportEnrichment`), and skipped the redundant second `AudioTagService.apply()` in `enrichImportedFiles()` when neither supplements nor embeddable lyrics changed.
+
 ## [2.55.0] - 2026-12-27
 
 ### Added
