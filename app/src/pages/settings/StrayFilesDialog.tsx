@@ -89,80 +89,78 @@ export const StrayFilesDialog = ({ open, onClose }: { open: boolean; onClose: ()
     const error = remove.error ?? preview.error;
 
     return (
-        <>
-            <Dialog open={open && !confirmOpen} onOpenChange={(_, data) => { if (!data.open) handleClose(); }}>
-                <DialogSurface>
-                    <DialogBody>
-                        <DialogTitle>Stray files</DialogTitle>
-                        <DialogContent className={styles.content}>
-                            <Text className={styles.muted}>
-                                Files the last full folder scan found that no library item uses. Music and videos are never
-                                removed here; those wait for you under Unmapped files.
-                            </Text>
-                            {error ? (
-                                <MessageBar intent="error">
-                                    <MessageBarBody>{error instanceof Error ? error.message : "Could not load stray files."}</MessageBarBody>
-                                </MessageBar>
-                            ) : null}
-                            {preview.isLoading ? <Spinner label="Loading stray files" /> : null}
-                            {preview.isSuccess && entries.length === 0 ? <Text>No stray files found.</Text> : null}
-                            {entries.length > 0 ? (
-                                <ul className={styles.list}>
-                                    {entries.map((entry) => (
-                                        <li key={entry.path} className={styles.item}>
-                                            <Text>{entry.path}</Text>
-                                            <Text size={200} className={styles.muted}>{REASONS[entry.reason] ?? entry.reason}</Text>
-                                        </li>
-                                    ))}
-                                </ul>
-                            ) : null}
-                            {preview.hasNextPage ? (
-                                <Button onClick={() => void preview.fetchNextPage()} disabled={preview.isFetchingNextPage}>
-                                    Show more
-                                </Button>
-                            ) : null}
-                            {removable ? (
-                                <Checkbox
-                                    label="Also remove folders that end up empty"
-                                    checked={pruneEmptyFolders}
-                                    onChange={(_, data) => setPruneEmptyFolders(data.checked === true)}
-                                />
-                            ) : null}
-                        </DialogContent>
-                        <DialogActions>
-                            <Button appearance="secondary" onClick={handleClose}>Close</Button>
-                            <Button
-                                appearance="primary"
-                                disabled={!(removable || preview.hasNextPage) || remove.isPending}
-                                onClick={() => setConfirmOpen(true)}
-                            >
-                                Remove all stray files
-                            </Button>
-                        </DialogActions>
-                    </DialogBody>
-                </DialogSurface>
-            </Dialog>
-            <ConfirmDialog
-                open={open && confirmOpen}
-                busy={remove.isPending}
-                title="Remove all stray files?"
-                confirm={{ children: remove.isPending ? "Queueing…" : "Delete permanently" }}
-                onCancel={() => setConfirmOpen(false)}
-                onConfirm={() => remove.mutate()}
-            >
-                <div className={styles.content}>
-                    <Text>
-                        Eligible stray files from this scan will be permanently deleted from disk.
-                        {pruneEmptyFolders ? " Folders that end up empty will also be removed." : ""}
-                    </Text>
-                    {preview.hasNextPage ? (
-                        <Text>
-                            More than {entries.length} {entries.length === 1 ? "file" : "files"} matched this scan.
-                            All eligible files from the scan will be removed, not only the ones currently shown.
+        <Dialog open={open} onOpenChange={(_, data) => { if (!data.open) handleClose(); }}>
+            <DialogSurface>
+                <DialogBody>
+                    <DialogTitle>Stray files</DialogTitle>
+                    <DialogContent className={styles.content}>
+                        <Text className={styles.muted}>
+                            Files the last full folder scan found that no library item uses. Music and videos are never
+                            removed here; those wait for you under Unmapped files.
                         </Text>
-                    ) : null}
-                </div>
-            </ConfirmDialog>
-        </>
+                        {error ? (
+                            <MessageBar intent="error">
+                                <MessageBarBody>{error instanceof Error ? error.message : "Could not load stray files."}</MessageBarBody>
+                            </MessageBar>
+                        ) : null}
+                        {preview.isLoading ? <Spinner label="Loading stray files" /> : null}
+                        {preview.isSuccess && entries.length === 0 ? <Text>No stray files found.</Text> : null}
+                        {entries.length > 0 ? (
+                            <ul className={styles.list}>
+                                {entries.map((entry) => (
+                                    <li key={entry.path} className={styles.item}>
+                                        <Text>{entry.path}</Text>
+                                        <Text size={200} className={styles.muted}>{REASONS[entry.reason] ?? entry.reason}</Text>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : null}
+                        {preview.hasNextPage ? (
+                            <Button onClick={() => void preview.fetchNextPage()} disabled={preview.isFetchingNextPage}>
+                                Show more
+                            </Button>
+                        ) : null}
+                        {removable ? (
+                            <Checkbox
+                                label="Also remove folders that end up empty"
+                                checked={pruneEmptyFolders}
+                                onChange={(_, data) => setPruneEmptyFolders(data.checked === true)}
+                            />
+                        ) : null}
+                    </DialogContent>
+                    <DialogActions>
+                        <Button appearance="secondary" onClick={handleClose}>Close</Button>
+                        <Button
+                            appearance="primary"
+                            disabled={!(removable || preview.hasNextPage) || remove.isPending}
+                            onClick={() => setConfirmOpen(true)}
+                        >
+                            Remove all stray files
+                        </Button>
+                    </DialogActions>
+                    <ConfirmDialog
+                        open={open && confirmOpen}
+                        busy={remove.isPending}
+                        title="Remove all stray files?"
+                        confirm={{ children: remove.isPending ? "Queueing…" : "Delete permanently" }}
+                        onCancel={() => setConfirmOpen(false)}
+                        onConfirm={() => remove.mutate()}
+                    >
+                        <div className={styles.content}>
+                            <Text>
+                                Eligible stray files from this scan will be permanently deleted from disk.
+                                {pruneEmptyFolders ? " Folders that end up empty will also be removed." : ""}
+                            </Text>
+                            {preview.hasNextPage ? (
+                                <Text>
+                                    More than {entries.length} {entries.length === 1 ? "file" : "files"} matched this scan.
+                                    All eligible files from the scan will be removed, not only the ones currently shown.
+                                </Text>
+                            ) : null}
+                        </div>
+                    </ConfirmDialog>
+                </DialogBody>
+            </DialogSurface>
+        </Dialog>
     );
 };

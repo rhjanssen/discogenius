@@ -1,6 +1,6 @@
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "@/services/api";
 import { StrayFilesDialog } from "./StrayFilesDialog";
@@ -39,8 +39,10 @@ it("lists every page with its reason and removes the files of that same scan", a
   fireEvent.click(screen.getByRole("checkbox", { name: "Also remove folders that end up empty" }));
   fireEvent.click(screen.getByRole("button", { name: "Remove all stray files" }));
   expect(remove).not.toHaveBeenCalled();
-  await screen.findByText(/permanently deleted/i);
-  fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+  // happy-dom + tabster marks the opening modalizer aria-hidden briefly (see MediaServersSettingsSection.test.tsx).
+  const confirmDialog = await screen.findByRole("dialog", { name: "Remove all stray files?", hidden: true });
+  expect(confirmDialog).toHaveTextContent(/permanently deleted/i);
+  fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete permanently", hidden: true }));
   await waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(remove).toHaveBeenCalledWith(7, false);
 });
@@ -57,11 +59,12 @@ it("cancels stray file removal without deleting when Cancel is clicked", async (
 
   await screen.findByText("/music/a.txt");
   fireEvent.click(screen.getByRole("button", { name: "Remove all stray files" }));
-  await screen.findByText(/permanently deleted/i);
+  const confirmDialog = await screen.findByRole("dialog", { name: "Remove all stray files?", hidden: true });
+  expect(confirmDialog).toHaveTextContent(/permanently deleted/i);
   expect(remove).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(screen.queryByText(/permanently deleted/i)).toBeNull());
+  fireEvent.click(within(confirmDialog).getByRole("button", { name: "Cancel", hidden: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove all stray files?", hidden: true })).toBeNull());
   expect(remove).not.toHaveBeenCalled();
   expect(onClose).not.toHaveBeenCalled();
   screen.getByText("/music/a.txt");
@@ -82,7 +85,8 @@ it("warns when more files matched the scan than are currently shown", async () =
 
   await screen.findByText("/music/a.txt");
   fireEvent.click(screen.getByRole("button", { name: "Remove all stray files" }));
-  await screen.findByText(/more than 2 files matched/i);
+  const confirmDialog = await screen.findByRole("dialog", { name: "Remove all stray files?", hidden: true });
+  expect(confirmDialog).toHaveTextContent(/more than 2 files matched/i);
   expect(remove).not.toHaveBeenCalled();
 });
 
