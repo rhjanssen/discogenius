@@ -1781,7 +1781,7 @@ export class DownloadedTracksImportService {
                 type,
                 albumVideoCover: organizeResult.albumVideoCover,
             })) {
-                await withSqliteWriteGate(() => CommandQueueManager.push(CommandNames.EnrichImportedFiles, {
+                await withSqliteWriteGate(() => CommandQueueManager.enqueueOrCoalesceEnrichImportedFiles({
                     title: [resolved?.title ?? job.payload.title, resolved?.artist ?? job.payload.artist].filter(Boolean).join(" by "),
                     fileIds: importedFileIds,
                     provider,

@@ -440,7 +440,18 @@ test("library stats stays on covering indexes without reading AlbumEditions or T
   const planText = plan.join("\n");
   assert.equal(plan.filter((line) => /MATERIALIZE audio_libraries/.test(line)).length, 1);
   assert.equal(plan.filter((line) => /MATERIALIZE monitored_albums/.test(line)).length, 1);
+  assert.doesNotMatch(planText, /MATERIALIZE monitored_tracks/);
   assert.equal(plan.filter((line) => /SCAN monitored_tracks/.test(line)).length, 1);
+  assert.equal(
+    plan.filter((line) => /USE TEMP B-TREE FOR count\(DISTINCT\)/.test(line)).length,
+    2,
+    "monitored_tracks must not run 4 redundant COUNT(DISTINCT) temp B-tree sorts (only the 2 monitored_videos counts remain)",
+  );
+  assert.equal(
+    plan.filter((line) => /USE TEMP B-TREE FOR GROUP BY/.test(line)).length,
+    1,
+    "monitored_tracks must sort once for GROUP BY and stream album aggregation without a second sort",
+  );
   assert.match(planText, /SEARCH edition USING COVERING INDEX idx_album_releases_release_group_id/);
   assert.match(planText, /SEARCH library_edition USING COVERING INDEX sqlite_autoindex_LibraryEditions_1/);
   assert.match(planText, /SEARCH entry USING COVERING INDEX idx_track_library_edition/);

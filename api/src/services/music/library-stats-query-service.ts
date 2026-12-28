@@ -1,4 +1,5 @@
 import type { LibraryStatsContract } from "../../contracts/catalog.js";
+import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
 import { appEvents, AppEvent, type CommandEventPayload } from "../commands/app-events.js";
 import { runRead } from "../database/read-workers.js";
 
@@ -33,7 +34,11 @@ export class LibraryStatsQueryService {
     const cached = this.cachedSnapshot;
     if (cached) {
       const now = Date.now();
-      if (now - cached.createdAtMs >= this.SNAPSHOT_TTL_MS && now >= cached.restUntilMs) {
+      if (
+        now - cached.createdAtMs >= this.SNAPSHOT_TTL_MS
+        && now >= cached.restUntilMs
+        && !sqliteWritePressure(now)
+      ) {
         void this.scheduleRefresh().catch((error) => console.warn("[STATS] Background stats refresh failed:", error));
       }
       return cached.value;

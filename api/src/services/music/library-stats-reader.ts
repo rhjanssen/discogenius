@@ -43,20 +43,23 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
       WHERE library_album.library_id + 0 IN (SELECT id FROM audio_libraries)
       ORDER BY library_album.release_group_id
     ),
-    monitored_tracks AS MATERIALIZED (
+    monitored_tracks AS (
       -- Drive from monitored_albums ordered by release_group_id so AlbumEditions
       -- stays on covering index idx_album_releases_release_group_id instead of
       -- randomly seeking the AlbumEditions table heap for every monitored edition.
+      -- Grouping and ordering by (album_id, track_id) collapses multi-library
+      -- occurrences in one sort and feeds the outer album roll-up already
+      -- ordered by album_id, avoiding 4 separate COUNT(DISTINCT) temp B-trees.
       SELECT
         album.album_id,
         entry.track_id,
-        NOT EXISTS (
+        MAX(NOT EXISTS (
           SELECT 1
           FROM TrackFiles track_file INDEXED BY idx_track_files_audio_completion
           WHERE track_file.library_id = album.library_id
             AND track_file.track_id = entry.track_id
             AND track_file.file_class = 'audio'
-        ) AS missing
+        )) AS missing
       FROM monitored_albums album
       CROSS JOIN AlbumEditions edition
         ON edition.release_group_id = album.album_id
@@ -65,6 +68,8 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
        AND library_edition.edition_id = edition.id
       CROSS JOIN TrackLibraryIndex entry
         ON entry.album_edition_id = edition.id
+      GROUP BY album.album_id, entry.track_id
+      ORDER BY album.album_id, entry.track_id
     ),
     monitored_videos AS (
       SELECT DISTINCT
@@ -111,11 +116,19 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
       ) AS video_incomplete
     FROM (
       SELECT
-        COUNT(DISTINCT album_id) AS album_with_tracks,
-        COUNT(DISTINCT CASE WHEN missing THEN album_id END) AS album_incomplete,
-        COUNT(DISTINCT track_id) AS track_monitored,
-        COUNT(DISTINCT CASE WHEN missing THEN track_id END) AS track_incomplete
-      FROM monitored_tracks
+        COUNT(*) AS album_with_tracks,
+        COALESCE(SUM(album_missing), 0) AS album_incomplete,
+        COALESCE(SUM(track_count), 0) AS track_monitored,
+        COALESCE(SUM(missing_tracks), 0) AS track_incomplete
+      FROM (
+        SELECT
+          album_id,
+          COUNT(*) AS track_count,
+          SUM(missing) AS missing_tracks,
+          MAX(missing) AS album_missing
+        FROM monitored_tracks
+        GROUP BY album_id
+      )
     ) track_stats
   `).get() as LibraryStatsRow;
 
