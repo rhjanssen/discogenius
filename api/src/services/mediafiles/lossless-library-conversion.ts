@@ -153,7 +153,8 @@ export type AlbumRetag = {
   prepare: () => Promise<void>;
 };
 
-/** (same folder,
+/**
+ * Store one library lossless file as FLAC level 8 beside it (same folder,
  * same stem), or recompress a FLAC in place when level 8 saves enough.
  *
  * HDD-friendly order: copy the source once into SSD scratch under the folder
