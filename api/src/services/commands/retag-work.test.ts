@@ -312,3 +312,117 @@ test("the first album starts before the rest of the library is planned", async (
     assert.equal(result.missing, selected.length);
     assert.deepEqual(result.errors, []);
 });
+
+test("retag progress reports upfront total, monotonic percent, retagged/unchanged, rate, ETA, and current album", async (t) => {
+    const artist = (database.db.prepare("SELECT id FROM ArtistMetadata LIMIT 1").get() as { id: number }).id;
+    const recording = (database.db.prepare("SELECT id FROM Recordings LIMIT 1").get() as { id: number }).id;
+    const insert = database.db.prepare(`INSERT INTO TrackFiles (
+        artist_metadata_id, recording_id, file_path, filename, relative_path, library_root, extension, file_type, library_slot
+    ) VALUES (?, ?, ?, ?, ?, ?, 'flac', 'track', 'stereo')`);
+    const make = (folder: string, count: number) => Array.from({ length: count }, (_, index) => {
+        const name = `${folder}-${index}.flac`;
+        const filePath = path.join(tempDir, folder, name);
+        return Number(insert.run(artist, recording, filePath, name, `${folder}/${name}`, tempDir).lastInsertRowid);
+    });
+    const albumA = make("progress-album-a", 2);
+    const albumB = make("progress-album-b", 3);
+    const selected = [...albumA, ...albumB];
+
+    const commandId = queue.CommandQueueManager.push(queue.CommandNames.RetagFiles, { ids: selected });
+    const job = queue.CommandQueueManager.claimForExecution(commandId, "progress-ux", 60_000)!;
+    let fakeNow = Date.parse("2026-12-28T00:00:00.000Z");
+    t.mock.method(Date, "now", () => fakeNow);
+
+    const tags = await import("../mediafiles/audio-tag-service.js");
+    t.mock.method(tags.AudioTagService, "createRetagSession", () => ({
+        apply: async (fileIds: number[]) => {
+            fakeNow += 30 * 60_000; // 30m per file -> 2 files/hour
+            const isRetagged = fileIds[0] === albumA[0];
+            return { retagged: isRetagged ? 1 : 0, skipped: isRetagged ? 0 : 1, missing: 0, errors: [] };
+        },
+        close: () => {},
+    }));
+
+    const updates: Array<{ progress?: number; description?: string }> = [];
+    const baseCtx = context.buildHandlerContext();
+    const ctx = {
+        ...baseCtx,
+        updateCommandDescription(current: typeof job, options: { progress?: number; description?: string }) {
+            updates.push(options);
+            baseCtx.updateCommandDescription(current, options);
+        },
+    };
+
+    const result = await retag(job, ctx, () => selected);
+    assert.equal(result.retagged, 1);
+    assert.equal(result.skipped, 4);
+    assert.ok(updates.length >= 3, `expected opening + 2 album updates, got ${JSON.stringify(updates)}`);
+
+    // Upfront total before first album completes, with no rate/ETA at elapsed=0.
+    assert.equal(updates[0].description, "Retag: 0/5 files (0 retagged, 0 unchanged)");
+    // After album A (2 files in 1h -> 2 files/hour, 3 left -> ETA 1h 30m).
+    assert.equal(
+        updates[1].description,
+        "Retag: 2/5 files (1 retagged, 1 unchanged), 2 files/hour, ETA 1h 30m — progress-album-a",
+    );
+    // After album B (5 files in 2.5h -> 2 files/hour, 0 left -> ETA 0m).
+    assert.equal(
+        updates[2].description,
+        "Retag: 5/5 files (1 retagged, 4 unchanged), 2 files/hour, ETA 0m — progress-album-b",
+    );
+    // Progress is strictly non-decreasing.
+    const percents = updates.map((entry) => entry.progress ?? 0);
+    for (let i = 1; i < percents.length; i += 1) {
+        assert.ok(percents[i] >= percents[i - 1], `progress regressed: ${JSON.stringify(percents)}`);
+    }
+    assert.ok(percents.every((p) => p >= 1 && p <= 99), `unexpected percent range: ${JSON.stringify(percents)}`);
+
+    // Scope format matches the large-library example (with thousands separators).
+    assert.equal(
+        work.formatRetagProgressLine({
+            stripOnly: false,
+            resumed: "",
+            done: 4210,
+            total: 191975,
+            retagged: 380,
+            skipped: 3830,
+            missing: 0,
+            errorCount: 0,
+            progressSummary: "4210/191975 files, 187765 left, 2400 files/hour, ETA 3d 6h",
+            albumFolder: "/music/Bastille/Bad Blood",
+        }),
+        "Retag: 4,210/191,975 files (380 retagged, 3,830 unchanged), 2,400 files/hour, ETA 3d 6h — Bad Blood",
+    );
+});
+
+test("scope retag computes upfront total via COUNT(*) once at plan open", async (t) => {
+    const artistRow = database.db.prepare("SELECT id, mbid FROM ArtistMetadata LIMIT 1").get() as { id: number; mbid: string };
+    const recording = (database.db.prepare("SELECT id FROM Recordings LIMIT 1").get() as { id: number }).id;
+    const expectedTotal = Number(database.db.prepare("SELECT COUNT(*) FROM TrackFiles WHERE artist_metadata_id = ? AND file_type = 'track'").pluck().get(artistRow.id));
+    assert.ok(expectedTotal > 0);
+    void recording;
+
+    const commandId = queue.CommandQueueManager.push(queue.CommandNames.RetagFiles, {
+        applyAll: true,
+        artistId: artistRow.mbid,
+    });
+    const job = queue.CommandQueueManager.claimForExecution(commandId, "scope-progress", 60_000)!;
+    const tags = await import("../mediafiles/audio-tag-service.js");
+    t.mock.method(tags.AudioTagService, "createRetagSession", () => ({
+        apply: async () => ({ retagged: 0, skipped: 1, missing: 0, errors: [] }),
+        close: () => {},
+    }));
+
+    const updates: string[] = [];
+    const baseCtx = context.buildHandlerContext();
+    await retag(job, {
+        ...baseCtx,
+        updateCommandDescription(current, options) {
+            if (options.description) updates.push(options.description);
+            baseCtx.updateCommandDescription(current, options);
+        },
+    }, { kind: "scope", options: { artistId: artistRow.mbid } });
+
+    assert.ok(updates.length >= 2);
+    assert.ok(updates[0].startsWith(`Retag: 0/${expectedTotal.toLocaleString("en-US")} files (0 retagged, 0 unchanged)`), updates[0]);
+});

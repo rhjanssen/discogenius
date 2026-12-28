@@ -422,6 +422,43 @@ test("settleArtistFiles chunks move assignments into bounded <= 25 transactions 
   assert.equal(db.prepare("SELECT COUNT(*) FROM TrackFiles WHERE album_edition_id = 102").pluck().get(), moveCount);
 });
 
+test("repeated settlements coalesce moved-file RetagFiles jobs into a single queued batch", async () => {
+  const firstMove = file(101, HIRES, "24 bit");
+  file(102, CD, "16 bit");
+  await CurationService.processAll(ARTIST);
+
+  // Add a second album whose unmonitored edition also moves a better copy.
+  db.prepare("INSERT INTO Albums (id, mbid, title, artist_mbid, artist_metadata_id) VALUES (20, 'group-20', 'Album 20', ?, 1)").run(ARTIST);
+  for (const [editionId, date, country] of [[201, "2009-01-01", null], [202, "2019-01-01", "GB"]] as const) {
+    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title, date, country) VALUES (?, ?, 20, 'group-20', ?, 'Album 20', ?, ?)")
+      .run(editionId, `edition-${editionId}`, ARTIST, date, country);
+    db.prepare("INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, ?, ?, ?, 102, 'recording-102', 1, 1, 'Skateaway')")
+      .run(editionId, `track-${editionId}`, editionId, `edition-${editionId}`);
+  }
+  db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, 20, 'auto', 1)").run(stereo);
+  db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version) VALUES (?, 202, 'auto', 1, 1)").run(stereo);
+  const insertAlbum20File = (edition: number, facts: typeof CD, content: string): number => {
+    const relative = `Bastille/Album 20 {mbid-edition-${edition}}/01 - Skateaway.flac`;
+    const filePath = path.join(root, relative);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, content);
+    return Number(db.prepare(`
+      INSERT INTO TrackFiles (
+        artist_metadata_id, library_id, release_group_id, album_edition_id, track_id, recording_id,
+        canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid,
+        file_path, relative_path, library_root, filename, extension, file_type, codec, bit_depth, sample_rate
+      ) VALUES (1, ?, 20, ?, ?, 102, ?, 'group-20', ?, ?, 'recording-102', ?, ?, ?, '01 - Skateaway.flac', 'flac', 'track', ?, ?, ?)
+    `).run(stereo, edition, edition, ARTIST, `edition-${edition}`, `track-${edition}`, filePath, relative, root, facts.codec, facts.bitDepth, facts.sampleRate).lastInsertRowid);
+  };
+  const secondMove = insertAlbum20File(201, HIRES, "24 bit 20");
+  insertAlbum20File(202, CD, "16 bit 20");
+  await settleArtistFiles(ARTIST);
+
+  const rows = db.prepare("SELECT payload FROM commands WHERE name = 'RetagFiles' AND status = 'queued'").all() as Array<{ payload: string }>;
+  assert.equal(rows.length, 1, "two settlement passes must coalesce into one queued RetagFiles command");
+  assert.deepEqual(JSON.parse(rows[0].payload).ids, [firstMove, secondMove]);
+});
+
 function resetFiles() {
   db.prepare("DELETE FROM TrackFiles").run();
   fs.rmSync(root, { recursive: true, force: true });

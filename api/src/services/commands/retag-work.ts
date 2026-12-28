@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { db, withSqliteWriteGate } from "../../database.js";
+import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { getConfigSection } from "../config/config.js";
 import { AudioTagService, syncTrackArtistCredits, type RetagApplyResult, type RetagScopeOptions } from "../mediafiles/audio-tag-service.js";
+import { PassProgress } from "../mediafiles/file-pass-pool.js";
 import { VideoTagService } from "../mediafiles/video-tag-service.js";
 import type { CommandModel } from "./command-model.js";
 import type { RetagWorkCheckpoint } from "./command-bodies.js";
@@ -43,6 +45,88 @@ const emptyResult = (): RetagApplyResult => ({ retagged: 0, skipped: 0, missing:
 function normalizeSource(source: RetagWorkSource): Exclude<RetagWorkSource, () => number[]> {
     if (typeof source === "function") return { kind: "ids", load: source };
     return source;
+}
+
+function countScopeFiles(options: RetagScopeOptions, includeVideo: boolean): number {
+    const where: string[] = [includeVideo ? "lf.file_type IN ('track', 'video')" : "lf.file_type = 'track'"];
+    const params: Array<string | number> = [];
+
+    const artistIds = Array.from(new Set([
+        ...(Array.isArray(options.artistIds) ? options.artistIds : []),
+        ...(options.artistId ? [options.artistId] : []),
+    ].map((id) => String(id).trim()).filter(Boolean)));
+    if (artistIds.length > 0) {
+        where.push(`lf.artist_metadata_id IN (
+            SELECT artist.id
+            FROM ArtistMetadata artist
+            WHERE artist.id IN ${SQL_JSON_LIST}
+               OR artist.mbid IN ${SQL_JSON_LIST}
+        )`);
+        params.push(jsonList(artistIds), jsonList(artistIds));
+    }
+
+    const editionTarget = options.releaseMbid
+        ? String(options.releaseMbid).trim()
+        : (options.editionId != null ? String(options.editionId).trim() : null);
+
+    if (editionTarget) {
+        where.push(`(
+            lf.album_edition_id = ?
+            OR lf.canonical_release_mbid = ?
+            OR lf.album_edition_id IN (
+                SELECT ed.id FROM AlbumEditions ed WHERE ed.id = ? OR ed.mbid = ?
+            )
+        )`);
+        params.push(editionTarget, editionTarget, editionTarget, editionTarget);
+    } else if (options.albumId) {
+        const albumTarget = String(options.albumId).trim();
+        where.push(`(
+            lf.release_group_id = ?
+            OR lf.canonical_release_group_mbid = ?
+            OR lf.canonical_release_mbid = ?
+            OR lf.album_edition_id IN (
+                SELECT ed.id FROM AlbumEditions ed
+                JOIN Albums alb ON alb.id = ed.release_group_id
+                WHERE alb.id = ? OR alb.mbid = ? OR ed.mbid = ?
+            )
+        )`);
+        params.push(albumTarget, albumTarget, albumTarget, albumTarget, albumTarget, albumTarget);
+    }
+
+    const row = db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles lf WHERE ${where.join(" AND ")}`)
+        .get(...params) as { count?: number } | undefined;
+    return Number(row?.count ?? 0);
+}
+
+export function formatRetagProgressLine(options: {
+    stripOnly: boolean;
+    resumed: string;
+    done: number;
+    total: number;
+    retagged: number;
+    skipped: number;
+    missing: number;
+    errorCount: number;
+    progressSummary: string;
+    albumFolder?: string | null;
+}): string {
+    const label = options.stripOnly ? "Strip tags" : "Retag";
+    const total = Math.max(options.total, options.done);
+    const counts = [
+        `${options.retagged.toLocaleString("en-US")} retagged`,
+        `${options.skipped.toLocaleString("en-US")} unchanged`,
+    ];
+    if (options.missing > 0) counts.push(`${options.missing.toLocaleString("en-US")} missing`);
+    if (options.errorCount > 0) counts.push(`${options.errorCount.toLocaleString("en-US")} failed`);
+    const rateMatch = options.progressSummary.match(/, (\d+) files\/hour, (ETA .+)$/);
+    const throughput = rateMatch
+        ? `, ${Number(rateMatch[1]).toLocaleString("en-US")} files/hour, ${rateMatch[2]}`
+        : "";
+    const albumName = options.albumFolder
+        ? options.albumFolder.replaceAll("\\", "/").split("/").filter(Boolean).pop() ?? options.albumFolder
+        : "";
+    const albumSuffix = albumName ? ` — ${albumName}` : "";
+    return `${label}: ${options.resumed}${options.done.toLocaleString("en-US")}/${total.toLocaleString("en-US")} files (${counts.join(", ")})${throughput}${albumSuffix}`;
 }
 
 /**
@@ -113,6 +197,41 @@ export async function runRetagWorkUnit(
             plan = Work.get(job.id);
             if (!plan) throw new Error("Retag plan was not stored");
         }
+        const scopeTotal = planIsComplete(plan)
+            ? plan.total
+            : normalized.kind === "scope"
+                ? countScopeFiles(normalized.options, normalized.includeVideo === true)
+                : explicitIds().length;
+        const sessionStartCursor = plan.cursor;
+        let totalFiles = Math.max(scopeTotal, plan.total, plan.cursor);
+        const sessionProgress = new PassProgress(Math.max(0, totalFiles - sessionStartCursor), "files");
+        let lastPercent = Math.min(99, Math.max(1, Math.round(job.progress || 0)));
+        const emitProgress = (currentPlan: FileWorkPlan, albumFolder?: string | null) => {
+            totalFiles = Math.max(totalFiles, currentPlan.total, currentPlan.cursor);
+            sessionProgress.done = Math.max(0, currentPlan.cursor - sessionStartCursor);
+            const overallPercent = totalFiles > 0
+                ? Math.min(99, Math.max(1, Math.round((currentPlan.cursor / totalFiles) * 100)))
+                : 1;
+            lastPercent = Math.max(lastPercent, overallPercent);
+            ctx.updateCommandDescription(job, {
+                progress: lastPercent,
+                description: formatRetagProgressLine({
+                    stripOnly,
+                    resumed,
+                    done: currentPlan.cursor,
+                    total: totalFiles,
+                    retagged: currentPlan.retagged,
+                    skipped: currentPlan.skipped,
+                    missing: currentPlan.missing,
+                    errorCount: currentPlan.error_count,
+                    progressSummary: sessionProgress.summary(),
+                    albumFolder,
+                }),
+            });
+        };
+        if (plan.cursor < totalFiles || !planIsComplete(plan)) {
+            emitProgress(plan);
+        }
         while (plan.cursor < plan.total || !planIsComplete(plan)) {
             if (CommandQueueManager.stopRequested(job.id)) throw new Error("Retag cancellation requested");
             if (!Work.executionOwned(job.id, owner)) throw new Error("Retag execution ownership changed");
@@ -140,10 +259,7 @@ export async function runRetagWorkUnit(
                     : nextExplicitAlbum(job.id, current.generation, explicitIds());
                 return upcoming ? Work.prepare(upcoming.ids) : null;
             });
-            ctx.updateCommandDescription(job, {
-                progress: 5 + Math.floor(plan.cursor / Math.max(plan.total, 1) * 90),
-                description: `${stripOnly ? "Strip tags" : "Retag"} - ${resumed}processed ${plan.cursor}${planIsComplete(plan) ? `/${plan.total}` : ""} files`,
-            });
+            emitProgress(plan, album.folder);
             await ctx.yieldToEventLoop();
         }
     } finally {

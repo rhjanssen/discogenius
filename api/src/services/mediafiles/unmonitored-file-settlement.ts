@@ -4,7 +4,6 @@ import type { UnmonitoredFilesPreviewContract } from "../../contracts/config.js"
 import { db, withSqliteWriteGate } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
-import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { getConfigSection } from "../config/config.js";
 import { buildLibraryArtistActivePolicyExistsSql, isArtistLibraryMonitored } from "../music/managed-artists.js";
@@ -98,7 +97,7 @@ async function renameMovedFiles(
   const { renamed } = await RenameTrackFileService.executeRenameFiles(ids);
   await LibraryFilesService.pruneLeftoversInEditionDirectoriesAsync(oldFolders);
   await withSqliteWriteGate(
-    () => CommandQueueManager.push(CommandNames.RetagFiles, { ids }, `retag-files:moved:${ids.join(",")}`), "unmonitored-files:retag",
+    () => CommandQueueManager.enqueueOrCoalesceRetagFiles(ids, `retag-files:moved:${ids.join(",")}`), "unmonitored-files:retag",
   );
   return renamed;
 }

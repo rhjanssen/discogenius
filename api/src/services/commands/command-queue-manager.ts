@@ -74,6 +74,25 @@ import {
 
 const QUEUE_RANK_STEP = 1024;
 const QUEUE_REBALANCE_WINDOW = 64;
+export const RETAG_FILES_COALESCE_MAX_IDS = 2000;
+
+function normalizePositiveIntegerIds(ids: readonly unknown[]): number[] {
+    return Array.from(new Set(
+        ids
+            .map((id) => Number(id))
+            .filter((id) => Number.isSafeInteger(id) && id > 0),
+    ));
+}
+
+function isIdsOnlyRetagFilesPayload(payload: Record<string, unknown>): boolean {
+    if (!Array.isArray(payload.ids)) return false;
+    for (const [key, value] of Object.entries(payload)) {
+        if (key === "ids") continue;
+        if (value === undefined || value === null || value === false || value === "") continue;
+        return false;
+    }
+    return true;
+}
 
 type QueueRankRow = {
     id: number;
@@ -674,6 +693,81 @@ export class CommandQueueManager {
         }
         appEvents.emit(AppEvent.COMMAND_ADDED, { id: newId, type, status: 'queued', progress: 0, payload } as CommandEventPayload);
         return newId;
+    }
+
+    /**
+     * Enqueue an ids-only RetagFiles command, coalescing into an existing
+     * queued ids-only batch when it fits under RETAG_FILES_COALESCE_MAX_IDS.
+     * Never mutates a started command or a scoped/optioned RetagFiles row.
+     */
+    static enqueueOrCoalesceRetagFiles(
+        ids: readonly number[],
+        dedupKey?: string,
+    ): number {
+        const uniqueIds = normalizePositiveIntegerIds(ids);
+        if (uniqueIds.length === 0) return -1;
+
+        const mergeIntoQueued = db.transaction((): { id: number; payload: Record<string, unknown> | null } | { activeId: number } | null => {
+            if (dedupKey) {
+                const activeSameRef = db.prepare(`
+                    SELECT id FROM commands
+                    WHERE name = ? AND ref_id = ? AND status = 'started'
+                `).get(CommandNames.RetagFiles, dedupKey) as { id: number } | undefined;
+                if (activeSameRef) return { activeId: activeSameRef.id };
+            }
+
+            const queuedRows = db.prepare(`
+                SELECT id, payload
+                FROM commands
+                WHERE name = ? AND status = 'queued'
+                ORDER BY created_at DESC, id DESC
+            `).all(CommandNames.RetagFiles) as Array<{ id: number; payload: unknown }>;
+
+            for (const row of queuedRows) {
+                const existingPayload = safeParsePayload(row.payload, row.id) as Record<string, unknown>;
+                if (!isIdsOnlyRetagFilesPayload(existingPayload)) continue;
+                const rawExistingIds = existingPayload.ids as unknown[];
+                const existingIds = normalizePositiveIntegerIds(rawExistingIds);
+                if (existingIds.length === 0 && rawExistingIds.length > 0) continue;
+                if (rawExistingIds.some((id) => !Number.isSafeInteger(Number(id)) || Number(id) <= 0)) continue;
+
+                const mergedSet = new Set(existingIds);
+                for (const id of uniqueIds) mergedSet.add(id);
+                if (mergedSet.size > RETAG_FILES_COALESCE_MAX_IDS) continue;
+                if (mergedSet.size === existingIds.length) {
+                    return { id: row.id, payload: null };
+                }
+
+                const nextPayload = { ...existingPayload, ids: Array.from(mergedSet) };
+                const updated = db.prepare(`
+                    UPDATE commands
+                    SET payload = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND status = 'queued'
+                `).run(JSON.stringify(nextPayload), row.id);
+                if (updated.changes === 1) {
+                    return { id: row.id, payload: nextPayload };
+                }
+            }
+
+            return null;
+        });
+
+        const outcome = mergeIntoQueued();
+        if (outcome && "activeId" in outcome) return outcome.activeId;
+        if (outcome) {
+            if (outcome.payload) {
+                appEvents.emit(AppEvent.COMMAND_UPDATED, {
+                    id: outcome.id,
+                    type: CommandNames.RetagFiles,
+                    status: "queued",
+                    progress: 0,
+                    payload: outcome.payload,
+                } as CommandEventPayload);
+            }
+            return outcome.id;
+        }
+
+        return this.push(CommandNames.RetagFiles, { ids: uniqueIds }, dedupKey);
     }
 
     static all(

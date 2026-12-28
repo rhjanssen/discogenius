@@ -751,9 +751,8 @@ function queueImportTagRepair(commandId: number, payload: Record<string, any>): 
             .filter((id) => Number.isInteger(id) && id > 0),
     ));
     if (ids.length === 0) return;
-    CommandQueueManager.push(
-        CommandNames.RetagFiles,
-        { ids },
+    CommandQueueManager.enqueueOrCoalesceRetagFiles(
+        ids,
         `import-tag-repair:${commandId}`,
     );
 }
