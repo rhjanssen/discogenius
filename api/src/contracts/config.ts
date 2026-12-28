@@ -360,6 +360,20 @@ export function parseMediaServerComparisonContract(value: unknown): MediaServerC
   };
 }
 
+/** The last playlist sync to a media server. */
+export interface MediaServerPlaylistSyncContract {
+  status: "never" | "running" | "done" | "failed";
+  message: string;
+}
+
+export function parseMediaServerPlaylistSyncContract(value: unknown): MediaServerPlaylistSyncContract {
+  const record = expectRecord(value, "Media server playlist sync");
+  return {
+    status: expectOneOf(record.status, ["never", "running", "done", "failed"], "playlistSync.status"),
+    message: expectString(record.message, "playlistSync.message"),
+  };
+}
+
 export function parseMediaServerCheckContract(value: unknown): MediaServerCheckContract {
   const record = expectRecord(value, "Media server check");
   return {

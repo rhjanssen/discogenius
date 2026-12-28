@@ -233,6 +233,10 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
                 'ConvertLossless',
                 'BackfillReplayGain',
                 'CheckFlacCompression',
+                'EnrichImportedFiles',
+                'ReconcileLyrics',
+                'ReconcileMediaServers',
+                'SyncMediaServerPlaylists',
             ].includes(type);
         case 'curation':
             return [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatJobDescription, formatProgressStatus } from "./activityUtils";
+import { formatJobDescription, formatProgressStatus, matchesActivityFilter } from "./activityUtils";
 
 describe("formatProgressStatus", () => {
   it("formats rounded percentage and clamped counts when total is known", () => {
@@ -50,5 +50,21 @@ describe("formatJobDescription fallbacks", () => {
     expect(formatJobDescription({ type: "RetagFiles", status: "queued" })).toBe(
       "Write embedded metadata tags to media files",
     );
+  });
+});
+
+describe("matchesActivityFilter", () => {
+  it.each([
+    "EnrichImportedFiles",
+    "ReconcileLyrics",
+    "ReconcileMediaServers",
+    "SyncMediaServerPlaylists",
+  ])("includes %s under the metadata filter", (type) => {
+    const job = { type };
+    expect(matchesActivityFilter(job, "metadata")).toBe(true);
+    expect(matchesActivityFilter(job, "all")).toBe(true);
+    expect(matchesActivityFilter(job, "downloads")).toBe(false);
+    expect(matchesActivityFilter(job, "imports")).toBe(false);
+    expect(matchesActivityFilter(job, "curation")).toBe(false);
   });
 });
