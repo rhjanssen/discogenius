@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.58.0] - 2026-12-28
+
+### Added
+
+- Added `flushAlbum()` on `AudioTagService.createRetagSession()` so library-wide `RetagFiles` cleans up prepared-cover temp directories per completed album instead of holding them open across the entire run.
+- Added `retireSupersededCleanupCandidates()` on full `RescanFolders` completion so resolved stray-file candidates are cleared automatically.
+- Added a nested native Fluent UI v9 `ConfirmDialog` guarding permanent "Remove all stray files" actions in `StrayFilesDialog.tsx`.
+
+### Changed
+
+- Replaced `O(N^2)` scope-album scanning in `nextScopeAlbum()` with an `O(1)` `afterPath` / `ORDER BY ordinal DESC LIMIT 1` cursor, and replaced `O(N^2)` candidate selection in `rename-work.ts` with an `O(album)` in-memory `plannedSet`, `scanOffset`, and 64-id `json_each` cursor.
+- Shared one lazy per-album `RetagSession` inside `ConvertLossless` (`convertAlbum`) so multi-track ALAC albums warm prepared covers and sync credits once per album instead of per track, while durably persisting `fileFacts`.
+
 ## [2.57.0] - 2026-12-28
 
 ### Added
